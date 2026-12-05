@@ -113,8 +113,7 @@ fn topology_commit_error(context: &str, error: &DraftError) -> Result<String, Co
         DraftError::Resource(limit) => Err(CodecError::ResourceLimit(*limit)),
 DraftError::Admission(message) => Ok(message.to_owned()),
 DraftError::IdentityCollision(identity) => Ok(format!("{context} conflicts with decoded topology: identity collision at '{identity}': {error}")),
-        DraftError::UnresolvedReference { .. }
-        | DraftError::FeatureParents { .. } => {
+        _ => {
             Ok(format!("{context} conflicts with decoded topology: {error}"))
         }
     }
@@ -1401,7 +1400,6 @@ fn build_wire_set(
                 )),
             )),
             tolerance: None,
-            native_ref: None,
         });
         used_vertices.insert(start);
         used_vertices.insert(end);
@@ -1430,7 +1428,6 @@ fn build_wire_set(
             )),
             point: PointId::from(ids::data(kind!("point"), vertex.point)),
             tolerance: None,
-            native_ref: None,
         });
         typed.insert(vertex_id);
     }
@@ -1446,7 +1443,7 @@ fn build_wire_set(
     if wire_edges.is_empty() {
         losses.push(StepLossCode::DecodeWarning.note(format!(
             "CONNECTED_EDGE_SET #{set_id}: {}",
-            cadmpeg_ir::features::selections::BodySelectionError::Empty
+            cadmpeg_ir::members::BodySelectionError::Empty
         )));
         return Ok(None);
     }
@@ -1470,7 +1467,6 @@ fn build_wire_set(
             name: None,
             color: None,
             visible: None,
-            native_ref: None,
             unstated: None,
         },
     });
@@ -1685,7 +1681,6 @@ fn build_shell_wire_set(
                 )),
             )),
             tolerance: None,
-            native_ref: None,
         });
     }
     let mut vertices = Vec::new();
@@ -1703,7 +1698,6 @@ fn build_shell_wire_set(
             )),
             point: PointId::from(ids::data(kind!("point"), vertex.point)),
             tolerance: None,
-            native_ref: None,
         });
     }
     let body = BodyId::from(ids::data(
@@ -1725,7 +1719,7 @@ fn build_shell_wire_set(
     if wire_edges.is_empty() && free_vertex_ids.is_empty() {
         losses.push(StepLossCode::DecodeWarning.note(format!(
             "wire shell #{shell_id}: {}",
-            cadmpeg_ir::features::selections::BodySelectionError::Empty
+            cadmpeg_ir::members::BodySelectionError::Empty
         )));
         return Ok(None);
     }
@@ -1750,7 +1744,6 @@ fn build_shell_wire_set(
             name: None,
             color: None,
             visible: None,
-            native_ref: None,
             unstated: None,
         },
     });
@@ -1939,7 +1932,6 @@ fn build_geometric_set(
                     name: None,
                     color: None,
                     tolerance: None,
-                    native_ref: None,
                 };
                 faces.push(face);
             }
@@ -1987,7 +1979,6 @@ fn build_geometric_set(
             name: None,
             color: None,
             visible: None,
-            native_ref: None,
             unstated: None,
         },
     });
@@ -2339,14 +2330,13 @@ fn stage_boundary_loop(
         let vertex_id = VertexId::from(ids::data(kind!("vertex"), vertex_key));
         parts.points.push(cadmpeg_ir::topology::Point::new(
             point_id.clone(),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(start)?,
+            cadmpeg_ir::units::FinitePoint3::new(start)?,
             None,
         ));
         parts.vertices.push(Vertex {
             id: vertex_id.clone(),
             point: point_id,
             tolerance: None,
-            native_ref: None,
         });
         vertex_ids.push(vertex_id);
     }
@@ -2372,7 +2362,6 @@ fn stage_boundary_loop(
             .ok()?,
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(start, end)),
             tolerance: None,
-            native_ref: None,
         });
         parts.coedges.push(Coedge {
             id: coedge_id.clone(),
@@ -2386,7 +2375,6 @@ fn stage_boundary_loop(
             },
             pcurves: Vec::new(),
             use_curve: None,
-            native_ref: None,
         });
         coedge_ids.push(coedge_id);
     }
@@ -2395,7 +2383,6 @@ fn stage_boundary_loop(
         id: loop_id.clone(),
         face: face.clone(),
         boundary: cadmpeg_ir::topology::LoopBoundary::Ring(ring),
-        native_ref: None,
     });
     Some(loop_id)
 }
@@ -3336,7 +3323,6 @@ fn build_one(
         name: name.map(str::to_owned),
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     };
     let mut used_v = BTreeSet::<(u64, u64)>::new();
@@ -3500,7 +3486,6 @@ fn build_one(
                         )
                         .ok_or(BuildError::Absent)?,
                         source_object: None,
-                        native_ref: None,
                     });
                 }
                 surface_id
@@ -3594,7 +3579,6 @@ fn build_one(
                             ),
                             pcurves: Vec::new(),
                         },
-                        native_ref: None,
                     });
                     loop_ids.push((is_outer_bound, lid));
                     used_v.insert((shell_step, vertex_step));
@@ -3691,7 +3675,6 @@ fn build_one(
                             },
                             pcurves: Vec::new(),
                             use_curve: None,
-                            native_ref: None,
                         });
                         radial.entry(edge_id).or_default().push(coedges.len() - 1);
                         typed.insert(loop_step);
@@ -3705,7 +3688,6 @@ fn build_one(
                         id: lid.clone(),
                         face: fid.clone(),
                         boundary: cadmpeg_ir::topology::LoopBoundary::Ring(ring),
-                        native_ref: None,
                     });
                     loop_ids.push((is_outer_bound, lid));
                     typed.insert(bound_step);
@@ -3908,7 +3890,6 @@ fn build_one(
                         },
                         pcurves: pcurve_uses,
                         use_curve: None,
-                        native_ref: None,
                     });
                     radial
                         .entry(scoped_edge_id(
@@ -3939,7 +3920,6 @@ fn build_one(
                     id: lid.clone(),
                     face: fid.clone(),
                     boundary: cadmpeg_ir::topology::LoopBoundary::Ring(ring),
-                    native_ref: None,
                 });
                 loop_ids.push((is_outer_bound, lid));
                 for claim in [bound_step, loop_step] {
@@ -3980,7 +3960,6 @@ fn build_one(
                 name,
                 color: None,
                 tolerance: None,
-                native_ref: None,
             });
             face_ids.push(fid);
             typed.insert(face_step);
@@ -4087,7 +4066,6 @@ fn build_one(
                 scoped_vertex_id(end, id, shell_step, scope_edges, scope_root),
             )),
             tolerance: None,
-            native_ref: None,
         });
     }
     for ((shell_step, edge_identity), (start, end)) in poly_edges {
@@ -4118,7 +4096,6 @@ fn build_one(
                 scoped_poly_vertex_id(end, id, shell_step, scope_edges, scope_root),
             )),
             tolerance: None,
-            native_ref: None,
         });
     }
     for (shell_step, vertex_id) in used_v {
@@ -4140,7 +4117,6 @@ fn build_one(
             id: scoped_vertex_id(vertex_id, id, shell_step, scope_edges, scope_root),
             point: PointId::from(ids::data(kind!("point"), v.point)),
             tolerance: None,
-            native_ref: None,
         });
         typed.insert(vertex_id);
     }
@@ -4156,7 +4132,6 @@ fn build_one(
             id: scoped_poly_vertex_id(point_id, id, shell_step, scope_edges, scope_root),
             point: PointId::from(ids::data(kind!("point"), point_id)),
             tolerance: None,
-            native_ref: None,
         });
         typed.insert(point_id);
     }
@@ -4534,7 +4509,7 @@ fn poly_segment_curve(
 ) -> Option<(cadmpeg_ir::geometry::Curve, f64)> {
     let length = end.vector_from(start).norm();
     let direction = UnitVector3::normalized(end.vector_from(start))?;
-    let origin = cadmpeg_ir::features::geometry::FinitePoint3::new(start)?;
+    let origin = cadmpeg_ir::units::FinitePoint3::new(start)?;
     Some((
         cadmpeg_ir::geometry::Curve {
             id,
@@ -4543,7 +4518,6 @@ fn poly_segment_curve(
             )),
             parameter_range: None,
             source_object: None,
-            native_ref: None,
         },
         length,
     ))
@@ -4708,7 +4682,7 @@ fn implicit_face_plane(
         }
     }
     let u_axis = u_axis?;
-    let origin = cadmpeg_ir::features::geometry::FinitePoint3::new(origin)?;
+    let origin = cadmpeg_ir::units::FinitePoint3::new(origin)?;
     let frame = OrthonormalFrame3::from_units(normal, u_axis)?;
     Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
         cadmpeg_ir::geometry::analytic::PlaneSurface::new(origin, frame),

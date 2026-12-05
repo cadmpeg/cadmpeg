@@ -7,6 +7,7 @@ mod closed_faces;
 mod context_uncertainties;
 mod csg_solids;
 mod declared_measures;
+mod general_tolerance;
 mod header_attributes;
 mod partial_geometry;
 mod plant_units;
@@ -83,8 +84,7 @@ mod measured_geometry;
 mod nist_pmi_conformance;
 
 fn assert_valid(result: &EditableDecodeResult) {
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
     assert!(result.ir().native.namespace("step").is_some());
 }

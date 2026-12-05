@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Decode and encode `OpenUSD` layers.
+//! Read and write `OpenUSD` layers (`.usda`, `.usdc`) and packages (`.usdz`)
+//! through [`cadmpeg_ir::CadIr`].
 //!
-//! A layer is a USDA text file or a USDC binary file, alone or as the root
-//! layer of a USDZ package. [`UsdCodec`] detects both encodings from their
-//! first bytes and classifies the layer dialect from its header. A USDC layer
-//! is read into the same parsed form as a USDA layer. The layer is composed
-//! within itself: selected variants, internal
-//! references, and the prim hierarchy. Prims become product definitions and
-//! occurrences; meshes become tessellations; NURBS patches and curves become
-//! NURBS carriers. Arcs to other layers stay external prototypes.
+//! [`UsdCodec`] detects USDA text, USDC binary (versions 0.0.1 through 0.15.0),
+//! and USDZ archives from their leading bytes, composes the root layer stack
+//! (sublayers, selected variants, references, payloads, inherits, specializes,
+//! and instancing), and converts prims, meshes, NURBS patches/curves, and
+//! `UsdPreviewSurface` materials into millimetre-normalized IR. External layer
+//! references remain external prototypes. Encode writes USDA, USDC 0.8.0, or
+//! USDZ.
 //!
 //! <!-- generated: capability usd -->
 //! Support: L2 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#openusd-layers)).
@@ -121,8 +121,9 @@ impl EncoderBackend for UsdCodec {
     const NAME: &'static str = "USD";
     /// Writes topology, geometry, tessellations, appearances, and placements;
     /// design arenas are not read.
-    const REQUEST: DecodeDepth = DecodeDepth::Full;
+    const REQUEST: DecodeDepth = DecodeDepth::Design;
     const REUSES_SOURCE: bool = false;
+    const APPLIES_DEACTIVATION: bool = true;
     type Target = Catalog;
     const TARGET: Catalog = Catalog::new(TARGETS, Some(0));
 

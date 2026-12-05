@@ -20,6 +20,7 @@
                 "value": "fcstd:design:feature#Draft"
               }
             ],
+            "name": "DraftBody",
             "rollback": {
               "kind": "end"
             }
@@ -45,6 +46,7 @@
                 "value": "fcstd:design:feature#Hole"
               }
             ],
+            "name": "HoleBody",
             "rollback": {
               "kind": "end"
             }
@@ -66,6 +68,7 @@
                 "value": "fcstd:design:feature#LinearPattern"
               }
             ],
+            "name": "PatternBody",
             "rollback": {
               "kind": "before",
               "value": {
@@ -7433,9 +7436,11 @@
                 "bodies": [
                   "fcstd:model:body#ChamferBase:Shape:ChamferBase.Shape.brp:34%40location1"
                 ],
+                "native_options": {},
                 "origin": {
                   "kind": "base"
                 },
+                "source_settings": {},
                 "tessellations": []
               }
             }
@@ -7447,9 +7452,45 @@
         {
           "definition": {
             "operation": {
-              "kind": "unresolved",
+              "kind": "datum",
               "value": {
-                "family": "datum"
+                "element": {
+                  "kind": "axis",
+                  "value": {
+                    "after": [],
+                    "inputs": [],
+                    "resolved": {
+                      "direction": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 1.0
+                      },
+                      "origin": {
+                        "x": 2.0,
+                        "y": 3.0,
+                        "z": 0.0
+                      }
+                    },
+                    "resolved_in": {}
+                  }
+                },
+                "native_options": {},
+                "source_settings": {
+                  "fcstd:Length": {
+                    "kind": "length",
+                    "value": {
+                      "kind": "parameter",
+                      "value": "fcstd:design:parameter#DatumAxis:Length"
+                    }
+                  },
+                  "fcstd:ResizeMode": {
+                    "kind": "integer",
+                    "value": {
+                      "kind": "literal",
+                      "value": 0
+                    }
+                  }
+                }
               }
             }
           },
@@ -7460,9 +7501,40 @@
         {
           "definition": {
             "operation": {
-              "kind": "unresolved",
+              "kind": "datum",
               "value": {
-                "family": "datum"
+                "element": {
+                  "kind": "frame",
+                  "value": {
+                    "after": [],
+                    "inputs": [],
+                    "resolved": {
+                      "origin": {
+                        "x": 7.0,
+                        "y": 8.0,
+                        "z": 9.0
+                      },
+                      "x_axis": {
+                        "x": 1.0,
+                        "y": 0.0,
+                        "z": 0.0
+                      },
+                      "y_axis": {
+                        "x": 0.0,
+                        "y": 1.0,
+                        "z": 0.0
+                      },
+                      "z_axis": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 1.0
+                      }
+                    },
+                    "resolved_in": {}
+                  }
+                },
+                "native_options": {},
+                "source_settings": {}
               }
             }
           },
@@ -7473,9 +7545,57 @@
         {
           "definition": {
             "operation": {
-              "kind": "unresolved",
+              "kind": "datum",
               "value": {
-                "family": "datum"
+                "element": {
+                  "kind": "plane",
+                  "value": {
+                    "after": [],
+                    "inputs": [],
+                    "resolved": {
+                      "normal": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 1.0
+                      },
+                      "origin": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 4.0
+                      },
+                      "x_axis": {
+                        "x": 1.0,
+                        "y": 0.0,
+                        "z": 0.0
+                      }
+                    },
+                    "resolved_in": {}
+                  }
+                },
+                "native_options": {},
+                "source_settings": {
+                  "fcstd:Length": {
+                    "kind": "length",
+                    "value": {
+                      "kind": "parameter",
+                      "value": "fcstd:design:parameter#DatumPlane:Length"
+                    }
+                  },
+                  "fcstd:ResizeMode": {
+                    "kind": "integer",
+                    "value": {
+                      "kind": "literal",
+                      "value": 0
+                    }
+                  },
+                  "fcstd:Width": {
+                    "kind": "length",
+                    "value": {
+                      "kind": "literal",
+                      "value": 20.0
+                    }
+                  }
+                }
               }
             }
           },
@@ -7486,9 +7606,25 @@
         {
           "definition": {
             "operation": {
-              "kind": "unresolved",
+              "kind": "datum",
               "value": {
-                "family": "datum"
+                "element": {
+                  "kind": "points",
+                  "value": [
+                    {
+                      "after": [],
+                      "inputs": [],
+                      "resolved": {
+                        "x": 4.0,
+                        "y": 5.0,
+                        "z": 6.0
+                      },
+                      "resolved_in": {}
+                    }
+                  ]
+                },
+                "native_options": {},
+                "source_settings": {}
               }
             }
           },
@@ -7588,7 +7724,45 @@
                         "fcstd:native:property#Draft:Base"
                       ],
                       "picks": {
-                        "kind": "unread"
+                        "kind": "named",
+                        "value": [
+                          {
+                            "native": {
+                              "codec": "fcstd",
+                              "value": {
+                                "kind": "text",
+                                "value": "Face1"
+                              }
+                            },
+                            "target": {
+                              "kind": "native",
+                              "value": {
+                                "within": {
+                                  "kind": "feature",
+                                  "value": "fcstd:design:feature#DraftBase"
+                                }
+                              }
+                            }
+                          },
+                          {
+                            "native": {
+                              "codec": "fcstd",
+                              "value": {
+                                "kind": "text",
+                                "value": "Face2"
+                              }
+                            },
+                            "target": {
+                              "kind": "native",
+                              "value": {
+                                "within": {
+                                  "kind": "feature",
+                                  "value": "fcstd:design:feature#DraftBase"
+                                }
+                              }
+                            }
+                          }
+                        ]
                       }
                     }
                   }
@@ -7614,9 +7788,11 @@
                 "bodies": [
                   "fcstd:model:body#DraftBase:Shape:DraftBase.Shape.brp:34%40location1"
                 ],
+                "native_options": {},
                 "origin": {
                   "kind": "base"
                 },
+                "source_settings": {},
                 "tessellations": []
               }
             }
@@ -7637,9 +7813,11 @@
                 "bodies": [
                   "fcstd:model:body#DressupBase:Shape:DressupBase.Shape.brp:34%40location1"
                 ],
+                "native_options": {},
                 "origin": {
                   "kind": "base"
                 },
+                "source_settings": {},
                 "tessellations": []
               }
             }
@@ -7656,9 +7834,11 @@
                 "bodies": [
                   "fcstd:model:body#ExtrusionProfile:Shape:ExtrusionProfile.Shape.brp:9%40location1"
                 ],
+                "native_options": {},
                 "origin": {
                   "kind": "base"
                 },
+                "source_settings": {},
                 "tessellations": []
               }
             }
@@ -7812,9 +7992,11 @@
                 "bodies": [
                   "fcstd:model:body#HoleBase:Shape:HoleBase.Shape.brp:34%40location1"
                 ],
+                "native_options": {},
                 "origin": {
                   "kind": "base"
                 },
+                "source_settings": {},
                 "tessellations": []
               }
             }
@@ -8032,9 +8214,11 @@
                 "bodies": [
                   "fcstd:model:body#LoftSectionA:Shape:LoftSectionA.Shape.brp:3%40location1"
                 ],
+                "native_options": {},
                 "origin": {
                   "kind": "base"
                 },
+                "source_settings": {},
                 "tessellations": []
               }
             }
@@ -8051,9 +8235,11 @@
                 "bodies": [
                   "fcstd:model:body#LoftSectionB:Shape:LoftSectionB.Shape.brp:3%40location1"
                 ],
+                "native_options": {},
                 "origin": {
                   "kind": "base"
                 },
+                "source_settings": {},
                 "tessellations": []
               }
             }
@@ -8065,9 +8251,70 @@
         {
           "definition": {
             "operation": {
-              "kind": "unresolved",
+              "kind": "pattern",
               "value": {
-                "family": "pattern"
+                "instances": {
+                  "kind": "implicit",
+                  "value": []
+                },
+                "layout": {
+                  "kind": "mirror",
+                  "value": {
+                    "plane": {
+                      "after": [],
+                      "inputs": [],
+                      "resolved": {
+                        "normal": {
+                          "x": 1.0,
+                          "y": 0.0,
+                          "z": 0.0
+                        },
+                        "origin": {
+                          "x": 0.0,
+                          "y": 0.0,
+                          "z": 0.0
+                        },
+                        "x_axis": {
+                          "x": 0.0,
+                          "y": 0.0,
+                          "z": 1.0
+                        }
+                      },
+                      "resolved_in": {}
+                    }
+                  }
+                },
+                "native_options": {},
+                "seeds": {
+                  "bodies": {
+                    "at": {
+                      "kind": "current"
+                    },
+                    "native": [
+                      "fcstd:native:property#Mirror:Source"
+                    ],
+                    "picks": {
+                      "kind": "named",
+                      "value": [
+                        {
+                          "resolved": [
+                            {
+                              "kind": "body",
+                              "value": "fcstd:model:body#MirrorBase:Shape:MirrorBase.Shape.brp:13%40location1"
+                            }
+                          ],
+                          "target": {
+                            "kind": "feature_result",
+                            "value": "fcstd:design:feature#MirrorBase"
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  "join": false,
+                  "kind": "bodies"
+                },
+                "source_settings": {}
               }
             }
           },
@@ -8083,9 +8330,11 @@
                 "bodies": [
                   "fcstd:model:body#MirrorBase:Shape:MirrorBase.Shape.brp:13%40location1"
                 ],
+                "native_options": {},
                 "origin": {
                   "kind": "base"
                 },
+                "source_settings": {},
                 "tessellations": []
               }
             }
@@ -8126,6 +8375,12 @@
                                 "value": "Edge1"
                               }
                             },
+                            "resolved": [
+                              {
+                                "kind": "edge",
+                                "value": "fcstd:model:edge#ChamferBase:Shape:ChamferBase.Shape.brp:3%40location1"
+                              }
+                            ],
                             "target": {
                               "kind": "native",
                               "value": {
@@ -8198,6 +8453,12 @@
                                 "value": "Edge1"
                               }
                             },
+                            "resolved": [
+                              {
+                                "kind": "edge",
+                                "value": "fcstd:model:edge#DressupBase:Shape:DressupBase.Shape.brp:3%40location1"
+                              }
+                            ],
                             "target": {
                               "kind": "native",
                               "value": {
@@ -8359,9 +8620,114 @@
         {
           "definition": {
             "operation": {
-              "kind": "unresolved",
+              "kind": "sweep",
               "value": {
-                "family": "sweep"
+                "controls": {
+                  "orientation": {
+                    "kind": "frenet"
+                  }
+                },
+                "guides": [],
+                "limits": {},
+                "native_options": {},
+                "output": {
+                  "body": {
+                    "kind": "solid"
+                  },
+                  "boolean": {
+                    "kind": "new_body"
+                  }
+                },
+                "path": {
+                  "at": {
+                    "kind": "current"
+                  },
+                  "native": [
+                    "fcstd:native:property#Sweep:Spine"
+                  ],
+                  "picks": {
+                    "kind": "named",
+                    "value": [
+                      {
+                        "native": {
+                          "codec": "fcstd",
+                          "value": {
+                            "kind": "text",
+                            "value": "Edge1"
+                          }
+                        },
+                        "resolved": [
+                          {
+                            "kind": "edge",
+                            "value": "fcstd:model:edge#SweepSpine:Shape:SweepSpine.Shape.brp:3%40location1"
+                          }
+                        ],
+                        "target": {
+                          "kind": "native",
+                          "value": {
+                            "within": {
+                              "kind": "feature",
+                              "value": "fcstd:design:feature#SweepSpine"
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "native": {
+                          "codec": "fcstd",
+                          "value": {
+                            "kind": "text",
+                            "value": "Edge2"
+                          }
+                        },
+                        "resolved": [
+                          {
+                            "kind": "edge",
+                            "value": "fcstd:model:edge#SweepSpine:Shape:SweepSpine.Shape.brp:5%40location1"
+                          }
+                        ],
+                        "target": {
+                          "kind": "native",
+                          "value": {
+                            "within": {
+                              "kind": "feature",
+                              "value": "fcstd:design:feature#SweepSpine"
+                            }
+                          }
+                        }
+                      }
+                    ]
+                  }
+                },
+                "section": {
+                  "at": {
+                    "kind": "current"
+                  },
+                  "kind": "profile",
+                  "picks": {
+                    "kind": "named",
+                    "value": [
+                      {
+                        "target": {
+                          "kind": "feature_result",
+                          "value": "fcstd:design:feature#SweepSection"
+                        }
+                      }
+                    ]
+                  }
+                },
+                "source_settings": {
+                  "fcstd:Linearize": {
+                    "kind": "bool",
+                    "value": {
+                      "kind": "literal",
+                      "value": false
+                    }
+                  }
+                },
+                "transition": {
+                  "kind": "carried"
+                }
               }
             }
           },
@@ -8377,9 +8743,11 @@
                 "bodies": [
                   "fcstd:model:body#SweepSection:Shape:SweepSection.Shape.brp:3%40location1"
                 ],
+                "native_options": {},
                 "origin": {
                   "kind": "base"
                 },
+                "source_settings": {},
                 "tessellations": []
               }
             }
@@ -8396,9 +8764,11 @@
                 "bodies": [
                   "fcstd:model:body#SweepSpine:Shape:SweepSpine.Shape.brp:6%40location1"
                 ],
+                "native_options": {},
                 "origin": {
                   "kind": "base"
                 },
+                "source_settings": {},
                 "tessellations": []
               }
             }
@@ -8482,9 +8852,98 @@
         {
           "definition": {
             "operation": {
-              "kind": "unresolved",
+              "kind": "shell",
               "value": {
-                "family": "shell"
+                "bodies": {
+                  "at": {
+                    "kind": "current"
+                  },
+                  "native": [
+                    "fcstd:native:property#Thickness:Faces"
+                  ],
+                  "picks": {
+                    "kind": "named",
+                    "value": [
+                      {
+                        "target": {
+                          "kind": "feature_result",
+                          "value": "fcstd:design:feature#ThicknessBase"
+                        }
+                      }
+                    ]
+                  }
+                },
+                "face_meeting": "all",
+                "faces": [],
+                "join": {
+                  "kind": "round"
+                },
+                "native_options": {},
+                "removed": {
+                  "at": {
+                    "kind": "current"
+                  },
+                  "native": [
+                    "fcstd:native:property#Thickness:Faces"
+                  ],
+                  "picks": {
+                    "kind": "named",
+                    "value": [
+                      {
+                        "native": {
+                          "codec": "fcstd",
+                          "value": {
+                            "kind": "text",
+                            "value": "Face6"
+                          }
+                        },
+                        "resolved": [
+                          {
+                            "kind": "face",
+                            "value": "fcstd:model:face#ThicknessBase:Shape:ThicknessBase.Shape.brp:32%40location1"
+                          }
+                        ],
+                        "target": {
+                          "kind": "native",
+                          "value": {
+                            "within": {
+                              "kind": "feature",
+                              "value": "fcstd:design:feature#ThicknessBase"
+                            }
+                          }
+                        }
+                      }
+                    ]
+                  }
+                },
+                "source_settings": {
+                  "fcstd:Mode": {
+                    "kind": "integer",
+                    "value": {
+                      "kind": "literal",
+                      "value": 0
+                    }
+                  },
+                  "fcstd:SelfIntersection": {
+                    "kind": "bool",
+                    "value": {
+                      "kind": "literal",
+                      "value": false
+                    }
+                  }
+                },
+                "thickness": {
+                  "kind": "one_side",
+                  "value": {
+                    "side": {
+                      "kind": "outside"
+                    },
+                    "value": {
+                      "kind": "parameter",
+                      "value": "fcstd:design:parameter#Thickness:Value"
+                    }
+                  }
+                }
               }
             }
           },
@@ -8500,9 +8959,11 @@
                 "bodies": [
                   "fcstd:model:body#ThicknessBase:Shape:ThicknessBase.Shape.brp:34%40location1"
                 ],
+                "native_options": {},
                 "origin": {
                   "kind": "base"
                 },
+                "source_settings": {},
                 "tessellations": []
               }
             }
@@ -9083,7 +9544,8 @@
                     "kind": "text",
                     "value": "4"
                   }
-                ]
+                ],
+                "unplaced": []
               }
             }
           },
@@ -9120,7 +9582,8 @@
                     "kind": "text",
                     "value": "1"
                   }
-                ]
+                ],
+                "unplaced": []
               }
             }
           },
@@ -9231,7 +9694,8 @@
                     "kind": "text",
                     "value": "4"
                   }
-                ]
+                ],
+                "unplaced": []
               }
             }
           },
@@ -9588,6 +10052,8 @@
           }
         }
       ],
+      "programs": [],
+      "publications": [],
       "scopes": [
         {
           "active_arrangements": [],
@@ -9960,7 +10426,6 @@
       "sketches": [
         {
           "id": "fcstd:design:sketch#HoleProfile",
-          "name": "HoleProfile",
           "native_options": {},
           "native_ref": "fcstd:native:object#HoleProfile",
           "owner": "fcstd:design:feature#HoleProfile",
@@ -10002,7 +10467,6 @@
         },
         {
           "id": "fcstd:design:sketch#RevolutionProfile",
-          "name": "RevolutionProfile",
           "native_options": {},
           "native_ref": "fcstd:native:object#RevolutionProfile",
           "owner": "fcstd:design:feature#RevolutionProfile",
@@ -32647,9 +33111,6 @@
         },
         {
           "definition": {
-            "cache": {
-              "kind": "legacy"
-            },
             "direction": {
               "x": 0.7071067811865475,
               "y": 0.0,
@@ -36847,7 +37308,6 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -36859,7 +37319,6 @@
           "attachments": 56,
           "byte_coverage": 1,
           "carrier_census": 34,
-          "design_census": 32,
           "document": 1,
           "drawings": 0,
           "element_maps": 16,
@@ -36884,7 +37343,6 @@
           "applications": "fb94bff1868617f751ae0964f60f2d0764555cb246304c235efc70b8c102bcd6",
           "byte_coverage": "c7a6814089bcb6b9978e34d79241f652ded937c4727ae653e992a27b63ae4cea",
           "carrier_census": "466b31dca1f5b06255772124a515911fff621a125581541b1fc9df9758528a3c",
-          "design_census": "6d0ba291976f86be386f5fa506b5334286138ac256822d9231dbaa948bfd260e",
           "document": "4957b9e1a0b0a6f69e08efc28381f177685047658ba846d3d129c54a33b7d8c6",
           "drawings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "element_maps": "502e289819b5af7a86231d4e380c9dfc07008dab23a86e69461a0f3f796c2364",
@@ -40390,9 +40848,23 @@
       },
       "__elided": "attachment and product-node records are pinned directly; remaining native arena values are omitted and pinned by a digest over their canonical JSON"
     },
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
     "scope": {
       "design": true,
-      "model": true
+      "model": true,
+      "process": false
     },
     "source": {
       "attributes": {
@@ -40478,24 +40950,12 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "feature.operand-not-transferred",
+            "code": "feature.output-not-stated",
             "kind": "feature_history_retained",
             "namespace": "fcstd"
           }
         },
-        "message": "fcstd:design:feature#PartChamfer: resolved edge identities has no complete design projection",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "feature.operand-not-transferred",
-            "kind": "feature_history_retained",
-            "namespace": "fcstd"
-          }
-        },
-        "message": "fcstd:design:feature#PartFillet: resolved edge identities has no complete design projection",
+        "message": "Feature fcstd:design:feature#RevolutionProfile names output bodies fcstd:model:body#RevolutionProfile:Shape:RevolutionProfile.Shape.brp:4%40location1 that no design state identifies as its results.",
         "severity": "warning"
       }
     ],
@@ -40510,7 +40970,7 @@
     ],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []

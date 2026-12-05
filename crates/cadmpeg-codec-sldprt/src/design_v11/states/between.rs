@@ -6,6 +6,7 @@
 
 mod join;
 mod name_order;
+mod resolved;
 #[cfg(test)]
 mod tests;
 
@@ -14,16 +15,17 @@ use std::collections::{BTreeMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::annotations::Annotations;
+use cadmpeg_ir::annotations::{AnnotationBuilder, Annotations, FieldName};
 use cadmpeg_ir::design::configuration::DesignConfiguration;
 use cadmpeg_ir::design::evaluation::{
     ChainBack, Evaluation, EvaluationStatus, HeldState, StateBase,
 };
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::EvaluationId;
+use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::names::{NameEntry, TopoName};
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
 use cadmpeg_ir::document::{CadIr, Topology};
-use cadmpeg_ir::features::{ConfigurationId, FeatureId};
 use cadmpeg_ir::ids::{BodyId, Identity, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_parasolid::deltas::replay::MainLine;
@@ -45,6 +47,7 @@ pub(in crate::design_v11) struct Sources<'a> {
     pub(in crate::design_v11) histories: &'a [FeatureHistory],
     pub(in crate::design_v11) lanes: &'a [FeatureInputLane],
     pub(in crate::design_v11) marks: &'a StoredMarks<'a>,
+    pub(in crate::design_v11) solves: &'a ReplaySolves,
 }
 
 pub(in crate::design_v11) struct Latest<'a> {
@@ -59,6 +62,40 @@ pub(in crate::design_v11) struct Between {
     pub(in crate::design_v11) evaluations: Vec<Evaluation>,
     pub(in crate::design_v11) records: usize,
     pub(in crate::design_v11) annotations: Annotations,
+    /// The operations whose picks resolve in the state before them.
+    pub(in crate::design_v11) resolved: Vec<Resolved>,
+}
+
+pub(in crate::design_v11) struct Resolved {
+    pub(in crate::design_v11) feature: FeatureId,
+    pub(in crate::design_v11) operation: FeatureOperation,
+    /// The state the picks resolve in.
+    at: Evaluated,
+    derived: Vec<FieldName>,
+}
+
+impl Between {
+    /// Keep the resolved picks that read a state of the configuration `active`
+    /// alone, and mark what the decoder derived of them. `others` are the
+    /// states of the part beside those between features.
+    fn settle(&mut self, active: Option<&ConfigurationId>, others: &[Evaluation]) {
+        let elsewhere = others
+            .iter()
+            .chain(&self.evaluations)
+            .filter(|evaluation| evaluation.configuration.as_ref() != active)
+            .filter(|evaluation| evaluation.content.is_some())
+            .map(|evaluation| &evaluation.of)
+            .collect::<HashSet<_>>();
+        self.resolved
+            .retain(|resolved| !elsewhere.contains(&resolved.at));
+        let mut annotations = AnnotationBuilder::resume(std::mem::take(&mut self.annotations));
+        for resolved in &self.resolved {
+            for field in &resolved.derived {
+                annotations.derived_field(&resolved.feature, field.clone());
+            }
+        }
+        self.annotations = annotations.build();
+    }
 }
 
 struct Active<'a> {
@@ -72,10 +109,6 @@ pub(in crate::design_v11) struct Joins<'a> {
 }
 
 impl Joins<'_> {
-    pub(in crate::design_v11) fn native_ref(&self) -> Option<String> {
-        native_ref(self.active.as_ref()?.stored)
-    }
-
     pub(in crate::design_v11) fn earlier(&self, feature: &FeatureId) -> bool {
         self.active
             .as_ref()
@@ -143,6 +176,8 @@ pub(in crate::design_v11) fn states(
         ctx,
         names,
         definition: scope.definition,
+        features: scope.features,
+        solves: sources.solves,
     };
     let mut between = Between::default();
     let mut output = Output {
@@ -191,7 +226,7 @@ pub(in crate::design_v11) fn states(
     }
 
     let timeline = name_order::Timeline::new(scope.features);
-    for evaluation in latest.evaluations {
+    for evaluation in latest.evaluations.iter_mut() {
         let (Some(configuration), Some(content)) = (&evaluation.configuration, &evaluation.content)
         else {
             continue;
@@ -218,7 +253,6 @@ pub(in crate::design_v11) fn states(
         let Some(stored) = sources.marks.get(&key) else {
             continue;
         };
-        evaluation.native_ref = native_ref(stored);
         let configuration_index = index(Some(&configuration.id))?;
         let Some(mut joined) = joined(&configuration_index, stored, sources.lanes) else {
             if has_earlier_marks(stored) {
@@ -273,6 +307,7 @@ pub(in crate::design_v11) fn states(
             .losses
             .extend(timeline.project(evaluation, &mut output.between.evaluations[start..]));
     }
+    between.settle(scope.active, latest.evaluations);
     between.records += between
         .evaluations
         .iter()
@@ -280,13 +315,6 @@ pub(in crate::design_v11) fn states(
         .map(|content| content.delta.names.len())
         .sum::<usize>();
     Ok(between)
-}
-
-fn native_ref(stored: &StoredSite<'_>) -> Option<String> {
-    stored
-        .chain
-        .as_ref()
-        .map(|chain| format!("PMARK {}", chain.current))
 }
 
 fn configuration_site<'a>(
@@ -298,7 +326,9 @@ fn configuration_site<'a>(
         .histories
         .iter()
         .flat_map(|history| &history.configurations)
-        .find(|record| Some(&record.id) == configuration.native_ref.as_ref())
+        .find(|record| {
+            Some(record.id.as_str()) == configuration.native_ref.as_ref().map(Identity::as_str)
+        })
         .and_then(crate::records::Configuration::partition_index)
         .and_then(|index| usize::try_from(index).ok());
     let partitions = || {
@@ -432,6 +462,9 @@ struct Reader<'a, 'c> {
     ctx: &'a DecodeContext<'c>,
     names: &'a Names<'a>,
     definition: &'a ProductDefinitionId,
+    /// The timeline.
+    features: &'a [Feature],
+    solves: &'a ReplaySolves,
 }
 
 impl Reader<'_, '_> {
@@ -485,10 +518,8 @@ impl Reader<'_, '_> {
         } else {
             end
         };
-        let solves = (joined.states.len() > 1).then(ReplaySolves::default);
-        let read = |transmit: &[u8], mark: u32, prefix: &Prefix| {
-            self.read(site, transmit, mark, prefix, solves.as_ref())
-        };
+        let read =
+            |transmit: &[u8], mark: u32, prefix: &Prefix| self.read(site, transmit, mark, prefix);
         self.replay(end, &line, &primary, &mut joined, read, output)?;
         Ok(joined.unread)
     }
@@ -499,14 +530,13 @@ impl Reader<'_, '_> {
         transmit: &[u8],
         mark: u32,
         prefix: &Prefix,
-        solves: Option<&ReplaySolves>,
     ) -> Result<Result<Read, String>, CodecError> {
         let decoded = match crate::decode::replayed_states::decode_state(
             self.ctx,
             site.section,
             site.qualifier.as_deref(),
             transmit,
-            solves,
+            self.solves,
         )? {
             Ok(decoded) => decoded,
             Err(reason) => return Ok(Err(reason)),
@@ -562,60 +592,65 @@ impl Reader<'_, '_> {
                 continue;
             };
             let id = evaluation_id(end.configuration, &feature);
-            let (content, annotations) =
-                if changed {
-                    let state = match replay.transmit() {
-                        Ok(transmit) => match read(&transmit, mark, &joined.prefix)? {
-                            Ok(state) => state,
-                            Err(reason) => {
-                                joined.unread.feature(
-                                    &format!("their state does not decode ({reason})"),
-                                    &feature,
-                                );
-                                continue;
-                            }
-                        },
-                        Err(error) => {
+            let (content, annotations) = if changed {
+                let state = match replay.transmit() {
+                    Ok(transmit) => match read(&transmit, mark, &joined.prefix)? {
+                        Ok(state) => state,
+                        Err(reason) => {
                             joined.unread.feature(
-                                &format!("the replay writes no transmit of their state ({error})"),
+                                &format!("their state does not decode ({reason})"),
                                 &feature,
                             );
                             continue;
                         }
-                    };
-                    admit_state(self.ctx, depth)?;
-                    let chain = match &mut chain {
-                        Some(chain) => chain,
-                        None => chain
-                            .insert(ChainBack::new(end.base.clone(), end.held.state(self.ctx)?)),
-                    };
-                    let content = chain.push(id.clone(), state.held);
-                    annotate_losses(&id, mark, state.losses, output.losses)?;
-                    changed = false;
-                    generated = None;
-                    (content, state.annotations)
-                } else {
-                    admit_state(self.ctx, depth)?;
-                    let chain = match &mut chain {
-                        Some(chain) => chain,
-                        None => chain
-                            .insert(ChainBack::new(end.base.clone(), end.held.state(self.ctx)?)),
-                    };
-                    let generated = generated
-                        .get_or_insert_with(|| generated_names(chain.names(), &joined.prefix));
-                    let cutoff = joined.prefix.cutoff(mark);
-                    let mut clear = Vec::new();
-                    while generated.first_key_value().is_some_and(|(rank, _)| {
-                        rank.zip(cutoff)
-                            .is_none_or(|(Reverse(rank), cutoff)| rank > cutoff)
-                    }) {
-                        if let Some((_, entities)) = generated.pop_first() {
-                            clear.extend(entities);
-                        }
+                    },
+                    Err(error) => {
+                        joined.unread.feature(
+                            &format!("the replay writes no transmit of their state ({error})"),
+                            &feature,
+                        );
+                        continue;
                     }
-                    (chain.push_shared(id.clone(), clear), Annotations::default())
                 };
+                admit_state(self.ctx, depth)?;
+                let chain = match &mut chain {
+                    Some(chain) => chain,
+                    None => {
+                        chain.insert(ChainBack::new(end.base.clone(), end.held.state(self.ctx)?))
+                    }
+                };
+                let content = chain.push(id.clone(), state.held);
+                annotate_losses(&id, mark, state.losses, output.losses)?;
+                changed = false;
+                generated = None;
+                (content, state.annotations)
+            } else {
+                admit_state(self.ctx, depth)?;
+                let chain = match &mut chain {
+                    Some(chain) => chain,
+                    None => {
+                        chain.insert(ChainBack::new(end.base.clone(), end.held.state(self.ctx)?))
+                    }
+                };
+                let generated = generated
+                    .get_or_insert_with(|| generated_names(&chain.state().names, &joined.prefix));
+                let cutoff = joined.prefix.cutoff(mark);
+                let mut clear = Vec::new();
+                while generated.first_key_value().is_some_and(|(rank, _)| {
+                    rank.zip(cutoff)
+                        .is_none_or(|(Reverse(rank), cutoff)| rank > cutoff)
+                }) {
+                    if let Some((_, entities)) = generated.pop_first() {
+                        clear.extend(entities);
+                    }
+                }
+                (chain.push_shared(id.clone(), clear), Annotations::default())
+            };
 
+            if let Some(chain) = &chain {
+                let resolved = self.resolved(end, &feature, chain.state());
+                output.between.resolved.extend(resolved);
+            }
             let mut held = HashSet::new();
             topology_ids(&content.delta.records, |record| {
                 held.insert(record.as_str().to_owned());
@@ -634,12 +669,31 @@ impl Reader<'_, '_> {
                 of: Evaluated::State(Position::After(Member::Feature(feature))),
                 status: end.status,
                 content: Some(content),
-                native_ref: Some(format!("PMARK {mark}")),
+                native_ref: None,
             });
             depth += 1;
         }
         joined.refuse("the replay does not reach their mark");
         Ok(())
+    }
+}
+
+impl Reader<'_, '_> {
+    /// The feature after `feature` where it reads `state`, the active
+    /// configuration's, and a pick of it resolves there.
+    fn resolved(&self, end: &End<'_>, feature: &FeatureId, state: &HeldState) -> Option<Resolved> {
+        if end.status != EvaluationStatus::Current || matches!(end.base, StateBase::Evaluation(_)) {
+            return None;
+        }
+        let index = self.features.iter().position(|held| &held.id == feature)?;
+        let next = self.features.get(index.checked_add(1)?)?;
+        let (operation, derived) = resolved::resolved(&next.definition.operation, state)?;
+        Some(Resolved {
+            feature: next.id.clone(),
+            operation,
+            at: Evaluated::State(Position::After(Member::Feature(feature.clone()))),
+            derived,
+        })
     }
 }
 

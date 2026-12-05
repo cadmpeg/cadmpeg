@@ -16,7 +16,6 @@ use crate::math::portable::Portable;
 use cadmpeg_core::convert::f64_from_index;
 use std::cmp::Ordering;
 
-use crate::features::geometry::{FinitePoint3, FiniteVector3};
 use crate::geometry::helix::HelixCurveConstruction;
 use crate::geometry::laws::{LawExpression, LawFormula};
 use crate::geometry::nurbs::bezier::{homogeneous_spans, positive_controls};
@@ -38,6 +37,7 @@ use crate::scalar::{
 use crate::topology::{IncreasingParameterInterval, ParameterInterval};
 use crate::transform::Transform;
 use crate::units::{FinitePoint2, FiniteVector, UnitVector3};
+use crate::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit, WorkBudget};
 use cadmpeg_core::CodecError;
 
@@ -1282,14 +1282,18 @@ pub fn nurbs_surface_parameter_near_point<'ctx, 'arena: 'ctx>(
             }
         };
         let distance = |left: Point3| left.distance(point);
+        // Without a work charge to keep, an accepted candidate's local
+        // evaluation serves the next iteration's partials, and a candidate
+        // at the current parameters, which no step accepts, is not
+        // evaluated again.
+        let reuse = !matches!(admission, admission::EvaluationAdmission::WorkSlice(_));
+        let mut accepted_local = None;
         for _ in 0..MAX_ITERATIONS {
-            let Some(partials) = finite_or_refusal(nurbs_surface_partials(
-                admission,
-                surface,
-                parameters.u,
-                parameters.v,
-            ))?
-            else {
+            let partials = match accepted_local.take() {
+                Some(local) => nurbs_surface_local_partials(admission, &local),
+                None => nurbs_surface_partials(admission, surface, parameters.u, parameters.v),
+            };
+            let Some(partials) = finite_or_refusal(partials)? else {
                 return Ok(None);
             };
             let current_distance = distance(partials.point.get());
@@ -1313,18 +1317,21 @@ pub fn nurbs_surface_parameter_near_point<'ctx, 'arena: 'ctx>(
                     u_domain.project(ExtendedReal::stepped(u, scale, step_u)),
                     v_domain.project(ExtendedReal::stepped(v, scale, step_v)),
                 );
-                let Some(candidate_point) =
-                    finite_or_refusal(crate::eval::decode::nurbs_surface_point(
-                        admission,
-                        surface,
-                        candidate.u,
-                        candidate.v,
-                    ))?
+                if reuse
+                    && candidate.u.to_bits() == parameters.u.to_bits()
+                    && candidate.v.to_bits() == parameters.v.to_bits()
+                {
+                    scale = scale.halved();
+                    continue;
+                }
+                let Some((candidate_point, local)) =
+                    finite_or_refusal(near_point_candidate(admission, surface, candidate, reuse))?
                 else {
                     return Ok(None);
                 };
                 if distance(candidate_point.get()) < current_distance {
                     parameters = candidate;
+                    accepted_local = local;
                     accepted = true;
                     break;
                 }
@@ -1337,6 +1344,38 @@ pub fn nurbs_surface_parameter_near_point<'ctx, 'arena: 'ctx>(
         Ok(Some(parameters))
     })()
     .or_else(EvaluationRefusal::absent)
+}
+
+/// A line-search candidate's point, with its local evaluation when `keep`
+/// asks for it. Kept or not, the point is [`decode::nurbs_surface_point`]'s;
+/// only an admission that charges no work keeps the local evaluation.
+fn near_point_candidate<'a, 'ctx, 'arena: 'ctx>(
+    admission: admission::EvaluationAdmission<'ctx, 'arena>,
+    surface: &'a NurbsSurface,
+    candidate: FinitePoint2,
+    keep: bool,
+) -> Result<(FinitePoint3, Option<NurbsSurfaceLocal<'a>>), EvaluationFailure<Point3>> {
+    if !keep {
+        return decode::nurbs_surface_point(admission, surface, candidate.u, candidate.v)
+            .map(|point| (point, None));
+    }
+    let scratch = decode::Scratch::new(admission);
+    let result = nurbs_surface_local(&scratch, surface, candidate.u, candidate.v).map(|local| {
+        let [x, y, z] = local.point;
+        (FinitePoint3::from_coordinates(x, y, z), Some(local))
+    });
+    scratch.settle(result)
+}
+
+/// [`nurbs_surface_partials`] at the parameters of `local`, for an admission
+/// that charges no work.
+fn nurbs_surface_local_partials(
+    admission: admission::EvaluationAdmission<'_, '_>,
+    local: &NurbsSurfaceLocal<'_>,
+) -> Result<SurfacePartials<FinitePoint3, FiniteVector3>, EvaluationFailure<Point3>> {
+    let scratch = decode::Scratch::new(admission);
+    let result = local.first_order(&scratch).partials();
+    scratch.settle(result)
 }
 
 /// Find a NURBS surface parameter pair whose image is within `tolerance` of
@@ -1541,7 +1580,7 @@ fn homogeneous_curve_sum(
 /// stored interval, or the effective knot domain of a clamped NURBS curve.
 /// Validation checks such an edge's vertices at its ends, and a writer that
 /// states the edge's range seeds its inversions from them.
-pub fn bounded_curve_domain(curve: &crate::geometry::Curve) -> Option<[f64; 2]> {
+pub(crate) fn bounded_curve_domain(curve: &crate::geometry::Curve) -> Option<[f64; 2]> {
     if let Some(range) = curve.parameter_range {
         return Some(range.endpoints());
     }
@@ -2084,22 +2123,13 @@ pub fn nurbs_pcurve_uv(
 /// the boundary-frame invariant of a fitted offset relation; it does not assert
 /// pointwise equality between independently fitted interior parameterizations.
 pub fn fitted_nurbs_offset_frame_distance(
-    source: &crate::sketches::SketchGeometry,
-    result: &crate::sketches::SketchGeometry,
+    source: &crate::geometry::pcurve::PcurveNurbs,
+    result: &crate::geometry::pcurve::PcurveNurbs,
     linear_tolerance: f64,
 ) -> Option<FiniteReal> {
-    use crate::sketches::SketchGeometryDefinition;
-
     if !linear_tolerance.is_finite() || linear_tolerance < 0.0 {
         return None;
     }
-    let (
-        SketchGeometryDefinition::Nurbs { curve: source },
-        SketchGeometryDefinition::Nurbs { curve: result },
-    ) = (source.definition(), result.definition())
-    else {
-        return None;
-    };
     if source.periodic() || result.periodic() {
         return None;
     }
@@ -2800,17 +2830,22 @@ fn nurbs_surface_first_order(
     scratch
         .admission
         .independent_cost(nurbs_surface_partials_evaluation_cost(surface))?;
-    let result = (|| {
-        let local = nurbs_surface_local(scratch, surface, u_at, v_at)?;
-        let [x, y, z] = local.point;
-        Ok(SurfaceFirstOrder {
+    let result =
+        nurbs_surface_local(scratch, surface, u_at, v_at).map(|local| local.first_order(scratch));
+    scratch.settle(result)
+}
+
+impl NurbsSurfaceLocal<'_> {
+    /// The point with its first partials.
+    fn first_order(&self, scratch: &decode::Scratch<'_, '_>) -> SurfaceFirstOrder {
+        let [x, y, z] = self.point;
+        SurfaceFirstOrder {
             point: FinitePoint3::from_coordinates(x, y, z),
-            first: local
+            first: self
                 .first(scratch)
                 .map(|first| first.lanes.map(finite_vector)),
-        })
-    })();
-    scratch.settle(result)
+        }
+    }
 }
 
 /// A NURBS surface's point with its first and second partials at `(u, v)`,
@@ -4875,6 +4910,7 @@ fn model_curve_point_by_id_inner(
         }
         ProceduralCurveDefinition::SurfaceCurve {
             family: crate::geometry::surface_curves::SurfaceCurveFamily::Parametric { context, .. },
+            ..
         } if curve.geometry.solved_cache().is_none() => {
             let mut sides = context
                 .sides()
@@ -7113,7 +7149,11 @@ fn cacheless_law_sweep_differentials(
 > {
     let no_value = EvaluationFailure::NoValue;
     let unreached = |failure: EvaluationFailure<()>| failure.map(|()| UNREACHED_POINT);
-    let form = construction.cache.form().ok_or(no_value)?;
+    let form = construction
+        .cache
+        .as_ref()
+        .and_then(crate::geometry::legacy_cache::CacheContract::form)
+        .ok_or(no_value)?;
     let parameterization = form.cache.parameterization().ok_or(no_value)?;
     let path_origin = straight_sweep_path_origin(admission, index, spine).map_err(unreached)?;
     let SweepSurfaceLayout::LawDriven {
@@ -7434,7 +7474,8 @@ fn sweep_has_current_cache(
 ) -> bool {
     construction
         .cache
-        .form()
+        .as_ref()
+        .and_then(crate::geometry::legacy_cache::CacheContract::form)
         .is_some_and(|form| revision_surface_tail_has_current_cache(&form.cache))
 }
 

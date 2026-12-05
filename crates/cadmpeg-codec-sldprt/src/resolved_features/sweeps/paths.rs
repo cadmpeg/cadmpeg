@@ -2,11 +2,12 @@ use super::super::sketch_lists::{
     curve_form, identifier_trailer_line, off_chord_arc, point_record_index_basis_loss, CurveForm,
     ListedRecord, SketchRecordLists,
 };
+use crate::design_read::sketches::{SketchGeometry, SketchGeometryDefinition};
+use crate::design_read::spatial_sketches::SpatialSketchGeometry;
 use crate::layout::{sketch_record_head as head, wide_spatial_marker_coordinate_prefix as xyz};
 use crate::records::FeatureInputLane;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::math::{Point2, Point3};
-use cadmpeg_ir::sketches::{SketchGeometry, SketchGeometryDefinition, SpatialSketchGeometry};
 
 const PATH_JOIN_TOLERANCE_MM: f64 = 1.0e-7;
 // resource-cap: MAX_SWEEP_PATH_CURVES = 4
@@ -187,8 +188,8 @@ pub(super) fn spatial(
         let start = coordinate(start)?;
         let end = coordinate(end)?;
         let geometry = SpatialSketchGeometry::try_line_from_parts(
-            cadmpeg_ir::features::geometry::FinitePoint3::new(start)?,
-            cadmpeg_ir::features::geometry::FinitePoint3::new(end)?,
+            cadmpeg_ir::units::FinitePoint3::new(start)?,
+            cadmpeg_ir::units::FinitePoint3::new(end)?,
         )
         .ok()?;
         if curves.len() == MAX_SWEEP_PATH_CURVES {
@@ -245,8 +246,7 @@ fn point3_at(payload: &[u8], offset: usize) -> Option<Point3> {
         View::f64_le_at(payload, offset + 8)? * 1000.0,
         View::f64_le_at(payload, offset + 16)? * 1000.0,
     );
-    cadmpeg_ir::features::geometry::FinitePoint3::new(point)
-        .map(cadmpeg_ir::features::geometry::FinitePoint3::get)
+    cadmpeg_ir::units::FinitePoint3::new(point).map(cadmpeg_ir::units::FinitePoint3::get)
 }
 
 fn coincident(left: Point3, right: Point3) -> bool {

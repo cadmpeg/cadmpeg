@@ -1107,20 +1107,6 @@ fn an_impl_on_the_line_of_a_test_module_is_unread() {
     );
 }
 
-/// A fixture whose `crates/cadmpeg-ir/src/features.rs` holds `source`.
-///
-/// The census derives its null-refusing shims from the repository's own
-/// sources, so a fixture that reads through one names a shim that file
-/// declares.
-fn features(name: &str, source: &str, extra: &[(&str, &str)]) -> Fixture {
-    let mut files = vec![
-        ("crates/cadmpeg-ir/src/lib.rs", "mod features;"),
-        ("crates/cadmpeg-ir/src/features.rs", source),
-    ];
-    files.extend_from_slice(extra);
-    Fixture::new(name, &files)
-}
-
 /// A fixture whose `crates/cadmpeg-ir/src/features/<module>.rs` holds
 /// `source`: the module in which the repository declares the shim the
 /// fixture reads through.
@@ -1180,73 +1166,18 @@ fn a_newtype_struct_leaves_the_absence_of_its_option_to_its_holders() {
     );
 }
 
-const SWEEP_SECTION: &str = r#"
-        cadmpeg_core::named_optional_field!(deserialize_wall_thickness, String, "value");
-        #[derive(Deserialize)]
-        #[serde(TAGGING)]
-        pub enum SweepSection {
-            VARIANT
-            Unresolved(#[serde(deserialize_with = "deserialize_wall_thickness")] Option<String>),
-            Profile(u32),
-        }
-    "#;
-
-fn sweep_section(name: &str, tagging: &str, variant: &str) -> Fixture {
-    feature_module(
-        name,
-        "sweeps",
-        &SWEEP_SECTION
-            .replace("TAGGING", tagging)
-            .replace("VARIANT", variant),
-    )
-}
-
-#[test]
-fn an_adjacently_tagged_newtype_variant_reads_an_absent_content_as_none() {
-    let adjacent = r#"tag = "kind", content = "value""#;
-    let offenders = sweep_section("adjacent-content", adjacent, "").offenders();
-    assert!(offenders.is_empty(), "{offenders:#?}");
-
-    let no_default = "SweepSection.<tuple field> reads the absent key as its one spelling of None but states no default";
-    assert_one_offender(
-        &sweep_section("external-content", "deny_unknown_fields", ""),
-        no_default,
-    );
-    assert_one_offender(
-        &sweep_section(
-            "adjacent-variant-reader",
-            adjacent,
-            r#"#[serde(deserialize_with = "read_unresolved")]"#,
-        ),
-        no_default,
-    );
-}
-
-#[test]
-fn a_hand_written_key_names_its_own_reading_type() {
-    let source = SWEEP_SECTION
-        .replace("TAGGING", r#"tag = "kind", content = "value""#)
-        .replace("VARIANT", "")
-        .replace("SweepSection", "OtherSection");
-    assert_one_offender(
-        &feature_module("unlisted-hand-written-key", "sweeps", &source),
-        "OtherSection.<tuple field> cadmpeg_ir::features::sweeps::OtherSection writes no keys of its own and no single container attribute routes a read through it",
-    );
-}
-
-const FEATURE_ROW: &str = r#"
-        pub(crate) mod serialization;
+const DOCUMENT_READ: &str = r#"
         cadmpeg_core::named_optional_field!(deserialize_name, String, "name");
         #[derive(Deserialize)]
-        pub(crate) struct FeatureRowWire {
+        pub(crate) struct CadIrReadWire {
             #[serde(default, deserialize_with = "deserialize_name")]
             name: Option<String>,
         }
     "#;
 
-const FEATURE_WRITE: &str = r#"
+const DOCUMENT_WRITE: &str = r#"
         #[derive(Serialize)]
-        pub(crate) struct FeatureWriteWire<'a> {
+        pub(crate) struct CadIrWriteWire<'a> {
             #[serde(skip_serializing_if = "Option::is_none")]
             name: &'a Option<String>,
         }
@@ -1254,26 +1185,31 @@ const FEATURE_WRITE: &str = r#"
 
 #[test]
 fn a_listed_writer_is_found_in_its_own_module() {
-    let offenders = features(
+    let offenders = Fixture::new(
         "listed-writer",
-        FEATURE_ROW,
-        &[(
-            "crates/cadmpeg-ir/src/features/serialization.rs",
-            FEATURE_WRITE,
-        )],
+        &[
+            ("crates/cadmpeg-ir/src/lib.rs", "mod document;"),
+            (
+                "crates/cadmpeg-ir/src/document.rs",
+                &format!("{DOCUMENT_READ}{DOCUMENT_WRITE}"),
+            ),
+        ],
     )
     .offenders();
     assert!(offenders.is_empty(), "{offenders:#?}");
 
     assert_one_offender(
-        &features(
+        &Fixture::new(
             "listed-writer-elsewhere",
-            &format!("{FEATURE_ROW}pub(crate) mod wire;"),
             &[
-                ("crates/cadmpeg-ir/src/features/serialization.rs", ""),
-                ("crates/cadmpeg-ir/src/features/wire.rs", FEATURE_WRITE),
+                ("crates/cadmpeg-ir/src/lib.rs", "mod document;"),
+                (
+                    "crates/cadmpeg-ir/src/document.rs",
+                    &format!("{DOCUMENT_READ}pub(crate) mod wire;"),
+                ),
+                ("crates/cadmpeg-ir/src/document/wire.rs", DOCUMENT_WRITE),
             ],
         ),
-        "FeatureRowWire.name serialization::FeatureWriteWire, named from cadmpeg_ir::features::FeatureRowWire, resolves to no one declaration",
+        "CadIrReadWire.name CadIrWriteWire, named from cadmpeg_ir::document::CadIrReadWire, resolves to no one declaration",
     );
 }

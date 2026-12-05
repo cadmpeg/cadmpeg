@@ -502,6 +502,8 @@
           }
         }
       ],
+      "programs": [],
+      "publications": [],
       "scopes": [
         {
           "active_arrangements": [],
@@ -1017,7 +1019,6 @@
       "sketches": [
         {
           "id": "alibre:step:sketch#165",
-          "name": "S1",
           "native_options": {},
           "owner": "alibre:step:feature#199",
           "plane": {
@@ -1085,7 +1086,6 @@
         },
         {
           "id": "alibre:step:sketch#166",
-          "name": "S2",
           "native_options": {},
           "owner": "alibre:step:feature#201",
           "plane": {
@@ -5777,7 +5777,6 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -6055,9 +6054,23 @@
         "wire_topologies": []
       }
     },
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
     "scope": {
       "design": true,
-      "model": true
+      "model": true,
+      "process": false
     },
     "source": {
       "attributes": {
@@ -6224,7 +6237,7 @@
     "notes": [],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []
@@ -7108,7 +7121,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "5e30e57c3c6b23bf1b1094b647e0e4fadfff9991eef00b54edeb0d466c6a73d1",
+    "content_digest": "3aa9e3299169079176448026fbf45b08ead3345c14628bf9d3d4eba5d14d828f",
     "decode_digest": "fd43d82345eca4cb065d5390bd60c7d3569f6428dedb0baa639986feebfc3f46",
     "file_digests": {},
     "retained_records": {

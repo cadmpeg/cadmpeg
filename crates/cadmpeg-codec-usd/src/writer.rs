@@ -80,7 +80,7 @@ const GROUP_FAMILY: &str = "triangleGroup";
 /// Topology, geometry carriers, tessellations, and appearances are
 /// `Reported`: [`plan`] charges a loss for each record no prim carries.
 const COVERAGE: ArenaDispositions = {
-    use ArenaDisposition::{Ignored, Omitted, Reported, Written};
+    use ArenaDisposition::{Omitted, Reported, Written};
     ArenaDispositions {
         bodies: Reported,
         regions: Reported,
@@ -98,26 +98,11 @@ const COVERAGE: ArenaDispositions = {
         procedural_surfaces: Omitted,
         procedural_curves: Omitted,
         assets: Written,
-        features: Omitted,
-        feature_input_topologies: Omitted,
-        feature_result_topologies: Omitted,
-        configurations: Omitted,
-        parameters: Omitted,
-        sketches: Omitted,
-        sketch_entities: Omitted,
-        sketch_constraints: Omitted,
-        spatial_sketches: Omitted,
-        spatial_sketch_entities: Omitted,
-        spatial_sketch_constraints: Omitted,
-        spreadsheets: Omitted,
         product_definitions: Written,
         occurrences: Written,
-        assembly_joints: Reported,
         drawings: Omitted,
-        semantic_annotations: Omitted,
         tessellations: Reported,
         point_clouds: Omitted,
-        history_bodies: Ignored,
         appearances: Reported,
         appearance_bindings: Reported,
         attributes: Omitted,
@@ -137,20 +122,14 @@ const COVERAGE: ArenaDispositions = {
             features: Reported,
             ..cadmpeg_ir::codec::write::DesignArenaDispositions::uniform(Omitted)
         },
+        process: cadmpeg_ir::codec::write::ProcessArenaDispositions::uniform(Omitted),
     }
 };
 
 /// The loss of the design records the writer does not write: design
-/// features other than joints, except those that restate a model feature,
-/// whose arena the write omits, and the design state of scopes. A
+/// features other than joints, and the design state of scopes. A
 /// container only groups features, so its features account for it.
 fn design_losses(ir: &CadIr) -> Option<LossNote> {
-    let restated: BTreeSet<&str> = ir
-        .model
-        .features
-        .iter()
-        .map(|feature| feature.id.as_str())
-        .collect();
     let features = ir
         .design
         .features
@@ -159,7 +138,7 @@ fn design_losses(ir: &CadIr) -> Option<LossNote> {
             !matches!(
                 feature.definition.operation,
                 cadmpeg_ir::design::feature::FeatureOperation::Joint(_)
-            ) && !restated.contains(feature.id.as_str())
+            )
         })
         .count();
     let scopes = ir
@@ -242,23 +221,23 @@ pub(crate) fn plan(
         ));
     }
     let members = writer.package.take().unwrap_or_default();
-    let body = ExportBody {
-        bytes: text.into_bytes(),
-        synthesis_cause: None,
-        census: cadmpeg_ir::report::export::EntityCensus {
-            basis: cadmpeg_ir::report::export::CensusBasis::IrArenas,
-            counts: written.census(),
-        },
-        write_path: WritePath::Synthesized {
-            consumption: Consumption::NotConsumed,
-        },
-        coverage: ArenaCoverage::Declared(COVERAGE),
+    let body = {
         // A USD layer holds no native record of any format.
-        native: NativeDispositions::dropped("which the USD writer does not write"),
-        losses,
-        notes: vec![format!("USDA {version} text layer, {}", units_note(metres))],
-        written_row: None,
-        annotations: None,
+        let mut body = ExportBody::new(
+            text.into_bytes(),
+            cadmpeg_ir::report::export::EntityCensus {
+                basis: cadmpeg_ir::report::export::CensusBasis::IrArenas,
+                counts: written.census(),
+            },
+            WritePath::Synthesized {
+                consumption: Consumption::NotConsumed,
+            },
+            ArenaCoverage::Declared(COVERAGE),
+            NativeDispositions::dropped("which the USD writer does not write"),
+        );
+        body.losses = losses;
+        body.notes = vec![format!("USDA {version} text layer, {}", units_note(metres))];
+        body
     };
     Ok((body, members))
 }
@@ -269,6 +248,14 @@ pub(crate) fn units_note(metres: f64) -> String {
         "metre units".to_owned()
     } else {
         format!("{} metres per unit", real(metres))
+    }
+}
+
+fn canonical_zero(value: f64) -> f64 {
+    if value == 0.0 {
+        0.0
+    } else {
+        value
     }
 }
 
@@ -301,6 +288,8 @@ struct Unwritten {
     reduced_appearances: BTreeSet<String>,
     /// Texture paths that the output names but does not hold.
     external_textures: BTreeSet<String>,
+    /// Occurrences of an external definition with no path to reference.
+    references: BTreeSet<String>,
     rounded_points: usize,
     free_carriers: usize,
     /// Joints with no `UsdPhysics` form or with bodies that are not written
@@ -430,9 +419,7 @@ struct Writer<'ir> {
     /// Names of the prims that enclose the prim being written.
     stack: Vec<String>,
     occurrence_active: Vec<bool>,
-    overridden_world: Vec<bool>,
     ambiguous_occurrences: BTreeSet<OccurrenceId>,
-    unknown_world: BTreeSet<OccurrenceId>,
     /// The prim path of each written occurrence.
     paths: BTreeMap<cadmpeg_ir::ids::OccurrenceId, String>,
     /// The prim path of each relationship-target placeholder.
@@ -620,9 +607,7 @@ impl<'ir> Writer<'ir> {
             owned,
             stack: Vec::new(),
             occurrence_active: Vec::new(),
-            overridden_world: Vec::new(),
             ambiguous_occurrences,
-            unknown_world: BTreeSet::new(),
             paths: BTreeMap::new(),
             target_paths: BTreeMap::new(),
             physics: physics::Plan::new(ir, millimetres_per_unit),
@@ -809,8 +794,6 @@ impl<'ir> Writer<'ir> {
         self.unwritten.cut_links = cut.links;
         self.unwritten.cut_links.extend(cut.needing.iter().cloned());
         self.unwritten.solver_properties += unresolved + self.physics.unwritten_settings;
-        self.unwritten.joints += self.physics.unwritten_joints;
-        self.unwritten.joint_properties += self.physics.unwritten_joint_properties;
         let mut header = Emitter::default();
         header.line(&format!("#usda {}", self.version));
         header.line("(");
@@ -895,7 +878,6 @@ impl<'ir> Writer<'ir> {
         let mut path = ancestors.to_vec();
         path.push(occurrence);
         let mut expand = !occurrence.overrides.is_empty();
-        let mut overridden = self.overridden_world.last().copied().unwrap_or(false);
         for (at, ancestor) in ancestors.iter().enumerate().rev() {
             for nested in &ancestor.overrides {
                 let ids = nested
@@ -915,7 +897,6 @@ impl<'ir> Writer<'ir> {
                 if ids.len() == below.len() && ids.iter().zip(below).all(|(a, b)| *a == &b.id) {
                     if nested.transform.is_some() {
                         effective.to_mut().transform = nested.transform;
-                        overridden = true;
                     }
                     if nested.suppressed.is_some() {
                         effective.to_mut().suppressed = nested.suppressed;
@@ -926,11 +907,19 @@ impl<'ir> Writer<'ir> {
                 }
             }
         }
-        let occurrence = effective.as_ref();
-        self.overridden_world.push(overridden);
-        if overridden {
-            self.unknown_world.insert(occurrence.id.clone());
+        let definition = self
+            .ir
+            .model
+            .product_definitions
+            .iter()
+            .find(|candidate| candidate.id == occurrence.prototype);
+        // The root prim stands for the root definition, which nothing places.
+        if definition
+            .is_some_and(|prototype| prototype.active == Some(false) && !prototype.is_root())
+        {
+            effective.to_mut().suppressed = Some(true);
         }
+        let occurrence = effective.as_ref();
         let active = self.occurrence_active.last().copied().unwrap_or(true)
             && occurrence.suppressed != Some(true);
         self.occurrence_active.push(active);
@@ -969,12 +958,6 @@ impl<'ir> Writer<'ir> {
                 quoted(occurrence.name.as_deref().unwrap_or_default())
             ));
         }
-        let definition = self
-            .ir
-            .model
-            .product_definitions
-            .iter()
-            .find(|candidate| candidate.id == occurrence.prototype);
         match definition.map(|definition| &definition.storage) {
             Some(Storage::External(document)) => {
                 if let Some(path) = &document.path {
@@ -989,6 +972,10 @@ impl<'ir> Writer<'ir> {
                         "prepend references = {}{target}",
                         asset(path.as_str())
                     ));
+                } else {
+                    self.unwritten
+                        .references
+                        .insert(occurrence.id.as_str().to_owned());
                 }
             }
             Some(_) => {
@@ -1052,7 +1039,6 @@ impl<'ir> Writer<'ir> {
                     if named_as(body, occurrence.name.as_deref().unwrap_or("Occurrence")) {
                         self.body(body, names, &placement, Some(&name));
                         self.stack.pop();
-                        self.overridden_world.pop();
                         self.occurrence_active.pop();
                         return;
                     }
@@ -1062,7 +1048,6 @@ impl<'ir> Writer<'ir> {
                 {
                     self.mesh(mesh, &name, None, &placement, &[]);
                     self.stack.pop();
-                    self.overridden_world.pop();
                     self.occurrence_active.pop();
                     return;
                 }
@@ -1111,7 +1096,6 @@ impl<'ir> Writer<'ir> {
         }
         self.out.close();
         self.stack.pop();
-        self.overridden_world.pop();
         self.occurrence_active.pop();
     }
 
@@ -1168,7 +1152,7 @@ impl<'ir> Writer<'ir> {
             Meshed::Definition { definition, .. } => {
                 !self.definition_meshes.contains_key(definition)
             }
-            Meshed::Display { .. } | Meshed::Pmi { .. } | Meshed::Unresolved => true,
+            Meshed::Display { .. } | Meshed::Presentation { .. } | Meshed::Unresolved => true,
         }
     }
 
@@ -1226,7 +1210,7 @@ impl<'ir> Writer<'ir> {
             .model
             .product_definitions
             .iter()
-            .find(|definition| definition.id == child.prototype)
+            .find(|definition| definition.id == child.prototype && definition.active != Some(false))
             .and_then(|definition| match &definition.storage {
                 Storage::External(document) => Some(document),
                 Storage::Embedded | Storage::File { .. } => None,
@@ -1281,15 +1265,18 @@ impl<'ir> Writer<'ir> {
                 let [r0, r1, r2] = rows;
                 let matrix = format!(
                     "({}, {}, {}, {})",
-                    tuple(&[r0[0], r1[0], r2[0], 0.0]),
-                    tuple(&[r0[1], r1[1], r2[1], 0.0]),
-                    tuple(&[r0[2], r1[2], r2[2], 0.0]),
-                    tuple(&[
-                        r0[3] / self.millimetres_per_unit,
-                        r1[3] / self.millimetres_per_unit,
-                        r2[3] / self.millimetres_per_unit,
-                        1.0
-                    ]),
+                    tuple(&[r0[0], r1[0], r2[0], 0.0].map(canonical_zero)),
+                    tuple(&[r0[1], r1[1], r2[1], 0.0].map(canonical_zero)),
+                    tuple(&[r0[2], r1[2], r2[2], 0.0].map(canonical_zero)),
+                    tuple(
+                        &[
+                            r0[3] / self.millimetres_per_unit,
+                            r1[3] / self.millimetres_per_unit,
+                            r2[3] / self.millimetres_per_unit,
+                            1.0
+                        ]
+                        .map(canonical_zero)
+                    ),
                 );
                 self.out
                     .line(&format!("matrix4d xformOp:transform = {matrix}"));
@@ -2262,8 +2249,8 @@ impl<'ir> Writer<'ir> {
         }
         if unwritten.joints > 0 {
             losses.push(UsdLossCode::ExportJointNotWritten.note(format!(
-                "{} assembly joints have no UsdPhysics joint type, or connect a body that is \
-                 not a written prim, and were not written",
+                "{} joints have no UsdPhysics joint type, or connect a body that is not a \
+                 written prim, and were not written",
                 unwritten.joints
             )));
         }
@@ -2358,6 +2345,19 @@ impl<'ir> Writer<'ir> {
                 unwritten.external_textures.len(),
                 unwritten
                     .external_textures
+                    .iter()
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )));
+        }
+        if !unwritten.references.is_empty() {
+            losses.push(UsdLossCode::ExportReferenceNotWritten.note(format!(
+                "{} occurrences place an external definition with no path, and their \
+                 prims reference nothing: {}",
+                unwritten.references.len(),
+                unwritten
+                    .references
                     .iter()
                     .cloned()
                     .collect::<Vec<_>>()

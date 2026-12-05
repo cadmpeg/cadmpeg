@@ -12455,6 +12455,247 @@ anchor = "the coordinates begin at marker +66"
 
 # --- Not tabulated ---------------------------------------------------------
 
+[[record]]
+name = "mate_list_header"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/assembly/mates.rs"
+kind = "byte"
+section = "11.3"
+anchor = "The list starts with a 6-byte header"
+size = 6
+endianness = "little"
+note = "The head of a Contents/Config-N-MatesList section."
+
+[[record.field]]
+name = "class_map_base"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "the u32 class-map count"
+
+[[record.field]]
+name = "mate_count"
+offset = 4
+type = "u16"
+source = "spec"
+anchor = "then the u16 number of mates"
+
+[[record]]
+name = "mate_name_tail"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/assembly/mates.rs"
+kind = "byte"
+section = "11.3"
+anchor = "the 163-byte name tail"
+size = 163
+endianness = "little"
+note = "Offsets are from the end of the mate name. A D1 parameter name has the same first 16 bytes."
+
+[[record.field]]
+name = "mark"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "the u32 `0x40000000` is at +4"
+value = 1073741824
+
+[[record.field]]
+name = "source_id"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "the u32 mate identifier is at +8"
+
+[[record.field]]
+name = "zero"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "a u32 zero is at +12"
+value = 0
+
+[[record.field]]
+name = "suppressed"
+offset = 32
+type = "u8"
+source = "spec"
+anchor = "the suppression byte is at +32"
+
+[[record.gap]]
+offset = 0
+size = 4
+note = "The byte at +1 is open (AS-07)."
+
+[[record.gap]]
+offset = 16
+size = 16
+note = "The specification states no field."
+
+[[record.gap]]
+offset = 33
+size = 130
+note = "The specification states no field."
+
+[[record]]
+name = "mate_operand_head"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/assembly/mates.rs"
+kind = "byte"
+section = "11.3"
+anchor = "The 13-byte operand-list head follows the name tail"
+size = 13
+endianness = "little"
+note = "Offsets are from the end of the name tail."
+
+[[record.field]]
+name = "alignment"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "the u16 alignment"
+
+[[record.field]]
+name = "marker"
+offset = 2
+type = "bytes[3]"
+source = "spec"
+anchor = "the bytes `01 00 00`"
+endianness = "n/a"
+value = [1, 0, 0]
+
+[[record.field]]
+name = "count"
+offset = 5
+type = "u32"
+source = "spec"
+anchor = "the u32 operand count"
+
+[[record.field]]
+name = "zero"
+offset = 9
+type = "u32"
+source = "spec"
+anchor = "a u32 zero. The first operand follows the head"
+value = 0
+
+[[record]]
+name = "mate_parameter_value"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/assembly/mates.rs"
+kind = "byte"
+section = "11.3"
+anchor = "The value of a distance mate and of an angle mate"
+size = 30
+endianness = "little"
+note = "Offsets are from the end of the D1 parameter name."
+
+[[record.field]]
+name = "value"
+offset = 22
+type = "f64"
+source = "spec"
+anchor = "its f64 value is at +22 from the end of the name"
+
+[[record.gap]]
+offset = 0
+size = 22
+note = "The name tail head, as in mate_name_tail, and bytes with no stated field."
+
+[[record]]
+name = "mate_concentric_tail"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/assembly/mates.rs"
+kind = "byte"
+section = "11.3"
+anchor = "16-byte concentric tail"
+size = 16
+endianness = "little"
+note = "Offsets are from 16 bytes before the end of a concentric mate record."
+
+[[record.field]]
+name = "empty_strings"
+offset = 0
+type = "bytes[8]"
+source = "spec"
+anchor = "two empty framed strings"
+endianness = "n/a"
+value = [255, 254, 255, 0, 255, 254, 255, 0]
+
+[[record.field]]
+name = "lock_rotation"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "the u32 rotation lock"
+
+[[record.field]]
+name = "end_mark"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "and u32 `0xffffffff`"
+value = 4294967295
+
+[[record]]
+name = "mate_distance_tail"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/assembly/mates.rs"
+kind = "byte"
+section = "11.3"
+anchor = "16-byte distance tail"
+size = 16
+endianness = "little"
+note = "Offsets are from 16 bytes before the end of a distance mate record."
+
+[[record.field]]
+name = "unflipped"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "the u16 distance flip word"
+
+[[record.field]]
+name = "close"
+offset = 2
+type = "bytes[14]"
+source = "spec"
+anchor = "then the bytes `01 00 03 00 00 00 03 00 00 00 00 00 00 00`"
+endianness = "n/a"
+value = [1, 0, 3, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0]
+
+[[record]]
+name = "mate_angle_tail"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/assembly/mates.rs"
+kind = "byte"
+section = "11.3"
+anchor = "38-byte angle tail"
+size = 38
+endianness = "little"
+note = "Offsets are from 38 bytes before the end of an angle mate record."
+
+[[record.field]]
+name = "lead"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "u32 `24`"
+value = 24
+
+[[record.field]]
+name = "unflipped"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "the u32 angle flip word"
+
+[[record.field]]
+name = "unit_pair"
+offset = 22
+type = "bytes[16]"
+source = "spec"
+anchor = "then the f64 values `1` and `-1`"
+endianness = "n/a"
+value = [0, 0, 0, 0, 0, 0, 240, 63, 0, 0, 0, 0, 0, 0, 240, 191]
+
+[[record.gap]]
+offset = 8
+size = 14
+note = "The specification states no field."
+
 [[not_applicable]]
 area = "ResolvedFeatures sketch and feature-input markers (§2)"
 reason = "The remaining marker layouts are about 125 distinct records, each one prose paragraph stating marker-relative offsets for a specific record length. The fixed-offset layouts above cover the currently tabulated profile, sketch-input, and reference-plane forms; the remaining paragraphs are transcribable in principle and can be added incrementally."
@@ -12619,6 +12860,52 @@ type = "u16"
 source = "spec"
 anchor = "and u16 `0`"
 value = 0
+
+[[record]]
+name = "identity_hop_body"
+kind = "byte"
+section = "2.3"
+anchor = "has a 14-byte head after its own class tag or declaration"
+size = 14
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/hops.rs"
+note = "Head of an identity-representation object whose `moFR_c` object is tagged and refers to a document already written."
+
+[[record.field]]
+name = "zero"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "declaration: u16 `0`"
+value = 0
+
+[[record.field]]
+name = "record_tag"
+offset = 2
+type = "u16"
+source = "spec"
+anchor = "the u16 class tag of `moFR_c`"
+
+[[record.field]]
+name = "document"
+offset = 4
+type = "u16"
+source = "spec"
+anchor = "the u16 reference to the `moExtObject_c` object"
+
+[[record.field]]
+name = "producer"
+offset = 6
+type = "u32"
+source = "spec"
+anchor = "the u32 object identifier of the producing feature"
+
+[[record.field]]
+name = "timestamp"
+offset = 10
+type = "u32"
+source = "spec"
+anchor = "and the u32 time stamp"
 
 [[record]]
 name = "three_int_identity_own"

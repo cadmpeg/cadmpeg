@@ -33,7 +33,6 @@ pub fn rejected_missing_point(prefix: &str) -> Result<CadIr, FixtureError> {
         id: VertexId::mint(format!("{prefix}:vertex#0"))?,
         point: PointId::mint(format!("{prefix}:point#missing"))?,
         tolerance: None,
-        native_ref: None,
     });
     Ok(ir)
 }
@@ -43,11 +42,10 @@ pub fn rejected_missing_region(prefix: &str) -> Result<CadIr, FixtureError> {
     let mut ir = CadIr::empty();
     let point = PointId::mint(format!("{prefix}:point#0"))?;
     let vertex = VertexId::mint(format!("{prefix}:vertex#0"))?;
-    let position = cadmpeg_ir::features::geometry::FinitePoint3::new(
-        cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-    )
-    .ok_or(Point::NON_FINITE_POSITION)
-    .map_err(FixtureError::Geometry)?;
+    let position =
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0))
+            .ok_or(Point::NON_FINITE_POSITION)
+            .map_err(FixtureError::Geometry)?;
     ir.geometry
         .points
         .push(Point::new(point.clone(), position, None));
@@ -55,7 +53,6 @@ pub fn rejected_missing_region(prefix: &str) -> Result<CadIr, FixtureError> {
         id: vertex.clone(),
         point,
         tolerance: None,
-        native_ref: None,
     });
     ir.geometry.shells.push(Shell::with_free_vertex(
         ShellId::mint(format!("{prefix}:shell#0"))?,
@@ -93,8 +90,8 @@ mod tests {
 
     /// Frozen legacy Rhino draft predicate: full annotations validation minus `ArenaOrder`.
     fn rhino_draft_gate(ir: &CadIr, annotations: &Annotations) -> bool {
-        let mut validation = validate_neutral_with_annotations(ir, annotations, Vec::new())
-            .expect("validate the neutral model");
+        let mut validation =
+            validate_neutral_with_annotations(ir, annotations).expect("validate the neutral model");
         validation
             .findings
             .retain(|finding| finding.check != Check::ArenaOrder);
@@ -103,7 +100,7 @@ mod tests {
 
     /// Frozen legacy Rhino instance predicate: full neutral validation.
     fn rhino_instance_gate(ir: &CadIr) -> bool {
-        validate_neutral(ir, Vec::new())
+        validate_neutral(ir)
             .expect("validate the neutral model")
             .is_ok()
     }
@@ -112,7 +109,7 @@ mod tests {
     fn freeze_accepted_empty_under_legacy_predicates() {
         let ir = accepted_empty();
         let annotations = Annotations::default();
-        assert!(validate_neutral(&ir, Vec::new())
+        assert!(validate_neutral(&ir)
             .expect("validate the neutral model")
             .is_ok());
         assert!(rhino_draft_gate(&ir, &annotations));
@@ -123,7 +120,7 @@ mod tests {
     fn freeze_rejected_missing_point_under_legacy_predicates() {
         let ir = rejected_missing_point("test:model").expect("valid identity");
         let annotations = Annotations::default();
-        let report = validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
+        let report = validate_neutral(&ir).expect("validate the neutral model");
         assert!(!report.is_ok(), "{report:?}");
         assert!(report
             .findings
@@ -137,7 +134,7 @@ mod tests {
     fn freeze_rejected_missing_region_under_legacy_predicates() {
         let ir = rejected_missing_region("test:model").expect("valid identity");
         let annotations = Annotations::default();
-        assert!(!validate_neutral(&ir, Vec::new())
+        assert!(!validate_neutral(&ir)
             .expect("validate the neutral model")
             .is_ok());
         assert!(!rhino_draft_gate(&ir, &annotations));
@@ -147,7 +144,7 @@ mod tests {
     #[test]
     fn rejected_outside_admission_holds_errors_of_no_admission_check() {
         let ir = rejected_outside_admission("test:model").expect("valid identity");
-        let report = validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
+        let report = validate_neutral(&ir).expect("validate the neutral model");
         assert!(!report.is_ok(), "{report:?}");
         assert!(
             report

@@ -173,6 +173,12 @@ pub(super) fn decode(
 
     let mut definition_prototypes = BTreeMap::<u64, ProductDefinitionId>::new();
     let mut product_definition_ids_by_source = BTreeMap::<u64, Vec<ProductDefinitionId>>::new();
+    let committed_bodies = ir
+        .geometry
+        .bodies
+        .iter()
+        .map(|body| body.id.clone())
+        .collect::<HashSet<BodyId>>();
 
     for (step_id, record) in exchange.entities("PRODUCT") {
         let Some(parameters) = record
@@ -261,21 +267,11 @@ pub(super) fn decode(
                 .unwrap_or_default();
             let missing = bodies
                 .iter()
-                .filter(|body| {
-                    !ir.geometry
-                        .bodies
-                        .iter()
-                        .any(|candidate| candidate.id == **body)
-                })
+                .filter(|body| !committed_bodies.contains(*body))
                 .map(cadmpeg_ir::ids::BodyId::as_str)
                 .collect::<Vec<_>>()
                 .join(", ");
-            bodies.retain(|body| {
-                ir.geometry
-                    .bodies
-                    .iter()
-                    .any(|candidate| candidate.id == *body)
-            });
+            bodies.retain(|body| committed_bodies.contains(body));
             bodies.sort_by(Ord::cmp);
             bodies.dedup();
             let owner = definition.map_or_else(
@@ -297,23 +293,26 @@ pub(super) fn decode(
             }
 
             ir.model.product_definitions.push(ProductDefinition {
-                sketches: Vec::default(),
-
                 id: product_definition_id.clone(),
                 kind: Some(ProductDefinitionKind::Part),
                 source_name: name.as_deref().map(std::borrow::ToOwned::to_owned),
                 label: name.as_deref().map(std::borrow::ToOwned::to_owned),
                 description,
                 part_number: product_id.clone(),
+                title: None,
                 bom_properties: BTreeMap::new(),
+                generated_from: None,
                 bodies,
-                native_ref: Some(
-                    definition.map_or_else(|| format!("#{step_id}"), |id| format!("#{id}")),
-                ),
+                native_ref: None,
                 storage: cadmpeg_ir::products::Storage::Embedded,
                 occurrences: Vec::new(),
                 instance_bodies: Vec::new(),
+                representations: None,
+                default_representation: None,
                 units: None,
+                general_tolerance: None,
+                unstated: None,
+                active: None,
             });
 
             let grouped = product_definition_ids_by_source.entry(step_id).or_default();
@@ -568,7 +567,6 @@ pub(super) fn decode(
             }
             let mut occurrence = Occurrence::new(id.clone(), prototype, transform);
             occurrence.name = usage.name.as_deref().map(std::borrow::ToOwned::to_owned);
-            occurrence.native_ref = Some(format!("#{usage_id}"));
             ir.model.occurrences.push(occurrence);
             owned.entry(owner).or_default().push(id);
             ctx.admit_entities(

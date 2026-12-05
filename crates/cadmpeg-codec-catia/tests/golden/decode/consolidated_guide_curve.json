@@ -8,6 +8,8 @@
       "features": [],
       "names": [],
       "parameters": [],
+      "programs": [],
+      "publications": [],
       "scopes": [],
       "sheet_metal_rules": [],
       "sketch_constraints": [],
@@ -276,7 +278,6 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -350,9 +351,23 @@
         "zero_entity_vertex_incidences": []
       }
     },
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
     "scope": {
       "design": true,
-      "model": true
+      "model": true,
+      "process": false
     },
     "source": {
       "attributes": {},
@@ -701,12 +716,10 @@
       "standard_topology_singleton_endpoint_domain_count": 0,
       "transferred_appearance_asset_count": 0,
       "transferred_appearance_binding_count": 0,
-      "transferred_configuration_count": 0,
       "transferred_consolidated_line_profile_count": 0,
       "transferred_consolidated_revolution_count": 0,
       "transferred_definition_chain_parameter_count": 0,
       "transferred_feature_count": 0,
-      "transferred_feature_parent_count": 0,
       "transferred_formula_design_record_count": 0,
       "transferred_legacy_formula_count": 0,
       "transferred_legacy_parameter_count": 0,
@@ -716,7 +729,6 @@
       "transferred_relation_program_input_parameter_count": 0,
       "transferred_sketch_constraint_count": 0,
       "transferred_sketch_count": 0,
-      "transferred_sketch_entity_count": 0,
       "unclassified_constraint_range_source_entity_count": 0,
       "unclassified_design_parallel_reference_cell_count": 0,
       "unclassified_design_parallel_reference_column_count": 0,
@@ -869,7 +881,7 @@
     ],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []
@@ -936,75 +948,25 @@
         }
       },
       "provenance": {
-        "catia:guide:curve#1": {
-          "offset": 16,
-          "stream": "catia:consolidated_a5_03_39",
-          "tag": "header_token:00000005"
-        },
         "catia:payload:unknown#brep-stream": {
           "offset": 0,
-          "stream": "catia:MainDataStream+SurfacicReps",
+          "stream": "catia:MainDataStream",
           "tag": "catia:standard-nested"
         },
-        "catia:standard:body#unbound-points": {
-          "offset": 0,
-          "stream": "catia:MainDataStream+SurfacicReps",
-          "tag": "unbound_point_owner"
-        },
         "catia:standard:circle#0": {
-          "offset": 297,
-          "stream": "catia:MainDataStream+SurfacicReps",
+          "offset": 171,
+          "stream": "catia:SurfacicReps",
           "tag": "curve_support_60_circle"
         },
-        "catia:standard:pt#0": {
-          "offset": 0,
-          "stream": "catia:MainDataStream+SurfacicReps",
-          "tag": "vertex_05_08_01"
-        },
-        "catia:standard:pt#1": {
-          "offset": 0,
-          "stream": "catia:MainDataStream+SurfacicReps",
-          "tag": "vertex_05_08_01"
-        },
-        "catia:standard:pt#2": {
-          "offset": 0,
-          "stream": "catia:MainDataStream+SurfacicReps",
-          "tag": "vertex_05_08_01"
-        },
-        "catia:standard:region#unbound-points": {
-          "offset": 0,
-          "stream": "catia:MainDataStream+SurfacicReps",
-          "tag": "unbound_point_owner"
-        },
-        "catia:standard:shell#unbound-points": {
-          "offset": 0,
-          "stream": "catia:MainDataStream+SurfacicReps",
-          "tag": "unbound_point_owner"
-        },
         "catia:standard:surf#0": {
-          "offset": 131,
-          "stream": "catia:MainDataStream+SurfacicReps",
+          "offset": 5,
+          "stream": "catia:SurfacicReps",
           "tag": "surfacic_reps_33"
         },
         "catia:standard:surf#1": {
-          "offset": 204,
-          "stream": "catia:MainDataStream+SurfacicReps",
+          "offset": 78,
+          "stream": "catia:SurfacicReps",
           "tag": "surfacic_reps_32"
-        },
-        "catia:standard:v#0": {
-          "offset": 0,
-          "stream": "catia:MainDataStream+SurfacicReps",
-          "tag": "vertex_05_08_01"
-        },
-        "catia:standard:v#1": {
-          "offset": 0,
-          "stream": "catia:MainDataStream+SurfacicReps",
-          "tag": "vertex_05_08_01"
-        },
-        "catia:standard:v#2": {
-          "offset": 0,
-          "stream": "catia:MainDataStream+SurfacicReps",
-          "tag": "vertex_05_08_01"
         }
       }
     },
@@ -1019,7 +981,7 @@
           "kind": "inline"
         },
         "offset": 0,
-        "stream": "catia:MainDataStream+SurfacicReps",
+        "stream": "catia:MainDataStream",
         "untyped": []
       }
     },

@@ -19,7 +19,7 @@ fn diff_reports_modified_entities_and_uses_diff_exit_codes() {
     let mut right = left.clone();
     let moved = right.geometry.points[0].position().get();
     right.geometry.points[0].set_position(
-        cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             moved.x + 0.5,
             moved.y,
             moved.z,
@@ -68,9 +68,11 @@ fn diff_reports_a_scope_change_and_notes_the_sub_full_scope() {
         .args(["diff", a.to_str().unwrap(), b.to_str().unwrap()])
         .assert()
         .code(1)
-        .stdout(predicate::str::contains("scope: model, design → model"))
+        .stdout(predicate::str::contains(
+            "scope: model, design, process → model",
+        ))
         .stderr(predicate::str::contains(format!(
-            "note: {}: the document's scope excludes design",
+            "note: {}: the document's scope excludes design, process",
             b.display()
         )));
     Command::cargo_bin("cadmpeg")

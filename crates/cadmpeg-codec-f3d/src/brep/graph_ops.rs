@@ -17,13 +17,59 @@ pub(super) mod ordered;
 
 use ordered::{select_links, select_rows};
 
-type BrepAdjacency = HashMap<String, HashSet<String>>;
+/// The ids of a BREP graph, each held once, and the ids each one depends
+/// on.
+#[derive(Default)]
+struct BrepAdjacency {
+    nodes: HashMap<String, usize>,
+    edges: Vec<Vec<usize>>,
+}
 
-pub(super) fn insert_brep_adjacency(adjacency: &mut BrepAdjacency, source: &str, target: &str) {
-    adjacency
-        .entry(source.to_owned())
-        .or_default()
-        .insert(target.to_owned());
+impl BrepAdjacency {
+    fn node(&mut self, id: &str) -> usize {
+        if let Some(&node) = self.nodes.get(id) {
+            return node;
+        }
+        let node = self.edges.len();
+        self.nodes.insert(id.to_owned(), node);
+        self.edges.push(Vec::new());
+        node
+    }
+
+    /// Records that `source` depends on `target`.
+    fn insert(&mut self, source: &str, target: &str) {
+        let source = self.node(source);
+        let target = self.node(target);
+        self.edges[source].push(target);
+    }
+
+    /// The ids that `seeds` reach, with `seeds`.
+    fn reach(&self, seeds: HashSet<String>) -> HashSet<String> {
+        let mut visited = vec![false; self.edges.len()];
+        let mut pending = seeds
+            .iter()
+            .filter_map(|id| self.nodes.get(id.as_str()).copied())
+            .collect::<Vec<_>>();
+        for node in &pending {
+            visited[*node] = true;
+        }
+        while let Some(node) = pending.pop() {
+            for &adjacent in &self.edges[node] {
+                if !visited[adjacent] {
+                    visited[adjacent] = true;
+                    pending.push(adjacent);
+                }
+            }
+        }
+        let mut reachable = seeds;
+        reachable.extend(
+            self.nodes
+                .iter()
+                .filter(|(_, node)| visited[**node])
+                .map(|(id, _)| id.clone()),
+        );
+        reachable
+    }
 }
 
 fn add_dependencies<T: RewriteIdentities>(
@@ -34,7 +80,7 @@ fn add_dependencies<T: RewriteIdentities>(
 ) -> Result<(), CodecError> {
     row.visit_identity_references(ctx, &mut |target| {
         if owner != target {
-            insert_brep_adjacency(adjacency, owner, target);
+            adjacency.insert(owner, target);
         }
         Ok(())
     })
@@ -197,7 +243,7 @@ impl Brep {
                     reachable.insert(id);
                 }
             }
-            let mut adjacency = HashMap::new();
+            let mut adjacency = BrepAdjacency::default();
             macro_rules! dependencies {
                 ($($field:ident),*) => {$(
                     for row in &self.asm.$field {
@@ -210,13 +256,13 @@ impl Brep {
                 curves, pcurves
             );
             for region in &self.asm.regions {
-                insert_brep_adjacency(&mut adjacency, region.body.as_str(), region.id.as_str());
+                adjacency.insert(region.body.as_str(), region.id.as_str());
             }
             for shell in &self.asm.shells {
-                insert_brep_adjacency(&mut adjacency, shell.region.as_str(), shell.id.as_str());
+                adjacency.insert(shell.region.as_str(), shell.id.as_str());
             }
             for face in &self.asm.faces {
-                insert_brep_adjacency(&mut adjacency, face.shell.as_str(), face.id.as_str());
+                adjacency.insert(face.shell.as_str(), face.id.as_str());
             }
             macro_rules! native_dependencies {
                 ($($field:ident => $owner:ident),*) => {$(
@@ -241,15 +287,7 @@ impl Brep {
             for (carrier, definition) in &self.asm.procedural_curves {
                 add_dependencies(ctx, &mut adjacency, carrier.as_str(), definition)?;
             }
-            let mut pending = reachable.iter().cloned().collect::<Vec<_>>();
-            while let Some(id) = pending.pop() {
-                for adjacent in adjacency.get(&id).into_iter().flatten() {
-                    if reachable.insert(adjacent.clone()) {
-                        pending.push(adjacent.clone());
-                    }
-                }
-            }
-            reachable
+            adjacency.reach(reachable)
         };
         macro_rules! select {
             ($($field:ident => $owner:ident),*) => {$(
@@ -313,6 +351,16 @@ impl Brep {
             |row| &row.target,
         );
         Ok(())
+    }
+
+    /// The id that [`Self::qualify_ids`] gives the body `body` under
+    /// `namespace`.
+    pub(crate) fn qualified_body(
+        format: IdFormat,
+        namespace: &str,
+        body: &BodyId,
+    ) -> Result<BodyId, CodecError> {
+        BodyId::mint(qualified_id(format, namespace, body.as_str())).map_err(CodecError::malformed)
     }
 
     /// Qualify identity fields while preserving ordinary text and numeric payloads.
@@ -427,10 +475,10 @@ mod tests {
     use cadmpeg_asm::brep::AsmBrep;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
     use cadmpeg_core::CodecError;
-    use cadmpeg_ir::features::geometry::FinitePoint3;
     use cadmpeg_ir::ids::{BodyId, PointId};
     use cadmpeg_ir::math::Point3;
     use cadmpeg_ir::topology::{Body, BodyKind, Point};
+    use cadmpeg_ir::units::FinitePoint3;
     use std::collections::HashSet;
 
     fn graph() -> Brep {
@@ -443,7 +491,6 @@ mod tests {
                     name: Some("f3d:brep:entity#1".into()),
                     color: None,
                     visible: None,
-                    native_ref: None,
                     unstated: None,
                 }],
                 points: vec![Point::new(
@@ -533,7 +580,6 @@ mod tests {
             id: support.clone(),
             geometry: geometry.surfaces[0].geometry.clone(),
             source_object: None,
-            native_ref: None,
         });
         let definition = ProceduralSurface::new(
             "f3d:brep:procedure#replica".try_into().unwrap(),

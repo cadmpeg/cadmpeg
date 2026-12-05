@@ -2,21 +2,16 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::operation_settings::BooleanOp;
-use cadmpeg_ir::features::profiles::PlanarProfileRef;
-use cadmpeg_ir::features::revolve::{PartialRevolveConstruction, RevolveConstruction};
-use cadmpeg_ir::features::selections::DistinctMembers;
-use cadmpeg_ir::features::{
-    Feature, FeatureDefinition, FeatureId, FeatureOperation, SketchFeatureBinding,
+use crate::design_read::nodes::{Node, Profile, Role};
+use crate::design_read::sketches::{
+    Sketch, SketchEntity, SketchEntityUse, SketchGeometry, SketchGeometryDefinition,
+    SketchPlacement, SketchProfiles,
 };
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::{
-    Sketch, SketchEntity, SketchEntityId, SketchEntityUse, SketchGeometry,
-    SketchGeometryDefinition, SketchId, SketchPlacement, SketchProfiles,
-};
 
 use super::{
     finalize_unread_marker_entities, project_marker_backed_sketches, HeldMarkerGeometry,
@@ -156,7 +151,6 @@ fn stream_sketch(
         id: id.clone(),
         name: name.map(str::to_owned),
         configuration: None,
-        visible: None,
         placement: SketchPlacement::try_resolved(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
@@ -175,25 +169,21 @@ fn stream_sketch(
     )
 }
 
-fn feature(id: FeatureId, native: &str, name: &str, definition: FeatureDefinition) -> Feature {
-    Feature {
-        product_definition: None,
+fn feature(id: FeatureId, native: &str, name: &str, role: Role) -> Node {
+    Node {
         id,
-        ordinal: 0,
         name: Some(name.into()),
-        suppressed: Some(false),
-        dependencies: DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: FeatureEvaluation::from_definition(definition),
-        native_ref: Some(native.into()),
+        suppressed: false,
+        native_ref: native.into(),
+        role,
+        component: None,
+        references: Vec::new(),
+        repeats: None,
     }
 }
 
 struct Decoded {
-    features: Vec<Feature>,
+    features: Vec<Node>,
     sketches: Vec<Sketch>,
     losses: Vec<LossNote>,
     /// The sketch a second marker pass binds the sketch feature to, from
@@ -256,26 +246,14 @@ fn decode_on(
         sketch_feature_id(),
         "feature-native",
         NAME,
-        FeatureDefinition::Operation(FeatureOperation::Sketch {
-            sketch: SketchFeatureBinding::Planar(Some(bound.clone())),
-        }),
+        Role::Sketch(Some(bound.clone())),
     )];
     if revolve {
         features.push(feature(
             FeatureId::mint("synthetic:test:id#revolve").unwrap(),
             "revolve-native",
             "revolve",
-            FeatureDefinition::Operation(FeatureOperation::Revolve {
-                construction: RevolveConstruction::Unresolved(PartialRevolveConstruction::Axis {
-                    profile: PlanarProfileRef::Feature(sketch_feature_id()),
-                    extent: None,
-                    solid: Some(true),
-                    face_maker: None,
-                    fuse_order: None,
-                    allow_multi_profile_faces: None,
-                }),
-                op: BooleanOp::Join,
-            }),
+            Role::Revolve(Profile::Record("feature-native".into())),
         ));
     }
     let lanes = vec![FeatureInputLane {
@@ -343,34 +321,23 @@ fn decode_on(
     )
     .unwrap();
     let rebound = bound_sketch(&again).cloned();
-    crate::history::bind::bind_bound_sketch_profiles(&mut features, &sketches);
-    let mut model = cadmpeg_ir::document::Model::default();
-    model.features = features;
-    model.sketches = sketches;
-    model.sketch_entities = entities;
-    crate::resolved_features::stream_readings::note_stream_readings(&model, &unbound, &mut losses);
+    let read = crate::design_read::DesignRead {
+        nodes: features.clone(),
+        sketches,
+        sketch_entities: entities,
+        ..Default::default()
+    };
+    crate::resolved_features::stream_readings::note_stream_readings(&read, &unbound, &mut losses);
     Decoded {
-        features: model.features,
-        sketches: model.sketches,
+        features,
+        sketches: read.sketches,
         losses,
         rebound,
     }
 }
 
-fn bound_sketch(features: &[Feature]) -> Option<&SketchId> {
-    match features[0].evaluation.definition() {
-        FeatureDefinition::Operation(FeatureOperation::Sketch { sketch }) => sketch.id(),
-        _ => None,
-    }
-}
-
-fn revolve_profile(features: &[Feature]) -> Option<&PlanarProfileRef> {
-    match features[1].evaluation.definition() {
-        FeatureDefinition::Operation(FeatureOperation::Revolve { construction, .. }) => {
-            construction.profile()
-        }
-        _ => None,
-    }
+fn bound_sketch(features: &[Node]) -> Option<&SketchId> {
+    features[0].sketch()
 }
 
 fn second_readings(losses: &[LossNote]) -> Vec<&str> {
@@ -400,8 +367,8 @@ fn a_feature_bound_to_a_stream_circle_binds_the_profile_of_its_own_records() {
     assert_eq!(bound_sketch(&decoded.features), Some(&marker_sketch_id()));
     assert_eq!(decoded.rebound.as_ref(), Some(&marker_sketch_id()));
     assert_eq!(
-        revolve_profile(&decoded.features),
-        Some(&PlanarProfileRef::Sketch(marker_sketch_id()))
+        decoded.features[1].role,
+        Role::Revolve(Profile::Record("feature-native".into()))
     );
     let marker = decoded
         .sketches

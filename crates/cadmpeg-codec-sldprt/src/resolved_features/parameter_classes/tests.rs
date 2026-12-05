@@ -6,7 +6,7 @@ use super::super::{COMPACT_SCALAR_HEADER, SCALAR_HEADER, VALUE_ONLY_SCALAR_HEADE
 use super::{
     only_assignments, stated_parameters, ClassSlot, ConfigurationMap, StatedParameter, Statement,
 };
-use crate::records::FeatureInputLane;
+use crate::records::{ArchiveParameterClass, FeatureInputLane};
 use crate::test_support::carchive::{config_object_stream, config_object_stream_declaring};
 use crate::test_support::container::{make_block, outer_header, scan};
 
@@ -305,6 +305,339 @@ fn a_count_behind_the_compact_header_states_the_cell_after_it() {
     assert_eq!(
         stated_by_name(&value_only.lane()),
         vec![("D3".into(), Some(StatedParameter::Count(0)))]
+    );
+}
+
+#[test]
+fn the_parameter_class_decides_an_ambiguous_zero_cell() {
+    let mut stream = Stream::compound();
+    stream
+        .declare("moLengthParameter_c")
+        .count("D1", COMPACT_SCALAR_HEADER, 0, 7);
+    let lane = stream.lane();
+    assert_eq!(lane.scalars[0].value, None);
+    assert_eq!(
+        stated_by_name(&lane),
+        vec![("D1".into(), Some(StatedParameter::Length(0.0)))]
+    );
+}
+
+#[test]
+fn a_proven_real_class_reads_a_framing_ambiguous_scalar_without_changing_its_native_index() {
+    let mut stream = Stream::compound();
+    stream
+        .declare("moLengthParameter_c")
+        .count("D1", COMPACT_SCALAR_HEADER, 0, 7);
+    let lane = stream.lane();
+    assert_eq!(lane.scalars[0].value, None);
+    assert_eq!(
+        stated_by_name(&lane),
+        vec![("D1".into(), Some(StatedParameter::Length(0.0)))]
+    );
+
+    let mut length = Stream::compound();
+    length
+        .declare("moLengthParameter_c")
+        .count("D1", COMPACT_SCALAR_HEADER, 0x3fe8_0000, 7);
+    let lane = length.lane();
+    assert_eq!(lane.scalars[0].value, None);
+    assert_eq!(
+        stated_by_name(&lane),
+        vec![("D1".into(), Some(StatedParameter::Length(0.75)))]
+    );
+
+    let mut count = Stream::compound();
+    count
+        .declare("moIntegerParameter_c")
+        .count("D1", COMPACT_SCALAR_HEADER, 0, 7);
+    let lane = count.lane();
+    assert_eq!(lane.scalars[0].value, None);
+    assert_eq!(
+        stated_by_name(&lane),
+        vec![("D1".into(), Some(StatedParameter::Count(0)))]
+    );
+}
+
+#[test]
+fn a_class_proven_ambiguous_scalar_keeps_a_valid_native_index() {
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+    let mut stream = Stream::compound();
+    stream
+        .declare("moLengthParameter_c")
+        .count("D1", COMPACT_SCALAR_HEADER, 0, 7);
+    let mut source = crate::test_support::container::sldprt_with_body(
+        &crate::test_support::parasolid::triangle_body(),
+    );
+    source.extend(make_block(
+        0x45,
+        "Contents/Config-0-ResolvedFeatures",
+        &stream.0,
+    ));
+    let decoded = crate::SldprtCodec
+        .decode(&mut std::io::Cursor::new(source), &DecodeOptions::default())
+        .unwrap();
+    let namespace = decoded.ir().native.namespace("sldprt").unwrap();
+    let native = crate::test_support::native::load_under(
+        namespace,
+        cadmpeg_core::decode::ResourceLimits::default(),
+        cadmpeg_ir::units::Tolerances::default().linear,
+    )
+    .unwrap();
+    let lane = &native.feature_input_lanes[0];
+    assert_eq!(lane.scalars[0].value.unwrap().get(), 0.0);
+    assert_eq!(
+        stated_by_name(lane),
+        vec![("D1".into(), Some(StatedParameter::Length(0.0)))]
+    );
+}
+
+#[test]
+fn a_counted_lane_keeps_a_config_only_real_out_of_its_native_index() {
+    let mut stream = Stream::counted(CONFIGURATION_MAP_COUNT);
+    stream
+        .declare("sgPntPntDist")
+        .zero_word()
+        .declare("moAngleParameter_c")
+        .scalar("A1", &metres(0.5), 0, 8)
+        .token(9)
+        .zero_word()
+        .token(7)
+        .count("D1", COMPACT_SCALAR_HEADER, 0, 7);
+    let (lane, configuration) = continued_lane(&config_object_stream(), &stream);
+    assert_eq!(lane.scalars[1].value, None);
+    assert_eq!(
+        stated_in(&lane, configuration.as_ref()),
+        vec![
+            ("A1".into(), Some(StatedParameter::Angle(0.5))),
+            ("D1".into(), Some(StatedParameter::Length(0.0)))
+        ]
+    );
+}
+
+#[test]
+fn a_direct_nonzero_count_cell_states_its_count_without_a_class_map() {
+    let mut stream = Stream::compound();
+    stream
+        .declare("moLengthParameter_c")
+        .scalar("D1", &metres(0.1), 0, 7)
+        .token(0x42)
+        .count("D4", VALUE_ONLY_SCALAR_HEADER, 2, 53);
+    let mut lane = stream.lane();
+    assert_eq!(lane.scalars[1].value, None);
+    assert_eq!(
+        stated_by_name(&lane),
+        vec![
+            ("D1".into(), Some(StatedParameter::Length(0.1))),
+            ("D4".into(), Some(StatedParameter::Count(2)))
+        ]
+    );
+    lane.scalars[1].archive_class = Some(ArchiveParameterClass::Length);
+    assert_eq!(stated_by_name(&lane)[1], ("D4".into(), None));
+}
+
+#[test]
+fn a_zero_prefix_with_a_shifted_real_does_not_establish_a_count() {
+    let mut stream = Stream::compound();
+    stream
+        .declare("moLengthParameter_c")
+        .scalar("D1", &metres(0.1), 0, 7)
+        .token(0x42)
+        .name_record("D4");
+    stream.0.extend_from_slice(VALUE_ONLY_SCALAR_HEADER);
+    stream.0.extend_from_slice(&0.75_f64.to_le_bytes());
+    stream.0.extend_from_slice(&[0, 0, 0]);
+    stream.0.extend_from_slice(&53_u32.to_le_bytes());
+    stream.0.resize(stream.0.len() + 40, 0);
+    let lane = stream.lane();
+    assert_eq!(lane.scalars[1].value, None);
+    assert_eq!(stated_by_name(&lane)[1], ("D4".into(), None));
+}
+
+#[test]
+fn a_framed_compact_scalar_disambiguates_a_later_count() {
+    let mut stream = Stream::compound();
+    stream.declare("moLengthParameter_c").name_record("D1");
+    stream.0.extend_from_slice(COMPACT_SCALAR_HEADER);
+    stream.0.extend_from_slice(&metres(0.1));
+    let trailer = stream.0.len();
+    stream.0.resize(trailer + 55, 0);
+    stream.0[trailer + 3..trailer + 7].copy_from_slice(&7_u32.to_le_bytes());
+    stream.0[trailer + 21..trailer + 27].copy_from_slice(&[1, 0, 0, 0, 2, 0]);
+    stream.0[trailer + 39..trailer + 43].fill(0xff);
+    stream.0[trailer + 47..trailer + 51].fill(0xff);
+    stream.token(0x42).count("D4", COMPACT_SCALAR_HEADER, 2, 53);
+    let lane = stream.lane();
+    assert_eq!(
+        lane.scalars[0].role,
+        crate::records::FeatureInputScalarRole::Driving
+    );
+    assert_eq!(
+        stated_by_name(&lane)[1],
+        ("D4".into(), Some(StatedParameter::Count(2)))
+    );
+
+    for padding in [0, 8] {
+        let mut mixed = Stream(stream.0.clone());
+        mixed.declare("moLengthParameter_c").name_record("D5");
+        mixed.0.extend_from_slice(VALUE_ONLY_SCALAR_HEADER);
+        mixed.0.resize(mixed.0.len() + padding, 0);
+        mixed.0.extend_from_slice(&metres(0.1));
+        mixed.0.extend_from_slice(&[0, 0, 0]);
+        mixed.0.extend_from_slice(&55_u32.to_le_bytes());
+        mixed.0.resize(mixed.0.len() + 40, 0);
+        let mixed = mixed.lane();
+        assert!(mixed.scalars[2].value.is_some());
+        assert_eq!(stated_by_name(&mixed)[1], ("D4".into(), None));
+    }
+
+    stream
+        .declare("moLengthParameter_c")
+        .scalar("D5", &metres(0.2), 0, 55);
+    assert_eq!(stated_by_name(&stream.lane())[1], ("D4".into(), None));
+}
+
+#[test]
+fn a_length_class_does_not_turn_a_count_framed_cell_into_an_f64() {
+    let mut stream = Stream::compound();
+    stream
+        .declare("moLengthParameter_c")
+        .count("D1", VALUE_ONLY_SCALAR_HEADER, 1, 106);
+    let lane = stream.lane();
+    assert_eq!(lane.scalars[0].value, None);
+    assert_eq!(stated_by_name(&lane), vec![("D1".into(), None)]);
+}
+
+#[test]
+fn competing_count_trailers_leave_the_count_and_object_id_unread() {
+    let mut stream = Stream::compound();
+    stream.declare("moIntegerParameter_c").name_record("D1");
+    stream.0.extend_from_slice(VALUE_ONLY_SCALAR_HEADER);
+    stream.0.extend_from_slice(&[0; 8]);
+    stream.0.extend_from_slice(&2_i32.to_le_bytes());
+    stream.0.extend_from_slice(&[0, 0, 0]);
+    stream.0.extend_from_slice(&217_u32.to_le_bytes());
+    stream.0.resize(stream.0.len() + 40, 0);
+    let lane = stream.lane();
+    assert_eq!(lane.scalars[0].value, None);
+    assert_eq!(lane.scalars[0].object_id, None);
+    assert_eq!(stated_by_name(&lane), vec![("D1".into(), None)]);
+}
+
+#[test]
+fn a_proven_count_is_added_to_the_feature_without_an_f64() {
+    use crate::records::{Feature, FeatureHistory, FeatureInputName, FeatureSource, ObjectId};
+    let mut stream = Stream::compound();
+    stream
+        .declare("moIntegerParameter_c")
+        .scalar("D2", &1_i32.to_le_bytes(), 0, 106);
+    let mut lane = stream.lane();
+    lane.names.push(FeatureInputName {
+        id: "feature-name".into(),
+        parent: "lane".into(),
+        ordinal: 99,
+        offset: 0,
+        object_id: ObjectId::from_value(7),
+        value: "Pattern".into(),
+    });
+    lane.scalars[0].feature_ref = Some("feature".into());
+    let feature = Feature {
+        id: "feature".into(),
+        parent: "history".into(),
+        xml_tag: "Feature".into(),
+        tree_parent: None,
+        source_id: FeatureSource::from_value(7),
+        ordinal: 0,
+        name: "Pattern".into(),
+        kind: "Pattern".into(),
+        input_class: Some("moLPattern_c".into()),
+        suppressed: false,
+        parameters: std::collections::BTreeMap::default(),
+        dimension_properties: std::collections::BTreeMap::default(),
+        properties: std::collections::BTreeMap::default(),
+        text: None,
+        content: Vec::new(),
+    };
+    let mut histories = [FeatureHistory {
+        id: "history".into(),
+        part_name: None,
+        properties: std::collections::BTreeMap::default(),
+        content: Vec::new(),
+        configurations: Vec::new(),
+        features: vec![feature],
+    }];
+    super::super::parameters::enrich_history_parameters(&mut histories, [&lane], false);
+    assert_eq!(
+        histories[0].features[0]
+            .parameters
+            .get("D2")
+            .map(String::as_str),
+        Some("1")
+    );
+    let feature_id = cadmpeg_ir::design::ids::FeatureId::mint("synthetic:test:id#feature").unwrap();
+    let node = crate::design_read::nodes::Node {
+        id: feature_id.clone(),
+        name: None,
+        suppressed: false,
+        native_ref: "feature".into(),
+        role: crate::design_read::nodes::Role::Other,
+        component: None,
+        references: Vec::new(),
+        repeats: None,
+    };
+    let mut parameters = [crate::design_read::parameters::Parameter {
+        id: cadmpeg_ir::design::ids::ParameterId::mint("synthetic:test:id#parameter").unwrap(),
+        owner: Some(feature_id),
+        ordinal: 0,
+        name: "D2".into(),
+        expression: "1".into(),
+        display: None,
+        value: Some(crate::design_read::parameters::ParameterValue::Integer(1)),
+        dependencies: Vec::new(),
+        properties: std::collections::BTreeMap::default(),
+        pmi: None,
+        native_ref: None,
+    }];
+    super::super::projections::bind_parameter_scalars(
+        &mut parameters,
+        std::slice::from_ref(&node),
+        &histories,
+        [&lane],
+    )
+    .unwrap();
+    assert_eq!(
+        parameters[0].native_ref.as_deref(),
+        Some(lane.scalars[0].id.as_str())
+    );
+
+    histories[0].features[0]
+        .parameters
+        .insert(cadmpeg_core::nonblank_literal!("D2"), "2".into());
+    super::super::parameters::enrich_history_parameters(&mut histories, [&lane], true);
+    assert_eq!(histories[0].features[0].parameters["D2"], "2");
+
+    let mut unread_lane = lane.clone();
+    unread_lane.classes.clear();
+    histories[0].features[0].parameters.clear();
+    super::super::parameters::enrich_history_parameters(&mut histories, [&unread_lane], false);
+    assert_eq!(
+        histories[0].features[0]
+            .parameters
+            .get("D2")
+            .map(String::as_str),
+        Some("")
+    );
+    parameters[0].value = None;
+    parameters[0].native_ref = None;
+    super::super::projections::bind_parameter_scalars(
+        &mut parameters,
+        &[node],
+        &histories,
+        [&unread_lane],
+    )
+    .unwrap();
+    assert_eq!(
+        parameters[0].native_ref.as_deref(),
+        Some(unread_lane.scalars[0].id.as_str())
     );
 }
 
@@ -838,10 +1171,17 @@ fn a_compound_lane_token_only_its_declarations_name_is_assumed() {
 #[test]
 fn a_token_takes_the_one_declaration_every_ordered_assignment_gives_it() {
     use ClassSlot::{Parameter, Relation};
+    let assigned = |tokens: &[(u16, u64, ClassSlot)], declarations: &[(u64, ClassSlot)]| {
+        only_assignments(tokens.len(), declarations.len(), |token, declaration| {
+            let (_, first_use, slot) = tokens[token];
+            let (offset, taken) = declarations[declaration];
+            taken == slot && offset < first_use
+        })
+    };
     // Token 10, first used at 100, can take only the declaration at 50;
     // token 12, used at 200, then takes the declaration at 150.
     assert_eq!(
-        only_assignments(
+        assigned(
             &[(10, 100, Relation), (12, 200, Relation)],
             &[(50, Relation), (150, Relation), (250, Relation)]
         ),
@@ -849,12 +1189,12 @@ fn a_token_takes_the_one_declaration_every_ordered_assignment_gives_it() {
     );
     // Two declarations precede the one token's first use.
     assert_eq!(
-        only_assignments(&[(10, 300, Relation)], &[(50, Relation), (150, Relation)]),
+        assigned(&[(10, 300, Relation)], &[(50, Relation), (150, Relation)]),
         vec![None]
     );
     // No assignment gives the second token a declaration before its use.
     assert_eq!(
-        only_assignments(
+        assigned(
             &[(10, 100, Relation), (12, 120, Relation)],
             &[(50, Relation), (150, Relation)]
         ),
@@ -865,7 +1205,7 @@ fn a_token_takes_the_one_declaration_every_ordered_assignment_gives_it() {
     // the first use, only the one before the parameter declaration leaves
     // the parameter token one.
     assert_eq!(
-        only_assignments(
+        assigned(
             &[(10, 300, Relation), (12, 300, Parameter)],
             &[(50, Relation), (100, Parameter), (150, Relation)]
         ),

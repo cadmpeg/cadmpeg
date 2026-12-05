@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+use crate::feature::node::{Node, NodeKind, Nodes};
+use crate::feature::operation::operands::PlateSide;
+use crate::feature::operation::NO_OPERATIONS;
 use crate::feature::{plate_result, plate_side, FeatureFamily, PLATE_SIDE_TYPE};
-use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::features::sheet_metal_forms::SheetMetalThicknessSide;
 
 fn enumeration(
     family: PmDcFeatureEnumFamily,
@@ -54,7 +55,7 @@ fn plate_sides_require_the_boolean_or_proven_enumeration_value() {
                 name_value: 0,
                 value: false,
             },
-            Some(SheetMetalThicknessSide::Forward),
+            Some(PlateSide::Forward),
         ),
         (
             PmDcFeaturePropertyKind::Boolean {
@@ -62,11 +63,11 @@ fn plate_sides_require_the_boolean_or_proven_enumeration_value() {
                 name_value: 0,
                 value: true,
             },
-            Some(SheetMetalThicknessSide::Reverse),
+            Some(PlateSide::Reverse),
         ),
         (
             enumeration(PmDcFeatureEnumFamily::PlateSide, 2, 0),
-            Some(SheetMetalThicknessSide::Forward),
+            Some(PlateSide::Forward),
         ),
         (enumeration(PmDcFeatureEnumFamily::PlateSide, 2, 1), None),
         (enumeration(PmDcFeatureEnumFamily::PlateSide, 3, 0), None),
@@ -106,10 +107,10 @@ fn plate_result_collection_requires_new_body_and_no_legacy_body() {
         assert_eq!(FeatureFamily::Plate.output_slot(&source), 15);
         let projected = plate_result(&ctx, &source, &index);
         if operation == 1 {
-            let (_, result) = projected.expect("new body").expect("result");
-            assert_eq!(result.bodies()[0].as_str(), properties[2].id());
+            let result = projected.expect("new body").expect("result");
+            assert_eq!(result.bodies[0].as_str(), properties[2].id());
             assert_eq!(
-                result.native_ref.as_deref(),
+                Some(result.native_ref.as_str()),
                 Some(properties[0].id().as_str())
             );
         } else {
@@ -120,10 +121,10 @@ fn plate_result_collection_requires_new_body_and_no_legacy_body() {
         for count in [15, 17] {
             let legacy = test_feature(100, count, &[(6, 3)]);
             assert_eq!(FeatureFamily::Plate.output_slot(&legacy), 6);
-            let (_, result) = plate_result(&ctx, &legacy, &index)
+            let result = plate_result(&ctx, &legacy, &index)
                 .expect("legacy body")
                 .expect("result");
-            assert_eq!(result.bodies()[0].as_str(), properties[2].id());
+            assert_eq!(result.bodies[0].as_str(), properties[2].id());
         }
     }
 }
@@ -208,14 +209,14 @@ fn corner_round_without_continuity_uses_its_exact_radius_and_edges() {
     let (ctx, _) =
         DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
     let label = test_label(100, 2, crate::feature::CORNER_ROUND_CLASS_ID, &[]);
-    let (feature, _) = project_fillet(&ctx, &source, &label, &index)
+    let (feature, _) = read_fillet(&ctx, &source, &label, &index)
         .expect("corner round")
         .expect("projection");
     assert!(
-        matches!(feature.evaluation.definition(), FeatureDefinition::Operation(FeatureOperation::Fillet { groups }) if groups.len() == 1 && matches!(groups[0].radius, RadiusSpec::Constant { radius } if radius.get() == 3.0))
+        matches!(feature, crate::feature::operation::Operation::Fillet { sets } if sets.len() == 1 && sets[0].radius.get() == 3.0)
     );
     let label = test_label(100, 2, FILLET_CLASS_ID, &[]);
-    assert!(project_fillet(&ctx, &source, &label, &index).is_none());
+    assert!(read_fillet(&ctx, &source, &label, &index).is_none());
 }
 
 #[test]
@@ -223,19 +224,15 @@ fn each_bend_attachment_slot_keeps_the_plate_native() {
     let arena = DecodeArena::new();
     let (ctx, _) =
         DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
-    let label = test_label(100, 1, crate::feature::PLATE_CLASS_ID, &[]);
     let index = test_projection_index(&[], &[], &[], &[], &[], &[], &[], &[]);
     for slot in [4, 9, 10, 11, 12, 13] {
         let source = test_feature(100, 17, &[(slot, 7)]);
-        assert!(crate::feature::project_plate(&ctx, &source, &label, &index).is_none());
+        assert!(crate::feature::project_plate(&ctx, &source, &index).is_none());
     }
 }
 
 #[test]
 fn unresolved_controls_count_native_attached_plates_and_separate_bends() {
-    let arena = DecodeArena::new();
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
     let mut inventory = crate::feature::FeatureInventory {
         edge_inputs: crate::feature::edge_selection::EdgeInventory::default(),
         record_types: std::collections::HashMap::default(),
@@ -269,18 +266,29 @@ fn unresolved_controls_count_native_attached_plates_and_separate_bends() {
         .iter()
         .zip(&inventory.labels)
         .map(|(feature, label)| {
-            crate::feature::native_feature(&ctx, &feature.identity, Some(label), feature.id())
-                .expect("native history feature")
+            Node::feature(&feature.identity, feature.id(), 0, Some(label)).expect("node")
         })
         .collect();
     assert_eq!(
-        crate::feature::sheet_metal::native_kind_counts(&inventory, &features),
+        crate::feature::sheet_metal::native_kind_counts(
+            &inventory,
+            Nodes {
+                nodes: &features,
+                operations: &NO_OPERATIONS
+            }
+        ),
         (1, 1, 0)
     );
-    let codes: Vec<_> = crate::feature::sheet_metal::native_kind_losses(&inventory, &features)
-        .iter()
-        .map(|loss| loss.code.local_code().to_owned())
-        .collect();
+    let codes: Vec<_> = crate::feature::sheet_metal::native_kind_losses(
+        &inventory,
+        Nodes {
+            nodes: &features,
+            operations: &NO_OPERATIONS,
+        },
+    )
+    .iter()
+    .map(|loss| loss.code.local_code().to_owned())
+    .collect();
     assert_eq!(
         codes,
         [
@@ -288,14 +296,20 @@ fn unresolved_controls_count_native_attached_plates_and_separate_bends() {
             "feature.sheet-metal-bend-controls-native"
         ]
     );
-    assert!(crate::feature::sheet_metal::native_kind_losses(&inventory, &[]).is_empty());
+    assert!(crate::feature::sheet_metal::native_kind_losses(&inventory, Nodes::EMPTY).is_empty());
     assert_eq!(
-        crate::feature::sheet_metal::native_kind_counts(&inventory, &[]),
+        crate::feature::sheet_metal::native_kind_counts(&inventory, Nodes::EMPTY),
         (0, 0, 0)
     );
     inventory.labels.push(inventory.labels[0].clone());
     assert_eq!(
-        crate::feature::sheet_metal::native_kind_counts(&inventory, &features),
+        crate::feature::sheet_metal::native_kind_counts(
+            &inventory,
+            Nodes {
+                nodes: &features,
+                operations: &NO_OPERATIONS
+            }
+        ),
         (0, 1, 0)
     );
 }
@@ -309,31 +323,24 @@ fn bend_result_slot_follows_the_bend_property_count() {
 
 #[test]
 fn an_unrecognized_label_class_charges_one_note_per_class() {
-    use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-    use cadmpeg_ir::features::NativeFeatureKind;
-    let native = |id: &str, kind: &str| -> Feature {
-        let mut feature: Feature = json::from_value(cadmpeg_core::json!({
-            "id": id, "ordinal": 1,
-            "definition": {"kind": "operation", "value": {"kind": "native", "value": {"kind": "Plate", "parameters": {}}}},
-            "dependencies": [], "source_properties": {}, "source_content": [], "outputs": []}))
-        .expect("synthetic feature");
-        feature.evaluation = FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-            FeatureOperation::Native {
-                kind: NativeFeatureKind::Other(kind.to_owned()),
-                parameters: BTreeMap::new(),
-            },
-        ));
-        feature
+    let native = |ordinal, kind: &str| {
+        let source = test_feature(ordinal, 0, &[]);
+        let mut node = Node::feature(&source.identity, source.id(), 0, None).expect("node");
+        node.kind = NodeKind::Feature(kind.to_owned());
+        node
     };
     let unknown = "InventorClass:00112233445566778899aabbccddeeff";
     let derived = format!("InventorClass:{}", crate::feature::derived::CLASS_ID);
     let features = [
-        native("test:model:feature#a", unknown),
-        native("test:model:feature#b", unknown),
-        native("test:model:feature#c", "Plate"),
-        native("test:model:feature#d", &derived),
+        native(1, unknown),
+        native(2, unknown),
+        native(3, "Plate"),
+        native(4, &derived),
     ];
-    let losses = crate::feature::unrecognized_class_losses(&features);
+    let losses = crate::feature::unrecognized_class_losses(Nodes {
+        nodes: &features,
+        operations: &NO_OPERATIONS,
+    });
     assert_eq!(losses.len(), 1);
     assert_eq!(
         losses[0].code.local_code(),
@@ -346,28 +353,21 @@ fn an_unrecognized_label_class_charges_one_note_per_class() {
 
 #[test]
 fn the_unresolved_profile_cut_class_keeps_its_native_identity_and_loss() {
-    use cadmpeg_ir::features::NativeFeatureKind;
-
     let class = ClassId::try_from("55dbdf16d3118c9b6000f2b21d6eefb0".to_owned())
         .expect("unresolved profile-cut class");
     assert!(FeatureFamily::from_class_id(class).is_none());
     let source = test_feature(100, 34, &[(0, 7), (6, 8)]);
     let label = test_label(100, 1, class, &[42]);
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-        .expect("projection context");
-    let feature = crate::feature::native_feature(&ctx, &source.identity, Some(&label), source.id())
-        .expect("native feature");
-
-    assert_eq!(feature.native_ref.as_deref(), Some(source.id().as_str()));
-    assert!(matches!(
-        feature.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Native {
-            kind: NativeFeatureKind::Other(kind),
-            ..
-        }) if kind == "InventorClass:55dbdf16d3118c9b6000f2b21d6eefb0"
-    ));
-    let losses = crate::feature::unrecognized_class_losses(&[feature]);
+    let feature = Node::feature(&source.identity, source.id(), 0, Some(&label)).expect("node");
+    assert_eq!(feature.record, source.id());
+    assert_eq!(
+        feature.native(&NO_OPERATIONS),
+        Some("InventorClass:55dbdf16d3118c9b6000f2b21d6eefb0")
+    );
+    let losses = crate::feature::unrecognized_class_losses(Nodes {
+        nodes: &[feature],
+        operations: &NO_OPERATIONS,
+    });
     assert_eq!(losses.len(), 1);
     assert_eq!(losses[0].code.namespace(), "inventor");
     assert_eq!(

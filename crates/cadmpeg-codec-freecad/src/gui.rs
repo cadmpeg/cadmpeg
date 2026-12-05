@@ -370,6 +370,10 @@ fn transfer_schema_one(
             ));
         }
         let provider_key = provider_identity_key(name);
+        let provider_start = PlanStart {
+            appearances: plan.appearances.len(),
+            bindings: plan.bindings.len(),
+        };
         let Some(object_id) = objects_by_name.get(name).copied() else {
             append_native_provider(
                 xml,
@@ -469,6 +473,7 @@ fn transfer_schema_one(
                 TopologyColorRequest {
                     provider_name: name,
                     provider_key: &provider_key,
+                    provider_start,
                     object_id,
                     entry_name: file,
                     kind: TopologyColorKind::Face,
@@ -513,6 +518,7 @@ fn transfer_schema_one(
                 TopologyColorRequest {
                     provider_name: name,
                     provider_key: &provider_key,
+                    provider_start,
                     object_id,
                     entry_name: file,
                     kind: TopologyColorKind::Edge,
@@ -557,6 +563,7 @@ fn transfer_schema_one(
                 TopologyColorRequest {
                     provider_name: name,
                     provider_key: &provider_key,
+                    provider_start,
                     object_id,
                     entry_name: file,
                     kind: TopologyColorKind::Vertex,
@@ -601,7 +608,6 @@ fn transfer_schema_one(
             base_color: Some(decode_color(packed_color, transparency)?),
             textures: Vec::new(),
             properties: material_properties,
-            native_ref: None,
         });
         for (index, body) in body_ids.into_iter().enumerate() {
             plan.bindings.push(AppearanceBinding {
@@ -612,7 +618,6 @@ fn transfer_schema_one(
                 appearance: appearance_id.clone(),
                 precedence: None,
                 source_entity_id: Some(object_id.to_owned()),
-                object_type: Some("ViewProvider".into()),
                 visible: None,
                 channels: BTreeMap::new(),
                 native_ref: None,
@@ -745,15 +750,13 @@ fn transfer_primitive_appearance(
         return Ok(());
     }
     let provider_key = provider_identity_key(provider_name);
-    let (appearance_id, label, property, size, binding_key, object_type, precedence) = match style {
+    let (appearance_id, label, property, size, binding_key) = match style {
         PrimitiveStyle::Line(width) => (
             edge_appearance_id(&provider_key)?,
             "line",
             cadmpeg_core::nonblank_literal!("line_width"),
             width,
             cadmpeg_ir::identity_key!("edge"),
-            "ViewProvider Edge",
-            "edge_over_object",
         ),
         PrimitiveStyle::Point(size) => (
             vertex_appearance_id(&provider_key)?,
@@ -761,8 +764,6 @@ fn transfer_primitive_appearance(
             cadmpeg_core::nonblank_literal!("point_size"),
             size,
             cadmpeg_ir::identity_key!("vertex"),
-            "ViewProvider Vertex",
-            "vertex_over_object",
         ),
     };
     let admitted_size = match size {
@@ -808,7 +809,6 @@ fn transfer_primitive_appearance(
         properties: admitted_size
             .map(|width| [(property, width)].into())
             .unwrap_or_default(),
-        native_ref: None,
     });
     for (index, target) in targets.into_iter().enumerate() {
         plan.bindings.push(AppearanceBinding {
@@ -819,13 +819,8 @@ fn transfer_primitive_appearance(
             appearance: appearance_id.clone(),
             precedence: None,
             source_entity_id: Some(object_id.to_owned()),
-            object_type: Some(object_type.into()),
             visible: None,
-            channels: [(
-                cadmpeg_core::nonblank_literal!("precedence"),
-                precedence.into(),
-            )]
-            .into(),
+            channels: BTreeMap::new(),
             native_ref: None,
         });
     }
@@ -3499,7 +3494,6 @@ fn transfer_shape_appearances(
                         appearance: appearance_id.clone(),
                         precedence: None,
                         source_entity_id: Some(object_id.to_owned()),
-                        object_type: Some("ViewProvider ShapeAppearance".into()),
                         visible: None,
                         channels: BTreeMap::new(),
                         native_ref: None,
@@ -3757,7 +3751,6 @@ fn material_appearance(
             ),
         ]
         .into(),
-        native_ref: None,
     })
 }
 
@@ -3788,13 +3781,8 @@ fn bind_material_faces(
             appearance: appearance_id.clone(),
             precedence: None,
             source_entity_id: Some(object_id.to_owned()),
-            object_type: Some("ViewProvider ShapeAppearance".into()),
             visible: None,
-            channels: [(
-                cadmpeg_core::nonblank_literal!("precedence"),
-                "face_over_object".into(),
-            )]
-            .into(),
+            channels: BTreeMap::new(),
             native_ref: None,
         });
     }
@@ -3824,19 +3812,20 @@ impl TopologyColorKind {
             Self::Vertex => "FCStd PointColorArray",
         }
     }
+}
 
-    fn precedence(self) -> &'static str {
-        match self {
-            Self::Face => "face_over_object",
-            Self::Edge => "edge_array_over_line",
-            Self::Vertex => "vertex_array_over_point",
-        }
-    }
+/// The lengths of a plan's appearances and bindings where a provider's
+/// transfer starts.
+#[derive(Clone, Copy)]
+struct PlanStart {
+    appearances: usize,
+    bindings: usize,
 }
 
 struct TopologyColorRequest<'a> {
     provider_name: &'a str,
     provider_key: &'a IdentityKey,
+    provider_start: PlanStart,
     object_id: &'a str,
     entry_name: &'a str,
     kind: TopologyColorKind,
@@ -3854,6 +3843,7 @@ fn transfer_topology_colors(
     let TopologyColorRequest {
         provider_name,
         provider_key,
+        provider_start,
         object_id,
         entry_name,
         kind,
@@ -3891,7 +3881,7 @@ fn transfer_topology_colors(
     let inherited_properties = default_appearance
         .as_ref()
         .and_then(|id| {
-            plan.appearances
+            plan.appearances[provider_start.appearances..]
                 .iter()
                 .find(|appearance| appearance.id == *id)
         })
@@ -3899,17 +3889,19 @@ fn transfer_topology_colors(
         .unwrap_or_default();
     if let Some(default_appearance) = default_appearance {
         let overridden = group.iter().flatten().copied().collect::<HashSet<_>>();
-        plan.bindings.retain(|binding| {
-            if binding.appearance != default_appearance {
-                return true;
-            }
-            let topology_id = match &binding.target.entity {
-                AppearanceTarget::Edge(id) => id.as_str(),
-                AppearanceTarget::Vertex(id) => id.as_str(),
-                _ => return true,
-            };
-            !overridden.contains(topology_id)
-        });
+        let provider_bindings = plan.bindings.split_off(provider_start.bindings);
+        plan.bindings
+            .extend(provider_bindings.into_iter().filter(|binding| {
+                if binding.appearance != default_appearance {
+                    return true;
+                }
+                let topology_id = match &binding.target.entity {
+                    AppearanceTarget::Edge(id) => id.as_str(),
+                    AppearanceTarget::Vertex(id) => id.as_str(),
+                    _ => return true,
+                };
+                !overridden.contains(topology_id)
+            }));
     }
     for (index, packed) in colors.into_iter().enumerate() {
         let appearance_id = topology_appearance_id(kind, provider_key, index)?;
@@ -3977,7 +3969,6 @@ fn transfer_topology_colors(
                     )),
                     textures: Vec::new(),
                     properties: inherited_properties.clone(),
-                    native_ref: None,
                 });
                 emitted_appearance = true;
             }
@@ -3992,13 +3983,8 @@ fn transfer_topology_colors(
                 appearance: appearance_id.clone(),
                 precedence: None,
                 source_entity_id: Some(object_id.to_owned()),
-                object_type: Some(format!("ViewProvider {}", kind.name())),
                 visible: None,
-                channels: [(
-                    cadmpeg_core::nonblank_literal!("precedence"),
-                    kind.precedence().into(),
-                )]
-                .into(),
+                channels: BTreeMap::new(),
                 native_ref: None,
             });
         }
@@ -4160,7 +4146,6 @@ mod shape_association_tests {
             name: None,
             color: None,
             visible: None,
-            native_ref: None,
             unstated: None,
         });
         ir

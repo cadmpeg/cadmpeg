@@ -1163,7 +1163,6 @@ mod tests {
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
             parameter_range: None,
             source_object: None,
-            native_ref: None,
         });
         let mut losses = Vec::new();
         push_brep_transfer_note(&mut losses, &diagnostics, &geometry, 0)

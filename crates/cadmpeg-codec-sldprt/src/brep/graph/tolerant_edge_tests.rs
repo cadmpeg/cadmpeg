@@ -55,7 +55,11 @@ fn bounded(attr: u32, surface: u32) -> SurfaceCurveCarrier {
 /// face surfaces of `emitted`.
 fn attach(out: &mut Brep, carrier: &SurfaceCurveCarrier, emitted: &HashMap<u32, u32>) {
     attach_surface_curve(
-        &mut super::BrepSink { ctx: &ctx(), out },
+        &mut super::BrepSink {
+            ctx: &ctx(),
+            solves: None,
+            out,
+        },
         &mut AnnotationBuilder::new(),
         carrier,
         &super::CarrierIndex::default(),
@@ -120,7 +124,6 @@ fn plane(id: &str) -> Surface {
             )
             .expect("a plane"),
         )),
-        native_ref: None,
     }
 }
 
@@ -192,6 +195,7 @@ fn a_surface_curve_retains_a_known_support_without_a_face() {
     attach_surface_curve(
         &mut super::BrepSink {
             ctx: &ctx,
+            solves: None,
             out: &mut out,
         },
         &mut AnnotationBuilder::new(),
@@ -208,6 +212,7 @@ fn a_surface_curve_retains_a_known_support_without_a_face() {
     assert_eq!(out.surfaces[0].id, surface);
     let ProceduralCurveDefinition::SurfaceCurve {
         family: SurfaceCurveFamily::Parametric { context, .. },
+        ..
     } = out.procedural_curves[0].definition()
     else {
         panic!("parametric surface curve");
@@ -238,6 +243,7 @@ fn a_bounded_sp_curve_is_emitted_on_its_supports_face_surface() {
     ));
     let ProceduralCurveDefinition::SurfaceCurve {
         family: SurfaceCurveFamily::Parametric { context, .. },
+        ..
     } = out.procedural_curves[0].definition()
     else {
         panic!("{:?}", out.procedural_curves[0].definition());
@@ -270,6 +276,7 @@ fn a_bounded_sp_curve_is_emitted_on_its_supports_face_surface() {
     );
     let ProceduralCurveDefinition::SurfaceCurve {
         family: SurfaceCurveFamily::Parametric { context, .. },
+        ..
     } = construction.definition()
     else {
         panic!("{:?}", construction.definition());
@@ -313,7 +320,6 @@ fn cylinder(id: &str) -> Surface {
             )
             .expect("a cylinder"),
         )),
-        native_ref: None,
     }
 }
 
@@ -403,7 +409,6 @@ fn a_bounded_sp_curve_on_a_b_surface_resolves_its_knot_lines() {
         id: SurfaceId::mint("sldprt:brep:surf#100").expect("identity grammar"),
         source_object: None,
         geometry: crate::test_support::surfaces::ridged(),
-        native_ref: None,
     });
     let emitted = HashMap::from([(200, 100)]);
     attach(&mut out, &carrier, &emitted);

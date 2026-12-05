@@ -11,9 +11,10 @@ use std::collections::BTreeMap;
 use std::io::Write;
 
 use crate::codec::FormatId;
+use crate::design::container::Container;
 use crate::document::CadIr;
 use crate::ids::ProductDefinitionId;
-use crate::products::{ProductDefinition, Storage};
+use crate::products::{ProductDefinition, RepresentationRef, Storage};
 use crate::report::{
     check::{Finding, ValidationReport},
     export::{
@@ -33,14 +34,19 @@ use cadmpeg_core::target::{TargetCatalog, TargetRefusal};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 
+#[doc(hidden)]
 pub mod approximation;
 mod cages;
 mod canonical;
+#[doc(hidden)]
 pub use cages::{cage_bodies, cage_bodies_clause, remove_cage_bodies, without_cage_bodies};
+#[doc(hidden)]
 pub mod capacity;
 mod carried;
 mod coverage;
+#[doc(hidden)]
 pub mod edge_ranges;
+#[doc(hidden)]
 pub mod edge_recovery;
 mod encode_set;
 mod loss;
@@ -48,19 +54,24 @@ mod native;
 pub use loss::{
     carried_source_losses, definition_placed, dependency_cycle_broken, edit_dropped,
     edit_dropped_note, edit_unverified, evaluation_missing, evaluation_stale, face_partial,
-    feature_lowered, fit_dropped, fit_restated, link_unwritten, native_records_omitted,
-    output_empty, parameter_flattened, parameter_renamed, partial_topology_omitted, record_invalid,
-    record_residual_unavailable, rule_invalid, solid_partial, value_quantized, value_unwritable,
+    feature_lowered, fit_dropped, fit_restated, general_tolerance_dropped, link_unwritten,
+    native_records_omitted, output_empty, parameter_flattened, parameter_renamed,
+    partial_topology_omitted, record_invalid, record_residual_unavailable, rule_invalid,
+    solid_partial, value_quantized, value_unwritable,
 };
 mod partial;
-pub mod saved;
+#[doc(hidden)]
 pub use partial::{without_faces_and_bodies, without_partial_topology};
 mod scene;
+#[doc(hidden)]
 pub mod subset_lowering;
 pub mod target;
 
 use carried::{EntityLocation, FindingLocator};
-pub use coverage::{ArenaCoverage, ArenaDisposition, ArenaDispositions, DesignArenaDispositions};
+pub use coverage::{
+    ArenaCoverage, ArenaDisposition, ArenaDispositions, DesignArenaDispositions,
+    ProcessArenaDispositions,
+};
 pub use native::{NativeDisposition, NativeDispositions};
 pub use scene::SceneOptions;
 use target::{DialectFree, TargetDomain, TargetRequest, TargetResolution};
@@ -90,6 +101,10 @@ pub trait EncoderBackend {
     /// Whether the wrapper reports stale current states for this target.
     const REPORT_STALE_CURRENT: bool = true;
 
+    /// Whether the writer writes an instance of a definition that the source
+    /// deactivates as it writes a suppressed one (§4, §8.1).
+    const APPLIES_DEACTIVATION: bool = false;
+
     /// Whether the format stores one definition per file (§3.4, Encode
     /// sets). For such a backend [`Encoder::plan`] produces one output per
     /// `File` definition of the document, the root definition included, and
@@ -115,38 +130,6 @@ pub trait EncoderBackend {
         input: EncodeInput<'_>,
         target: <Self::Target as TargetDomain>::Resolved<'_>,
     ) -> Result<ExportBody, CodecError>;
-
-    /// Restores the arenas that CADIR omits before planning an output. The
-    /// restored document supplies the report's arena and native coverage.
-    fn restore(
-        &self,
-        _ctx: &DecodeContext<'_>,
-        _input: EncodeInput<'_>,
-        _target: &<Self::Target as TargetDomain>::Resolved<'_>,
-        _notes: &mut Vec<String>,
-        _losses: &mut Vec<LossNote>,
-    ) -> Result<Option<CadIr>, CodecError> {
-        Ok(None)
-    }
-
-    /// Plans the output and optionally returns the restored document used to
-    /// determine report coverage.
-    fn plan_prepared(
-        &self,
-        ctx: &DecodeContext<'_>,
-        input: EncodeInput<'_>,
-        target: <Self::Target as TargetDomain>::Resolved<'_>,
-    ) -> Result<(ExportBody, Option<CadIr>), CodecError> {
-        let (mut notes, mut losses) = (Vec::new(), Vec::new());
-        let restored = self.restore(ctx, input, &target, &mut notes, &mut losses)?;
-        let effective = restored
-            .as_ref()
-            .map_or(input, |ir| EncodeInput { ir, ..input });
-        let mut body = self.plan_resolved(ctx, effective, target)?;
-        body.notes.append(&mut notes);
-        body.losses.append(&mut losses);
-        Ok((body, restored))
-    }
 }
 
 mod encoder_sealed {
@@ -225,7 +208,7 @@ impl<E: EncoderBackend> Encoder for E {
         let policy = DecodePolicy {
             limits: input.limits,
         };
-        let session = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+        let session = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
         let planned = if let [_] = outputs.as_slice() {
             plan_output(self, &session, unchecked).map(|(report, coverage, bytes, annotations)| {
                 let census = report.census.clone();
@@ -279,13 +262,9 @@ fn plan_output<E: EncoderBackend>(
     let target = E::TARGET
         .resolve(input.ir, input.target, E::FORMAT)
         .map_err(EncodeError::from_backend)?;
-    let (body, restored) = encoder
-        .plan_prepared(ctx, input, target.clone())
+    let body = encoder
+        .plan_resolved(ctx, input, target.clone())
         .map_err(EncodeError::from_backend)?;
-    let input = match &restored {
-        Some(ir) => EncodeInput { ir, ..input },
-        None => input,
-    };
     let ExportBody {
         bytes,
         census,
@@ -313,6 +292,114 @@ fn plan_output<E: EncoderBackend>(
         .iter()
         .any(|loss| loss.code.local_code() == target::SOURCE_DIALECT_DISPLACED);
     losses.extend(body_losses);
+    if identity.is_some() {
+        let marked = input
+            .ir
+            .design
+            .features
+            .iter()
+            .filter(|feature| feature.unstated.is_some())
+            .map(|feature| feature.id.as_str());
+        losses.extend(if matches!(write_path, WritePath::Synthesized { .. }) {
+            evaluation_missing(
+                E::NAME,
+                "does not state all operands of these features",
+                marked,
+            )
+        } else {
+            value_unwritable(
+                E::NAME,
+                "cannot state the unread operands of these features",
+                marked,
+            )
+        });
+        let process =
+            input
+                .ir
+                .process
+                .setups
+                .iter()
+                .filter_map(|setup| setup.unstated.is_some().then_some(setup.id.as_str()))
+                .chain(
+                    input
+                        .ir
+                        .process
+                        .tools
+                        .iter()
+                        .filter_map(|tool| tool.unstated.is_some().then_some(tool.id.as_str())),
+                )
+                .chain(input.ir.process.operations.iter().filter_map(|operation| {
+                    operation
+                        .unstated
+                        .is_some()
+                        .then_some(operation.id.as_str())
+                }))
+                .chain(
+                    input.ir.process.presets.iter().filter_map(|preset| {
+                        preset.unstated.is_some().then_some(preset.id.as_str())
+                    }),
+                )
+                .chain(input.ir.process.programs.iter().filter_map(|program| {
+                    program.unstated.is_some().then_some(program.id.as_str())
+                }));
+        losses.extend(if matches!(write_path, WritePath::Synthesized { .. }) {
+            evaluation_missing(
+                E::NAME,
+                "does not state all operands of these process records",
+                process,
+            )
+        } else {
+            value_unwritable(
+                E::NAME,
+                "cannot state the unread operands of these process records",
+                process,
+            )
+        });
+        let design = &input.ir.design;
+        let model = &input.ir.model;
+        let incomplete = design
+            .scopes
+            .iter()
+            .filter(|scope| scope.unstated.is_some())
+            .map(|scope| scope.definition.as_str())
+            .chain(
+                design
+                    .containers
+                    .iter()
+                    .filter(|container| matches!(container, Container::Unstated { .. }))
+                    .map(|container| container.id().as_str()),
+            )
+            .chain(
+                model
+                    .product_definitions
+                    .iter()
+                    .filter(|definition| definition.unstated.is_some())
+                    .map(|definition| definition.id.as_str()),
+            )
+            .chain(
+                design
+                    .configurations
+                    .iter()
+                    .filter(|configuration| configuration.unstated.is_some())
+                    .map(|configuration| configuration.id.as_str()),
+            )
+            .chain(
+                design
+                    .arrangements
+                    .iter()
+                    .filter(|arrangement| arrangement.unstated.is_some())
+                    .map(|arrangement| arrangement.id.as_str()),
+            )
+            .collect::<std::collections::BTreeSet<_>>();
+        losses.extend(value_unwritable(
+            E::NAME,
+            "cannot state that the document omits members of these records",
+            incomplete,
+        ));
+    }
+    if E::NAME != CadirEncoder::NAME {
+        losses.extend(unhomed_members::<E>(input.ir));
+    }
     if E::REPORT_STALE_CURRENT {
         use crate::design::evaluation::EvaluationStatus;
         use crate::design::refs::{Member, Position};
@@ -350,18 +437,6 @@ fn plan_output<E: EncoderBackend>(
         .is_some_and(|source| source.format() == E::FORMAT.as_str());
     if same_format && matches!(write_path, WritePath::Synthesized { .. }) {
         losses.extend(loss::dropped_source_loss(input.fidelity));
-    }
-    if !input.ir.model.omitted_arenas_held() && coverage.reads_wire_omitted() {
-        notes.push(format!(
-            "the document was read from CADIR, which does not carry the arenas {}; the {} \
-                 writer writes records of them, and this write holds none",
-            crate::document::ArenaName::WIRE_OMITTED
-                .iter()
-                .map(|arena| arena.as_str())
-                .collect::<Vec<_>>()
-                .join(", "),
-            E::FORMAT
-        ));
     }
     let recorded = input.ir.scope().depth();
     if recorded < E::REQUEST {
@@ -410,6 +485,118 @@ fn plan_output<E: EncoderBackend>(
     };
     report.synthesis_cause = synthesis_cause;
     Ok((report, coverage, bytes, annotations))
+}
+
+/// The loss of the factory of each table-driven member.
+fn unwritten_factories(format: &str, ir: &CadIr) -> Option<LossNote> {
+    let generated = ir
+        .model
+        .product_definitions
+        .iter()
+        .filter(|definition| definition.generated_from.is_some())
+        .map(|definition| definition.id.as_str());
+    value_unwritable(
+        format,
+        "cannot store the factory a table-driven member came from for these product definitions",
+        generated,
+    )
+}
+
+/// The losses of the product and feature members that no target but CADIR
+/// holds.
+fn unhomed_members<E: EncoderBackend>(ir: &CadIr) -> Vec<LossNote> {
+    let format = E::NAME;
+    let applied: std::collections::BTreeSet<_> = ir
+        .model
+        .occurrences
+        .iter()
+        .filter(|_| E::APPLIES_DEACTIVATION)
+        .map(|occurrence| &occurrence.prototype)
+        .collect();
+    let mut representations = Vec::new();
+    let mut deactivations = Vec::new();
+    for definition in &ir.model.product_definitions {
+        if definition
+            .representations
+            .as_ref()
+            .is_some_and(|stated| !stated.is_empty())
+            || matches!(
+                definition.default_representation,
+                Some(RepresentationRef::Named(_))
+            )
+        {
+            representations.push(definition.id.as_str());
+        }
+        if definition.active == Some(false) && !applied.contains(&definition.id) {
+            deactivations.push(definition.id.as_str());
+        }
+    }
+    let driven = ir
+        .design
+        .features
+        .iter()
+        .filter(|feature| feature.driven_by.is_some())
+        .map(|feature| feature.id.as_str());
+    let mut named = Vec::new();
+    for occurrence in &ir.model.occurrences {
+        if occurrence.representation.is_some()
+            || occurrence
+                .overrides
+                .iter()
+                .any(|nested| nested.representation.is_some())
+        {
+            named.push(occurrence.id.as_str());
+        }
+    }
+    for overrides in ir
+        .design
+        .configurations
+        .iter()
+        .map(|configuration| &configuration.overrides)
+        .chain(
+            ir.design
+                .arrangements
+                .iter()
+                .map(|arrangement| &arrangement.overrides),
+        )
+    {
+        for (id, value) in &overrides.occurrences {
+            if value.representation.is_some()
+                || value
+                    .nested
+                    .iter()
+                    .any(|nested| nested.representation.is_some())
+            {
+                named.push(id.as_str());
+            }
+        }
+    }
+    [
+        value_unwritable(
+            format,
+            "cannot store the representations of these product definitions",
+            representations,
+        ),
+        unwritten_factories(format, ir),
+        value_unwritable(
+            format,
+            "cannot store the deactivation of these product definitions",
+            deactivations,
+        ),
+        value_unwritable(
+            format,
+            "cannot store the driving feature of these features",
+            driven,
+        ),
+        value_unwritable(
+            format,
+            "cannot store which representation of their prototype these occurrences show",
+            named,
+        ),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// The report, coverage, payload, and annotations of one planned output.
@@ -514,10 +701,11 @@ fn plan_encode_set<E: EncoderBackend>(
     }
     let Some((mut report, coverage)) = planned else {
         return Err(unwritten.into_iter().next().map_or_else(
-            || EncodeError::Backend(CodecError::malformed("an encode set holds no output")),
+            || EncodeError::failed(CodecError::malformed("an encode set holds no output")),
             |(_, error)| error,
         ));
     };
+    report.losses.extend(unwritten_factories(E::NAME, input.ir));
     let mut named = std::collections::BTreeSet::new();
     for (output, error) in &unwritten {
         let definition = output
@@ -597,7 +785,7 @@ fn merge_output(
         for (key, count) in report.census.counts {
             let total = merged.census.counts.entry(key).or_default();
             *total = total.checked_add(count).ok_or_else(|| {
-                EncodeError::Backend(CodecError::malformed(
+                EncodeError::failed(CodecError::malformed(
                     "the census of the encode set overflows",
                 ))
             })?;
@@ -661,14 +849,14 @@ pub enum EncodeError {
     /// default, or the writer cannot deliver the target from this document.
     #[error("{0}")]
     UnsupportedTarget(Box<TargetRefusal>),
-    /// An output the writer produces has no name in
-    /// [`EncodeInput::outputs`], or the name of an earlier output, or a plan
-    /// with more than one output is given one destination
-    /// ([`ExportPlan::write_to`]). Nothing is planned or written.
-    #[error("the encode names no output for definition {definition}")]
+    /// An output the writer produces has no name of its own. Nothing is
+    /// written.
+    #[error("{}", .reason.message(.definition))]
     OutputUnnamed {
-        /// The definition whose output has no name.
+        /// The definition whose output has no name of its own.
         definition: ProductDefinitionId,
+        /// What the output lacks.
+        reason: UnnamedOutput,
     },
     /// A session ceiling of the caller's limits ran out.
     #[error(
@@ -683,27 +871,68 @@ pub enum EncodeError {
     /// completed export report. Nothing is written.
     #[error("{0}")]
     StrictRejected(StrictWriteRejection),
-    /// Interim: a backend refusal that §3.4 states as a report entry or as
-    /// another variant, kept until each writer moves to that form.
-    #[error(transparent)]
-    Backend(CodecError),
+    /// The writer failed in a way no other variant names.
+    #[error("{0}")]
+    Failed(WriterFailure),
+}
+
+/// Why an output has no name of its own (§3.4, Encode sets).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum UnnamedOutput {
+    /// [`EncodeInput::outputs`] holds no name for it.
+    NoName,
+    /// [`EncodeInput::outputs`] gives it the name of an earlier output.
+    RepeatedName,
+    /// A plan with several outputs is given one destination
+    /// ([`ExportPlan::write_to`]).
+    OneDestination,
+}
+
+impl UnnamedOutput {
+    fn message(self, definition: &ProductDefinitionId) -> String {
+        match self {
+            Self::NoName => format!("the encode names no output for definition {definition}"),
+            Self::RepeatedName => {
+                format!("the output of definition {definition} has the name of an earlier output")
+            }
+            Self::OneDestination => format!(
+                "the plan has several outputs, and one destination cannot hold the output of \
+                 definition {definition}"
+            ),
+        }
+    }
+}
+
+/// The text of a writer's failure. The text is for people: no release keeps
+/// its wording.
+#[derive(Debug)]
+pub struct WriterFailure(CodecError);
+
+impl std::fmt::Display for WriterFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
 }
 
 impl EncodeError {
+    const fn failed(error: CodecError) -> Self {
+        Self::Failed(WriterFailure(error))
+    }
+
     /// A planning failure. Planning writes into memory and touches no
     /// destination, so it meets no failure of the destination's I/O, which
     /// is [`Self::Io`] (§3.4). A backend that meets an I/O failure reading
     /// its retained source data passes it up as [`CodecError::Io`], and it
-    /// is [`Self::Backend`]. A write gives up no part, so each of its
+    /// is [`Self::Failed`]. A write gives up no part, so each of its
     /// resource refusals has [`LimitScope::Session`] (§2.5).
     fn from_backend(error: CodecError) -> Self {
         match error {
             CodecError::UnsupportedTarget(refusal) => Self::UnsupportedTarget(refusal),
-            CodecError::ResourceLimit(limit) => Self::ResourceLimit(ResourceLimit {
-                scope: LimitScope::Session,
-                ..limit
-            }),
-            error => Self::Backend(error),
+            CodecError::ResourceLimit(limit) => {
+                Self::ResourceLimit(limit.with_scope(LimitScope::Session))
+            }
+            error => Self::failed(error),
         }
     }
 }
@@ -790,15 +1019,19 @@ fn planned_outputs(
                 (Outputs::Root, Some(definition)) => {
                     return Err(EncodeError::OutputUnnamed {
                         definition: definition.clone(),
+                        reason: UnnamedOutput::NoName,
                     })
                 }
                 (Outputs::Named(names), Some(definition)) => {
-                    let unnamed = || EncodeError::OutputUnnamed {
+                    let unnamed = |reason| EncodeError::OutputUnnamed {
                         definition: definition.clone(),
+                        reason,
                     };
-                    let name = names.get(definition).ok_or_else(unnamed)?;
+                    let name = names
+                        .get(definition)
+                        .ok_or_else(|| unnamed(UnnamedOutput::NoName))?;
                     if !taken.insert(name) {
-                        return Err(unnamed());
+                        return Err(unnamed(UnnamedOutput::RepeatedName));
                     }
                     Some(name.clone())
                 }
@@ -815,8 +1048,10 @@ static PERMISSIVE: Strictness = Strictness {
     codes: std::collections::BTreeSet::new(),
 };
 
-/// Borrowed inputs used to plan an export.
+/// Borrowed inputs used to plan an export. Build one with
+/// [`EncodeInput::new`] and its `with_` methods.
 #[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
 pub struct EncodeInput<'a> {
     /// Neutral document to export.
     pub ir: &'a CadIr,
@@ -839,11 +1074,12 @@ pub struct EncodeInput<'a> {
     /// without their state). Every other writer ignores it.
     pub missing_states: MissingStateForm,
     /// The report entries on which the caller refuses the write (§3.4,
-    /// Refusals). The default refuses none.
+    /// Refusals). The default refuses none. A code that only
+    /// [`Self::validation`] gives the report refuses nothing without it.
     pub strictness: &'a Strictness,
-    /// Interim: the caller's validation of the document. The sealed wrapper
-    /// charges `export:record.invalid` for each of its Errors that the output
-    /// carries (§3.4, Refusals).
+    /// The caller's validation of the document. The sealed wrapper charges
+    /// `export:record.invalid` for each of its Errors that the output carries
+    /// (§3.4, Refusals), and charges none where it is `None`.
     pub validation: Option<&'a ValidationReport>,
 }
 
@@ -1059,6 +1295,7 @@ impl WritePath {
 /// Identity is not here: the wrapper stamps the resolved target, and the
 /// fidelity resolution, onto the report it builds from this body.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct ExportBody {
     /// The complete materialized payload.
     pub bytes: Vec<u8>,
@@ -1066,7 +1303,7 @@ pub struct ExportBody {
     pub census: EntityCensus,
     /// How the payload was produced.
     pub write_path: WritePath,
-    /// Which model arenas the payload carries. The wrapper charges a loss for
+    /// Which arenas the payload carries. The wrapper charges a loss for
     /// every non-empty arena this coverage omits.
     pub coverage: ArenaCoverage,
     /// What the payload does with each native record. The wrapper charges
@@ -1092,23 +1329,19 @@ pub struct ExportBody {
 }
 
 impl ExportBody {
-    /// A synthesized payload counted on IR arenas that consumes no fidelity.
+    /// A payload with the stated census, write path, coverage, and native dispositions.
     #[must_use]
-    pub fn synthesized(
+    pub fn new(
         bytes: Vec<u8>,
-        ir: &CadIr,
+        census: EntityCensus,
+        write_path: WritePath,
         coverage: ArenaCoverage,
         native: NativeDispositions,
     ) -> Self {
         Self {
             bytes,
-            census: EntityCensus {
-                basis: CensusBasis::IrArenas,
-                counts: ir.census(),
-            },
-            write_path: WritePath::Synthesized {
-                consumption: Consumption::NotConsumed,
-            },
+            census,
+            write_path,
             coverage,
             native,
             losses: Vec::new(),
@@ -1117,6 +1350,28 @@ impl ExportBody {
             written_row: None,
             annotations: None,
         }
+    }
+
+    /// A synthesized payload counted on IR arenas that consumes no fidelity.
+    #[must_use]
+    pub fn synthesized(
+        bytes: Vec<u8>,
+        ir: &CadIr,
+        coverage: ArenaCoverage,
+        native: NativeDispositions,
+    ) -> Self {
+        Self::new(
+            bytes,
+            EntityCensus {
+                basis: CensusBasis::IrArenas,
+                counts: ir.census(),
+            },
+            WritePath::Synthesized {
+                consumption: Consumption::NotConsumed,
+            },
+            coverage,
+            native,
+        )
     }
 }
 
@@ -1198,7 +1453,7 @@ impl ExportPlan {
 
     /// Charges `export:record.invalid` for each Error of `report` that this
     /// payload carries ([`Self::carried_errors`]): with the kind of the
-    /// record's model arena where the finding names one, and naming the rule
+    /// record's arena where the finding names one, and naming the rule
     /// otherwise (§3.4, Refusals).
     fn charge_carried_errors(&mut self, ir: &CadIr, report: &ValidationReport) {
         let carried = self.carried_errors(ir, report);
@@ -1248,8 +1503,11 @@ impl ExportPlan {
                 .skip(1)
                 .find_map(|output| output.definition.clone())
                 .map_or_else(
-                    || EncodeError::Backend(CodecError::malformed("the plan holds no output")),
-                    |definition| EncodeError::OutputUnnamed { definition },
+                    || EncodeError::failed(CodecError::malformed("the plan holds no output")),
+                    |definition| EncodeError::OutputUnnamed {
+                        definition,
+                        reason: UnnamedOutput::OneDestination,
+                    },
                 ));
         };
         writer.write_all(bytes)?;
@@ -1322,7 +1580,7 @@ impl EncoderBackend for CadirEncoder {
     const NAME: &'static str = "CADIR";
     /// The document states its own depth, so a container-only dump is a
     /// faithful CADIR document.
-    const REQUEST: DecodeDepth = DecodeDepth::Full;
+    const REQUEST: DecodeDepth = DecodeDepth::Design;
     const REUSES_SOURCE: bool = false;
     const REPORT_STALE_CURRENT: bool = false;
 
@@ -1341,18 +1599,44 @@ impl EncoderBackend for CadirEncoder {
         let malformed = |error: crate::hash::finite_json::CanonicalJsonError| {
             CodecError::Malformed(error.to_string())
         };
-        let (mut canonical, mut losses) = match canonical::canonical_form(ctx, input.ir)? {
+        let cleaned = input
+            .fidelity
+            .filter(|fidelity| !fidelity.cadir_stubs.is_empty())
+            .map(|fidelity| {
+                let mut ir = input.ir.clone();
+                for id in &fidelity.cadir_stubs {
+                    ir.native.remove_records("cadir", "unknowns", id);
+                }
+                ir
+            });
+        let source_ir = cleaned.as_ref().unwrap_or(input.ir);
+        let (mut canonical, mut losses) = match canonical::canonical_form(ctx, source_ir)? {
             Some((ir, losses)) => (Some(ir), losses),
             None => (None, Vec::new()),
         };
+        if let Some(fidelity) = input.fidelity {
+            if fidelity.has_cadir_read_losses() {
+                let names = fidelity
+                    .cadir_dropped
+                    .iter()
+                    .chain(&fidelity.cadir_stubs)
+                    .cloned()
+                    .collect::<std::collections::BTreeSet<_>>();
+                losses.push(loss::ExportLossCode::SourceDropped.note(format!(
+                    "the CADIR write omits records given up or released by the read: {}; parts: {}",
+                    names.into_iter().collect::<Vec<_>>().join(", "),
+                    fidelity.cadir_parts.iter().cloned().collect::<Vec<_>>().join("; ")
+                )));
+            }
+        }
         let mut native = NativeDispositions::written();
         let (mut bytes, measured) =
-            match crate::hash::measured_canonical_json(canonical.as_ref().unwrap_or(input.ir)) {
+            match crate::hash::measured_canonical_json(canonical.as_ref().unwrap_or(source_ir)) {
                 Ok(measured) => measured,
                 Err(refusal) => {
                     let (ir, unwritable) = without_unwritable_records(
                         ctx,
-                        canonical.as_ref().unwrap_or(input.ir),
+                        canonical.as_ref().unwrap_or(source_ir),
                         &refusal,
                         &mut native,
                     )?;
@@ -1368,7 +1652,7 @@ impl EncoderBackend for CadirEncoder {
                     measured
                 }
             };
-        let source = canonical.as_ref().unwrap_or(input.ir);
+        let source = canonical.as_ref().unwrap_or(source_ir);
         let written;
         let ir = if measured.records.is_empty() && measured.outside.is_empty() {
             source
@@ -1382,7 +1666,7 @@ impl EncoderBackend for CadirEncoder {
             &written
         };
         let empty;
-        let ir = if holds_records(input.ir) && !writes_records(ir) {
+        let ir = if holds_records(input.ir) && !holds_records(ir) {
             losses.push(output_empty(
                 "the written CADIR document holds no record: each record of the document is \
                  dropped or needs one that is",
@@ -1412,13 +1696,8 @@ impl EncoderBackend for CadirEncoder {
         body.losses = losses;
         body.annotations = input.fidelity.map(|fidelity| {
             let mut annotations = fidelity.annotations.clone();
-            if !annotations.is_empty() {
-                let removed = if std::ptr::eq(ir, input.ir) {
-                    crate::annotations::Removed::omitted_by_the_wire(ir)
-                } else {
-                    crate::annotations::Removed::before(input.ir).after_writing(ir)
-                };
-                annotations.remove(&removed);
+            if !annotations.is_empty() && !std::ptr::eq(ir, input.ir) {
+                annotations.remove(&crate::annotations::Removed::before(input.ir).after(ir));
             }
             annotations
         });
@@ -1501,18 +1780,38 @@ fn without_unwritable_records(
 /// declared: a record dropped with a record the write does not write, or
 /// left out of the empty document.
 fn declare_absent_native_records(source: &CadIr, written: &CadIr, native: &mut NativeDispositions) {
-    let kept: std::collections::HashSet<&str> = written
-        .native
-        .0
-        .values()
-        .flat_map(|namespace| namespace.arenas().values().flatten())
-        .map(crate::NativeRecord::id)
-        .collect();
+    const REASON: &str = "that the CADIR write drops with a record it does not write";
+    let mut kept: Option<std::collections::HashSet<&str>> = None;
     for (codec, namespace) in &source.native.0 {
         for (arena, records) in namespace.arenas() {
             if arena.as_str() == native::UNKNOWNS_ARENA {
                 continue;
             }
+            let unchanged = written
+                .native
+                .0
+                .get(codec)
+                .and_then(|namespace| namespace.arenas().get(arena))
+                .is_some_and(|written| {
+                    written.len() == records.len()
+                        && written
+                            .iter()
+                            .zip(records)
+                            .all(|(written, record)| written.id() == record.id())
+                });
+            if unchanged {
+                native.drop_records(codec.as_str(), REASON, std::iter::empty::<&str>());
+                continue;
+            }
+            let kept = kept.get_or_insert_with(|| {
+                written
+                    .native
+                    .0
+                    .values()
+                    .flat_map(|namespace| namespace.arenas().values().flatten())
+                    .map(crate::NativeRecord::id)
+                    .collect()
+            });
             let absent: Vec<&str> = records
                 .iter()
                 .map(crate::NativeRecord::id)
@@ -1522,11 +1821,7 @@ fn declare_absent_native_records(source: &CadIr, written: &CadIr, native: &mut N
                             != NativeDisposition::Dropped
                 })
                 .collect();
-            native.drop_records(
-                codec.as_str(),
-                "that the CADIR write drops with a record it does not write",
-                absent,
-            );
+            native.drop_records(codec.as_str(), REASON, absent);
         }
     }
 }
@@ -1593,15 +1888,6 @@ fn without_records(ir: &CadIr) -> CadIr {
 /// Whether `ir` holds a record of a home or native arena.
 fn holds_records(ir: &CadIr) -> bool {
     ir.entity_count() > 0 || holds_native_records(ir)
-}
-
-/// Whether `ir` holds a record that its CADIR text writes: a record of a
-/// native arena or of a home arena the wire carries.
-fn writes_records(ir: &CadIr) -> bool {
-    holds_native_records(ir)
-        || ir.arenas().record_ids().iter().any(|(arena, (_, ids))| {
-            !crate::document::ArenaName::WIRE_OMITTED.contains(arena) && !ids.is_empty()
-        })
 }
 
 fn holds_native_records(ir: &CadIr) -> bool {
@@ -1679,7 +1965,7 @@ fn drop_records_past_the_bounds(
         .filter_map(|(place, bound)| ir.record_at(place).map(|seed| (seed, *bound)))
         .collect();
     let native_codec = native_record_codecs(ir);
-    let removed = crate::give_up::drop_records(ctx, ir, bounds.keys().cloned().collect())?;
+    let removed = crate::give_up::unstate_records(ctx, ir, bounds.keys().cloned().collect())?;
     let mut losses = Vec::new();
     for (seed, released) in removed {
         let bound = bounds
@@ -1703,12 +1989,23 @@ fn drop_records_past_the_bounds(
             );
         }
         let Some(codec) = native_codec.get(&seed.id) else {
+            let stood_in = released.marked.contains(&seed.id);
             losses.extend(value_unwritable(
                 CadirEncoder::NAME,
                 &format!(
-                    "drops record {} of arena {}, which {bound}, with each record that needs \
-                     it; marked=[{marked}]",
-                    seed.id, seed.arena
+                    "{} record {} of arena {}, which {bound}{}; marked=[{marked}]",
+                    if stood_in {
+                        "states only the stand-in of"
+                    } else {
+                        "drops"
+                    },
+                    seed.id,
+                    seed.arena,
+                    if stood_in {
+                        ""
+                    } else {
+                        ", with each record that needs it"
+                    },
                 ),
                 std::iter::once(seed.id).chain(others),
             ));

@@ -11,7 +11,7 @@ use cadmpeg_ir::codec::DecodeOptions;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::report::{
-    decode::{TransferLedger, TransferOutcome},
+    decode::{TransferLedger, TransferOutcome, TransferRecord},
     loss::LossNote,
     Severity,
 };
@@ -279,6 +279,35 @@ fn record_retained_transfer(
     );
 }
 
+/// The first ledger entry whose target names no record of the IGES native
+/// namespace, which holds every directory record and given-up part.
+fn unresolved_transfer_target<'a>(
+    ledger: &'a TransferLedger,
+    ir: &CadIr,
+) -> Option<&'a TransferRecord> {
+    let mut unresolved = ledger
+        .entries
+        .iter()
+        .filter_map(TransferRecord::target)
+        .collect::<std::collections::HashSet<_>>();
+    let records = ir
+        .native
+        .namespace("iges")
+        .into_iter()
+        .flat_map(|namespace| namespace.arenas().values().flatten());
+    for record in records {
+        if unresolved.is_empty() {
+            return None;
+        }
+        unresolved.remove(record.id());
+    }
+    ledger.entries.iter().find(|entry| {
+        entry
+            .target()
+            .is_some_and(|target| unresolved.contains(target))
+    })
+}
+
 fn annotate_representation(
     summary: &mut ContainerSummary,
     representation: Representation,
@@ -326,7 +355,7 @@ struct PhysicalParse<'a> {
     directory: Vec<directory::DirectoryEntry>,
     quarantined_directory: Vec<directory::QuarantinedDirectoryRecord>,
     parameters: Vec<parameter::ParameterRecord>,
-    trailing_pointer_analysis: BTreeMap<u32, parameter::TrailingPointerAnalysis>,
+    trailing: parameter::TrailingPointers,
     quarantined_parameters: Vec<parameter::QuarantinedParameterRecord>,
     framing_recoveries: card::FramingRecoveries,
     references: BTreeMap<u32, Vec<graph::ReferenceEdge>>,
@@ -343,7 +372,7 @@ impl<'a> PhysicalParse<'a> {
             directory: Vec::new(),
             quarantined_directory: Vec::new(),
             parameters: Vec::new(),
-            trailing_pointer_analysis: BTreeMap::new(),
+            trailing: parameter::TrailingPointers::default(),
             quarantined_parameters: Vec::new(),
             framing_recoveries,
             references: BTreeMap::new(),
@@ -366,7 +395,7 @@ impl<'a> PhysicalParse<'a> {
         global_losses.extend(directory::metadata_losses(&directory));
         let parameter::ParameterAssembly {
             records: parameters,
-            trailing_pointer_analysis,
+            trailing,
             quarantined: quarantined_parameters,
             recoveries: parameter_recoveries,
         } = parameter::assemble(&scan, &directory, &quarantined_directory, &global)?;
@@ -385,7 +414,7 @@ impl<'a> PhysicalParse<'a> {
             directory,
             quarantined_directory,
             parameters,
-            trailing_pointer_analysis,
+            trailing,
             quarantined_parameters,
             framing_recoveries,
             references,
@@ -616,7 +645,7 @@ fn decode_with_limits(
             &mut ir,
             projected_directory,
             &parse.parameters,
-            &parse.trailing_pointer_analysis,
+            &parse.trailing,
             &context,
             limits.projection,
             ctx,
@@ -641,7 +670,7 @@ fn decode_with_limits(
                 scan: &parse.scan,
                 directory: &parse.directory,
                 parameters: &parse.parameters,
-                trailing_pointer_analysis: &parse.trailing_pointer_analysis,
+                trailing: &parse.trailing,
                 structure_admitted: semantic_structure_admitted,
                 sequences: &projection.sequences,
                 boundary_vertex_derivations: &projection.boundary_vertex_derivations,
@@ -904,22 +933,23 @@ fn decode_with_limits(
             "quarantined parameter data given up; its part keeps the cards",
         );
     }
-    let verification_index = cadmpeg_ir::index::ModelIndex::build(&ir);
-    transfer_ledger
-        .verify(&verification_index)
-        .map_err(|message| {
-            CodecError::malformed(format_args!(
-                "IGES transfer ledger is inconsistent: {message}"
-            ))
-        })?;
+    if let Some(entry) = unresolved_transfer_target(&transfer_ledger, &ir) {
+        return Err(CodecError::malformed(format_args!(
+            "IGES transfer ledger is inconsistent: transfer source {:?} targets unresolved identity {:?}",
+            entry.source,
+            entry.target().unwrap_or_default()
+        )));
+    }
     let mut notes = directory::summary_notes(&parse.directory);
     notes.extend(parameter::summary_notes(&parse.parameters));
     notes.extend(graph::summary_notes(&parse.references));
-    drop(verification_index);
     let mut body = DecodeBody::new(if ctx.container_only() {
         cadmpeg_ir::report::decode::DecodeTransfer::ContainerOnly {}
     } else {
-        cadmpeg_ir::report::decode::DecodeTransfer::full(geometry_transferred)
+        cadmpeg_ir::report::decode::DecodeTransfer::at(
+            cadmpeg_core::decode::DecodeDepth::Design,
+            geometry_transferred,
+        )
     });
     body.losses = losses;
     body.notes = notes;
@@ -935,7 +965,7 @@ fn decode_with_limits(
 /// projected IR. The decode keeps the document; each loss names the record
 /// the finding is about.
 fn invalid_semantic_ir(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<Vec<LossNote>, CodecError> {
-    let validation = cadmpeg_ir::validate::validate_neutral_for_decode(ctx, ir, Vec::new())?;
+    let validation = cadmpeg_ir::validate::validate_neutral_for_decode(ctx, ir)?;
     Ok(validation
         .findings
         .iter()

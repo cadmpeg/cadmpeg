@@ -81,7 +81,7 @@ impl TargetSelection {
         let extension_dialect = inferred
             .zip(extension(out))
             .and_then(|(format, extension)| format.dialect_for_extension(extension))
-            .map(str::to_owned);
+            .map(|id| id.as_str().to_owned());
         Ok(match to {
             None => Self::new(
                 inferred.ok_or_else(|| {
@@ -636,8 +636,8 @@ pub(crate) enum EmittedArtifact {
     StdoutWithoutSidecar,
 }
 
-/// Restates an unsupported target and a strictness refusal as typed
-/// refusals.
+/// Restates an unsupported target, a strictness refusal, and a writer's
+/// failure as typed refusals.
 ///
 /// Resource failures retain their typed evidence; other plan failures stay
 /// operational.
@@ -657,6 +657,12 @@ fn plan_refusal(
             decode_report,
             validation,
             rejection: Box::new(rejection),
+        }
+        .into(),
+        EncodeError::Failed(failure) => ConversionRefusal::EncodeFailed {
+            failure,
+            decode_report,
+            validation,
         }
         .into(),
         error => ApplicationError::from(error).at_stage(RefusalStage::Plan),

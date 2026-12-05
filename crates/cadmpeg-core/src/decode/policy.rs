@@ -9,6 +9,9 @@ const MIB: u64 = 1024 * 1024;
 const GIB: u64 = 1024 * MIB;
 
 /// Absolute resource ceilings.
+///
+/// Start from a profile or `default()` and assign fields afterwards. A minor
+/// release may add a limit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -30,8 +33,9 @@ pub struct ResourceLimits {
     #[serde(default = "default_max_recursion_depth")]
     pub max_recursion_depth: u64,
     /// Maximum depth of a chain of state bases that reading CADIR admits:
-    /// the evaluations with content that a chain of `StateBase::Evaluation`
-    /// bases passes through, counting the state it starts from.
+    /// the process states and evaluations with content that a chain of
+    /// `ProcessBase::State` and `StateBase::Evaluation` bases passes through,
+    /// counting the state it starts from.
     #[serde(default = "default_max_state_chain_depth")]
     pub max_state_chain_depth: u64,
 }
@@ -71,6 +75,9 @@ impl Default for ResourceLimits {
 }
 
 /// Decode resource ceilings.
+///
+/// Start from a profile or `default()` and assign fields afterwards. A minor
+/// release may add a limit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -130,6 +137,9 @@ pub(super) fn proportional_allowance(
 }
 
 /// Resource options for container inspection.
+///
+/// Start from a profile or `default()` and assign fields afterwards. A minor
+/// release may add a limit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]

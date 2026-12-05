@@ -51,6 +51,30 @@
       },
       "message": "the document plane-angle unit did not resolve; angles are unscaled and reported as radians",
       "severity": "error"
+    },
+    {
+      "code": {
+        "kind": "namespaced",
+        "value": {
+          "code": "pmi.aspect-unresolved",
+          "kind": "pmi_omitted",
+          "namespace": "step"
+        }
+      },
+      "message": "DATUM #7 identifies no decoded geometric item",
+      "severity": "warning"
+    },
+    {
+      "code": {
+        "kind": "namespaced",
+        "value": {
+          "code": "pmi.aspect-unresolved",
+          "kind": "pmi_omitted",
+          "namespace": "step"
+        }
+      },
+      "message": "DATUM_FEATURE #6 identifies no decoded geometric item",
+      "severity": "warning"
     }
   ],
   "notes": [

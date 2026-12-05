@@ -5,10 +5,10 @@ use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_core::decode::u64_from_index;
 
 use super::references::DesignClassTag;
-use cadmpeg_ir::features::geometry::{FeatureImageBounds, FeatureUnitPlaneFrame, FinitePoint3};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::units::{FinitePoint3, NondegenerateImageBounds, PerpendicularUnitPlaneFrame};
 use serde::{Deserialize, Serialize};
 
 pub(crate) mod geometry_layout;
@@ -21,7 +21,7 @@ const DESIGN_CANVAS_LENGTH_TO_MM: f64 = 10.0;
 pub(crate) struct DesignCanvasGeometryPayload {
     opacity: f32,
     origin_centimetres: [FiniteReal; 3],
-    frame: FeatureUnitPlaneFrame,
+    frame: PerpendicularUnitPlaneFrame,
 }
 impl TryFrom<&[u8]> for DesignCanvasGeometryPayload {
     type Error = String;
@@ -72,8 +72,8 @@ impl TryFrom<&[u8]> for DesignCanvasGeometryPayload {
         .ok_or_else(invalid_frame)?;
         let u_axis = UnitVector3::new(Vector3::from(u_components)).ok_or_else(invalid_frame)?;
         let v_axis = UnitVector3::new(Vector3::from(v_components)).ok_or_else(invalid_frame)?;
-        let frame =
-            FeatureUnitPlaneFrame::from_parts(origin, u_axis, v_axis).ok_or_else(invalid_frame)?;
+        let frame = PerpendicularUnitPlaneFrame::from_parts(origin, u_axis, v_axis)
+            .ok_or_else(invalid_frame)?;
         Ok(Self {
             opacity,
             origin_centimetres,
@@ -82,7 +82,7 @@ impl TryFrom<&[u8]> for DesignCanvasGeometryPayload {
     }
 }
 impl DesignCanvasGeometryPayload {
-    pub(crate) fn decoded(&self) -> (f32, FeatureUnitPlaneFrame) {
+    pub(crate) fn decoded(&self) -> (f32, PerpendicularUnitPlaneFrame) {
         (self.opacity, self.frame)
     }
     fn bytes(&self) -> [u8; 77] {
@@ -156,8 +156,8 @@ impl DesignCanvasBounds {
 
     pub(crate) fn image_placement(
         self,
-        plane: FeatureUnitPlaneFrame,
-    ) -> Result<(FeatureUnitPlaneFrame, FeatureImageBounds), String> {
+        plane: PerpendicularUnitPlaneFrame,
+    ) -> Result<(PerpendicularUnitPlaneFrame, NondegenerateImageBounds), String> {
         let [[origin_corner, width_corner], [height_corner, _]] = self.segments;
         let width_delta = Point2::new(
             width_corner.u - origin_corner.u,
@@ -176,13 +176,13 @@ impl DesignCanvasBounds {
             .get()
             .translated(plane_u, origin_corner.u * DESIGN_CANVAS_LENGTH_TO_MM)
             .translated(plane_v, origin_corner.v * DESIGN_CANVAS_LENGTH_TO_MM);
-        let frame = FeatureUnitPlaneFrame::new(
+        let frame = PerpendicularUnitPlaneFrame::new(
             origin,
             plane_u.scale(width_delta.u / width) + plane_v.scale(width_delta.v / width),
             plane_u.scale(height_delta.u / height) + plane_v.scale(height_delta.v / height),
         )
         .ok_or("Canvas image frame must be finite and orthonormal")?;
-        let bounds = FeatureImageBounds::new([
+        let bounds = NondegenerateImageBounds::new([
             Point2::new(0.0, 0.0),
             Point2::new(
                 width * DESIGN_CANVAS_LENGTH_TO_MM,

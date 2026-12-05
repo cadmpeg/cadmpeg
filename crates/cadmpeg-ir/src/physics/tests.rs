@@ -21,7 +21,6 @@ fn mass_properties_round_trip_through_json() {
             axes: None,
         }),
         material: None,
-        native_ref: None,
     };
     let json = json::to_value(&mass).unwrap();
     assert_eq!(json["target"]["entity"]["kind"], "occurrence");
@@ -42,7 +41,6 @@ fn a_native_collider_shape_keeps_its_name() {
         },
         enabled: true,
         material: None,
-        native_ref: None,
     };
     let json = json::to_value(&collider).unwrap();
     assert_eq!(
@@ -66,9 +64,9 @@ fn an_explicit_null_mass_is_refused() {
 #[test]
 fn a_rigid_body_keeps_its_initial_velocities_and_rest_state() {
     use super::RigidBody;
-    use crate::features::geometry::FiniteVector3;
     use crate::ids::RigidBodyId;
     use crate::math::Vector3;
+    use crate::units::FiniteVector3;
     let body = RigidBody {
         id: RigidBodyId::mint("test:model:rigid-body#0").unwrap(),
         target: PhysicsTarget::Occurrence {
@@ -80,7 +78,6 @@ fn a_rigid_body_keeps_its_initial_velocities_and_rest_state() {
         linear_velocity: FiniteVector3::new(Vector3::new(100.0, 0.0, 0.0)),
         angular_velocity: None,
         starts_asleep: true,
-        native_ref: None,
     };
     let json = json::to_value(&body).unwrap();
     assert!(json.get("angular_velocity").is_none());

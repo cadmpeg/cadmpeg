@@ -40,6 +40,9 @@ pub(super) struct Set<'a> {
     pub(super) container: &'a CatiaFeatureContainer,
     pub(super) kind: SetKind,
     pub(super) members: Vec<Item<'a>>,
+    /// No material enters the set before its members: it stores no import,
+    /// and `members` is its whole list.
+    pub(super) opens_empty: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,6 +75,16 @@ impl Item<'_> {
         match self {
             Item::Feature { member, .. } | Item::Unread { member, .. } => member.entity_id,
             Item::Set(set) => set.container.entity_id,
+        }
+    }
+
+    /// The item neither adds material to the body that lists it nor changes
+    /// that body's material.
+    pub(super) fn leaves_solid(&self) -> bool {
+        match self {
+            Item::Feature { class, .. } => classes::operation(class).leaves_solid(),
+            Item::Unread { .. } => false,
+            Item::Set(set) => set.kind == SetKind::KindUnread,
         }
     }
 }
@@ -181,7 +194,7 @@ pub(super) fn read<'a>(
     let mut tools = HashMap::new();
     for boolean in in_scope {
         if boolean.object_graph != root.object_graph
-            || classes::boolean_op(&boolean.class.name).is_none()
+            || classes::boolean(&boolean.class.name).is_none()
         {
             continue;
         }
@@ -292,7 +305,7 @@ impl<'a> Walk<'a, '_> {
                             .and_then(|target| target.class.as_ref())
                             .is_some_and(|class| {
                                 classes::BODY_FEATURES.contains(&class.name.as_str())
-                                    || classes::boolean_op(&class.name).is_some()
+                                    || classes::boolean(&class.name).is_some()
                             })
                     })))
         {
@@ -304,10 +317,15 @@ impl<'a> Walk<'a, '_> {
             .iter()
             .enumerate()
             .filter_map(|(index, member)| self.item(container, index, member))
-            .collect();
+            .collect::<Vec<_>>();
         Set {
             container,
             kind,
+            opens_empty: members.len() == listed.len()
+                && matches!(
+                    RecordEvidence(container).list("ListOfImports"),
+                    Evidence::Absent
+                ),
             members,
         }
     }

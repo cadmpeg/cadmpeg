@@ -42,6 +42,10 @@ pub(crate) enum InventorLossCode {
     RseSegmentPairUntyped,
     /// Typed feature records could not be parsed exactly.
     FeatureRecordMalformed,
+    /// A feature's output bodies or result-topology members are not stated.
+    FeatureOutputNotStated,
+    /// A non-part document has design records without a design projection.
+    DesignRecordsNotStated,
     /// A decoded operation has operands outside the v11 operation contract.
     FeatureDesignOperationNative,
     /// A sketch relation retains operands whose v11 relation is unresolved.
@@ -245,6 +249,8 @@ pub(crate) enum InventorLossCode {
     FeatureSurfaceLoftFaceLoopNative,
     /// A surface loft reads part-operation value 5 as a new-body creation.
     FeatureSurfaceLoftOperationAssumed,
+    /// A named face of the final model contradicts a loft that its history state proves.
+    FeatureLoftFinalModelContradicts,
     /// Inventor operations retain unresolved suppression and dependency state.
     FeatureStateUnresolved,
     /// Derived components retain external source construction only natively.
@@ -295,11 +301,6 @@ pub(crate) enum InventorLossCode {
     AssemblyPlacementNotTransferred,
     /// Occurrences hidden below a root occurrence stay in native records.
     AssemblyVisibilityNestedNative,
-    /// Grounding joints leave a design-depth decode as grounded occurrences,
-    /// without their joint ids and native records.
-    AssemblyGroundingJointDropped,
-    /// A grounding cannot be transferred without a placement frame.
-    AssemblyGroundingPlacementMissing,
     /// The document was read with a grammar its own declarations do not select.
     SourceDialectUnverified,
     /// The active kernel carrier used an unverified Spatial ACIS grammar band.
@@ -332,6 +333,9 @@ pub(crate) enum InventorLossCode {
     /// The Base or Split feature of a decoded history body is not a projected
     /// feature, so the body has no origin to name.
     FeatureHistoryBodyUnlinked,
+    /// No design record states which feature produces or consumes a history
+    /// body, or the identifier of its state.
+    FeatureHistoryBodyUnnamed,
     /// The history state of a history body has no evaluation in the part's
     /// timeline.
     FeatureHistoryStateUnplaced,
@@ -366,6 +370,8 @@ impl InventorLossCode {
             Self::TopologyFaceBoundaryUnstated => "topology.face-boundary-unstated",
             Self::RseSegmentPairUntyped => "rse.segment-pair-untyped",
             Self::FeatureDesignOperationNative => "feature.design-operation-native",
+            Self::FeatureOutputNotStated => "feature.output-not-stated",
+            Self::DesignRecordsNotStated => "design.records-not-stated",
             Self::SketchDesignConstraintNative => "sketch.design-constraint-native",
             Self::FeatureRecordMalformed => "feature.record-malformed",
             Self::FeatureLabelUnusable => "feature.label-unusable",
@@ -497,6 +503,7 @@ impl InventorLossCode {
             Self::FeatureSurfaceLoftSectionsNative => "feature.surface-loft-sections-native",
             Self::FeatureSurfaceLoftFaceLoopNative => "feature.surface-loft-face-loop-native",
             Self::FeatureSurfaceLoftOperationAssumed => "feature.surface-loft-operation-assumed",
+            Self::FeatureLoftFinalModelContradicts => "feature.loft-final-model-contradicts",
             Self::FeatureStateUnresolved => "feature.state-unresolved",
             Self::FeatureDerivedSourceNative => "feature.derived-source-native",
             Self::FeatureDerivedResultNative => "feature.derived-result-native",
@@ -522,8 +529,6 @@ impl InventorLossCode {
             Self::AssemblyComponentExternal => "assembly.component-external",
             Self::AssemblyPlacementNotTransferred => "assembly.placement-not-transferred",
             Self::AssemblyVisibilityNestedNative => "assembly.visibility-nested-native",
-            Self::AssemblyGroundingJointDropped => "assembly.grounding-joint-dropped",
-            Self::AssemblyGroundingPlacementMissing => "assembly.grounding-placement-missing",
             Self::SourceDialectUnverified => "source.dialect-unverified",
             Self::KernelDialectUnverified => "source.kernel-dialect-unverified",
             Self::KernelCarrierUnparseable => "source.kernel-carrier-unparseable",
@@ -538,6 +543,7 @@ impl InventorLossCode {
             Self::FeatureHistoryBodyNotClosed => "feature.history-body-not-closed",
             Self::FeatureHistoryBodyBounded => "feature.history-body-bounded",
             Self::FeatureHistoryBodyUnlinked => "feature.history-body-unlinked",
+            Self::FeatureHistoryBodyUnnamed => "feature.history-body-unnamed",
             Self::FeatureHistoryStateUnplaced => "feature.history-state-unplaced",
             Self::FeatureBaseSourceBounded => "feature.base-source-bounded",
             Self::DrawingNativeOnly => "drawing.native-only",
@@ -604,6 +610,7 @@ impl InventorLossCode {
             | Self::FeatureThickenConstructionNative
             | Self::FeatureStitchControlsNative
             | Self::FeatureDesignOperationNative
+            | Self::FeatureOutputNotStated
             | Self::SketchDesignConstraintNative
             | Self::FeatureShellDefinitionPartial
             | Self::FeatureSheetMetalAttachmentControlsNative
@@ -655,6 +662,7 @@ impl InventorLossCode {
             | Self::FeatureSurfaceLoftSectionsNative
             | Self::FeatureSurfaceLoftFaceLoopNative
             | Self::FeatureSurfaceLoftOperationAssumed
+            | Self::FeatureLoftFinalModelContradicts
             | Self::FeatureProfileBodyUndecoded
             | Self::SketchConstructionUnresolved
             | Self::SketchAxisDistanceNative
@@ -690,18 +698,18 @@ impl InventorLossCode {
             | Self::FeatureHistoryBodyBounded
             | Self::FeatureBaseSourceBounded
             | Self::FeatureHistoryBodyUnlinked
+            | Self::FeatureHistoryBodyUnnamed
             | Self::FeatureHistoryStateUnplaced
             | Self::SketchGraphOpen => LossTaxonomy::FeatureHistoryRetained,
             Self::ParameterGraphOpen
             | Self::ParameterExpressionBounded
             | Self::ParameterExpressionNative
             | Self::ParameterUnitLayoutAssumed
-            | Self::ParameterScopeUnresolved => LossTaxonomy::ParametricRecordOmitted,
+            | Self::ParameterScopeUnresolved
+            | Self::DesignRecordsNotStated => LossTaxonomy::ParametricRecordOmitted,
             Self::MetadataPropertyUnmapped
             | Self::FeatureLabelUnusable
-            | Self::FeatureLabelNameReplaced
-            | Self::AssemblyGroundingJointDropped
-            | Self::AssemblyGroundingPlacementMissing => LossTaxonomy::MetadataNotTransferred,
+            | Self::FeatureLabelNameReplaced => LossTaxonomy::MetadataNotTransferred,
             Self::ProteinAppearanceAbsent
             | Self::AppearanceDefaultUnresolved
             | Self::ProteinGuidAmbiguous
@@ -769,6 +777,8 @@ mod tests {
                 "topology.face-boundary-unstated",
                 "rse.segment-pair-untyped",
                 "feature.record-malformed",
+                "feature.output-not-stated",
+                "design.records-not-stated",
                 "feature.design-operation-native",
                 "sketch.design-constraint-native",
                 "feature.label-unusable",
@@ -866,6 +876,7 @@ mod tests {
                 "feature.surface-loft-sections-native",
                 "feature.surface-loft-face-loop-native",
                 "feature.surface-loft-operation-assumed",
+                "feature.loft-final-model-contradicts",
                 "feature.state-unresolved",
                 "feature.derived-source-native",
                 "feature.derived-result-native",
@@ -891,8 +902,6 @@ mod tests {
                 "assembly.component-external",
                 "assembly.placement-not-transferred",
                 "assembly.visibility-nested-native",
-                "assembly.grounding-joint-dropped",
-                "assembly.grounding-placement-missing",
                 "source.dialect-unverified",
                 "source.kernel-dialect-unverified",
                 "source.kernel-carrier-unparseable",
@@ -907,6 +916,7 @@ mod tests {
                 "feature.history-body-not-closed",
                 "feature.history-body-bounded",
                 "feature.history-body-unlinked",
+                "feature.history-body-unnamed",
                 "feature.history-state-unplaced",
                 "feature.base-source-bounded",
                 "drawing.native-only",

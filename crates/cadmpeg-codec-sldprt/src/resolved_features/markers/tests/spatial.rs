@@ -5,6 +5,8 @@ use super::super::super::{
     CLASS_MARKER, LEGACY_EXTENDED_SKETCH_MARKER, LEGACY_SKETCH_MARKER, SKETCH_MARKER,
 };
 use super::{raw2, raw_link};
+use crate::design_read::nodes::{Node, Role};
+use crate::design_read::spatial_sketches::SpatialSketchGeometryDefinition;
 use crate::layout::{
     compact_current_spatial_marker_point as compact_spatial,
     wide_spatial_marker_coordinate_prefix as wide_spatial,
@@ -27,9 +29,8 @@ use crate::resolved_features::markers::reference_cells;
 use crate::resolved_features::markers::relation_bindings;
 use crate::resolved_features::markers::sketch_input_entities;
 use crate::resolved_features::markers::spatial_sketches;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureId, FeatureOperation};
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::sketches::SpatialSketchGeometryDefinition;
 use std::collections::BTreeMap;
 
 fn current_compact_spatial_point_marker(
@@ -71,9 +72,9 @@ fn reference_cells_bind_reused_lane_local_tokens_to_their_declared_class() {
         feature_ref: None,
         ordinal: 0,
         offset: 100,
-        object_id: 1,
+        object_id: Some(1),
         name: "name".into(),
-        value: cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite test scalar"),
+        value: Some(cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite test scalar")),
         role: FeatureInputScalarRole::Driving,
         operands: vec![reference(143), reference(287)],
         archive_class: None,
@@ -117,9 +118,9 @@ fn reference_cells_copy_operand_identity() {
         feature_ref: None,
         ordinal: 0,
         offset: 100,
-        object_id: 1,
+        object_id: Some(1),
         name: "name".into(),
-        value: cadmpeg_ir::scalar::FiniteReal::new(1.0).unwrap(),
+        value: Some(cadmpeg_ir::scalar::FiniteReal::new(1.0).unwrap()),
         role: FeatureInputScalarRole::Driving,
         operands: vec![FeatureInputOperand {
             offset: 143,
@@ -403,25 +404,19 @@ fn compact_spatial_profile_points_project_and_ignore_unindexed_anchors() {
             content: Vec::new(),
         }],
     };
-    let mut features = vec![cadmpeg_ir::features::Feature {
-        product_definition: None,
+    let mut nodes = vec![Node {
         id: FeatureId::mint("sldprt:model:feature#spatial").expect("identity grammar"),
-        ordinal: 0,
         name: Some("3D Sketch".into()),
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::SpatialSketch { sketch: None }),
-        ),
-        native_ref: Some(native_ref.into()),
+        suppressed: false,
+        native_ref: native_ref.into(),
+        role: Role::SpatialSketch(None),
+        component: None,
+        references: Vec::new(),
+        repeats: None,
     }];
 
     let (sketches, entities) =
-        spatial_sketches(&mut features, &[history], std::slice::from_ref(&lane));
+        spatial_sketches(&mut nodes, &[history], std::slice::from_ref(&lane));
 
     assert_eq!(sketches.len(), 1);
     assert_eq!(entities.len(), 2);
@@ -434,8 +429,8 @@ fn compact_spatial_profile_points_project_and_ignore_unindexed_anchors() {
             if *position == Point3::new(0.0, -15.0, 5.0)
     ));
     assert!(matches!(
-        features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::SpatialSketch { sketch: Some(sketch) })
+        &nodes[0].role,
+        Role::SpatialSketch(Some(sketch))
             if sketch.as_str() == "sldprt:model:spatial-sketch#spatial"
     ));
 }
@@ -508,26 +503,20 @@ fn current_indexed_profile_spatial_points_project_from_indexed_markers() {
             content: Vec::new(),
         }],
     };
-    let mut features = vec![cadmpeg_ir::features::Feature {
-        product_definition: None,
+    let mut nodes = vec![Node {
         id: FeatureId::mint("sldprt:model:feature#spatial-indexed-profile")
             .expect("identity grammar"),
-        ordinal: 0,
         name: Some("3D Sketch".into()),
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::SpatialSketch { sketch: None }),
-        ),
-        native_ref: Some(native_ref.into()),
+        suppressed: false,
+        native_ref: native_ref.into(),
+        role: Role::SpatialSketch(None),
+        component: None,
+        references: Vec::new(),
+        repeats: None,
     }];
 
     let (sketches, entities) =
-        spatial_sketches(&mut features, &[history], std::slice::from_ref(&lane));
+        spatial_sketches(&mut nodes, &[history], std::slice::from_ref(&lane));
 
     assert_eq!(sketches.len(), 1);
     assert_eq!(entities.len(), 2);
@@ -540,8 +529,8 @@ fn current_indexed_profile_spatial_points_project_from_indexed_markers() {
             if *position == Point3::new(0.0, -15.0, 5.0)
     ));
     assert!(matches!(
-        features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::SpatialSketch { sketch: Some(sketch) })
+        &nodes[0].role,
+        Role::SpatialSketch(Some(sketch))
             if sketch.as_str() == "sldprt:model:spatial-sketch#spatial-indexed-profile"
     ));
 }
@@ -695,9 +684,9 @@ fn relation_binding_requires_family_operand_signature() {
         feature_ref: Some("sketch".into()),
         ordinal: 0,
         offset: 20,
-        object_id: 1,
+        object_id: Some(1),
         name: "name".into(),
-        value: cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite test scalar"),
+        value: Some(cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite test scalar")),
         role: FeatureInputScalarRole::Driving,
         operands: vec![operand(kind, 0), operand(kind, 1)],
         archive_class: None,
@@ -749,9 +738,9 @@ fn relation_binding_with_ambiguous_declarations_is_withheld() {
         feature_ref: Some("sketch".into()),
         ordinal: 0,
         offset: 30,
-        object_id: 1,
+        object_id: Some(1),
         name: "name".into(),
-        value: cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite test scalar"),
+        value: Some(cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite test scalar")),
         role: FeatureInputScalarRole::Driving,
         operands: vec![operand(0), operand(1)],
         archive_class: None,
@@ -790,9 +779,9 @@ fn scoped_relation_binding_does_not_cross_feature_interval() {
         feature_ref: Some("second".into()),
         ordinal: 0,
         offset: 120,
-        object_id: 1,
+        object_id: Some(1),
         name: "name".into(),
-        value: cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite test scalar"),
+        value: Some(cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite test scalar")),
         role: FeatureInputScalarRole::Driving,
         operands: vec![operand(0), operand(1)],
         archive_class: None,
@@ -1379,10 +1368,8 @@ fn spatial_vertex_record_decodes_model_coordinates() {
     assert_eq!(
         crate::resolved_features::markers::spatial_vertex_coordinates(&payload),
         vec![
-            cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
-                1.25, -2.5, 3.75
-            ))
-            .expect("finite spatial vertex")
+            cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(1.25, -2.5, 3.75))
+                .expect("finite spatial vertex")
         ]
     );
     payload[7 + 43] = 0x1e;
@@ -1410,9 +1397,9 @@ fn reference_cells_index_classes_by_parent_and_offset() {
         feature_ref: None,
         ordinal: 0,
         offset: 100,
-        object_id: 1,
+        object_id: Some(1),
         name: "name".into(),
-        value: cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite test scalar"),
+        value: Some(cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite test scalar")),
         role: FeatureInputScalarRole::Driving,
         operands,
         archive_class: None,

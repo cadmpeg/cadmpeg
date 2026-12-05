@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 #![cfg_attr(test, allow(clippy::indexing_slicing))]
-//! Decode offline Onshape bundles into CADIR.
+//! Read-only decoder for offline Onshape bundles (`.onshape-bundle` v1) into
+//! [`cadmpeg_ir::CadIr`].
+//!
+//! [`OnshapeCodec`] reads the bundle manifest, Part Studio or Assembly JSON
+//! snapshots (features, sketches, parameters, rollback topology, mates), and
+//! delegates the embedded STEP export to a caller-supplied STEP decoder sharing
+//! the same [`cadmpeg_core::decode::DecodeContext`].
 //!
 //! <!-- generated: capability onshape -->
 //! Support: L4 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#onshape-bundle)).
@@ -88,14 +94,6 @@ impl CodecBackend for OnshapeCodec {
         model.ir.source = Some(cadmpeg_ir::document::SourceMeta::classified(
             layers, attributes,
         ));
-        model.ir.state_root_definition(
-            ctx,
-            cadmpeg_ir::ids::ProductDefinitionId::compose(
-                &cadmpeg_ir::identity_namespace!("onshape", "model", "product"),
-                cadmpeg_ir::identity_key!("root"),
-            ),
-            cadmpeg_ir::products::ExternalDocument::default(),
-        )?;
         model.body.losses.extend(report.notes);
         model.source_fidelity.decode_digest =
             cadmpeg_ir::SourceFidelity::for_root(root).decode_digest;

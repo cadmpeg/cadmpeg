@@ -157,7 +157,6 @@ pub(in super::super) fn transfer_active_datum_cylinders(
                     })?,
                     instance_path: Vec::new(),
                 }),
-                native_ref: None,
             },
         )?;
         surface_ids.admit(
@@ -282,7 +281,6 @@ pub(in super::super) fn transfer_constrained_slot_fillet_cylinders(
                     })?,
                     instance_path: Vec::new(),
                 }),
-                native_ref: None,
             },
         )?;
         transferred += 1;
@@ -392,7 +390,6 @@ pub(in super::super) fn transfer_hole_cylinders(
                         })?,
                         instance_path: Vec::new(),
                     }),
-                    native_ref: None,
                 },
             )?;
             transferred += 1;
@@ -527,7 +524,6 @@ pub(in super::super) fn transfer_split_outline_cylinders(
                         })?,
                         instance_path: Vec::new(),
                     }),
-                    native_ref: None,
                 },
             )?;
             transferred += 1;
@@ -1306,7 +1302,6 @@ pub(in super::super) fn transfer_positional_cylinders(
                     })?,
                     instance_path: Vec::new(),
                 }),
-                native_ref: None,
             },
         )?;
         summary.transferred += 1;
@@ -1558,7 +1553,6 @@ pub(in super::super) fn transfer_positional_cones(
                     })?,
                     instance_path: Vec::new(),
                 }),
-                native_ref: None,
             },
         )?;
         transferred += 1;
@@ -1634,7 +1628,6 @@ pub(in super::super) fn transfer_circular_sweep_cylinders(
                         })?,
                         instance_path: Vec::new(),
                     }),
-                    native_ref: None,
                 },
             )?;
             transferred += 1;
@@ -1704,7 +1697,6 @@ pub(in super::super) fn transfer_cross_section_planes(
                     })?,
                     instance_path: Vec::new(),
                 }),
-                native_ref: None,
             },
         )?;
         transferred += 1;
@@ -1751,7 +1743,6 @@ pub(in super::super) fn transfer_cross_section_planes(
                     })?,
                     instance_path: Vec::new(),
                 }),
-                native_ref: None,
             },
         )?;
         transferred += 1;

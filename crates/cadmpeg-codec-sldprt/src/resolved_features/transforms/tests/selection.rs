@@ -1,6 +1,12 @@
 //! Marker-transform selection tests.
 
 use super::marker;
+use crate::design_read::nodes::{Node, Role};
+use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
+use crate::design_read::relations::SketchLocus;
+use crate::design_read::sketches::{
+    Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition,
+};
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::{
     FeatureInputLane, FeatureInputOperand, FeatureInputOperandKind, FeatureInputRelationFamily,
@@ -19,16 +25,12 @@ use crate::resolved_features::transforms::MarkerTransform;
 use crate::resolved_features::transforms::Sign;
 use crate::resolved_features::transforms::{marker_entities, MarkerEntityFilter};
 use crate::resolved_features::SKETCH_MARKER;
-use cadmpeg_ir::features::parameters::{DesignParameter, DimensionDisplay, ParameterValue};
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation, ParameterId};
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::{
-    Sketch, SketchEntity, SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchId,
-    SketchLocus,
-};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[test]
@@ -59,24 +61,7 @@ fn relation_point_materializes_under_one_proven_marker_transform() {
     )
     .unwrap();
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
-    let feature = Feature {
-        product_definition: None,
-        id: FeatureId::mint("synthetic:test:id#feature").expect("identity grammar"),
-        ordinal: 0,
-        name: None,
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch.clone())),
-            }),
-        ),
-        native_ref: Some("feature-native".into()),
-    };
+    let feature = super::sketch_node(Some(sketch.clone()), "feature-native");
     let mut entities = [(0.0, 0.0), (1.0, 2.0), (4.0, 7.0)]
         .into_iter()
         .enumerate()
@@ -493,24 +478,7 @@ fn relation_point_coexists_with_nonpoint_native_carrier() {
     )
     .unwrap();
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
-    let feature = Feature {
-        product_definition: None,
-        id: FeatureId::mint("synthetic:test:id#feature").expect("identity grammar"),
-        ordinal: 0,
-        name: None,
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch.clone())),
-            }),
-        ),
-        native_ref: Some("feature-native".into()),
-    };
+    let feature = super::sketch_node(Some(sketch.clone()), "feature-native");
     let mut entities = [(0.0, 0.0), (1.0, 2.0), (4.0, 7.0)]
         .into_iter()
         .enumerate()
@@ -672,36 +640,18 @@ fn relation_point_coexists_with_nonpoint_native_carrier() {
 #[test]
 fn relation_point_uses_resolved_sketch_frame_when_marker_transform_is_ambiguous() {
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
-    let feature = Feature {
-        product_definition: None,
-        id: FeatureId::mint("synthetic:test:id#feature").expect("identity grammar"),
-        ordinal: 0,
-        name: None,
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch.clone())),
-            }),
-        ),
-        native_ref: Some("feature-native".into()),
-    };
+    let feature = super::sketch_node(Some(sketch.clone()), "feature-native");
     let sketch_record = Sketch {
         id: sketch.clone(),
         name: None,
         configuration: None,
-        visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        placement: crate::design_read::sketches::SketchPlacement::try_resolved(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        profiles: crate::design_read::sketches::SketchProfiles::default(),
         native_ref: None,
     };
     let mut first_marker = marker("first-point", Some([-0.005, 0.002]));
@@ -787,36 +737,18 @@ fn relation_point_uses_resolved_sketch_frame_when_marker_transform_is_ambiguous(
 #[test]
 fn relation_points_stay_drawn_from_a_listed_curve_with_a_relation_code() {
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
-    let feature = Feature {
-        product_definition: None,
-        id: FeatureId::mint("synthetic:test:id#feature").expect("identity grammar"),
-        ordinal: 0,
-        name: None,
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch.clone())),
-            }),
-        ),
-        native_ref: Some("feature-native".into()),
-    };
+    let feature = super::sketch_node(Some(sketch.clone()), "feature-native");
     let sketch_record = Sketch {
         id: sketch.clone(),
         name: None,
         configuration: None,
-        visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        placement: crate::design_read::sketches::SketchPlacement::try_resolved(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        profiles: crate::design_read::sketches::SketchProfiles::default(),
         native_ref: None,
     };
     let project = |stored: SketchInputKind| {
@@ -979,14 +911,13 @@ fn cylinder_centers_resolve_dimensioned_circle_frame() {
         id: SketchId::mint("synthetic:test:id#sketch").unwrap(),
         name: None,
         configuration: None,
-        visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        placement: crate::design_read::sketches::SketchPlacement::try_resolved(
             Point3::new(20.0, 20.0, 0.0),
             Vector3::new(-1.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        profiles: crate::design_read::sketches::SketchProfiles::default(),
         native_ref: None,
     };
     let circles =
@@ -1012,7 +943,6 @@ fn cylinder_centers_resolve_dimensioned_circle_frame() {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         })
         .collect::<Vec<_>>();
     let candidates = dimensioned_circle_surface_transforms(&sketch, &surfaces, &circles, 1.0);
@@ -1032,23 +962,15 @@ fn cylinder_centers_resolve_dimensioned_circle_frame() {
 fn circular_profile_binds_by_unique_diameter_signature() {
     let sketch_id = SketchId::mint("synthetic:test:id#circle-profile").unwrap();
     let entity_id = SketchEntityId::mint("synthetic:test:id#circle").unwrap();
-    let feature = |id: &str, name: &str, sketch| Feature {
-        product_definition: None,
+    let feature = |id: &str, name: &str, sketch| Node {
         id: FeatureId::mint(id).expect("identity grammar"),
-        ordinal: 0,
         name: Some(name.into()),
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(sketch),
-            }),
-        ),
-        native_ref: Some(format!("native-{id}")),
+        suppressed: false,
+        native_ref: format!("native-{id}"),
+        role: Role::Sketch(sketch),
+        component: None,
+        references: Vec::new(),
+        repeats: None,
     };
     let mut features = vec![
         feature("synthetic:test:id#first", "Sketch1", None),
@@ -1058,8 +980,7 @@ fn circular_profile_binds_by_unique_diameter_signature() {
             Some(sketch_id.clone()),
         ),
     ];
-    let parameter = |id: &str, owner: &str, diameter: f64| DesignParameter {
-        product_definition: None,
+    let parameter = |id: &str, owner: &str, diameter: f64| Parameter {
         id: ParameterId::mint(id).expect("identity grammar"),
         owner: Some(FeatureId::mint(owner).expect("identity grammar")),
         ordinal: 0,
@@ -1067,7 +988,7 @@ fn circular_profile_binds_by_unique_diameter_signature() {
         expression: format!("<MOD-DIAM>{diameter}"),
         display: Some(DimensionDisplay::Diameter),
         value: Some(ParameterValue::Length(Length::new(diameter).unwrap())),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: None,
@@ -1088,15 +1009,14 @@ fn circular_profile_binds_by_unique_diameter_signature() {
         id: sketch_id.clone(),
         name: Some("Sketch2".into()),
         configuration: None,
-        visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        placement: crate::design_read::sketches::SketchPlacement::try_resolved(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::try_from(vec![vec![
-            cadmpeg_ir::sketches::SketchEntityUse {
+        profiles: crate::design_read::sketches::SketchProfiles::try_from(vec![vec![
+            crate::design_read::sketches::SketchEntityUse {
                 entity: entity_id.clone(),
                 reversed: false,
             },
@@ -1122,18 +1042,8 @@ fn circular_profile_binds_by_unique_diameter_signature() {
         |_| true,
     );
 
-    assert!(matches!(
-        features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Sketch { sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(id)), .. }) if id == &sketch_id
-    ));
-    assert!(matches!(
-        features[1].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Sketch {
-            sketch: cadmpeg_ir::features::SketchFeatureBinding::Unresolved
-                | cadmpeg_ir::features::SketchFeatureBinding::Planar(None),
-            ..
-        })
-    ));
+    assert!(matches!(&features[0].role, Role::Sketch(Some(id)) if id == &sketch_id));
+    assert!(matches!(&features[1].role, Role::Sketch(None)));
     assert_eq!(sketches[0].name.as_deref(), Some("Sketch1"));
 }
 
@@ -1141,19 +1051,18 @@ fn circular_profile_binds_by_unique_diameter_signature() {
 fn dimensioned_circle_matching_keeps_large_radius_identity() {
     use crate::resolved_features::grid::GridCoordinate;
 
-    let sketch = cadmpeg_ir::sketches::Sketch {
-        id: cadmpeg_ir::sketches::SketchId::mint("test:model:sketch#large-radius").unwrap(),
+    let sketch = crate::design_read::sketches::Sketch {
+        id: cadmpeg_ir::design::ids::SketchId::mint("test:model:sketch#large-radius").unwrap(),
         name: None,
         configuration: None,
-        visible: None,
         native_ref: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        placement: crate::design_read::sketches::SketchPlacement::try_resolved(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        profiles: crate::design_read::sketches::SketchProfiles::default(),
     };
     let surface = Surface {
         id: SurfaceId::mint("test:model:surface#large-cylinder").unwrap(),
@@ -1167,7 +1076,6 @@ fn dimensioned_circle_matching_keeps_large_radius_identity() {
             )
             .unwrap(),
         )),
-        native_ref: None,
     };
     let circles = [((0, 0), GridCoordinate::new(1e20, 1.0))];
     assert!(dimensioned_circle_surface_transforms(&sketch, &[surface], &circles, 1.0).is_empty());

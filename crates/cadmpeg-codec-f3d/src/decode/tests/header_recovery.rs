@@ -64,7 +64,7 @@ fn malformed_smt_metadata_keeps_geometry_and_reports_recovery() {
                 expected.ir().tolerances.linear
             );
         }
-        assert!(cadmpeg_ir::validate_neutral(recovered.ir(), Vec::new())
+        assert!(cadmpeg_ir::validate_neutral(recovered.ir())
             .unwrap()
             .findings
             .iter()
@@ -98,7 +98,7 @@ fn binary_product_encoding_recovery_keeps_independent_geometry() {
         assert!(recovered.report().losses.iter().any(
             |loss| loss.code == crate::loss::F3dLossCode::KernelHeaderMetadataUnresolved.kind()
         ));
-        assert!(cadmpeg_ir::validate_neutral(recovered.ir(), Vec::new())
+        assert!(cadmpeg_ir::validate_neutral(recovered.ir())
             .unwrap()
             .is_ok());
         cursor += 2 + usize::from(original[cursor + 1]);
@@ -170,7 +170,7 @@ fn invalid_binary_kernel_tolerances_keep_independent_geometry() {
             assert_eq!(recovered.ir().model, expected.ir().model);
             assert!(recovered.report().losses.iter().any(|loss| loss.code
                 == crate::loss::F3dLossCode::KernelHeaderToleranceUnresolved.kind()));
-            assert!(cadmpeg_ir::validate_neutral(recovered.ir(), Vec::new())
+            assert!(cadmpeg_ir::validate_neutral(recovered.ir())
                 .unwrap()
                 .is_ok());
         }
@@ -236,7 +236,7 @@ fn manifest_metadata_recovery_preserves_geometry_and_exact_archive() {
             .losses
             .iter()
             .any(|loss| loss.code == crate::loss::F3dLossCode::ManifestMetadataUnresolved.kind()));
-        assert!(cadmpeg_ir::validate_neutral(recovered.ir(), Vec::new())
+        assert!(cadmpeg_ir::validate_neutral(recovered.ir())
             .unwrap()
             .is_ok());
         let mut replay = Vec::new();

@@ -4,6 +4,7 @@ use crate::feature::PmDcFeatureReferenceFamily as Family;
 use crate::pmdc::{PmDcListMetadata, PmDcU32List};
 use crate::test_support::sheet_metal::{list, property};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::math::Point3;
 
 fn edge_item(sources: &[u32]) -> Kind {
     Kind::EdgeItem {
@@ -240,7 +241,10 @@ fn decoded_attachment_preserves_other_reserved_slot_checks() {
 fn edge_attached_loss_names_the_decoded_edge_count() {
     let mut refusals = Refusals::default();
     refusals.insert("plate".to_owned(), ContourRefusal::EdgeAttached(4));
-    let losses = refusals.losses(&[native("attached", "plate")]);
+    let losses = refusals.losses(crate::test_support::records::read(vec![(
+        native("attached", "plate"),
+        None,
+    )]));
     assert_eq!(losses.len(), 1);
     let text = json::to_string(&losses).expect("loss");
     assert!(text.contains("contour-flange check is edge-attached"));
@@ -250,7 +254,7 @@ fn edge_attached_loss_names_the_decoded_edge_count() {
 #[test]
 fn native_contour_retains_unique_item_matched_brep_revisions() {
     use crate::feature::edge_selection::{geometry::EdgeGeometry, historical::SelectedEdge};
-    use cadmpeg_ir::features::geometry::FinitePoint3;
+    use cadmpeg_ir::units::FinitePoint3;
 
     context_run(|ctx| {
         for invalid in [None, Some("item"), Some("owners")] {

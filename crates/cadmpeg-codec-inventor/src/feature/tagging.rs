@@ -4,7 +4,6 @@
 use std::collections::{BTreeMap, HashSet};
 
 use cadmpeg_core::decode::unique_index;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::{
@@ -17,13 +16,6 @@ use crate::pmdc::{type_id_string, PmDcReference};
 pub(crate) const CLASS_ID: ClassId = ClassId(cadmpeg_ir::native::bytes::NativeBytes::new([
     0xe8, 0x99, 0xdb, 0xdf, 0xd3, 0x11, 0x65, 0xaf, 0xc0, 0x00, 0x01, 0x85, 0xe8, 0x9c, 0x6b, 0x4f,
 ]));
-
-pub(crate) fn definition(unique_label: bool) -> FeatureDefinition {
-    FeatureDefinition::Operation(FeatureOperation::Native {
-        kind: super::native_kind(unique_label.then_some(CLASS_ID)),
-        parameters: BTreeMap::new(),
-    })
-}
 
 pub(crate) fn unique_owner(labels: &[super::PmDcFeatureLabel], feature: &PmDcFeature) -> bool {
     labels
