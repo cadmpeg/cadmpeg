@@ -13,7 +13,7 @@
 //! part or a subassembly into a product definition that the occurrences place.
 //!
 //! <!-- generated: capability alibre -->
-//! Support: L3 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#alibre-design-ad_prt-and-ad_asm)).
+//! Support: L4 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#alibre-design-ad_prt-and-ad_asm)).
 //! <!-- /generated: capability alibre -->
 
 mod assembly;
