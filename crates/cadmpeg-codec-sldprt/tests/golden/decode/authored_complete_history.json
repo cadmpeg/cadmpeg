@@ -621,6 +621,18 @@
         "code": {
           "kind": "namespaced",
           "value": {
+            "code": "design.extrude-profile-unresolved",
+            "kind": "decode_diagnostic",
+            "namespace": "sldprt"
+          }
+        },
+        "message": "extrudes without a resolved profile sketch or region selection: sldprt:model:feature#350:0",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
             "code": "design.operand-unread",
             "kind": "decode_diagnostic",
             "namespace": "sldprt"
