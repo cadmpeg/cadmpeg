@@ -85,7 +85,7 @@ use cadmpeg_ir::design::ops::sketch::{RadialMeasure, SketchRelation};
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
-use cadmpeg_ir::products::ProductDefinition;
+use cadmpeg_ir::products::{ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{CadIr, SourceFidelity};
@@ -642,12 +642,58 @@ pub(crate) fn project_with_states(
         }
         _ => {}
     }
+    if !retain_member_scopes {
+        mark_incomplete_scopes(ir, losses);
+    }
     Ok(Projected {
         line_endpoints: projected_ends,
         carried,
         marks,
         member_scopes,
     })
+}
+
+/// Marks scopes whose final span contains bodies with no projected state.
+pub(crate) fn mark_incomplete_scopes(ir: &mut CadIr, losses: &mut Vec<LossNote>) {
+    let spans = ir.spanned_definitions_of_scopes();
+    for scope in &mut ir.design.scopes {
+        let Some(span) = spans.get(scope.definition.as_str()) else {
+            continue;
+        };
+        let listed = scope
+            .current
+            .iter()
+            .flat_map(|state| &state.bodies)
+            .chain(&scope.unproduced)
+            .collect::<BTreeSet<_>>();
+        let missing = ir
+            .model
+            .product_definitions
+            .iter()
+            .filter(|definition| span.contains(definition.id.as_str()))
+            .filter(|definition| {
+                definition.id == scope.definition || matches!(definition.storage, Storage::Embedded)
+            })
+            .flat_map(|definition| {
+                definition.bodies.iter().chain(
+                    definition
+                        .instance_bodies
+                        .iter()
+                        .flat_map(|entry| &entry.bodies),
+                )
+            })
+            .filter(|body| !listed.contains(body))
+            .map(BodyId::as_str)
+            .collect::<BTreeSet<_>>();
+        if !missing.is_empty() && scope.unstated.is_none() {
+            scope.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+            losses.push(F3dLossCode::HistoryStatesUnread.note(format!(
+                "scope {}: the stored states do not establish production of bodies {}.",
+                scope.definition,
+                missing.into_iter().collect::<Vec<_>>().join(", ")
+            )));
+        }
+    }
 }
 
 /// The stored history tail of each design scope record, keyed by its stream

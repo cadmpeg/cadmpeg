@@ -131,6 +131,11 @@ fn a_two_member_archive_reads_the_root_history() {
 
 #[test]
 fn a_part_member_projects_its_stored_timeline_states() {
+    let composed = part_member_with_states();
+    assert_eq!(composed.ir().design.evaluations.len(), 1);
+}
+
+fn part_member_with_states() -> EditableDecodeResult {
     use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
     use crate::test_support::reverse_normal::{timeline, STREAM};
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
@@ -180,7 +185,8 @@ fn a_part_member_projects_its_stored_timeline_states() {
     namespace
         .set_arena(&ctx, "design_feature_timelines", &[timeline(&[101, 102])])
         .unwrap();
-    let composed = session.compose(members, &Default::default()).unwrap();
+    let composed =
+        EditableDecodeResult::from(session.compose(members, &Default::default()).unwrap());
     assert_eq!(composed.ir().design.evaluations.len(), 1);
     assert!(composed.ir().design.evaluations[0]
         .id
@@ -192,4 +198,59 @@ fn a_part_member_projects_its_stored_timeline_states() {
         .evaluations
         .iter()
         .all(|evaluation| { evaluation.id.as_str().starts_with("f3d:part.f3d@") }));
+    composed
+}
+
+#[test]
+fn a_member_scope_keeps_evaluations_when_an_owned_body_has_no_stored_state() {
+    let mut composed = part_member_with_states();
+    let mut losses = Vec::new();
+    let mut ir = composed.ir_mut();
+    let evaluations = ir.design.evaluations.clone();
+    let definition = evaluations[0].scope.clone();
+    let scope = ir
+        .design
+        .scopes
+        .iter()
+        .find(|scope| scope.definition == definition)
+        .unwrap();
+    let current = scope.current.clone();
+    let unproduced = scope.unproduced.clone();
+    let mut body = ir
+        .geometry
+        .bodies
+        .iter()
+        .find(|body| current.iter().any(|state| state.bodies.contains(&body.id)))
+        .unwrap()
+        .clone();
+    body.id = cadmpeg_ir::ids::BodyId::mint("f3d:part.f3d@brep:body#silent").unwrap();
+    let silent = body.id.clone();
+    ir.geometry.bodies.push(body);
+    ir.model
+        .product_definitions
+        .iter_mut()
+        .find(|owner| owner.id == definition)
+        .unwrap()
+        .bodies
+        .push(silent.clone());
+    crate::design_v11::mark_incomplete_scopes(&mut ir, &mut losses);
+    let scope = ir
+        .design
+        .scopes
+        .iter()
+        .find(|scope| scope.definition == definition)
+        .unwrap();
+    assert_eq!(
+        scope.unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
+    assert_eq!(scope.current, current);
+    assert_eq!(scope.unproduced, unproduced);
+    assert!(!scope.unproduced.contains(&silent));
+    assert_eq!(ir.design.evaluations, evaluations);
+    assert!(losses
+        .iter()
+        .any(|loss| loss.kind == crate::loss::F3dLossCode::HistoryStatesUnread.kind()));
+    let findings = cadmpeg_ir::validate_neutral(&ir).unwrap().findings;
+    assert!(!findings.iter().any(|finding| finding.rule.as_str() == "design.body-definition-scope-spans-belongs-no"), "{findings:#?}");
 }

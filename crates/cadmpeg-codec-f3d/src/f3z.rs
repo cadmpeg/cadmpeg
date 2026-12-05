@@ -418,6 +418,7 @@ fn finalize_result(
             }
         }
     }
+    crate::design_v11::mark_incomplete_scopes(&mut ir, &mut body.losses);
     crate::decode::geometry_admission::record_projected(
         &mut body.coverage,
         projected.line_endpoints,
