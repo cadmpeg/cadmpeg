@@ -55,6 +55,7 @@ mod joints;
 mod native_values;
 pub(crate) mod omissions;
 mod operations;
+mod ownership;
 pub(crate) mod parameters;
 pub(crate) mod sketches;
 pub(crate) mod states;
@@ -103,6 +104,13 @@ pub(crate) fn project(
         .values()
         .map(|read| feature(read, &source, &sheets))
         .collect::<Vec<_>>();
+    ownership::assign(
+        &mut features,
+        objects,
+        properties,
+        &assembly.nodes.records,
+        &ir.model.product_definitions,
+    );
     let mut grouped = history
         .features
         .keys()

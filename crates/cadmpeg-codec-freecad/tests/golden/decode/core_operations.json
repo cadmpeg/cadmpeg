@@ -7633,6 +7633,7 @@
           "native_ref": "fcstd:native:object#DatumPoint"
         },
         {
+          "component": "fcstd:model:product_definition#DraftBody:definition",
           "definition": {
             "operation": {
               "kind": "draft",
@@ -7781,6 +7782,7 @@
           }
         },
         {
+          "component": "fcstd:model:product_definition#DraftBody:definition",
           "definition": {
             "operation": {
               "kind": "stored",
@@ -7848,6 +7850,7 @@
           "native_ref": "fcstd:native:object#ExtrusionProfile"
         },
         {
+          "component": "fcstd:model:product_definition#HoleBody:definition",
           "definition": {
             "operation": {
               "kind": "hole",
@@ -7985,6 +7988,7 @@
           }
         },
         {
+          "component": "fcstd:model:product_definition#HoleBody:definition",
           "definition": {
             "operation": {
               "kind": "stored",
@@ -8010,6 +8014,7 @@
           }
         },
         {
+          "component": "fcstd:model:product_definition#HoleBody:definition",
           "definition": {
             "operation": {
               "kind": "sketch",
@@ -8021,6 +8026,7 @@
           "native_ref": "fcstd:native:object#HoleProfile"
         },
         {
+          "component": "fcstd:model:product_definition#PatternBody:definition",
           "definition": {
             "operation": {
               "kind": "pattern",
@@ -8497,6 +8503,7 @@
           "native_ref": "fcstd:native:object#PartFillet"
         },
         {
+          "component": "fcstd:model:product_definition#PatternBody:definition",
           "definition": {
             "operation": {
               "kind": "primitive",
@@ -37266,13 +37273,149 @@
       "declared_measures": [],
       "drawings": [],
       "mass_properties": [],
-      "occurrences": [],
+      "occurrences": [
+        {
+          "id": "fcstd:model:occurrence#DraftBody:container",
+          "name": "fcstd:native:object#DraftBody",
+          "native_ref": "fcstd:native:object#DraftBody",
+          "overrides": [],
+          "prototype": "fcstd:model:product_definition#DraftBody:definition",
+          "transform": [
+            [
+              1.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              1.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              0.0,
+              1.0,
+              0.0
+            ]
+          ]
+        },
+        {
+          "id": "fcstd:model:occurrence#HoleBody:container",
+          "name": "fcstd:native:object#HoleBody",
+          "native_ref": "fcstd:native:object#HoleBody",
+          "overrides": [],
+          "prototype": "fcstd:model:product_definition#HoleBody:definition",
+          "transform": [
+            [
+              1.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              1.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              0.0,
+              1.0,
+              0.0
+            ]
+          ]
+        },
+        {
+          "id": "fcstd:model:occurrence#PatternBody:container",
+          "name": "fcstd:native:object#PatternBody",
+          "native_ref": "fcstd:native:object#PatternBody",
+          "overrides": [],
+          "prototype": "fcstd:model:product_definition#PatternBody:definition",
+          "transform": [
+            [
+              1.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              1.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              0.0,
+              1.0,
+              0.0
+            ]
+          ]
+        }
+      ],
       "physical_materials": [],
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
       "presentation_layers": [],
       "product_definitions": [
+        {
+          "bodies": [
+            "fcstd:model:body#DraftBody:Shape:DraftBody.Shape.brp:34%40location1"
+          ],
+          "bom_properties": {
+            "Label2": ""
+          },
+          "id": "fcstd:model:product_definition#DraftBody:definition",
+          "instance_bodies": [],
+          "kind": "object",
+          "label": "DraftBody",
+          "native_ref": "fcstd:native:object#DraftBody",
+          "occurrences": [],
+          "source_name": "DraftBody",
+          "storage": {
+            "kind": "embedded"
+          }
+        },
+        {
+          "bodies": [
+            "fcstd:model:body#HoleBody:Shape:HoleBody.Shape.brp:53%40location1"
+          ],
+          "bom_properties": {
+            "Label2": ""
+          },
+          "id": "fcstd:model:product_definition#HoleBody:definition",
+          "instance_bodies": [],
+          "kind": "object",
+          "label": "HoleBody",
+          "native_ref": "fcstd:native:object#HoleBody",
+          "occurrences": [],
+          "source_name": "HoleBody",
+          "storage": {
+            "kind": "embedded"
+          }
+        },
+        {
+          "bodies": [
+            "fcstd:model:body#PatternBody:Shape:PatternBody.Shape.brp:34%40location1"
+          ],
+          "bom_properties": {
+            "Label2": ""
+          },
+          "id": "fcstd:model:product_definition#PatternBody:definition",
+          "instance_bodies": [],
+          "kind": "object",
+          "label": "PatternBody",
+          "native_ref": "fcstd:native:object#PatternBody",
+          "occurrences": [],
+          "source_name": "PatternBody",
+          "storage": {
+            "kind": "embedded"
+          }
+        },
         {
           "bodies": [
             "fcstd:model:body#RevolutionProfile:Shape:RevolutionProfile.Shape.brp:4%40location1",
@@ -37292,15 +37435,16 @@
             "fcstd:model:body#ThicknessBase:Shape:ThicknessBase.Shape.brp:34%40location1",
             "fcstd:model:body#Thickness:Shape:Thickness.Shape.brp:66",
             "fcstd:model:body#MirrorBase:Shape:MirrorBase.Shape.brp:13%40location1",
-            "fcstd:model:body#Mirror:Shape:Mirror.Shape.brp:13%40location1",
-            "fcstd:model:body#DraftBody:Shape:DraftBody.Shape.brp:34%40location1",
-            "fcstd:model:body#HoleBody:Shape:HoleBody.Shape.brp:53%40location1",
-            "fcstd:model:body#PatternBody:Shape:PatternBody.Shape.brp:34%40location1"
+            "fcstd:model:body#Mirror:Shape:Mirror.Shape.brp:13%40location1"
           ],
           "bom_properties": {},
           "id": "fcstd:model:product_definition#document:root",
           "instance_bodies": [],
-          "occurrences": [],
+          "occurrences": [
+            "fcstd:model:occurrence#DraftBody:container",
+            "fcstd:model:occurrence#HoleBody:container",
+            "fcstd:model:occurrence#PatternBody:container"
+          ],
           "storage": {
             "document": {},
             "kind": "file"
