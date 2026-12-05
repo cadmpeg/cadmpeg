@@ -6,9 +6,11 @@
 //! pieces within [`BLEND_FIT_TOLERANCE_MM`].
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
 
 use cadmpeg_core::convert::f64_from_index;
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{DecodeContext, DecodeTrace};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis, WeightedPole3};
 use cadmpeg_ir::geometry::{
@@ -16,6 +18,8 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::NonZeroReal;
+
+use super::replay_solves::InputKey;
 
 /// Departure of a fitted section from the exact section: the linear
 /// resolution, 1e-8 m.
@@ -106,7 +110,7 @@ impl std::fmt::Display for FitFailure {
 type Section = [[f64; 4]; 3];
 
 /// A solved exact spine, keyed by the indices of its side candidates.
-type ExactSpineEntry = ((usize, usize), Option<std::rc::Rc<ExactSpine>>);
+type ExactSpineEntry = ((usize, usize), Option<Rc<ExactSpine>>);
 
 /// A constant-radius rolling ball: its spine, the candidate support
 /// surfaces of each side (one surface, or the two members of a support
@@ -124,6 +128,8 @@ pub(super) struct BlendGeometry<'a, 'ctx> {
     /// The exact spine of each choice of side candidates, once solved over a
     /// stored spine chart.
     exact_spines: RefCell<Vec<ExactSpineEntry>>,
+    /// The exact spines every build of a blend over the same carriers shares.
+    solved_spines: &'a SolvedSpines,
     /// The stored spine's points and parameters when it is a polyline.
     polyline: Option<SpinePolyline>,
     /// The first failure of the current fit.
@@ -207,6 +213,85 @@ impl ExactSpine {
     fn point(&self, s: f64) -> Option<Point3> {
         self.runs.iter().find_map(|run| hermite_spine_point(run, s))
     }
+}
+
+/// The exact spines solved over one body's carriers, by the content of the
+/// stored spine, the radius and the side candidates. A blend's rolling ball is
+/// built again for each chart and face it supports, and each build solves the
+/// same spine of the same candidates.
+///
+/// A blend side's foot starts from the spine parameter its last inversion
+/// left, so a spine over a blend side is shared only from blend sides that
+/// no solve has used yet, and a reuse leaves in them what the solve left.
+#[derive(Default)]
+pub(super) struct SolvedSpines(RefCell<HashMap<InputKey, SolvedSpine>>);
+
+/// One exact spine solve and what it left in the blend that ran it: the
+/// resource operations it recorded, the centre solves it spent, the side
+/// whose foot its last centre solve did not find, and the state of each
+/// blend among the side candidates in the order [`side_blends`] gives.
+struct SolvedSpine {
+    spine: Option<Rc<ExactSpine>>,
+    trace: DecodeTrace,
+    center_solves: usize,
+    foot_miss: Option<usize>,
+    side_blends: Vec<BlendState>,
+}
+
+/// What solves leave in a blend: everything [`BlendGeometry::write_key`]
+/// requires unused, but the refusal, which a shared solve leaves unset.
+struct BlendState {
+    center_solves: usize,
+    last_parameter: Option<f64>,
+    exact_spines: Vec<ExactSpineEntry>,
+    failure: Option<FitFailure>,
+    foot_miss: Option<usize>,
+}
+
+impl BlendState {
+    /// The state of `blend`, or `None` when it holds a refusal.
+    fn of(blend: &BlendGeometry<'_, '_>) -> Option<Self> {
+        blend.refusal.borrow().is_none().then(|| Self {
+            center_solves: blend.center_solves.get(),
+            last_parameter: *blend.last_parameter.borrow(),
+            exact_spines: blend.exact_spines.borrow().clone(),
+            failure: blend.failure.get(),
+            foot_miss: blend.foot_miss.get(),
+        })
+    }
+
+    fn restore(&self, blend: &BlendGeometry<'_, '_>) {
+        blend.center_solves.set(self.center_solves);
+        *blend.last_parameter.borrow_mut() = self.last_parameter;
+        blend
+            .exact_spines
+            .borrow_mut()
+            .clone_from(&self.exact_spines);
+        blend.failure.set(self.failure);
+        blend.foot_miss.set(self.foot_miss);
+    }
+}
+
+/// The blends among `members` and their candidates, each once, in the order
+/// [`Side::write_key`] first names them.
+fn side_blends<'a, 'ctx>(members: [&Side<'a, 'ctx>; 2]) -> Vec<Rc<BlendGeometry<'a, 'ctx>>> {
+    fn visit<'a, 'ctx>(side: &Side<'a, 'ctx>, blends: &mut Vec<Rc<BlendGeometry<'a, 'ctx>>>) {
+        let Side::Blend(blend) = side else {
+            return;
+        };
+        if blends.iter().any(|known| Rc::ptr_eq(known, blend)) {
+            return;
+        }
+        blends.push(Rc::clone(blend));
+        for side in blend.sides.iter().flatten() {
+            visit(side, blends);
+        }
+    }
+    let mut blends = Vec::new();
+    for member in members {
+        visit(member, &mut blends);
+    }
+    blends
 }
 
 /// The point at `s` of the Hermite pieces through `nodes`, or `None`
@@ -349,7 +434,9 @@ fn face_interval(
     if vertices.is_empty() {
         return Ok(None);
     }
-    let fitter = BlendGeometry::with_sides(ctx, spine, [Vec::new(), Vec::new()], 0.0);
+    let solved_spines = SolvedSpines::default();
+    let fitter =
+        BlendGeometry::with_sides(ctx, spine, [Vec::new(), Vec::new()], 0.0, &solved_spines);
     let range = fitter.range(vertices);
     fitter.finish(range)
 }
@@ -414,10 +501,16 @@ pub(super) fn fit(
     supports: [Side<'_, '_>; 2],
     signed_radius: f64,
     vertices: &[Point3],
+    solved_spines: &SolvedSpines,
 ) -> Result<Result<BlendFit, FitFailure>, CodecError> {
     let [first, second] = supports;
-    let fitter =
-        BlendGeometry::with_sides(ctx, spine, [vec![first], vec![second]], signed_radius.abs());
+    let fitter = BlendGeometry::with_sides(
+        ctx,
+        spine,
+        [vec![first], vec![second]],
+        signed_radius.abs(),
+        solved_spines,
+    );
     let fitted = fitter
         .fit(vertices)
         .ok_or_else(|| fitter.failure.get().unwrap_or(FitFailure::Surface));
@@ -482,6 +575,7 @@ pub(super) fn pair_member(
     signed_radius: f64,
     vertices: &[Point3],
 ) -> Result<Option<usize>, CodecError> {
+    let solved_spines = SolvedSpines::default();
     let fitter = BlendGeometry::with_sides(
         ctx,
         spine,
@@ -490,6 +584,7 @@ pub(super) fn pair_member(
             vec![Side::Surface(members[1])],
         ],
         signed_radius.abs(),
+        &solved_spines,
     );
     let member = fitter.pair_member(vertices);
     fitter.finish(member)
@@ -510,6 +605,8 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
             center_solves,
             last_parameter,
             exact_spines,
+            // A shared spine is the spine this blend would solve.
+            solved_spines: _,
             polyline: _,
             failure,
             foot_miss,
@@ -551,8 +648,9 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         spine: &'a CurveGeometry,
         sides: [Vec<Side<'a, 'ctx>>; 2],
         signed_radius: f64,
+        solved_spines: &'a SolvedSpines,
     ) -> Option<Self> {
-        let geometry = Self::with_sides(ctx, spine, sides, signed_radius.abs());
+        let geometry = Self::with_sides(ctx, spine, sides, signed_radius.abs(), solved_spines);
         (geometry.analytic() && geometry.radius > 0.0 && geometry.radius.is_finite())
             .then_some(geometry)
     }
@@ -562,6 +660,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         spine: &'a CurveGeometry,
         sides: [Vec<Side<'a, 'ctx>>; 2],
         radius: f64,
+        solved_spines: &'a SolvedSpines,
     ) -> Self {
         Self {
             ctx,
@@ -572,6 +671,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
             center_solves: Cell::new(0),
             last_parameter: RefCell::new(None),
             exact_spines: RefCell::new(Vec::new()),
+            solved_spines,
             polyline: SpinePolyline::of(spine),
             failure: Cell::new(None),
             foot_miss: Cell::new(None),
@@ -1156,7 +1256,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
     /// The exact spine of a choice of side candidates over a stored spine
     /// chart's domain, solved once; `None` for an exact stored spine or a
     /// spine that does not solve.
-    fn exact_spine(&self, members: [usize; 2]) -> Option<std::rc::Rc<ExactSpine>> {
+    fn exact_spine(&self, members: [usize; 2]) -> Option<Rc<ExactSpine>> {
         let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) = self.spine else {
             return None;
         };
@@ -1167,11 +1267,100 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         if let Some((_, spine)) = self.exact_spines.borrow().iter().find(|(k, _)| *k == key) {
             return spine.clone();
         }
-        let solved = self
-            .solve_spine(nurbs, self.candidates(members)?)
-            .map(std::rc::Rc::new);
+        let solved = self.shared_spine(nurbs, self.candidates(members)?);
         self.exact_spines.borrow_mut().push((key, solved.clone()));
         solved
+    }
+
+    /// The exact spine of `members`, reused from an earlier build of this
+    /// blend over the same carriers when that build solved it. A reuse
+    /// replays the solve's resource operations, spends its centre solves and
+    /// leaves its foot miss, so the build goes on as if it had solved the
+    /// spine; a reuse whose operations or centre solves the decode would
+    /// refuse solves the spine again.
+    fn shared_spine(
+        &self,
+        nurbs: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
+        members: [&Side<'a, 'ctx>; 2],
+    ) -> Option<Rc<ExactSpine>> {
+        let Some(key) = self.spine_key(members) else {
+            return self.solve_spine(nurbs, members).map(Rc::new);
+        };
+        let reused = self.solved_spines.0.borrow().get(&key).and_then(|solved| {
+            self.take_over(solved, members)
+                .then(|| solved.spine.clone())
+        });
+        if let Some(spine) = reused {
+            return spine;
+        }
+        let unrefused = || self.refusal.borrow().is_none();
+        let (before, clean) = (self.center_solves.get(), unrefused());
+        let (spine, trace) = self
+            .ctx
+            .record_trace(|| self.solve_spine(nurbs, members).map(Rc::new));
+        let after = self.center_solves.get();
+        if clean && unrefused() && self.ctx.resource_refusal().is_none() {
+            let center_solves = after
+                .checked_sub(before)
+                .filter(|_| after <= MAX_CENTER_SOLVES);
+            let side_blends = side_blends(members)
+                .iter()
+                .map(|blend| BlendState::of(blend))
+                .collect::<Option<Vec<_>>>();
+            if let (Some(center_solves), Some(side_blends)) = (center_solves, side_blends) {
+                self.solved_spines.0.borrow_mut().insert(
+                    key,
+                    SolvedSpine {
+                        spine: spine.clone(),
+                        trace,
+                        center_solves,
+                        foot_miss: self.foot_miss.get(),
+                        side_blends,
+                    },
+                );
+            }
+        }
+        spine
+    }
+
+    /// Admit the resource operations and centre solves of `solved` and leave
+    /// the state it left, or `false` when the decode would refuse them.
+    fn take_over(&self, solved: &SolvedSpine, members: [&Side<'a, 'ctx>; 2]) -> bool {
+        let Some(center_solves) = self
+            .center_solves
+            .get()
+            .checked_add(solved.center_solves)
+            .filter(|spent| *spent <= MAX_CENTER_SOLVES)
+        else {
+            return false;
+        };
+        if self.refusal.borrow().is_some() || !self.ctx.accept_trace(&solved.trace) {
+            return false;
+        }
+        self.center_solves.set(center_solves);
+        // Only a centre solve sets the foot miss.
+        if solved.center_solves > 0 {
+            self.foot_miss.set(solved.foot_miss);
+        }
+        // Equal keys name side blends of one shape, and so as many.
+        for (blend, state) in side_blends(members).iter().zip(&solved.side_blends) {
+            state.restore(blend);
+        }
+        true
+    }
+
+    /// The content of what the exact spine of `members` solves from, or
+    /// `None` when a content does not key or a blend among the side
+    /// candidates has been used.
+    fn spine_key(&self, members: [&Side<'a, 'ctx>; 2]) -> Option<InputKey> {
+        let mut key = InputKey::default();
+        key.curve(self.spine)?;
+        key.numbers(&[self.radius])?;
+        let mut aliases = KeyAliases::new();
+        for member in members {
+            member.write_key(&mut key, &mut aliases)?;
+        }
+        Some(key)
     }
 
     fn solve_spine(
@@ -1602,6 +1791,8 @@ mod tests {
     use cadmpeg_ir::units::FinitePoint3;
     use cadmpeg_ir::units::UnitVector3;
 
+    use std::rc::Rc;
+
     use super::Side;
 
     fn plane(origin: Point3, normal: Vector3, reference: Vector3) -> SurfaceGeometry {
@@ -1633,7 +1824,14 @@ mod tests {
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-        let ball = super::BlendGeometry::with_sides(&ctx, &spine, [Vec::new(), Vec::new()], 1.0);
+        let solved_spines = super::SolvedSpines::default();
+        let ball = super::BlendGeometry::with_sides(
+            &ctx,
+            &spine,
+            [Vec::new(), Vec::new()],
+            1.0,
+            &solved_spines,
+        );
         *ball.last_parameter.borrow_mut() = Some(39.9);
         ball.nearest_spine_parameter(Point3::new(2.0, 0.0, 0.0))
             .unwrap()
@@ -1715,10 +1913,18 @@ mod tests {
                 Vector3::new(0.0, direction, 0.0),
             );
             for supports in [[&floor, &wall], [&wall, &floor]] {
-                let fitted = super::fit(&ctx, &spine, supports.map(Side::Surface), 1.0, &vertices)
-                    .unwrap()
-                    .unwrap()
-                    .surface;
+                let solved_spines = super::SolvedSpines::default();
+                let fitted = super::fit(
+                    &ctx,
+                    &spine,
+                    supports.map(Side::Surface),
+                    1.0,
+                    &vertices,
+                    &solved_spines,
+                )
+                .unwrap()
+                .unwrap()
+                .surface;
                 let u = fitted.u_knots().as_slice();
                 let middle = u[0].midpoint(u[u.len() - 1]);
                 let geometry = SolvedSurfaceGeometry::Nurbs(fitted.clone());
@@ -1757,11 +1963,13 @@ mod tests {
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let solved_spines = super::SolvedSpines::default();
         let geometry = super::BlendGeometry::new(
             &ctx,
             &spine,
             [vec![Side::Surface(&floor)], vec![Side::Surface(&wall)]],
             1.0,
+            &solved_spines,
         )
         .unwrap();
         let wedge = Side::Wedge(
@@ -1852,11 +2060,13 @@ mod tests {
         let policy = DecodePolicy::service();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
         for other in [&floor, &under] {
+            let solved_spines = super::SolvedSpines::default();
             let geometry = super::BlendGeometry::new(
                 &ctx,
                 &spine,
                 [vec![Side::Surface(&floor)], vec![Side::Surface(other)]],
                 1.0,
+                &solved_spines,
             )
             .unwrap();
             let [first, second] = [&geometry.sides[0][0], &geometry.sides[1][0]];
@@ -1866,11 +2076,13 @@ mod tests {
                 "{center:?}"
             );
         }
+        let solved_spines = super::SolvedSpines::default();
         let geometry = super::BlendGeometry::new(
             &ctx,
             &spine,
             [vec![Side::Surface(&floor)], vec![Side::Surface(&above)]],
             1.0,
+            &solved_spines,
         )
         .unwrap();
         let [first, second] = [&geometry.sides[0][0], &geometry.sides[1][0]];
@@ -1899,11 +2111,13 @@ mod tests {
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let solved_spines = super::SolvedSpines::default();
         let geometry = super::BlendGeometry::new(
             &ctx,
             &spine,
             [vec![Side::Surface(&floor)], vec![Side::Surface(&wall)]],
             1.0,
+            &solved_spines,
         )
         .unwrap();
         let (foot, _) = geometry.pipe_foot(Point3::new(1.0, 2.5, 3.0)).unwrap();
@@ -1947,12 +2161,14 @@ mod tests {
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let solved_spines = super::SolvedSpines::default();
         let fitted = super::fit(
             &ctx,
             &spine,
             [Side::Surface(&floor), Side::Surface(&wall)],
             1.0,
             &vertices,
+            &solved_spines,
         )
         .unwrap()
         .unwrap();
@@ -1999,12 +2215,14 @@ mod tests {
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let solved_spines = super::SolvedSpines::default();
         let fitted = super::fit(
             &ctx,
             &spine,
             [Side::Surface(&floor), Side::Surface(&wall)],
             1.0,
             &vertices,
+            &solved_spines,
         )
         .unwrap()
         .unwrap()
@@ -2083,11 +2301,13 @@ mod tests {
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let solved_spines = super::SolvedSpines::default();
         let geometry = super::BlendGeometry::new(
             &ctx,
             &spine,
             [vec![Side::Surface(&floor)], vec![Side::Surface(&wall)]],
             1.0,
+            &solved_spines,
         )
         .unwrap();
         let bearing = 0.7_f64;
@@ -2096,6 +2316,82 @@ mod tests {
         let expected = Point3::new(5.0 * bearing.cos(), 5.0 * bearing.sin(), 1.0);
         // The solved spine interpolates the centers between solved nodes.
         assert!(foot.distance(expected) < 1.0e-5, "{foot:?}");
+    }
+
+    #[test]
+    fn a_ball_over_a_shared_spine_answers_as_one_that_solves_it() {
+        // A unit ball rolls on the floor around the cylinder of radius 5; a
+        // ball of radius 0.5 rolls on the floor around that ball's pipe, so
+        // its center runs at radius 6 + √2 at z = 0.5.
+        let floor = plane(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        );
+        let wall = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                5.0,
+            )
+            .unwrap(),
+        ));
+        let arc = |radius: f64, height: f64| {
+            let (parameters, points): (Vec<f64>, Vec<Point3>) = (0..=9)
+                .map(|index| {
+                    let angle = std::f64::consts::FRAC_PI_2 * f64::from(index) / 9.0;
+                    (
+                        angle * 1.0e-3,
+                        Point3::new(radius * angle.cos(), radius * angle.sin(), height),
+                    )
+                })
+                .unzip();
+            polyline(&parameters, &points)
+        };
+        let (inner_spine, outer_spine) = (arc(6.0, 1.0), arc(6.0 + 2.0_f64.sqrt(), 0.5));
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let bearing = 0.7_f64;
+        let point = Point3::new(8.0 * bearing.cos(), 8.0 * bearing.sin(), 0.2);
+        let answer = |solved_spines: &super::SolvedSpines| {
+            let inner = Rc::new(
+                super::BlendGeometry::new(
+                    &ctx,
+                    &inner_spine,
+                    [vec![Side::Surface(&floor)], vec![Side::Surface(&wall)]],
+                    1.0,
+                    solved_spines,
+                )
+                .unwrap(),
+            );
+            let outer = super::BlendGeometry::new(
+                &ctx,
+                &outer_spine,
+                [
+                    vec![Side::Surface(&floor)],
+                    vec![Side::Blend(Rc::clone(&inner))],
+                ],
+                0.5,
+                solved_spines,
+            )
+            .unwrap();
+            let foot = outer.pipe_foot(point);
+            format!(
+                "{foot:?} {} {:?} {} {:?}",
+                inner.center_solves.get(),
+                inner.last_parameter.borrow(),
+                outer.center_solves.get(),
+                outer.last_parameter.borrow(),
+            )
+        };
+        let shared = super::SolvedSpines::default();
+        let solved = answer(&shared);
+        assert_eq!(shared.0.borrow().len(), 2, "{solved}");
+        assert!(solved.starts_with("Some("), "{solved}");
+        assert_eq!(answer(&shared), solved);
+        assert_eq!(answer(&super::SolvedSpines::default()), solved);
     }
 
     #[test]
@@ -2132,11 +2428,13 @@ mod tests {
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let solved_spines = super::SolvedSpines::default();
         let geometry = super::BlendGeometry::new(
             &ctx,
             &spine,
             [vec![Side::Surface(&floor)], vec![Side::Surface(&wall)]],
             1.0,
+            &solved_spines,
         )
         .unwrap();
         for (side, near, contact) in [
@@ -2171,12 +2469,14 @@ mod tests {
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let solved_spines = super::SolvedSpines::default();
         let failure = super::fit(
             &ctx,
             &spine,
             [Side::Surface(&floor), Side::Surface(&ceiling)],
             1.0,
             &vertices,
+            &solved_spines,
         )
         .unwrap()
         .map(|_| ())

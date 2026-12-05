@@ -86,6 +86,8 @@ pub(super) struct CarrierIndex {
     /// Spline carriers whose pole and weight lanes do not pair, each a loss
     /// naming its attribute id and the pairing's own refusal.
     pub(super) lane_refusals: Vec<LossNote>,
+    /// The exact spines of the rolling balls built over these carriers.
+    pub(super) solved_spines: super::blend_fit::SolvedSpines,
 }
 
 impl CarrierIndex {
@@ -590,10 +592,14 @@ impl CarrierIndex {
                 sides[slot].push(side);
             }
         }
-        Ok(
-            super::blend_fit::BlendGeometry::new(ctx, spine, sides, blend.signed_radius)
-                .map(std::rc::Rc::new),
+        Ok(super::blend_fit::BlendGeometry::new(
+            ctx,
+            spine,
+            sides,
+            blend.signed_radius,
+            &self.solved_spines,
         )
+        .map(std::rc::Rc::new))
     }
 
     /// The support at `attr` as a blend side of the face with `vertices`: its
