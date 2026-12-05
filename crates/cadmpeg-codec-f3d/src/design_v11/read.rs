@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_ir::assets::{Asset, AssetContent};
 use cadmpeg_ir::design::construction::PlaneValue;
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SheetMetalRuleId;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId, SpatialSketchId};
@@ -105,6 +106,10 @@ pub(super) struct Index<'a> {
     canvases: HashMap<(&'a str, u32), Option<&'a DesignCanvasImage>>,
     decals: HashMap<(&'a str, u32), Option<&'a DesignDecalImage>>,
     derived_bases: HashMap<(&'a str, u32), Vec<&'a DesignParameterScope>>,
+    /// The features as the history left them.
+    history: &'a [Feature],
+    records: &'a Records,
+    scope_histories: HashMap<String, String>,
 }
 
 /// The operands of one design scope.
@@ -137,6 +142,7 @@ impl<'a> Index<'a> {
         assets: &'a [Asset],
         scope_histories: Option<&HashMap<String, String>>,
         (bodies, cages): (&'a [Body], &'a [SubdSurface]),
+        history: &'a [Feature],
     ) -> Self {
         let empty = HashMap::new();
         let scope_histories = scope_histories.unwrap_or(&empty);
@@ -412,6 +418,9 @@ impl<'a> Index<'a> {
             ),
             bodies: bodies.iter().map(|body| (&body.id, body)).collect(),
             cages: cages.iter().map(|cage| (&cage.id, cage)).collect(),
+            history,
+            records,
+            scope_histories: scope_histories.clone(),
             bindings,
             meshes,
             canvases: unique(records.design_canvas_images.iter().filter_map(|image| {
@@ -773,6 +782,122 @@ impl<'a> Read<'a> {
             .iter()
             .map(|member| self.pick(scope, member.value))
             .collect()
+    }
+
+    /// The picks of the faces that the history binding selects for the Move
+    /// Face `feature`, each with the geometry that its input state stores.
+    pub(super) fn bound_move_faces(&self, feature: &FeatureId) -> Option<Vec<Picked>> {
+        if let Some(scope) = self
+            .index
+            .records
+            .design_parameter_scopes
+            .iter()
+            .find(|scope| crate::ids::neutral_feature_id(scope) == *feature)
+        {
+            if let Some(picks) = self.source_move_faces(scope) {
+                return Some(picks);
+            }
+        }
+        let held = self.index.history.iter().find(|held| held.id == *feature)?;
+        let faces = match &held.definition.operation {
+            FeatureOperation::MoveFaces(moved) => &moved.faces,
+            FeatureOperation::Offset(offset) if offset.sets.len() == 1 => &offset.sets[0].faces,
+            _ => return None,
+        };
+        match &faces.picks {
+            Picks::Named(picks) => Some(picks.as_slice().to_vec()),
+            Picks::Rule {
+                resolved: Some(picks),
+                ..
+            } => Some(picks.as_slice().to_vec()),
+            _ => None,
+        }
+    }
+
+    fn source_move_faces(&self, scope: &'a DesignParameterScope) -> Option<Vec<Picked>> {
+        use crate::design_v11::move_faces::FaceMotion;
+        use crate::records::feature::scope::DesignScopePayload;
+        let records = self.index.records;
+        let current = scope.history_state_id()?;
+        let previous = crate::history::history_states::effective_scope_previous_history_state_id(
+            scope,
+            &records.histories,
+        )?;
+        let bound = self.index.scope_histories.get(&scope.id);
+        let mut histories = records.histories.iter().filter(|history| {
+            bound.is_none_or(|id| *id == history.id)
+                && history
+                    .states()
+                    .iter()
+                    .filter(|row| row.state_id == current)
+                    .count()
+                    == 1
+                && history
+                    .states()
+                    .iter()
+                    .filter(|row| row.state_id == previous)
+                    .count()
+                    == 1
+        });
+        let history = histories.next()?;
+        if histories.next().is_some() {
+            return None;
+        }
+        let state = history
+            .states()
+            .iter()
+            .find(|row| row.state_id == current)?;
+        let before = history
+            .states()
+            .iter()
+            .find(|row| row.state_id == previous)?;
+        let motion = match scope.payload() {
+            DesignScopePayload::MoveFace(Some(stored)) if stored.preserves_orientation() => {
+                super::move_faces::move_face_motion(stored.transform.as_ref())?
+            }
+            DesignScopePayload::OffsetFaces(Some(stored)) => FaceMotion::Offset {
+                distance: cadmpeg_ir::scalar::Length::new(stored.distance.get() * 10.0)?,
+            },
+            _ => return None,
+        };
+        let mut groups = self
+            .groups(scope)
+            .iter()
+            .filter(|group| group.role() == DesignOperandRole::ROLE_0X10);
+        let group = groups.next()?;
+        if groups.next().is_some() {
+            return None;
+        }
+        let members = group
+            .members()
+            .iter()
+            .map(|member| member.value)
+            .collect::<Vec<_>>();
+        let operands = self.direct_faces(scope).to_vec();
+        let slots = super::move_faces::binding::selected(
+            &members,
+            &motion,
+            &records.histories,
+            history,
+            state,
+            before,
+            &operands,
+        )?;
+        let topology = history.topology(before)?;
+        Some(
+            slots
+                .into_iter()
+                .map(|slot| {
+                    let mut pick = named(PickTarget::Native { within: None }, slot);
+                    pick.witness = topology
+                        .face_samples
+                        .iter()
+                        .find(|sample| sample.face == slot)
+                        .map(selections::face_witness);
+                    pick
+                })
+                .collect(),
+        )
     }
 
     /// The selection of the members of `group`. Where the members select more

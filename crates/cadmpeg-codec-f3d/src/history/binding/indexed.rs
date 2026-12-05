@@ -2,11 +2,12 @@
 use super::FastMap;
 use crate::history_records::{
     AsmHistoricalBodyDesignLink, AsmHistoricalCarrierBinding, AsmHistoricalCoedge,
-    AsmHistoricalCurveAxis, AsmHistoricalCylinder, AsmHistoricalEdge, AsmHistoricalEdgeSample,
-    AsmHistoricalEnvelope, AsmHistoricalFaceSample, AsmHistoricalFaceSense,
-    AsmHistoricalOptionalCarrierBinding, AsmHistoricalPersistentSubentityTag, AsmHistoricalPlane,
-    AsmHistoricalPoint, AsmHistoricalRelation, AsmHistoricalSurfaceAxis,
-    AsmHistoricalSurfaceRadius, AsmHistoricalTopology,
+    AsmHistoricalCone, AsmHistoricalCurveAxis, AsmHistoricalCylinder, AsmHistoricalEdge,
+    AsmHistoricalEdgeSample, AsmHistoricalEnvelope, AsmHistoricalFaceSample,
+    AsmHistoricalFaceSense, AsmHistoricalOptionalCarrierBinding,
+    AsmHistoricalPersistentSubentityTag, AsmHistoricalPlane, AsmHistoricalPoint,
+    AsmHistoricalRelation, AsmHistoricalSurfaceAxis, AsmHistoricalSurfaceRadius,
+    AsmHistoricalTopology,
 };
 use std::collections::hash_map::Entry;
 
@@ -281,6 +282,7 @@ indexed_topology! {
         face_envelopes = 34: AsmHistoricalEnvelope => |row: &AsmHistoricalEnvelope| row.entity,
         edge_envelopes = 35: AsmHistoricalEnvelope => |row: &AsmHistoricalEnvelope| row.entity,
         face_samples = 36: AsmHistoricalFaceSample => |row: &AsmHistoricalFaceSample| row.face,
+        surface_cones = 38: AsmHistoricalCone => |row: &AsmHistoricalCone| row.surface,
     }
     containers {
         bodies = 25: i64 => |row: &i64| *row,

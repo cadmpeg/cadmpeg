@@ -802,6 +802,8 @@ pub(crate) enum F3dLossCode {
     FeatureMoveTransformReferencesAssumed,
     FeatureMoveScopeReferencesAssumed,
     FeatureMoveFaceScopeReferencesAssumed,
+    /// The transitions of a `MoveFace` feature select no face of its marked group.
+    FeatureMoveFaceSelectionUnbound,
     FeatureMoveFaceTypeAssumed,
     FeatureMoveFaceTypeConflict,
     FeatureMoveFacePrologueAssumed,
@@ -1723,6 +1725,7 @@ impl F3dLossCode {
             Self::FeatureMoveFaceScopeReferencesAssumed => {
                 "feature.move-face-scope-references-assumed"
             }
+            Self::FeatureMoveFaceSelectionUnbound => "feature.move-face-selection-unbound",
             Self::FeatureMoveFaceTypeAssumed => "feature.move-face-type-assumed",
             Self::FeatureMoveFaceTypeConflict => "feature.move-face-type-conflict",
             Self::FeatureMoveFacePrologueAssumed => "feature.move-face-prologue-assumed",
@@ -2359,6 +2362,7 @@ impl F3dLossCode {
             | Self::FeatureMoveTransformReferencesAssumed
             | Self::FeatureMoveScopeReferencesAssumed
             | Self::FeatureMoveFaceScopeReferencesAssumed
+            | Self::FeatureMoveFaceSelectionUnbound
             | Self::FeatureMoveFaceTypeAssumed
             | Self::FeatureMoveFaceTypeConflict
             | Self::FeatureMoveFacePrologueAssumed
@@ -2870,6 +2874,7 @@ impl F3dLossCode {
             | Self::FeatureMoveTransformReferencesAssumed
             | Self::FeatureMoveScopeReferencesAssumed
             | Self::FeatureMoveFaceScopeReferencesAssumed
+            | Self::FeatureMoveFaceSelectionUnbound
             | Self::FeatureMoveFaceTypeAssumed
             | Self::FeatureMoveFaceTypeConflict
             | Self::FeatureMoveFacePrologueAssumed
@@ -3516,6 +3521,7 @@ mod tests {
                 "feature.move-transform-references-assumed",
                 "feature.move-scope-references-assumed",
                 "feature.move-face-scope-references-assumed",
+                "feature.move-face-selection-unbound",
                 "feature.move-face-type-assumed",
                 "feature.move-face-type-conflict",
                 "feature.move-face-prologue-assumed",

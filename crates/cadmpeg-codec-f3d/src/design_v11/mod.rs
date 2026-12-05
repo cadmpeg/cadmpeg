@@ -46,6 +46,7 @@ mod hole;
 mod image;
 pub(crate) mod joint;
 mod loft;
+mod move_faces;
 mod native_values;
 mod operation;
 pub(crate) mod parameters;
@@ -377,6 +378,7 @@ pub(crate) fn project(
         &ir.model.assets,
         sources.map(|sources| sources.scope_histories),
         (&ir.geometry.bodies, &ir.geometry.subds),
+        &ir.design.features,
     );
     let inserted = sources.is_none().then(|| combine_tools::Inserted {
         references: &records.xref_references,
@@ -393,6 +395,7 @@ pub(crate) fn project(
     });
     let mut root = None;
     let mut unwalked = Vec::new();
+    let mut projected_features = Vec::new();
     for (prefix, (definition, mut projected)) in scopes {
         let Span {
             definitions: spanned,
@@ -522,7 +525,7 @@ pub(crate) fn project(
         });
         let first_container = ir.design.containers.len();
         ir.design.containers.extend(projected.containers);
-        ir.design.features.extend(projected.features);
+        projected_features.extend(projected.features);
         if records.stored_histories {
             unwalked.push((
                 definition,
@@ -532,6 +535,7 @@ pub(crate) fn project(
             ));
         }
     }
+    ir.design.features.extend(projected_features);
     losses.extend(joint::unbound(scope_joints, &ir.design.features));
     ctx.charge_entities(
         u64::try_from(scoped_parameters.len() + scoped_configurations.records.len())

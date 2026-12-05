@@ -6,7 +6,7 @@ use cadmpeg_ir::design::construction::Construction;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::body::{
-    DeleteBodies, MoveFaces, ReplaceFaces, Retention, ScaleFactors, TransformBodies, TransformMode,
+    DeleteBodies, ReplaceFaces, Retention, ScaleFactors, TransformBodies, TransformMode,
     TransformStep, Transformation,
 };
 use cadmpeg_ir::design::ops::dressup::{Offset, OffsetResult, OffsetSet, Thicken};
@@ -145,7 +145,7 @@ fn motion(stored: &DesignMoveOperation, source: &mut Source<'_>) -> Transformati
 
 /// Assume that the references of the scope outside `moved`, `classified` and
 /// the transform record leave the stored motion unchanged.
-fn assume_references(
+pub(super) fn assume_references(
     code: F3dLossCode,
     stored: &DesignMoveOperation,
     moved: &[&DesignConstructionOperandGroup],
@@ -322,54 +322,6 @@ pub(super) fn move_groups(
     transform_bodies(bodies, motion)
 }
 
-/// A motion of the faces of the group that the motion names.
-pub(super) fn move_faces(
-    stored: &DesignMoveOperation,
-    source: &mut Source<'_>,
-) -> FeatureOperation {
-    const FACES: &str = "the moved faces";
-    let (faces, group) = match &stored.face_group {
-        Some(named) => {
-            let group = source.read.group_at(source.scope, named.value);
-            (source.listed([named.value], FACES), group)
-        }
-        None => {
-            let group = source.group(DesignOperandRole::ROLE_0X10);
-            (source.members(group, FACES), group)
-        }
-    };
-    let transformation = motion(stored, source);
-    if transformation.resolved.is_some() {
-        source.assume(
-            F3dLossCode::FeatureMoveFaceMatrixAssumed,
-            format_args!(
-                "transform record {} is read as a motion of the input faces in model coordinates, in centimetres (DR-401)",
-                stored.transform_record_index
-            ),
-        );
-        assume_references(
-            F3dLossCode::FeatureMoveFaceScopeReferencesAssumed,
-            stored,
-            group.as_slice(),
-            &[],
-            " (DR-401)",
-            source,
-        );
-    }
-    if stored.face_group.is_none() && group.is_some() {
-        source.assume(
-            F3dLossCode::FeatureMoveFaceScopeReferencesAssumed,
-            "the one group of the face role is read as the moved faces (DR-402)",
-        );
-    }
-    FeatureOperation::MoveFaces(Box::new(MoveFaces {
-        faces,
-        transformation,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    }))
-}
-
 /// A scale of the bodies of the listed groups about the stored center, else
 /// about the point of the center record.
 pub(super) fn scale(stored: &DesignScaleOperation, source: &mut Source<'_>) -> FeatureOperation {
@@ -465,17 +417,20 @@ pub(super) fn offset_faces(
     source: &mut Source<'_>,
 ) -> FeatureOperation {
     const FACES: &str = "the offset faces";
-    let faces = match source.group(DesignOperandRole::ROLE_0X10) {
-        Some(group) => source.members(Some(group), FACES),
-        None => {
-            let records = source
-                .read
-                .direct_faces(source.scope)
-                .iter()
-                .map(|operand| operand.record_index())
-                .collect::<Vec<_>>();
-            source.records(records, FACES)
-        }
+    let faces = match source.read.bound_move_faces(source.feature) {
+        Some(picks) => source.selection(picks, FACES),
+        None => match source.group(DesignOperandRole::ROLE_0X10) {
+            Some(group) => source.members(Some(group), FACES),
+            None => {
+                let records = source
+                    .read
+                    .direct_faces(source.scope)
+                    .iter()
+                    .map(|operand| operand.record_index())
+                    .collect::<Vec<_>>();
+                source.records(records, FACES)
+            }
+        },
     };
     let distance = match stored {
         Some(stored) => {

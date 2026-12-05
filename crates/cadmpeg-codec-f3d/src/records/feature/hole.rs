@@ -358,17 +358,31 @@ impl DesignHoleConstruction {
                 }
                 // A point record on a reconstructed plane places the Hole at its
                 // own point; the carrier position is not that point.
-                match self.locations.as_slice() {
-                    [location]
-                        if location.reference_type == POINT_DATA_HOST_POINT
-                            && location.plane.as_ref().is_some_and(|plane| {
-                                plane.places(&location.position, &self.direction)
-                            }) =>
+                if let [location] = self.locations.as_slice() {
+                    if location.reference_type == POINT_DATA_HOST_POINT
+                        && location
+                            .plane
+                            .as_ref()
+                            .is_some_and(|plane| plane.places(&location.position, &self.direction))
                     {
-                        Some(vec![location.position])
+                        return Some(vec![location.position]);
                     }
-                    _ => None,
                 }
+                // Records that name no plane and lie at one point, one of
+                // them a face point, place the Hole at that point.
+                let first = self.locations.first()?;
+                (self
+                    .locations
+                    .iter()
+                    .any(|location| location.reference_type == POINT_DATA_HOST_POINT)
+                    && self.locations.iter().all(|location| {
+                        location.plane.is_none()
+                            && hole_position_matches(
+                                &first.position,
+                                &location.position.map(FiniteReal::get),
+                            )
+                    }))
+                .then(|| vec![first.position])
             }
             HOLE_CARRIER_PLANE_POINT => match self.locations.as_slice() {
                 [location]
@@ -934,7 +948,6 @@ mod tests {
 
     #[test]
     fn face_point_carrier_off_its_record_needs_the_plane_and_one_record() {
-        assert_eq!(entry_points(&carrier(19, A, &[(17, B)])), None);
         let mut two = json::to_value(plane_located(
             B,
             [0.0, 0.0, 2.0],
@@ -957,6 +970,37 @@ mod tests {
         other["locations"][0]["reference_type"] = cadmpeg_core::json!(12);
         let other: DesignHoleConstruction = json::from_value(other).unwrap();
         assert_eq!(entry_points(&other), None);
+    }
+
+    #[test]
+    fn face_point_records_at_one_point_without_a_plane_place_the_hole_there() {
+        assert_eq!(entry_points(&carrier(19, A, &[(17, B)])), Some(vec![B]));
+        assert_eq!(
+            entry_points(&carrier(19, ZERO, &[(17, B), (5, B)])),
+            Some(vec![B])
+        );
+        assert_eq!(
+            entry_points(&carrier(19, ZERO, &[(5, B), (17, B)])),
+            Some(vec![B])
+        );
+        // Records at different points, or without a face point, select none.
+        assert_eq!(entry_points(&carrier(19, ZERO, &[(17, A), (5, B)])), None);
+        assert_eq!(entry_points(&carrier(19, A, &[(5, B)])), None);
+        assert_eq!(entry_points(&carrier(19, A, &[(5, B), (6, B)])), None);
+    }
+
+    #[test]
+    fn a_face_point_record_that_names_a_plane_never_falls_back_to_its_own_point() {
+        let mut value = json::to_value(plane_located(
+            B,
+            [0.0, 0.0, 5.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+        ))
+        .unwrap();
+        value["locations"][0]["position"] = cadmpeg_core::json!(B);
+        let off_plane: DesignHoleConstruction = json::from_value(value).unwrap();
+        assert_eq!(entry_points(&off_plane), None);
     }
 
     #[test]

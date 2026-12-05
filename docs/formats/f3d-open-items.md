@@ -212,18 +212,6 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Note.** Such a Hole retains its native placement and reports `feature.design-operand-omitted`.
 
-### DR-1061. Entry point of a face-point Hole with records off its carrier
-
-**Question.** Which point places a Hole whose carrier has `refType` `19` when its point-data records do not all lie at the carrier position and no `refType` `17` record names a reconstructed plane?
-
-**Known.** `f3d.md` §3.1 "A point-data record with `refType` `17`" admits the reconstructed-plane form. Two further forms occur. In the first, one `refType` `17` record has a position off the carrier position, the carrier position is not on the axis through that record along the carrier direction, and the record names no reconstructed plane. The carrier stores nonzero construction parameters. The transition that drills the Hole inserts a cylinder on the axis through the record position along the carrier direction. In the second, the carrier position is zero, and one `refType` `17` record and one `refType` `5` record lie at one point. The Hole is active with no current result, so no transition drills it.
-
-**Need.** Controlled designs that place a Hole at a face point with and without reference edges, with the carrier construction parameters varied independently, and solved axes for each. For a Hole with no current result, a design that computes it and a save that states the entry point.
-
-**Conflict.** None.
-
-**Note.** Such a Hole retains its native placement and reports `feature.design-operand-omitted`.
-
 ### DR-221. Primary identity of a Hole carrier selection
 
 **Question.** What does the primary persistent identity of the direct selection on a Hole carrier name?
@@ -1728,13 +1716,13 @@ The first closing reference run identifies a direct contained child by its local
 
 ### DR-401. MoveFace matrix interpretation and unclassified references
 
-**Question.** Which coordinate frame and composition order apply to the marked MoveFace matrix, how do unclassified references and prefix fields affect it, and which transform families occur when registration is unavailable?
+**Question.** How do unclassified references and prefix fields affect the marked MoveFace matrix, and which transform families occur when registration is unavailable?
 
-**Known.** `f3d.md` §3.1 defines the marked references and counted table. The decoder prefers a unique frame registered as rigid-transform GUID `84E6245F-1CDC-4FB8-8048-163A85FAD3F0`, version `2`. With no version-2 frame, it takes a unique version-3 frame and prefers a frame that keeps the version-3 frame-length and form-word rules. A version-3 frame without the rigid-transform grammar reports `feature.move-face-type-conflict` when no other frame is admitted. It excludes positively conflicting registrations and reports `feature.move-face-type-conflict` when they leave the marked record without an admitted candidate. With no admitted registered frame, a unique framed candidate whose registration is unavailable keeps its motion with `feature.move-face-type-assumed`. Two admitted candidates within the preferred category remain ambiguous. Nonzero scope prefix fields keep marked motion with `feature.move-face-prologue-assumed`. Each projected matrix carries `feature.move-face-matrix-assumed`: the row-major matrix maps input face points to output model coordinates, with its translation converted from centimetres to millimetres. The complete ordered table, transform coefficients, prefix references and source prologue remain retained. References outside a bound group/member run and the transform remain unclassified; an unresolved selection leaves the entire table unclassified. Each unresolved table and each bound table with surplus references carries `feature.move-face-scope-references-assumed`. Form-two construction references retain the separate assumption in DR-375, and other transform-prefix fields retain DR-306.
+**Known.** `f3d.md` §3.1 defines the marked references and counted table. The decoder prefers a unique frame registered as rigid-transform GUID `84E6245F-1CDC-4FB8-8048-163A85FAD3F0`, version `2`. With no version-2 frame, it takes a unique version-3 frame and prefers a frame that keeps the version-3 frame-length and form-word rules. A version-3 frame without the rigid-transform grammar reports `feature.move-face-type-conflict` when no other frame is admitted. It excludes positively conflicting registrations and reports `feature.move-face-type-conflict` when they leave the marked record without an admitted candidate. With no admitted registered frame, a unique framed candidate whose registration is unavailable keeps its motion with `feature.move-face-type-assumed`. Two admitted candidates within the preferred category remain ambiguous. Nonzero scope prefix fields keep marked motion with `feature.move-face-prologue-assumed`. The decoder reads the row-major matrix as stated in `f3d.md` §3.1, with its translation converted from centimetres to millimetres, and reports `feature.move-face-matrix-assumed` with each projected matrix. A linear block equal to the identity states a translation by the translation column. A linear block that is a proper rotation with a translation orthogonal to its axis states a rotation about the axis line through the one point the transform leaves fixed. Any other orientation-preserving matrix states one affine motion. A matrix that reverses orientation states no motion and leaves the design-layer motion unread. The design layer states the motion as one transformation step with the composed matrix. The complete ordered table, transform coefficients, prefix references and source prologue remain retained. References outside a bound group/member run and the transform remain unclassified; an unresolved selection leaves the entire table unclassified. Each unresolved table and each bound table with surplus references carries `feature.move-face-scope-references-assumed`. Form-two construction references retain the separate assumption in DR-375, and other transform-prefix fields retain DR-306.
 
 **Need.** Controlled native saves that vary one pivot, construction point, selection, occurrence frame or move definition, joined through registered target identities, matrix coefficients and before/after geometry.
 
-**Conflict.** Public move API semantics permit arbitrary translation and orientation and use centimetres for database lengths. These facts leave the raw matrix frame, composition order and reference roles unresolved.
+**Conflict.** Public move API semantics permit arbitrary translation and orientation and use centimetres for database lengths. These facts leave the reference roles unresolved.
 
 **Note.** The most likely reading treats the matrix as evaluated face motion and the unclassified references as its construction history. Missing source and definition records preserve each decoded motion under the named assumptions. Historical face binding compares changed plane and cylinder rows under the complete projected motion, including small linear components retained by the transform law.
 
@@ -1742,7 +1730,7 @@ The first closing reference run identifies a direct contained child by its local
 
 **Question.** Which face selection does a MoveFace scope name when its marked group cannot bind one complete ordered face-member run?
 
-**Known.** The decoder retains the marked motion with a scope-native face selection when the group mark, role, identity, ordinal or member run is unresolved, or the transform is missing or repeated in the ordered table. It reports `feature.design-operand-omitted`. Repeated table values name one transform record. A bound group retains its native identity for the historical face-recipe rule in DR-222. Matrix interpretation and unclassified-reference assumptions in DR-401 also apply when the selection is unresolved.
+**Known.** The decoder retains the marked motion with a scope-native face selection when the group mark, role, identity, ordinal or member run is unresolved, or the transform is missing or repeated in the ordered table. It reports `feature.design-operand-omitted`. Repeated table values name one transform record. A bound group retains its native identity for the historical face-recipe rule in DR-222. A bound group whose transitions and member recipes select no face keeps its native selection and reports `feature.move-face-selection-unbound` with the counts of updated, moved, cone, unchanged-cylinder and deleted faces. Matrix interpretation and unclassified-reference assumptions in DR-401 also apply when the selection is unresolved.
 
 **Need.** A group grammar and membership proof for each unresolved native selection form.
 

@@ -9,7 +9,12 @@ use crate::history_records::{
 };
 use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+use cadmpeg_ir::math::Point3;
 use std::collections::{BTreeMap, HashMap};
+
+/// Smallest radial slope of a cone row, and the largest departure of its
+/// cross-section ratio from one.
+const EPS_CONE_SLOPE: f64 = 1.0e-9;
 
 /// One topology family's rows found by key in logarithmic time. Among rows
 /// that share a key the last one wins.
@@ -212,6 +217,39 @@ pub(super) fn historical_topology(
         })
         .collect::<Vec<_>>();
     surface_planes.sort_by_key(|a| a.surface);
+    let mut surface_cones = brep
+        .surfaces
+        .iter()
+        .filter_map(|surface| {
+            use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+            let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface)) =
+                &surface.geometry
+            else {
+                return None;
+            };
+            let half_angle = cone_surface.half_angle().get();
+            let slope = half_angle.tan();
+            if slope.abs() <= EPS_CONE_SLOPE
+                || (cone_surface.ratio().get() - 1.0).abs() > EPS_CONE_SLOPE
+            {
+                return None;
+            }
+            let origin = cone_surface.origin().get();
+            let axis = *cone_surface.frame().axis().as_raw();
+            let reach = -cone_surface.radius().get() / slope;
+            Some(crate::history_records::AsmHistoricalCone {
+                surface: stable_ref(surface.id.as_str())?,
+                apex: Point3::new(
+                    origin.x + axis.x * reach,
+                    origin.y + axis.y * reach,
+                    origin.z + axis.z * reach,
+                ),
+                axis,
+                half_angle,
+            })
+        })
+        .collect::<Vec<_>>();
+    surface_cones.sort_by_key(|a| a.surface);
     let mut surface_axes = brep
         .surfaces
         .iter()
@@ -311,6 +349,7 @@ pub(super) fn historical_topology(
         surface_radii,
         surface_cylinders,
         surface_planes,
+        surface_cones,
         surface_axes,
         curves: topology_some!(refs(brep.curves.iter().map(|entity| entity.id.as_str()))),
         curve_axes: brep
