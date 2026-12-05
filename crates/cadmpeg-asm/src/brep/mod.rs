@@ -50,7 +50,7 @@ use cadmpeg_ir::unknown::UnknownRecord;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
-use self::annotations::{emit_annotation_records, AnnotationRecord};
+use self::annotations::{charge_annotation_records, emit_annotation_records, AnnotationRecord};
 use self::attributes::attribute_owner;
 use self::emit::{
     count_other_records, emit_attributes, emit_carrier_records, emit_coedges, emit_containers,
@@ -399,6 +399,10 @@ pub enum DecodePurpose {
 #[derive(Clone, Copy)]
 enum Purpose<'a> {
     Model(&'a [u8]),
+    /// A model decode whose caller keeps only the neutral geometry and the
+    /// unknown records. It charges what the model decode charges, and builds
+    /// no annotations, withheld records or record-kind counts.
+    State(&'a [u8]),
     Inspect(Option<&'a [u8]>),
     History(&'a [u8]),
 }
@@ -521,8 +525,36 @@ pub fn decode_with_table(
 
 /// Decode a materialized record table of a stream whose decoded carriers
 /// `carriers` shares between the stream's record tables, as
-/// [`decode_with_table`] decodes it for [`DecodePurpose::Model`].
+/// [`decode_with_table`] decodes it for [`DecodePurpose::Model`], for a
+/// caller that keeps only the neutral geometry and the unknown records.
+///
+/// The decode charges what the model decode charges. The graph holds no
+/// annotation records, no withheld records and no counts of other record
+/// kinds.
 pub fn decode_with_carriers(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    records: &[Record],
+    bytes: &[u8],
+    header: Option<&crate::kernel_header::KernelHeader>,
+    carriers: &carriers::StreamCarriers<'_>,
+    stream: &str,
+    format: IdFormat,
+) -> Result<AsmBrep, cadmpeg_core::CodecError> {
+    decode_graph(
+        ctx,
+        records,
+        (header, carriers.table()),
+        stream,
+        format,
+        Purpose::State(bytes),
+        Some(carriers),
+    )
+}
+
+/// [`decode_with_carriers`] as the model decode builds the graph, with its
+/// annotation records, withheld records and counts of other record kinds.
+#[cfg(any(test, feature = "test-support"))]
+pub fn decode_model_with_carriers(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     records: &[Record],
     bytes: &[u8],
@@ -640,8 +672,11 @@ fn decode_graph(
     let (mut carriers, inward_normal_surfaces) = decode_analytic_carriers(records)?;
     let mut reach = Reachable::default();
 
+    let keep = !matches!(purpose, Purpose::State(_));
     let (topology, shell_bytes, source_bytes, withheld_bytes) = match purpose {
-        Purpose::Model(bytes) => (DecodePurpose::Model, Some(bytes), Some(bytes), Some(bytes)),
+        Purpose::Model(bytes) | Purpose::State(bytes) => {
+            (DecodePurpose::Model, Some(bytes), Some(bytes), Some(bytes))
+        }
         Purpose::Inspect(bytes) => (DecodePurpose::Model, bytes, bytes, None),
         Purpose::History(bytes) => (DecodePurpose::History, Some(bytes), None, None),
     };
@@ -740,14 +775,24 @@ fn decode_graph(
             ctx,
             &mut out,
             records,
-            withheld_bytes,
+            withheld_bytes.map(|bytes| (bytes, keep)),
             &by_index,
             &reach,
             format,
         )?;
-        count_other_records(&mut out, records, &reach, &emitted_attributes)?;
+        if keep {
+            count_other_records(&mut out, records, &reach, &emitted_attributes)?;
+        }
         if source_bytes.is_some() {
-            emit_annotation_records(ctx, &mut out, records, &by_index, &carriers, stream, format)?;
+            if keep {
+                emit_annotation_records(
+                    ctx, &mut out, records, &by_index, &carriers, stream, format,
+                )?;
+            } else {
+                charge_annotation_records(
+                    ctx, &mut out, records, &by_index, &carriers, stream, format,
+                )?;
+            }
         }
 
         attach_point_edge_carriers(&mut out, records, format);
