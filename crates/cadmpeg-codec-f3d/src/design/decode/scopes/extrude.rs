@@ -318,6 +318,36 @@ pub(super) fn exact_extrude_prologue(
     .or_else(|| exact_slotted_extrude_prologue(bytes, start, reference_count_at, reference_members))
 }
 
+pub(super) fn extrude_prologue_loss(
+    bytes: &[u8],
+    start: usize,
+    reference_count_at: usize,
+    reference_members: &[u32],
+) -> cadmpeg_ir::report::loss::LossNote {
+    let mut condition = "prologue layout";
+    for typed in [false, true] {
+        let mut failure = "prologue layout";
+        let parsed = exact_current_extrude_prologue_with(
+            bytes,
+            start,
+            reference_count_at,
+            reference_members,
+            false,
+            typed,
+            !typed,
+            &mut failure,
+        );
+        if parsed.is_none()
+            && (condition == "prologue layout"
+                || failure == "unmapped direction and side-extent combination")
+        {
+            condition = failure;
+        }
+    }
+    crate::loss::F3dLossCode::FeatureExtrudePrologueUnparsed
+        .note(format!("Extrude prologue admission failed: {condition}."))
+}
+
 pub(crate) fn extrude_marked_reference_slots(
     bytes: &[u8],
     prologue: DesignExtrudePrologue,
@@ -1129,6 +1159,7 @@ fn exact_current_extrude_prologue(
         legacy_class_415_symmetric_distance,
         false,
         false,
+        &mut "prologue layout",
     )
 }
 
@@ -1148,6 +1179,7 @@ fn exact_slotted_extrude_prologue(
         false,
         false,
         true,
+        &mut "prologue layout",
     )
 }
 
@@ -1167,6 +1199,7 @@ pub(super) fn exact_typed_extrude_prologue(
         false,
         true,
         false,
+        &mut "prologue layout",
     )
 }
 
@@ -1181,6 +1214,7 @@ fn exact_current_extrude_prologue_with(
     legacy_class_415_symmetric_distance: bool,
     typed: bool,
     any_direction: bool,
+    failure: &mut &'static str,
 ) -> Option<DesignExtrudePrologue> {
     const PROFILE_NORMAL_UNIT_EPS: f64 = 1.0e-12;
 
@@ -1194,6 +1228,7 @@ fn exact_current_extrude_prologue_with(
     {
         return None;
     }
+    *failure = "prologue prefix or unique referenced operation";
     let direct_offset = if typed {
         let marker = start.checked_add(shifted_typed::MARKER)?;
         if bytes.get(
@@ -1379,6 +1414,7 @@ fn exact_current_extrude_prologue_with(
         .map_or((direct_offset, None), |(offset, reference)| {
             (offset, Some(reference))
         });
+    *failure = "operation, direction, Boolean, or start-support tag";
     let operation = extrude_operation_at(bytes, operation_offset)?;
     let direction_offset = operation_offset.checked_add(extrude_fields::DIRECTION)?;
     let face_extend_offset = operation_offset.checked_add(extrude_fields::FACE_EXTEND)?;
@@ -1396,6 +1432,7 @@ fn exact_current_extrude_prologue_with(
     let solid_operation = flag_byte_at(bytes, solid_operation_offset)?;
     let start_offset = operation_offset.checked_add(extrude_fields::START_SUPPORT)?;
     let start_support = extrude_start_at(bytes, start_offset)?;
+    *failure = "profile-normal padding or unit vector";
     let profile_normal_offset = operation_offset.checked_add(extrude_fields::PROFILE_NORMAL)?;
     if bytes
         .get(operation_offset.checked_add(extrude_fields::ZERO_RUN_3)?..profile_normal_offset)?
@@ -1415,6 +1452,7 @@ fn exact_current_extrude_prologue_with(
     {
         return None;
     }
+    *failure = "nullable extent reference slots";
     let mut extent_cursor = profile_normal_offset.checked_add(24)?;
     let mut final_slot_reference = None;
     let mut slot_presence = [false; 7];
@@ -1467,6 +1505,7 @@ fn exact_current_extrude_prologue_with(
     if first_side_target_ordinal.is_some() {
         extent_cursor = extent_cursor.checked_add(5)?;
     }
+    *failure = "extent layout, target references, or side bounds";
     let first_side_extent_offset = extent_cursor;
     let first_side_extent = View::u32_le_at(bytes, first_side_extent_offset)?;
     let first_target_option = (first_side_extent == 2)
@@ -1591,6 +1630,7 @@ fn exact_current_extrude_prologue_with(
     } else {
         None
     };
+    *failure = "distance target option or measurement tail";
     let (distance_tail, opaque_distance_word) = if first_side_extent == 2 {
         (None, None)
     } else {
@@ -1659,6 +1699,7 @@ fn exact_current_extrude_prologue_with(
         (2, [2, 2], Some(2)) => Some(DesignExtrudeExtent::TwoSidedToTargetsOptionTwo),
         _ => None,
     };
+    *failure = "unmapped direction and side-extent combination";
     let extent = unsettled_target
         .or_else(|| {
             exact_extrude_extent(direction_face_extend_values[0], side_extent_discriminators)
@@ -2142,6 +2183,7 @@ pub(crate) fn exact_extrude_extent(
         (2, [2, 0 | 2]) => Some(DesignExtrudeExtent::TwoSidedToFaces),
         (2, [1, 1]) => Some(DesignExtrudeExtent::TwoSidedDistance),
         (2, [1, 4]) => Some(DesignExtrudeExtent::TwoSidedDistanceThroughAll),
+        (2, [4, 4]) => Some(DesignExtrudeExtent::TwoSidedThroughAll),
         (3, [1, 0]) => Some(DesignExtrudeExtent::SymmetricDistance),
         (3, [4, 4]) => Some(DesignExtrudeExtent::SymmetricThroughAll),
         _ => None,

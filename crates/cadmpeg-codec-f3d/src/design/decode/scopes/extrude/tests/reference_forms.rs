@@ -416,3 +416,56 @@ fn marked_slots_are_read_when_the_slot_run_ends_at_the_first_side_extent() {
         None
     );
 }
+
+#[test]
+fn shifted_cut_prologue_reads_two_sided_through_all() {
+    let mut bytes = vec![0; 304];
+    bytes[20..24].copy_from_slice(&1u32.to_le_bytes());
+    bytes[27..31].copy_from_slice(&2u32.to_le_bytes());
+    bytes[31..35].copy_from_slice(&2u32.to_le_bytes());
+    bytes[40] = 1;
+    bytes[61..69].copy_from_slice(&1.0f64.to_le_bytes());
+    for (at, reference) in [(69, 10u32), (80, 11), (91, 12)] {
+        bytes[at] = 1;
+        bytes[at + 1..at + 5].copy_from_slice(&reference.to_le_bytes());
+    }
+    bytes[106..110].copy_from_slice(&4u32.to_le_bytes());
+    bytes[119..123].copy_from_slice(&4u32.to_le_bytes());
+    let prologue =
+        super::super::exact_extrude_prologue(&bytes, 0, 300, "300", "260", 300, &[10, 11, 12])
+            .unwrap();
+    assert_eq!(prologue.operation(), DesignExtrudeOperation::Cut);
+    assert_eq!(
+        prologue.extent(),
+        Some(DesignExtrudeExtent::TwoSidedThroughAll)
+    );
+    assert_eq!(prologue.side_extent_discriminators(), Some([4, 4]));
+}
+
+#[test]
+fn unmapped_shifted_extent_reports_prologue_admission_loss() {
+    let mut bytes = vec![0; 304];
+    bytes[20..24].copy_from_slice(&1u32.to_le_bytes());
+    bytes[27..31].copy_from_slice(&2u32.to_le_bytes());
+    bytes[31..35].copy_from_slice(&2u32.to_le_bytes());
+    bytes[40] = 1;
+    bytes[61..69].copy_from_slice(&1.0f64.to_le_bytes());
+    for (at, reference) in [(69, 10u32), (80, 11), (91, 12)] {
+        bytes[at] = 1;
+        bytes[at + 1..at + 5].copy_from_slice(&reference.to_le_bytes());
+    }
+    bytes[106..110].copy_from_slice(&4u32.to_le_bytes());
+    bytes[119..123].copy_from_slice(&3u32.to_le_bytes());
+    assert!(
+        super::super::exact_extrude_prologue(&bytes, 0, 300, "300", "260", 300, &[10, 11, 12],)
+            .is_none()
+    );
+    let loss = super::super::extrude_prologue_loss(&bytes, 0, 300, &[10, 11, 12]);
+    assert_eq!(
+        loss.code,
+        crate::loss::F3dLossCode::FeatureExtrudePrologueUnparsed.kind()
+    );
+    assert!(loss
+        .message
+        .contains("unmapped direction and side-extent combination"));
+}
