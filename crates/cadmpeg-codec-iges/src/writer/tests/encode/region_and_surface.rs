@@ -104,8 +104,8 @@ fn encode_regenerates_decoded_brep_void_shell_without_source_bytes() {
         "{:#?}",
         round_trip.report().losses
     );
-    let validation = cadmpeg_ir::validate_neutral(round_trip.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate_neutral(round_trip.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -544,6 +544,7 @@ fn encode_type_186_uses_ordered_region_shell_roles() {
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &crate::writer::records::TopologyIndex::new(&ir),
             crate::IgesVersion::V5_3,
+            &mut Vec::new(),
         )
         .unwrap(),
         &mut std::collections::BTreeMap::new(),

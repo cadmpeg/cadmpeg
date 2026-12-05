@@ -1803,34 +1803,6 @@ impl PcurveNurbs {
         Ok(())
     }
 
-    /// Scale every pole position in place.
-    ///
-    /// A non-finite result refuses with the poles scaled so far left in place,
-    /// so the caller discards the curve on refusal.
-    pub(crate) fn scale_points(&mut self, scale: PositiveReal) -> Result<(), NurbsError> {
-        fn scale_point(point: &mut FinitePoint2, scale: PositiveReal) -> Result<(), NurbsError> {
-            let raw = point.get();
-            *point = FinitePoint2::new(Point2::new(raw.u * scale.get(), raw.v * scale.get()))
-                .ok_or_else(|| {
-                    NurbsError::Structure("control_points contains a non-finite point".to_owned())
-                })?;
-            Ok(())
-        }
-        match &mut self.poles {
-            PcurveNurbsPoles::Polynomial { points } => {
-                for point in points {
-                    scale_point(point, scale)?;
-                }
-            }
-            PcurveNurbsPoles::Rational { points } => {
-                for pole in points {
-                    scale_point(&mut pole.point, scale)?;
-                }
-            }
-        }
-        Ok(())
-    }
-
     /// Build a parameter-space NURBS with consistent cardinalities.
     ///
     /// Raw pole positions are admitted; admitted positions are kept, so a

@@ -66,7 +66,11 @@ fn operation<'a>(
         .operation
 }
 
-fn assert_parameter(ir: &cadmpeg_ir::CadIr, id: &cadmpeg_ir::features::ParameterId, expected: f64) {
+fn assert_parameter(
+    ir: &cadmpeg_ir::CadIr,
+    id: &cadmpeg_ir::design::ids::ParameterId,
+    expected: f64,
+) {
     use cadmpeg_ir::design::parameter::ParameterValue;
     let parameter = ir
         .design

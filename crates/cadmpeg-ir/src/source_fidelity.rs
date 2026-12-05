@@ -25,6 +25,7 @@ const ATTACH_UNKNOWN_RECORD: &str = "attach native unknown record";
 /// The `sidecar.stale` loss: a reader ignored a decode sidecar that does not
 /// describe the CADIR bytes beside it or that it cannot read.
 #[must_use]
+#[doc(hidden)]
 pub fn sidecar_stale_kind() -> crate::report::loss::LossKind {
     crate::report::loss::NamespacedLossKind::new(
         crate::loss_namespace!("decode"),
@@ -107,6 +108,7 @@ impl SidecarReport {
 
 /// The diagnostic for a report retained without interpreting it.
 #[must_use]
+#[doc(hidden)]
 pub fn sidecar_report_unread_kind() -> crate::report::loss::LossKind {
     crate::report::loss::NamespacedLossKind::new(
         crate::loss_namespace!("decode"),
@@ -118,6 +120,7 @@ pub fn sidecar_report_unread_kind() -> crate::report::loss::LossKind {
 
 /// The diagnostic for fidelity this reader cannot interpret.
 #[must_use]
+#[doc(hidden)]
 pub fn sidecar_fidelity_unread_kind() -> crate::report::loss::LossKind {
     crate::report::loss::NamespacedLossKind::new(
         crate::loss_namespace!("decode"),
@@ -601,6 +604,7 @@ impl TryFrom<SourceFidelityWire> for SourceFidelity {
 /// Returns the sidecar wire name of an arena class (`model`, `design`, or
 /// `process`).
 #[must_use]
+#[doc(hidden)]
 pub const fn arena_class_name(class: ArenaClass) -> &'static str {
     match class {
         ArenaClass::Model => "model",
@@ -739,9 +743,7 @@ impl SourceFidelity {
     /// Whether `ir` is edited: whether `content_digest` is absent or differs
     /// from the SHA-256 of its canonical JSON (§3.1, Rule B). A document that
     /// has no canonical JSON, because it holds a non-finite number or nests
-    /// past the depth a default session admits, is edited. So is a document whose
-    /// arenas the CADIR wire omits differ from the baseline the decode wrapper
-    /// recorded in memory ([`crate::hash::omitted_arenas_edited`]).
+    /// past the depth a default session admits, is edited.
     ///
     /// # Errors
     ///
@@ -750,7 +752,7 @@ impl SourceFidelity {
         let same = self.content_digest.as_ref().is_some_and(|stored| {
             crate::hash::content_digest(ctx, ir).is_ok_and(|digest| digest == *stored)
         });
-        Ok(!same || crate::hash::omitted_arenas_edited(ctx, ir).unwrap_or(true))
+        Ok(!same)
     }
 
     /// Append source metadata after checking every table for collisions.

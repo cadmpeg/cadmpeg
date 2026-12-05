@@ -1,18 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Reads Alibre Design part files (`.AD_PRT`) and sheet-metal part files
-//! (`.AD_SMP`) into [`cadmpeg_ir::CadIr`].
+//! Read-only decoder for Alibre Design part (`.AD_PRT`) and sheet-metal
+//! (`.AD_SMP`) files into [`cadmpeg_ir::CadIr`].
 //!
-//! An `.AD_PRT` is a Microsoft Compound File. [`AlibreCodec`] detects a part
-//! from the `SAB_DATA` and `STEP_DATA` streams of the compound-file directory
-//! and does not classify other compound files as Alibre. The `SAB_DATA` stream
-//! holds the part body as a Spatial ACIS binary stream, which decodes through
-//! `cadmpeg-asm` into the neutral B-rep. The `STEP_DATA` stream holds the
-//! feature model as STEP Part 21 text, which decodes into the design layer:
-//! one ordered timeline of datums, sketches, and features with their
-//! parameters. The crate is read-only.
+//! [`AlibreCodec`] detects Alibre Microsoft Compound Files from the `SAB_DATA`
+//! and `STEP_DATA` directory streams. `SAB_DATA` holds a Spatial ACIS binary
+//! stream decoded through `cadmpeg-asm` into neutral B-rep geometry. `STEP_DATA`
+//! holds a STEP Part 21 feature model decoded into an ordered design timeline
+//! of datums, sketches, features, and parameters.
 //!
 //! <!-- generated: capability alibre -->
-//! Support: L3 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#alibre-design-adprt)).
+//! Support: L4 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#alibre-design-ad_prt)).
 //! <!-- /generated: capability alibre -->
 
 mod container;

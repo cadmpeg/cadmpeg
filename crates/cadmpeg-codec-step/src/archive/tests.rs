@@ -1185,8 +1185,7 @@ fn optional_archive_profile_defects_preserve_geometry_and_declarations() {
             .any(|id| id.as_str().contains(":zip-declaration#")));
         assert!(cadmpeg_ir::validate_neutral_with_source_fidelity(
             result.ir(),
-            result.source_fidelity(),
-            Vec::new()
+            result.source_fidelity()
         )
         .unwrap()
         .is_ok());

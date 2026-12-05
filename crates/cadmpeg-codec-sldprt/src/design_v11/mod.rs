@@ -44,19 +44,20 @@ use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback, UnorderedK
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::Feature;
+use cadmpeg_ir::design::ids::ConfigurationId;
 use cadmpeg_ir::design::ids::ContainerId;
+use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::names::NameTable;
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem};
 use cadmpeg_ir::document::{CadIr, Design};
-use cadmpeg_ir::features::ConfigurationId;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, ProductDefinitionKind};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::sketches::SketchEntityId;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
+use crate::brep::replay_solves::ReplaySolves;
 use crate::container::ContainerScan;
 use crate::design_read::configurations::{of_record, Configuration};
 use crate::design_read::DesignRead;
@@ -129,6 +130,9 @@ pub(crate) struct Part<'a> {
     pub(crate) scan: Option<&'a ContainerScan<'a>>,
     /// The mark records of each partition site.
     pub(crate) marks: &'a StoredMarks<'a>,
+    /// The solves that the decode of the current state left, which the
+    /// replay of the saved states continues.
+    pub(crate) solves: &'a ReplaySolves,
 }
 
 /// What [`project`] stated.
@@ -147,7 +151,7 @@ pub(crate) struct Projection {
     /// features.
     pub(crate) annotations: Annotations,
     /// Decoded relations represented by a shared point, not a relation record.
-    pub(crate) shared_point_relations: Vec<cadmpeg_ir::sketches::SketchConstraintId>,
+    pub(crate) shared_point_relations: Vec<cadmpeg_ir::design::ids::SketchConstraintId>,
 }
 
 /// Build the design of a part document and its root definition. Each configuration that is
@@ -194,9 +198,27 @@ pub(crate) fn project(
         given_up_configurations,
         scan,
         marks,
+        solves,
     } = part;
     let active = equations::active_slot(histories, ir.source.as_ref());
     let mut timeline = tree::timeline(histories)?;
+    if !timeline.unplaced_folders.is_empty() {
+        let folders = timeline
+            .unplaced_folders
+            .iter()
+            .map(|(id, name)| {
+                if name.is_empty() {
+                    id.clone()
+                } else {
+                    format!("{name} ({id})")
+                }
+            })
+            .collect::<Vec<_>>();
+        losses.push(SldprtLossCode::DesignFolderDropped.note(format!(
+            "{} feature folders have no readable run of timeline members and are kept only in native history: {}",
+            folders.len(), folders.join(", ")
+        )));
+    }
     timeline.grouped =
         sketch::owners_outside(&sketch::records::Records::of(read), &timeline.features);
     timeline
@@ -231,6 +253,7 @@ pub(crate) fn project(
             histories,
             lanes,
             marks,
+            solves,
         });
     let joins = sources
         .as_ref()
@@ -561,7 +584,38 @@ pub(crate) fn project(
         containers.push(group);
         features.extend(members);
     }
-    native_values::project(&mut features, &parameters, histories, &entries, losses);
+    let stated_instances = sketches
+        .entities
+        .iter()
+        .filter(|entity| matches!(&entity.definition, cadmpeg_ir::design::ops::sketch::EntityDefinition::Defined { form, .. } if matches!(form.as_ref(), cadmpeg_ir::design::ops::sketch::EntityForm::BlockInstance(_))))
+        .filter_map(|entity| entity.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str))
+        .collect();
+    let insertions = sketches
+        .entities
+        .iter()
+        .flat_map(|entity| &entity.roles)
+        .filter(|role| {
+            matches!(
+                role.role,
+                cadmpeg_ir::design::ops::sketch::DefiningRole::Insertion
+            )
+        })
+        .map(|role| &role.of)
+        .collect::<HashSet<_>>();
+    let complete_instances = sketches.entities.iter().filter(|entity| {
+        insertions.contains(&entity.id)
+            && matches!(&entity.definition, cadmpeg_ir::design::ops::sketch::EntityDefinition::Defined { form, .. }
+                if matches!(form.as_ref(), cadmpeg_ir::design::ops::sketch::EntityForm::BlockInstance(block) if block.angle.is_some() && block.scale.is_some()))
+    }).filter_map(|entity| entity.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str)).collect();
+    native_values::project(
+        &mut features,
+        &parameters,
+        histories,
+        &entries,
+        &stated_instances,
+        &complete_instances,
+        losses,
+    );
     let roots = containers
         .iter()
         .map(|container| container.id().clone())

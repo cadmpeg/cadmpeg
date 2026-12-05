@@ -57,8 +57,8 @@ fn assert_root(decoded: &EditableDecodeResult, id: &str) {
         .collect::<Vec<_>>();
     assert_eq!(roots.len(), 1);
     assert_eq!(roots[0].id.as_str(), id);
-    let validation = cadmpeg_ir::validate_neutral(decoded.ir(), Vec::new())
-        .expect("validate synthetic document");
+    let validation =
+        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate synthetic document");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
     assert!(!decoded
         .source_fidelity()

@@ -56,7 +56,7 @@ fn subd_round_trip_and_directed_ring_validation() {
         ShellId::mint("synthetic:subd:shell#0").unwrap(),
     );
     crate::examples::add_document_root(&mut ir);
-    assert!(validate_neutral(&ir, Vec::new())
+    assert!(validate_neutral(&ir)
         .expect("validate the neutral model")
         .is_ok());
     let parsed = CadIr::from_json(&ir.to_canonical_json().unwrap()).unwrap();
@@ -621,7 +621,7 @@ fn grip_layout_admits_cyclic_arity_before_cage_construction() {
 
 #[test]
 fn subd_carriers_hold_their_admitted_points_axes_and_weights() {
-    use crate::features::geometry::FinitePoint3;
+    use crate::units::FinitePoint3;
     use crate::units::UnitVector3;
 
     let point = Point3::new(-1.0, 2.0, 3.0);
