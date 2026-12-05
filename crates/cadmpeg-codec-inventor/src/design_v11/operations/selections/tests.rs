@@ -2,6 +2,7 @@
 use super::*;
 use crate::feature::operation::operands::{GeneratedEdge, InputEdge, InputFace};
 use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::ids::{HistoricalEdgeId, HistoricalFaceId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::units::FinitePoint3;
@@ -78,6 +79,46 @@ fn generated_edges_keep_their_feature_and_local_name() {
         }
     );
     assert_eq!(names(value), [text("named-edge")]);
+}
+
+#[test]
+fn selected_path_curves_keep_source_order_at_the_input_state() {
+    let curves = ["last", "first", "middle"]
+        .map(|name| SketchEntityId::mint(format!("test:design:entity#{name}")).expect("entity"));
+    let read = crate::feature::operation::PathRead::Curves {
+        curves: curves.to_vec(),
+    };
+    let selected = path_read(&read).expect("selected path");
+    assert_eq!(selected.at, Anchor::Input);
+    let Picks::Named(members) = selected.picks else {
+        panic!("named path members");
+    };
+    assert_eq!(
+        members
+            .as_slice()
+            .iter()
+            .map(|member| member.target.clone())
+            .collect::<Vec<_>>(),
+        curves
+            .iter()
+            .cloned()
+            .map(PickTarget::SketchEntity)
+            .collect::<Vec<_>>()
+    );
+    assert!(selected.native.is_none());
+}
+
+#[test]
+fn native_path_keeps_the_complete_operand_at_the_input_state() {
+    let text = "inventor:pmdc:property#path";
+    let read = crate::feature::operation::PathRead::Native(text.to_owned());
+    let selected = path_read(&read).expect("native path");
+    assert_eq!(selected.at, Anchor::Input);
+    assert!(matches!(selected.picks, Picks::Unread));
+    assert_eq!(
+        selected.native.expect("native reference").as_slice(),
+        [text]
+    );
 }
 
 #[test]
