@@ -406,6 +406,11 @@ subassembly definition by document, element, microversion, and configuration.
 `subAssemblies` holds the corresponding definition records and their direct
 `instances`. `parts` holds part identities and names.
 
+Assembly Part Studio geometry uses the `partstudios/<id>/features.json`,
+`bodydetails/index.json`, indexed body-detail responses, and `export.step`
+members from section 2. A Part instance selects that prefix with its
+`elementId`; its `partId` selects a part within that studio.
+
 `rootAssembly.occurrences` stores placements. `path` is the ordered array of
 instance IDs from the root. `transform` holds 16 row-major coefficients. The
 matrix maps prototype coordinates to root assembly coordinates. Translation
