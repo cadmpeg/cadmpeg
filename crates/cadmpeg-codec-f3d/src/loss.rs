@@ -3236,6 +3236,7 @@ mod tests {
                 "history.binding-work-exceeded",
                 "feature.recipe-search-budget-exceeded",
                 "feature.face-recipe-work-exceeded",
+                "feature.face-recipe-prior-feature-assumed",
                 "parameter.order-budget-exceeded",
                 "history.record-framing-failed",
                 "design.body-binding-unresolved",
