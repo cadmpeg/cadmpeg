@@ -157,6 +157,16 @@ impl<'ir> Measurer<'ir> {
     }
 }
 
+/// The placement of `body` in `placements`, the identity for no body.
+fn placement_in(
+    placements: &FastMap<&str, Outcome<Placement>>,
+    body: Option<&str>,
+) -> Outcome<Placement> {
+    body.and_then(|body| placements.get(body))
+        .cloned()
+        .unwrap_or(Ok(Placement::identity()))
+}
+
 struct MeasuredFaces<'ir> {
     faces: FastMap<&'ir str, FaceResult<'ir>>,
     orientation_override: FastMap<&'ir str, FaceResult<'ir>>,
@@ -188,12 +198,6 @@ struct CombinedResults<'a, 'ir> {
 }
 
 impl<'ir> CombinedPass<'_, 'ir> {
-    fn placement_of(&self, body: Option<&str>) -> Outcome<Placement> {
-        body.and_then(|body| self.placements.get(body))
-            .cloned()
-            .unwrap_or(Ok(Placement::identity()))
-    }
-
     fn collect_scope(&self) -> CombinedScope<'ir> {
         let mut declared_faces: BTreeSet<&'ir str> = BTreeSet::new();
         let mut declared_edges: BTreeSet<&'ir str> = BTreeSet::new();
@@ -225,55 +229,78 @@ impl<'ir> CombinedPass<'_, 'ir> {
         }
     }
 
+    /// The edges of `scope`: those of declared bodies under the declared
+    /// pass, then, in edge order under the orientation pass, the other edges
+    /// and the declared edges whose declared slice ran out. Each pass is
+    /// charged in the order a single walk over the edges charges it.
     fn measure_edges(
         &self,
         scope: &CombinedScope<'ir>,
         starved: &mut BTreeSet<&'ir str>,
     ) -> Result<FastMap<&'ir str, EdgeGeometry<'ir>>, ResourceLimit> {
         let owners = &self.measurer.owners;
-        let index = &self.measurer.owners.index;
-        let mut edges = fast_map_with_capacity(scope.needed_edges.len());
-        for &edge_id in &scope.needed_edges {
-            let Some(edge) = owners.edge(edge_id) else {
-                continue;
-            };
-            let placement = self.placement_of(owners.edge_body(edge_id));
-            if scope.declared_edges.contains(edge_id) {
-                let slice = self.declared_pass.edge_slice();
+        let index = &owners.index;
+        let placements = self.placements;
+        let measure = |work: Work| {
+            move |ctx: &DecodeContext<'_>,
+                  pass: &PassAllowance,
+                  &(edge_id, edge): &(&'ir str, &'ir Edge)| {
+                let slice = pass.edge_slice();
                 let eval = Eval {
-                    ctx: self.ctx,
+                    ctx,
                     index,
                     work: &slice,
                 };
-                let geometry = measure_edge(&eval, owners, edge, &placement, Work::Row)?;
-                if slice.exhausted() {
-                    let orient_slice = self.orientation_pass.edge_slice();
-                    let orient_eval = Eval {
-                        ctx: self.ctx,
-                        index,
-                        work: &orient_slice,
-                    };
-                    // discarded-value: only checks whether orientation-only edge work exhausts its slice; `geometry` already holds `curve_length`.
-                    let _ =
-                        measure_edge(&orient_eval, owners, edge, &placement, Work::Orientation)?;
-                    if orient_slice.exhausted() {
-                        starved.insert(edge_id);
-                    }
-                }
-                edges.insert(edge_id, geometry);
-            } else {
-                let slice = self.orientation_pass.edge_slice();
-                let eval = Eval {
-                    ctx: self.ctx,
-                    index,
-                    work: &slice,
-                };
-                let geometry = measure_edge(&eval, owners, edge, &placement, Work::Orientation)?;
-                if slice.exhausted() {
-                    starved.insert(edge_id);
-                }
-                edges.insert(edge_id, geometry);
+                let placement = placement_in(placements, owners.edge_body(edge_id));
+                let geometry = measure_edge(&eval, owners, edge, &placement, work)?;
+                Ok((geometry, slice.exhausted()))
             }
+        };
+        let needed: Vec<(&'ir str, &'ir Edge)> = scope
+            .needed_edges
+            .iter()
+            .filter_map(|&edge_id| owners.edge(edge_id).map(|edge| (edge_id, edge)))
+            .collect();
+        let declared: Vec<(&'ir str, &'ir Edge)> = needed
+            .iter()
+            .copied()
+            .filter(|(edge_id, _)| scope.declared_edges.contains(edge_id))
+            .collect();
+        let rows = measured_in_order(
+            self.ctx,
+            self.declared_pass,
+            self.declared_pass.edge_limit(),
+            &declared,
+            measure(Work::Row),
+        )?;
+        let mut edges = fast_map_with_capacity(needed.len());
+        let mut ran_out: BTreeSet<&'ir str> = BTreeSet::new();
+        for (&(edge_id, _), (geometry, exhausted)) in declared.iter().zip(rows) {
+            if exhausted {
+                ran_out.insert(edge_id);
+            }
+            edges.insert(edge_id, geometry);
+        }
+        let oriented: Vec<(&'ir str, &'ir Edge)> = needed
+            .into_iter()
+            .filter(|(edge_id, _)| {
+                !scope.declared_edges.contains(edge_id) || ran_out.contains(edge_id)
+            })
+            .collect();
+        let orientations = measured_in_order(
+            self.ctx,
+            self.orientation_pass,
+            self.orientation_pass.edge_limit(),
+            &oriented,
+            measure(Work::Orientation),
+        )?;
+        for (&(edge_id, _), (geometry, exhausted)) in oriented.iter().zip(orientations) {
+            if exhausted {
+                starved.insert(edge_id);
+            }
+            // A declared edge keeps its row geometry; its orientation
+            // measurement only tells whether the edge is starved.
+            edges.entry(edge_id).or_insert(geometry);
         }
         Ok(edges)
     }
@@ -315,7 +342,7 @@ impl<'ir> CombinedPass<'_, 'ir> {
         for &id in flux_bodies.iter().chain(self.declared_scope.iter()) {
             flux_origins.entry(id).or_insert_with(|| {
                 self.measurer
-                    .flux_origin(id, edges, &self.placement_of(Some(id)))
+                    .flux_origin(id, edges, &placement_in(self.placements, Some(id)))
             });
         }
         (flux_bodies, flux_origins)
@@ -335,6 +362,10 @@ impl<'ir> CombinedPass<'_, 'ir> {
             .any(|coedge| starved.contains(coedge.edge.as_str()))
     }
 
+    /// The faces of the document: those of declared bodies under the
+    /// declared pass, then under the orientation pass the declared faces
+    /// whose declared slice ran out and the other faces. Each pass is
+    /// charged in the order a single walk over the faces charges it.
     fn measure_faces(
         &self,
         scope: &CombinedScope<'ir>,
@@ -344,88 +375,84 @@ impl<'ir> CombinedPass<'_, 'ir> {
         starved: &mut BTreeSet<&'ir str>,
     ) -> Result<MeasuredFaces<'ir>, ResourceLimit> {
         let owners = &self.measurer.owners;
-        let index = &self.measurer.owners.index;
+        let index = &owners.index;
+        let placements = self.placements;
+        let fidelity = self.measurer.input.fidelity;
         let geometry = &self.measurer.input.ir.geometry;
-        let mut faces = fast_map_with_capacity(geometry.faces.len());
-        let mut orientation_override = fast_map();
-        for face_id in faces_by_inverted_boundary(owners, &scope.declared_faces) {
-            let Some(face) = owners.face(face_id) else {
-                continue;
-            };
-            let body = owners.face_body(face);
-            let slice = self.declared_pass.face_slice();
-            let eval = Eval {
-                ctx: self.ctx,
-                index,
-                work: &slice,
-            };
-            let input = FaceInput {
-                work: Work::Body,
-                owners,
-                edges,
-                fidelity: self.measurer.input.fidelity,
-                body,
-                placement: self.placement_of(body),
-                flux_origin: body.and_then(|body| flux_origins.get(body).copied()),
-            };
-            let result = input.measure(&eval, face)?;
-            let uses_starved = self.face_uses_starved(face, starved);
-            if slice.exhausted() {
-                let orient_slice = self.orientation_pass.face_slice();
-                let orient_eval = Eval {
-                    ctx: self.ctx,
+        let measure = |work: Work| {
+            move |ctx: &DecodeContext<'_>, pass: &PassAllowance, &face: &&'ir Face| {
+                let body = owners.face_body(face);
+                let slice = pass.face_slice();
+                let eval = Eval {
+                    ctx,
                     index,
-                    work: &orient_slice,
+                    work: &slice,
                 };
-                let orient_input = FaceInput {
-                    work: Work::Orientation,
+                let (fidelity, flux_body) = match work {
+                    Work::Body => (fidelity, body),
+                    _ => (None, body.filter(|body| flux_bodies.contains(body))),
+                };
+                let input = FaceInput {
+                    work,
                     owners,
                     edges,
-                    fidelity: None,
+                    fidelity,
                     body,
-                    placement: self.placement_of(body),
-                    flux_origin: body
-                        .filter(|body| flux_bodies.contains(body))
-                        .and_then(|body| flux_origins.get(body).copied()),
+                    placement: placement_in(placements, body),
+                    flux_origin: flux_body.and_then(|body| flux_origins.get(body).copied()),
                 };
-                let orient_result = orient_input.measure(&orient_eval, face)?;
-                if orient_slice.exhausted() || uses_starved {
-                    starved.insert(face_id);
-                }
-                orientation_override.insert(face_id, orient_result);
-            } else if uses_starved {
-                starved.insert(face_id);
+                let result = input.measure(&eval, face)?;
+                Ok((result, slice.exhausted()))
             }
-            faces.insert(face_id, result);
+        };
+        let declared: Vec<&'ir Face> = faces_by_inverted_boundary(owners, &scope.declared_faces)
+            .into_iter()
+            .filter_map(|face_id| owners.face(face_id))
+            .collect();
+        let rows = measured_in_order(
+            self.ctx,
+            self.declared_pass,
+            self.declared_pass.face_limit(),
+            &declared,
+            measure(Work::Body),
+        )?;
+        let mut faces = fast_map_with_capacity(geometry.faces.len());
+        let mut oriented: Vec<&'ir Face> = Vec::new();
+        for (&face, (result, exhausted)) in declared.iter().zip(rows) {
+            if exhausted {
+                oriented.push(face);
+            } else if self.face_uses_starved(face, starved) {
+                starved.insert(face.id.as_str());
+            }
+            faces.insert(face.id.as_str(), result);
         }
-        for face in &geometry.faces {
+        let overridden = oriented.len();
+        oriented.extend(
+            geometry
+                .faces
+                .iter()
+                .filter(|face| !scope.declared_faces.contains(face.id.as_str())),
+        );
+        let orientations = measured_in_order(
+            self.ctx,
+            self.orientation_pass,
+            self.orientation_pass.face_limit(),
+            &oriented,
+            measure(Work::Orientation),
+        )?;
+        let mut orientation_override = fast_map();
+        for (position, (&face, (result, exhausted))) in
+            oriented.iter().zip(orientations).enumerate()
+        {
             let face_id = face.id.as_str();
-            if scope.declared_faces.contains(face_id) {
-                continue;
-            }
-            let body = owners.face_body(face);
-            let slice = self.orientation_pass.face_slice();
-            let eval = Eval {
-                ctx: self.ctx,
-                index,
-                work: &slice,
-            };
-            let input = FaceInput {
-                work: Work::Orientation,
-                owners,
-                edges,
-                fidelity: None,
-                body,
-                placement: self.placement_of(body),
-                flux_origin: body
-                    .filter(|body| flux_bodies.contains(body))
-                    .and_then(|body| flux_origins.get(body).copied()),
-            };
-            let result = input.measure(&eval, face)?;
-            if slice.exhausted() || self.face_uses_starved(face, starved) {
+            if exhausted || self.face_uses_starved(face, starved) {
                 starved.insert(face_id);
             }
-            faces.insert(face_id, result);
+            if position < overridden {
+                orientation_override.insert(face_id, result);
+            } else {
+                faces.insert(face_id, result);
+            }
         }
         Ok(MeasuredFaces {
             faces,
@@ -627,11 +654,6 @@ impl<'ir> Measurer<'ir> {
         let mut starved: BTreeSet<&'ir str> = BTreeSet::new();
 
         let placements = self.body_placements()?;
-        let placement_of = |body: Option<&str>| -> Outcome<Placement> {
-            body.and_then(|body| placements.get(body))
-                .cloned()
-                .unwrap_or(Ok(Placement::identity()))
-        };
 
         let mut needed_edges: BTreeSet<&'ir str> = BTreeSet::new();
         for face in &geometry.faces {
@@ -663,7 +685,7 @@ impl<'ir> Measurer<'ir> {
                     index,
                     work: &slice,
                 };
-                let placement = placement_of(owners.edge_body(edge_id));
+                let placement = placement_in(&placements, owners.edge_body(edge_id));
                 let geometry = measure_edge(&eval, owners, edge, &placement, Work::Orientation)?;
                 Ok((geometry, slice.exhausted()))
             },
@@ -701,7 +723,10 @@ impl<'ir> Measurer<'ir> {
         let mut flux_origins: FastMap<&'ir str, cadmpeg_ir::math::Point3> =
             fast_map_with_capacity(flux_bodies.len());
         for id in &flux_bodies {
-            flux_origins.insert(*id, self.flux_origin(id, &edges, &placement_of(Some(id))));
+            flux_origins.insert(
+                *id,
+                self.flux_origin(id, &edges, &placement_in(&placements, Some(id))),
+            );
         }
 
         let measured_faces = measured_in_order(
@@ -723,7 +748,7 @@ impl<'ir> Measurer<'ir> {
                     edges: &edges,
                     fidelity: None,
                     body,
-                    placement: placement_of(body),
+                    placement: placement_in(&placements, body),
                     flux_origin: body.and_then(|body| flux_origins.get(body).copied()),
                 };
                 let result = input.measure(&eval, face)?;
