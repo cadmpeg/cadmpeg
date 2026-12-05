@@ -311,8 +311,6 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Conflict.** None.
 
-**Note.** None.
-
 ### DR-273. Scale frame whose payload length matches no form
 
 **Question.** Which form does a legacy uniform `Scale` scope store when its payload length falls outside the documented forms?
@@ -322,8 +320,6 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 **Need.** A legacy uniform `Scale` scope outside the documented payload forms, with its factor and center checked against the result volume.
 
 **Conflict.** None.
-
-**Note.** None.
 
 ### DR-25. Base Feature six-byte fields
 
@@ -554,8 +550,6 @@ option `2`, and side extents `[1, 0]`.
 
 **Conflict.** None.
 
-**Note.** None.
-
 ### DR-293. Mesh face-group registry value
 
 **Question.** What does the mesh face-group registry value count?
@@ -565,8 +559,6 @@ option `2`, and side extents `[1, 0]`.
 **Need.** A controlled face-group edit establishes the meaning of field 9.
 
 **Conflict.** None.
-
-**Note.** None.
 
 ### DR-115. Mesh container decode-failure taxonomy
 
@@ -747,8 +739,6 @@ option `2`, and side extents `[1, 0]`.
 
 **Conflict.** None.
 
-**Note.** None.
-
 ### DR-154. Extended Extrude selection member tail
 
 **Question.** What do the bytes between the 190-byte frame of an Extrude selection member and the next indexed record header carry when the tail is neither the fourteen-byte nor the fifty-byte form?
@@ -758,8 +748,6 @@ option `2`, and side extents `[1, 0]`.
 **Need.** Files that vary the Extrude options and selected profile, to find which option writes each tail and what its fields name.
 
 **Conflict.** None.
-
-**Note.** None.
 
 ### DR-165. Composition of multiple Sketch-profile operands
 
@@ -852,8 +840,6 @@ option `2`, and side extents `[1, 0]`.
 **Need.** A `Reverse Normal` scope with a value other than `1`, and the selected bodies as the application shows them.
 
 **Conflict.** None.
-
-**Note.** None.
 
 ### DR-303. Link GUID shared by several Reverse Normal timeline items
 
@@ -1522,8 +1508,6 @@ The first closing reference run identifies a direct contained child by its local
 
 **Conflict.** None.
 
-**Note.** None.
-
 ### TS-06. Radial deleted-slot indices and nondefault sweep
 
 **Question.** Does a radial operand address a raw program slot or a compact live-element index when its domain contains a deleted slot, and how does a nondefault sweep change the rotation?
@@ -1712,8 +1696,6 @@ The first closing reference run identifies a direct contained child by its local
 
 **Conflict.** None.
 
-**Note.** None.
-
 ### DR-400. Plane-frame record of a plane selection
 
 **Question.** Which fields of the record that an entity-selection member's trailing reference names state the selected plane's frame, and does every plane selection store one? Which record binds the primary identity of a plane selection to its `WorkPlane` scope?
@@ -1760,8 +1742,6 @@ The first closing reference run identifies a direct contained child by its local
 
 **Conflict.** None.
 
-**Note.** None.
-
 ### DR-374. `Modify` body groups that the prologue does not name
 
 **Question.** What do the first `N` body groups of a `Modify` scope's ordered reference table select, and how do they differ from the `N` groups that the prologue names?
@@ -1771,8 +1751,6 @@ The first closing reference run identifies a direct contained child by its local
 **Need.** Controlled saves of one `Modify` that move one body and then two bodies, and a save that selects a different body after the first selection, each recording the member records of all `2N` groups.
 
 **Conflict.** None.
-
-**Note.** None.
 
 ### DR-224. `Fillet` edges that the transition leaves open
 
@@ -1988,8 +1966,6 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Conflict.** None.
 
-**Note.** None.
-
 ### DR-153. Instance discriminator of a component path
 
 **Question.** How does the u32 instance discriminator of a local component path select one expanded instance when several instances of the target have the listed containing carriers?
@@ -2047,8 +2023,6 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 **Need.** Records of a design that nests a design two levels deep with one occurrence moved at each level, to find whether the matrix is the world pose of the innermost occurrence or of the middle one.
 
 **Conflict.** None.
-
-**Note.** None.
 
 ### DR-164. Primary edge-recipe references with several face fragments
 
@@ -2281,8 +2255,6 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 **Need.** Controlled linear dimensions with and without a dependent dimension must establish the relation between the containing companion, the explicit owner reference, and the following parameter and owner records.
 
 **Conflict.** None.
-
-**Note.** None.
 
 ### DR-240. Presentation frame whose label states another value
 
@@ -2547,8 +2519,6 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-**Note.** None.
-
 ### DR-294. Flag bytes of the three-flag Loft prefixes
 
 **Question.** Which Loft settings do the three flag bytes at offsets 21 through 23 of the three-flag compact `Loft` prefix and at offsets 25 through 27 of the three-flag standard `Loft` prefix select?
@@ -2558,8 +2528,6 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 **Need.** Saves of one three-flag `Loft` that change closed, solid, ruled, and linearize one at a time, each recording the three flag bytes.
 
 **Conflict.** None.
-
-**Note.** None.
 
 
 ### DR-331. Fields of the Loft scope body
@@ -2571,8 +2539,6 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 **Need.** Saves of one `Loft` that change one end condition, one guide setting, and closed, solid, ruled, and linearize one at a time, each recording the scope body.
 
 **Conflict.** None.
-
-**Note.** None.
 
 ### DR-332. Centerline of a Loft rail list
 
@@ -2596,8 +2562,6 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-**Note.** None.
-
 ### DR-314. Optional u32 zero of the Thicken scope frame
 
 **Question.** What does the u32 zero that can follow the marked scalar reference of a `Thicken` scope encode, and which scopes store it?
@@ -2607,8 +2571,6 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 **Need.** `Thicken` scopes that store a nonzero value in the field, or saves of one `Thicken` from application versions whose frames differ in the field.
 
 **Conflict.** None.
-
-**Note.** None.
 
 ### DR-503. Thicken identity runs and incomplete construction references
 
@@ -3000,8 +2962,6 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-**Note.** None.
-
 ### DR-286. Sketch folder flag byte, tail zero run, and closing reference
 
 **Question.** What do the flag byte at sketch folder record offset 26 and the length of the zero run between the parent collection reference and the closing reference select, and which record does the closing reference name?
@@ -3012,8 +2972,6 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-**Note.** None.
-
 ### DR-287. Sketches omitted from their collection run
 
 **Question.** Which stored value selects the sketches whose Geometry member names an ordinal collection that does not list them?
@@ -3023,8 +2981,6 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 **Need.** The record that stores the timeline end position.
 
 **Conflict.** None.
-
-**Note.** None.
 
 ### DR-290. PathPattern settings scalars at offsets 94 and 124
 
@@ -3106,8 +3062,6 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-**Note.** None.
-
 ### DR-316. Auxiliary references of the counted Shell prefix
 
 **Question.** What do the counted auxiliary references after the wall slots of the counted `Shell` prefix name, and do they change the walls?
@@ -3118,8 +3072,6 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-**Note.** None.
-
 ### DR-330. Shell table references outside the face-group members
 
 **Question.** What does an ordered reference of a compact, marked, or counted `Shell` scope name when it is neither the face group, the wall scalar, nor a member of the face group?
@@ -3129,8 +3081,6 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 **Need.** A `Shell` scope whose remaining ordered references differ from its face-group members, with the result body that shows whether those references change the walls.
 
 **Conflict.** None.
-
-**Note.** None.
 
 ### DR-600. SurfaceUntrim retained groups and prefix variants
 
@@ -3210,8 +3160,6 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-**Note.** None.
-
 
 ### DR-320. Repeated sketch ordinals in one collection
 
@@ -3222,8 +3170,6 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 **Need.** Controlled saves that create, delete, copy, and reorder sketches in one component, each recording the ordinal of every sketch in the collection.
 
 **Conflict.** None.
-
-**Note.** None.
 
 
 ### DR-321. Fillet scope without a stored radius
@@ -3290,8 +3236,6 @@ The bounded-face programs of these groups have 13, 23, and 12 nodes. The first t
 
 **Conflict.** None.
 
-**Note.** None.
-
 ### DR-328. Extrude auxiliary and surface selections
 
 **Question.** What geometry and ordering does a role-`0x0000004300000000` group select in a surface Extrude, and what does a role-`0x0000000500000000` group select in a distance and through-all Extrude?
@@ -3314,8 +3258,6 @@ The bounded-face programs of these groups have 13, 23, and 12 nodes. The first t
 
 **Conflict.** None.
 
-**Note.** None.
-
 ### DR-333. Edge recipes whose prefix record index names no tagged face
 
 **Question.** Which faces does a standard Fillet or Chamfer edge recipe select as candidate faces when the i32 record index at `name−16` of its prefix frame is `1`?
@@ -3325,8 +3267,6 @@ The bounded-face programs of these groups have 13, 23, and 12 nodes. The first t
 **Need.** A single-body part whose `Fillet` rounds one edge of a box, saved once. Then the same `Fillet` with a second edge added, and the same `Fillet` after an earlier feature that changes one face next to the edge. Save each design in the top-level component and once in a component placed in another design. Each save needs the edge-recipe operand records, the parameter scope, and the ASM history.
 
 **Conflict.** None.
-
-**Note.** None.
 
 ### DR-336. Placement-owner As-built scope with an 87-byte tail
 
@@ -3361,8 +3301,6 @@ The bounded-face programs of these groups have 13, 23, and 12 nodes. The first t
 **Need.** Join the auxiliary path identities to occurrence carriers through stored references. Confirm the join with multiple earlier occurrences of the same component and with reordered generated occurrences. Bind the selected occurrences to saved instance geometry.
 
 **Conflict.** None.
-
-**Note.** None.
 
 ### DR-341. Chamfer distance reference face
 
@@ -3434,8 +3372,6 @@ The bounded-face programs of these groups have 13, 23, and 12 nodes. The first t
 
 **Conflict.** None.
 
-**Note.** None.
-
 ### DR-1082. Bounded-face members with several support contexts
 
 **Question.** Which edges does a bounded-face edge-identity member of a `Fillet` group select when its recipe keeps several historical support contexts, and does a face member select edges that an edge group of the same scope also selects?
@@ -3446,8 +3382,6 @@ The bounded-face programs of these groups have 13, 23, and 12 nodes. The first t
 
 **Conflict.** None.
 
-**Note.** None.
-
 ### DR-1068. Edges of a native group in a shared treatment transition
 
 **Question.** Does the one native group of a constant-radius `Fillet` scope take exactly the transition edges that the other groups of the scope do not take, and which of those edges does each member name?
@@ -3457,8 +3391,6 @@ The bounded-face programs of these groups have 13, 23, and 12 nodes. The first t
 **Need.** A Fusion save of the form above in which every member stores the same support contexts: a `Fillet` with one edge set and a face set at one radius, where the faces share corners with the edge-set edge and each holds two leftover edges. Compare the first recipe reference of each member, the loop edges of the face it names, and the treated edges in the input topology.
 
 **Conflict.** None.
-
-**Note.** None.
 
 ### DR-340. Compact profile loop groups and their region descendants
 
@@ -4340,3 +4272,13 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 **Conflict.** None.
 
 **Note.** The decoder names the feature with the kind spelling directly followed by the ordinal and charges `feature.construction-name-composed`.
+
+### DR-1115. Whole-loop region that holds an unlisted Sketch loop
+
+**Question.** Which faces does an Extrude regenerate from a stored complete-loop region whose exterior loop holds a Sketch loop that the region neither lists as a hole nor places inside a hole?
+
+**Known.** A region of a typed-reference profile group can have an exterior loop and hole loops that each name every curve of one neutral Sketch loop, while another non-construction loop of the same Sketch lies inside the exterior loop and outside every hole loop. The unlisted loop can enclose a hole loop, as a larger concentric circle around a circle hole of a rectangle region. It can lie between the exterior loop and a hole loop in a chain of nested rectangles; a later Extrude on the same Sketch then selects the region between the unlisted loop and that hole loop. A region with zero hole loops can hold one loop. The decoder divides such a region into the atomic regions of the loop nesting that cover the same area, when every loop lies inside, around, or apart from the exterior loop and every two loops inside it nest or lie apart. It charges `feature.profile-region-division-assumed`.
+
+**Need.** Draw a rectangle with one circle inside it, extrude the region between them, then add a larger concentric circle around the first circle in the same Sketch without editing the Extrude. Save, and record the Extrude's faces and its stored region group. Repeat with the Extrude edited and its profile reselected after the circle is added, and compare the two region groups.
+
+**Conflict.** None.
