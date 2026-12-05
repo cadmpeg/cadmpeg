@@ -198,7 +198,7 @@ pub(super) fn read(
         let record = &exchange.records()[&id];
         let members = contents(record)
             .into_iter()
-            .filter(|member| exchange.records().contains_key(member))
+            .filter(|member| exchange.records().contains_key(*member))
             .collect::<Vec<_>>();
         in_callout.extend(members.iter().copied());
         units.push(Unit { id, members });
@@ -240,12 +240,12 @@ pub(super) fn read(
 
 impl Reader<'_, '_> {
     fn record(&self, id: u64) -> Option<&RawRecord> {
-        self.source.exchange.records().get(&id)
+        self.source.exchange.records().get(id)
     }
 
     fn unit(&mut self, unit: &Unit, ctx: &DecodeContext<'_>) -> Result<(), CodecError> {
         let exchange = self.source.exchange;
-        let Some(record) = exchange.records().get(&unit.id) else {
+        let Some(record) = exchange.records().get(unit.id) else {
             return Ok(());
         };
         let mut name = self.name(unit.id);
@@ -438,7 +438,7 @@ impl Reader<'_, '_> {
 
     fn name(&mut self, id: u64) -> Option<String> {
         let exchange = self.source.exchange;
-        let record = exchange.records().get(&id)?;
+        let record = exchange.records().get(id)?;
         let value = named_parameter(record, "REPRESENTATION_ITEM", 0).or_else(|| {
             record
                 .simple_name()
@@ -508,7 +508,7 @@ impl Reader<'_, '_> {
         }
         let _depth = ctx.enter_nested("step_pmi_annotation_text_walk")?;
         let exchange = self.source.exchange;
-        let Some(record) = exchange.records().get(&item) else {
+        let Some(record) = exchange.records().get(item) else {
             return Ok(());
         };
         if let Some(literal) = text_literal(record) {
@@ -534,22 +534,22 @@ impl Reader<'_, '_> {
                 self.carriers(member?, within, visited, carriers, ctx)?;
             }
         } else if let Some((map, target)) = annotation_map(record) {
-            let symbol = exchange.records().get(&target).and_then(symbol_placement);
+            let symbol = exchange.records().get(target).and_then(symbol_placement);
             let target = self.located(symbol.unwrap_or(target));
-            let origin = exchange.records().get(&map).and_then(map_source);
+            let origin = exchange.records().get(map).and_then(map_source);
             let Some((origin, mapped)) = origin else {
                 return Ok(());
             };
             let placement = mapped_within(target, self.located(origin));
             let items = exchange
                 .records()
-                .get(&mapped)
+                .get(mapped)
                 .and_then(representation::items);
             let mut inside = Vec::new();
             for inner in items.into_iter().flatten() {
                 let draws = exchange
                     .records()
-                    .get(&inner)
+                    .get(inner)
                     .is_some_and(|record| record.partial("GEOMETRIC_CURVE_SET").is_some());
                 if draws || self.curves.contains_key(&inner) {
                     self.charge(
@@ -638,7 +638,7 @@ impl Reader<'_, '_> {
     fn font(&mut self, id: Option<u64>) -> Option<String> {
         let id = id?;
         let exchange = self.source.exchange;
-        let record = exchange.records().get(&id)?;
+        let record = exchange.records().get(id)?;
         if !matches!(
             record.simple_name()?,
             "DRAUGHTING_PRE_DEFINED_TEXT_FONT"
@@ -772,7 +772,7 @@ impl Reader<'_, '_> {
         let mut leaders = Vec::new();
         let mut partly = BTreeSet::new();
         for &member in &unit.members {
-            let Some(record) = self.source.exchange.records().get(&member) else {
+            let Some(record) = self.source.exchange.records().get(member) else {
                 continue;
             };
             let Some(item) = drawn_item(record) else {
@@ -828,7 +828,7 @@ impl Reader<'_, '_> {
         if let Some(curves) = self.curves.get(&item) {
             return Ok((curves.clone(), true));
         }
-        let Some(record) = self.source.exchange.records().get(&item) else {
+        let Some(record) = self.source.exchange.records().get(item) else {
             return Ok((Vec::new(), true));
         };
         let elements = [
@@ -870,7 +870,7 @@ impl Reader<'_, '_> {
         let exchange = self.source.exchange;
         let name = exchange
             .records()
-            .get(&set)
+            .get(set)
             .and_then(|record| match record.simple_name() {
                 Some(_) => record.parameter(0),
                 None => named_parameter(record, "REPRESENTATION_ITEM", 0),
@@ -928,7 +928,7 @@ impl Reader<'_, '_> {
         let exchange = self.source.exchange;
         let children = exchange
             .records()
-            .get(&item)
+            .get(item)
             .and_then(|set| set.partial("TESSELLATED_GEOMETRIC_SET"))
             .and_then(|partial| partial.parameters.last())
             .and_then(ValueExt::list);
@@ -995,7 +995,7 @@ impl Reader<'_, '_> {
         leaders: &[(u64, Vec<CurveId>)],
         presentation: &mut Presentation,
     ) -> Option<PresentationForm> {
-        let record = self.source.exchange.records().get(&unit.id)?;
+        let record = self.source.exchange.records().get(unit.id)?;
         if record
             .partials
             .iter()
@@ -1043,9 +1043,9 @@ impl Reader<'_, '_> {
                 continue;
             }
             let target = occurrence_item(record)
-                .and_then(|item| exchange.records().get(&item))
+                .and_then(|item| exchange.records().get(item))
                 .and_then(annotation_map)
-                .and_then(|(_, target)| exchange.records().get(&target))
+                .and_then(|(_, target)| exchange.records().get(target))
                 .and_then(symbol_placement)
                 .and_then(|id| self.located(id));
             if let Some(target) = target {
@@ -1124,7 +1124,7 @@ fn read_links(
             Meaning::Targets(aspects.resolve(definition, ctx)?)
         } else if exchange
             .records()
-            .get(&definition)
+            .get(definition)
             .is_some_and(|record| record.partial("PRODUCT_DEFINITION_SHAPE").is_some())
         {
             losses.push(StepLossCode::PmiProductTargetUnresolved.note(format!(
@@ -1155,7 +1155,7 @@ fn read_planes(source: &Source<'_>, losses: &mut Vec<LossNote>) -> BTreeMap<u64,
             named_parameter(record, "ANNOTATION_PLANE", 0)
         };
         let transform = occurrence_item(record)
-            .and_then(|item| source.exchange.records().get(&item))
+            .and_then(|item| source.exchange.records().get(item))
             .and_then(|item| {
                 let position = match item.simple_name() {
                     Some("PLANE") => item.parameter(1),
@@ -1418,14 +1418,14 @@ fn glyph_placement(exchange: &Exchange, record: &RawRecord) -> Option<u64> {
         return value.reference();
     }
     if let Some(value) = named_parameter(record, "DEFINED_SYMBOL", simple + 1) {
-        return symbol_placement(exchange.records().get(&value.reference()?)?);
+        return symbol_placement(exchange.records().get(value.reference()?)?);
     }
     let elements = named_parameter(record, "GEOMETRIC_SET", simple).and_then(ValueExt::list)?;
     let mut placements = elements
         .iter()
         .filter_map(ValueExt::reference)
         .filter(|id| {
-            let record = exchange.records().get(id);
+            let record = exchange.records().get(*id);
             record.is_some_and(|record| record.partial("AXIS2_PLACEMENT_3D").is_some())
         });
     let placement = placements.next()?;

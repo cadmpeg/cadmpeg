@@ -964,7 +964,7 @@ impl LostInstances {
 /// Whether the parser or the reader gave up or dropped instance `id`.
 fn instance_is_lost(exchange: &Exchange, id: u64) -> bool {
     exchange.lost().contains(id)
-        || (!exchange.records().contains_key(&id) && exchange.lost_record(id).is_some())
+        || (!exchange.records().contains_key(id) && exchange.lost_record(id).is_some())
 }
 
 /// Drops instance `id` with the first of `needs` that the parser or the
@@ -1024,7 +1024,7 @@ fn give_up_instances(
         };
         // An instance with no DATA record is a statement the parser gave up
         // or dropped, which its part names.
-        let Some(instance) = exchange.records().get(&id) else {
+        let Some(instance) = exchange.records().get(id) else {
             continue;
         };
         let bytes = input
@@ -1191,7 +1191,7 @@ fn retain_unowned_carriers(
                 .map(|surface| surface.id.as_str()),
         )
         .filter_map(step_instance_id)
-        .filter(|id| exchange.records().contains_key(id) && !referenced.contains_key(id));
+        .filter(|id| exchange.records().contains_key(*id) && !referenced.contains_key(id));
     let mut unowned_direct_carriers = BTreeSet::new();
     for id in direct_carriers {
         unowned_direct_carriers.insert(id);
@@ -1417,7 +1417,7 @@ fn record_closure(
         pending.push(root);
         closure.insert(root);
         while let Some(id) = pending.pop() {
-            let Some(record) = exchange.records().get(&id) else {
+            let Some(record) = exchange.records().get(id) else {
                 continue;
             };
             for value in record
@@ -1486,7 +1486,7 @@ fn referenced_record_ids(
             || (point.is_none_or(|point| point.source_object.is_none())
                 && exchange
                     .records()
-                    .get(&id)
+                    .get(id)
                     .is_some_and(|record| record.partial("CARTESIAN_POINT").is_some()))
     };
     for (&id, record) in exchange.records() {
@@ -1529,7 +1529,7 @@ fn collect_source_references(
             let transferred = typed_source
                 && exchange
                     .records()
-                    .get(id)
+                    .get(*id)
                     .is_some_and(|record| record.partial("CARTESIAN_POINT").is_some());
 
             output

@@ -28,11 +28,13 @@ use crate::parse::schema_identifier::{
 
 mod metadata;
 mod parameters;
+mod records;
 mod recovery;
 pub(crate) mod schema_identifier;
 mod short_names;
 
 use self::parameters::{ParameterValues, RecordParameters};
+pub(crate) use self::records::Records;
 
 /// One parsed Part 21 parameter value.
 #[derive(Debug, Clone, PartialEq)]
@@ -393,7 +395,7 @@ pub(crate) struct Exchange {
     /// Complete SIGNATURE section byte ranges in source order.
     signatures: Vec<Range<usize>>,
     /// DATA instances indexed across every DATA section.
-    records: BTreeMap<u64, RawRecord>,
+    records: Records,
     /// Bounded exchange statements excluded from the interpreted graph.
     omitted_spans: Vec<Range<usize>>,
     /// Statements given up as parts, in source order.
@@ -418,7 +420,7 @@ impl PartialEq for EntityIndex {
 }
 
 impl EntityIndex {
-    fn build(records: &BTreeMap<u64, RawRecord>) -> EntityIndex {
+    fn build(records: &Records) -> EntityIndex {
         let mut index = HashMap::<String, Vec<u64>>::new();
         for (&id, record) in records {
             for partial in &record.partials {
@@ -462,7 +464,7 @@ impl Exchange {
     }
 
     /// Shared record graph; mutation would invalidate the cached entity index.
-    pub(crate) fn records(&self) -> &BTreeMap<u64, RawRecord> {
+    pub(crate) fn records(&self) -> &Records {
         &self.records
     }
 
@@ -757,7 +759,7 @@ fn parse_header_inner(input: &[u8], budget: &DecodeContext<'_>) -> Result<Exchan
         references: Vec::new(),
         data: Vec::new(),
         signatures: Vec::new(),
-        records: BTreeMap::new(),
+        records: Records::default(),
         omitted_spans: Vec::new(),
         given_up: Vec::new(),
         lost_records: BTreeMap::new(),
@@ -1504,6 +1506,7 @@ impl Parser<'_, '_, '_> {
         reference_entries.shrink_to_fit();
         data.shrink_to_fit();
         signatures.shrink_to_fit();
+        let records = Records::from(records);
         let entity_ids = EntityIndex::build(&records);
         Ok((
             Exchange {
