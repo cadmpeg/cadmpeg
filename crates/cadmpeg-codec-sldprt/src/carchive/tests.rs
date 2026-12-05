@@ -879,3 +879,125 @@ fn a_pattern_seed_is_named_by_the_object_its_map_index_opened() {
         }]
     );
 }
+
+/// A region with a null handle list, 30 zero bytes and `count` more bytes.
+fn region_bytes(count: &[u8]) -> Vec<u8> {
+    let mut bytes = vec![0, 0];
+    bytes.extend_from_slice(&[0; 30]);
+    bytes.extend_from_slice(count);
+    bytes
+}
+
+fn region_end(bytes: &[u8], version: Option<u32>) -> usize {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, version);
+    super::rules::sketch::region(&mut reader).expect("region");
+    reader.p
+}
+
+#[test]
+fn a_region_below_11000_ends_its_chain_count_before_the_tail_marker() {
+    let mut bytes = region_bytes(&[0; 6]);
+    bytes.extend_from_slice(&[3, 0, 0, 0, 1]);
+    assert_eq!(region_end(&bytes, Some(10000)), 2 + 30 + 6);
+}
+
+#[test]
+fn a_region_from_11000_writes_two_u32_for_its_chain_count() {
+    let mut bytes = region_bytes(&[0; 8]);
+    bytes.extend_from_slice(&[3, 0, 0, 0, 1]);
+    assert_eq!(region_end(&bytes, Some(11000)), 2 + 30 + 8);
+}
+
+#[test]
+fn a_region_below_11000_without_the_marker_keeps_two_u32() {
+    let mut bytes = region_bytes(&[0; 8]);
+    bytes.extend_from_slice(&[3, 0, 0, 0, 1]);
+    assert_eq!(region_end(&bytes, Some(5000)), 2 + 30 + 8);
+}
+
+fn with_reader<T>(bytes: &[u8], f: impl FnOnce(&mut Reader<'_>) -> T) -> T {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(10000));
+    f(&mut reader)
+}
+
+#[test]
+fn a_chooser_list_ends_after_two_zero_bytes_or_before_an_object() {
+    let mut zeros = vec![0, 0];
+    zeros.extend_from_slice(&[0xff, 0xff, 1, 0]);
+    let mut object = vec![0xff, 0xff, 1, 0];
+    object.extend_from_slice(&[0; 8]);
+    let other = vec![9, 0, 0, 0];
+    let end = |bytes: &[u8]| {
+        with_reader(bytes, |r| {
+            super::rules::feature::chooser_end(r, "chooser").map(|()| r.p)
+        })
+    };
+    assert_eq!(end(&zeros).expect("zeros"), 2);
+    assert_eq!(end(&object).expect("object"), 0);
+    assert!(end(&other).is_err());
+}
+#[test]
+fn a_vertex_block_ends_after_22_zero_bytes_or_18_before_a_name() {
+    let mut long = vec![0; 22];
+    long.extend_from_slice(&[0xff, 0xfe, 0xff]);
+    let mut short = vec![0; 18];
+    short.extend_from_slice(&[0xff, 0xfe, 0xff]);
+    assert_eq!(
+        with_reader(&long, |r| super::rules::sketch::vertex_block_tail(r, 0)),
+        Some(22)
+    );
+    assert_eq!(
+        with_reader(&short, |r| super::rules::sketch::vertex_block_tail(r, 0)),
+        Some(18)
+    );
+    assert_eq!(
+        with_reader(&[0; 18], |r| super::rules::sketch::vertex_block_tail(r, 0)),
+        None
+    );
+}
+#[test]
+fn a_sketch_head_takes_a_second_word_of_one() {
+    let mut bytes = 5_u32.to_le_bytes().to_vec();
+    bytes.extend_from_slice(&[1, 0, 2, 0, 0, 0]);
+    bytes.extend_from_slice(&7_u32.to_le_bytes());
+    let (head, end) = with_reader(&bytes, |r| {
+        let head = super::rules::sketch::sketch_head(r).expect("head");
+        (head, r.p)
+    });
+    assert_eq!(head, (5, 7));
+    assert_eq!(end, 14);
+}
+
+#[test]
+fn a_sketch_head_refuses_a_non_zero_third_word() {
+    let mut bytes = 5_u32.to_le_bytes().to_vec();
+    bytes.extend_from_slice(&[0, 0, 2, 0, 1, 0]);
+    bytes.extend_from_slice(&7_u32.to_le_bytes());
+    assert!(with_reader(&bytes, super::rules::sketch::sketch_head).is_err());
+}
+#[test]
+fn the_offset_chain_lead_is_skipped_before_a_chain_count() {
+    let mut bytes = vec![0; 14];
+    bytes.extend_from_slice(&7_u32.to_le_bytes());
+    let end = with_reader(&bytes, |r| {
+        super::rules::sketch::skip_offset_chain_lead(r);
+        r.p
+    });
+    assert_eq!(end, 14);
+}
+
+#[test]
+fn the_offset_chain_lead_is_kept_when_no_chain_count_follows() {
+    let bytes = vec![0; 18];
+    let end = with_reader(&bytes, |r| {
+        super::rules::sketch::skip_offset_chain_lead(r);
+        r.p
+    });
+    assert_eq!(end, 0);
+}
