@@ -1293,7 +1293,7 @@ fn dimension_text_position_survives_without_a_view_reference() {
                         .losses
                         .iter()
                         .filter(|loss| {
-                            loss.code.local_code() == "drawing.dimension-position-frame-assumed"
+                            loss.code.local_code() == "drawing.annotation-position-frame-assumed"
                         })
                         .count(),
                     usize::from(positioned && !linked)
@@ -1376,7 +1376,7 @@ fn a_dimension_with_no_resolved_view_reads_x_y_in_the_listing_frame() {
             .report()
             .losses
             .iter()
-            .filter(|loss| loss.code.local_code() == "drawing.dimension-position-frame-assumed")
+            .filter(|loss| loss.code.local_code() == "drawing.annotation-position-frame-assumed")
             .collect::<Vec<_>>();
         assert_eq!(assumed.len(), 1, "{case}");
         assert_eq!(

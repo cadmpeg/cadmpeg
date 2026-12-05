@@ -24,8 +24,9 @@ pub(crate) enum Frame {
     Elsewhere,
     /// The stored position is measured from the host.
     Host,
-    /// No usable link names the frame of a dimension, so its stored position
-    /// is read in the frame of the page or the clip that lists it.
+    /// No usable link names the frame of the stored position, so it is read
+    /// in the frame of the page or the clip that lists the annotation. The
+    /// decode charges a loss that names this assumption.
     Listing,
 }
 
@@ -105,7 +106,7 @@ impl Hosts {
                     }),
             });
             let host = linked.or_else(|| {
-                let frame = unlinked_frame(record.kind);
+                let frame = unlinked_frame(record.kind, link.is_some());
                 listed(record, frame, link.is_none() && frame != Frame::Elsewhere)
             });
             if let Some(host) = host {
@@ -243,11 +244,14 @@ fn is_positioned(kind: AnnotationRuntimeType) -> bool {
 
 /// What the stored position of an annotation is measured from when no link
 /// names a page, a clip, a view, a group, or an annotation that it lies on.
-/// A picture, a symbol, a note, and a rich annotation are placed on the page
-/// or the clip that lists them. A dimension's X/Y is measured from the view
-/// that its references name; with no such view, the listing page or clip is
-/// the most likely frame.
-fn unlinked_frame(kind: AnnotationRuntimeType) -> Frame {
+/// `unresolved` tells that a parent link is present but names no such target.
+/// A picture, a symbol, a note, and a rich annotation with no parent link are
+/// placed on the page or the clip that lists them. With an unresolved parent
+/// link, their position is measured from a parent that is not there, and the
+/// listing page or clip is the most likely frame. A dimension's X/Y is
+/// measured from the view that its references name; with no such view, the
+/// listing page or clip is the most likely frame.
+fn unlinked_frame(kind: AnnotationRuntimeType, unresolved: bool) -> Frame {
     use AnnotationRuntimeType as Kind;
     match kind {
         Kind::DrawViewDimension | Kind::DrawViewDimExtent | Kind::LandmarkDimension => {
@@ -260,7 +264,13 @@ fn unlinked_frame(kind: AnnotationRuntimeType) -> Frame {
         | Kind::DrawViewSymbol
         | Kind::DrawViewSymbolPython
         | Kind::DrawViewImage
-        | Kind::DrawViewImagePython => Frame::Host,
+        | Kind::DrawViewImagePython => {
+            if unresolved {
+                Frame::Listing
+            } else {
+                Frame::Host
+            }
+        }
         Kind::Annotation
         | Kind::AnnotationLabel
         | Kind::DrawViewBalloon
@@ -270,3 +280,6 @@ fn unlinked_frame(kind: AnnotationRuntimeType) -> Frame {
         | Kind::DrawWeldSymbolPython => Frame::Elsewhere,
     }
 }
+
+#[cfg(test)]
+mod tests;

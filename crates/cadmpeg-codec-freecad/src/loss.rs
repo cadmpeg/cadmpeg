@@ -52,9 +52,9 @@ pub(crate) enum FreecadLossCode {
     DrawingGeometryFormatNotTransferred,
     /// Persisted drawing content remains native.
     DrawingDimensionGeometryNotTransferred,
-    /// Dimension X/Y is read in the listing page or clip frame, since no view
-    /// anchors the dimension.
-    DrawingDimensionPositionFrameAssumed,
+    /// Annotation X/Y is read in the listing page or clip frame, since no view
+    /// or parent link names the frame it is measured from.
+    DrawingAnnotationPositionFrameAssumed,
     /// A mesh use has no complete neutral placement path.
     MeshPlacementNotTransferred,
     /// Mesh occurrence expansion reached its input-scaled local work cap.
@@ -216,8 +216,8 @@ impl FreecadLossCode {
             Self::DrawingCosmeticVertexNotTransferred => "drawing.cosmetic-vertex-not-transferred",
             Self::DrawingCenterLineNotTransferred => "drawing.center-line-not-transferred",
             Self::DrawingGeometryFormatNotTransferred => "drawing.geometry-format-not-transferred",
-            Self::DrawingDimensionPositionFrameAssumed => {
-                "drawing.dimension-position-frame-assumed"
+            Self::DrawingAnnotationPositionFrameAssumed => {
+                "drawing.annotation-position-frame-assumed"
             }
             Self::DrawingDimensionGeometryNotTransferred => {
                 "drawing.dimension-geometry-not-transferred"
@@ -318,7 +318,7 @@ impl FreecadLossCode {
             | Self::DrawingCenterLineNotTransferred
             | Self::DrawingGeometryFormatNotTransferred
             | Self::DrawingDimensionGeometryNotTransferred
-            | Self::DrawingDimensionPositionFrameAssumed
+            | Self::DrawingAnnotationPositionFrameAssumed
             | Self::SketchExternalCacheUnresolved
             | Self::SketchExternalReferenceUnresolved
             | Self::ParameterExpressionEmpty
@@ -386,7 +386,7 @@ impl FreecadLossCode {
             | Self::DrawingDimensionGeometryNotTransferred
             | Self::PersistencePayloadUnresolved
             | Self::PersistenceSideEntryUnresolved => LossTaxonomy::RecordNotTyped,
-            Self::DrawingDimensionPositionFrameAssumed => LossTaxonomy::DecodeDiagnostic,
+            Self::DrawingAnnotationPositionFrameAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::FeatureCyclicHistory
             | Self::FeatureNativeKindRetained
             | Self::FeatureRevolutionNotTransferred
@@ -502,7 +502,7 @@ mod tests {
                 "drawing.center-line-not-transferred",
                 "drawing.geometry-format-not-transferred",
                 "drawing.dimension-geometry-not-transferred",
-                "drawing.dimension-position-frame-assumed",
+                "drawing.annotation-position-frame-assumed",
                 "geometry.mesh-placement-not-transferred",
                 "geometry.mesh-placement-bounded",
                 "metadata.persistence-payload-unresolved",

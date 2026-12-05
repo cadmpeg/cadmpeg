@@ -627,9 +627,14 @@ impl Reader<'_, '_> {
             None
         };
         if at.is_some() && host.frame == Frame::Listing {
+            let reason = if self.record.kind.is_dimension() {
+                "no view anchors the dimension"
+            } else {
+                "its parent link names no page, clip, view, group, or annotation"
+            };
             losses.push(
-                FreecadLossCode::DrawingDimensionPositionFrameAssumed.note(format!(
-                    "{}: dimension X/Y read in the listing page or clip frame, since no view anchors the dimension",
+                FreecadLossCode::DrawingAnnotationPositionFrameAssumed.note(format!(
+                    "{}: X/Y read in the listing page or clip frame, since {reason}",
                     self.record.object
                 )),
             );

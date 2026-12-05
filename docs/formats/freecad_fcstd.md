@@ -1776,15 +1776,23 @@ other object is one presentation. Each stored property is stated once, by a memb
 An annotation lies on what one property names: `References2D` of a dimension, `SourceView` of a
 balloon, `LeaderParent` of a leader, `AnnoParent` of a rich annotation, `Leader` of a weld symbol,
 and `Owner` of the others. The target is a page, a clip, a view, a group, or another annotation. A
-first link that names no such target is read as no link: a link to a missing object, to an object
-in another document, to a template, or to an object that is neither a drawing record nor a
-TechDraw annotation. An annotation with no such link lies on the clip, else the page, whose `Views` lists
-it. A dimension so listed has its X/Y as its text centre in that page or clip frame, since no view
-anchors it; this holds also for a dimension with only `References3D`. X/Y go into the placement
-position and are not kept in `native_options`. `drawing.dimension-position-frame-assumed` (category
-`decode_diagnostic`) names the frame assumption once for each such dimension that has a position.
-A balloon, a leader, or a weld symbol so listed states no position, since its coordinates are not
-from that page.
+first link that names no such target is unresolved: a link to a missing object, to an object in
+another document, to a template, or to an object that is neither a drawing record nor a TechDraw
+annotation. An unresolved `SourceView`, `LeaderParent`, `AnnoParent`, `Leader`, or `Owner` link
+stays in `native_options`. An annotation with no link or with an unresolved link lies on the clip,
+else the page, whose `Views` lists it.
+
+A picture, a symbol, a note, or a rich annotation with no link is placed on that page or clip, and
+its X/Y are a position in that frame. With an unresolved link, its X/Y were measured from a parent
+that the file does not hold, and the decoder reads them in the page or clip frame. A dimension so
+listed has its X/Y as its text centre in that page or clip frame, since no view anchors it; this
+holds also for a dimension with only `References3D`. X/Y go into the placement position and are not
+kept in `native_options`. `drawing.annotation-position-frame-assumed` (taxonomy
+`decode_diagnostic`) names the frame assumption once for each such dimension, and for each such
+picture, symbol, note, or rich annotation with an unresolved link, that has a position. A balloon,
+a leader, or a weld symbol so listed states no position, since its coordinates are not from that
+page.
+
 `App::Annotation` and `App::AnnotationLabel` lie on no drawing record; the first is at
 the model point `Position`, and the second at `BasePosition` plus `TextPosition`, the base being
 where its line starts. An annotation whose parents lead to no drawing record states no placement.

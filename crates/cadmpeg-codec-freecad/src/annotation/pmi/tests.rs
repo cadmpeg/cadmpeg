@@ -619,6 +619,100 @@ fn a_release_that_draws_otherwise_states_no_position_or_height() {
     assert_eq!(stated("0.20R29177 (Git)"), (None, false, false));
 }
 
+/// A note, a rich annotation, a symbol, or a picture whose parent link names
+/// no drawing record or annotation has its position read in the frame of the
+/// page that lists it, with the loss that names that frame. With no parent
+/// link, the page is its frame and no loss is charged.
+#[test]
+fn a_position_measured_from_a_missing_parent_is_read_on_the_page() {
+    let kinds = [
+        ("TechDraw::DrawViewAnnotation", "Owner", true),
+        ("TechDraw::DrawRichAnno", "AnnoParent", false),
+        ("TechDraw::DrawViewSymbol", "Owner", true),
+        ("TechDraw::DrawViewImage", "Owner", true),
+    ];
+    let mut objects = Vec::new();
+    let mut names = Vec::new();
+    for (index, (kind, parent, turns)) in kinds.iter().enumerate() {
+        let gone = format!("Gone{index}");
+        let alone = format!("Alone{index}");
+        let turned = if *turns {
+            vec![float("Rotation", "Angle", 90.0)]
+        } else {
+            Vec::new()
+        };
+        objects.push((
+            *kind,
+            gone.clone(),
+            [
+                at(17.0, -9.0).to_vec(),
+                vec![link(parent, "Deleted")],
+                turned.clone(),
+            ]
+            .concat(),
+        ));
+        objects.push((
+            *kind,
+            alone.clone(),
+            [at(17.0, -9.0).to_vec(), turned].concat(),
+        ));
+        names.push((*parent, *turns, gone, alone));
+    }
+    let result = decode(
+        objects
+            .iter()
+            .map(|(kind, name, properties)| (*kind, name.as_str(), properties.clone()))
+            .collect(),
+    );
+    let assumed = |name: &str| {
+        result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| {
+                loss.code.local_code() == "drawing.annotation-position-frame-assumed"
+                    && loss.message.starts_with(&format!("{name}:"))
+            })
+            .count()
+    };
+    for (parent, turns, gone, alone) in &names {
+        for name in [gone, alone] {
+            let shown = placement(&result, name);
+            assert_eq!(
+                shown["value"]["on"],
+                json!(drawing_id(&result, "Page").as_str()),
+                "{name}"
+            );
+            assert_eq!(shown["value"]["at"], json!([17.0, -9.0]), "{name}");
+            let rotation = shown["value"]["rotation"].as_f64();
+            assert_eq!(rotation.is_some(), *turns, "{name}");
+            if let Some(rotation) = rotation {
+                assert!(
+                    (rotation - std::f64::consts::FRAC_PI_2).abs() < 1e-12,
+                    "{name}"
+                );
+            }
+        }
+        assert_eq!(assumed(gone.as_str()), 1, "{gone}");
+        assert_eq!(assumed(alone.as_str()), 0, "{alone}");
+        let kept = options(presentation(result.ir(), gone).0);
+        assert!(kept.contains(parent), "{gone}");
+        for name in ["X", "Y", "Rotation"] {
+            assert!(!kept.contains(name), "{gone} {name}");
+        }
+    }
+    let taxonomy = result
+        .report()
+        .losses
+        .iter()
+        .find(|loss| loss.code.local_code() == "drawing.annotation-position-frame-assumed")
+        .map(|loss| loss.code.taxonomy());
+    assert_eq!(
+        taxonomy,
+        Some(cadmpeg_ir::report::loss::LossTaxonomy::DecodeDiagnostic)
+    );
+}
+
 /// Two annotations that hold each other reach no sheet: the page lists them.
 #[test]
 fn a_cycle_of_parents_is_placed_on_the_page() {
