@@ -259,3 +259,91 @@ fn a_plain_want_of_the_head_state_is_read_only_where_the_states_keep_its_unnamed
         });
     }
 }
+
+/// The wants of the states `states` that keep no consumed body.
+fn plain_wants(states: &[i64]) -> BTreeSet<Want> {
+    states
+        .iter()
+        .map(|state| Want {
+            state: *state,
+            consumed: BTreeSet::new(),
+        })
+        .collect()
+}
+
+/// The read of the wants `wanted` of the history `bytes`, whose states keep
+/// the unnamed bodies of its head, charged to `budget`.
+fn read_unnamed(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+    wanted: &BTreeSet<Want>,
+    budget: &Budget,
+) -> Result<Read, String> {
+    super::read(
+        ctx,
+        &blob(bytes),
+        &Kept {
+            current: &BTreeSet::new(),
+            consumed: &BTreeSet::new(),
+            unnamed: true,
+        },
+        wanted,
+        &Tolerances::default(),
+        budget,
+    )
+    .expect("no ceiling")
+}
+
+#[test]
+fn a_plain_head_want_that_is_not_read_leaves_an_earlier_state_readable() {
+    let bytes = crate::history::tests::budgets::geometry_history(true);
+    let earlier = retained(|ctx| {
+        let budget = Budget::new(MAX_STATE_WORK);
+        assert!(read_unnamed(ctx, &bytes, &plain_wants(&[1]), &budget).is_ok());
+    });
+    let both = retained(|ctx| {
+        let budget = Budget::new(MAX_STATE_WORK);
+        assert!(read_unnamed(ctx, &bytes, &plain_wants(&[1, 2]), &budget).is_ok());
+    });
+    assert!(both > earlier);
+    let mut policy = DecodePolicy::desktop();
+    policy.limits.max_retained_bytes = earlier;
+    crate::test_support::with_decode_policy(&policy, |ctx| {
+        let budget = Budget::new(MAX_STATE_WORK);
+        let read = read_unnamed(ctx, &bytes, &plain_wants(&[1, 2]), &budget).expect("history read");
+        assert!(!read.head_unnamed.is_empty());
+        let [(head, Err(reason)), (earlier, Ok(_))] = read.states.as_slice() else {
+            panic!("an unread head want and a read earlier want");
+        };
+        assert_eq!([head.state, earlier.state], [2, 1]);
+        assert!(
+            reason.ends_with("does not fit the decode's resource limits left"),
+            "{reason}"
+        );
+    });
+}
+
+#[test]
+fn a_plain_head_want_takes_no_work_beyond_that_of_the_head() {
+    let bytes = crate::history::tests::budgets::geometry_history(true);
+    let mut spent = 0;
+    crate::test_support::with_decode_context(|ctx| {
+        let budget = Budget::new(MAX_STATE_WORK);
+        assert!(read_unnamed(ctx, &bytes, &plain_wants(&[1]), &budget).is_ok());
+        spent = MAX_STATE_WORK - budget.0.remaining();
+    });
+    crate::test_support::with_decode_context(|ctx| {
+        let budget = Budget::new(spent);
+        let read = read_unnamed(ctx, &bytes, &plain_wants(&[1, 2]), &budget).expect("history read");
+        let [(head, Ok(_)), (earlier, Ok(_))] = read.states.as_slice() else {
+            panic!(
+                "two read wants: {:?}",
+                read.states
+                    .iter()
+                    .map(|(_, state)| state.as_ref().err())
+                    .collect::<Vec<_>>()
+            );
+        };
+        assert_eq!([head.state, earlier.state], [2, 1]);
+    });
+}

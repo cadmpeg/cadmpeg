@@ -232,3 +232,211 @@ fn a_hidden_body_that_no_stated_state_holds_charges_a_loss() {
         loss.message
     );
 }
+
+#[test]
+fn an_unread_plain_head_state_leaves_an_earlier_state_and_charges_a_loss_for_its_unnamed_bodies() {
+    let design = design(&["a", "b", "c", "d"], "d", vec![body("1", None)]);
+    let in_y = |at| points(vec![point("y", at)]);
+    let x = || {
+        let mut x = read(
+            2,
+            Topology {
+                bodies: vec![body("1", None)],
+                ..Topology::default()
+            },
+            vec![
+                (
+                    want(2, &[]),
+                    Err("its records do not transfer: test".to_owned()),
+                ),
+                (want(1, &[]), Ok(records(Topology::default()))),
+            ],
+        );
+        x.head_unnamed = BTreeSet::from([body("hidden", None).id]);
+        x
+    };
+    let outcome = run(
+        &design,
+        vec![
+            bound(0, 1, None),
+            bound(0, 2, Some(1)),
+            bound(1, 1, None),
+            bound(1, 2, Some(1)),
+        ],
+        &[
+            Stored {
+                name: "BREP.x",
+                states: &[1, 2],
+            },
+            Stored {
+                name: "BREP.y",
+                states: &[1, 2],
+            },
+        ],
+        &[
+            Ok(x()),
+            Ok(read(
+                2,
+                in_y(2.0),
+                vec![(want(1, &[]), Ok(records(in_y(1.0))))],
+            )),
+        ],
+        &[Consumed::default(), Consumed::default()],
+        &no_fidelity(),
+    );
+    let [c, b, a] = outcome.evaluations.as_slice() else {
+        panic!("three evaluations: {:#?}", outcome.evaluations);
+    };
+    assert_eq!(
+        [&c.of, &b.of, &a.of],
+        [&after("c"), &after("b"), &after("a")]
+    );
+    assert!(content(c).1.records.bodies.is_empty());
+    assert!(content(a)
+        .1
+        .removed
+        .contains(&RecordRef::Body(body("1", None).id)));
+    let [loss] = omitted(
+        &design.scope.definition,
+        "BREP.x",
+        &Consumed::default(),
+        &x(),
+        Some(&design.scope.definition),
+    )
+    .try_into()
+    .expect("one loss");
+    assert_eq!(loss.code, F3dLossCode::HistoryStateBodyOmitted.kind());
+    assert!(
+        loss.message.contains("f3d:brep:entity#hidden")
+            && loss.message.contains("its records do not transfer: test"),
+        "{}",
+        loss.message
+    );
+}
+
+/// The reads of the history `stored`, whose current bodies are `held`,
+/// where each of two items wants its head state.
+fn head_reads(
+    design: &Design,
+    stored: &Stored,
+    held: BTreeSet<BodyId>,
+) -> Vec<Result<Read, String>> {
+    let arena = DecodeArena::new();
+    let (ctx, _) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).expect("a context");
+    let histories = histories(std::slice::from_ref(stored));
+    let heads = heads(&histories);
+    let current = design
+        .ir
+        .resolved_current_state(&design.scope.definition, &design.scope.at)
+        .expect("the current state");
+    let tails = Tails::new();
+    let pairs = std::collections::HashMap::new();
+    let mut losses = Vec::new();
+    let reader = Reader {
+        ctx: &ctx,
+        ir: &design.ir,
+        fidelity: &no_fidelity(),
+        scope: &design.scope,
+        tails: &tails,
+        pairs: &pairs,
+        bindings: &[],
+        body_states: &BTreeSet::new(),
+        losses: &mut losses,
+    };
+    let head = heads[0].map(|state| want(state, &[]));
+    reader
+        .reads(
+            &histories,
+            &[held],
+            &heads,
+            &[Consumed::default()],
+            &[vec![head.clone()], vec![head]],
+            &current,
+        )
+        .expect("no ceiling")
+}
+
+#[test]
+fn a_history_whose_items_all_want_its_head_is_read_where_its_current_bodies_have_one_owner() {
+    let design = design(&["a", "b", "c"], "c", vec![body("1", None)]);
+    let stored = Stored {
+        name: "BREP.x",
+        states: &[1],
+    };
+    let reads = head_reads(&design, &stored, design.scope.bodies.clone());
+    let [owned] = reads.as_slice() else {
+        panic!("one read");
+    };
+    assert_eq!(
+        owned.as_ref().err().map(String::as_str),
+        Some("the blob has no ASM header")
+    );
+    let reads = head_reads(&design, &stored, BTreeSet::new());
+    let [unowned] = reads.as_slice() else {
+        panic!("one read");
+    };
+    assert_eq!(
+        unowned.as_ref().err().map(String::as_str),
+        Some("its states are not read")
+    );
+}
+
+#[test]
+fn a_hidden_body_of_a_history_whose_items_all_want_its_head_is_in_each_state() {
+    let design = design(&["a", "b", "c"], "c", vec![body("1", None)]);
+    let in_y = |at| points(vec![point("y", at)]);
+    let with = |bodies: &[&str]| Topology {
+        bodies: bodies.iter().map(|name| body(name, None)).collect(),
+        ..Topology::default()
+    };
+    let mut x = read(
+        1,
+        with(&["1"]),
+        vec![(want(1, &[]), Ok(records(with(&["1", "hidden"]))))],
+    );
+    x.head_unnamed = BTreeSet::from([body("hidden", None).id]);
+    let outcome = run(
+        &design,
+        vec![bound(0, 1, None), bound(1, 1, None), bound(1, 2, Some(1))],
+        &[
+            Stored {
+                name: "BREP.x",
+                states: &[1],
+            },
+            Stored {
+                name: "BREP.y",
+                states: &[1, 2],
+            },
+        ],
+        &[
+            Ok(x),
+            Ok(read(
+                2,
+                in_y(2.0),
+                vec![(want(1, &[]), Ok(records(in_y(1.0))))],
+            )),
+        ],
+        &[Consumed::default(), Consumed::default()],
+        &no_fidelity(),
+    );
+    let [b, a] = outcome.evaluations.as_slice() else {
+        panic!("two evaluations: {:#?}", outcome.evaluations);
+    };
+    assert_eq!([&b.of, &a.of], [&after("b"), &after("a")]);
+    assert_eq!(content(b).1.records.bodies, [body("hidden", None)]);
+    assert!(!content(a)
+        .1
+        .removed
+        .contains(&RecordRef::Body(body("hidden", None).id)));
+    let [loss] = outcome.losses.as_slice() else {
+        panic!("one loss: {:#?}", outcome.losses);
+    };
+    assert_eq!(loss.code, F3dLossCode::HistoryStateOwnerAssumed.kind());
+    assert!(
+        loss.message.contains("f3d:brep:entity#hidden")
+            && loss.message.contains(design.scope.definition.as_str()),
+        "{}",
+        loss.message
+    );
+}

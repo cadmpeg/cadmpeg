@@ -1547,11 +1547,11 @@ impl<'r> Reader<'r, '_> {
                 state,
                 consumed: BTreeSet::new(),
             });
-            if wants.iter().all(|wants| wants[index] == head) {
+            let unnamed = owners[index].is_some();
+            if !unnamed && wants.iter().all(|wants| wants[index] == head) {
                 out.push(Err("its states are not read".to_owned()));
                 continue;
             }
-            let unnamed = owners[index].is_some();
             let wanted = wants
                 .iter()
                 .filter_map(|wants| wants[index].clone())

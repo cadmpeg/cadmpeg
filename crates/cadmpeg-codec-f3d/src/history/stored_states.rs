@@ -138,8 +138,11 @@ pub(crate) struct Read {
 
 /// The states `wanted` of the history of `blob`, with the bodies `kept` of
 /// its head. A want of the head state that keeps no body beyond the current
-/// bodies has no entry. The outer error is a decode ceiling. The inner error
-/// says why the history gives no states. The decoded states charge `budget`.
+/// bodies has no entry. A want that is not read leaves the wants of earlier
+/// states unread, except a want of the head state that keeps no consumed
+/// body. The outer error is a decode ceiling. The inner error says why the
+/// history gives no states. Each decoded table charges `budget`, and the
+/// table of the head charges once for the head and that want.
 pub(crate) fn read(
     ctx: &DecodeContext<'_>,
     blob: &Blob<'_>,
@@ -214,7 +217,8 @@ pub(crate) fn read(
             let Some(Ok((head_id, found))) = &head else {
                 return;
             };
-            let plain = state_id == *head_id && (!kept.unnamed || found.unnamed.is_empty());
+            let at_head = state_id == *head_id;
+            let plain = at_head && (!kept.unnamed || found.unnamed.is_empty());
             for want in wanted
                 .iter()
                 .filter(|want| want.state == state_id)
@@ -230,11 +234,12 @@ pub(crate) fn read(
                     read.push((want.clone(), Err(reason)));
                     continue;
                 }
+                let projection = at_head && want.consumed.is_empty();
                 match task(ctx, "its record table", |ctx| {
-                    decoder.state(ctx, versions, kept, found, &want.consumed)
+                    decoder.state(ctx, versions, kept, found, &want.consumed, !projection)
                 }) {
                     Ok(records) => {
-                        if let Err(reason) = &records {
+                        if let (Err(reason), false) = (&records, projection) {
                             stopped = Some(format!("a later state is not read ({reason})"));
                         }
                         read.push((want.clone(), records));
@@ -297,7 +302,7 @@ impl StateDecoder<'_> {
         kept: &Kept<'_>,
     ) -> Result<Result<Head, String>, CodecError> {
         let current = kept.current;
-        let brep = match self.brep(ctx, versions)? {
+        let brep = match self.brep(ctx, versions, true)? {
             Ok(brep) => brep,
             Err(reason) => return Ok(Err(format!("its head is not read ({reason})"))),
         };
@@ -344,7 +349,8 @@ impl StateDecoder<'_> {
     /// The records of one state: those its current bodies reach, those of
     /// the consumed bodies of `head` that `consumed` keys, those of the
     /// unnamed bodies of `head` where `kept` keeps them, and those of each
-    /// body the head does not hold that is no sketch region.
+    /// body the head does not hold that is no sketch region. Where `charge`
+    /// is false, the table is that of the head and does not charge again.
     fn state(
         &self,
         ctx: &DecodeContext<'_>,
@@ -352,8 +358,9 @@ impl StateDecoder<'_> {
         kept: &Kept<'_>,
         head: &Head,
         consumed: &BTreeSet<u64>,
+        charge: bool,
     ) -> Result<Result<StateRecords, String>, CodecError> {
-        let brep = match self.brep(ctx, versions)? {
+        let brep = match self.brep(ctx, versions, charge)? {
             Ok(brep) => brep,
             Err(reason) => return Ok(Err(reason)),
         };
@@ -379,13 +386,15 @@ impl StateDecoder<'_> {
     }
 
     /// The B-rep graph of the record table `versions` maps to, with the ids
-    /// of the model blob.
+    /// of the model blob. Where `charge` is true, the table charges the
+    /// budget.
     fn brep(
         &self,
         ctx: &DecodeContext<'_>,
         versions: &super::binding::FastMap<i64, i64>,
+        charge: bool,
     ) -> Result<Result<Brep, String>, CodecError> {
-        if !self.budget.0.charge_by(versions.len()) {
+        if charge && !self.budget.0.charge_by(versions.len()) {
             return Ok(Err("the state work bound is reached".to_owned()));
         }
         let Some(table) = super::history_bodies::materialize_hashed_table(versions, self.archive)
