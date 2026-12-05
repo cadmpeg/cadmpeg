@@ -16375,6 +16375,38 @@ Parsed by:
 | 157 | 60 | `repeated_target` | `bytes[60]` | little | spec | A compact legacy external placement uses the 88-byte legacy target prefix. |
 | 217 | 1 | `identity_flag` | `u8` | little | spec | A compact legacy external placement uses the 88-byte legacy target prefix. |
 
+## `coil_matrix_boolean_section`
+
+Spec §3.1 · layout: byte offsets · size: 239 B
+
+Offsets are relative to the primary indexed scope header.
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 220 | 4 | `section_placement` | `u32` | little | spec | The matrix forms store the section position |
+| 235 | 4 | `section_shape` | `u32` | little | spec | The section-shape word is 15 bytes after the position word |
+
+Unstated regions:
+
+- `0..220` (220 B): The scope prologue and matrix precede the section fields.
+- `224..235` (11 B): The section fields have eleven intervening bytes.
+
+## `coil_matrix_new_body_section`
+
+Spec §3.1 · layout: byte offsets · size: 235 B
+
+Offsets are relative to the primary indexed scope header.
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 216 | 4 | `section_placement` | `u32` | little | spec | The matrix forms store the section position |
+| 231 | 4 | `section_shape` | `u32` | little | spec | The section-shape word is 15 bytes after the position word |
+
+Unstated regions:
+
+- `0..216` (216 B): The scope prologue and matrix precede the section fields.
+- `220..231` (11 B): The section fields have eleven intervening bytes.
+
 ## Not tabulated
 
 | Area | Spec | Reason |
