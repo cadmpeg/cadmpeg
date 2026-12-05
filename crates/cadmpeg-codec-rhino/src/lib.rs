@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Reads and writes Rhino `.3dm` files through [`cadmpeg_ir::document::CadIr`].
+//! Read and write Rhino `.3dm` archives through [`cadmpeg_ir::document::CadIr`].
+//!
+//! [`RhinoCodec`] inspects `.3dm` chunk and table layouts, decodes supported
+//! geometry, topology, meshes, `SubD`, presentation, product, and history
+//! records into millimetre-normalized IR, and writes supported neutral IR to
+//! archive versions 50, 60, 70, and 80.
 //!
 //! <!-- generated: capability rhino -->
 //! Support: L2 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#rhino-3dm)).
 //! <!-- /generated: capability rhino -->
-//!
-//! The codec provides bounded 3DM container inspection, typed decoding, and
-//! explicitly versioned native writing from neutral IR.
 
 use cadmpeg_core::decode::{DecodeContext, DecodeDepth, View};
 use cadmpeg_core::target::TargetDescriptor;
