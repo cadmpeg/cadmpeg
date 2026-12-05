@@ -13252,6 +13252,7 @@ anchor = "| +53 | little-endian u16 `0` |"
 
 [[record]]
 name = "feature_object_block_tail"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/net_blend.rs"
 kind = "byte"
 section = "2.3"
 anchor = "The tail of the block has offsets from the end of the +55 string"
@@ -16670,3 +16671,119 @@ type = "bytes[14]"
 source = "spec"
 anchor = "which end with fourteen zero bytes after the version"
 value = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+[[record]]
+name = "net_blend_controls"
+kind = "byte"
+section = "Native net-blend inputs"
+anchor = "Six native control cells follow"
+size = 20
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/net_blend.rs"
+
+[[record.field]]
+name = "first"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "a u16, four u32 cells, and a u16, all little-endian"
+
+[[record.field]]
+name = "second"
+offset = 2
+type = "u32"
+source = "spec"
+anchor = "a u16, four u32 cells, and a u16, all little-endian"
+
+[[record.field]]
+name = "third"
+offset = 6
+type = "u32"
+source = "spec"
+anchor = "a u16, four u32 cells, and a u16, all little-endian"
+
+[[record.field]]
+name = "fourth"
+offset = 10
+type = "u32"
+source = "spec"
+anchor = "a u16, four u32 cells, and a u16, all little-endian"
+
+[[record.field]]
+name = "fifth"
+offset = 14
+type = "u32"
+source = "spec"
+anchor = "a u16, four u32 cells, and a u16, all little-endian"
+
+[[record.field]]
+name = "sixth"
+offset = 18
+type = "u16"
+source = "spec"
+anchor = "a u16, four u32 cells, and a u16, all little-endian"
+
+[[record]]
+name = "net_blend_reference_prefix"
+kind = "byte"
+section = "Native net-blend inputs"
+anchor = "The compact reference prefix is 18 bytes"
+size = 18
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/net_blend.rs"
+
+[[record.field]]
+name = "zero"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "A zero u16 precedes two reference"
+value = 0
+
+[[record.field]]
+name = "first_marker"
+offset = 2
+type = "bytes[4]"
+endianness = "n/a"
+source = "spec"
+anchor = "four-byte marker `01 00 00 00`"
+value = [1, 0, 0, 0]
+
+[[record.field]]
+name = "first_tag"
+offset = 6
+type = "u16"
+source = "spec"
+anchor = "little-endian u16 `1`"
+value = 1
+
+[[record.field]]
+name = "first_reference"
+offset = 8
+type = "u16"
+source = "spec"
+anchor = "positive little-endian u16 archive back-reference"
+
+[[record.field]]
+name = "second_marker"
+offset = 10
+type = "bytes[4]"
+endianness = "n/a"
+source = "spec"
+anchor = "four-byte marker `01 00 00 00`"
+value = [1, 0, 0, 0]
+
+[[record.field]]
+name = "second_tag"
+offset = 14
+type = "u16"
+source = "spec"
+anchor = "little-endian u16 `1`"
+value = 1
+
+[[record.field]]
+name = "second_reference"
+offset = 16
+type = "u16"
+source = "spec"
+anchor = "positive little-endian u16 archive back-reference"
