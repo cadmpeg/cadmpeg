@@ -23,6 +23,7 @@ use crate::layout::compact_shifted_extrude_prologue as compact_extrude;
 use crate::layout::current_extrude_non_target_extent_pair as extrude_extent_pair;
 use crate::layout::current_extrude_operation_fields as extrude_fields;
 use crate::layout::current_extrude_shape_target_extent_prefix as extrude_target;
+use crate::layout::current_extrude_tapered_through_all_tail as tapered_all;
 use crate::layout::early_distance_extrude_absent_prefix as early_absent;
 use crate::layout::early_distance_extrude_present_prefix as early_present;
 use crate::layout::legacy_class_330_blind_cut_extrude_frame as class_330_cut;
@@ -1554,6 +1555,16 @@ fn exact_current_extrude_prologue_with(
     {
         return None;
     }
+    let tapered_tail = (!typed && direction_face_extend_values[0] == 2)
+        .then(|| {
+            tapered_through_all_tail(
+                bytes,
+                first_side_extent_offset,
+                reference_count_at,
+                reference_members,
+            )
+        })
+        .flatten();
     let second_side_extent_offset = if first_side_extent == 2 {
         let target_option = first_target_option;
         let payload_second = first_side_extent_offset
@@ -1607,6 +1618,7 @@ fn exact_current_extrude_prologue_with(
             first_side_extent_offset.checked_add(extrude_extent_pair::ZERO_RUN_5)?
                 ..first_side_extent_offset.checked_add(extrude_extent_pair::TARGET_OPTION)?,
         )? != [0; 5]
+            && tapered_tail.is_none()
         {
             return None;
         }
@@ -1657,18 +1669,20 @@ fn exact_current_extrude_prologue_with(
         let target_option_offset =
             first_side_extent_offset.checked_add(extrude_extent_pair::TARGET_OPTION)?;
         let target_option = View::u32_le_at(bytes, target_option_offset)?;
-        let tail = (!typed && matches!(direction_face_extend_values[0], 2 | 3))
-            .then(|| {
-                extrude_distance_tail(
-                    bytes,
-                    (target_option, target_option_offset),
-                    second_side_extent_offset,
-                    reference_count_at,
-                    reference_members,
-                    direction_face_extend_values[0],
-                )
-            })
-            .flatten();
+        let tail = tapered_tail.or_else(|| {
+            (!typed && matches!(direction_face_extend_values[0], 2 | 3))
+                .then(|| {
+                    extrude_distance_tail(
+                        bytes,
+                        (target_option, target_option_offset),
+                        second_side_extent_offset,
+                        reference_count_at,
+                        reference_members,
+                        direction_face_extend_values[0],
+                    )
+                })
+                .flatten()
+        });
         match (target_option, tail) {
             (0, tail) => (tail, None),
             (1, Some(tail)) => (Some(tail), None),
@@ -1771,6 +1785,75 @@ fn exact_current_extrude_prologue_with(
         start: start_support,
         start_offset: u64_from_index(start_offset),
     })
+}
+
+fn tapered_through_all_tail(
+    bytes: &[u8],
+    first: usize,
+    reference_count_at: usize,
+    reference_members: &[u32],
+) -> Option<DesignExtrudeDistanceTail> {
+    if first.checked_add(tapered_all::LEN)? > reference_count_at {
+        return None;
+    }
+    for (offset, expected) in [
+        (
+            tapered_all::FIRST_SIDE_EXTENT,
+            tapered_all::FIRST_SIDE_EXTENT_VALUE,
+        ),
+        (tapered_all::FIRST_CONTROL, tapered_all::FIRST_CONTROL_VALUE),
+        (tapered_all::TARGET_OPTION, tapered_all::TARGET_OPTION_VALUE),
+        (
+            tapered_all::SECOND_SIDE_EXTENT,
+            tapered_all::SECOND_SIDE_EXTENT_VALUE,
+        ),
+        (
+            tapered_all::SECOND_CONTROL,
+            tapered_all::SECOND_CONTROL_VALUE,
+        ),
+        (tapered_all::MEASUREMENT, tapered_all::MEASUREMENT_VALUE),
+    ] {
+        if View::u32_le_at(bytes, first.checked_add(offset)?)? != expected {
+            return None;
+        }
+    }
+    for offset in [tapered_all::SEPARATOR, tapered_all::POST_TAPER_SEPARATOR] {
+        if bytes.get(first.checked_add(offset)?) != Some(&0) {
+            return None;
+        }
+    }
+    let padding = first.checked_add(tapered_all::ZERO_RUN_2)?;
+    if bytes.get(padding..padding.checked_add(2)?)? != [0; 2]
+        || !reference_members.contains(&marked_record_reference(
+            bytes,
+            first.checked_add(tapered_all::SECOND_TAPER_REFERENCE)?,
+        )?)
+    {
+        return None;
+    }
+    Some(DesignExtrudeDistanceTail {
+        target_option: tapered_all::TARGET_OPTION_VALUE,
+        target_option_offset: u64_from_index(first.checked_add(tapered_all::TARGET_OPTION)?),
+        measurement: DesignExtrudeMeasurement::Sided,
+        measurement_offset: u64_from_index(first.checked_add(tapered_all::MEASUREMENT)?),
+    })
+}
+
+pub(crate) fn assumes_tapered_through_all(prologue: DesignExtrudePrologue) -> bool {
+    matches!(
+        prologue,
+        DesignExtrudePrologue::ReferenceAware {
+            direction_face_extend_values: [2, _],
+            side_extent_discriminators: [4, 4],
+            extent: DesignExtrudeExtent::TwoSidedThroughAll,
+            distance_tail: Some(DesignExtrudeDistanceTail {
+                target_option: 1,
+                measurement: DesignExtrudeMeasurement::Sided,
+                ..
+            }),
+            ..
+        }
+    )
 }
 
 /// The fields after the second-side value of a two-sided or symmetric

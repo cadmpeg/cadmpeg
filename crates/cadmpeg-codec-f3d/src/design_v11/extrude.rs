@@ -227,6 +227,12 @@ pub(super) fn extrude(
     let groups = source.read.groups(source.scope).iter().copied();
     let faces = LimitGroups::read(prologue, groups);
     let mut native_options = NativeOptions::new();
+    if crate::design::decode::scopes::extrude::assumes_tapered_through_all(prologue) {
+        native_options.insert(
+            cadmpeg_ir::codec_name!("f3d:through_all_target_option"),
+            NativeOption::Integer(Dimension::Literal(1)),
+        );
+    }
     let profile = profile(source);
     let Extent {
         reversed,
@@ -743,6 +749,12 @@ fn origin(
 fn assumptions(prologue: DesignExtrudePrologue, source: &Source<'_>, losses: &mut Vec<LossNote>) {
     use DesignExtrudeExtent as Form;
     let feature = &source.feature;
+    if crate::design::decode::scopes::extrude::assumes_tapered_through_all(prologue) {
+        losses.push(F3dLossCode::FeatureExtrudeThroughAllControlsAssumed.note(format!(
+            "Extrude {feature} assumes target option 1 preserves both through-all terminations and the independent side taper angles, including the control-word-2 spelling."
+        )));
+    }
+
     if let Some(edges) = source.read.swept_edges(source.scope) {
         losses.push(
             F3dLossCode::FeatureExtrudeSurfaceProfileAssumed.note(format!(
