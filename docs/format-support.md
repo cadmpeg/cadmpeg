@@ -60,19 +60,19 @@ Per-value exactness tags (`byte_exact`, `derived`, `inferred`, `unknown`) state 
 | ASM/ACIS bare `.sat`/`.smt`/`.smb`/`.sab` streams | L3    |
 | FreeCAD `.FCStd`                                  | L5    |
 | IGES                                              | L9    |
-| Rhino `.3dm`                                      | L2    |
-| SolidWorks `.sldprt`                              | L3    |
+| Rhino `.3dm`                                      | L3    |
+| SolidWorks `.sldprt`                              | L4    |
 | Fusion 360 `.f3d`                                 | L5    |
-| Siemens NX `.prt`                                 | L1    |
+| Siemens NX `.prt`                                 | L3    |
 | CATIA V5 `.CATPart`                               | L3    |
 | Creo Parametric `.prt`                            | L1    |
 | Creo View `.pvz`                                  | L3    |
 | SolidWorks eDrawings `.eprt` and `.easm`          | L2    |
-| Alibre Design `.AD_PRT`                           | L3    |
+| Alibre Design `.AD_PRT`                           | L4    |
 | OpenUSD layers                                    | L2    |
 | STEP Part 21                                      | L8    |
 | Solid Edge `.par`, `.psm`, and `.asm`             | L2    |
-| IronCAD `.ics`                                    | L0    |
+| IronCAD `.ics`                                    | L3    |
 | Onshape bundle                                    | L4    |
 
 <!-- /generated: ladder-table -->
@@ -231,7 +231,7 @@ See [`formats/iges.md`](formats/iges.md) and [`formats/iges-open-items.md`](form
 
 <!-- generated: dialects rhino -->
 
-**Ladder: L2.**
+**Ladder: L3.**
 
 | Dialect            | Read                   | Write   |
 | ------------------ | ---------------------- | ------- |
@@ -249,7 +249,7 @@ See [`formats/iges.md`](formats/iges.md) and [`formats/iges-open-items.md`](form
 
 <!-- /generated: dialects rhino -->
 
-Placed curves, surfaces, meshes, SubD control cages, and extrusions with units set L2. Brep topology consistency blocks L3. Partial topology, presentation, and source-less writing to archives 50 through 80 show as extras.
+Placed geometry and validated connected B-rep topology across archives 2 through 80 set L3. Partial history coverage blocks L4. Presentation, tessellation, and source-less writing to archives 50 through 80 show as extras.
 
 ### Read profile
 
@@ -271,7 +271,7 @@ See [`formats/rhino_3dm.md`](formats/rhino_3dm.md), [`formats/rhino_3dm-open-ite
 
 <!-- generated: dialects sldprt -->
 
-**Ladder: L3.**
+**Ladder: L4.**
 
 | Dialect                        | Read                   | Write     |
 | ------------------------------ | ---------------------- | --------- |
@@ -281,7 +281,7 @@ See [`formats/rhino_3dm.md`](formats/rhino_3dm.md), [`formats/rhino_3dm-open-ite
 
 <!-- /generated: dialects sldprt -->
 
-Connected Parasolid B-rep from the active partition sets L3. Unresolved feature operands and sketch relation codes block L4; unknown geometry carriers and appearance ownership block L5. Native write provides byte replay, in-place patching, and bounded synthesis without independent native-app verification.
+Connected Parasolid B-rep together with typed feature operations, sketch geometry, ordering, and dependencies set L4. Unresolved appearance scopes and remaining procedural or intersection carriers block L5; unresolved sketch relation codes and feature operands block L6. Native write provides byte replay, in-place patching, and bounded synthesis without independent native-application verification.
 
 ### Read profile
 
@@ -340,7 +340,7 @@ See [`formats/f3d.md`](formats/f3d.md), [`formats/f3d-open-items.md`](formats/f3
 
 <!-- generated: dialects nx -->
 
-**Ladder: L1.**
+**Ladder: L3.**
 
 | Dialect         | Read     | Write |
 | --------------- | -------- | ----- |
@@ -350,7 +350,7 @@ See [`formats/f3d.md`](formats/f3d.md), [`formats/f3d-open-items.md`](formats/f3
 
 <!-- /generated: dialects nx -->
 
-Connected B-rep on single-body, `RMFastLoad`-selected, and terminal-lineage-resolved body images plus partial feature/history transfer show as extras. Unresolved multi-partition history blocks L3.
+Connected Parasolid B-rep with structural validation across mainstream `nx:splmsstr` files sets L3. Edge parameter-domain gaps on `nx:legacy-cfb` and multi-partition deltas history are named gaps; unresolved feature suppression, incomplete feature constructions, and unprojected sketches block L4.
 
 ### Read profile
 
@@ -486,7 +486,7 @@ See [`formats/edrawings.md`](formats/edrawings.md) and [`formats/edrawings-open-
 
 <!-- generated: dialects alibre -->
 
-**Ladder: L3.**
+**Ladder: L4.**
 
 | Dialect                  | Read     | Write |
 | ------------------------ | -------- | ----- |
@@ -495,7 +495,7 @@ See [`formats/edrawings.md`](formats/edrawings.md) and [`formats/edrawings-open-
 
 <!-- /generated: dialects alibre -->
 
-Connected B-rep decoded from `SAB_DATA` sets L3. Feature history from `STEP_DATA` (origin, datums, sketches with constraints, extrusions, revolutions, fillets, holes, lofts, and `.AD_SMP` sheet-metal rules) is a partial extra above L3. Unreadable `STEP_DATA` retains the body and reports `alibre/history.stream-unread`.
+Connected B-rep from `SAB_DATA` together with typed feature operations, sketch geometry, ordering, and dependencies from `STEP_DATA` (including `.AD_SMP` sheet-metal rules) set L4. Open skinning carriers (`ALB-01`) and body or face colors block L5. Unreadable `STEP_DATA` retains the body and reports `alibre/history.stream-unread`.
 
 - **Read profile (Partial):** Requires `SAB_DATA` and `STEP_DATA` directory entries; decodes planes, cylinders, cones, tori, and B-splines through `cadmpeg-asm` into one body under a root product definition in millimetres.
 - **Known gaps:** Loft side-face procedural curves/pcurves (`ALB-01`), unmapped feature families and topology-signature selections (`ALB-02`, `ALB-06`, `ALB-07`, `ALB-08`), streams outside `SAB_DATA`/`STEP_DATA` (`ALB-03`), assemblies (`ALB-04`), and sheet-metal relief codes.
@@ -620,7 +620,7 @@ See [`formats/solidedge.md`](formats/solidedge.md) and [`formats/solidedge-open-
 
 <!-- generated: dialects ironcad -->
 
-**Ladder: L0.**
+**Ladder: L3.**
 
 | Dialect           | Read     | Write |
 | ----------------- | -------- | ----- |
@@ -629,7 +629,7 @@ See [`formats/solidedge.md`](formats/solidedge.md) and [`formats/solidedge-open-
 
 <!-- /generated: dialects ironcad -->
 
-Container detection and stream framing set L0; ACIS/Parasolid body decode and scene placement show as extras.
+Connected ACIS and Parasolid B-rep decoding with unit normalization and scene placement sets L3. Legacy scenes lacking `Brep Data` or carrying unrecognized kernel record tags are named gaps; feature history in `Shape Data` blocks L4.
 
 - **Read profile (Partial):** Detects `.ics` files via scene root class and `Brep Data`/`Shape Data`/`Document Data` streams, inflates framed `Brep Data`, emits ACIS and Parasolid kernel dialect layers, decodes part bodies in part frames (units from `Document Data`), and places parts and matching assembly nodes using `Public Access` matrices with properties and mass density. Feature history and additional scene streams remain open.
 - **Write:** None.
