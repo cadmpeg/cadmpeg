@@ -37,6 +37,8 @@ use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
+use serde::ser::{SerializeMap, SerializeSeq};
+use serde::{Serialize, Serializer};
 use serde_json::{Map, Value};
 
 use super::Source;
@@ -693,31 +695,78 @@ fn content(
     value: &Value,
     producers: Option<&Vec<(&str, &Value)>>,
     map: &HashMap<String, String>,
-) -> String {
+) -> Result<String, CodecError> {
     let mut constructions = producers
         .into_iter()
         .flatten()
-        .map(|&(link, construction)| compared_mapped(construction, map, Some(link)).to_string())
-        .collect::<Vec<_>>();
+        .map(|&(link, construction)| {
+            cadmpeg_core::serde_erase::json::to_string(&MappedValue {
+                value: construction,
+                map,
+                skip_source: true,
+                skip_link: Some(link),
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(CodecError::malformed)?;
     constructions.sort_unstable();
-    Value::Array(vec![
-        compared_mapped(value, map, None),
-        Value::Array(constructions.into_iter().map(Value::String).collect()),
-    ])
-    .to_string()
+    let value = MappedValue {
+        value,
+        map,
+        skip_source: true,
+        skip_link: None,
+    };
+    cadmpeg_core::serde_erase::json::to_string(&(value, constructions))
+        .map_err(CodecError::malformed)
 }
 
-fn compared_mapped(value: &Value, map: &HashMap<String, String>, link: Option<&str>) -> Value {
-    if let Value::Object(fields) = value {
-        Value::Object(
-            fields
-                .iter()
-                .filter(|(name, _)| name.as_str() != "source_object" && Some(name.as_str()) != link)
-                .map(|(name, field)| (name.clone(), mapped(field, map)))
-                .collect(),
-        )
-    } else {
-        mapped(value, map)
+struct MappedValue<'a> {
+    value: &'a Value,
+    map: &'a HashMap<String, String>,
+    skip_source: bool,
+    skip_link: Option<&'a str>,
+}
+
+impl MappedValue<'_> {
+    fn child<'a>(&'a self, value: &'a Value) -> MappedValue<'a> {
+        MappedValue {
+            value,
+            map: self.map,
+            skip_source: false,
+            skip_link: None,
+        }
+    }
+}
+
+impl Serialize for MappedValue<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self.value {
+            Value::Null => serializer.serialize_unit(),
+            Value::Bool(value) => serializer.serialize_bool(*value),
+            Value::Number(value) => value.serialize(serializer),
+            Value::String(value) => {
+                serializer.serialize_str(self.map.get(value).map_or(value.as_str(), String::as_str))
+            }
+            Value::Array(values) => {
+                let mut seq = serializer.serialize_seq(Some(values.len()))?;
+                for value in values {
+                    seq.serialize_element(&self.child(value))?;
+                }
+                seq.end()
+            }
+            Value::Object(fields) => {
+                let mut map = serializer.serialize_map(None)?;
+                for (name, value) in fields {
+                    if (self.skip_source && name == "source_object")
+                        || self.skip_link == Some(name.as_str())
+                    {
+                        continue;
+                    }
+                    map.serialize_entry(name, &self.child(value))?;
+                }
+                map.end()
+            }
+        }
     }
 }
 
@@ -869,7 +918,7 @@ fn snapshot(topology: &Topology, base: Option<&Base>) -> Result<Snapshot, CodecE
             for (id, value) in base_records {
                 if !used.contains(id) {
                     by_content
-                        .entry(content(value, base_producers.get(id.as_str()), &unmapped))
+                        .entry(content(value, base_producers.get(id.as_str()), &unmapped)?)
                         .or_default()
                         .push(id);
                 }
@@ -878,7 +927,7 @@ fn snapshot(topology: &Topology, base: Option<&Base>) -> Result<Snapshot, CodecE
                 if map.contains_key(id) {
                     continue;
                 }
-                let content = content(value, producers.get(id.as_str()), &map);
+                let content = content(value, producers.get(id.as_str()), &map)?;
                 let Some(old) = by_content.get_mut(&content).and_then(|candidates| {
                     candidates.retain(|candidate| !used.contains(*candidate));
                     candidates.first().copied()

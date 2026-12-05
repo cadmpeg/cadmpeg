@@ -177,19 +177,25 @@ fn an_empty_base_shares_nothing() {
 fn carrier_content_maps_references_and_excludes_source_and_producer_link() {
     use std::collections::HashMap;
 
-    let value = cadmpeg_core::json!({"source_object": "source", "geometry": ["new", 1]});
+    let value = cadmpeg_core::json!({
+        "source_object": "source",
+        "geometry": ["new", 1, -0.0, {"source_object": "new", "label": "a\"b"}]
+    });
     let producer =
         cadmpeg_core::json!({"source_object": "source", "surface": "new", "basis": "new"});
+    let other = cadmpeg_core::json!({"surface": "new", "basis": "later"});
     let map = HashMap::from([("new".to_owned(), "old".to_owned())]);
-    let content = super::content(&value, Some(&vec![("surface", &producer)]), &map);
+    let content = super::content(
+        &value,
+        Some(&vec![("surface", &producer), ("surface", &other)]),
+        &map,
+    )
+    .unwrap();
     let expected = cadmpeg_core::json!([
-        {"geometry": ["old", 1]},
-        ["{\"basis\":\"old\"}"]
+        {"geometry": ["old", 1, -0.0, {"source_object": "old", "label": "a\"b"}]},
+        ["{\"basis\":\"later\"}", "{\"basis\":\"old\"}"]
     ]);
-    assert_eq!(
-        json::from_slice::<serde_json::Value>(content.as_bytes()).unwrap(),
-        expected
-    );
+    assert_eq!(content, expected.to_string());
 }
 
 fn decode(name: &str) -> CadIr {
