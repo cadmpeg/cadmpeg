@@ -617,7 +617,7 @@ proptest! {
             .into_iter()
             .map(|(shared, [x, y, z])| {
                 let finite = |value: f64| if value.is_finite() { value } else { 1.0 };
-                (shared, [finite(x), finite(y), finite(z), 1.0])
+                (shared, [finite(x), finite(y), finite(z), 1.0].map(|value| FiniteReal::new(value).unwrap()))
             })
             .collect();
         let mut lanes = LaneProductSums::<4>::default();
@@ -628,7 +628,7 @@ proptest! {
         for (lane, settled) in settled.into_iter().enumerate() {
             let lane_terms = terms
                 .iter()
-                .map(|(shared, lane_factors)| Some([shared[0], shared[1], shared[2], lane_factors[lane]]));
+                .map(|(shared, lane_factors)| Some([shared[0], shared[1], shared[2], lane_factors[lane].get()]));
             let separate = match super::product_sum(lane_terms.clone()) {
                 ProductSum::Undefined => None,
                 ProductSum::Zero => Some(None),

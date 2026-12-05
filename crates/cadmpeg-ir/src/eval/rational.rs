@@ -84,10 +84,8 @@ impl Homogeneous {
                 return Ok(None);
             };
             let shared = [basis[0], basis[1], weight];
-            if lanes
-                .add(shared, [point.x, point.y, point.z, 1.0])
-                .is_none()
-            {
+            let [x, y, z] = point.coordinates();
+            if lanes.add(shared, [x, y, z, FiniteReal::ONE]).is_none() {
                 scratch.unless_refused()?;
                 return Ok(None);
             }

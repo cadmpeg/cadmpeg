@@ -1126,19 +1126,14 @@ impl<const LANES: usize> Default for LaneProductSums<LANES> {
 }
 
 impl<const LANES: usize> LaneProductSums<LANES> {
-    /// Add one term. `None` states a factor that is not finite, for which
+    /// Add one term. `None` states a shared factor that is not finite, for which
     /// `product_sum` leaves the sum undefined.
     pub(crate) fn add<const SHARED: usize>(
         &mut self,
         shared: [f64; SHARED],
-        lanes: [f64; LANES],
+        lanes: [FiniteReal; LANES],
     ) -> Option<()> {
         for value in shared {
-            if !value.is_finite() {
-                return None;
-            }
-        }
-        for value in lanes {
             if !value.is_finite() {
                 return None;
             }
@@ -1153,6 +1148,7 @@ impl<const LANES: usize> LaneProductSums<LANES> {
             exact |= !product.is_normal();
         }
         for (lane, factor) in lanes.into_iter().enumerate() {
+            let factor = factor.get();
             if factor == 0.0 {
                 continue;
             }
