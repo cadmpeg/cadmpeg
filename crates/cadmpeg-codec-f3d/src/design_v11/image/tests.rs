@@ -198,6 +198,9 @@ fn the_flags_and_the_normal_of_a_decal_state_its_frame_and_its_mirror() {
         assert_eq!(frame.origin.get(), Point3::new(10.0, 20.0, 30.0));
         assert_eq!(*frame.x_axis.as_raw(), Vector3::new(x, 0.0, 0.0));
         assert_eq!(*frame.z_axis.as_raw(), Vector3::new(0.0, 0.0, z));
+        assert_eq!(z, -normal);
+        let set = flags[1..].iter().any(|&byte| byte == 1);
+        assert_eq!(orientation_notes(&stated), 1 + usize::from(set));
         assert_eq!(
             *frame.y_axis.as_raw(),
             frame.z_axis.as_raw().cross(*frame.x_axis.as_raw())
@@ -235,6 +238,15 @@ fn a_decal_notes_a_frame_that_its_layout_does_not_settle() {
     }
 }
 
+fn orientation_notes(stated: &Stated) -> usize {
+    let code = F3dLossCode::DecalPlacementOrientationAssumed.kind();
+    stated
+        .losses
+        .iter()
+        .filter(|loss| loss.code == code)
+        .count()
+}
+
 #[test]
 fn a_decal_height_runs_against_v_for_every_scope_code() {
     for scope_code in [0x00, 0x01, 0x60, 0xe2] {
@@ -251,7 +263,9 @@ fn a_decal_height_runs_against_v_for_every_scope_code() {
             assert_eq!(frame.origin.get(), Point3::new(10.0, 20.0, 0.0));
             assert_eq!(*frame.x_axis.as_raw(), Vector3::new(1.0, 0.0, 0.0));
             assert_eq!(*frame.y_axis.as_raw(), Vector3::new(0.0, 1.0, 0.0));
+            assert_eq!(*frame.z_axis.as_raw(), Vector3::new(0.0, 0.0, 1.0));
             assert_eq!(placed.mirrored, Some(mirror == 1));
+            assert_eq!(orientation_notes(&stated), 1 + usize::from(mirror));
             for (size, expected) in [
                 (&placed.width, std::f64::consts::SQRT_2 * 5.0),
                 (&placed.height, std::f64::consts::SQRT_2 * 2.5),
