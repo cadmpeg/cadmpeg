@@ -6,7 +6,7 @@ Decodes `.3dm` chunk and table streams across archive versions 1 through 90, and
 
 <!-- generated: capability rhino -->
 
-Support: L2 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#rhino-3dm)).
+Support: L3 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#rhino-3dm)).
 
 <!-- /generated: capability rhino -->
 
