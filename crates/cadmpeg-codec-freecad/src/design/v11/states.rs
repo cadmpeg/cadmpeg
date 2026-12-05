@@ -22,7 +22,7 @@
 //! Each stays in its object's native record, whose shape payload holds the
 //! parsed B-rep.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -670,6 +670,22 @@ fn compared(value: &Value) -> Value {
     value
 }
 
+fn equal_compared(left: &Value, right: &Value) -> bool {
+    match (left, right) {
+        (Value::Object(left), Value::Object(right)) => {
+            let len = |fields: &Map<String, Value>| {
+                fields.len() - usize::from(fields.contains_key("source_object"))
+            };
+            len(left) == len(right)
+                && left
+                    .iter()
+                    .filter(|(name, _)| name.as_str() != "source_object")
+                    .all(|(name, value)| right.get(name) == Some(value))
+        }
+        _ => left == right,
+    }
+}
+
 /// What carrier matching compares of `value` under `map`: its compared
 /// fields, and those of each construction in `producers` but the field that
 /// names the carrier it produces.
@@ -681,16 +697,28 @@ fn content(
     let mut constructions = producers
         .into_iter()
         .flatten()
-        .map(|&(link, construction)| {
-            let mut construction = compared(&mapped(construction, map));
-            if let Value::Object(fields) = &mut construction {
-                fields.remove(link);
-            }
-            construction.to_string()
-        })
+        .map(|&(link, construction)| compared_mapped(construction, map, Some(link)).to_string())
         .collect::<Vec<_>>();
     constructions.sort_unstable();
-    cadmpeg_core::json!([compared(&mapped(value, map)), constructions]).to_string()
+    Value::Array(vec![
+        compared_mapped(value, map, None),
+        Value::Array(constructions.into_iter().map(Value::String).collect()),
+    ])
+    .to_string()
+}
+
+fn compared_mapped(value: &Value, map: &HashMap<String, String>, link: Option<&str>) -> Value {
+    if let Value::Object(fields) = value {
+        Value::Object(
+            fields
+                .iter()
+                .filter(|(name, _)| name.as_str() != "source_object" && Some(name.as_str()) != link)
+                .map(|(name, field)| (name.clone(), mapped(field, map)))
+                .collect(),
+        )
+    } else {
+        mapped(value, map)
+    }
 }
 
 /// `value` with every string that `map` maps replaced by its image.
@@ -866,111 +894,7 @@ fn snapshot(topology: &Topology, base: Option<&Base>) -> Result<Snapshot, CodecE
         }
     }
 
-    // Loops, coedges, and faces together: the largest set of pairs under
-    // which every pair is equal with its references mapped through the
-    // earlier matches and through the set itself.
-    let open = COUPLED
-        .iter()
-        .flat_map(|arena| {
-            rows(arena).iter().map(|(id, _)| id.as_str()).chain(
-                base_rows(arena)
-                    .into_iter()
-                    .flatten()
-                    .map(|(id, _)| id.as_str()),
-            )
-        })
-        .collect::<HashSet<_>>();
-    let mut candidates = HashMap::<&str, Vec<(&str, Vec<String>, Vec<String>)>>::new();
-    for arena in COUPLED {
-        let mut by_shape = HashMap::<String, Vec<(&str, Vec<String>)>>::new();
-        for (id, value) in base_rows(arena).into_iter().flatten() {
-            let mut held = Vec::new();
-            let shape = placeheld(&compared(value), &HashMap::new(), &open, &mut held).to_string();
-            by_shape.entry(shape).or_default().push((id.as_str(), held));
-        }
-        for (id, value) in rows(arena) {
-            let mut held = Vec::new();
-            let shape = placeheld(&compared(value), &map, &open, &mut held).to_string();
-            if let Some(bases) = by_shape.get(&shape) {
-                candidates.insert(
-                    id.as_str(),
-                    bases
-                        .iter()
-                        .map(|(old, base_held)| (*old, held.clone(), base_held.clone()))
-                        .collect(),
-                );
-            }
-        }
-    }
-    let consistent = |pairs: &HashMap<&str, Vec<&str>>, new: &[String], old: &[String]| {
-        new.iter().zip(old).all(|(new, old)| {
-            pairs
-                .get(new.as_str())
-                .is_some_and(|images| images.contains(&old.as_str()))
-        })
-    };
-    let mut pairs = candidates
-        .iter()
-        .map(|(new, bases)| (*new, bases.iter().map(|(old, _, _)| *old).collect()))
-        .collect::<HashMap<&str, Vec<&str>>>();
-    loop {
-        let mut removed = false;
-        for (new, bases) in &candidates {
-            for (old, held, base_held) in bases {
-                let present = pairs.get(new).is_some_and(|images| images.contains(old));
-                if present && !consistent(&pairs, held, base_held) {
-                    if let Some(images) = pairs.get_mut(new) {
-                        images.retain(|image| image != old);
-                    }
-                    removed = true;
-                }
-            }
-        }
-        if !removed {
-            break;
-        }
-    }
-    let mut chosen = BTreeMap::<&str, &str>::new();
-    let mut taken = HashSet::<&str>::new();
-    let mut order = pairs.keys().copied().collect::<Vec<_>>();
-    order.sort_unstable();
-    for new in order {
-        if let Some(old) = pairs[new]
-            .iter()
-            .copied()
-            .find(|old| !taken.contains(old) && !used.contains(*old))
-        {
-            chosen.insert(new, old);
-            taken.insert(old);
-        }
-    }
-    loop {
-        let unchosen = chosen
-            .iter()
-            .filter(|&(&new, &old)| {
-                let Some((_, held, base_held)) = candidates[new]
-                    .iter()
-                    .find(|(candidate, _, _)| *candidate == old)
-                else {
-                    return true;
-                };
-                !held
-                    .iter()
-                    .zip(base_held)
-                    .all(|(new, old)| chosen.get(new.as_str()) == Some(&old.as_str()))
-            })
-            .map(|(&new, _)| new)
-            .collect::<Vec<_>>();
-        if unchosen.is_empty() {
-            break;
-        }
-        for new in unchosen {
-            chosen.remove(new);
-        }
-    }
-    for (new, old) in chosen {
-        pair(&mut map, &mut used, new, old);
-    }
+    match_coupled(&records, base, &mut map, &mut used);
 
     // The state: every record under its id in the state; a record equal to
     // the base's record of that id but for `source_object` is shared and
@@ -986,7 +910,7 @@ fn snapshot(topology: &Topology, base: Option<&Base>) -> Result<Snapshot, CodecE
             let mut value = mapped(value, &map);
             let shared = base_rows(arena)
                 .and_then(|records| records.get(&id_in_state))
-                .filter(|base_value| compared(base_value) == compared(&value));
+                .filter(|base_value| equal_compared(base_value, &value));
             if let Some(base_value) = shared {
                 value = base_value.clone();
             } else {
@@ -1066,6 +990,436 @@ fn snapshot(topology: &Topology, base: Option<&Base>) -> Result<Snapshot, CodecE
         renamed,
         resolved,
     })
+}
+
+enum OneOrMany {
+    One(usize),
+    Many(Vec<usize>),
+}
+
+impl OneOrMany {
+    fn push(&mut self, value: usize) {
+        match self {
+            Self::One(first) => {
+                *self = Self::Many(vec![*first, value]);
+            }
+            Self::Many(values) => values.push(value),
+        }
+    }
+
+    fn len(&self) -> usize {
+        match self {
+            Self::One(_) => 1,
+            Self::Many(values) => values.len(),
+        }
+    }
+
+    fn as_slice(&self) -> &[usize] {
+        match self {
+            Self::One(first) => std::slice::from_ref(first),
+            Self::Many(values) => values.as_slice(),
+        }
+    }
+}
+
+struct ShapeBucket {
+    old_indices: Vec<usize>,
+    uniform_held_len: Option<usize>,
+}
+
+enum Domain {
+    Bucket(usize),
+    Explicit(Vec<usize>),
+}
+
+fn match_coupled(
+    records: &BTreeMap<&'static str, Vec<(String, Value)>>,
+    base: &Resolved,
+    map: &mut HashMap<String, String>,
+    used: &mut HashSet<String>,
+) {
+    const BUCKET_THRESHOLD: usize = 16;
+
+    let rows = |arena: &str| records.get(arena).map_or(&[][..], Vec::as_slice);
+    let base_rows = |arena: &str| base.arenas.get(arena);
+
+    let open = COUPLED
+        .iter()
+        .flat_map(|arena| {
+            rows(arena).iter().map(|(id, _)| id.as_str()).chain(
+                base_rows(arena)
+                    .into_iter()
+                    .flatten()
+                    .map(|(id, _)| id.as_str()),
+            )
+        })
+        .collect::<HashSet<_>>();
+    if open.is_empty() {
+        return;
+    }
+
+    let mut old_ids = Vec::<&str>::new();
+    let mut old_id_to_idx = HashMap::<&str, usize>::new();
+    for arena in COUPLED {
+        for (id, _) in base_rows(arena).into_iter().flatten() {
+            let idx = old_ids.len();
+            old_ids.push(id.as_str());
+            old_id_to_idx.insert(id.as_str(), idx);
+        }
+    }
+    let mut new_ids = Vec::<&str>::new();
+    let mut new_id_to_idx = HashMap::<&str, usize>::new();
+    for arena in COUPLED {
+        for (id, _) in rows(arena) {
+            let idx = new_ids.len();
+            new_ids.push(id.as_str());
+            new_id_to_idx.insert(id.as_str(), idx);
+        }
+    }
+    let n_new = new_ids.len();
+    let n_old = old_ids.len();
+    if n_new == 0 || n_old == 0 {
+        return;
+    }
+
+    let mut shapes = Vec::<ShapeBucket>::new();
+    let mut old_shape = vec![0usize; old_ids.len()];
+    let mut old_held: Vec<Vec<Option<usize>>> = vec![Vec::new(); old_ids.len()];
+    let mut new_shape: Vec<Option<usize>> = vec![None; new_ids.len()];
+    let mut new_held: Vec<Vec<Option<usize>>> = vec![Vec::new(); new_ids.len()];
+    let mut old_cursor = 0;
+    let mut new_cursor = 0;
+    for arena in COUPLED {
+        let mut by_shape = HashMap::<String, usize>::new();
+        for (_, value) in base_rows(arena).into_iter().flatten() {
+            let old_idx = old_cursor;
+            old_cursor += 1;
+            let mut held = Vec::new();
+            let shape = placeheld(&compared(value), &HashMap::new(), &open, &mut held).to_string();
+            let shape_id = *by_shape.entry(shape).or_insert_with(|| {
+                shapes.push(ShapeBucket {
+                    old_indices: Vec::new(),
+                    uniform_held_len: Some(held.len()),
+                });
+                shapes.len() - 1
+            });
+            let bucket = &mut shapes[shape_id];
+            if bucket.uniform_held_len != Some(held.len()) {
+                bucket.uniform_held_len = None;
+            }
+            bucket.old_indices.push(old_idx);
+            old_shape[old_idx] = shape_id;
+            old_held[old_idx] = held
+                .iter()
+                .map(|text| old_id_to_idx.get(text.as_str()).copied())
+                .collect();
+        }
+        for (_, value) in rows(arena) {
+            let new_idx = new_cursor;
+            new_cursor += 1;
+            let mut held = Vec::new();
+            let shape = placeheld(&compared(value), map, &open, &mut held).to_string();
+            new_shape[new_idx] = by_shape.get(&shape).copied();
+            new_held[new_idx] = held
+                .iter()
+                .map(|text| new_id_to_idx.get(text.as_str()).copied())
+                .collect();
+        }
+    }
+
+    // Build reverse index `(shape_id, slot_idx, old_ref) -> old_indices` only
+    // for large uniform buckets so they narrow in O(|neighbor domain|) time.
+    let mut rev = HashMap::<(usize, usize, usize), OneOrMany>::new();
+    for (shape_id, bucket) in shapes.iter().enumerate() {
+        if bucket.old_indices.len() <= BUCKET_THRESHOLD || bucket.uniform_held_len.is_none() {
+            continue;
+        }
+        for &old_idx in &bucket.old_indices {
+            for (slot_idx, &ref_old) in old_held[old_idx].iter().enumerate() {
+                if let Some(target) = ref_old {
+                    rev.entry((shape_id, slot_idx, target))
+                        .and_modify(|entry| entry.push(old_idx))
+                        .or_insert(OneOrMany::One(old_idx));
+                }
+            }
+        }
+    }
+
+    let mut dependents: Vec<Vec<(usize, usize)>> = vec![Vec::new(); new_ids.len()];
+    let mut domain: Vec<Domain> = Vec::with_capacity(n_new);
+    let mut queue = VecDeque::<usize>::new();
+    let mut in_queue = vec![false; new_ids.len()];
+    let mut bucket_count = 0usize;
+
+    for new_idx in 0..n_new {
+        if let Some(shape_id) = new_shape[new_idx] {
+            for (slot_idx, &ref_new) in new_held[new_idx].iter().enumerate() {
+                if let Some(u) = ref_new {
+                    dependents[u].push((new_idx, slot_idx));
+                }
+            }
+            let bucket = &shapes[shape_id];
+            if bucket.uniform_held_len == Some(new_held[new_idx].len()) {
+                if new_held[new_idx].iter().any(Option::is_none) {
+                    domain.push(Domain::Explicit(Vec::new()));
+                    in_queue[new_idx] = true;
+                    queue.push_back(new_idx);
+                } else if bucket.old_indices.len() <= BUCKET_THRESHOLD {
+                    domain.push(Domain::Explicit(bucket.old_indices.clone()));
+                    in_queue[new_idx] = true;
+                    queue.push_back(new_idx);
+                } else {
+                    domain.push(Domain::Bucket(shape_id));
+                    bucket_count += 1;
+                }
+            } else {
+                let mut init = bucket.old_indices.clone();
+                init.retain(|&old_idx| {
+                    new_held[new_idx]
+                        .iter()
+                        .zip(&old_held[old_idx])
+                        .all(|(hn, ho)| hn.is_some() && ho.is_some())
+                });
+                domain.push(Domain::Explicit(init));
+                in_queue[new_idx] = true;
+                queue.push_back(new_idx);
+            }
+        } else {
+            domain.push(Domain::Explicit(Vec::new()));
+            in_queue[new_idx] = true;
+            queue.push_back(new_idx);
+        }
+    }
+
+    let mut bucket_shape_filter = HashMap::<(usize, usize, usize), Option<Vec<usize>>>::new();
+    loop {
+        while let Some(u) = queue.pop_front() {
+            in_queue[u] = false;
+            let allowed = match &domain[u] {
+                Domain::Explicit(list) => list.clone(),
+                Domain::Bucket(_) => continue,
+            };
+            for &(a, slot_idx) in &dependents[u] {
+                let changed = match &mut domain[a] {
+                    Domain::Explicit(cur) => {
+                        if cur.is_empty() {
+                            false
+                        } else if allowed.is_empty() {
+                            let before = cur.len();
+                            cur.retain(|&old_idx| slot_idx >= old_held[old_idx].len());
+                            cur.len() < before
+                        } else {
+                            let before = cur.len();
+                            cur.retain(|&old_idx| match old_held[old_idx].get(slot_idx) {
+                                None => true,
+                                Some(&Some(v)) => {
+                                    if allowed.len() == 1 {
+                                        v == allowed[0]
+                                    } else {
+                                        allowed.binary_search(&v).is_ok()
+                                    }
+                                }
+                                Some(&None) => false,
+                            });
+                            cur.len() < before
+                        }
+                    }
+                    Domain::Bucket(shape_id) => {
+                        let shape_id = *shape_id;
+                        if allowed.is_empty() {
+                            domain[a] = Domain::Explicit(Vec::new());
+                            bucket_count -= 1;
+                            true
+                        } else {
+                            let total: usize = allowed
+                                .iter()
+                                .map(|&v| {
+                                    rev.get(&(shape_id, slot_idx, v)).map_or(0, OneOrMany::len)
+                                })
+                                .sum();
+                            if total == 0 {
+                                domain[a] = Domain::Explicit(Vec::new());
+                                bucket_count -= 1;
+                                true
+                            } else if total < shapes[shape_id].old_indices.len() {
+                                let mut next = Vec::with_capacity(total);
+                                for &v in &allowed {
+                                    if let Some(list) = rev.get(&(shape_id, slot_idx, v)) {
+                                        next.extend_from_slice(list.as_slice());
+                                    }
+                                }
+                                if allowed.len() > 1 {
+                                    next.sort_unstable();
+                                }
+                                domain[a] = Domain::Explicit(next);
+                                bucket_count -= 1;
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                    }
+                };
+                if changed && !in_queue[a] {
+                    in_queue[a] = true;
+                    queue.push_back(a);
+                }
+            }
+        }
+        if bucket_count == 0 {
+            break;
+        }
+        let mut any_enqueued = false;
+        for a in 0..n_new {
+            if new_shape[a].is_none() {
+                continue;
+            }
+            for (slot_idx, &ref_new) in new_held[a].iter().enumerate() {
+                let Some(u) = ref_new else {
+                    continue;
+                };
+                let Domain::Bucket(target_shape) = domain[u] else {
+                    continue;
+                };
+                let changed = match &mut domain[a] {
+                    Domain::Explicit(cur) => {
+                        let before = cur.len();
+                        cur.retain(|&old_idx| match old_held[old_idx].get(slot_idx) {
+                            None => true,
+                            Some(&Some(v)) => old_shape[v] == target_shape,
+                            Some(&None) => false,
+                        });
+                        cur.len() < before
+                    }
+                    Domain::Bucket(shape_id) => {
+                        let shape_id = *shape_id;
+                        let filtered = bucket_shape_filter
+                            .entry((shape_id, slot_idx, target_shape))
+                            .or_insert_with(|| {
+                                let all = &shapes[shape_id].old_indices;
+                                let matches_all = all.iter().all(|&old_idx| {
+                                    match old_held[old_idx].get(slot_idx) {
+                                        None => true,
+                                        Some(&Some(v)) => old_shape[v] == target_shape,
+                                        Some(&None) => false,
+                                    }
+                                });
+                                if matches_all {
+                                    None
+                                } else {
+                                    Some(
+                                        all.iter()
+                                            .copied()
+                                            .filter(|&old_idx| {
+                                                match old_held[old_idx].get(slot_idx) {
+                                                    None => true,
+                                                    Some(&Some(v)) => old_shape[v] == target_shape,
+                                                    Some(&None) => false,
+                                                }
+                                            })
+                                            .collect(),
+                                    )
+                                }
+                            });
+                        if let Some(next) = filtered {
+                            domain[a] = Domain::Explicit(next.clone());
+                            bucket_count -= 1;
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                };
+                if changed && !in_queue[a] {
+                    in_queue[a] = true;
+                    queue.push_back(a);
+                    any_enqueued = true;
+                }
+            }
+        }
+        if !any_enqueued {
+            break;
+        }
+    }
+
+    // Greedy selection in sorted `new_id` order, preserving exact tie-breaking.
+    let mut order = (0..n_new)
+        .filter(|&idx| new_shape[idx].is_some())
+        .collect::<Vec<_>>();
+    order.sort_unstable_by(|&a, &b| new_ids[a].cmp(new_ids[b]));
+    let mut taken = old_ids
+        .iter()
+        .map(|id| used.contains(*id))
+        .collect::<Vec<_>>();
+    let mut bucket_cursor = vec![0usize; shapes.len()];
+    let mut chosen: Vec<Option<usize>> = vec![None; new_ids.len()];
+    for new_idx in order {
+        let picked = match &domain[new_idx] {
+            Domain::Explicit(cur) => cur.iter().copied().find(|&old_idx| !taken[old_idx]),
+            Domain::Bucket(shape_id) => {
+                let all = &shapes[*shape_id].old_indices;
+                let cursor = &mut bucket_cursor[*shape_id];
+                while *cursor < all.len() && taken[all[*cursor]] {
+                    *cursor += 1;
+                }
+                if *cursor < all.len() {
+                    let old_idx = all[*cursor];
+                    *cursor += 1;
+                    Some(old_idx)
+                } else {
+                    None
+                }
+            }
+        };
+        if let Some(old_idx) = picked {
+            chosen[new_idx] = Some(old_idx);
+            taken[old_idx] = true;
+        }
+    }
+
+    // Prune any chosen pair whose references are not all chosen consistently.
+    let is_chosen_consistent = |chosen: &[Option<usize>], new_idx: usize, old_idx: usize| {
+        new_held[new_idx]
+            .iter()
+            .zip(&old_held[old_idx])
+            .all(|(h_new, h_old)| match (h_new, h_old) {
+                (Some(u), Some(v)) => chosen[*u] == Some(*v),
+                _ => false,
+            })
+    };
+    let mut drop_queue = Vec::<usize>::new();
+    let mut in_drop = vec![false; new_ids.len()];
+    for new_idx in 0..n_new {
+        if let Some(old_idx) = chosen[new_idx] {
+            if !is_chosen_consistent(&chosen, new_idx, old_idx) {
+                in_drop[new_idx] = true;
+                drop_queue.push(new_idx);
+            }
+        }
+    }
+    while let Some(new_idx) = drop_queue.pop() {
+        in_drop[new_idx] = false;
+        let Some(old_idx) = chosen[new_idx] else {
+            continue;
+        };
+        if is_chosen_consistent(&chosen, new_idx, old_idx) {
+            continue;
+        }
+        chosen[new_idx] = None;
+        for &(dep, _) in &dependents[new_idx] {
+            if chosen[dep].is_some() && !in_drop[dep] {
+                in_drop[dep] = true;
+                drop_queue.push(dep);
+            }
+        }
+    }
+    for (new_idx, picked) in chosen.into_iter().enumerate() {
+        if let Some(old_idx) = picked {
+            if used.insert(old_ids[old_idx].to_owned()) {
+                map.insert(new_ids[new_idx].to_owned(), old_ids[old_idx].to_owned());
+            }
+        }
+    }
 }
 
 /// Restate the model-class and design records that name a record the pass

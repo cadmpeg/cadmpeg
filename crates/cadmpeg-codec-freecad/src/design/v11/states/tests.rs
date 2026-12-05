@@ -173,6 +173,25 @@ fn an_empty_base_shares_nothing() {
     assert!(state.renamed.iter().all(|(old, new)| old == new));
 }
 
+#[test]
+fn carrier_content_maps_references_and_excludes_source_and_producer_link() {
+    use std::collections::HashMap;
+
+    let value = cadmpeg_core::json!({"source_object": "source", "geometry": ["new", 1]});
+    let producer =
+        cadmpeg_core::json!({"source_object": "source", "surface": "new", "basis": "new"});
+    let map = HashMap::from([("new".to_owned(), "old".to_owned())]);
+    let content = super::content(&value, Some(&vec![("surface", &producer)]), &map);
+    let expected = cadmpeg_core::json!([
+        {"geometry": ["old", 1]},
+        ["{\"basis\":\"old\"}"]
+    ]);
+    assert_eq!(
+        json::from_slice::<serde_json::Value>(content.as_bytes()).unwrap(),
+        expected
+    );
+}
+
 fn decode(name: &str) -> CadIr {
     let bytes = std::fs::read(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -275,4 +294,56 @@ fn the_appearance_of_a_shape_outside_the_current_geometry_is_a_loss() {
             }
         }
     }
+}
+
+#[test]
+fn coupled_records_share_equal_self_referencing_shapes_in_id_order() {
+    use std::collections::{BTreeMap, HashMap, HashSet};
+
+    let mut old = BTreeMap::new();
+    let mut new = Vec::new();
+    for index in 0..300 {
+        let old_id = format!("old-{index:03}");
+        let new_id = format!("new-{index:03}");
+        old.insert(old_id.clone(), cadmpeg_core::json!({"next": old_id}));
+        new.push((new_id.clone(), cadmpeg_core::json!({"next": new_id})));
+    }
+    let base = Resolved {
+        arenas: BTreeMap::from([("loops", old)]),
+        ..Resolved::default()
+    };
+    let records = BTreeMap::from([("loops", new)]);
+    let mut map = HashMap::new();
+    let mut used = HashSet::new();
+    super::match_coupled(&records, &base, &mut map, &mut used);
+    assert_eq!(map.len(), 300);
+    for index in 0..300 {
+        assert_eq!(map[&format!("new-{index:03}")], format!("old-{index:03}"));
+    }
+}
+
+#[test]
+fn coupled_record_matching_prunes_references_to_unmatched_shapes() {
+    use std::collections::{BTreeMap, HashMap, HashSet};
+
+    let base = Resolved {
+        arenas: BTreeMap::from([(
+            "loops",
+            BTreeMap::from([
+                ("old-a".into(), cadmpeg_core::json!({"next": "old-b"})),
+                ("old-b".into(), cadmpeg_core::json!({"kind": "original"})),
+            ]),
+        )]),
+        ..Resolved::default()
+    };
+    let records = BTreeMap::from([(
+        "loops",
+        vec![
+            ("new-a".into(), cadmpeg_core::json!({"next": "new-b"})),
+            ("new-b".into(), cadmpeg_core::json!({"kind": "changed"})),
+        ],
+    )]);
+    let mut map = HashMap::new();
+    super::match_coupled(&records, &base, &mut map, &mut HashSet::new());
+    assert!(map.is_empty());
 }
