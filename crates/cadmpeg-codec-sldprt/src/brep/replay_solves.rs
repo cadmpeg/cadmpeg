@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Exact geometry solves shared by states of one replayed partition site.
+//! Exact geometry solves that the decode of the current state and the
+//! replay of the saved states share.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -130,7 +131,9 @@ impl ReplaySolves {
     /// a full budget evicts them, least recent state first.
     pub(crate) fn next_state(&self) {
         for budget in [&self.fits, &self.edges] {
-            budget.state.set(budget.state.get().saturating_add(1));
+            if let Some(state) = budget.state.get().checked_add(1) {
+                budget.state.set(state);
+            }
         }
     }
 
@@ -548,12 +551,16 @@ impl Budget {
             return run();
         };
         let state = self.state.get();
-        if let Some(entry) = memo.borrow().0.get(&key) {
-            if ctx.accept_trace(&entry.trace) {
+        let reused = memo.borrow().0.get(&key).map(|entry| {
+            ctx.accept_trace(&entry.trace).then(|| {
                 entry.used.set(state);
-                return Ok(entry.result.clone());
-            }
-            return run();
+                entry.result.clone()
+            })
+        });
+        match reused {
+            Some(Some(result)) => return Ok(result),
+            Some(None) => return run(),
+            None => {}
         }
         let (result, trace) = ctx.record_trace(run);
         let result = result?;
