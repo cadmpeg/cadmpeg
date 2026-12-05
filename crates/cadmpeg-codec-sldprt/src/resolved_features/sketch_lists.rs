@@ -4,8 +4,7 @@
 //! An `sgSketch` object writes a 14-byte header (a little-endian u32 point
 //! count *N*, u16 `0`, a u16, u16 `0` and a little-endian u32), *N* point
 //! records, a little-endian u32 and its curve lists. In a curve record whose
-//! selector has bit 0 clear, other than the current-prefix 92-byte
-//! selector-4 line with locus `05 00 01 00` that §2 reads, the endpoint and
+//! selector has bit 0 clear, on either locus, the endpoint and
 //! centre fields are zero-based indices into the point records of its own
 //! sketch, and the sense word selects a line, a counterclockwise arc or a
 //! clockwise arc. A curve record of state `0` stands outside the sketch's
@@ -13,7 +12,7 @@
 //! from the record (`docs/formats/sldprt.md` §2, "A marker whose record is a
 //! point record or a curve record").
 
-use super::{SKETCH_ANGLE_TOLERANCE, SKETCH_MARKER};
+use super::SKETCH_ANGLE_TOLERANCE;
 use crate::brep::graph::LINEAR_RESOLUTION_MM;
 use crate::design_read::sketches::{SketchGeometry, SketchGeometryDefinition};
 use crate::layout::{
@@ -448,8 +447,7 @@ fn framed_curve(payload: &[u8], offset: usize) -> Option<(usize, FramedCurve)> {
 
 /// The form of the curve record at `offset`, in either head layout, when its
 /// selector has bit 0 clear: a line when the low half of its sense word is
-/// `0`, its endpoint indices differ and it is not the object-index line that
-/// §2 reads ([`object_index_line`]), and an arc when the word is `1` or `-1`
+/// `0` and its endpoint indices differ, and an arc when the word is `1` or `-1`
 /// and the centre index is followed by i32 `-2`.
 pub(super) fn curve_form(payload: &[u8], offset: usize) -> Option<CurveForm> {
     let fields = curve_fields(payload, offset)?;
@@ -474,11 +472,7 @@ pub(super) fn curve_form(payload: &[u8], offset: usize) -> Option<CurveForm> {
             counterclockwise: sense == COUNTERCLOCKWISE,
         });
     }
-    (sense & LINE_TYPE_MASK == 0
-        && start != end
-        && !(object_index_line(payload, offset, fields, selector)
-            && super::endpoints::wide_indexed_curve_endpoint_indices(payload, offset).is_some()))
-    .then_some(CurveForm::Line { start, end })
+    (sense & LINE_TYPE_MASK == 0 && start != end).then_some(CurveForm::Line { start, end })
 }
 
 /// Whether the record at `offset` has locus `05 00 01 00` at +23.
@@ -488,19 +482,6 @@ fn object_index_locus(payload: &[u8], offset: usize) -> bool {
             .and_then(|end| payload.get(at..end))
             == Some(&OBJECT_INDEX_LOCUS)
     })
-}
-
-/// Whether the record at `offset` is a current-prefix 92-byte line with
-/// selector `4` and locus `05 00 01 00`, whose endpoint values plus one are
-/// object indices of point markers when §2 reads it.
-fn object_index_line(payload: &[u8], offset: usize, fields: usize, selector: u16) -> bool {
-    let prefix_end = offset.checked_add(SKETCH_MARKER.len());
-    let end = offset.checked_add(line::RECORD_ID + size_of::<u32>());
-    selector == 4
-        && Some(fields) == offset.checked_add(CURRENT_FIELDS)
-        && prefix_end.and_then(|end| payload.get(offset..end)) == Some(SKETCH_MARKER)
-        && object_index_locus(payload, offset)
-        && end.is_some_and(|end| end == payload.len() || record_head(payload, end))
 }
 
 /// The loss of a curve record on locus `05 00 01 00` that [`curve_form`]
