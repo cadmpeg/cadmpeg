@@ -19,7 +19,7 @@ use cadmpeg_ir::scalar::NonZeroReal;
 use cadmpeg_ir::units::OrthonormalFrame3;
 use cadmpeg_ir::units::{FinitePoint2, FinitePoint3};
 
-use super::blend_fit::{self, BlendFit, FitFailure, KeyAliases, Side};
+use super::blend_fit::{self, BlendFit, FitFailure, KeyAliases, Side, SolvedSpines};
 use super::blend_surface::{self, BlendCache, BlendInputs, SolvedBlend};
 use super::chart_refine::{self, RefinedChart, Support};
 use super::graph::{
@@ -192,9 +192,10 @@ impl ReplaySolves {
         sides: [Side<'_, '_>; 2],
         signed_radius: f64,
         vertices: &[Point3],
+        solved_spines: &SolvedSpines,
     ) -> Result<Result<BlendFit, FitFailure>, CodecError> {
         let Some(solves) = solves else {
-            return blend_fit::fit(ctx, spine, sides, signed_radius, vertices);
+            return blend_fit::fit(ctx, spine, sides, signed_radius, vertices, solved_spines);
         };
         let key = (|| {
             let mut key = InputKey::default();
@@ -211,7 +212,7 @@ impl ReplaySolves {
             ctx,
             &solves.rolling,
             key,
-            || blend_fit::fit(ctx, spine, sides, signed_radius, vertices),
+            || blend_fit::fit(ctx, spine, sides, signed_radius, vertices, solved_spines),
             |fit| surface_bytes(fit.as_ref().ok().map(|fit| &fit.surface)),
         )
     }
@@ -694,7 +695,7 @@ impl InputKey {
         Some(key)
     }
 
-    fn bytes(&self) -> u64 {
+    pub(super) fn bytes(&self) -> u64 {
         u64_from_index(self.0.capacity()) * u64_from_index(std::mem::size_of::<u64>())
     }
 

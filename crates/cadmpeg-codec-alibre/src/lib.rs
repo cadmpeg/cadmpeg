@@ -9,7 +9,7 @@
 //! of datums, sketches, features, and parameters.
 //!
 //! <!-- generated: capability alibre -->
-//! Support: L3 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#alibre-design-ad_prt)).
+//! Support: L4 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#alibre-design-ad_prt)).
 //! <!-- /generated: capability alibre -->
 
 mod container;

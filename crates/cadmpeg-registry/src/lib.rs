@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Format registration and composed document checks for library consumers.
+//! Format catalog, content-based detection, container inspection, encoder
+//! construction, compiled dialect registries, and composed document validation.
 //!
-//! Detection and inspection use the input catalogue. Encoder targets and
-//! dialect support use the compiled registries. The reproduction API lives in
-//! [`repro`]. Composed validation also serves the CLI.
+//! Use [`InputCatalog`] and [`resolve_and_inspect_with`] to identify and
+//! inspect CAD files, [`build_encoder`] to construct enabled writers,
+//! [`headline_level`] and [`dialect_table`] to query compiled support metadata,
+//! [`check_with_context`] for composed validation, and [`repro`] for
+//! reproduction bundles.
 
 mod catalog;
 mod descriptors;
