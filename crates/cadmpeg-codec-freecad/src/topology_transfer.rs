@@ -32,7 +32,7 @@ use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal};
 use cadmpeg_ir::scalar::{PositiveLength, PositiveReal};
 use cadmpeg_ir::tessellation::{Meshed, Tessellation};
 use cadmpeg_ir::topology::{
-    Body, BodyKind, Coedge, Edge, Face, Loop, Point, Region, Sense, Shell, Vertex,
+    Body, BodyKind, Coedge, Edge, Face, Loop, Point, Region, Sense, Shell, ShellMember, Vertex,
 };
 use cadmpeg_ir::transform::{Transform, Transform2};
 use cadmpeg_ir::units::NonzeroPoint2;
@@ -157,6 +157,11 @@ pub(crate) fn transfer(
         occurrences.extend(builder.occurrences);
         losses.extend(builder.losses);
         starts.keep_first(ir, payload, losses);
+        retain_wire_owners(
+            &mut ir.geometry.shells[starts.shells..],
+            &ir.geometry.coedges[starts.coedges..],
+            losses,
+        );
     }
     close_radial_rings(&mut ir.geometry.coedges);
     let referenced_pcurves = referenced_pcurve_ids(&ir.geometry.coedges);
@@ -2572,6 +2577,26 @@ fn retain_wire_edges(coedges: &[Coedge], edges: &mut Vec<EdgeId>) {
     let boundary: HashSet<_> = coedges.iter().map(|coedge| &coedge.edge).collect();
     let mut retained = HashSet::new();
     edges.retain(|edge| !boundary.contains(edge) && retained.insert(edge.clone()));
+}
+
+fn retain_wire_owners(shells: &mut [Shell], coedges: &[Coedge], losses: &mut Vec<LossNote>) {
+    let boundary: HashSet<_> = coedges.iter().map(|coedge| &coedge.edge).collect();
+    let mut owned = HashSet::new();
+    for shell in shells {
+        shell.members.retain(|member| {
+            let ShellMember::WireEdge { id } = member else {
+                return true;
+            };
+            if !boundary.contains(id) && owned.insert(id.clone()) {
+                return true;
+            }
+            losses.push(FreecadLossCode::TopologyWireOwnershipRetained.note(format!(
+                "shell {} edge {id} retains additional wire incidence natively; boundary ownership or the first wire owner supplies neutral ownership",
+                shell.id,
+            )));
+            false
+        });
+    }
 }
 
 fn is_boundary(orientation: TextOrientation) -> bool {
