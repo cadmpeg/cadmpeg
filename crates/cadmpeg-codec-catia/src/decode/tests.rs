@@ -419,3 +419,41 @@ fn unresolved_outer_stream_identity_withholds_every_modeling_graph() {
         loss.code == crate::loss::CatiaLossCode::HistoryModelingScopeUnresolved.kind()
     }));
 }
+
+#[test]
+fn wire_replacement_reports_standard_vertices_and_points_not_transferred() {
+    let bytes = crate::test_support::test_container::standard_catpart_from_streams(
+        &[],
+        &crate::test_support::test_b2::b2_line_profile_stream(),
+    );
+    crate::test_support::with_service_context(|ctx| {
+        let scan = crate::container::scan_bytes(ctx, bytes).expect("complete container");
+        let fallback = crate::families::try_decode_wire_fallback(
+            ctx,
+            &scan,
+            &mut crate::nurbs::LaneRefusals::new(),
+        )
+        .expect("wire decode")
+        .expect("wire result");
+        let mut standard = cadmpeg_ir::CadIr::empty();
+        standard.geometry.points = fallback.ir.geometry.points.clone();
+        standard.geometry.vertices = fallback.ir.geometry.vertices.clone();
+        assert_eq!(standard.geometry.vertices.len(), 2);
+        assert_eq!(standard.geometry.points.len(), 2);
+        assert!(standard.geometry.faces.is_empty());
+        assert!(standard.geometry.edges.is_empty());
+        assert!(standard.geometry.surfaces.is_empty());
+        let output = super::replace_standard_with_wire(&standard, fallback);
+        assert_eq!(output.ir.geometry.edges.len(), 1);
+        let notes: Vec<_> = output
+            .report
+            .losses
+            .iter()
+            .filter(|note| {
+                note.code == crate::loss::CatiaLossCode::GeometryBrepNotTransferred.kind()
+            })
+            .collect();
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].message, "Wire fallback replaced the standard result; 2 standard vertices and 2 standard points were not transferred.");
+    });
+}

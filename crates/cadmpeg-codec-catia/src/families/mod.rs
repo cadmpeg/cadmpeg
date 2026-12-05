@@ -113,3 +113,11 @@ pub(crate) const ROUTES: &[Route] = &[
         standard_face_population: false,
     },
 ];
+
+pub(crate) fn try_decode_wire_fallback(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan,
+    refusal: &mut crate::nurbs::LaneRefusals,
+) -> Result<Option<FamilyOutput>, CodecError> {
+    freeform::try_decode_freeform_surfaces(ctx, scan, refusal)
+}
