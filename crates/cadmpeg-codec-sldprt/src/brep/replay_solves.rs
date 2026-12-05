@@ -226,15 +226,19 @@ impl ReplaySolves {
             key.numbers(&range)?;
             Some(key)
         })();
-        solves.solve(ctx, &solves.edge_pcurves, key, run, |resolution| {
-            Some(match resolution {
+        solves.solve(
+            ctx,
+            &solves.edge_pcurves,
+            key,
+            run,
+            |resolution| match resolution {
                 Ok(
                     NurbsPcurveResolution::Exact(geometry)
                     | NurbsPcurveResolution::Cache { geometry, .. },
                 ) => pcurve_bytes(geometry),
-                _ => 0,
-            })
-        })
+                _ => Some(0),
+            },
+        )
     }
 
     /// The pcurve of an intersection edge on one of its supports, with the
@@ -302,7 +306,7 @@ impl ReplaySolves {
             let pcurve = derived
                 .pcurve
                 .as_ref()
-                .map_or(0, |(geometry, _, _)| pcurve_bytes(geometry));
+                .map_or(Some(0), |(geometry, _, _)| pcurve_bytes(geometry))?;
             pcurve.checked_add(u64_from_index(refusals))
         })?;
         *sinks.solver_capped |= derived.capped;
@@ -461,13 +465,12 @@ fn surface_bytes(surface: Option<&NurbsSurface>) -> Option<u64> {
 
 /// The heap a NURBS pcurve holds: its knots and, at most, as many
 /// homogeneous poles.
-fn pcurve_bytes(geometry: &PcurveGeometry) -> u64 {
+fn pcurve_bytes(geometry: &PcurveGeometry) -> Option<u64> {
     match geometry {
-        PcurveGeometry::Nurbs { nurbs } => {
-            let knots = std::mem::size_of_val(nurbs.knots().as_slice());
-            u64_from_index(knots.saturating_mul(4))
-        }
-        _ => 0,
+        PcurveGeometry::Nurbs { nurbs } => std::mem::size_of_val(nurbs.knots().as_slice())
+            .checked_mul(4)
+            .map(u64_from_index),
+        _ => Some(0),
     }
 }
 
