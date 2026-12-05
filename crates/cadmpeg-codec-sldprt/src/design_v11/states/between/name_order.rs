@@ -5,9 +5,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_ir::design::evaluation::Evaluation;
 use cadmpeg_ir::design::feature::Feature;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::{NameEntry, TopoName};
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::loss::SldprtLossCode;

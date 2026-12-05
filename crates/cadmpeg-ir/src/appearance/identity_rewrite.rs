@@ -23,7 +23,7 @@ rewrite_enum!(AppearanceTarget, []; {
     Record {arena, id},
     Unresolved,
 });
-rewrite_scalar!(AppearancePrecedence);
+rewrite_enum!(AppearancePrecedence, []; {Outer, Nearest});
 rewrite_enum!(TextureAssetId, []; {
     Guid(field0),
     Asset(field0),

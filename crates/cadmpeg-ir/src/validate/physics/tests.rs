@@ -7,7 +7,7 @@ use crate::report::check::Check;
 use crate::validate::validate_neutral;
 
 fn referential_findings(ir: &crate::CadIr) -> Vec<String> {
-    validate_neutral(ir, Vec::new())
+    validate_neutral(ir)
         .expect("validate the neutral model")
         .findings
         .into_iter()

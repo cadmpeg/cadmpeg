@@ -53,6 +53,40 @@ impl Hasher for IdentityHasher {
 /// Builds the fast deterministic hasher of identity tables.
 pub type FastBuildHasher = BuildHasherDefault<IdentityHasher>;
 
+/// [`IdentityHasher`] with a final mix, so that the low bits by which a hash
+/// table places a key depend on every byte of the identity.
+#[derive(Default)]
+pub(crate) struct MixedIdentityHasher(IdentityHasher);
+
+impl Hasher for MixedIdentityHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        let hash = self.0.finish();
+        let folded = hash ^ (hash >> 32);
+        // wrapping-exception: 64-bit multiplicative hash mixing operates modulo 2^64
+        let mixed = folded.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        mixed ^ (mixed >> 29)
+    }
+
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        self.0.write(bytes);
+    }
+
+    #[inline]
+    fn write_u64(&mut self, value: u64) {
+        self.0.write_u64(value);
+    }
+
+    #[inline]
+    fn write_usize(&mut self, value: usize) {
+        self.0.write_usize(value);
+    }
+}
+
+/// Builds [`MixedIdentityHasher`].
+pub(crate) type MixedBuildHasher = BuildHasherDefault<MixedIdentityHasher>;
+
 /// Membership query over a set of identities.
 pub(crate) trait IdentitySet {
     fn contains(&self, id: &str) -> bool;
@@ -101,10 +135,6 @@ impl<T> Slots<T> {
 
     fn last_mut(&mut self) -> &mut T {
         self.later.last_mut().unwrap_or(&mut self.first)
-    }
-
-    fn iter(&self) -> impl Iterator<Item = &T> {
-        std::iter::once(&self.first).chain(&self.later)
     }
 }
 
@@ -195,11 +225,6 @@ impl<'ir, T> BorrowedIdentities<'ir, T> {
         self.len
     }
 
-    /// Yield one value per slot in unspecified iteration order.
-    pub(crate) fn values(&self) -> impl Iterator<Item = &T> {
-        self.slots.values().flat_map(Slots::iter)
-    }
-
     /// Yield one identity per slot, including duplicates, in unspecified iteration order.
     pub(crate) fn identities(&self) -> impl Iterator<Item = &'ir str> + '_ {
         self.slots
@@ -256,7 +281,6 @@ mod tests {
         assert_eq!(index.insert(id, 3), Some(2));
         *index.get_mut(id).unwrap() = 4;
         assert_eq!(index.get(id), Some(&4));
-        assert_eq!(index.values().copied().collect::<Vec<_>>(), [1, 4]);
         assert_eq!(index.len(), 2);
         assert_eq!(index.insert("test:model:point#new", 5), None);
         assert_eq!(index.match_count("test:model:point#new"), 1);
@@ -326,7 +350,6 @@ mod tests {
             }
         });
         assert_eq!(index.len(), COUNT + 6);
-        assert_eq!(index.values().count(), COUNT + 6);
         assert_eq!(index.identities().count(), COUNT + 6);
         assert_eq!(index.get_unique(&ids[1]), Some(&1));
         for value in duplicates {

@@ -8,7 +8,7 @@ use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::test_support::extrusion::{extrusion, travel};
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::sketches::SketchId;
+use cadmpeg_ir::design::ids::SketchId;
 
 const LINEAR_TOLERANCE: f64 = 1.0e-8;
 const ANGULAR_TOLERANCE: f64 = 1.0e-9;
