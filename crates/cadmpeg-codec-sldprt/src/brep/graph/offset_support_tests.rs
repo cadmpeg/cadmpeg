@@ -316,3 +316,5 @@ fn offset_support_alias_keeps_a_resolved_sweep_with_chart_boundaries() {
     face.loops = vec![(6, vec![7])];
     assert!(sweep_face_can_alias(&ctx, &face, &tables, &carriers, &HashSet::from([8])).unwrap());
 }
+
+mod zero_offset_tests;
