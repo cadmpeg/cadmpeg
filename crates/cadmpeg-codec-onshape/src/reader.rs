@@ -1037,14 +1037,14 @@ fn studio_in(
 /// Project the design layer of the Part Studio `ir` as one part. A thin
 /// extrude whose design feature the projection refuses keeps its family, and
 /// its note names the refusal.
-fn project_design(
+fn project_design<'a>(
     ctx: &DecodeContext<'_>,
     ir: &mut cadmpeg_ir::CadIr,
     report: &mut Report,
     bar: &RollbackBar,
-    sources: &design::Sources<'_>,
+    sources: &design::Sources<'a>,
     history: &history::History,
-    inputs: &topology::Inputs<'_>,
+    inputs: &topology::Inputs<'a>,
 ) -> Result<(), Error> {
     let mut refused = Vec::new();
     cadmpeg_ir::design::projection::project_layer(
