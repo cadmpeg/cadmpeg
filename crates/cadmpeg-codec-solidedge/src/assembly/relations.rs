@@ -68,6 +68,8 @@ const TANGENT_TAIL: u32 = 4;
 const ENTRY_MARK: u8 = 0;
 /// Bit of a planar relation's flags that marks opposed plane normals (§9.7).
 const OPPOSED_FLAG: u32 = 0x2;
+/// High byte of a point relation's flags, the byte a range limit changes (§9.9).
+const POINT_RANGE_BYTE: u32 = 0xFF00_0000;
 /// Largest deviation of a stored `1` from `1`.
 const EPS_UNIT: f64 = 1e-9;
 /// Largest deviation of a ground relation's placement from the occurrence's.
@@ -164,6 +166,9 @@ struct RelationRecord {
     /// The gear mode byte; each gear mode stores another value.
     #[serde(skip_serializing_if = "Option::is_none")]
     mode: Option<u32>,
+    /// Whether a point relation has a range limit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    range: Option<bool>,
 }
 
 /// A relation read from its object.
@@ -528,7 +533,14 @@ fn placement(
                 u32::from(bytes[assembly_point::SELECTOR_FIRST]),
                 u32::from(bytes[assembly_point::SELECTOR_SECOND]),
             ]);
-            record.flags = Some(word(bytes, assembly_point::FLAGS)?);
+            let flags = word(bytes, assembly_point::FLAGS)?;
+            record.range = Some(flags & POINT_RANGE_BYTE != 0);
+            record.flags = Some(flags);
+            notes.push(
+                "the high byte of the flags is read as the range switch, set when nonzero; \
+                 its stored values are not settled"
+                    .into(),
+            );
         }
         GEAR_CLASS => {
             check_len(bytes, assembly_gear::LEN, "gear relation")?;

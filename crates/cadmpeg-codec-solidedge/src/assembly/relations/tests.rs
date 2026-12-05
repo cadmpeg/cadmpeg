@@ -599,11 +599,40 @@ fn point_connect_keeps_operand_selectors() {
         },
     ]);
     let records = records(&result);
-    assert_eq!(count(&result, "assembly.relation-unread"), 0);
+    assert_eq!(count(&result, "assembly.relation-unread"), 1);
     assert_eq!(records[1]["kind"], "point");
     assert_eq!(records[1]["selectors"], cadmpeg_core::json!([7, 9]));
     assert_eq!(records[1]["operands"][0]["reference"], SECOND);
     assert_eq!(records[1]["operands"][1]["pick"], PICKS[1]);
+}
+
+#[test]
+fn point_range_reads_the_high_flag_byte_under_a_loss() {
+    for (flags, range) in [
+        (0x0000_1234, false),
+        (0x0100_1234, true),
+        (0x8000_0000, true),
+    ] {
+        let result = decode(&[
+            ground_first(),
+            RelationSpec::Point {
+                id: 35,
+                operands: [SECOND, FIRST],
+                picks: PICKS,
+                selectors: [7, 9],
+                flags,
+            },
+        ]);
+        let records = records(&result);
+        assert_eq!(records[1]["range"], range);
+        assert_eq!(records[1]["flags"], flags);
+        assert_eq!(count(&result, "assembly.relation-unread"), 1);
+        assert!(result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.message.contains("range switch")));
+    }
 }
 
 #[test]

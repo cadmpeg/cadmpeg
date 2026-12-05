@@ -805,6 +805,18 @@ plane and axis targets use this class. The `u32` at offset 30 holds flags.
 A change of only the key point of the first operand, from the start point
 to the end point of an edge, changes only the selector byte at offset 16.
 
+A range limit on a point relation changes byte 33, the high byte of the
+flags. The limit values are in a `CLSID_JDim` object of the same cluster, not
+in the relation object. Two saves of the same relation with a range limit can
+differ in byte 57.
+
+| Change | Changed bytes |
+| --- | --- |
+| Range on | byte 33 of the relation object; one `CLSID_JDim` object grows from 466 to 486 bytes, and in its first 466 bytes, bytes 105, 412, 414 and 426 through 434 change; bytes 49 through 64 of one `CLSID_JMembassy` object |
+| One range limit only | bytes 426 through 432 of the 486-byte `CLSID_JDim` object; no byte of the relation object |
+
+The bit of byte 33 and the encoding of the limit are not stated.
+
 ### 9.10 Gear relation
 
 A `CLSID_JAsmGearConstraint` object is 41 bytes long. Its occurrence and pick
