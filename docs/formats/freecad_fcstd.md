@@ -1948,26 +1948,33 @@ all family-required numeric fields are present and finite. Ellipse orientation m
 major-axis angle or a two-component major-axis direction. Bounded ellipses additionally require
 both parameter bounds.
 
-Each sketch conic (circle arc, ellipse, hyperbola, and parabola, full or bounded) stores a
-normal `(NormalX, NormalY, NormalZ)` and `AngleXU`. `AngleXU` turns the conic's X axis about the
+Each sketch conic (circle, circular arc, ellipse, hyperbola, and parabola, full or bounded) stores
+a normal `(NormalX, NormalY, NormalZ)` and `AngleXU`. `AngleXU` turns the conic's X axis about the
 normal from the reference X axis that `gp_Ax2` selects for that normal. The conic's Y axis is the
 normal crossed with its X axis. The reference X axis is `+X` for normal `+Z` and `-X` for normal
 `-Z`. Thus the X axis has sketch angle `AngleXU` for normal `+Z` and `pi - AngleXU` for normal
 `-Z`. For normal `-Z` the Y axis is clockwise from the X axis, so parameter `theta` maps to the
-counterclockwise sketch parameter `-theta` from the conic's X axis, and the stored interval `[StartAngle, EndAngle]` maps
-to the counterclockwise interval `[-EndAngle, -StartAngle]`. For a circular arc, the sketch angles
-are `StartAngle + AngleXU` and `EndAngle + AngleXU` for normal `+Z`, and
-`[pi - AngleXU - EndAngle, pi - AngleXU - StartAngle]` for normal `-Z`. The same rule applies to
-`MajorAngle` (ellipse, hyperbola) and `AxisAngle` (parabola) when `AngleXU` is absent. A
-two-component major-axis direction is a sketch direction; the normal changes only the parameter
-interval. Sketch endpoint positions 1 and 2 select the start and end of the counterclockwise
-interval. An absent `AngleXU` is zero; an absent normal component takes its value in the default
-normal `(0, 0, 1)`. A normal component that is present and is not a finite number, or a normal
-that differs from `(0, 0, 1)` or `(0, 0, -1)` by more than `1e-9` in a component, leaves the
-carrier as a named native geometry record with loss `sketch.native-geometry`.
-`FirstParameter` and `LastParameter` supply bounds when `StartAngle` and `EndAngle` are absent.
-Missing radii, coordinates, orientation, or bounds leave the carrier as a named native geometry record; the decoder does not synthesize zero
-coordinates or full-curve bounds.
+counterclockwise sketch parameter `-theta` from the conic's X axis, and the stored interval
+`[StartAngle, EndAngle]` maps to the counterclockwise interval `[-EndAngle, -StartAngle]`. For a
+circular arc, the sketch angles are `StartAngle + AngleXU` and `EndAngle + AngleXU` for normal
+`+Z`, and `[pi - AngleXU - EndAngle, pi - AngleXU - StartAngle]` for normal `-Z`. For a full
+circle, normal `+Z` and normal `-Z` give the same circle. The axis angle of an ellipse is
+`MajorAngle` when present, else from `AngleXU`, else from the direction `(MajorAxisX, MajorAxisY)`.
+The axis angle of a hyperbola is from `AngleXU` when present, else `MajorAngle`; of a parabola,
+from `AngleXU` when present, else `AxisAngle`. The `gp_Ax2` reflection for normal `-Z` applies
+only to `AngleXU`, the key that `GeomConic::getAngleXU` writes. The decoder reads `MajorAngle`,
+`AxisAngle`, and a two-component major-axis direction as sketch angles or directions, because no
+file under `corpus/` stores these keys with a normal `-Z`. For these keys the normal changes only
+the parameter interval. Sketch endpoint positions 1 and 2 select the start and end of the
+counterclockwise interval. An absent `AngleXU` on a circular arc is zero; an ellipse, hyperbola,
+or parabola with no axis angle or direction stays a named native geometry record. An absent
+normal component takes its value in the default normal `(0, 0, 1)`. A normal component that is
+present and is not a finite number, or a normal that differs from `(0, 0, 1)` or `(0, 0, -1)` by
+more than `1e-9` in a component, leaves the carrier as a named native geometry record with loss
+`sketch.native-geometry`. `FirstParameter` and `LastParameter` supply bounds when `StartAngle` and
+`EndAngle` are absent. Missing radii, coordinates, orientation, or bounds leave the carrier as a
+named native geometry record; the decoder does not synthesize zero coordinates or full-curve
+bounds.
 
 `BSplineCurve` stores `Degree`, `IsPeriodic`, `PolesCount`, and `KnotsCount`.
 Each ordered `Pole` stores `X`, `Y`, `Z`, and `Weight`. Each ordered `Knot` stores a

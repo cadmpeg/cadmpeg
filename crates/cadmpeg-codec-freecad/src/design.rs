@@ -3517,8 +3517,7 @@ fn sketch_geometry(
             ) {
                 let sense = ConicSense::read(attributes)?;
                 let major_angle = number("MajorAngle")
-                    .or_else(|| number("AngleXU"))
-                    .map(|angle| sense.axis_angle(angle))
+                    .or_else(|| number("AngleXU").map(|angle| sense.axis_angle(angle)))
                     .or_else(|| Some(number("MajorAxisY")?.atan2(number("MajorAxisX")?)));
                 let bounds = if matches!(kind, "Part::GeomArcOfEllipse" | "ArcOfEllipse") {
                     number("StartAngle")
@@ -3579,8 +3578,8 @@ fn sketch_geometry(
                     number("CenterX"),
                     number("CenterY"),
                     number("AngleXU")
-                        .or_else(|| number("MajorAngle"))
-                        .map(|angle| sense.axis_angle(angle)),
+                        .map(|angle| sense.axis_angle(angle))
+                        .or_else(|| number("MajorAngle")),
                     number("MajorRadius"),
                     number("MinorRadius"),
                     bounds,
@@ -3615,8 +3614,8 @@ fn sketch_geometry(
                     number("CenterX"),
                     number("CenterY"),
                     number("AngleXU")
-                        .or_else(|| number("AxisAngle"))
-                        .map(|angle| sense.axis_angle(angle)),
+                        .map(|angle| sense.axis_angle(angle))
+                        .or_else(|| number("AxisAngle")),
                     number("Focal"),
                     bounds,
                 ) {
@@ -3631,6 +3630,7 @@ fn sketch_geometry(
                     _ => return None,
                 }
             } else if matches!(kind, "Part::GeomCircle" | "Circle") {
+                ConicSense::read(attributes)?;
                 match (number("CenterX"), number("CenterY"), number("Radius")) {
                     (Some(x), Some(y), Some(radius)) if radius > 0.0 => SketchCurve::Circle {
                         center: Point2::new(x, y),

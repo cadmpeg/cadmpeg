@@ -313,12 +313,33 @@ fn negative_z_conics_match_freecad_frame() {
 #[test]
 fn malformed_or_off_axis_conic_normal_keeps_native_geometry() {
     for kind in [
+        "Part::GeomCircle",
         "Part::GeomArcOfCircle",
         "Part::GeomEllipse",
         "Part::GeomArcOfEllipse",
         "Part::GeomArcOfHyperbola",
         "Part::GeomArcOfParabola",
     ] {
+        let base = conic_attributes(&[
+            ("CenterX", "0"),
+            ("CenterY", "0"),
+            ("Radius", "1"),
+            ("MajorRadius", "2"),
+            ("MinorRadius", "1"),
+            ("Focal", "1"),
+            ("AngleXU", "0.2"),
+            ("StartAngle", "0.1"),
+            ("EndAngle", "0.9"),
+        ]);
+        let mut axial = base.clone();
+        axial.insert("NormalZ".to_owned(), "-1".to_owned());
+        assert!(
+            !matches!(
+                super::super::sketch_geometry(kind, &axial),
+                Ok(SketchCurve::Native { .. }) | Err(_)
+            ),
+            "{kind} with normal -Z"
+        );
         let normals: [&[(&str, &str)]; 7] = [
             &[("NormalZ", "nan")],
             &[("NormalZ", "")],
@@ -329,17 +350,7 @@ fn malformed_or_off_axis_conic_normal_keeps_native_geometry() {
             &[("NormalZ", "-0.5")],
         ];
         for normal in normals {
-            let mut attributes = conic_attributes(&[
-                ("CenterX", "0"),
-                ("CenterY", "0"),
-                ("Radius", "1"),
-                ("MajorRadius", "2"),
-                ("MinorRadius", "1"),
-                ("Focal", "1"),
-                ("AngleXU", "0.2"),
-                ("StartAngle", "0.1"),
-                ("EndAngle", "0.9"),
-            ]);
+            let mut attributes = base.clone();
             attributes.extend(conic_attributes(normal));
             assert!(
                 matches!(
@@ -350,6 +361,101 @@ fn malformed_or_off_axis_conic_normal_keeps_native_geometry() {
             );
         }
     }
+}
+
+#[test]
+fn negative_z_full_circle_keeps_center_and_radius() {
+    let attributes = conic_attributes(&[
+        ("CenterX", "1"),
+        ("CenterY", "-2"),
+        ("NormalZ", "-1"),
+        ("AngleXU", "0.6"),
+        ("Radius", "3"),
+    ]);
+    let SketchCurve::Circle { center, radius } =
+        super::super::sketch_geometry("Part::GeomCircle", &attributes).expect("finite circle")
+    else {
+        panic!("full circle")
+    };
+    assert_point([center.u, center.v], [1.0, -2.0]);
+    assert!((radius.get() - 3.0).abs() < EPS_PARAMETER_VALUE);
+}
+
+#[test]
+fn negative_z_conic_maps_only_angle_xu_to_sketch_angle() {
+    use std::f64::consts::PI;
+
+    let assert_angle = |actual: f64, expected: f64| {
+        assert_point(
+            [actual.cos(), actual.sin()],
+            [expected.cos(), expected.sin()],
+        );
+    };
+    let ellipse = |fields: &[(&str, &str)]| {
+        let mut attributes = conic_attributes(&[
+            ("CenterX", "0"),
+            ("CenterY", "0"),
+            ("NormalZ", "-1"),
+            ("MajorRadius", "2"),
+            ("MinorRadius", "1"),
+        ]);
+        attributes.extend(conic_attributes(fields));
+        let SketchCurve::Ellipse { major_angle, .. } =
+            super::super::sketch_geometry("Part::GeomEllipse", &attributes)
+                .expect("finite ellipse")
+        else {
+            panic!("full ellipse")
+        };
+        major_angle.get()
+    };
+    assert_angle(ellipse(&[("MajorAngle", "0.25"), ("AngleXU", "0.1")]), 0.25);
+    assert_angle(ellipse(&[("MajorAngle", "0.25")]), 0.25);
+    assert_angle(ellipse(&[("AngleXU", "0.1")]), PI - 0.1);
+
+    let hyperbola = |fields: &[(&str, &str)]| {
+        let mut attributes = conic_attributes(&[
+            ("CenterX", "0"),
+            ("CenterY", "0"),
+            ("NormalZ", "-1"),
+            ("MajorRadius", "2"),
+            ("MinorRadius", "1"),
+        ]);
+        attributes.extend(conic_attributes(fields));
+        let SketchCurve::Hyperbola { major_angle, .. } =
+            super::super::sketch_geometry("Part::GeomHyperbola", &attributes)
+                .expect("finite hyperbola")
+        else {
+            panic!("full hyperbola")
+        };
+        major_angle.get()
+    };
+    assert_angle(
+        hyperbola(&[("AngleXU", "0.1"), ("MajorAngle", "0.25")]),
+        PI - 0.1,
+    );
+    assert_angle(hyperbola(&[("MajorAngle", "0.25")]), 0.25);
+
+    let parabola = |fields: &[(&str, &str)]| {
+        let mut attributes = conic_attributes(&[
+            ("CenterX", "0"),
+            ("CenterY", "0"),
+            ("NormalZ", "-1"),
+            ("Focal", "1"),
+        ]);
+        attributes.extend(conic_attributes(fields));
+        let SketchCurve::Parabola { axis_angle, .. } =
+            super::super::sketch_geometry("Part::GeomParabola", &attributes)
+                .expect("finite parabola")
+        else {
+            panic!("full parabola")
+        };
+        axis_angle.get()
+    };
+    assert_angle(
+        parabola(&[("AngleXU", "0.1"), ("AxisAngle", "0.25")]),
+        PI - 0.1,
+    );
+    assert_angle(parabola(&[("AxisAngle", "0.25")]), 0.25);
 }
 
 #[test]
