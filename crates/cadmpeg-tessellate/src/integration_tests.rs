@@ -1341,7 +1341,7 @@ const SHORT_WORK: usize = 10_000;
 fn a_face_whose_work_runs_out_keeps_an_unfolded_mesh() {
     let (ir, face) = sphere_less_a_lune();
     let mut tessellator = Tessellator::new(&ir, Options::default());
-    let mesh = crate::face::tessellate_within(&mut tessellator, &face, SHORT_WORK).unwrap();
+    let mesh = tessellator.face_within(&face, SHORT_WORK).unwrap();
     for triangle in &mesh.triangles {
         let corner = mesh.positions[triangle[0]];
         let outward = Vector3::new(corner.x, corner.y, corner.z);

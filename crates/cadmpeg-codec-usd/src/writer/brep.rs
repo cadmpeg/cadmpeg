@@ -127,10 +127,17 @@ pub(super) fn mesh(
     let mut normals = Vec::new();
     let mut triangles = Vec::new();
     let mut unmeshed = Vec::new();
+    let mut kept = std::collections::BTreeSet::new();
+    let missing: Vec<&FaceId> = faces
+        .iter()
+        .copied()
+        .filter(|face| !(meshed.contains_key(*face) && kept.insert(*face)))
+        .collect();
+    let mut fresh = tessellator.faces(&missing).into_iter();
     for face in faces {
-        let tessellated = meshed
-            .remove(*face)
-            .unwrap_or_else(|| tessellator.face(face));
+        let Some(tessellated) = meshed.remove(*face).or_else(|| fresh.next()) else {
+            continue;
+        };
         let mesh = match tessellated {
             Ok(mesh) => mesh,
             Err(refusal) => {

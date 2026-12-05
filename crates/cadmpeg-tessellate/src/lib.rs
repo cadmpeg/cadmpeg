@@ -6,7 +6,7 @@
 //! its surface: from the coedge pcurves when the model has them, otherwise
 //! by inverting samples of the edge curves onto the surface. Edge samples are
 //! shared by every face that uses the edge, so adjacent faces meet at the
-//! same points. The trimmed parameter domain is triangulated and refined
+//! same points. [`Tessellator::faces`] meshes faces on several threads. The trimmed parameter domain is triangulated and refined
 //! until the chordal deviation and normal-angle limits of [`Options`] hold.
 //!
 //! The result also carries each coedge's directed parameter-space polyline,
@@ -27,6 +27,7 @@ mod boundary;
 mod count;
 mod domain;
 mod face;
+mod ordered;
 mod plane;
 mod refine;
 mod surface;
@@ -117,7 +118,53 @@ impl<'ir> Tessellator<'ir> {
     /// Returns the reason when the face's boundary or surface cannot be
     /// evaluated, or its domain cannot be triangulated.
     pub fn face(&mut self, face: &FaceId) -> Result<FaceMesh, Refusal> {
-        face::tessellate(self, face)
+        self.faces(&[face])
+            .pop()
+            .unwrap_or_else(|| Err(Refusal::new(format!("the face {face} has no mesh"))))
+    }
+
+    /// The mesh of each of `faces`, in order, as [`Self::face`] gives it.
+    /// The faces mesh on [`cadmpeg_core::parallelism`] threads.
+    pub fn faces(&mut self, faces: &[&FaceId]) -> Vec<Result<FaceMesh, Refusal>> {
+        self.sample_edges(faces);
+        let scope = self.scope();
+        ordered::map(self.admission, faces, |admission, face| {
+            face::tessellate(face::Scope { admission, ..scope }, face)
+        })
+    }
+
+    /// Samples each edge of `faces` that has no samples yet.
+    fn sample_edges(&mut self, faces: &[&FaceId]) {
+        let index = &self.index;
+        let mut seen = std::collections::HashSet::new();
+        let edges: Vec<_> = faces
+            .iter()
+            .flat_map(|face| face::boundary_edges(index, face))
+            .filter(|edge| !self.edges.contains(&edge.id) && seen.insert(&edge.id))
+            .collect();
+        let Options { chord, angle, .. } = self.options;
+        let sampled = ordered::map(self.admission, &edges, |admission, edge| {
+            boundary::samples(index, admission, chord, angle, edge)
+        });
+        for (edge, sampled) in edges.iter().zip(sampled) {
+            self.edges.insert(&edge.id, sampled);
+        }
+    }
+
+    fn scope(&self) -> face::Scope<'_, 'ir> {
+        face::Scope {
+            index: &self.index,
+            options: self.options,
+            admission: self.admission,
+            edges: &self.edges,
+        }
+    }
+
+    /// The mesh of `face` with `limit` units of evaluation work.
+    #[cfg(test)]
+    pub(crate) fn face_within(&mut self, face: &FaceId, limit: usize) -> Result<FaceMesh, Refusal> {
+        self.sample_edges(&[face]);
+        face::tessellate_within(self.scope(), face, limit)
     }
 }
 
