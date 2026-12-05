@@ -2779,7 +2779,7 @@ reference at 208, discriminator at 219, and two zero tail bytes at 223.
 
 A rigid-group scope has no parameter owners and stores the kind `As-built`.
 Its member count `N` is at least two. The ordinary two-member rigid-group
-scope has four tail combinations: 257/76, 258/77, 268/87, and 269/88
+scope has five tail widths: 257/76, 258/77, 259/78, 268/87, and 269/88
 bytes (frame/tail).
 Its indexed header occupies offsets 0 through 10;
 eight zero bytes follow it. The leading-block presence byte at offset 19
@@ -2814,28 +2814,36 @@ starts at `163 + 11N + T`.
 
 The ordinary rigid-group tail starts at the end of the LP-UTF16 kind.
 It stores a nonzero u32 feature ordinal, fifteen zero bytes, an eleven-byte
-local reference at offset 19, an optional eleven-byte local reference,
+local reference at offset 19, an optional reference slot,
 the preceding history-state u32, a u32, an f64, a u32, a local reference,
 a variable-width field, a final local reference, and two zero bytes.
+The optional reference slot is absent, a null reference of one zero byte,
+or an eleven-byte local reference.
 The variable-width field starts with a tag byte: tag 0 selects two bytes
-in total; tag 1 selects three bytes in total. Other tags are refused.
-Its payload has one byte for tag 0 and two bytes for tag 1.
-The optional reference and field width are independent.
+in total; tag 1 selects two or three bytes in total. Other tags are refused.
+The slot form and the field width are independent.
 
-The 76-byte tail has no additional reference and has field tag 0.
+The 76-byte tail has an absent slot and a two-byte field.
 The history-state word is at offset 30; the u32, f64, u32, and next local
 reference are at offsets 34, 38, 46, and 50. The variable-width field is at
 offset 61, the final reference at 63, and the two zero bytes at 74.
-Tag 1 moves the final reference and zero tail one byte later and gives a
-77-byte tail. The 88-byte tail has the additional local reference at offset
-30 and field tag 1. The history-state word is at offset 41; the u32, f64,
+A three-byte field moves the final reference and zero tail one byte later and gives a
+77-byte tail. The 88-byte tail has an eleven-byte reference in the slot at
+offset 30 and a three-byte field. The history-state word is at offset 41; the u32, f64,
 u32, and next local reference are at offsets 45, 49, 57, and 61. The field
 is at offset 72, the final reference at 75, and the two zero bytes at 86.
-Tag 0 moves the final reference and zero tail one byte earlier and gives an
-87-byte tail.
+A two-byte field moves the final reference and zero tail one byte earlier
+and gives an 87-byte tail.
 
-The optional reference is selected by unique exact closure. Its absence
-and presence each give one candidate position for the field tag. Each
+The null slot is one zero byte at offset 30. The history-state word is at
+offset 31; the u32, f64, u32, and next local reference are at offsets 35, 39,
+47, and 51. The field is at offset 62. A two-byte field gives the
+null-slot 77-byte tail: the final reference is at offset 64 and the two zero
+bytes are at offset 75. A three-byte field gives a 78-byte tail.
+
+The slot form and the field width are selected by unique exact closure.
+Each slot form gives one candidate position for the field tag, and tag 1
+gives one candidate for each field width. Each
 candidate must have valid local references and zero runs. Exactly one
 candidate ends at the paired indexed header. Zero or multiple complete
 candidates are refused. The member count and kind end also close the
@@ -2865,6 +2873,7 @@ starts at `439 + 51N`.
 A rigid-group member locator has type
 `2E3AC990-483D-4A55-8662-C064B976A957`. Its registered type version and length
 select the frame together. A length that does not match the version is refused.
+The type selects a member locator whatever its per-file class tag.
 In versions 2 and 3, its indexed header is followed by ten zero bytes and a
 construction reference at offset 21. The reference is null or nonzero and local. Version 2 uses a 51-byte typed nonnull reference;
 version 3 uses an eleven-byte nonnull reference. A null reference is one zero byte.
