@@ -1427,3 +1427,62 @@ fn sketch_region_companion_closes_before_a_later_face_recipe() {
         .is_none());
     });
 }
+
+/// A typed-reference nested selection 100: its `N+3` reference is the 51-byte
+/// typed spelling and `N+3` holds the 45-byte curve identity.
+fn typed_nested_selection(presence: u32) -> Vec<u8> {
+    use crate::test_support::{indexed_header, lp_utf16};
+    let record_index: u32 = 100;
+    let mut bytes = Vec::new();
+    indexed_header(&mut bytes, *b"396", record_index);
+    bytes.extend_from_slice(&[0; 10]);
+    bytes.push(1);
+    bytes.extend_from_slice(&u64::from(record_index + 3).to_le_bytes());
+    bytes.extend_from_slice(&36u32.to_le_bytes());
+    bytes.extend_from_slice(b"E2CEFD18-D755-4E09-8E7F-953A2F6D43F8");
+    bytes.extend_from_slice(&[0; 2]);
+    bytes.extend_from_slice(&presence.to_le_bytes());
+    lp_utf16(&mut bytes, "7b3dec6f-f69c-4bfa-a537-9274f341c66e");
+    lp_utf16(&mut bytes, "2b40eee7-408c-429b-9216-8b6f7e9a62c9");
+    bytes.extend_from_slice(&2u32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 4]);
+    indexed_header(&mut bytes, *b"258", record_index);
+    indexed_header(&mut bytes, *b"267", record_index + 1);
+    indexed_header(&mut bytes, *b"266", record_index + 2);
+    indexed_header(&mut bytes, *b"276", record_index + 3);
+    bytes.extend_from_slice(&[0; 10]);
+    for value in [0u64, 165, 103] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    indexed_header(&mut bytes, *b"378", record_index + 4);
+    bytes
+}
+
+#[test]
+fn a_typed_reference_selection_reads_its_prefix_and_curve_identity() {
+    let frame = super::super::entity_selections::parse_entity_selection_frame(
+        &typed_nested_selection(1),
+        100,
+        0,
+        "396",
+    )
+    .expect("typed-reference selection");
+    assert_eq!(frame.asset_id_offset, 80);
+    assert_eq!(frame.identity_record_index, 103);
+    assert_eq!(frame.primary_identity, 165);
+    assert_eq!(
+        frame.secondary.map(|secondary| secondary.identity.value),
+        Some(103)
+    );
+    assert_eq!(frame.next_record_index, 104);
+    // The asset presence value is one.
+    assert!(
+        super::super::entity_selections::parse_entity_selection_frame(
+            &typed_nested_selection(0),
+            100,
+            0,
+            "396",
+        )
+        .is_none()
+    );
+}

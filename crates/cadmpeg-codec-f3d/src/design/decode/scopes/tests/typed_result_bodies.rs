@@ -1,0 +1,179 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The ordinary Base Feature result-body form with inline-typed references.
+
+use cadmpeg_core::serde_erase::json;
+
+use crate::design::decode::scopes::base_feature::{
+    exact_base_feature_construction, exact_base_feature_construction_flagged,
+};
+use crate::design::presentation::BODY_PRESENTATION_TYPE_GUID;
+use crate::records::feature::base_feature::DesignBaseFeatureConstruction;
+use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+
+const OTHER_TYPE_GUID: &str = "11111111-2222-3333-4444-555555555555";
+const REFERENCE_COUNT_OFFSET: usize = 600;
+const FRAME_LENGTH: usize = 900;
+/// Length of the fixed scope tail that follows a typed-reference scope's kind.
+const TYPED_SCOPE_TAIL_LENGTH: u64 = 196;
+/// Offset of the previous history state id within that tail.
+const TYPED_SCOPE_PREVIOUS_HISTORY: u64 = 70;
+
+fn typed(bytes: &mut [u8], at: usize, target: u64, guid: &str) {
+    bytes[at] = 1;
+    bytes[at + 1..at + 9].copy_from_slice(&target.to_le_bytes());
+    bytes[at + 9..at + 13].copy_from_slice(&36u32.to_le_bytes());
+    bytes[at + 13..at + 49].copy_from_slice(guid.as_bytes());
+}
+
+/// Two bodies: the runs of 55-byte entries, the expanded count, the repeated
+/// references, the flag, the metadata reference, the count and the results.
+fn frame(flag: u8) -> Vec<u8> {
+    let mut bytes = vec![0u8; FRAME_LENGTH];
+    bytes[19] = 1;
+    bytes[20..24].copy_from_slice(&4u32.to_le_bytes());
+    let mut at = 24;
+    for (target, member) in [(101u64, 0u32), (102, 3), (301, 0), (302, 0)] {
+        typed(&mut bytes, at, target, BODY_PRESENTATION_TYPE_GUID);
+        bytes[at + 51..at + 55].copy_from_slice(&member.to_le_bytes());
+        at += 55;
+    }
+    bytes[at] = 1;
+    bytes[at + 7..at + 11].copy_from_slice(&2u32.to_le_bytes());
+    at += 11;
+    for target in [301u64, 302] {
+        typed(&mut bytes, at, target, BODY_PRESENTATION_TYPE_GUID);
+        at += 51;
+    }
+    bytes[at] = flag;
+    at += 1;
+    typed(&mut bytes, at, 401, OTHER_TYPE_GUID);
+    at += 51;
+    bytes[at..at + 4].copy_from_slice(&2u32.to_le_bytes());
+    at += 4;
+    for target in [501u64, 502] {
+        typed(&mut bytes, at, target, OTHER_TYPE_GUID);
+        at += 51;
+    }
+    assert!(at <= REFERENCE_COUNT_OFFSET - 79);
+    bytes
+}
+
+fn scope() -> DesignParameterScope {
+    let mut draft = crate::records::feature::scope::DesignParameterScopeDraft {
+        id: "f3d:Design/BulkStream.dat:design-parameter-scope#0".into(),
+        byte_offset: 0,
+        class_tag: crate::records::references::DesignClassTag::try_from("406".to_owned()).unwrap(),
+        record_index: 1,
+        frame_length: u64::try_from(FRAME_LENGTH).unwrap(),
+        kind_offset: 0,
+        feature_ordinal: std::num::NonZeroU32::MIN,
+        feature_ordinal_offset: 0,
+        label: None,
+        history_state_id: Some(4),
+        previous_history_state_id: Some(3),
+        previous_history_state_id_offset: None,
+        reference_count_offset: u64::try_from(REFERENCE_COUNT_OFFSET).unwrap(),
+        reference_members: crate::records::identity::ReferenceRun::from_columns(
+            vec![401],
+            vec![u64::try_from(REFERENCE_COUNT_OFFSET).unwrap() + 5],
+            "reference_members",
+        )
+        .unwrap(),
+        payload: DesignFeatureKind::BaseFeature.try_into().unwrap(),
+        unclosed_construction_operand_groups: Vec::new(),
+        deleted_members: None,
+        paired_class_tag: crate::records::references::DesignClassTag::try_from("258".to_owned())
+            .unwrap(),
+        paired_byte_offset: 0,
+    }
+    .with_fixture_layout();
+    draft.kind_offset = draft.reference_count_offset + 12 + 51;
+    draft.feature_ordinal_offset = draft.paired_byte_offset - TYPED_SCOPE_TAIL_LENGTH;
+    draft.previous_history_state_id_offset =
+        Some(draft.feature_ordinal_offset + TYPED_SCOPE_PREVIOUS_HISTORY);
+    DesignParameterScope::try_new(draft).unwrap()
+}
+
+#[test]
+fn typed_result_bodies_read_runs_metadata_and_results() {
+    let bytes = frame(0);
+    let scope = scope();
+    let construction = exact_base_feature_construction(&bytes, &scope)
+        .unwrap()
+        .expect("typed result-body frame");
+    let DesignBaseFeatureConstruction::ResultBodies {
+        bodies,
+        metadata_record,
+        ..
+    } = &construction
+    else {
+        panic!("typed result-body frame selected the wrong form");
+    };
+    assert!(bodies.iter().map(|body| body.entity.value).eq([101, 102]));
+    assert!(bodies
+        .iter()
+        .map(|body| body.reference.value)
+        .eq([301, 302]));
+    assert!(bodies.iter().map(|body| body.result.value).eq([501, 502]));
+    assert_eq!(
+        bodies.iter().nth(1).unwrap().entity.field,
+        [0, 0, 3, 0, 0, 0]
+    );
+    assert!(bodies.iter().map(|body| body.entity.offset).eq([25, 80]));
+    assert_eq!(*metadata_record, 401);
+    assert!(construction.body_entity_suffixes().eq([101, 102]));
+    assert_eq!(
+        json::from_value::<DesignBaseFeatureConstruction>(json::to_value(&construction).unwrap())
+            .unwrap(),
+        construction
+    );
+}
+
+#[test]
+fn typed_result_bodies_report_the_result_run_flag() {
+    let scope = scope();
+    assert_eq!(
+        exact_base_feature_construction_flagged(&frame(0), &scope)
+            .unwrap()
+            .map(|(_, flagged)| flagged),
+        Some(false)
+    );
+    assert_eq!(
+        exact_base_feature_construction_flagged(&frame(1), &scope)
+            .unwrap()
+            .map(|(_, flagged)| flagged),
+        Some(true)
+    );
+    assert!(exact_base_feature_construction(&frame(2), &scope)
+        .unwrap()
+        .is_none());
+}
+
+#[test]
+fn typed_result_bodies_require_matching_repeats_and_metadata() {
+    let scope = scope();
+    let mut repeat = frame(0);
+    repeat[24 + 55 * 4 + 11 + 1] = 9;
+    assert!(exact_base_feature_construction(&repeat, &scope)
+        .unwrap()
+        .is_none());
+    let mut other_metadata = scope.clone();
+    other_metadata
+        .try_edit(|draft| {
+            draft.reference_members = crate::records::identity::ReferenceRun::from_columns(
+                vec![402],
+                vec![u64::try_from(REFERENCE_COUNT_OFFSET).unwrap() + 5],
+                "reference_members",
+            )
+            .unwrap();
+        })
+        .unwrap();
+    assert!(exact_base_feature_construction(&frame(0), &other_metadata)
+        .unwrap()
+        .is_none());
+    let mut moved_kind = scope.clone();
+    moved_kind.set_fixture_kind_offset(moved_kind.kind_offset() + 1);
+    assert!(exact_base_feature_construction(&frame(0), &moved_kind)
+        .unwrap()
+        .is_none());
+}

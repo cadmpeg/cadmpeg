@@ -22,6 +22,7 @@ use crate::layout::standard_loft_operation_prefix as standard_loft;
 use crate::layout::three_flag_compact_loft_operation_prefix as three_flag_compact_loft;
 use crate::layout::three_flag_standard_loft_operation_prefix as three_flag_standard_loft;
 use crate::layout::two_sided_revolve_prologue as two_sided_revolve;
+use crate::layout::typed_unmarked_u32_one_revolve_scope_frame as typed_unmarked_u32_one;
 use crate::layout::unmarked_referenced_angle_revolve_prologue as unmarked_revolve;
 use crate::layout::unmarked_to_object_revolve_prologue as unmarked_to_object;
 use crate::layout::unmarked_u32_one_revolve_scope_frame as unmarked_u32_one;
@@ -294,6 +295,60 @@ fn referenced_angle_revolve_construction(
         reversed: value < 0.0,
     })
 }
+
+/// A typed-reference one-sided fixed-angle `Revolve` scope for a new body: the
+/// unmarked u32-one prologue with its angle-owner reference in the 51-byte typed
+/// spelling, a 900-byte token-independent frame, and six typed ordered
+/// references.
+fn typed_unmarked_u32_one_revolve_construction(
+    bytes: &[u8],
+    scope: &DesignParameterScope,
+    parameter_owners: &[DesignParameterOwner],
+    start: usize,
+) -> Option<path_features::DesignRevolveConstruction> {
+    if design_feature_family(&scope.kind())? != DesignFeatureFamily::Revolve
+        || parameter_scope_payload_length(scope) != Some(TYPED_UNMARKED_U32_ONE_REVOLVE_LENGTH)
+        || scope.reference_members().len() != 6
+        || bytes.get(
+            start + typed_unmarked_u32_one::ZERO_RUN_10..start + typed_unmarked_u32_one::OPERATION,
+        ) != Some(&[0; 10])
+        || View::u32_le_at(bytes, start + typed_unmarked_u32_one::EXTENT_KIND) != Some(2)
+        || bytes.get(start + typed_unmarked_u32_one::DIRECTION_KIND) != Some(&0)
+        || View::u32_le_at(bytes, start + typed_unmarked_u32_one::U32_ONE) != Some(1)
+    {
+        return None;
+    }
+    let angle_record_index = crate::bytes::typed_local_reference_target(
+        bytes,
+        start + typed_unmarked_u32_one::ANGLE_REFERENCE,
+    )?;
+    if !scope
+        .reference_members()
+        .values()
+        .any(|&member| member == angle_record_index)
+    {
+        return None;
+    }
+    let angle = unique_revolve_angle_owner(scope, parameter_owners, Some(angle_record_index), 0)?;
+    let operation_offset = start + typed_unmarked_u32_one::OPERATION;
+    Some(path_features::DesignRevolveConstruction {
+        operation: extrude_operation_at(bytes, operation_offset)?,
+        operation_offset: u64::try_from(operation_offset).ok()?,
+        travel: path_features::DesignRevolveTravel::Angle(cadmpeg_ir::scalar::PositiveAngle::new(
+            angle.evaluated_value().get(),
+        )?),
+        angle_record_index,
+        angle_offset: angle.evaluated_value_offset(),
+        second_side: None,
+        opposite_angle: None,
+        solid: None,
+        reversed: false,
+    })
+}
+
+/// Token-independent frame length of the typed-reference one-sided
+/// fixed-angle `Revolve` scope.
+const TYPED_UNMARKED_U32_ONE_REVOLVE_LENGTH: u64 = 900;
 
 /// A to-object `Revolve` scope: a marked or unmarked prologue with extent
 /// kind `1`, a zero-valued owner, and one target group for each side.
@@ -725,6 +780,10 @@ pub(super) fn exact_path_feature_construction(
                     reversed: false,
                 },
             ))
+        }
+        DesignFeatureFamily::Revolve => {
+            typed_unmarked_u32_one_revolve_construction(bytes, scope, parameter_owners, start)
+                .map(DesignPathFeatureConstruction::Revolve)
         }
         DesignFeatureFamily::Loft => {
             let compact = bytes

@@ -466,13 +466,34 @@ struct ClosingOccurrencePath<'a> {
     count: usize,
 }
 
+/// Read one same-segment reference of a component path or its occurrence
+/// chain: the marked target with two zero bytes, or the typed form with the
+/// 36-byte inline type GUID of a component or an occurrence between them.
 fn local_path_reference(view: &mut cadmpeg_core::decode::View<'_>) -> Option<u64> {
+    use crate::records::component_path::DesignComponentPathElementKind as Kind;
     if view.u8()? != 1 {
         return None;
     }
     let record = view.u64_le()?;
+    let mut typed = *view;
+    if typed
+        .u32_le()
+        .and_then(|length| usize::try_from(length).ok())
+        == Some(TYPED_PATH_REFERENCE_GUID_BYTES)
+    {
+        let guid = std::str::from_utf8(typed.take(TYPED_PATH_REFERENCE_GUID_BYTES)?).ok()?;
+        if !Kind::Component.admits_inline_type(Some(guid))
+            && !Kind::Occurrence.admits_inline_type(Some(guid))
+        {
+            return None;
+        }
+        *view = typed;
+    }
     (view.u16_le()? == 0 && record != 0).then_some(record)
 }
+
+/// Bytes of the inline type GUID of a typed same-segment reference.
+const TYPED_PATH_REFERENCE_GUID_BYTES: usize = 36;
 
 fn closing_occurrence_path(path: &DesignComponentPath) -> Option<ClosingOccurrencePath<'_>> {
     use crate::layout::indexed_design_record_header as header;
@@ -523,14 +544,12 @@ fn closing_occurrence_path(path: &DesignComponentPath) -> Option<ClosingOccurren
     let count = frame
         .counted(u64::from(count), LOCAL_REFERENCE_BYTES)?
         .get();
-    let end = frame
-        .position()
-        .checked_add(count.checked_mul(LOCAL_REFERENCE_BYTES)?)?;
-    let references = frame.child(frame.position(), end)?;
-    let mut check = references;
+    let start = frame.position();
+    let mut walk = frame;
     for _ in 0..count {
-        local_path_reference(&mut check)?;
+        local_path_reference(&mut walk)?;
     }
+    let references = frame.child(start, walk.position())?;
     Some(ClosingOccurrencePath { references, count })
 }
 

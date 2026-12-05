@@ -15018,6 +15018,48 @@ source = "spec"
 anchor = "stores a finite 16-value f64 matrix at offset 77"
 
 [[record]]
+name = "typed_persistent_selection_prefix"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/operands/entity_selections.rs"
+kind = "byte"
+section = "Records of a sketch-driven Revolve"
+anchor = "In a typed-reference stream the axis selection stores ten zero bytes, a 51-byte typed reference to record `A + 3` at offset 21, u32 `1` at offset 72, and the asset GUID at offset 76"
+size = 80
+note = "Offsets are relative to the selection primary indexed header; the asset GUID payload follows the length field."
+
+[[record.gap]]
+offset = 0
+size = 11
+note = "The indexed selection header occupies the first 11 bytes."
+
+[[record.field]]
+name = "zero_run_10"
+offset = 11
+type = "bytes[10]"
+source = "spec"
+anchor = "In a typed-reference stream the axis selection stores ten zero bytes, a 51-byte typed reference to record `A + 3` at offset 21, u32 `1` at offset 72, and the asset GUID at offset 76"
+
+[[record.field]]
+name = "nested_reference"
+offset = 21
+type = "bytes[51]"
+source = "spec"
+anchor = "In a typed-reference stream the axis selection stores ten zero bytes, a 51-byte typed reference to record `A + 3` at offset 21, u32 `1` at offset 72, and the asset GUID at offset 76"
+
+[[record.field]]
+name = "asset_presence"
+offset = 72
+type = "u32"
+source = "spec"
+anchor = "In a typed-reference stream the axis selection stores ten zero bytes, a 51-byte typed reference to record `A + 3` at offset 21, u32 `1` at offset 72, and the asset GUID at offset 76"
+
+[[record.field]]
+name = "asset_uuid_length"
+offset = 76
+type = "u32"
+source = "spec"
+anchor = "In a typed-reference stream the axis selection stores ten zero bytes, a 51-byte typed reference to record `A + 3` at offset 21, u32 `1` at offset 72, and the asset GUID at offset 76"
+
+[[record]]
 name = "coil_compact_persistent_selection_prefix"
 kind = "byte"
 section = "3.1"
@@ -16704,6 +16746,153 @@ offset = 43
 type = "bytes[2]"
 source = "spec"
 anchor = "The marked u64 reference at offset 34 has a two-byte zero trailing field"
+
+[[record]]
+name = "typed_unmarked_u32_one_revolve_scope_frame"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/path_feature.rs"
+kind = "byte"
+section = "3.1"
+anchor = "The typed-reference one-sided fixed-angle `Revolve` scope has a 900-byte token-independent frame"
+size = 390
+note = "Offsets are relative to the primary indexed header through the ordered-reference count. Every reference is the 51-byte typed local reference."
+
+[[record.gap]]
+offset = 0
+size = 11
+note = "The indexed header is outside this field run."
+
+[[record.field]]
+name = "zero_run_10"
+offset = 11
+type = "bytes[10]"
+source = "spec"
+anchor = "Offsets 11 through 20 are zero, offset 21 stores the result operation, offset 25 stores extent kind `2`, offset 29 stores direction kind `0`, and offset 30 stores u32 one"
+
+[[record.field]]
+name = "operation"
+offset = 21
+type = "u32"
+source = "spec"
+anchor = "Offsets 11 through 20 are zero, offset 21 stores the result operation, offset 25 stores extent kind `2`, offset 29 stores direction kind `0`, and offset 30 stores u32 one"
+
+[[record.field]]
+name = "extent_kind"
+offset = 25
+type = "u32"
+source = "spec"
+anchor = "offset 25 stores extent kind `2`, offset 29 stores direction kind `0`, and offset 30 stores u32 one"
+
+[[record.field]]
+name = "direction_kind"
+offset = 29
+type = "u8"
+source = "spec"
+anchor = "offset 25 stores extent kind `2`, offset 29 stores direction kind `0`, and offset 30 stores u32 one"
+
+[[record.field]]
+name = "u32_one"
+offset = 30
+type = "u32"
+source = "spec"
+anchor = "offset 25 stores extent kind `2`, offset 29 stores direction kind `0`, and offset 30 stores u32 one"
+
+[[record.field]]
+name = "angle_reference"
+offset = 34
+type = "bytes[51]"
+source = "spec"
+anchor = "A typed angle-owner reference at offset 34"
+
+[[record.field]]
+name = "axis_group_reference"
+offset = 85
+type = "bytes[51]"
+source = "spec"
+anchor = "A typed axis-group reference follows at offset 85"
+
+[[record.field]]
+name = "start_null_slot"
+offset = 136
+type = "u8"
+source = "spec"
+anchor = "a null slot at offset 136"
+
+[[record.field]]
+name = "start_record_reference"
+offset = 137
+type = "bytes[51]"
+source = "spec"
+anchor = "a typed start-record reference at offset 137"
+
+[[record.field]]
+name = "profile_null_slot"
+offset = 188
+type = "u8"
+source = "spec"
+anchor = "a null slot at offset 188"
+
+[[record.field]]
+name = "profile_group_count"
+offset = 189
+type = "u32"
+source = "spec"
+anchor = "the profile-group count `1` at offset 189"
+
+[[record.field]]
+name = "profile_group_reference"
+offset = 193
+type = "bytes[51]"
+source = "spec"
+anchor = "a typed profile-group reference at offset 193"
+
+[[record.field]]
+name = "result_node_count"
+offset = 244
+type = "u32"
+source = "spec"
+anchor = "The result-body node count `1` is at offset 244"
+
+[[record.field]]
+name = "result_node_reference"
+offset = 248
+type = "bytes[51]"
+source = "spec"
+anchor = "a typed reference to the browser-node member of the result body follows at offset 248"
+
+[[record.field]]
+name = "zero_u32"
+offset = 299
+type = "u32"
+source = "spec"
+anchor = "A zero u32 at offset 299"
+
+[[record.field]]
+name = "body_operand_group_count"
+offset = 303
+type = "u32"
+source = "spec"
+anchor = "the body-operand group count `0` at offset 303"
+
+[[record.field]]
+name = "zero_guid"
+offset = 307
+type = "bytes[76]"
+source = "spec"
+anchor = "the LP-UTF16 zero GUID at offset 307"
+
+[[record.field]]
+name = "zero_run_3"
+offset = 383
+type = "bytes[3]"
+source = "spec"
+anchor = "Three zero bytes follow it, and the ordered-reference count `6`"
+
+[[record.field]]
+name = "ordered_reference_count"
+offset = 386
+type = "u32"
+source = "spec"
+anchor = "the ordered-reference count `6` is at offset 386"
 
 [[record]]
 name = "direction_pair_revolve_scope_frame"

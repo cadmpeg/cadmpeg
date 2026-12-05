@@ -12,6 +12,7 @@ use crate::layout::{
     coil_compact_persistent_selection_prefix as coil_persist_sel,
     coil_modern_selection_prefix as coil_modern_sel,
     indexed_design_record_header as indexed_header, marked_sketch_curve_identity as marked_curve,
+    typed_persistent_selection_prefix as typed_persist_sel,
     work_point_sketch_point_compact_identity as compact_identity,
     work_point_sketch_point_identity as sketch_point_identity,
 };
@@ -241,6 +242,16 @@ pub(in crate::design::decode) fn parse_entity_selection_prefix(
         && bytes.get(start + coil_face_sel::ASSET_PRESENCE) == Some(&1)
     {
         start.checked_add(coil_face_sel::ASSET_UUID_LENGTH)?
+    } else if bytes
+        .get(start + typed_persist_sel::ZERO_RUN_10..start + typed_persist_sel::NESTED_REFERENCE)?
+        == [0; 10]
+        && crate::bytes::typed_local_reference_target(
+            bytes,
+            start + typed_persist_sel::NESTED_REFERENCE,
+        ) == Some(record_index.checked_add(3)?)
+        && View::u32_le_at(bytes, start + typed_persist_sel::ASSET_PRESENCE)? == 1
+    {
+        start.checked_add(typed_persist_sel::ASSET_UUID_LENGTH)?
     } else {
         return None;
     };
