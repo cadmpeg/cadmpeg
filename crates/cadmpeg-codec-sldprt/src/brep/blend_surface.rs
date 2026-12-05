@@ -485,15 +485,31 @@ impl<'a> Spine<'a> {
             high = high.min(last);
         }
         let ratio = (5.0_f64.sqrt() - 1.0) / 2.0;
+        let mut last = [None, None];
         for _ in 0..PROJECTION_STEPS {
             let previous = (low.to_bits(), high.to_bits());
             let left = high - ratio * (high - low);
             let right = low + ratio * (high - low);
-            let (Some(at_left), Some(at_right)) = (self.point(ctx, left)?, self.point(ctx, right)?)
-            else {
+            let distance = |parameter: f64| -> Result<Option<f64>, CodecError> {
+                if let Some((_, distance)) = last
+                    .iter()
+                    .flatten()
+                    .find(|(bits, _)| *bits == parameter.to_bits())
+                {
+                    return Ok(Some(*distance));
+                }
+                Ok(self
+                    .point(ctx, parameter)?
+                    .map(|sample| norm(sub(sample, point))))
+            };
+            let (Some(at_left), Some(at_right)) = (distance(left)?, distance(right)?) else {
                 return Ok(None);
             };
-            if norm(sub(at_left, point)) <= norm(sub(at_right, point)) {
+            last = [
+                Some((left.to_bits(), at_left)),
+                Some((right.to_bits(), at_right)),
+            ];
+            if at_left <= at_right {
                 high = right;
             } else {
                 low = left;

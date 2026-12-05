@@ -97,11 +97,10 @@ fn bounded_spine_projection_refines_between_grid_samples() {
         .unwrap(),
     ));
     let spine = super::Spine::new(&ctx, &curve).unwrap().unwrap();
-    let parameter = spine
-        .project(&ctx, [5.001, 1.0, 0.0], None)
-        .unwrap()
-        .unwrap();
-    assert!((parameter - 0.5001).abs() < 1.0e-8);
+    for x in [0.001, 3.17, 5.001, 9.999] {
+        let parameter = spine.project(&ctx, [x, 1.0, 0.0], None).unwrap().unwrap();
+        assert!((parameter - x / 10.0).abs() < 1.0e-8);
+    }
 }
 
 #[test]
