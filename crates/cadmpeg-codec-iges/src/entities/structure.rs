@@ -496,18 +496,27 @@ fn has_association_back_pointer(
         .is_some_and(|groups| groups.associations().contains(&group_sequence))
 }
 
-fn has_property_pointer(
-    record: &ParameterRecord,
-    property_sequence: u32,
+/// The records whose unambiguous trailing property group names each
+/// property, in ascending record sequence.
+fn property_owners(
+    records: &BTreeMap<u32, &ParameterRecord>,
     trailing_pointer_analysis: &BTreeMap<u32, TrailingPointerAnalysis>,
-) -> bool {
-    trailing_pointer_analysis
-        .get(&record.directory_sequence)
-        .and_then(|analysis| match analysis {
-            TrailingPointerAnalysis::Unambiguous(groups) => Some(groups),
-            _ => None,
-        })
-        .is_some_and(|groups| groups.properties().contains(&property_sequence))
+) -> BTreeMap<u32, Vec<u32>> {
+    let mut owners_by_property = BTreeMap::<u32, Vec<u32>>::new();
+    for (sequence, record) in records {
+        let Some(TrailingPointerAnalysis::Unambiguous(groups)) =
+            trailing_pointer_analysis.get(&record.directory_sequence)
+        else {
+            continue;
+        };
+        for property in groups.properties() {
+            let owners = owners_by_property.entry(*property).or_default();
+            if owners.last() != Some(sequence) {
+                owners.push(*sequence);
+            }
+        }
+    }
+    owners_by_property
 }
 
 fn legacy_primary_end_valid(
@@ -1532,7 +1541,7 @@ fn linear_nurbs_is_simple_closed(
             context
                 .transform
                 .apply_point(point)
-                .map(cadmpeg_ir::features::geometry::FinitePoint3::get)
+                .map(cadmpeg_ir::units::FinitePoint3::get)
         })
         .collect::<Option<Vec<_>>>()
     else {
@@ -1690,7 +1699,7 @@ fn bounded_plane_curve_is_simple(
                     context
                         .transform
                         .apply_point(point.get())
-                        .map(cadmpeg_ir::features::geometry::FinitePoint3::get)
+                        .map(cadmpeg_ir::units::FinitePoint3::get)
                 })
                 .collect::<Option<Vec<_>>>();
             let Some(points) = points else {
@@ -2578,6 +2587,7 @@ pub(super) fn project(
         }
     }
 
+    let owners_by_property = property_owners(&records, trailing_pointer_analysis);
     for entry in directory
         .iter()
         .filter(|entry| entry.entity_type == 406 && matches!(entry.form, 2..=15 | 18..=36))
@@ -2590,14 +2600,13 @@ pub(super) fn project(
             );
             continue;
         };
-        let mut owners = Vec::new();
-        for (sequence, owner_record) in &records {
-            if *sequence != entry.sequence
-                && has_property_pointer(owner_record, entry.sequence, trailing_pointer_analysis)
-            {
-                owners.push(*sequence);
-            }
-        }
+        let owners = owners_by_property
+            .get(&entry.sequence)
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|sequence| *sequence != entry.sequence)
+            .collect::<Vec<_>>();
         let fields_valid = property_fields_valid(entry, record, record.parameter_end(), &entries);
         let attachment_valid =
             entry.status.subordinate() == Some(Subordinate::Independent) || !owners.is_empty();

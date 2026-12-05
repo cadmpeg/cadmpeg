@@ -8,9 +8,9 @@ use std::collections::BTreeMap;
 
 use crate::design_read::nodes::{Node, Role};
 use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::sketches::SketchId;
 
 use super::{
     marker_is_construction, project_marker_backed_sketches, HeldMarkerGeometry,

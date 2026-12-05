@@ -1127,7 +1127,7 @@ Part `Scale` carries `Uniform` as an `App::PropertyBool` with absent value `true
 CADIR decision: a present `UseAllEdges`, `FlipDirection`, or `Uniform` carrier with another
 runtime type, without exactly one direct `Bool`, or with another value does not select the
 affected neutral operation. A dress-up with a cached `Shape` retains that geometry as
-`StoredGeometry`; without a cached shape it remains native. A malformed `Uniform` carrier
+`Stored`; without a cached shape it remains native. A malformed `Uniform` carrier
 retains `Part::Scale` natively.
 PartDesign Boolean `Type` is an `App::PropertyEnumeration` whose indices `0`, `1`, and `2` mean
 Fuse, Cut, and Common; these select neutral Join, Cut, and Intersect operations. PartDesign
@@ -2099,7 +2099,7 @@ lofts do not own that carrier. Standalone loft `Linearize` is an exact `App::Pro
 with absent default `false`; `true` simplifies linear edges and planar faces into lines and planes
 after loft construction. PartDesign lofts do not own `Linearize`. A present carrier with another
 runtime type, without exactly one direct `Bool`, or with another value does not select a neutral
-loft. A malformed standalone loft uses its cached `Shape` as `StoredGeometry` when that shape is
+loft. A malformed standalone loft uses its cached `Shape` as `Stored` when that shape is
 present; a malformed PartDesign loft remains native when no cached shape is available. When
 carried, the interpolation degree limit remains explicit. CADIR decision:
 `CheckCompatibility` is not a Loft carrier. A native property with that name remains in the native

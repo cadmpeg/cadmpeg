@@ -8,6 +8,7 @@ use cadmpeg_ir::design::construction::{InputReference, Relation};
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::ops::dressup::{FilletSet, FilletSize, HoleShape};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
@@ -17,7 +18,6 @@ use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::report::Severity;
 
 use super::{decode, BOX, BOX_HOLE, CONE, CYLINDER, CYLINDER_FILLET, LOFT, SMP_BOX};
@@ -197,7 +197,7 @@ fn profile_sketch(selection: &cadmpeg_ir::design::selection::OrderedSelection) -
 fn every_specimen_checks_with_a_design() {
     for (name, bytes) in super::specimens() {
         let result = decode(bytes);
-        let report = cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).unwrap();
+        let report = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
         let errors: Vec<_> = report
             .findings
             .iter()

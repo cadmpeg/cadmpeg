@@ -837,8 +837,8 @@ pub fn derive_reference_direction(axis: Vector3) -> Vector3 {
     let norm = axis.norm();
     let axis = if norm.is_finite() && norm != 0.0 {
         Vector3::new(axis.x / norm, axis.y / norm, axis.z / norm)
-    } else if let Some(unit) = crate::features::geometry::FiniteVector3::new(axis)
-        .and_then(crate::features::geometry::FiniteVector3::unit_nonzero)
+    } else if let Some(unit) =
+        crate::units::FiniteVector3::new(axis).and_then(crate::units::FiniteVector3::unit_nonzero)
     {
         unit
     } else {

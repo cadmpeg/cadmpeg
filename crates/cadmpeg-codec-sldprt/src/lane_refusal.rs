@@ -32,6 +32,11 @@ impl LaneRefusals {
 
     /// Take every refusal recorded so far, in reader order, and leave the sink
     /// empty.
+    /// Note records another collection took, in order.
+    pub(crate) fn extend(&mut self, records: Vec<String>) {
+        self.records.extend(records);
+    }
+
     pub(crate) fn take_records(&mut self) -> Vec<String> {
         std::mem::take(&mut self.records)
     }

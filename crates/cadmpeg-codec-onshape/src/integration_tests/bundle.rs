@@ -1057,13 +1057,11 @@ fn thin_extrusions_refuse_unscoped_design_construction() {
                     .losses
                     .iter()
                     .any(|l| l.code.to_string() == "onshape/extrude.thin-not-supported"));
-                assert!(cadmpeg_ir::validate_neutral_with_source_fidelity(
-                    &ir,
-                    &fidelity,
-                    report.losses
-                )
-                .unwrap()
-                .is_ok());
+                assert!(
+                    cadmpeg_ir::validate_neutral_with_source_fidelity(&ir, &fidelity)
+                        .unwrap()
+                        .is_ok()
+                );
             }
         }
     }

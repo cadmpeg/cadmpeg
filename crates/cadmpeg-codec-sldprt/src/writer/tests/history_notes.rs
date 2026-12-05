@@ -114,7 +114,7 @@ fn a_history_note_is_a_presentation_without_a_placement() {
         Some("REMOVE ALL BURRS")
     );
     assert_eq!(presentation(&mut note).placement, None);
-    let report = cadmpeg_ir::validate::validate_neutral(decoded.ir(), Vec::new()).unwrap();
+    let report = cadmpeg_ir::validate::validate_neutral(decoded.ir()).unwrap();
     assert!(
         !report
             .findings
