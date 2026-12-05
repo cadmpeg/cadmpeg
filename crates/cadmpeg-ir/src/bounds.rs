@@ -379,8 +379,8 @@ impl<S: Sink + ?Sized> Sink for &mut S {
 enum Line {
     /// Reading each delimiter of the line.
     Read,
-    /// Passing over the rest of a line that nests too shallow and too deep
-    /// for any record or bound to show in it.
+    /// Passing over the rest of a line in which nothing the measure finds
+    /// can show.
     Skip,
     /// Counting the indentation that starts a line: the spaces so far.
     Indent(usize),
@@ -555,8 +555,8 @@ impl<S: Sink> Measure<S> {
     }
 
     /// Whether a line indented to `level` shows nothing [`Measure`] finds: it
-    /// stays deeper than the followed levels, or nests in a home deeper than
-    /// a home's records, and stays within the document bound.
+    /// stays within the document bound, and deeper than the followed levels
+    /// or, outside `native`, inside a record.
     fn passes_over(&self, level: usize) -> bool {
         level < MAX_DOCUMENT_DEPTH
             && (level > FOLLOWED || (level == FOLLOWED && self.record_level() != Some(FOLLOWED)))
