@@ -1,28 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Derive macros for the cadmpeg wire types.
+//! Derive macros for cadmpeg wire types.
 //!
-//! `#[derive(DeserializeName)]` takes the place of serde's derived
-//! `Deserialize` on an enum whose variants hold no data. serde's derive reads
-//! such an enum from the variant's name and also from a one-key object whose
-//! value is `null` (`{"parent": null}` reads as `"parent"`), a second spelling
-//! that `docs/cadir-v11.md` §2.5 refuses. The derived reader accepts the
-//! variant's name as a JSON string and nothing else.
-//!
-//! The enum's `#[serde(...)]` attributes keep their meaning: the reader
-//! resolves the name through a private enum with the same variants and the
-//! same serde attributes, derived by serde. An enum with a tag, with
-//! `untagged`, with a conversion, with a generic parameter, or with a variant
-//! that holds data fails to compile.
-//!
-//! `#[derive(DeserializeTagged)]` takes the place of serde's derived
-//! `Deserialize` on an enum tagged by `tag`, or by `tag` and `content`. It
-//! accepts and refuses the documents that serde's derive does, and reads each
-//! payload from JSON text through `cadmpeg_core::tagged`, so the payload's
-//! types are compiled against the one deserializer that reads CADIR text.
-//!
-//! `#[derive(StructuralOrd)]` implements
-//! `cadmpeg_ir::structural_order::StructuralOrd`, the derived structural
-//! order of §2.5, from the type's declaration.
+//! - `#[derive(DeserializeName)]` generates `serde::Deserialize` for data-free
+//!   enums accepting only the variant name as a JSON string (rejecting serde's
+//!   `{"variant": null}` spelling per `docs/cadir-v11.md` section 2.5) while
+//!   preserving `#[serde(...)]` naming attributes.
+//! - `#[derive(DeserializeTagged)]` generates `serde::Deserialize` for enums
+//!   using `#[serde(tag = ...)]` or `#[serde(tag = ..., content = ...)]`,
+//!   reading payloads through `cadmpeg_core::tagged`.
+//! - `#[derive(StructuralOrd)]` derives
+//!   `cadmpeg_ir::structural_order::StructuralOrd` from the type declaration.
 
 use proc_macro::{Delimiter, LexError, TokenStream, TokenTree};
 
