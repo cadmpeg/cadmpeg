@@ -1225,16 +1225,18 @@ fn prepare_write(
             }
             written_pieces.push(piece);
         }
+        let scope_pieces = &written_pieces[first_written..];
+        let used_edges = if scope_findings.rejoined.is_empty() {
+            BTreeSet::new()
+        } else {
+            scope_pieces
+                .iter()
+                .flat_map(|piece| &piece.ir.geometry.coedges)
+                .map(|coedge| coedge.edge.as_str())
+                .collect::<BTreeSet<_>>()
+        };
         for (edge, gap) in &scope_findings.rejoined {
-            let written = written_pieces[first_written..].iter().any(|piece| {
-                piece
-                    .ir
-                    .geometry
-                    .coedges
-                    .iter()
-                    .any(|coedge| coedge.edge.as_str() == edge)
-            });
-            if written {
+            if used_edges.contains(edge.as_str()) {
                 losses.push(RhinoLossCode::WriterEdgeGapJoined.note(format!(
                     "the curve pieces of edge {edge} of {} are joined at the midpoint of their \
                      ends, which are up to {gap} apart within the edge tolerance",
@@ -1242,16 +1244,21 @@ fn prepare_write(
                 )));
             }
         }
+        let written_edges = if scope_findings.split.is_empty() {
+            BTreeSet::new()
+        } else {
+            scope_pieces
+                .iter()
+                .flat_map(|piece| &piece.ir.geometry.edges)
+                .map(|edge| edge.id.as_str())
+                .collect::<BTreeSet<_>>()
+        };
         for split in &scope_findings.split {
-            let written = written_pieces[first_written..].iter().any(|piece| {
-                piece
-                    .ir
-                    .geometry
-                    .edges
-                    .iter()
-                    .any(|edge| split.pieces.iter().any(|id| edge.id.as_str() == id))
-            });
-            if written {
+            if split
+                .pieces
+                .iter()
+                .any(|id| written_edges.contains(id.as_str()))
+            {
                 losses.push(RhinoLossCode::WriterEdgeSplit.note(format!(
                     "edge {} of {} is written as the edges {}, one for each run of its curve \
                      pieces that meet within the edge tolerance, with a vertex at the midpoint \
