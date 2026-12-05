@@ -155,80 +155,90 @@ fn string_values_of_each_record_are_the_strings_of_its_json_value() {
     assert!(records > 0);
 }
 
-/// The records the bodies reach, each record's names read from its
-/// `serde_json::Value`.
-fn reached_through_json(topology: &Topology, bodies: &[BodyId]) -> BTreeSet<String> {
-    let known = ids(topology);
-    let mut names: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    macro_rules! mentions {
+/// The id that the copy in [`two_cubes`] gives to the record `id`.
+fn copied(id: &str) -> String {
+    format!("{id}-copy")
+}
+
+/// The unit cube beside a copy of it, and the ids of the cube.
+fn two_cubes() -> (Topology, BTreeSet<String>) {
+    let mut topology = crate::examples::unit_cube().unwrap().geometry;
+    let own = ids(&topology);
+    let mut text = serde_json::to_string(&topology).unwrap();
+    for id in &own {
+        let quoted = serde_json::to_string(id).unwrap();
+        let renamed = serde_json::to_string(&copied(id)).unwrap();
+        text = text.replace(&quoted, &renamed);
+    }
+    let copy: Topology = serde_json::from_str(&text).unwrap();
+    macro_rules! append {
         ($($field:ident $arm:ident),*) => {
-            $(for record in &topology.$field {
-                let own = record.record_identity();
-                let found = json_strings(record)
-                    .into_iter()
-                    .filter(|text| text != own && known.contains(text))
-                    .collect();
-                names.insert(own.to_owned(), found);
-            })*
+            $(topology.$field.extend(copy.$field);)*
         };
     }
-    topology_arenas!(mentions);
-    let mut parents: BTreeSet<(String, String)> = BTreeSet::new();
-    let mut children: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    let mut adopt = |child: &str, parent: &str| {
-        parents.insert((child.to_owned(), parent.to_owned()));
-        children
-            .entry(parent.to_owned())
-            .or_default()
-            .push(child.to_owned());
-    };
-    for record in &topology.regions {
-        adopt(record.id.as_str(), record.body.as_str());
-    }
-    for record in &topology.shells {
-        adopt(record.id.as_str(), record.region.as_str());
-    }
-    for record in &topology.faces {
-        adopt(record.id.as_str(), record.shell.as_str());
-    }
-    for record in &topology.loops {
-        adopt(record.id.as_str(), record.face.as_str());
-    }
-    for record in &topology.coedges {
-        adopt(record.id.as_str(), record.owner_loop.as_str());
-    }
-    let mut held = BTreeSet::new();
-    let mut stack: Vec<String> = bodies
-        .iter()
-        .map(|body| body.as_str().to_owned())
-        .filter(|body| known.contains(body))
-        .collect();
-    while let Some(id) = stack.pop() {
-        if !held.insert(id.clone()) {
-            continue;
-        }
-        stack.extend(children.get(&id).into_iter().flatten().cloned());
-        for named in names.get(&id).into_iter().flatten() {
-            if !parents.contains(&(id.clone(), named.clone())) {
-                stack.push(named.clone());
-            }
-        }
-    }
-    held
+    topology_arenas!(append);
+    (topology, own)
 }
 
 #[test]
-fn reached_is_the_closure_over_the_names_of_the_json_value() {
-    for topology in examples() {
-        let every: Vec<BodyId> = topology.bodies.iter().map(|body| body.id.clone()).collect();
-        let mut starts = vec![Vec::new(), every.clone()];
-        starts.extend(every.iter().map(|body| vec![body.clone()]));
-        for bodies in starts {
-            let expected = reached_through_json(&topology, &bodies);
-            assert_eq!(reached(&topology, &bodies).unwrap(), expected);
-        }
-    }
-    assert!(examples()
+fn a_body_reaches_what_its_records_name_but_not_the_parents_of_a_named_record() {
+    let (mut topology, own) = two_cubes();
+    let body = |id: String| -> BodyId { serde_json::from_value(Json::String(id)).unwrap() };
+    let cube = topology.bodies[0].id.clone();
+    let copy = body(copied(cube.as_str()));
+    let named = topology.coedges[0].clone();
+    let partner = copied(named.id.as_str());
+    topology
+        .coedges
+        .iter_mut()
+        .find(|coedge| coedge.id.as_str() == partner)
+        .unwrap()
+        .radial_next = named.id.clone();
+
+    assert_eq!(reached(&topology, &[]).unwrap(), BTreeSet::new());
+    assert_eq!(
+        reached(&topology, &[body(format!("{cube}-absent"))]).unwrap(),
+        BTreeSet::new()
+    );
+    assert_eq!(
+        reached(&topology, std::slice::from_ref(&cube)).unwrap(),
+        own
+    );
+
+    // The copy reaches the cube's coedge it names, and through it that
+    // coedge's partner and edge with the edge's vertices, points and curve.
+    // It does not reach the coedge's loop: a record does not reach its parent.
+    let edge = topology
+        .edges
         .iter()
-        .any(|topology| !topology.bodies.is_empty()));
+        .find(|edge| edge.id == named.edge)
+        .unwrap();
+    let ends = edge.ends.as_ref().unwrap();
+    let mut expected: BTreeSet<String> = own.iter().map(|id| copied(id)).collect();
+    expected.extend(
+        [
+            named.id.as_str(),
+            named.radial_next.as_str(),
+            edge.id.as_str(),
+            edge.carrier.curve().unwrap().as_str(),
+        ]
+        .map(str::to_owned),
+    );
+    for vertex in [&ends.start, &ends.end] {
+        let vertex = topology
+            .vertices
+            .iter()
+            .find(|item| &item.id == vertex)
+            .unwrap();
+        expected.extend([
+            vertex.id.as_str().to_owned(),
+            vertex.point.as_str().to_owned(),
+        ]);
+    }
+    assert!(!expected.contains(named.owner_loop.as_str()));
+    assert_eq!(
+        reached(&topology, std::slice::from_ref(&copy)).unwrap(),
+        expected
+    );
+    assert_eq!(reached(&topology, &[cube, copy]).unwrap(), ids(&topology));
 }
