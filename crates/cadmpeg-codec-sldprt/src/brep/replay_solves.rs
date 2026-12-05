@@ -56,6 +56,7 @@ pub(crate) struct ReplaySolves {
     /// cannot take the entries of the fits.
     fits: Budget,
     covers: RefCell<Memo<Option<bool>>>,
+    vertex_misses: RefCell<Memo<Option<f64>>>,
     chart_ranges: RefCell<Memo<Option<ChartEdgeRange>>>,
     edge_pcurves: RefCell<Memo<Result<NurbsPcurveResolution, NurbsError>>>,
     intersection_pcurves: RefCell<Memo<DerivedIntersectionPcurve>>,
@@ -68,9 +69,21 @@ pub(crate) struct ReplaySolves {
 struct Budget {
     bytes: Cell<u64>,
     entries: Cell<usize>,
+    /// The ordinal of the state being decoded. A full budget evicts the
+    /// entries of the state that used them least recently.
+    state: Cell<u64>,
 }
 
-struct Memo<T>(HashMap<InputKey, (T, DecodeTrace)>);
+struct Memo<T>(HashMap<InputKey, Entry<T>>);
+
+struct Entry<T> {
+    result: T,
+    trace: DecodeTrace,
+    /// The bytes the budget accounts for the entry.
+    bytes: u64,
+    /// The last state that used the entry.
+    used: Cell<u64>,
+}
 
 impl<T> Default for Memo<T> {
     fn default() -> Self {
@@ -78,7 +91,80 @@ impl<T> Default for Memo<T> {
     }
 }
 
+/// The memos of one budget, by the states that last used their entries.
+trait Generations {
+    /// The least recent state before `state` that last used an entry.
+    fn oldest_before(&self, state: u64) -> Option<u64>;
+    /// Remove the entries that `state` used last, and give their bytes and
+    /// count.
+    fn evict(&self, state: u64) -> (u64, usize);
+}
+
+impl<T> Generations for RefCell<Memo<T>> {
+    fn oldest_before(&self, state: u64) -> Option<u64> {
+        self.borrow()
+            .0
+            .values()
+            .map(|entry| entry.used.get())
+            .filter(|used| *used < state)
+            .min()
+    }
+
+    fn evict(&self, state: u64) -> (u64, usize) {
+        let mut bytes = 0;
+        let mut count = 0;
+        self.borrow_mut().0.retain(|_, entry| {
+            let keep = entry.used.get() != state;
+            if !keep {
+                bytes += entry.bytes;
+                count += 1;
+            }
+            keep
+        });
+        (bytes, count)
+    }
+}
+
 impl ReplaySolves {
+    /// Start the next state. The entries the earlier states used stay until
+    /// a full budget evicts them, least recent state first.
+    pub(crate) fn next_state(&self) {
+        for budget in [&self.fits, &self.edges] {
+            budget.state.set(budget.state.get().saturating_add(1));
+        }
+    }
+
+    fn fit<T: Clone>(
+        &self,
+        ctx: &DecodeContext<'_>,
+        memo: &RefCell<Memo<T>>,
+        key: Option<InputKey>,
+        run: impl FnOnce() -> Result<T, CodecError>,
+        heap_bytes: impl FnOnce(&T) -> Option<u64>,
+    ) -> Result<T, CodecError> {
+        let group: [&dyn Generations; 3] = [&self.sections, &self.rolling, &self.charts];
+        self.fits.solve(ctx, &group, memo, key, run, heap_bytes)
+    }
+
+    fn edge<T: Clone>(
+        &self,
+        ctx: &DecodeContext<'_>,
+        memo: &RefCell<Memo<T>>,
+        key: Option<InputKey>,
+        run: impl FnOnce() -> Result<T, CodecError>,
+        heap_bytes: impl FnOnce(&T) -> Option<u64>,
+    ) -> Result<T, CodecError> {
+        let group: [&dyn Generations; 6] = [
+            &self.covers,
+            &self.vertex_misses,
+            &self.chart_ranges,
+            &self.edge_pcurves,
+            &self.intersection_pcurves,
+            &self.surface_curves,
+        ];
+        self.edges.solve(ctx, &group, memo, key, run, heap_bytes)
+    }
+
     pub(super) fn fit_sections(
         solves: Option<&Self>,
         ctx: &DecodeContext<'_>,
@@ -88,11 +174,9 @@ impl ReplaySolves {
         let Some(solves) = solves else {
             return run();
         };
-        solves
-            .fits
-            .solve(ctx, &solves.sections, InputKey::new(inputs), run, |fit| {
-                surface_bytes(fit.as_ref().map(|fit| &fit.cache.surface))
-            })
+        solves.fit(ctx, &solves.sections, InputKey::new(inputs), run, |fit| {
+            surface_bytes(fit.as_ref().map(|fit| &fit.cache.surface))
+        })
     }
 
     pub(super) fn fit_rolling(
@@ -117,7 +201,7 @@ impl ReplaySolves {
             key.points(vertices)?;
             Some(key)
         })();
-        solves.fits.solve(
+        solves.fit(
             ctx,
             &solves.rolling,
             key,
@@ -143,7 +227,7 @@ impl ReplaySolves {
             key.chart_supports(supports)?;
             Some(key)
         })();
-        solves.fits.solve(ctx, &solves.charts, key, run, |chart| {
+        solves.fit(ctx, &solves.charts, key, run, |chart| {
             chart_bytes(chart.as_ref())
         })
     }
@@ -165,7 +249,7 @@ impl ReplaySolves {
             key.chart_supports(supports)?;
             Some(key)
         })();
-        solves.fits.solve(ctx, &solves.charts, key, run, |chart| {
+        solves.fit(ctx, &solves.charts, key, run, |chart| {
             chart_bytes(chart.as_ref())
         })
     }
@@ -190,9 +274,30 @@ impl ReplaySolves {
             key.points(points)?;
             Some(key)
         })();
-        solves
-            .edges
-            .solve(ctx, &solves.covers, key, run, |_| Some(0))
+        solves.edge(ctx, &solves.covers, key, run, |_| Some(0))
+    }
+
+    /// The largest distance of a vertex from `cache`, or `None` when one does
+    /// not project onto `spine`.
+    pub(super) fn vertex_miss(
+        solves: Option<&Self>,
+        ctx: &DecodeContext<'_>,
+        cache: &BlendCache,
+        spine: &CurveGeometry,
+        vertices: &[Point3],
+    ) -> Result<Option<f64>, CodecError> {
+        let run = || blend_surface::vertex_miss(ctx, cache, spine, vertices);
+        let Some(solves) = solves else {
+            return run();
+        };
+        let key = (|| {
+            let mut key = InputKey::default();
+            key.curve(spine)?;
+            key.nurbs_surface(&cache.surface)?;
+            key.points(vertices)?;
+            Some(key)
+        })();
+        solves.edge(ctx, &solves.vertex_misses, key, run, |_| Some(0))
     }
 
     pub(super) fn chart_edge_range(
@@ -213,9 +318,7 @@ impl ReplaySolves {
             key.numbers(&[allowance])?;
             Some(key)
         })();
-        solves
-            .edges
-            .solve(ctx, &solves.chart_ranges, key, run, |_| Some(0))
+        solves.edge(ctx, &solves.chart_ranges, key, run, |_| Some(0))
     }
 
     /// The pcurve of an edge on a NURBS face, or the carrier error that
@@ -242,7 +345,7 @@ impl ReplaySolves {
             key.numbers(&range)?;
             Some(key)
         })();
-        solves.edges.solve(
+        solves.edge(
             ctx,
             &solves.edge_pcurves,
             key,
@@ -322,17 +425,14 @@ impl ReplaySolves {
             key.points(&edge_endpoints)?;
             Some(key)
         })();
-        let derived =
-            solves
-                .edges
-                .solve(ctx, &solves.intersection_pcurves, key, run, |derived| {
-                    let refusals = derived.refusals.iter().map(String::len).sum::<usize>();
-                    let pcurve = derived
-                        .pcurve
-                        .as_ref()
-                        .map_or(Some(0), |(geometry, _, _)| pcurve_bytes(geometry))?;
-                    pcurve.checked_add(u64_from_index(refusals))
-                })?;
+        let derived = solves.edge(ctx, &solves.intersection_pcurves, key, run, |derived| {
+            let refusals = derived.refusals.iter().map(String::len).sum::<usize>();
+            let pcurve = derived
+                .pcurve
+                .as_ref()
+                .map_or(Some(0), |(geometry, _, _)| pcurve_bytes(geometry))?;
+            pcurve.checked_add(u64_from_index(refusals))
+        })?;
         *sinks.solver_capped |= derived.capped;
         sinks.refusal.extend(derived.refusals);
         Ok(derived.pcurve)
@@ -428,11 +528,9 @@ impl ReplaySolves {
             key.list(breaks)?;
             Some(key)
         })();
-        solves
-            .edges
-            .solve(ctx, &solves.surface_curves, key, run, |curve| {
-                curve_bytes(curve.as_ref())
-            })
+        solves.edge(ctx, &solves.surface_curves, key, run, |curve| {
+            curve_bytes(curve.as_ref())
+        })
     }
 }
 
@@ -440,6 +538,7 @@ impl Budget {
     fn solve<T: Clone>(
         &self,
         ctx: &DecodeContext<'_>,
+        group: &[&dyn Generations],
         memo: &RefCell<Memo<T>>,
         key: Option<InputKey>,
         run: impl FnOnce() -> Result<T, CodecError>,
@@ -448,13 +547,12 @@ impl Budget {
         let Some(mut key) = key else {
             return run();
         };
-        if let Some((result, trace)) = memo.borrow().0.get(&key) {
-            if ctx.accept_trace(trace) {
-                return Ok(result.clone());
+        let state = self.state.get();
+        if let Some(entry) = memo.borrow().0.get(&key) {
+            if ctx.accept_trace(&entry.trace) {
+                entry.used.set(state);
+                return Ok(entry.result.clone());
             }
-            return run();
-        }
-        if self.entries.get() == CACHE_ENTRIES || self.bytes.get() == CACHE_BYTES {
             return run();
         }
         let (result, trace) = ctx.record_trace(run);
@@ -462,22 +560,52 @@ impl Budget {
         if ctx.resource_refusal().is_none() {
             key.0.shrink_to_fit();
             let bytes = (|| {
-                self.bytes
-                    .get()
-                    .checked_add(key.bytes())?
+                key.bytes()
                     .checked_add(trace.retained_bytes_estimate())?
                     .checked_add(heap_bytes(&result)?)
             })();
-            if let Some(bytes) = bytes.filter(|bytes| *bytes <= CACHE_BYTES) {
+            if let Some(bytes) = bytes.filter(|bytes| self.make_room(group, *bytes)) {
                 let mut memo = memo.borrow_mut();
                 if memo.0.try_reserve(1).is_ok() {
-                    memo.0.insert(key, (result.clone(), trace));
-                    self.bytes.set(bytes);
+                    memo.0.insert(
+                        key,
+                        Entry {
+                            result: result.clone(),
+                            trace,
+                            bytes,
+                            used: Cell::new(state),
+                        },
+                    );
+                    self.bytes.set(self.bytes.get() + bytes);
                     self.entries.set(self.entries.get() + 1);
                 }
             }
         }
         Ok(result)
+    }
+
+    /// Whether an entry of `bytes` fits once the budget evicts the entries
+    /// that earlier states used, least recent state first.
+    fn make_room(&self, group: &[&dyn Generations], bytes: u64) -> bool {
+        if bytes > CACHE_BYTES {
+            return false;
+        }
+        let state = self.state.get();
+        while self.entries.get() >= CACHE_ENTRIES || self.bytes.get() > CACHE_BYTES - bytes {
+            let Some(oldest) = group
+                .iter()
+                .filter_map(|memo| memo.oldest_before(state))
+                .min()
+            else {
+                return false;
+            };
+            for memo in group {
+                let (bytes, count) = memo.evict(oldest);
+                self.bytes.set(self.bytes.get() - bytes);
+                self.entries.set(self.entries.get() - count);
+            }
+        }
+        true
     }
 }
 

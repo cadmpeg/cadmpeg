@@ -37,8 +37,9 @@ pub(crate) fn decode_state(
     section: Section<'_>,
     qualifier: Option<&str>,
     transmit: &[u8],
-    solves: Option<&ReplaySolves>,
+    solves: &ReplaySolves,
 ) -> Result<Result<DecodedState, String>, CodecError> {
+    solves.next_state();
     let header = match crate::parasolid::stream_header(transmit) {
         Ok(Some(header)) => header,
         Ok(None) => return Ok(Err("the state transmit has no header".to_owned())),
@@ -49,7 +50,7 @@ pub(crate) fn decode_state(
         ctx,
         &[(transmit, &header)],
         section.source_stream(),
-        solves,
+        Some(solves),
     ) {
         Ok(brep) => brep,
         Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
