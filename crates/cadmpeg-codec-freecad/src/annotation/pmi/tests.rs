@@ -671,7 +671,9 @@ fn a_position_measured_from_a_missing_parent_is_read_on_the_page() {
             .iter()
             .filter(|loss| {
                 loss.code.local_code() == "drawing.annotation-position-frame-assumed"
-                    && loss.message.starts_with(&format!("{name}:"))
+                    && loss
+                        .message
+                        .starts_with(&format!("{}:", crate::native::native_id("object", name)))
             })
             .count()
     };
