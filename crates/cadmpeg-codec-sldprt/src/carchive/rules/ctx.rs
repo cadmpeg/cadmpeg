@@ -110,8 +110,12 @@ pub(crate) fn extfeature(r: &mut Reader<'_>) -> Res<V> {
     for _ in 0..3 {
         r.cstring()?;
     }
-    r.u8()?;
-    r.cstring()?;
+    // A file of some versions writes the i32 `-1` at once, with no byte and
+    // `CString` before it.
+    if !r.eq(r.p, &[0xff; 4]) {
+        r.u8()?;
+        r.cstring()?;
+    }
     if r.u32()? != 0xffff_ffff {
         return Err(bad("ext feature -1"));
     }
@@ -174,3 +178,6 @@ pub(crate) fn linebackup(r: &mut Reader<'_>) -> Res<V> {
     let x = r.f64()?;
     Ok(V::List(vec![V::from(a), V::from(b), V::from(x)]))
 }
+
+#[cfg(test)]
+mod tests;

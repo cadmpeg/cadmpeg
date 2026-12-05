@@ -1104,11 +1104,35 @@ The face geometry after a `moFaceRefPlnData_c` in an in-context part has two obs
 
 ### EV-23. Sheet-metal bends and single-design forms
 
-**Question.** What is the layout of a sheet-metal bend (`moOneBend_c`, the children of a `moEdgeFlange_c`), and of these forms: a polygon relation entry whose head differs from the documented one; a contour chooser whose tail selects sketch entities (a count, handles and identifiers `100000` + *k*); a spline tangent-magnitude dimension whose operands are data; the six f64 and u32 `0` that end one circular pattern at its stream's end; the 168 bytes that end a `moFlatPattern_c`; and the rest of a mirrored part (`moMirrorStock_c`: a `moBodyRef_w` whose `moCompBody_c` holds a context unit component, fields, a mirror frame and the mirrored body's compressed data, then further references and the mirror plane) and of an add-in's custom feature (`moMacroFeature_c`); the geometry of a `moCompRefAxis_c` (105 bytes, framed); the object index that some parts count after the first `moSweepSideSurfIdRep_c` hop (a reader's count falls one short there, and nothing in the bytes shows the extra object); and a sketch's `sgBlock` (its layout is stated in §2.3; open is one block of 720 triples whose sequence after the triples differs)?
+**Question.** Which other five-byte forms after the sheet-metal bend-table path select allowance methods? Which word of the base-flange tail selects two-sided thickness, what does its first flag select, and what does a base flange with no template object before it construct? Which fixed-face record supplies the CADIR flat-pattern anchor? What is the layout of a sheet-metal bend (`moOneBend_c`, the children of a `moEdgeFlange_c`), what does the flag word before the four strings of a `moTemplateSheetMetal_c` state, which fields hold the 77-byte and 79-byte tails of a `moSMBaseFlange_c`, and what is the layout of these forms: a polygon relation entry whose head differs from the documented one; a contour chooser whose tail selects sketch entities (a count, handles and identifiers `100000` + *k*); a spline tangent-magnitude dimension whose operands are data; the six f64 and u32 `0` that end one circular pattern at its stream's end; the 168 bytes that end a `moFlatPattern_c`; and the rest of a mirrored part (`moMirrorStock_c`: a `moBodyRef_w` whose `moCompBody_c` holds a context unit component, fields, a mirror frame and the mirrored body's compressed data, then further references and the mirror plane) and of an add-in's custom feature (`moMacroFeature_c`); the geometry of a `moCompRefAxis_c` (105 bytes, framed); the object index that some parts count after the first `moSweepSideSurfIdRep_c` hop (a reader's count falls one short there, and nothing in the bytes shows the extra object); and a sketch's `sgBlock` (its layout is stated in §2.3; open is one block of 720 triples whose sequence after the triples differs)?
 
-**Known.** A bend is a named feature, then 122 bytes, its radius display, a `moCompFeature_c`, 33 bytes, its `moCompEdge_c` and its display objects, then a block. One block form is 215 or 287 bytes long. It opens with u32 `0` (the last display's flag word), u32 `8`, u32 `0x01000000`, u32 `0`, u16 `0x0100`, eight bytes that repeat in its middle (such as `20 5d 67 ce ce 72 ef bc`) and a frame of 3, 6 or 12 f64; its last 67 bytes are always f64 `1`, u8 `0`, eight `ff` bytes, u32 `1`, u32 `1`, thirty zero bytes and twelve `ff` bytes. Most streams write 34 further bytes before those: f64 `1`, three f64 `0` and u16 `0`. A reader frames that form by the next named object: a class tag, the name object's class tag and a Unicode `CString`. The other form opens `00 00 80 00 08 00 00 00`; it is 608 bytes and ends at the next object (such as a `moScalerDim_c`). A sheet-metal edge flange (`moEdgeFlange_c`) writes its counted children, then a display object, then a block that a reader frames by the next named object (such as a bend). A display dimension parsed at top level writes a view block after its favourite handle, opening u32 `0`, u32 `8`, u32 `0x01000000`, u32 `0`, u16 `0x0100` and the repeated eight-byte identifier; it ends at the next display object (such as 472 bytes). The same block after a display inside a feature belongs to that feature. A top-level display dimension without that view block writes placement data before the next object: an empty Unicode `CString`, u32 values and zero bytes, all within 64 bytes of its end; without a `CString`, f64 and u32 values end at the next display object within 128 bytes.
+**Known.** The sheet-metal template stores five bytes after its bend-table Unicode `CString` and before its next display objects. The complete form `01 00 00 00 01` selects the `D2` K-factor. The independent roles of its bytes remain unresolved. The base flange stores a 71-, 74- or 75-byte tail after its `moCompSheetmetalFeat_c`; this tail holds two flag bytes, two u32 values of `1` and two f64 gaps among zero bytes. Its closing block states the side of a one-sided thickness: the second flag `1` places it along the profile's normal and the pair `0`, `0` against it (`sldprt.md` §2.3). One-sided flanges of one construction write the first flag `0` or `1` beside a second flag `1`, so the first flag does not select two-sided thickness there; what it selects is open, and a flange whose pair is `1`, `0` states no side and stays native with a loss. The flat-pattern record stores two `moCompFace_c` references separated by u16 `0`. A bend is a named feature, then 122 bytes, its radius display, a `moCompFeature_c`, 33 bytes, its `moCompEdge_c` and its display objects, then a block. One block form is 215 or 287 bytes long. It opens with u32 `0` (the last display's flag word), u32 `8`, u32 `0x01000000`, u32 `0`, u16 `0x0100`, eight bytes that repeat in its middle (such as `20 5d 67 ce ce 72 ef bc`) and a frame of 3, 6 or 12 f64; its last 67 bytes are always f64 `1`, u8 `0`, eight `ff` bytes, u32 `1`, u32 `1`, thirty zero bytes and twelve `ff` bytes. Most streams write 34 further bytes before those: f64 `1`, three f64 `0` and u16 `0`. A reader frames that form by the next named object: a class tag, the name object's class tag and a Unicode `CString`. In parts of later versions, the block's trailer is followed by the flange's feature-object block, the flange's display objects and 420 to 600 bytes of data before the next named object (`sldprt.md`, sheet metal). The fields of the 215-byte block, of the 142 bytes after the flange block and of the 420 to 600 bytes of data are open. The flag word of a `moTemplateSheetMetal_c` or `moSheetMetal_c` (the u32 before its u32 `0` and four strings) is `1` in some parts and `0` in others. A base flange's tail is 77 bytes in parts of `swVersion` 16000 and 79 bytes in parts of `swVersion` 19000: 14 zero bytes, a u16, four zero bytes, u32 `1` three times, five zero bytes, an f64, zero bytes and a final u16. The other form opens `00 00 80 00 08 00 00 00`; it is 608 bytes and ends at the next object (such as a `moScalerDim_c`). A sheet-metal edge flange (`moEdgeFlange_c`) writes its counted children, then a display object, then a block that a reader frames by the next named object (such as a bend). A display dimension parsed at top level writes a view block after its favourite handle, opening u32 `0`, u32 `8`, u32 `0x01000000`, u32 `0`, u16 `0x0100` and the repeated eight-byte identifier; it ends at the next display object (such as 472 bytes). The same block after a display inside a feature belongs to that feature. A top-level display dimension without that view block writes placement data before the next object: an empty Unicode `CString`, u32 values and zero bytes, all within 64 bytes of its end; without a `CString`, f64 and u32 values end at the next display object within 128 bytes.
 
-**Need.** A writer that creates sheet-metal flanges has to write bends; a reader that keeps them has to read them.
+**Need.** Saves with distinct allowance methods, a two-sided base flange, a base flange whose flag words are `1`, `0`, a base flange added to an existing sheet and a changed fixed face, with the corresponding fields compared to the final bodies. A writer that creates sheet-metal flanges has to write bends; a reader that keeps them has to read them.
+
+### DR-1173. Count in a flat pattern's 269-byte block
+
+**Question.** What does the u32 count at +261 of the 269-byte block of a `moTemplateFlatPattern_c` state?
+
+**Known.** The count is `1` or more. It stands after u32 `0` and before an identifier that the first u32 of the following `moPerBodySheetMetalDataNew_c` repeats.
+
+**Need.** Parts with a flat pattern that differ in one property (the number of bends, the number of bodies, the number of configurations), and the count in each.
+
+### DR-1164. Header and cabinet forms of older feature streams
+
+**Question.** Which field selects the named-object header of a `Config-N-ResolvedFeatures` stream when the file declares `swVersion` 11000 and the header has no Unicode `CString` at +16, and which field selects the detail-cabinet form that ends in a u16 word at once after its two f64, with no zero bytes before the word?
+
+**Known.** A stream of a file that declares `swVersion` 11000 can write its named-object headers without the `CString` at +16 and its feature-object blocks with the 60-byte tail (`sldprt.md` §2.3); the `Config-N` stream of that configuration then opens with `moPart_c` and `moHeader_c`, as in a file of `swVersion` 9000. Another configuration of the same file can write the later form. A detail cabinet in a file below `swVersion` 10000 can end in a u16 word that is not zero directly after the two f64, and then the next object.
+
+**Need.** A file with each form, and the same file's other configurations, compared for the field that selects the form.
+
+### DR-1169. Handle block of an external edge reference in files of `swVersion` 10000
+
+**Question.** How many bytes after the eight zero bytes that end a `moEdgeRef_c` do the two i32 `-12345` of the handle block stand in a `moCompEdge_c` that a sketch's external reference holds, in a file of `swVersion` 10000?
+
+**Known.** The distance is 86 bytes in files of `swVersion` 11000 and 82 bytes in files of `swVersion` 9000. The reader takes 82 below 10000 and accepts the 86-byte form in every file.
+
+**Need.** A file of `swVersion` 10000 with an external reference to an edge in a sketch's curve list, and the distance in it.
 
 ## 7. Assembly documents
 
@@ -1313,6 +1337,14 @@ In the first form, reverse byte `0` gives the right-handed turn about the stored
 
 **Need.** Save one boss with a draft of 10° inward and once outward, and one boss up to 2 mm from a face on each side of it. Compare the block of `moEndSpec_c` and the bytes after it, and the faces of the stored solid.
 
+### EV-44. Object layouts of a stream whose `swVersion` is below 10000
+
+**Question.** Which class bodies after the feature-object block differ in a `ResolvedFeatures` stream whose `swVersion` is below 10000, and which classes of such a stream have no rule?
+
+**Known.** `sldprt.md` §2.3 gives the named-object header and the block tail of these streams: no `CString` at name string +16, and a block that ends at tail +60. The folder objects and the first reference plane have the lengths of the later layout after these two changes. A stream can declare a class that has no rule (`moMultiEdgeFlangeDataPerEdge_c`, `moConfigTableFeature_c`, `sgEntHandleData_c`, `moSM3dBend_c` and others), and the walk stops at it.
+
+**Need.** Read each class that follows the reference planes in a stream below 10000, starting with the sketch classes and the extrusion classes. Compare its bytes with the layout of a stream from 10000 and list each class whose length differs.
+
 ### EV-24. Bytes after the last top-level object
 
 **Question.** What owns the four zero bytes some `ResolvedFeatures` streams write after their last top-level object, and the two zero bytes an in-context part writes after a top-level `moProfileFeature_c` whose sketch plane is written in place?
@@ -1503,7 +1535,7 @@ The other axis-parallel support frames include the frames of those families whos
 
 **Question.** Which bytes of a `moEdgeFlange_c` feature state that its bend radius and K-factor are the sheet-metal feature's (the "use default" choice) in place of its own `D1` and `D2`?
 
-**Known.** An edge flange stores its own `D1` (radius) and `D2` (K-factor) scalar and `PMISemanticDataDB` records after its `moOneBend_c` child (`sldprt.md` §2, sheet-metal dimensions). Where the sheet-metal feature states a radius and K-factor other than the edge flange's own `D1` and `D2` and the bend uses the sheet-metal feature's, the child's `D1` equals the sheet-metal feature's `D1` and is the inner radius of the bend's cylindrical faces. No byte of the edge flange is known to differ between the two choices.
+**Known.** An edge flange stores its own `D1` (radius) and `D2` (K-factor) scalar and `PMISemanticDataDB` records after its `moOneBend_c` child (`sldprt.md` §2, sheet-metal dimensions). Where the sheet-metal feature states a radius and K-factor other than the edge flange's own `D1` and `D2` and the bend uses the sheet-metal feature's, the child's `D1` equals the sheet-metal feature's `D1` and is the inner radius of the bend's cylindrical faces. No byte of the edge flange is known to differ between the two choices. The bend child's `D2` is the template's K-factor in some files and `0.5` in others, and no stored byte states which allowance the bend uses.
 
 **Need.** An edge flange that applies its own radius and K-factor in a part whose sheet-metal feature states others, beside the same part with the default chosen, compared byte for byte.
 
@@ -1533,6 +1565,22 @@ The other axis-parallel support frames include the frames of those families whos
 
 ## 8. Edited parts
 
+### DR-1165. Stamp of a sketch-plane start in a `moFromEndSpec_c`
+
+**Question.** What do the 16 bytes after the start type `0` of a `moFromEndSpec_c` state?
+
+**Known.** The start type `0` (the sketch plane) is followed by 16 bytes, then a u32 flag in files of `swVersion` 16000 and above, an f64 offset and an i32 (`sldprt.md` §2). The 16 bytes are all zero in some parts. In others they hold nonzero words in one of two forms: a u32 at +4, a u32 `0` at +8 and an eight-byte word at +12, or two u32 at +4 and +8, a u32 `0` at +12 and a u32 at +16. Objects of the first form hold the same words in every part saved by one build of the application, and different words in a part saved by another build.
+
+**Need.** One part saved in two builds of the application, with an extrusion that starts on the sketch plane, and the 16 bytes compared with the parts' build stamps and creation times.
+
+### DR-1166. Bends that hold a table among their flange display objects
+
+**Question.** What is the layout of the data between the third and the fourth flange display object of a bend in the parts described in Known, and what is the block of a bend whose block does not end in the 67-byte trailer (`sldprt.md`, sheet metal)?
+
+**Known.** In the parts of a later version, a bend's flange display objects follow its block. In some parts, the favourite handle of the third display object is followed by u32 `1`, u32 `0`, a run of about 17,000 bytes that holds f64 values (a few values, each repeated many times), four empty `CString` values, a reference to a `moCompFeature_c` and the fourth display object. In a few parts, a bend's block does not end in the trailer: the block holds eight display objects before the next named object, which lies more than 18,000 bytes after the bend.
+
+**Need.** A part with one bend whose table is edited (or removed) in the application, and a part with a bend without a trailer saved with and without the table, compared byte by byte.
+
 ### DR-1062. The edits a stored part can hold
 
 **Question.** When the patch of an edited part and its synthesis without the SolidWorks history both refuse the document, which of its edits can the writer write into the stored part, and which edits must it keep as stored?
@@ -1540,3 +1588,27 @@ The other axis-parallel support frames include the frames of those families whos
 **Known.** The retained source image, decoded again, isolates each changed record by its id. The patch writes each edit into the record of its feature and refuses the document as a whole. The refusal names a record for some edits and names no record for others. When both paths refuse, the writer writes the stored part and charges one `export:edit.dropped` loss per arena, which names each record that the document adds, removes or edits.
 
 **Need.** For each edit kind that the patch refuses, a write of the decoded source with that edit only and every other edit restored to its stored state, which shows whether the patch writes the other edits. A refusal that names the record which causes it lets the writer restore that record and write the rest.
+
+### DR-1168. Exact thickness and bend radius of older sheet-metal templates
+
+**Question.** Which record states the thickness of a sheet-metal template whose stream writes the thickness dimension class as a class token, and which object holds the scalars of a template that follows a `moSMEnvTableFeat_c` object?
+
+**Known.** A template whose stream declares `ParallelPlaneDistanceDim_c` after it states its thickness in four f64 cells (`sldprt.md` §2, sheet metal). Its scalar `D1` is its bend radius. The cells of a template whose thickness dimension class is declared earlier in the stream are not located. A template that a `moSMEnvTableFeat_c` object follows writes its dimension display objects, and their scalars, after the gauge table's name marker, so the scalars lie in the interval of the gauge table's object.
+
+**Need.** The class-token map of the stream (open item EV-05) applied to the template's dimension objects, and the object identifiers of the scalars compared with the template's dimension identifiers.
+
+### DR-1171. Width extent of an edge flange
+
+**Question.** Which bytes of a `moEdgeFlange_c` state the extent of the flange along its edge: the full edge, an offset from a corner with a width, or two offsets?
+
+**Known.** The bend block, the edge record and the dimension list of an edge flange are the same for the full edge and for a part-width extent (`sldprt.md` §2, sheet metal). The three points of the edge record lie in the plane through the middle of the extent. The end coordinates of a part-width extent appear among the display coordinates of the dimension objects of the flange. A decoder that states a full-width flange takes the proof from the bend faces of the final body.
+
+**Need.** Edge flanges on one edge of one sheet that differ only in the extent option, with the display coordinates of every dimension object located and compared.
+
+### DR-1172. Other position and datum words and later edge records of an edge flange
+
+**Question.** What do the other values of the position word at +40 and of the datum word at +64 of the bend block of an edge flange select, and where does the edge record of the second and later edge flange of a stream lie?
+
+**Known.** The position word is `1` or `2` and the datum word `1` or `0` where the geometry of the flange states the option (`sldprt.md` §2, sheet metal). A flange with a profile sketch child writes `7` in the position word. The stream declares the class `moMultiEdgeFlangeDataPerEdge_c` once, so the edge record of a later flange is written with a class token and no declaration marks it.
+
+**Need.** One flange per bend-position option and per height-datum option on one sheet, and the class-token map of the stream (open item EV-05) applied to the later edge records.

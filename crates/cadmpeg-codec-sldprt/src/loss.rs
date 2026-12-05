@@ -495,6 +495,16 @@ pub(crate) enum SldprtLossCode {
     DesignFeatureUnresolved,
     /// A native operation value cannot be stated in the design layer.
     DesignNativeValueOmitted,
+    /// The flat-pattern fixed face is not resolved.
+    DesignFlatPatternFixedUnread,
+    /// The allowance form or its parameter is unresolved.
+    DesignSheetAllowanceUnread,
+    /// A sheet-metal base flange stays native.
+    DesignSheetWallUnread,
+    /// A sheet-metal edge flange stays native.
+    DesignSheetFlangeUnread,
+    /// A display folder spans the folded and flat histories.
+    DesignFlatPatternFolderSplit,
     /// User datums state neither what they follow nor their geometry: the
     /// decoder reads neither from their records.
     DesignDatumUnresolved,
@@ -859,6 +869,11 @@ impl SldprtLossCode {
             }
             Self::AssemblyBomExclusionNotTransferred => "assembly.bom-exclusion-not-transferred",
             Self::DesignFeatureUnresolved => "design.feature-unresolved",
+            Self::DesignFlatPatternFolderSplit => "design.flat-pattern-folder-split",
+            Self::DesignFlatPatternFixedUnread => "design.flat-pattern-fixed-unread",
+            Self::DesignSheetAllowanceUnread => "design.sheet-allowance-unread",
+            Self::DesignSheetWallUnread => "design.sheet-wall-unread",
+            Self::DesignSheetFlangeUnread => "design.sheet-flange-unread",
             Self::DesignNativeValueOmitted => "design.native-value-omitted",
             Self::DesignDatumUnresolved => "design.datum-unresolved",
             Self::DesignFolderDropped => "design.folder-dropped",
@@ -1129,6 +1144,11 @@ impl SldprtLossCode {
             | Self::AssemblySuppressedComponentsOmitted
             | Self::AssemblyConfigurationsNotTransferred
             | Self::AssemblyBomExclusionNotTransferred
+            | Self::DesignFlatPatternFolderSplit
+            | Self::DesignFlatPatternFixedUnread
+            | Self::DesignSheetAllowanceUnread
+            | Self::DesignSheetWallUnread
+            | Self::DesignSheetFlangeUnread
             | Self::SketchSecondReading
             | Self::SketchDimensionRepeated
             | Self::DesignExtrudeProfileUnchecked
@@ -1226,6 +1246,11 @@ impl SldprtLossCode {
             | Self::DesignBodyModifierUnstated
             | Self::DesignConfigurationParameterUnread
             | Self::DesignFeatureOutsideTimeline
+            | Self::DesignFlatPatternFolderSplit
+            | Self::DesignFlatPatternFixedUnread
+            | Self::DesignSheetAllowanceUnread
+            | Self::DesignSheetWallUnread
+            | Self::DesignSheetFlangeUnread
             | Self::DesignNativeValueOmitted
             | Self::DesignParameterReferenceUnbound => LossTaxonomy::ParametricRecordOmitted,
             Self::DesignParameterDisplayRounded
@@ -1734,6 +1759,11 @@ mod tests {
                 "assembly.bom-exclusion-not-transferred",
                 "design.feature-unresolved",
                 "design.native-value-omitted",
+                "design.flat-pattern-fixed-unread",
+                "design.sheet-allowance-unread",
+                "design.sheet-wall-unread",
+                "design.sheet-flange-unread",
+                "design.flat-pattern-folder-split",
                 "design.datum-unresolved",
                 "design.folder-dropped",
                 "design.state-name-native",

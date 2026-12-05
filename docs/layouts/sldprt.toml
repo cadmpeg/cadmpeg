@@ -11003,19 +11003,18 @@ anchor = "23 zero bytes"
 value = [0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0]
 
 [[record.field]]
-name = "one_after_zeros"
+name = "flag_after_zeros"
 offset = 35
 type = "u32"
 source = "spec"
-anchor = "23 zero bytes, u32 `1`, u32 `1`"
-value = 1
+anchor = "23 zero bytes, u32 `1` or `0`, u32 `1`"
 
 [[record.field]]
 name = "one_last"
 offset = 39
 type = "u32"
 source = "spec"
-anchor = "23 zero bytes, u32 `1`, u32 `1`"
+anchor = "23 zero bytes, u32 `1` or `0`, u32 `1`"
 value = 1
 
 [[record]]
@@ -11042,6 +11041,102 @@ type = "bytes[6]"
 source = "spec"
 anchor = "six zero bytes and a `moCutListSortOptions_c`"
 value = [0x0, 0x0, 0x0, 0x0, 0x0, 0x0]
+
+[[record]]
+name = "body_folder_zero_block_before_10000"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+kind = "byte"
+section = "2.3"
+anchor = "the first u16 of the ten zero bytes of a body folder can be u16 `1`"
+size = 10
+endianness = "little"
+note = "The ten bytes a body folder writes after its feature-object block in a file whose `swVersion` is below 10000."
+
+[[record.field]]
+name = "flag"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "can be u16 `1`"
+
+[[record.field]]
+name = "zeros"
+offset = 2
+type = "bytes[8]"
+source = "spec"
+anchor = "the eight bytes after it are zero"
+value = [0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0]
+
+[[record]]
+name = "detail_cabinet_link_tail"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+kind = "byte"
+section = "2.3"
+anchor = "In a file whose `swVersion` is below 10000 the f64 are followed by two zero bytes"
+size = 4
+endianness = "little"
+note = "The bytes a detail cabinet writes after its two f64 in a file whose `swVersion` is below 10000, before the next object."
+
+[[record.field]]
+name = "zeros"
+offset = 0
+type = "bytes[2]"
+source = "spec"
+anchor = "followed by two zero bytes"
+value = [0x0, 0x0]
+
+[[record.field]]
+name = "word"
+offset = 2
+type = "u16"
+source = "spec"
+anchor = "a little-endian u16 link word"
+
+[[record]]
+name = "sketch_relation_head_before_10000"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs"
+kind = "byte"
+section = "Sketch objects"
+anchor = "In files of `swVersion` below 10000 the relation writes fourteen zero bytes after the i32"
+size = 30
+endianness = "little"
+note = "The bytes a sketch relation writes after its i32 `-1` in a file whose `swVersion` is below 10000, before its operand handles."
+
+[[record.field]]
+name = "zeros"
+offset = 0
+type = "bytes[14]"
+source = "spec"
+anchor = "fourteen zero bytes"
+value = [0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0]
+
+[[record.field]]
+name = "relation_type"
+offset = 14
+type = "u32"
+source = "spec"
+anchor = "the u32 relation type"
+
+[[record.field]]
+name = "second"
+offset = 18
+type = "u32"
+source = "spec"
+anchor = "a u32, a u32 in place of the u16"
+
+[[record.field]]
+name = "third"
+offset = 22
+type = "u32"
+source = "spec"
+anchor = "a u32 in place of the u16 (its high half is zero)"
+
+[[record.field]]
+name = "last"
+offset = 26
+type = "u32"
+source = "spec"
+anchor = "and the last u32"
 
 [[record]]
 name = "weldment_feature_own_bytes"
@@ -16601,6 +16696,52 @@ size = 2
 note = "Two bytes."
 
 [[record]]
+name = "sketch_dimension_parameter_trailer_before_10000"
+kind = "byte"
+section = "Sketch objects"
+anchor = "In files of `swVersion` below 10000 the trailer holds fourteen bytes after the identifier"
+size = 32
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+note = "The trailer of a sketch dimension's moLengthParameter_c or moAngleParameter_c after its tolerance pointer in a file whose swVersion is below 10000."
+
+[[record.field]]
+name = "object_id"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "the parameter's object identifier as a little-endian u32 at trailer +0"
+
+[[record.gap]]
+offset = 4
+size = 14
+note = "Fourteen bytes."
+
+[[record.gap]]
+offset = 18
+size = 4
+note = "The relation code of the measure, two bytes before its place in later files."
+
+[[record.field]]
+name = "operand_count"
+offset = 22
+type = "u16"
+source = "spec"
+anchor = "the operand count stands at trailer +22"
+
+[[record.field]]
+name = "word"
+offset = 24
+type = "u32"
+source = "spec"
+anchor = "the u32 at trailer +24"
+
+[[record.gap]]
+offset = 28
+size = 4
+note = "Four bytes."
+
+[[record]]
 name = "sketch_external_handle_block_54"
 kind = "byte"
 section = "Sketch objects"
@@ -16670,3 +16811,507 @@ type = "bytes[14]"
 source = "spec"
 anchor = "which end with fourteen zero bytes after the version"
 value = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+[[record]]
+name = "sheet_metal_allowance_form"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "The sheet-metal allowance form is five bytes"
+size = 5
+endianness = "n/a"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+note = "Complete allowance form after the bend-table Unicode CString."
+
+[[record.field]]
+name = "form"
+offset = 0
+type = "bytes[5]"
+source = "spec"
+anchor = "`01 00 00 00 01` selects the dimensionless `D2` K-factor"
+note = "K-factor form; other forms retain the native allowance."
+
+[[record]]
+name = "sheet_metal_template_thickness_cells"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "The object holds the thickness in metres in four f64 cells"
+size = 202
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/template_dimensions.rs"
+note = "The value cells of a sheet-metal template's thickness dimension object, from the first cell."
+
+[[record.field]]
+name = "cell_first"
+offset = 0
+type = "f64"
+source = "spec"
+anchor = "at +0, +24, +170 and +194 from the first cell"
+note = "Thickness in metres."
+
+[[record.gap]]
+offset = 8
+size = 16
+note = "The specification states no field between the first and second cell."
+
+[[record.field]]
+name = "cell_second"
+offset = 24
+type = "f64"
+source = "spec"
+anchor = "at +0, +24, +170 and +194 from the first cell"
+note = "Thickness in metres."
+
+[[record.gap]]
+offset = 32
+size = 138
+note = "The specification states no field between the second and third cell."
+
+[[record.field]]
+name = "cell_third"
+offset = 170
+type = "f64"
+source = "spec"
+anchor = "at +0, +24, +170 and +194 from the first cell"
+note = "Thickness in metres."
+
+[[record.gap]]
+offset = 178
+size = 16
+note = "The specification states no field between the third and fourth cell."
+
+[[record.field]]
+name = "cell_fourth"
+offset = 194
+type = "f64"
+source = "spec"
+anchor = "at +0, +24, +170 and +194 from the first cell"
+note = "Thickness in metres."
+
+[[record]]
+name = "sheet_metal_base_flange_closing_block"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "The closing block of a base flange tail is 55 bytes"
+size = 55
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/base_flanges.rs"
+note = "The last block of a sheet-metal base flange object; the next object follows it."
+
+[[record.field]]
+name = "first_flag"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "first two words are flags with the value `0` or `1`"
+note = "Equals the second flag, except that it is 0 where the second flag is 1."
+
+[[record.field]]
+name = "side_flag"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "The second flag selects"
+note = "1 places the thickness along the profile's oriented normal; 0 places it against the normal."
+
+[[record.field]]
+name = "one_first"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "The other two words are"
+value = 1
+
+[[record.field]]
+name = "one_second"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "The other two words are"
+value = 1
+
+[[record.field]]
+name = "zero_run"
+offset = 16
+type = "bytes[5]"
+source = "spec"
+anchor = "words, five zero bytes, an f64, a u16 `0`, an f64 and sixteen zero bytes"
+value = [0, 0, 0, 0, 0]
+
+[[record.field]]
+name = "first_gap"
+offset = 21
+type = "f64"
+source = "spec"
+anchor = "words, five zero bytes, an f64, a u16 `0`, an f64 and sixteen zero bytes"
+
+[[record.field]]
+name = "gap_separator"
+offset = 29
+type = "bytes[2]"
+source = "spec"
+anchor = "words, five zero bytes, an f64, a u16 `0`, an f64 and sixteen zero bytes"
+value = [0, 0]
+
+[[record.field]]
+name = "second_gap"
+offset = 31
+type = "f64"
+source = "spec"
+anchor = "words, five zero bytes, an f64, a u16 `0`, an f64 and sixteen zero bytes"
+
+[[record.field]]
+name = "closing_zeros"
+offset = 39
+type = "bytes[16]"
+source = "spec"
+anchor = "words, five zero bytes, an f64, a u16 `0`, an f64 and sixteen zero bytes"
+value = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+
+[[record]]
+name = "sheet_metal_edge_flange_bend_block"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "The object stream of an edge flange holds one bend block"
+size = 68
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/edge_flanges.rs"
+note = "The bend block of a sheet-metal edge flange, from its f64 angle to its height-datum word."
+
+[[record.field]]
+name = "angle"
+offset = 0
+type = "f64"
+source = "spec"
+anchor = "an f64 angle that is greater than zero and less than π and equals π minus `D4`"
+note = "Radians."
+
+[[record.field]]
+name = "constant"
+offset = 8
+type = "f64"
+source = "spec"
+anchor = "the f64 `0.5`"
+note = "The f64 0.5."
+
+[[record.field]]
+name = "length"
+offset = 16
+type = "f64"
+source = "spec"
+anchor = "an f64 length in metres that equals the child's `D8` and `D9`"
+
+[[record.field]]
+name = "length_repeat"
+offset = 24
+type = "f64"
+source = "spec"
+anchor = "the same f64 again"
+
+[[record.field]]
+name = "first_flag"
+offset = 32
+type = "u32"
+source = "spec"
+anchor = "The word at +32 is `0` or `1`"
+
+[[record.field]]
+name = "zero_word"
+offset = 36
+type = "u32"
+source = "spec"
+anchor = "the word at +36 is `0`"
+value = 0
+
+[[record.field]]
+name = "bend_position"
+offset = 40
+type = "u32"
+source = "spec"
+anchor = "The word at +40 states where the bend lies against the picked edge"
+note = "1 is material inside the plane of the edge, 2 is material outside it."
+
+[[record.gap]]
+offset = 44
+size = 20
+note = "Five u32 words that the specification does not state."
+
+[[record.field]]
+name = "height_datum"
+offset = 64
+type = "u32"
+source = "spec"
+anchor = "The word at +64 states the datum of the flange length `D7`"
+note = "1 measures from the intersection of the outer faces, 0 from the intersection of the inner faces."
+
+[[record]]
+name = "sheet_metal_edge_flange_pick_points"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "From +76 of the class declaration of `moLinearEdgeGeom_c` the record holds three points"
+size = 72
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/edge_flanges.rs"
+note = "The three points of the edge record of a sheet-metal edge flange, from +76 of the class declaration of its linear edge geometry."
+
+[[record.field]]
+name = "first_face_x"
+offset = 0
+type = "f64"
+source = "spec"
+anchor = "a point on one of the two faces beside the picked edge"
+note = "Metres."
+
+[[record.field]]
+name = "first_face_y"
+offset = 8
+type = "f64"
+source = "spec"
+anchor = "a point on one of the two faces beside the picked edge"
+note = "Metres."
+
+[[record.field]]
+name = "first_face_z"
+offset = 16
+type = "f64"
+source = "spec"
+anchor = "a point on one of the two faces beside the picked edge"
+note = "Metres."
+
+[[record.field]]
+name = "second_face_x"
+offset = 24
+type = "f64"
+source = "spec"
+anchor = "a point on the other face"
+note = "Metres."
+
+[[record.field]]
+name = "second_face_y"
+offset = 32
+type = "f64"
+source = "spec"
+anchor = "a point on the other face"
+note = "Metres."
+
+[[record.field]]
+name = "second_face_z"
+offset = 40
+type = "f64"
+source = "spec"
+anchor = "a point on the other face"
+note = "Metres."
+
+[[record.field]]
+name = "edge_x"
+offset = 48
+type = "f64"
+source = "spec"
+anchor = "a point on the edge"
+note = "Metres."
+
+[[record.field]]
+name = "edge_y"
+offset = 56
+type = "f64"
+source = "spec"
+anchor = "a point on the edge"
+note = "Metres."
+
+[[record.field]]
+name = "edge_z"
+offset = 64
+type = "f64"
+source = "spec"
+anchor = "a point on the edge"
+note = "Metres."
+
+
+[[record]]
+name = "from_end_spec_stamped_start"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "A `moFromEndSpec_c` object writes a little-endian u32 `0` and a 16-byte stamp"
+size = 20
+endianness = "little"
+
+[[record.field]]
+name = "start_type"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "writes a little-endian u32 `0`"
+value = 0
+
+[[record.field]]
+name = "stamp"
+offset = 4
+type = "bytes[16]"
+source = "spec"
+anchor = "and a 16-byte stamp"
+endianness = "n/a"
+
+[[record]]
+name = "sheet_metal_flag_words"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "u32 `0` or `1`, u32 `0`, four `CString` values"
+size = 8
+endianness = "little"
+
+[[record.field]]
+name = "flag"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "u32 `0` or `1`, u32 `0`"
+
+[[record.field]]
+name = "zero"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "u32 `0`, four `CString` values"
+value = 0
+
+[[record]]
+name = "bend_block_trailer"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "ends with a 67-byte trailer: f64 `1`, a zero byte, eight `ff` bytes, u32 `1`, u32 `1`, 30 zero bytes and twelve `ff` bytes"
+size = 67
+endianness = "little"
+
+[[record.field]]
+name = "scale"
+offset = 0
+type = "f64"
+source = "spec"
+anchor = "trailer: f64 `1`"
+value = 1.0
+
+[[record.field]]
+name = "flag"
+offset = 8
+type = "u8"
+source = "spec"
+anchor = "f64 `1`, a zero byte"
+value = 0
+
+[[record.field]]
+name = "minus_ones"
+offset = 9
+type = "bytes[8]"
+source = "spec"
+anchor = "a zero byte, eight `ff` bytes"
+endianness = "n/a"
+
+[[record.field]]
+name = "one_first"
+offset = 17
+type = "u32"
+source = "spec"
+anchor = "eight `ff` bytes, u32 `1`, u32 `1`"
+value = 1
+
+[[record.field]]
+name = "one_second"
+offset = 21
+type = "u32"
+source = "spec"
+anchor = "u32 `1`, u32 `1`, 30 zero bytes"
+value = 1
+
+[[record.field]]
+name = "zeros"
+offset = 25
+type = "bytes[30]"
+source = "spec"
+anchor = "u32 `1`, 30 zero bytes"
+endianness = "n/a"
+
+[[record.field]]
+name = "end_marks"
+offset = 55
+type = "bytes[12]"
+source = "spec"
+anchor = "30 zero bytes and twelve `ff` bytes"
+endianness = "n/a"
+
+[[record]]
+name = "bend_flange_block_lead"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "the flange's own feature-object block (twelve zero bytes, 35 bytes"
+size = 47
+endianness = "little"
+
+[[record.field]]
+name = "zeros"
+offset = 0
+type = "bytes[12]"
+source = "spec"
+anchor = "block (twelve zero bytes"
+endianness = "n/a"
+
+[[record.field]]
+name = "body"
+offset = 12
+type = "bytes[35]"
+source = "spec"
+anchor = "twelve zero bytes, 35 bytes"
+endianness = "n/a"
+
+[[record]]
+name = "block_definition_identity"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "a 16-byte GUID and a u32 follow the counts"
+size = 20
+endianness = "little"
+note = "The identity a sketch block definition writes after the two zero counts of its plane trailer."
+
+[[record.field]]
+name = "guid"
+offset = 0
+type = "bytes[16]"
+source = "spec"
+anchor = "a 16-byte GUID and a u32 follow the counts"
+endianness = "n/a"
+
+[[record.field]]
+name = "word"
+offset = 16
+type = "u32"
+source = "spec"
+anchor = "a 16-byte GUID and a u32 follow the counts"
+
+[[record]]
+name = "display_object_lead"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "sixteen zero bytes, two `ff` bytes, u16 `0`, u8 `3` and four `ff` bytes"
+size = 25
+endianness = "little"
+
+[[record.field]]
+name = "zeros"
+offset = 0
+type = "bytes[16]"
+source = "spec"
+anchor = "followed by sixteen zero bytes"
+endianness = "n/a"
+
+[[record.field]]
+name = "marks"
+offset = 16
+type = "bytes[9]"
+source = "spec"
+anchor = "two `ff` bytes, u16 `0`, u8 `3` and four `ff` bytes"
+endianness = "n/a"
