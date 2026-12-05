@@ -86,6 +86,272 @@ fn circular_arc_normal_selects_counterclockwise_frame_and_bounds() {
     }
 }
 
+/// The X and Y axes of a `FreeCAD` sketch conic with normal `(0, 0, normal_z)`
+/// and `AngleXU` `angle_xu`, in sketch coordinates. `gp_Ax2` takes
+/// `(normal_z, 0, 0)` as the reference X axis of that normal; the conic's X
+/// axis is the reference turned by `angle_xu` about the normal, and its Y
+/// axis is the normal crossed with its X axis.
+fn conic_frame(normal_z: f64, angle_xu: f64) -> [[f64; 2]; 2] {
+    let normal_cross = |vector: [f64; 2]| [-normal_z * vector[1], normal_z * vector[0]];
+    let reference = [normal_z, 0.0];
+    let turned = normal_cross(reference);
+    let (sin, cos) = angle_xu.sin_cos();
+    let x = [
+        reference[0] * cos + turned[0] * sin,
+        reference[1] * cos + turned[1] * sin,
+    ];
+    [x, normal_cross(x)]
+}
+
+fn conic_attributes(fields: &[(&str, &str)]) -> std::collections::BTreeMap<String, String> {
+    fields
+        .iter()
+        .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+        .collect()
+}
+
+fn assert_point(actual: [f64; 2], expected: [f64; 2]) {
+    assert!(
+        (actual[0] - expected[0]).abs() < EPS_PARAMETER_VALUE
+            && (actual[1] - expected[1]).abs() < EPS_PARAMETER_VALUE,
+        "{actual:?} != {expected:?}"
+    );
+}
+
+#[test]
+fn negative_z_rotated_circular_arc_matches_freecad_frame() {
+    let center = [1.0, -1.0];
+    let (radius, angle_xu, first, last) = (2.0, 0.6, 0.3, 1.4);
+    for normal_z in [1.0_f64, -1.0] {
+        let attributes = conic_attributes(&[
+            ("CenterX", "1"),
+            ("CenterY", "-1"),
+            ("NormalZ", if normal_z < 0.0 { "-1" } else { "1" }),
+            ("Radius", "2"),
+            ("AngleXU", "0.6"),
+            ("StartAngle", "0.3"),
+            ("EndAngle", "1.4"),
+        ]);
+        let SketchCurve::Arc {
+            start_angle,
+            end_angle,
+            ..
+        } = super::super::sketch_geometry("Part::GeomArcOfCircle", &attributes)
+            .expect("finite arc")
+        else {
+            panic!("circular arc")
+        };
+        let [x, y] = conic_frame(normal_z, angle_xu);
+        let freecad = |theta: f64| {
+            let (sin, cos) = theta.sin_cos();
+            [
+                center[0] + radius * (cos * x[0] + sin * y[0]),
+                center[1] + radius * (cos * x[1] + sin * y[1]),
+            ]
+        };
+        let sketch = |angle: f64| {
+            let (sin, cos) = angle.sin_cos();
+            [center[0] + radius * cos, center[1] + radius * sin]
+        };
+        let [first_point, last_point] = if normal_z < 0.0 {
+            [freecad(last), freecad(first)]
+        } else {
+            [freecad(first), freecad(last)]
+        };
+        assert_point(sketch(start_angle.get()), first_point);
+        assert_point(sketch(end_angle.get()), last_point);
+        assert_point(
+            sketch(f64::midpoint(start_angle.get(), end_angle.get())),
+            freecad(f64::midpoint(first, last)),
+        );
+    }
+}
+
+#[test]
+fn negative_z_conics_match_freecad_frame() {
+    use std::f64::consts::FRAC_PI_2;
+
+    let sketch_frame = |angle: f64| {
+        let (sin, cos) = angle.sin_cos();
+        [[cos, sin], [-sin, cos]]
+    };
+    let at = |origin: [f64; 2], [x, y]: [[f64; 2]; 2], [along_x, along_y]: [f64; 2]| {
+        [
+            origin[0] + along_x * x[0] + along_y * y[0],
+            origin[1] + along_x * x[1] + along_y * y[1],
+        ]
+    };
+
+    let quarter = FRAC_PI_2.to_string();
+    let attributes = conic_attributes(&[
+        ("CenterX", "0"),
+        ("CenterY", "0"),
+        ("NormalX", "0"),
+        ("NormalY", "0"),
+        ("NormalZ", "-1"),
+        ("AngleXU", "0"),
+        ("MajorRadius", "2"),
+        ("MinorRadius", "1"),
+        ("StartAngle", "0"),
+        ("EndAngle", quarter.as_str()),
+    ]);
+    let SketchCurve::Ellipse {
+        center,
+        major_angle,
+        major_radius,
+        minor_radius,
+        bounds: Some([start, end]),
+        turned: false,
+    } = super::super::sketch_geometry("Part::GeomArcOfEllipse", &attributes)
+        .expect("finite elliptical arc")
+    else {
+        panic!("bounded ellipse")
+    };
+    let ellipse = |t: f64| {
+        at(
+            [center.u, center.v],
+            sketch_frame(major_angle.get()),
+            [major_radius.get() * t.cos(), minor_radius.get() * t.sin()],
+        )
+    };
+    let frame = conic_frame(-1.0, 0.0);
+    let freecad = |theta: f64| at([0.0, 0.0], frame, [2.0 * theta.cos(), theta.sin()]);
+    assert_point(ellipse(start.get()), freecad(FRAC_PI_2));
+    assert_point(ellipse(end.get()), freecad(0.0));
+    assert_point(ellipse(start.get()), [0.0, 1.0]);
+    assert_point(ellipse(end.get()), [-2.0, 0.0]);
+    let middle = ellipse(f64::midpoint(start.get(), end.get()));
+    assert_point(middle, freecad(FRAC_PI_2 / 2.0));
+    assert!(middle[0] < 0.0 && middle[1] > 0.0);
+
+    let attributes = conic_attributes(&[
+        ("CenterX", "3"),
+        ("CenterY", "4"),
+        ("NormalZ", "-1"),
+        ("AngleXU", "0.3"),
+        ("MajorRadius", "5"),
+        ("MinorRadius", "2"),
+    ]);
+    let SketchCurve::Ellipse {
+        major_angle,
+        bounds: None,
+        ..
+    } = super::super::sketch_geometry("Part::GeomEllipse", &attributes).expect("finite ellipse")
+    else {
+        panic!("full ellipse")
+    };
+    let [major, _] = conic_frame(-1.0, 0.3);
+    assert_point([major_angle.get().cos(), major_angle.get().sin()], major);
+
+    let attributes = conic_attributes(&[
+        ("CenterX", "1"),
+        ("CenterY", "2"),
+        ("NormalZ", "-1"),
+        ("AngleXU", "0.4"),
+        ("MajorRadius", "3"),
+        ("MinorRadius", "2"),
+        ("StartAngle", "-0.5"),
+        ("EndAngle", "0.9"),
+    ]);
+    let SketchCurve::Hyperbola {
+        center,
+        major_angle,
+        major_radius,
+        minor_radius,
+        bounds: Some([start, end]),
+    } = super::super::sketch_geometry("Part::GeomArcOfHyperbola", &attributes)
+        .expect("finite hyperbolic arc")
+    else {
+        panic!("bounded hyperbola")
+    };
+    let hyperbola = |t: f64| {
+        at(
+            [center.u, center.v],
+            sketch_frame(major_angle.get()),
+            [major_radius.get() * t.cosh(), minor_radius.get() * t.sinh()],
+        )
+    };
+    let frame = conic_frame(-1.0, 0.4);
+    let freecad = |u: f64| at([1.0, 2.0], frame, [3.0 * u.cosh(), 2.0 * u.sinh()]);
+    assert!(start < end);
+    assert_point(hyperbola(start), freecad(0.9));
+    assert_point(hyperbola(end), freecad(-0.5));
+
+    let attributes = conic_attributes(&[
+        ("CenterX", "-1"),
+        ("CenterY", "3"),
+        ("NormalZ", "-1"),
+        ("AngleXU", "-0.7"),
+        ("Focal", "1.5"),
+        ("StartAngle", "-1"),
+        ("EndAngle", "2"),
+    ]);
+    let SketchCurve::Parabola {
+        vertex,
+        axis_angle,
+        focal_length,
+        bounds: Some([start, end]),
+    } = super::super::sketch_geometry("Part::GeomArcOfParabola", &attributes)
+        .expect("finite parabolic arc")
+    else {
+        panic!("bounded parabola")
+    };
+    let parabola = |t: f64| {
+        at(
+            [vertex.u, vertex.v],
+            sketch_frame(axis_angle.get()),
+            [t * t / (4.0 * focal_length.get()), t],
+        )
+    };
+    let frame = conic_frame(-1.0, -0.7);
+    let freecad = |u: f64| at([-1.0, 3.0], frame, [u * u / 6.0, u]);
+    assert!(start < end);
+    assert_point(parabola(start), freecad(2.0));
+    assert_point(parabola(end), freecad(-1.0));
+}
+
+#[test]
+fn malformed_or_off_axis_conic_normal_keeps_native_geometry() {
+    for kind in [
+        "Part::GeomArcOfCircle",
+        "Part::GeomEllipse",
+        "Part::GeomArcOfEllipse",
+        "Part::GeomArcOfHyperbola",
+        "Part::GeomArcOfParabola",
+    ] {
+        let normals: [&[(&str, &str)]; 7] = [
+            &[("NormalZ", "nan")],
+            &[("NormalZ", "")],
+            &[("NormalZ", "-1x")],
+            &[("NormalZ", "inf")],
+            &[("NormalX", "1"), ("NormalZ", "0")],
+            &[("NormalY", "0.6"), ("NormalZ", "-0.8")],
+            &[("NormalZ", "-0.5")],
+        ];
+        for normal in normals {
+            let mut attributes = conic_attributes(&[
+                ("CenterX", "0"),
+                ("CenterY", "0"),
+                ("Radius", "1"),
+                ("MajorRadius", "2"),
+                ("MinorRadius", "1"),
+                ("Focal", "1"),
+                ("AngleXU", "0.2"),
+                ("StartAngle", "0.1"),
+                ("EndAngle", "0.9"),
+            ]);
+            attributes.extend(conic_attributes(normal));
+            assert!(
+                matches!(
+                    super::super::sketch_geometry(kind, &attributes),
+                    Ok(SketchCurve::Native { .. })
+                ),
+                "{kind} {normal:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn transfers_application_saved_rotated_conics_and_profile_chain() {
     use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, SketchPlane};
