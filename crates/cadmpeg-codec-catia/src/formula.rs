@@ -5,7 +5,7 @@ use cadmpeg_core::convert::{f64_from_i64, truncate_f64_to_i32, truncate_f64_to_i
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use cadmpeg_ir::features::ParameterId;
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::scalar::{Angle, Length};
 use record::{Parameter, Value as ParameterValue};
 
@@ -3868,7 +3868,7 @@ mod parser_tests {
         EvaluatedFormulaValue, FormulaDimension, FormulaParameterCandidate, FormulaParameterRole,
         FormulaParameterType, TypedParameterEvaluation,
     };
-    use cadmpeg_ir::features::ParameterId;
+    use cadmpeg_ir::design::ids::ParameterId;
     use std::collections::BTreeMap;
 
     fn unset_candidate(parameter_type: FormulaParameterType) -> FormulaParameterCandidate {

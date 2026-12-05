@@ -30,11 +30,7 @@ pub(super) fn canonical_form(
     ir: &CadIr,
 ) -> Result<Option<(CadIr, Vec<LossNote>)>, CodecError> {
     let breach = holds_out_of_scope(ir);
-    if !breach
-        && ir.ids_in_order()
-        && !holds_unowned_constructions(ir)
-        && unwritten_links(ir).is_empty()
-    {
+    if !breach && ir.ids_in_order() && !holds_unowned_constructions(ir) {
         return Ok(None);
     }
     let mut written = ir.clone();
@@ -43,18 +39,6 @@ pub(super) fn canonical_form(
         losses.extend(out_of_scope(ctx, &mut written)?);
     }
     losses.extend(without_unowned_constructions(ctx, &mut written)?);
-    let unwritten = unwritten_links(&written);
-    if !unwritten.is_empty() {
-        let released = written.native.release_links(&unwritten)?;
-        losses.extend(value_unwritable(
-            CadirEncoder::FORMAT.as_str(),
-            "writes each native record without its link to a record of an arena the CADIR \
-             wire omits",
-            released
-                .into_iter()
-                .map(|(record, link)| format!("{record} -> {link}")),
-        ));
-    }
     Ok(Some((written, losses)))
 }
 
@@ -64,26 +48,6 @@ fn holds_out_of_scope(ir: &CadIr) -> bool {
     ir.scope_violations()
         .iter()
         .any(|violation| !matches!(violation, ScopeViolation::Unmet { .. }))
-}
-
-/// Each id that a native-record link of `ir` names, that a record of an
-/// arena the CADIR wire omits has, and that no written record has.
-fn unwritten_links(ir: &CadIr) -> BTreeSet<String> {
-    let omitted = ir.model.omitted_record_ids();
-    if omitted.is_empty() {
-        return BTreeSet::new();
-    }
-    let linked = ir.native.linked_among(&omitted);
-    if linked.is_empty() {
-        return BTreeSet::new();
-    }
-    let written = ir.arenas().written_among(&linked);
-    let native = ir.native.held_among(&linked);
-    linked
-        .into_iter()
-        .filter(|id| !written.contains(id) && !native.contains(id))
-        .map(str::to_owned)
-        .collect()
 }
 
 /// Keeps the first copy in arena order of each id an arena states more than

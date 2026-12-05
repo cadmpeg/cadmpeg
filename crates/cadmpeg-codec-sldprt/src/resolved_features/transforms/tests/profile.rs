@@ -29,10 +29,10 @@ use crate::resolved_features::relation_loci::relation_operand_marker;
 use crate::resolved_features::selections::input_owned_edge_selections;
 use crate::resolved_features::LEGACY_EXTENDED_SKETCH_MARKER;
 use crate::resolved_features::LEGACY_SKETCH_MARKER;
-use cadmpeg_ir::features::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use std::collections::{BTreeMap, HashMap};
 
 #[test]
@@ -286,7 +286,7 @@ fn marker_backed_sketch_projects_endpoint_backed_lines_and_minor_arcs() {
             "synthetic:test:id#plane",
             "plane-native",
             Role::Plane(Plane::Principal(
-                cadmpeg_ir::features::PrincipalPlane::Front,
+                crate::classification::PrincipalPlane::Front,
             )),
         ),
         feature(

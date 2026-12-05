@@ -138,7 +138,7 @@ fn shared_rational_nurbs_edge_round_trips_c3_and_reversed_c2() {
                 cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs { .. }
             ));
         }
-        assert!(cadmpeg_ir::validate_neutral(decoded.ir(), Vec::new())
+        assert!(cadmpeg_ir::validate_neutral(decoded.ir())
             .expect("validate the neutral model")
             .is_ok());
     }
@@ -272,7 +272,7 @@ fn assert_explicit_nurbs_pcurves_round_trip(ir: &CadIr) {
                     cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs { .. }
                 )
         }));
-        assert!(cadmpeg_ir::validate_neutral(decoded.ir(), Vec::new())
+        assert!(cadmpeg_ir::validate_neutral(decoded.ir())
             .expect("validate the neutral model")
             .is_ok());
     }
@@ -508,7 +508,7 @@ fn rational_nurbs_surface_patch_round_trips_exact_boundaries() {
             .fit_tolerance()
             .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get)
             == Some(0.001)));
-        assert!(cadmpeg_ir::validate_neutral(decoded.ir(), Vec::new())
+        assert!(cadmpeg_ir::validate_neutral(decoded.ir())
             .expect("validate the neutral model")
             .is_ok());
     }
@@ -607,7 +607,7 @@ fn mixed_plane_and_nurbs_faces_round_trip_shared_edge() {
             planar_shared_pcurve.geometry,
             cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs { .. }
         ));
-        assert!(cadmpeg_ir::validate_neutral(decoded.ir(), Vec::new())
+        assert!(cadmpeg_ir::validate_neutral(decoded.ir())
             .expect("validate the neutral model")
             .is_ok());
     }
@@ -691,7 +691,7 @@ fn generally_trimmed_nurbs_face_round_trips_outer_loop_and_hole() {
             .fit_tolerance()
             .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get)
             == Some(0.0001)));
-        assert!(cadmpeg_ir::validate_neutral(decoded.ir(), Vec::new())
+        assert!(cadmpeg_ir::validate_neutral(decoded.ir())
             .expect("validate the neutral model")
             .is_ok());
     }
@@ -909,6 +909,7 @@ fn reversed_trim_reflects_interior_knots_without_domain_sum_overflow() {
         &surface,
         0.001,
         &edge,
+        &std::cell::OnceCell::new(),
         [Point3::new(1.0, 0.0, 0.0), Point3::new(0.0, 0.0, 0.0)],
         &explicit,
     )
@@ -989,6 +990,7 @@ fn numerical_ranges_trim_sampling_avoids_wide_domain_subtraction() {
         &surface,
         0.001,
         &edge,
+        &std::cell::OnceCell::new(),
         [Point3::new(1.0, 0.0, 0.0), Point3::new(0.0, 0.0, 0.0)],
         &explicit,
     )

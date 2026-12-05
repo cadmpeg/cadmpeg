@@ -133,11 +133,11 @@ fn stored_losses(
             .into_iter()
             .filter_map(|arena| {
                 let kind = match arena.kind {
-                    ArenaKind::Model(name) => ArenaName::ALL
+                    ArenaKind::Registered(name) => ArenaName::ALL
                         .iter()
                         .position(|candidate| *candidate == name)
-                        .map_or(EntityKind::Feature, |index| EntityKind::ALL[index]),
-                    ArenaKind::DesignNames | ArenaKind::Native { .. } => EntityKind::Feature,
+                        .map_or(EntityKind::DesignFeature, |index| EntityKind::ALL[index]),
+                    _ => EntityKind::DesignFeature,
                 };
                 edit_dropped(
                     kind,
@@ -158,7 +158,7 @@ fn stored_losses(
         return Ok(losses);
     }
     Ok(vec![edit_dropped_note(
-        EntityKind::Feature,
+        EntityKind::DesignFeature,
         format!(
             "The SLDPRT output is the source part as stored ({}), without the document's edits: \
              {why}.",
@@ -280,23 +280,25 @@ fn finish(
     };
     // The SLDPRT form holds no cage, so the census counts no cage body (§5.6).
     let cageless = cadmpeg_ir::codec::write::without_cage_bodies(input.ir);
-    ExportBody {
-        bytes,
-        synthesis_cause,
-        census: cadmpeg_ir::report::export::EntityCensus {
-            basis: cadmpeg_ir::report::export::CensusBasis::IrArenas,
-            counts: cageless.as_ref().unwrap_or(input.ir).census(),
-        },
-        write_path,
-        coverage: written.coverage(),
-        native: written.native(),
-        losses,
-        notes: vec![
+    {
+        let mut body = ExportBody::new(
+            bytes,
+            cadmpeg_ir::report::export::EntityCensus {
+                basis: cadmpeg_ir::report::export::CensusBasis::IrArenas,
+                counts: cageless.as_ref().unwrap_or(input.ir).census(),
+            },
+            write_path,
+            written.coverage(),
+            written.native(),
+        );
+        body.synthesis_cause = synthesis_cause;
+        body.losses = losses;
+        body.notes = vec![
             path_note.into(),
             "entity counts are derived from the IR".into(),
-        ],
-        written_row: written_row(written),
-        annotations: None,
+        ];
+        body.written_row = written_row(written);
+        body
     }
 }
 

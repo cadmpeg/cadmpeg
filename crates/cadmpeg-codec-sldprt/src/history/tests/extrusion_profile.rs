@@ -442,7 +442,7 @@ fn configuration_local_extrusion_profiles_remain_distinct() {
             PickTarget::Sketch(id) => matches!(&profile.definition.operation, FeatureOperation::Sketch(sketch) if sketch == id),
             _ => false,
         }));
-        let report = cadmpeg_ir::validate_neutral(ir, Vec::new()).unwrap();
+        let report = cadmpeg_ir::validate_neutral(ir).unwrap();
         assert!(report.findings.is_empty(), "{:?}", report.findings);
         let read: cadmpeg_ir::CadIr = serde_json::from_str(&json::to_string(ir).unwrap()).unwrap();
         assert_eq!(read.design.configurations, ir.design.configurations);
@@ -697,7 +697,7 @@ fn decode_binds_generic_extrusion_to_its_dissectable_sketch_child() {
     assert_profile_feature(decoded.ir(), "Extrude1", "Sketch1");
     assert!(matches!(&extrude(decoded.ir(), "Extrude1").profile.picks,
         Picks::Named(picks) if matches!(picks.as_slice(), [pick] if matches!(pick.target, PickTarget::Native { within: Some(NativeOwner::Feature(_)) }))));
-    let report = cadmpeg_ir::validate_neutral(decoded.ir(), Vec::new()).unwrap();
+    let report = cadmpeg_ir::validate_neutral(decoded.ir()).unwrap();
     assert!(report.findings.is_empty(), "{:?}", report.findings);
     cadmpeg_test_support::roundtrip::verbatim_replay_holds(
         &SldprtCodec,

@@ -82,8 +82,7 @@ impl<'a> DecodeContext<'a> {
         Ok((ctx, View::over_space(bytes, SpaceId::ROOT)))
     }
 
-    /// Builds a full-depth context over caller-owned root bytes, for fuzz
-    /// targets and tests. The arena still backs any expansions produced during
+    /// Builds a full-depth context over caller-owned root bytes. The arena still backs any expansions produced during
     /// decode.
     pub fn from_root_bytes(
         bytes: &'a [u8],

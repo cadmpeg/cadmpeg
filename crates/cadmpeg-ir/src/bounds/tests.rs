@@ -169,33 +169,10 @@ fn the_measure_places_each_record_holding_an_expression_past_its_bound() {
     assert!(found.outside.is_empty());
 }
 
-/// Unstating a field keeps the records of the arenas the CADIR wire omits,
-/// so the document's census counts them.
-#[test]
-fn an_unstated_field_keeps_the_arenas_the_wire_omits() {
-    let mut ir = crate::examples::unit_cube_with_feature().unwrap();
-    let held = ir.model.features.clone();
-    assert!(!held.is_empty());
-    let before = ir.census();
-    let outside = BTreeMap::from([(
-        Outside {
-            field: "source".to_owned(),
-            entry: None,
-        },
-        Bound::Document,
-    )]);
-    let unstated = super::unstate_outside(&mut ir, &outside).unwrap();
-    assert_eq!(unstated.len(), 1);
-    assert_eq!(unstated[0].field, "source");
-    assert!(ir.source.is_none());
-    assert_eq!(ir.model.features, held);
-    assert_eq!(ir.census(), before);
-}
-
 /// Each field of one call takes its value in the empty document.
 #[test]
 fn every_unstated_field_takes_its_value_in_the_empty_document() {
-    let mut ir = crate::examples::unit_cube_with_feature().unwrap();
+    let mut ir = crate::examples::unit_cube().unwrap();
     ir.fragment = true;
     ir.tolerances = crate::units::Tolerances::new(0.5, 0.25).unwrap();
     let outside = BTreeMap::from(["fragment", "tolerances"].map(|field| {
@@ -221,7 +198,7 @@ fn every_unstated_field_takes_its_value_in_the_empty_document() {
 
 #[test]
 fn slice_measure_and_text_depth_agree_with_byte_scan_across_chunk_splits() {
-    let ir = crate::examples::unit_cube_with_feature().unwrap();
+    let ir = crate::examples::unit_cube().unwrap();
     let mut doc = cadmpeg_core::serde_erase::json::to_value(&ir).unwrap();
     doc["design"]["parameters"] = json!([
         {
@@ -262,5 +239,32 @@ fn slice_measure_and_text_depth_agree_with_byte_scan_across_chunk_splits() {
         let chunked = chunked.finish();
         assert_eq!(chunked.records, whole.records, "chunk_size={chunk_size}");
         assert_eq!(chunked.outside, whole.outside, "chunk_size={chunk_size}");
+    }
+}
+
+#[test]
+fn the_word_search_finds_the_first_delimiter_the_table_holds() {
+    let alphabet = b" \n0123456789.,:-eE\"{}[]Y_y\x7f\\az";
+    for len in 0..40 {
+        for seed in 0..alphabet.len() {
+            let bytes: Vec<u8> = (0..len)
+                .map(|at| alphabet[(seed + at * 7 + at / 3) % alphabet.len()])
+                .collect();
+            let expected = bytes
+                .iter()
+                .position(|&b| super::DEEP_DELIM[usize::from(b)])
+                .unwrap_or(bytes.len());
+            assert_eq!(super::find_deep_delim(&bytes), expected, "{bytes:?}");
+        }
+    }
+    for byte in 0..=u8::MAX {
+        let mut bytes = vec![b' '; 19];
+        bytes[11] = byte;
+        let expected = if super::DEEP_DELIM[usize::from(byte)] {
+            11
+        } else {
+            19
+        };
+        assert_eq!(super::find_deep_delim(&bytes), expected, "{byte:#x}");
     }
 }

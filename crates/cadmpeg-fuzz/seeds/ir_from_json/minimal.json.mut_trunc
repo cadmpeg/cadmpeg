@@ -3,7 +3,8 @@
   "fragment": false,
   "scope": {
     "model": true,
-    "design": true
+    "design": true,
+    "process": true
   },
   "units": {
     "length": "millimeter",
@@ -37,7 +38,11 @@
     "product_definitions": [],
     "occurrences": [],
     "drawings": [],
-    "semantic_annotations": [],
-    "presentation_documents": [],
-    "view_presentations": [],
-    "tessell
+    "tessellations": [],
+    "appearances": [],
+    "appearance_bindings": [],
+    "attributes": [],
+    "pmi": [],
+    "presentation_layers": [],
+    "physical_materials": [],
+    "mass_p

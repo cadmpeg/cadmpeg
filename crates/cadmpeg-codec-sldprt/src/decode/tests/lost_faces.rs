@@ -23,7 +23,7 @@ fn decode(nodes: &Nodes) -> (CadIr, Vec<String>) {
     let result = SldprtCodec
         .decode(&mut Cursor::new(file), &DecodeOptions::default())
         .unwrap();
-    assert!(cadmpeg_ir::validate_neutral(result.ir(), Vec::new())
+    assert!(cadmpeg_ir::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .is_ok());
     let messages = result

@@ -7,10 +7,10 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::design::evaluation::{EvaluationStatus, HeldState, StateBase};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::NameEntry;
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
 use cadmpeg_ir::document::Topology;
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::{BodyId, Identity, ProductDefinitionId};
 use cadmpeg_parasolid::deltas::replay::MainLine;
 use cadmpeg_parasolid::records::node_type::{GROUP, POINT};
@@ -211,6 +211,7 @@ fn replayed(
             names: &names,
             definition: &definition,
             features,
+            solves: &crate::brep::replay_solves::ReplaySolves::default(),
         };
         let at = after(&features[2]);
         let latest = named("fillet");
@@ -463,6 +464,107 @@ fn mark_order_overrides_projected_order_and_bounds_the_producer_prefix() {
     assert!(result.prefix.includes(6, &features[2].id));
     assert!(!result.prefix.includes(6, &features[1].id));
     assert_eq!(result.unread, Unread::default());
+}
+
+#[test]
+fn a_cosmetic_thread_sharing_a_mark_follows_its_holder() {
+    let mut features = timeline_features();
+    features[0].definition.operation = FeatureOperation::unresolved(OperationFamily::Revolve);
+    features[1].definition.operation = FeatureOperation::unresolved(OperationFamily::Thread);
+    let result = FeatureIndex::new(&features, &[history(None)]).join_objects(
+        &MarkChain {
+            current: C.identifier,
+            main: vec![C.identifier, A.identifier],
+        },
+        &[
+            MarkRecord {
+                at: 25,
+                mark: A.identifier,
+                valid: true,
+            },
+            MarkRecord {
+                at: 35,
+                mark: C.identifier,
+                valid: true,
+            },
+        ],
+        NAMES,
+    );
+    assert_eq!(
+        result.order,
+        features
+            .iter()
+            .map(|feature| feature.id.clone())
+            .collect::<Vec<_>>()
+    );
+    assert!(result.prefix.includes(A.identifier, &features[1].id));
+    assert_eq!(
+        result.states,
+        BTreeMap::from([state_at(A.identifier, &features[0])])
+    );
+    assert_eq!(result.tip, Some(features[2].id.clone()));
+}
+
+#[test]
+fn a_thread_stays_with_its_holder_when_two_holders_share_a_mark() {
+    let mut features = timeline_features();
+    features[0].definition.operation = FeatureOperation::unresolved(OperationFamily::Revolve);
+    features[1].definition.operation = FeatureOperation::unresolved(OperationFamily::Thread);
+    let result = FeatureIndex::new(&features, &[history(None)]).join_objects(
+        &MarkChain {
+            current: C.identifier,
+            main: vec![C.identifier],
+        },
+        &[
+            MarkRecord {
+                at: 25,
+                mark: C.identifier,
+                valid: true,
+            },
+            MarkRecord {
+                at: 35,
+                mark: C.identifier,
+                valid: true,
+            },
+        ],
+        NAMES,
+    );
+    assert_eq!(
+        result.order,
+        features
+            .iter()
+            .map(|feature| feature.id.clone())
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(result.tip, Some(features[2].id.clone()));
+}
+
+#[test]
+fn a_thread_remains_ordered_when_its_holder_has_ambiguous_marks() {
+    let mut features = timeline_features();
+    features[0].definition.operation = FeatureOperation::unresolved(OperationFamily::Revolve);
+    features[1].definition.operation = FeatureOperation::unresolved(OperationFamily::Thread);
+    let result = FeatureIndex::new(&features, &[history(None)]).join_objects(
+        &MarkChain {
+            current: C.identifier,
+            main: vec![C.identifier, B.identifier, A.identifier],
+        },
+        &[
+            MarkRecord {
+                at: 25,
+                mark: A.identifier,
+                valid: true,
+            },
+            MarkRecord {
+                at: 35,
+                mark: B.identifier,
+                valid: true,
+            },
+        ],
+        [(10, 100), (20, 101), (30, 100)],
+    );
+    assert!(result.order.contains(&features[1].id));
+    assert!(!result.order.contains(&features[0].id));
 }
 
 #[test]
