@@ -313,6 +313,10 @@ pub(crate) enum SldprtLossCode {
     TopologyLoopChainCut,
     /// Current typed ownership nodes are absent from the decoded topology.
     TopologyOwnershipWithheld,
+    /// Stored FACE senses disagree; the bridge sense wins.
+    TopologyFaceSenseConflict,
+    /// Invalid FACE sense uses the forward reading.
+    TopologyFaceSenseInvalid,
     /// The region has both proven and unresolved shell roles.
     TopologyShellRoleUnstated,
     /// Referenced FIN records have conflicting complete frames.
@@ -761,6 +765,8 @@ impl SldprtLossCode {
             Self::TessellationDisplayWithoutGeometry => "tessellation.display-without-geometry",
             Self::TopologyBodyHierarchyDerived => "topology.body-hierarchy-derived",
             Self::TopologyOwnershipWithheld => "topology.ownership-withheld",
+            Self::TopologyFaceSenseConflict => "topology.face-sense-conflict",
+            Self::TopologyFaceSenseInvalid => "topology.face-sense-invalid",
             Self::TopologyShellRoleUnstated => "topology.shell-role-unstated",
             Self::TopologyLoopChainCut => "topology.loop-chain-cut",
             Self::TopologyFinRecordAmbiguous => "topology.fin-record-ambiguous",
@@ -1051,6 +1057,8 @@ impl SldprtLossCode {
             | Self::TessellationReusedTagAmbiguous
             | Self::TessellationDisplayWithoutGeometry
             | Self::TopologyBodyHierarchyDerived
+            | Self::TopologyFaceSenseConflict
+            | Self::TopologyFaceSenseInvalid
             | Self::TopologyOwnershipWithheld
             | Self::TopologyShellRoleUnstated
             | Self::TopologyLoopChainCut
@@ -1256,7 +1264,9 @@ impl SldprtLossCode {
             | Self::DesignRevolveProfileUnchecked
             | Self::DesignRevolveSenseAssumed
             | Self::DesignDatumPlaneAxisConstructed
-            | Self::DesignDatumPlaneAxisAngled => LossTaxonomy::DecodeDiagnostic,
+            | Self::DesignDatumPlaneAxisAngled
+            | Self::TopologyFaceSenseConflict
+            | Self::TopologyFaceSenseInvalid => LossTaxonomy::DecodeDiagnostic,
             Self::TopologyBodyHierarchyDerived => LossTaxonomy::TopologyGaugeSubstituted,
             Self::TopologyOwnershipWithheld
             | Self::TopologyShellRoleUnstated
@@ -1664,6 +1674,8 @@ mod tests {
                 "topology.body-hierarchy-derived",
                 "topology.loop-chain-cut",
                 "topology.ownership-withheld",
+                "topology.face-sense-conflict",
+                "topology.face-sense-invalid",
                 "topology.shell-role-unstated",
                 "topology.fin-record-ambiguous",
                 "topology.fin-partner-unresolved",

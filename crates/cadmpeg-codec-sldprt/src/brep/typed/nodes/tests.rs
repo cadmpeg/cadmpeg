@@ -56,3 +56,26 @@ fn a_body_with_an_invalid_resolution_is_omitted() {
     assert!(facts.bodies.is_empty());
     assert_eq!(facts.faces.len(), 1);
 }
+
+#[test]
+fn ownership_faces_preserve_each_stored_sense() {
+    for (marker, expected) in [
+        (b'+', Sense::Forward),
+        (b'-', Sense::Reversed),
+        (0, Sense::Forward),
+        (b'?', Sense::Forward),
+    ] {
+        let (mut payload, body_offset) = topology_sequence();
+        let records = sequence(&payload).unwrap();
+        let node = records.nodes().find(|node| node.kind() == 14).unwrap();
+        let at = node.field_range("sense").unwrap().start;
+        payload[at] = marker;
+        let records = sequence(&payload).unwrap();
+        let facts = facts(&records, body_offset).unwrap();
+        let [face] = facts.faces.as_slice() else {
+            panic!("one FACE");
+        };
+        assert_eq!(face.sense, expected);
+        assert_eq!(face.sense_valid, matches!(marker, b'+' | b'-'));
+    }
+}

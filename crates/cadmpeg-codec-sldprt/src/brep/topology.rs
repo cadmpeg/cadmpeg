@@ -75,6 +75,7 @@ pub(super) struct Bridge {
     pub(super) refs: [u32; 5],
     pub(super) sequence: u32,
     pub(super) sense: Sense,
+    pub(super) sense_valid: bool,
     pub(super) attributes_head: Option<u32>,
     pub(super) offset: usize,
 }
@@ -294,13 +295,15 @@ fn native_bridge_prefix(buf: &[u8], off: usize, p: usize) -> Option<(Bridge, usi
     frames_on_tolerance(buf, at, true).then_some(())?;
     at += 8;
     let refs = super::native_refs::<5>(buf, &mut at)?;
-    let sense = parse_sense(*buf.get(at)?)?;
+    let sense_valid = parse_sense(*buf.get(at)?).is_some();
+    let sense = parse_sense(*buf.get(at)?).unwrap_or(Sense::Forward);
     at += 1;
     Some((
         Bridge {
             attr,
             refs,
             sequence,
+            sense_valid,
             sense,
             attributes_head: (head > 1).then_some(head),
             offset: off,
@@ -326,6 +329,9 @@ fn parse_bridge(buf: &[u8], off: usize, plain: bool) -> Option<Bridge> {
         if !candidates.contains(&record) {
             candidates.push(record);
         }
+    }
+    if candidates.iter().any(|record| record.sense_valid) {
+        candidates.retain(|record| record.sense_valid);
     }
     (candidates.len() == 1).then(|| candidates.remove(0))
 }
@@ -554,7 +560,8 @@ fn parse_bridge_short(buf: &[u8], off: usize, plain: bool) -> Option<Bridge> {
             attr,
             sequence,
             refs,
-            sense: parse_sense(marker)?,
+            sense_valid: parse_sense(marker).is_some(),
+            sense: parse_sense(marker).unwrap_or(Sense::Forward),
             attributes_head: (attributes_head > 1).then_some(attributes_head),
             offset: off,
         });
@@ -575,7 +582,8 @@ fn parse_bridge_short(buf: &[u8], off: usize, plain: bool) -> Option<Bridge> {
         attr,
         sequence,
         refs,
-        sense: parse_sense(marker)?,
+        sense_valid: parse_sense(marker).is_some(),
+        sense: parse_sense(marker).unwrap_or(Sense::Forward),
         attributes_head: (attributes_head > 1).then_some(attributes_head),
         offset: off,
     })
@@ -2626,6 +2634,7 @@ mod tests {
             attr,
             refs: [201, 202, 203, 204, 205],
             sequence: 947,
+            sense_valid: true,
             sense: Sense::Forward,
             attributes_head: Some(attributes_head),
             offset: 0,
@@ -2848,17 +2857,20 @@ mod tests {
     fn bridge_refs_accept_adjacent_and_tripled_cells() {
         let expected = vec![0x101, 0x202, 0x303, 0x404, 0x505];
         for tripled in [false, true] {
-            let bytes = bridge_with_refs(&expected, tripled);
-            let bridge = parse_bridge(&bytes, 0, false)
-                .unwrap_or_else(|| panic!("bridge tripled={tripled} bytes={bytes:02x?}"));
-            assert_eq!(bridge.attr, 0x1234);
-            assert_eq!(bridge.sequence, 7);
-            assert_eq!(bridge.attributes_head, Some(0x4321));
-            assert_eq!(
-                bridge.refs.as_slice(),
-                expected.iter().copied().map(u32::from).collect::<Vec<_>>()
-            );
-            assert_eq!(bridge.sense, Sense::Reversed);
+            let mut bytes = bridge_with_refs(&expected, tripled);
+            for (marker, expected_sense) in [(b'+', Sense::Forward), (b'-', Sense::Reversed)] {
+                bytes[2 + if tripled { 31 } else { 26 }] = marker;
+                let bridge = parse_bridge(&bytes, 0, false)
+                    .unwrap_or_else(|| panic!("bridge tripled={tripled} bytes={bytes:02x?}"));
+                assert_eq!(bridge.attr, 0x1234);
+                assert_eq!(bridge.sequence, 7);
+                assert_eq!(bridge.attributes_head, Some(0x4321));
+                assert_eq!(
+                    bridge.refs.as_slice(),
+                    expected.iter().copied().map(u32::from).collect::<Vec<_>>()
+                );
+                assert_eq!(bridge.sense, expected_sense);
+            }
         }
     }
 
