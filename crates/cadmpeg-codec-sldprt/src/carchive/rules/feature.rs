@@ -766,7 +766,10 @@ pub(crate) fn geo_frame(r: &mut Reader<'_>, limit: usize) -> Res<()> {
                     r.ptr(None)?;
                 }
             }
-            r.expect_bytes(&[0, 0, 0, 0], "geometry trailer 4 zero")?;
+            // Parts of `swVersion` 10000 end the lists at the next object (EV-54).
+            if !objat(r, r.p) {
+                r.expect_bytes(&[0, 0, 0, 0], "geometry trailer 4 zero")?;
+            }
         } else {
             let zz = [8_usize, 4]
                 .into_iter()
@@ -1342,6 +1345,9 @@ pub(crate) fn profile(r: &mut Reader<'_>, c: &str) -> Res<V> {
     }
     Ok(n)
 }
+
+/// The most bytes from the four strings of a placement block to the first string of its short form.
+const PLACEMENT_SHORT_MAX: usize = 200;
 
 /// `moLengthParameter_c`, `moAngleParameter_c`, `moScalerParameter_c`
 /// (`integer` false) and, through `intparameter`, `moIntegerParameter_c`.
@@ -2278,20 +2284,24 @@ fn pmark_record(r: &mut Reader<'_>) -> Res<V> {
         r.skip(z);
     }
     let mut hops = 0_u32;
-    let k = r.u32()?;
-    for _ in 0..k {
-        r.ptr(None)?;
-        hops += 1;
-        if r.eq(r.p, &[0, 0, 0xff, 0xfe, 0xff]) {
-            r.skip(2);
-            r.cstring()?;
-        }
-    }
     let mut refs = 0_u32;
-    let k = r.u16()?;
-    for _ in 0..k {
-        r.ptr(None)?;
-        refs += 1;
+    // A part of `swVersion` 10000 can write the face list at once, with no hop and reference counts (EV-53).
+    let counted = !isclass(r, r.p, &["suObList"])?;
+    if counted {
+        let k = r.u32()?;
+        for _ in 0..k {
+            r.ptr(None)?;
+            hops += 1;
+            if r.eq(r.p, &[0, 0, 0xff, 0xfe, 0xff]) {
+                r.skip(2);
+                r.cstring()?;
+            }
+        }
+        let k = r.u16()?;
+        for _ in 0..k {
+            r.ptr(None)?;
+            refs += 1;
+        }
     }
     let n2 = if r.p + 20 <= r.len() {
         r.pu32(r.p + 16)?
@@ -2708,6 +2718,19 @@ fn placement(r: &mut Reader<'_>) -> Res<()> {
     for _ in 0..4 {
         r.cstring()?;
     }
+    if !r.eq(r.p + 234, &FFFEFF) && !r.eq(r.p + 262, &FFFEFF) && ver_or(r, 99999) < 11000 {
+        // Parts of `swVersion` 10000 can write a shorter block: zero bytes, two strings, 12 bytes and a string
+        // (EV-53).
+        let Some(at) = r.find(&FFFEFF, r.p, r.p + PLACEMENT_SHORT_MAX) else {
+            return Err(bad("feature dim placement: no short block"));
+        };
+        r.p = at;
+        r.cstring()?;
+        r.cstring()?;
+        r.skip(12);
+        r.cstring()?;
+        return Ok(());
+    }
     let short = r.eq(r.p + 234, &FFFEFF) && !r.eq(r.p + 262, &FFFEFF);
     r.skip(if short { 234 } else { 262 });
     r.cstring()?;
@@ -2970,6 +2993,71 @@ pub(crate) fn fillet(r: &mut Reader<'_>) -> Res<V> {
         return Err(bad("fillet end block"));
     }
     r.skip(40);
+    Ok(n)
+}
+
+/// The most bytes from the end of a shell's mark record to the next named object.
+const SHELL_TAIL_MAX: usize = 1200;
+
+/// The most bytes from the end of a shell's thickness to its second placement block and from there to its
+/// second face list.
+const SHELL_LIST_MAX: usize = 400;
+
+/// The most non-zero bytes between the second placement block of a shell and its second face list.
+const SHELL_LIST_NONZERO_MAX: usize = 8;
+
+/// The start of the first named object at or after `from` and before `from + limit`: a class tag, the name
+/// object's class tag and a Unicode `CString`.
+fn next_named_head(reader: &Reader<'_>, from: usize, limit: usize) -> Option<usize> {
+    let end = from.checked_add(limit)?;
+    (from.max(4)..end).find_map(|cursor| {
+        if cursor + 8 >= reader.len() || !reader.eq(cursor, &[0xff, 0xfe, 0xff]) {
+            return None;
+        }
+        let first = reader.pu16(cursor - 4).ok()?;
+        let class = reader.pu16(cursor - 2).ok()?;
+        (first & 0x8000 != 0
+            && class & 0x8000 != 0
+            && reader
+                .known
+                .get(&u32::from(class & 0x7fff))
+                .is_some_and(|name| &**name == "moNodeName_c"))
+        .then_some(cursor - 4)
+    })
+}
+
+/// `moShell_c`: the feature, the 58 bytes and the mark record of a fillet (its `suObList` of faces included),
+/// then a block whose fields are open (EV-53) and the thickness, a `moLengthParameter_c` shown as a feature
+/// dimension. The block is framed by the thickness, the next named object.
+pub(crate) fn shell(r: &mut Reader<'_>) -> Res<V> {
+    let n = feature(r, "moShell_c")?;
+    r.skip(58);
+    r.ptr(Some(PMARK))?;
+    let Some(thickness) = next_named_head(r, r.p, SHELL_TAIL_MAX) else {
+        return Err(bad("shell tail: no thickness"));
+    };
+    r.p = thickness;
+    if !isclass(r, r.p, &["moLengthParameter_c"])? {
+        return Err(bad("shell tail: thickness class"));
+    }
+    r.st.core.featdim.push(true);
+    let parameter = r.ptr(None);
+    r.st.core.featdim.pop();
+    parameter?;
+    let Some(second) = r.find(&FFFEFF, r.p, r.p + SHELL_LIST_MAX) else {
+        return Err(bad("shell tail: no second placement block"));
+    };
+    r.p = second;
+    placement(r)?;
+    let Some(list) = (r.p..r.p + SHELL_LIST_MAX).find(|&at| {
+        r.slice(r.p, at - r.p).iter().filter(|&&b| b != 0).count() <= SHELL_LIST_NONZERO_MAX
+            && matches!(isclass(r, at, SUOBLIST), Ok(true))
+    }) else {
+        return Err(bad("shell tail: no second face list"));
+    };
+    r.p = list;
+    r.ptr(Some(SUOBLIST))?;
+    r.expect_bytes(&[0, 0], "shell list zero")?;
     Ok(n)
 }
 

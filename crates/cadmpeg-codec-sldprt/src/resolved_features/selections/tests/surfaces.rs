@@ -241,6 +241,90 @@ fn operation_surface_selection_finds_marker_inside_class_body() {
 }
 
 #[test]
+fn shell_surface_selection_reads_role_three_vectors() {
+    let identity_arena = cadmpeg_core::decode::DecodeArena::new();
+    let (identity_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &[],
+        &identity_arena,
+        &cadmpeg_core::decode::DecodePolicy::service(),
+    )
+    .unwrap();
+    let class_name = "moCompSurfaceBody_c";
+    let class_body = 6 + class_name.len();
+    let marker = class_body + 43;
+    let entry = marker + 18;
+    let signature = [
+        0x23, 0x86, 0x25, 0x06, 0x02, 0x02, 0, 0, 0xc3, 0xea, 0xde, 0x51,
+    ];
+    let mut payload = vec![0; entry + 20];
+    payload[..4].copy_from_slice(CLASS_MARKER);
+    payload[4..6].copy_from_slice(
+        &u16::try_from(class_name.len())
+            .expect("length fits u16")
+            .to_le_bytes(),
+    );
+    payload[6..class_body].copy_from_slice(class_name.as_bytes());
+    payload[class_body..class_body + 2].copy_from_slice(&0x860eu16.to_le_bytes());
+    payload[marker - 12..marker - 8].copy_from_slice(&2u32.to_le_bytes());
+    payload[marker - 8..marker - 4].copy_from_slice(&[0x04, 0x03, 0, 0]);
+    payload[marker..marker + 16].copy_from_slice(&COMPACT_EDGE_VECTOR_MARKER);
+    payload[entry..entry + 2].copy_from_slice(&0x8781u16.to_le_bytes());
+    payload[entry + 4..entry + 16].copy_from_slice(&signature);
+    payload[entry + 16..entry + 20].copy_from_slice(&6u32.to_le_bytes());
+    let mut lane = FeatureInputLane {
+        id: "lane".into(),
+        configuration: None,
+        native_payload: payload.clone().into(),
+        classes: vec![FeatureInputClass {
+            id: "class".into(),
+            parent: "lane".into(),
+            ordinal: 0,
+            offset: 0,
+            name: class_name.into(),
+        }],
+        names: Vec::new(),
+        scalars: Vec::new(),
+        relation_bindings: Vec::new(),
+        relation_instances: Vec::new(),
+        body_selections: Vec::new(),
+        edge_selections: Vec::new(),
+        surface_selections: Vec::new(),
+        generated_surface_identities: Vec::new(),
+        references: Vec::new(),
+        sketch_entities: Vec::new(),
+    };
+
+    let selections = operation_surface_selection_candidates(
+        &identity_ctx,
+        FeatureClass::Shell,
+        &lane,
+        0,
+        payload.len(),
+        None,
+        &mut None,
+    )
+    .unwrap();
+
+    assert_eq!(selections.len(), 1);
+    assert_eq!(selections[0].0, marker);
+    assert_eq!(selections[0].1[0].local_id, Some(6));
+
+    payload[marker - 7] = 2;
+    lane.native_payload = payload.into();
+    assert!(operation_surface_selection_candidates(
+        &identity_ctx,
+        FeatureClass::Shell,
+        &lane,
+        0,
+        lane.native_payload.len(),
+        None,
+        &mut None,
+    )
+    .unwrap()
+    .is_empty());
+}
+
+#[test]
 fn operation_surface_selection_scans_inline_component_faces_and_rejects_collisions() {
     let identity_arena = cadmpeg_core::decode::DecodeArena::new();
     let (identity_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(

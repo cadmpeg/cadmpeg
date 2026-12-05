@@ -197,6 +197,8 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moSelectionSetFolder_c" => |r| feature::selfolder(r),
         "moSensorFolder_c" => |r| feature::nonefolder(r, "moSensorFolder_c"),
         "moSheetMetal_c" => |r| feature::sheetmetal(r),
+        "moShell_c" => |r| feature::shell(r),
+        "moShellSurfIdRep_c" => |r| idrep::rep(r),
         "moSilhEdgeRef_c" => |r| refs::ref_(r),
         "moSilhVertexRef_c" => |r| refs::ref_(r),
         "moSimpleEdgeIdRep_c" => |r| idrep::rep(r),
