@@ -357,17 +357,38 @@ const KEYED: usize = 3;
 /// The bytes [`Measure`] holds before it reads them.
 const PENDING_BYTES: usize = 64 * 1024;
 
-/// A writer that passes a document's JSON through and finds the records
-/// past a bound in it.
+/// What keeps the bytes [`Measure`] passes on, in memory.
+pub(crate) trait Sink {
+    fn take(&mut self, bytes: &[u8]);
+}
+
+impl Sink for Vec<u8> {
+    fn take(&mut self, bytes: &[u8]) {
+        self.extend_from_slice(bytes);
+    }
+}
+
+impl Sink for io::Sink {
+    fn take(&mut self, _bytes: &[u8]) {}
+}
+
+impl<S: Sink + ?Sized> Sink for &mut S {
+    fn take(&mut self, bytes: &[u8]) {
+        (**self).take(bytes);
+    }
+}
+
+/// A writer that passes a document's JSON on to a sink and finds the
+/// records past a bound in it.
 ///
-/// A pretty JSON writer writes a few bytes at a time, so the measure reads
-/// what it passed through in batches. A batch is read before an expression
-/// noted past its bound is charged, so each record is charged as a read of
-/// each write would charge it, and a stored native record's text, which
-/// [`note_balanced`] states, passes through unread.
-pub(crate) struct Measure<W> {
-    inner: W,
-    /// Bytes written through to `inner` and not yet read.
+/// A pretty JSON writer writes a few bytes at a time, so the measure holds
+/// what it is given and reads and passes it on in batches. A batch is read
+/// before an expression noted past its bound is charged, so each record is
+/// charged as a read of each write would charge it, and a stored native
+/// record's text, which [`note_balanced`] states, passes on unread.
+pub(crate) struct Measure<S> {
+    inner: S,
+    /// Bytes written and not yet read and passed on.
     pending: Vec<u8>,
     scan: Scan,
     levels: Vec<Level>,
@@ -376,9 +397,9 @@ pub(crate) struct Measure<W> {
     found: Measured,
 }
 
-impl<W: Write> Measure<W> {
-    /// Measures the JSON written through to `inner`.
-    pub(crate) fn new(inner: W) -> Self {
+impl<S: Sink> Measure<S> {
+    /// Measures the JSON written to it and passes it on to `inner`.
+    pub(crate) fn new(inner: S) -> Self {
         take_expression_past();
         clear_balanced();
         Self {
@@ -393,7 +414,7 @@ impl<W: Write> Measure<W> {
 
     /// What the measure found.
     pub(crate) fn finish(mut self) -> Measured {
-        self.read_pending();
+        self.pass_pending();
         if take_expression_past() {
             self.found
                 .outside
@@ -503,13 +524,14 @@ impl<W: Write> Measure<W> {
         }
     }
 
-    /// Reads the bytes written and not yet read.
-    fn read_pending(&mut self) {
+    /// Reads the bytes written and not yet read, and passes them on.
+    fn pass_pending(&mut self) {
         if self.pending.is_empty() {
             return;
         }
         let pending = std::mem::take(&mut self.pending);
         self.scan_bytes(&pending);
+        self.inner.take(&pending);
         self.pending = pending;
         self.pending.clear();
     }
@@ -673,40 +695,35 @@ impl<W: Write> Measure<W> {
     }
 }
 
-impl<W: Write> Write for Measure<W> {
+impl<S: Sink> Write for Measure<S> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         // Each pending byte was written before the expression was noted, so
         // it is read without the note, as a read of each write read it.
         let noted = expression_noted();
         if noted && !self.pending.is_empty() {
             take_expression_past();
-            self.read_pending();
+            self.pass_pending();
             note_expression_past();
         }
         if let Some(depth) = take_balanced(buf.len()) {
-            self.read_pending();
+            self.pass_pending();
             if !self.scan.string && self.scan.depth >= FOLLOWED {
-                self.inner.write_all(buf)?;
+                self.inner.take(buf);
                 if self.scan.depth + depth > MAX_DOCUMENT_DEPTH {
                     self.mark(Bound::Document);
                 }
                 return Ok(buf.len());
             }
         }
-        let written = self.inner.write(buf)?;
-        if noted {
-            self.scan_bytes(&buf[..written]);
-        } else {
-            self.pending.extend_from_slice(&buf[..written]);
-            if self.pending.len() >= PENDING_BYTES {
-                self.read_pending();
-            }
+        self.pending.extend_from_slice(buf);
+        if noted || self.pending.len() >= PENDING_BYTES {
+            self.pass_pending();
         }
-        Ok(written)
+        Ok(buf.len())
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        self.inner.flush()
+        Ok(())
     }
 }
 

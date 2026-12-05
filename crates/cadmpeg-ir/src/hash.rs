@@ -100,11 +100,8 @@ pub(crate) fn measured_content_digest(
     Result<digest::Sha256Digest, DigestError>,
     crate::bounds::Measured,
 ) {
-    let mut buffered = std::io::BufWriter::with_capacity(
-        cadmpeg_core::finite_json::DIGEST_BUFFER_BYTES,
-        DigestWriter(Sha256::new()),
-    );
-    let mut measure = crate::bounds::Measure::new(&mut buffered);
+    let mut sha = Sha256::new();
+    let mut measure = crate::bounds::Measure::new(&mut sha);
     let admission =
         finite_json::admission::CanonicalAdmission::limited(ctx, "walk document digest");
     let written =
@@ -114,7 +111,7 @@ pub(crate) fn measured_content_digest(
     let measured = measure.finish();
     let digest = written
         .map_err(DigestError::from)
-        .and_then(|()| finish_digest(buffered));
+        .map(|()| digest::Sha256Digest::from_bytes(sha.finalize().into()));
     (digest, measured)
 }
 
@@ -180,26 +177,10 @@ fn canonical_json_digest<T: Serialize + ?Sized>(
     Ok(digest::Sha256Digest::from_bytes(bytes))
 }
 
-struct DigestWriter(Sha256);
-
-impl std::io::Write for DigestWriter {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0.update(buf);
-        Ok(buf.len())
+impl crate::bounds::Sink for Sha256 {
+    fn take(&mut self, bytes: &[u8]) {
+        self.update(bytes);
     }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-fn finish_digest(
-    buffered: std::io::BufWriter<DigestWriter>,
-) -> Result<digest::Sha256Digest, DigestError> {
-    let writer = buffered
-        .into_inner()
-        .map_err(|error| DigestError::Write(error.into_error()))?;
-    Ok(digest::Sha256Digest::from_bytes(writer.0.finalize().into()))
 }
 
 fn digest_error_from_finite(error: cadmpeg_core::finite_json::FiniteJsonError) -> DigestError {
