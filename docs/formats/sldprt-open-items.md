@@ -1540,3 +1540,11 @@ The other axis-parallel support frames include the frames of those families whos
 **Known.** The retained source image, decoded again, isolates each changed record by its id. The patch writes each edit into the record of its feature and refuses the document as a whole. The refusal names a record for some edits and names no record for others. When both paths refuse, the writer writes the stored part and charges one `export:edit.dropped` loss per arena, which names each record that the document adds, removes or edits.
 
 **Need.** For each edit kind that the patch refuses, a write of the decoded source with that edit only and every other edit restored to its stored state, which shows whether the patch writes the other edits. A refusal that names the record which causes it lets the writer restore that record and write the rest.
+
+### EV-180. Construction order outside the resolved object roster
+
+**Question.** Which record gives construction order for Keywords features with no unique object-name record in Config-0-ResolvedFeatures?
+
+**Known.** Keywords stores feature elements with identifiers and parent links. ResolvedFeatures stores object names with object identities in byte order. A source identity selects a unique object name; a unique display name supplies a secondary match. Features outside this roster keep their Keywords ordinal slots. An absent Config-0-ResolvedFeatures stream retains Keywords order and charges history.construction-order-assumed.
+
+**Need.** A part with a suppressed feature and two configurations, saved with each configuration active, with the Keywords order and the object-name rosters compared.

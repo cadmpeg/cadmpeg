@@ -1592,7 +1592,8 @@ fn members_follow_the_features_they_pick() {
         </Keywords>"#,
     );
     let mut timeline = super::tree::timeline(&native.feature_histories).unwrap();
-    assert!(member_position(&timeline, "Boss") < member_position(&timeline, "Sketch1"));
+    // Construction order already places the sketch before the extrude that picks it.
+    assert!(member_position(&timeline, "Sketch1") < member_position(&timeline, "Boss"));
     let boss = picks(&timeline, "Boss", "Sketch1");
     let note = super::order::regeneration_order(&mut timeline, &boss, std::iter::empty());
     assert!(note.is_none(), "{note:?}");
