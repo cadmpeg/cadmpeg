@@ -11,6 +11,7 @@ use super::{
     AnalyticCurve, AnalyticPcurve, AnalyticSurface, Brep, Catalog, CurveKind, Form,
     NurbsCurveRecord, NurbsSurfaceRecord, PcurveKind, Reference, SurfaceKind,
 };
+use cadmpeg_core::parallelism::{Ordered, Schedule};
 use cadmpeg_ir::math::portable::Portable;
 
 /// The largest angle one rational quadratic arc segment spans.
@@ -1607,10 +1608,15 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
             }
         }
     }
-    let mapped = ordered(owners.len(), |index| {
-        oriented_pcurve(brep, &out, &maps, tolerance, index, owners[index]?)
-    });
-    for mapped in mapped {
+    let pcurve =
+        |index: usize| oriented_pcurve(brep, &out, &maps, tolerance, index, owners[index]?);
+    let Ordered { serial, parallel } = Schedule::default().ordered(
+        owners.len(),
+        &pcurve,
+        || Some(()),
+        |(), index| pcurve(index),
+    );
+    for mapped in serial.into_iter().chain(parallel) {
         match mapped {
             Some(curve) => pcurves.push(curve),
             None => trimmed = false,
@@ -1708,59 +1714,6 @@ fn oriented_pcurve(
             .or(Some(guide))
         }
     }
-}
-
-/// Time the indices of one [`ordered`] call run on the calling thread before
-/// the rest start worker threads, so that a short call starts none.
-const SERIAL_SPAN: std::time::Duration = std::time::Duration::from_millis(5);
-
-/// `run` of each index below `count`, in order. Indices run on the calling
-/// thread for [`SERIAL_SPAN`] and the rest on [`cadmpeg_core::parallelism`]
-/// threads.
-fn ordered<R: Send>(count: usize, run: impl Fn(usize) -> R + Sync) -> Vec<R> {
-    let started = std::time::Instant::now();
-    let mut out = Vec::with_capacity(count);
-    while out.len() < count && started.elapsed() < SERIAL_SPAN {
-        out.push(run(out.len()));
-    }
-    let first = out.len();
-    let workers = cadmpeg_core::parallelism().min(count - first);
-    if workers < 2 {
-        out.extend((first..count).map(run));
-        return out;
-    }
-    let next = std::sync::atomic::AtomicUsize::new(first);
-    let mut slots: Vec<Option<R>> = std::iter::repeat_with(|| None)
-        .take(count - first)
-        .collect();
-    std::thread::scope(|scope| {
-        let handles: Vec<_> = (0..workers)
-            .map(|_| {
-                scope.spawn(|| {
-                    let mut done = Vec::new();
-                    loop {
-                        let at = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        if at >= count {
-                            break done;
-                        }
-                        done.push((at, run(at)));
-                    }
-                })
-            })
-            .collect();
-        for handle in handles {
-            match handle.join() {
-                Ok(done) => {
-                    for (at, result) in done {
-                        slots[at - first] = Some(result);
-                    }
-                }
-                Err(panic) => std::panic::resume_unwind(panic),
-            }
-        }
-    });
-    out.extend(slots.into_iter().flatten());
-    out
 }
 
 /// The boundary curve of `surface` along `axis` at the low or high end of

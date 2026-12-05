@@ -76,6 +76,7 @@ pub struct Tessellator<'ir> {
     options: Options,
     edges: boundary::EdgeCache,
     admission: EvaluationAdmission<'ir, 'ir>,
+    schedule: cadmpeg_core::parallelism::Schedule,
 }
 
 impl<'ir> Tessellator<'ir> {
@@ -88,6 +89,7 @@ impl<'ir> Tessellator<'ir> {
             options,
             edges: boundary::EdgeCache::default(),
             admission: EvaluationAdmission::Standard,
+            schedule: cadmpeg_core::parallelism::Schedule::default(),
         }
     }
 
@@ -128,7 +130,7 @@ impl<'ir> Tessellator<'ir> {
     pub fn faces(&mut self, faces: &[&FaceId]) -> Vec<Result<FaceMesh, Refusal>> {
         self.sample_edges(faces);
         let scope = self.scope();
-        ordered::map(self.admission, faces, |admission, face| {
+        ordered::map(self.schedule, self.admission, faces, |admission, face| {
             face::tessellate(face::Scope { admission, ..scope }, face)
         })
     }
@@ -143,7 +145,7 @@ impl<'ir> Tessellator<'ir> {
             .filter(|edge| !self.edges.contains(&edge.id) && seen.insert(&edge.id))
             .collect();
         let Options { chord, angle, .. } = self.options;
-        let sampled = ordered::map(self.admission, &edges, |admission, edge| {
+        let sampled = ordered::map(self.schedule, self.admission, &edges, |admission, edge| {
             boundary::samples(index, admission, chord, angle, edge)
         });
         for (edge, sampled) in edges.iter().zip(sampled) {
