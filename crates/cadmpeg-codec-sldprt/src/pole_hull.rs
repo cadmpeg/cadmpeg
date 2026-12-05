@@ -8,9 +8,9 @@
 //! by more than a tolerance plus that allowance proves that no point of the
 //! carrier part it bounds is within the tolerance.
 
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::units::FinitePoint3;
 use std::cmp::Ordering;
 
 /// Relative rounding allowance of an evaluated point against its pole box.
