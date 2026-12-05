@@ -53,7 +53,8 @@ pub(super) fn validate(
 }
 
 /// Whether `piece` is an arc with the extent of one arc edge on its circle,
-/// in either traversal direction.
+/// in either traversal direction. A full-turn piece is an edge when the arc
+/// edges on its circle together make one turn.
 fn is_arc_edge(
     piece: &ProfileBoundarySegment,
     edges: &[ProfileBoundarySegment],
@@ -72,22 +73,33 @@ fn is_arc_edge(
     let angular = tolerance / radius.get();
     let extent = |from: f64, to: f64| (from.min(to).rem_euclid(TAU), (to - from).abs());
     let (start, sweep) = extent(*start_angle, *end_angle);
-    edges.iter().any(|edge| {
-        let ProfileBoundarySegment::Arc {
-            center: other,
-            radius: other_radius,
-            start_angle: from,
-            end_angle: to,
-        } = edge
-        else {
-            return false;
-        };
-        let (other_start, other_sweep) = extent(*from, *to);
+    let on_circle = edges
+        .iter()
+        .filter_map(|edge| {
+            let ProfileBoundarySegment::Arc {
+                center: other,
+                radius: other_radius,
+                start_angle: from,
+                end_angle: to,
+            } = edge
+            else {
+                return None;
+            };
+            (point_distance(*center, *other) <= tolerance
+                && (radius.get() - other_radius.get()).abs() <= tolerance)
+                .then(|| extent(*from, *to))
+        })
+        .collect::<Vec<_>>();
+    if sweep >= TAU - angular {
+        let turn = on_circle
+            .iter()
+            .map(|(_, other_sweep)| other_sweep)
+            .sum::<f64>();
+        return (turn - TAU).abs() <= angular;
+    }
+    on_circle.iter().any(|(other_start, other_sweep)| {
         let offset = (start - other_start).rem_euclid(TAU);
-        point_distance(*center, *other) <= tolerance
-            && (radius.get() - other_radius.get()).abs() <= tolerance
-            && (sweep - other_sweep).abs() <= angular
-            && (offset <= angular || TAU - offset <= angular || sweep >= TAU - angular)
+        (sweep - other_sweep).abs() <= angular && (offset <= angular || TAU - offset <= angular)
     })
 }
 

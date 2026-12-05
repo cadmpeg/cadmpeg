@@ -94,27 +94,25 @@ pub(in crate::design) fn resolve_rings(
     else {
         return Ok(None);
     };
+    let Some(loops) = ring_faces
+        .iter()
+        .map(|face| super::CertifiedProfileLoop::new(face.pieces.clone()))
+        .collect::<Option<Vec<_>>>()
+    else {
+        return Ok(None);
+    };
     let mut exteriors = Vec::new();
     for (index, outer) in ring_faces.iter().enumerate() {
-        let others = || {
-            ring_faces
-                .iter()
-                .zip(&boxes)
-                .enumerate()
-                .filter(move |(other, _)| *other != index)
-                .map(|(_, pair)| pair)
-        };
-        if !others().all(|(_, inner)| box_holds(boxes[index], *inner)) {
+        let others = || (0..ring_faces.len()).filter(move |other| *other != index);
+        if !others().all(|other| box_holds(boxes[index], boxes[other])) {
             continue;
         }
-        for (inner, _) in others() {
-            if !charge_pair(work, &outer.polyline, &inner.polyline, 2) {
+        for other in others() {
+            if !charge_pair(work, &outer.polyline, &ring_faces[other].polyline, 2) {
                 return Ok(None);
             }
         }
-        if others()
-            .all(|(inner, _)| super::polygon_strictly_contains(&outer.polyline, &inner.polyline))
-        {
+        if others().all(|other| loops[index].strictly_contains(&loops[other])) {
             exteriors.push(index);
         }
     }
@@ -124,22 +122,22 @@ pub(in crate::design) fn resolve_rings(
     let holes = ring_faces
         .iter()
         .zip(&boxes)
+        .zip(&loops)
         .enumerate()
         .filter(|(index, _)| index != exterior)
-        .map(|(index, (face, bounds))| (index, face, *bounds))
+        .map(|(_, ((face, bounds), loop_))| (face, *bounds, loop_))
         .collect::<Vec<_>>();
-    for (index, (_, left, left_box)) in holes.iter().enumerate() {
-        for (_, right, right_box) in &holes[index + 1..] {
+    for (index, (left, left_box, left_loop)) in holes.iter().enumerate() {
+        for (right, right_box, right_loop) in &holes[index + 1..] {
             if !boxes_meet(*left_box, *right_box) {
                 continue;
             }
             if !charge_pair(work, &left.polyline, &right.polyline, 5) {
                 return Ok(None);
             }
-            if super::polygon_edges(&left.polyline).any(|a| {
-                super::polygon_edges(&right.polyline).any(|b| super::segments_intersect(a, b))
-            }) || super::polygon_strictly_contains(&left.polyline, &right.polyline)
-                || super::polygon_strictly_contains(&right.polyline, &left.polyline)
+            if !super::certified_pieces_separated(&left_loop.pieces, &right_loop.pieces)
+                || left_loop.strictly_contains(right_loop)
+                || right_loop.strictly_contains(left_loop)
             {
                 return Ok(None);
             }
@@ -175,7 +173,7 @@ pub(in crate::design) fn resolve_rings(
         ctx,
         true
     )?);
-    for (_, hole, _) in holes {
+    for (hole, _, hole_loop) in holes {
         let mut owners = Vec::new();
         for (index, region) in regions.iter().enumerate() {
             let SketchProfileRegion::Trimmed { outer_boundary, .. } = region else {
@@ -196,7 +194,10 @@ pub(in crate::design) fn resolve_rings(
                 work.arrangement_skipped.set(true);
                 return Ok(None);
             }
-            if super::polygon_strictly_contains(&face.polyline, &hole.polyline)
+            let Some(face_loop) = super::CertifiedProfileLoop::new(face.pieces.clone()) else {
+                return Ok(None);
+            };
+            if face_loop.strictly_contains(hole_loop)
                 && hole
                     .polyline
                     .iter()
