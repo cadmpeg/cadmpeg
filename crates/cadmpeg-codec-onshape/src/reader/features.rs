@@ -618,6 +618,7 @@ pub(super) fn validate_dependencies(
                 query.get("deterministicIds").is_some()
                     && !explicit.iter().any(|native| history.plane(native).is_ok())
             }) {
+                let created = query.get("historyType").and_then(Value::as_str) == Some("CREATION");
                 let ids = rows(&query, "deterministicIds")?;
                 if ids.is_empty() {
                     return Err("feature dependency selection is empty".into());
@@ -627,7 +628,9 @@ pub(super) fn validate_dependencies(
                         .as_str()
                         .ok_or("feature dependency deterministic id must be a string")?;
                     let producer = inputs.producer(ordinal, selected, kind)?;
-                    if explicit.iter().any(|named| named != &producer) {
+                    if explicit.iter().any(|named| {
+                        named != &producer && !(created && inputs.created_before(named, &producer))
+                    }) {
                         return Err(
                             "feature dependency explicit producer contradicts stored topology"
                                 .into(),
@@ -638,6 +641,13 @@ pub(super) fn validate_dependencies(
                         .or_default()
                         .insert(selected.to_owned(), producer.clone());
                     producers.push(producer);
+                }
+                if created {
+                    for named in explicit.iter().rev() {
+                        if !producers.contains(named) {
+                            producers.insert(0, named.clone());
+                        }
+                    }
                 }
             } else {
                 producers = explicit;
