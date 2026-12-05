@@ -60,6 +60,46 @@ fn a_base_body_is_named() {
 }
 
 #[test]
+fn incomplete_native_forms_have_distinct_losses() {
+    for (kind, code) in [
+        ("Attribute", SldprtLossCode::FeatureAttributeNativeRetained),
+        (
+            "Sketch Picture",
+            SldprtLossCode::FeatureSketchPictureNativeRetained,
+        ),
+        (
+            "Annotations",
+            SldprtLossCode::FeatureAnnotationsNativeRetained,
+        ),
+        ("Weldment", SldprtLossCode::FeatureWeldmentNativeRetained),
+        (
+            "Coincident",
+            SldprtLossCode::FeatureCoincidentNativeRetained,
+        ),
+        (
+            "Surface-Imported",
+            SldprtLossCode::FeatureImportedSurfaceNativeRetained,
+        ),
+    ] {
+        let xml =
+            format!("<Keywords><Feature Name=\"Node\" Type=\"{kind}\" id=\"37\"/></Keywords>");
+        let source = with_history(sldprt_with_body(&triangle_body()), xml.as_bytes(), &[]);
+        let result = SldprtCodec
+            .decode(
+                &mut Cursor::new(native_envelope_fixture(&source)),
+                &DecodeOptions::default(),
+            )
+            .unwrap();
+        let node = feature_named(result.ir(), "Node");
+        assert!(matches!(
+            node.definition.operation,
+            FeatureOperation::Native { .. }
+        ));
+        assert!(noted(&result.report().losses, code).is_some(), "{kind}");
+    }
+}
+
+#[test]
 fn a_block_instance_loss_names_its_missing_operands() {
     let source = with_history(
         sldprt_with_body(&triangle_body()),

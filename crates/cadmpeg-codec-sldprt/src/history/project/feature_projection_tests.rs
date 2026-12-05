@@ -532,3 +532,16 @@ fn hole_profile_parameter_fallback_requires_no_dimension_content() {
         .push(FeatureContent::Dimension("missing".into()));
     assert!(hole_sketch_construction(&profile).is_none());
 }
+
+#[test]
+fn configuration_table_folder_uses_its_class_for_the_tables_role() {
+    let mut node = feature("node", Some("37"), 0);
+    node.kind = "Tables".into();
+    assert_eq!(feature_tree_node_role(&node, &[]), None);
+    node.input_class = Some("moConfigTableFolder_c".into());
+    node.name.clear();
+    assert_eq!(
+        feature_tree_node_role(&node, &[]),
+        Some(TreeNodeRole::Tables)
+    );
+}
