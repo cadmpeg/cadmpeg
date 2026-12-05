@@ -303,19 +303,31 @@ fn a_suppression_of_a_nist_part_is_written_and_marks_the_solid_stale() {
         .any(|current| current.status == EvaluationStatus::Stale));
 }
 
+/// A rename addressed by a sketch feature's name reaches the one feature
+/// that holds the name, which a stored history record states.
 #[test]
 fn a_rename_of_a_sketch_feature_is_written() {
     let source = ftc_08();
     let mut ir = source.ir().clone();
-    let feature = ir
+    let name = ir
         .design
         .features
-        .iter_mut()
+        .iter()
         .find(|feature| {
             matches!(feature.definition.operation, FeatureOperation::Sketch(_))
                 && feature.native_ref.is_some()
         })
-        .expect("a sketch feature with a stored history record");
+        .and_then(|feature| feature.name.clone())
+        .expect("a named sketch feature with a stored history record");
+    let mut named = ir
+        .design
+        .features
+        .iter_mut()
+        .filter(|feature| feature.name.as_deref() == Some(name.as_str()));
+    let (Some(feature), None) = (named.next(), named.next()) else {
+        panic!("one feature holds the name {name}");
+    };
+    assert!(feature.native_ref.is_some());
     feature.name = Some("Profile".to_owned());
     carried(&ir, source);
 }

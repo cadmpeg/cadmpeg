@@ -8,7 +8,9 @@ use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length};
 
-use super::{marker_reading, EntityIndex, MarkerReading, SolidEdges, UnboundReason};
+use super::{
+    addition, marker_reading, Addition, EntityIndex, MarkerReading, SolidEdges, UnboundReason,
+};
 
 fn sketch(id: &str, loops: &[&[&SketchEntity]]) -> Sketch {
     Sketch {
@@ -576,4 +578,95 @@ fn a_parallel_marker_reading_off_the_solid_leaves_a_stream_circle_on_it_bound() 
         moved,
         "a circular edge of another radius does not carry the stream circle"
     );
+}
+
+/// A marker circle that repeats the stream circle keeps the stream binding
+/// and adds nothing, so no second sketch joins the model.
+#[test]
+fn a_marker_circle_that_repeats_the_stream_circle_adds_nothing() {
+    let stream_circle = circle("stream-circle", [0.0, 0.0], 40.0);
+    let marker_circle = circle("marker-circle", [0.0, 0.0], 40.0);
+    let stream = sketch("stream", &[&[&stream_circle]]);
+    let marker = sketch("marker", &[&[&marker_circle]]);
+    let entities = EntityIndex::new([&stream_circle, &marker_circle]);
+    assert_eq!(reading(&marker, &stream, &entities), MarkerReading::Stays);
+    assert_eq!(
+        addition(&marker, [&marker_circle], &stream, &entities),
+        None
+    );
+}
+
+/// A marker box that repeats a stream box adds nothing; beside a stream
+/// box with a hole it adds loops.
+#[test]
+fn a_marker_box_adds_loops_only_where_the_stream_loops_differ() {
+    let stream_sides = rectangle("stream", 460.0, 60.0);
+    let hole = circle("hole", [10.0, 10.0], 5.0);
+    let marker_sides = rectangle("marker", 460.0, 60.0);
+    let marker = sketch("marker", &[&marker_sides.iter().collect::<Vec<_>>()]);
+    let same = sketch("stream", &[&stream_sides.iter().collect::<Vec<_>>()]);
+    let holed = sketch(
+        "holed",
+        &[&stream_sides.iter().collect::<Vec<_>>(), &[&hole]],
+    );
+    let entities = EntityIndex::new(stream_sides.iter().chain(&marker_sides).chain([&hole]));
+    assert_eq!(addition(&marker, &marker_sides, &same, &entities), None);
+    assert_eq!(
+        addition(&marker, &marker_sides, &holed, &entities),
+        Some(Addition::Loops)
+    );
+}
+
+/// A curve that closes no loop is an addition beside any stream sketch,
+/// alone or with loops the stream sketch lacks; a point is none.
+#[test]
+fn a_curve_in_no_loop_is_an_open_addition() {
+    let stream_circle = circle("stream-circle", [0.0, 0.0], 40.0);
+    let marker_circle = circle("marker-circle", [0.0, 0.0], 40.0);
+    let other_circle = circle("other-circle", [0.0, 0.0], 25.0);
+    let open = entity(
+        "open",
+        SketchGeometryDefinition::Line {
+            start: Point2::new(0.0, 0.0),
+            end: Point2::new(5.0, 0.0),
+        },
+    );
+    let point = entity(
+        "point",
+        SketchGeometryDefinition::Point {
+            position: Point2::new(1.0, 1.0),
+        },
+    );
+    let stream = sketch("stream", &[&[&stream_circle]]);
+    let repeating = sketch("repeating", &[&[&marker_circle]]);
+    let other = sketch("other", &[&[&other_circle]]);
+    let unclosed = sketch("unclosed", &[]);
+    let entities = EntityIndex::new([&stream_circle, &marker_circle, &other_circle]);
+    assert_eq!(
+        addition(&repeating, [&marker_circle, &point], &stream, &entities),
+        None
+    );
+    assert_eq!(
+        addition(&repeating, [&marker_circle, &open], &stream, &entities),
+        Some(Addition::OpenCurves)
+    );
+    assert_eq!(
+        addition(&unclosed, [&open, &point], &stream, &entities),
+        Some(Addition::OpenCurves)
+    );
+    assert_eq!(
+        addition(&other, [&other_circle, &open], &stream, &entities),
+        Some(Addition::LoopsAndOpenCurves)
+    );
+}
+
+/// The reason of a retained marker sketch states what it adds.
+#[test]
+fn the_stream_binding_reason_states_the_addition() {
+    let loops = UnboundReason::StreamBinding(Addition::Loops).text();
+    let open = UnboundReason::StreamBinding(Addition::OpenCurves).text();
+    let both = UnboundReason::StreamBinding(Addition::LoopsAndOpenCurves).text();
+    assert!(loops.contains("closes loops") && !loops.contains("close no loop"));
+    assert!(open.contains("close no loop") && !open.contains("closes loops"));
+    assert!(both.contains("closes loops") && both.contains("close no loop"));
 }

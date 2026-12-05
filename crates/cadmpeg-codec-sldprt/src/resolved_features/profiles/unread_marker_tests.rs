@@ -1046,8 +1046,11 @@ fn state_zero_inner_loop_stays_ordinary_and_outside_the_solid_profile() {
     crate::design_v11::tests::assert_no_design_findings(&ir);
 }
 
+/// A sketch feature that no sketch binds reads its eight open drawn lines
+/// and their points. The feature bound to a profile-stream sketch is
+/// `stream_reading_tests::an_open_drawn_line_is_retained_beside_a_bound_stream_profile`.
 #[test]
-fn an_unused_sketch_retains_eight_open_drawn_lines() {
+fn an_unbound_sketch_feature_reads_eight_open_drawn_lines() {
     let points = (0..9)
         .map(|index| [f64::from(index), 0.0])
         .collect::<Vec<_>>();

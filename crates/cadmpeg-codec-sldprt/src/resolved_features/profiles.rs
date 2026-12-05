@@ -51,8 +51,8 @@ use super::sketch_lists::{
 };
 use super::sketch_projection::is_profile_stream_sketch;
 use super::stream_readings::{
-    is_revolve_profile, marker_reading, EntityIndex, MarkerReading, SolidEdges,
-    UnboundMarkerReading, UnboundReason,
+    addition, is_revolve_profile, marker_reading, note_dropped_reading, EntityIndex, MarkerReading,
+    SolidEdges, UnboundMarkerReading, UnboundReason,
 };
 use super::transforms::{
     component_sketch_marker_transform, record_component_marker_coordinates,
@@ -1831,6 +1831,9 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                 // A later pass over configuration states meets the marker
                 // sketch the first pass read, and takes it in place of a
                 // stream circle only where the first pass did.
+                if stream_reading.is_some() && read.profiles.is_empty() {
+                    continue;
+                }
                 let stream = stream_reading
                     .as_ref()
                     .and_then(|stream| sketches.iter().find(|sketch| sketch.id == *stream));
@@ -1847,12 +1850,10 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                     );
                     let revolve_profile =
                         is_revolve_profile(nodes, &nodes[feature_index], &stream.id);
-                    if read.profiles.is_empty()
-                        || !matches!(
-                            marker_reading(read, stream, &entities, planar, revolve_profile, solid),
-                            MarkerReading::Binds(_)
-                        )
-                    {
+                    if !matches!(
+                        marker_reading(read, stream, &entities, planar, revolve_profile, solid),
+                        MarkerReading::Binds(_)
+                    ) {
                         continue;
                     }
                 }
@@ -3055,6 +3056,13 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
             }
             let mut unbound = None;
             if let Some(stream) = &stream_reading {
+                let feature = nodes[feature_index].id.clone();
+                let unbound_reading = |reason| UnboundMarkerReading {
+                    marker: sketch_id.clone(),
+                    stream: stream.clone(),
+                    feature: feature.clone(),
+                    reason,
+                };
                 if let Some(stream_sketch) = sketches.iter().find(|bound| bound.id == *stream) {
                     let entities = EntityIndex::new(
                         projected.iter().chain(
@@ -3082,23 +3090,38 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                     match reading {
                         MarkerReading::Binds(placement) => sketch.placement = placement,
                         MarkerReading::Unbound(reason) => {
-                            unbound = Some(UnboundMarkerReading {
-                                marker: sketch_id.clone(),
-                                stream: stream.clone(),
-                                feature: nodes[feature_index].id.clone(),
-                                reason,
-                            });
+                            unbound = Some(unbound_reading(reason));
                         }
-                        MarkerReading::Stays if planar => {
-                            unbound = Some(UnboundMarkerReading {
-                                marker: sketch_id.clone(),
-                                stream: stream.clone(),
-                                feature: nodes[feature_index].id.clone(),
-                                reason: UnboundReason::StreamBinding,
-                            });
+                        MarkerReading::Stays => {
+                            let Some(added) = addition(
+                                &sketch,
+                                projected.iter().chain(&held),
+                                stream_sketch,
+                                &entities,
+                            ) else {
+                                continue;
+                            };
+                            if !planar {
+                                note_dropped_reading(&sketch_id, stream, &feature, added, losses);
+                                continue;
+                            }
+                            unbound = Some(unbound_reading(UnboundReason::StreamBinding(added)));
                         }
-                        MarkerReading::Stays => continue,
                     }
+                } else if sketch.profiles.is_empty() {
+                    unbound = Some(unbound_reading(UnboundReason::StreamUnread));
+                }
+                if unbound.is_some() {
+                    if repeats_marker_reading(
+                        sketches,
+                        sketch_entities,
+                        &sketch,
+                        projected.iter().chain(&held),
+                        native_feature.ordinal,
+                    ) {
+                        continue;
+                    }
+                    sketch.name = None;
                 }
             } else if let Some(bound_sketch) = &bound_sketch {
                 sketch_entities.retain(|entity| entity.sketch != *bound_sketch);
@@ -3154,6 +3177,55 @@ fn marker_sketch_id(lane_key: &str, ordinal: u32) -> Option<SketchId> {
         "sldprt:model:sketch#{MARKER_SKETCH_KIND}:{lane_key}:{ordinal}"
     ))
     .ok()
+}
+
+/// The feature ordinal of the marker sketch `id`, read from any lane.
+fn marker_sketch_ordinal(id: &SketchId) -> Option<u32> {
+    let prefix = format!("sldprt:model:sketch#{MARKER_SKETCH_KIND}:");
+    id.as_str()
+        .strip_prefix(prefix.as_str())?
+        .rsplit_once(':')?
+        .1
+        .parse()
+        .ok()
+}
+
+/// Whether the marker sketch of feature `ordinal` read from another lane
+/// repeats `sketch`, whose entities are `drawn`: it has the same placement,
+/// and its entities have the geometry of `drawn`, one for one.
+fn repeats_marker_reading<'a>(
+    sketches: &[Sketch],
+    sketch_entities: &[SketchEntity],
+    sketch: &Sketch,
+    drawn: impl IntoIterator<Item = &'a SketchEntity>,
+    ordinal: u32,
+) -> bool {
+    let drawn = drawn
+        .into_iter()
+        .map(|entity| entity.geometry.definition())
+        .collect::<Vec<_>>();
+    sketches
+        .iter()
+        .filter(|other| {
+            other.id != sketch.id
+                && other.placement == sketch.placement
+                && marker_sketch_ordinal(&other.id) == Some(ordinal)
+        })
+        .any(|other| {
+            let mut unmatched = sketch_entities
+                .iter()
+                .filter(|entity| entity.sketch == other.id)
+                .map(|entity| entity.geometry.definition())
+                .collect::<Vec<_>>();
+            unmatched.len() == drawn.len()
+                && drawn.iter().all(|definition| {
+                    unmatched
+                        .iter()
+                        .position(|candidate| candidate == definition)
+                        .map(|index| unmatched.swap_remove(index))
+                        .is_some()
+                })
+        })
 }
 
 /// The closed profiles of a marker sketch's `projected` entities. A curve in

@@ -49,11 +49,71 @@ pub(super) enum MarkerReading {
     Stays,
 }
 
+/// The geometry a feature's marker sketch draws that the profile-stream
+/// sketch bound to the feature does not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Addition {
+    /// Closed loops other than the stream sketch's.
+    Loops,
+    /// Curves that close no loop.
+    OpenCurves,
+    /// Both.
+    LoopsAndOpenCurves,
+}
+
+impl Addition {
+    fn text(self) -> &'static str {
+        match self {
+            Self::Loops => "it closes loops that the stream sketch does not",
+            Self::OpenCurves => "it draws curves that close no loop",
+            Self::LoopsAndOpenCurves => {
+                "it closes loops that the stream sketch does not and draws curves that close no loop"
+            }
+        }
+    }
+}
+
+/// What `marker`, the sketch a feature's marker records give, adds to
+/// `stream`, the profile-stream sketch bound to the feature: loops when its
+/// loops are not the same as the stream sketch's, and open curves when one
+/// of its curves, `held` curves among them, is in no loop. `None` when it
+/// adds neither.
+pub(super) fn addition<'a>(
+    marker: &Sketch,
+    curves: impl IntoIterator<Item = &'a SketchEntity>,
+    stream: &Sketch,
+    entities: &EntityIndex<'_>,
+) -> Option<Addition> {
+    let loops = !marker.profiles.is_empty() && !same_loops(marker, stream, entities);
+    let in_loops = marker
+        .profiles
+        .as_slice()
+        .iter()
+        .flatten()
+        .map(|usage| &usage.entity)
+        .collect::<HashSet<_>>();
+    let open = curves.into_iter().any(|entity| {
+        !matches!(
+            entity.geometry.definition(),
+            SketchGeometryDefinition::Point { .. }
+        ) && !in_loops.contains(entity.id())
+    });
+    match (loops, open) {
+        (true, true) => Some(Addition::LoopsAndOpenCurves),
+        (true, false) => Some(Addition::Loops),
+        (false, true) => Some(Addition::OpenCurves),
+        (false, false) => None,
+    }
+}
+
 /// Why a feature's marker sketch stays unbound beside its profile stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum UnboundReason {
-    /// The profile comparison keeps the stream binding.
-    StreamBinding,
+    /// The profile comparison keeps the stream binding, and the marker
+    /// sketch adds this geometry.
+    StreamBinding(Addition),
+    /// The profile-stream sketch bound to the feature is not read.
+    StreamUnread,
     /// Its normal is not parallel to the stream sketch's.
     OtherPlane,
     /// Its placement or the stream sketch's is unresolved.
@@ -64,15 +124,21 @@ pub(crate) enum UnboundReason {
 }
 
 impl UnboundReason {
-    fn text(self) -> &'static str {
+    fn text(self) -> String {
         match self {
-            Self::StreamBinding => "the profile comparison keeps the stream binding",
-            Self::OtherPlane => "its normal is not parallel to that sketch's normal",
+            Self::StreamBinding(addition) => format!(
+                "the profile comparison keeps the stream binding, and {}",
+                addition.text()
+            ),
+            Self::StreamUnread => "that sketch is not read, so the two cannot be compared".to_owned(),
+            Self::OtherPlane => "its normal is not parallel to that sketch's normal".to_owned(),
             Self::PlacementUnresolved => {
                 "its placement or that sketch's is unresolved, so their planes cannot be compared"
+                    .to_owned()
             }
             Self::OffSolid => {
                 "on that sketch's plane its loops do not all lie on edges of the solid, and that circle does"
+                    .to_owned()
             }
         }
     }
@@ -350,6 +416,30 @@ pub(super) fn is_revolve_profile(nodes: &[Node], node: &Node, stream: &SketchId)
         Role::Revolve(Profile::Sketch(sketch)) => sketch == stream,
         _ => false,
     })
+}
+
+/// Charges `sketch.marker-reading-dropped` for `marker`, the sketch the
+/// marker records of `feature` give, which adds `addition` to the
+/// profile-stream sketch `stream` bound to the feature and is not read
+/// because one of its entities has no planar geometry. A pass that meets
+/// the same sketch again charges nothing more.
+pub(super) fn note_dropped_reading(
+    marker: &SketchId,
+    stream: &SketchId,
+    feature: &FeatureId,
+    addition: Addition,
+    losses: &mut Vec<LossNote>,
+) {
+    let note = SldprtLossCode::SketchMarkerReadingDropped.note(format!(
+        "sketch {marker}: the marker records of feature {feature} give this sketch, and the feature stays bound to profile-stream sketch {stream}; {}, but an entity of it has no planar geometry, so the sketch is not read",
+        addition.text()
+    ));
+    if !losses
+        .iter()
+        .any(|loss| loss.code == note.code && loss.message == note.message)
+    {
+        losses.push(note);
+    }
 }
 
 /// Charges `sketch.marker-reading-unbound` for each of the `unbound` marker

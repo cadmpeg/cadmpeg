@@ -233,6 +233,71 @@ fn a_sketch_no_timeline_feature_lists_is_owned_by_a_member_of_one_group() {
     assert_no_design_findings(&ir);
 }
 
+/// A marker sketch that stays unbound beside the feature's stream sketch
+/// carries no name, so the feature minted to own it holds no name and no
+/// stored record: the name of the native sketch feature stays on that
+/// feature alone.
+#[test]
+fn an_unnamed_unbound_sketch_is_owned_by_an_unnamed_feature() {
+    const EXTRA: &str = "sldprt:model:sketch#markers:lane:9";
+    use crate::design_read::sketches::{
+        Sketch, SketchEntity, SketchGeometryDefinition, SketchPlacement, SketchProfiles,
+    };
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+    use cadmpeg_ir::math::{Point2, Point3, Vector3};
+    let (mut ir, mut read) = read_fixture(10.0);
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let id = SketchId::mint(EXTRA).unwrap();
+    read.sketches.push(Sketch {
+        id: id.clone(),
+        name: None,
+        configuration: None,
+        placement: SketchPlacement::try_resolved(
+            Point3::new(0.0, 0.0, 5.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap(),
+        profiles: SketchProfiles::default(),
+        native_ref: None,
+    });
+    read.sketch_entities.push(SketchEntity::new(
+        SketchEntityId::mint("sldprt:model:sketch-entity#markers:lane:9:0").unwrap(),
+        id,
+        SketchGeometryDefinition::Line {
+            start: Point2::new(0.0, 0.0),
+            end: Point2::new(4.0, 0.0),
+        }
+        .try_into()
+        .unwrap(),
+    ));
+    project_read(
+        &mut ir,
+        &read,
+        &native.feature_histories,
+        &native.feature_input_lanes,
+    );
+    let owner = ir
+        .design
+        .features
+        .iter()
+        .find(|feature| {
+            matches!(&feature.definition.operation, FeatureOperation::Sketch(sketch) if sketch.as_str() == EXTRA)
+        })
+        .expect("a feature owns the unbound sketch");
+    assert_eq!(owner.name, None);
+    assert_eq!(owner.native_ref, None);
+    let mut names = HashSet::new();
+    for name in ir
+        .design
+        .features
+        .iter()
+        .filter_map(|feature| feature.name.as_deref())
+    {
+        assert!(names.insert(name), "two features are named {name}");
+    }
+}
+
 #[test]
 fn a_part_without_history_states_its_sketches_in_one_group_with_its_bodies_unproduced() {
     const SKETCH: &str = "sldprt:model:sketch#test";
