@@ -249,10 +249,7 @@ pub(crate) fn check_distinct_output_paths(
 }
 
 fn absolute_output_path(output: &Path) -> Result<PathBuf> {
-    let parent = output
-        .parent()
-        .filter(|path| !path.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
+    let parent = parent_dir(output);
     if output.exists() {
         Ok(std::fs::canonicalize(output)?)
     } else {
@@ -275,10 +272,7 @@ pub(crate) fn output_paths(destination: &Path, outputs: &[PlannedOutput]) -> Vec
 }
 
 fn output_path(destination: &Path, output: &PlannedOutput) -> PathBuf {
-    let parent = destination
-        .parent()
-        .filter(|path| !path.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
+    let parent = parent_dir(destination);
     output
         .name
         .as_ref()
@@ -310,10 +304,7 @@ pub(crate) fn check_plan_outputs(
 
 /// Stage bytes then atomically replace `output`.
 fn write_bytes_atomic(output: &Path, bytes: &[u8]) -> Result<()> {
-    let parent = output
-        .parent()
-        .filter(|path| !path.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
+    let parent = parent_dir(output);
     let mut temporary = tempfile::NamedTempFile::new_in(parent)
         .with_context(|| format!("creating temporary output in {}", parent.display()))?;
     temporary
@@ -477,10 +468,7 @@ pub(super) fn write_plan_atomic(
         })?;
         return Ok((report, written));
     }
-    let parent = output
-        .parent()
-        .filter(|path| !path.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
+    let parent = parent_dir(output);
     let mut temporary = tempfile::NamedTempFile::new_in(parent)
         .with_context(|| format!("creating temporary output in {}", parent.display()))?;
     let mut sink = TempFileWriter {
