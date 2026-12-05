@@ -95,6 +95,7 @@ fn check_parameter(
     };
     if parameter.kind == Some(ValueKind::Integer) {
         if let Value::Number { value, .. } = evaluated {
+            let value = value.get();
             if value.fract() != 0.0 {
                 super::warning(
                     findings,
@@ -223,6 +224,7 @@ fn agree(index: &DesignRecords<'_>, left: &Value, right: &Value, rotation: bool)
             if q != r {
                 return false;
             }
+            let (a, b) = (a.get(), b.get());
             let tolerances = &index.ir.tolerances;
             let allowed = match *q {
                 Quantity::LENGTH => tolerances.linear.get(),

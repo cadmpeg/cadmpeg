@@ -84,8 +84,8 @@ fn pcurve_uv_offset_plane_endpoints_reach_edge_vertices() {
     let decoded = F3dCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .expect("plane offset decode");
-    let report = cadmpeg_ir::validate::validate_neutral(decoded.ir(), Vec::new())
-        .expect("plane offset validation");
+    let report =
+        cadmpeg_ir::validate::validate_neutral(decoded.ir()).expect("plane offset validation");
     assert!(report.is_ok(), "{:?}", report.findings);
 }
 

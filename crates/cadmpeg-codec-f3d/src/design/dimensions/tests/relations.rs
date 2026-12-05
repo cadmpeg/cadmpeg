@@ -25,14 +25,14 @@ use crate::records::sketch_placement::DesignSketchPlacement;
 use crate::records::sketch_relations::SketchConstraintKind;
 use crate::records::sketch_relations::SketchRelation;
 use crate::records::sketch_relations::SketchRelationOperand;
-use cadmpeg_ir::features::ParameterId;
+use cadmpeg_ir::design::ids::ParameterId;
+use cadmpeg_ir::design::ids::SketchEntityId;
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::Angle;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::SketchEntityId;
-use cadmpeg_ir::sketches::SketchId;
 use std::collections::HashMap;
 
 #[test]

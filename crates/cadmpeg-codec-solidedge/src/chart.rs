@@ -45,8 +45,8 @@ fn terminator(nodes: &Nodes<'_>, curve: Node<'_>, name: &str) -> Option<Point3> 
         return None;
     }
     let [x, y, z] = *points.first()?;
-    cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(x, y, z))
-        .map(cadmpeg_ir::features::geometry::FinitePoint3::get)
+    cadmpeg_ir::units::FinitePoint3::new(Point3::new(x, y, z))
+        .map(cadmpeg_ir::units::FinitePoint3::get)
 }
 
 pub(crate) fn project(
@@ -86,7 +86,7 @@ pub(crate) fn project(
         "project intersection chart points",
     )?;
     for (point, [x, y, z]) in points.iter_mut().zip(raw) {
-        *point = cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(x, y, z))
+        *point = cadmpeg_ir::units::FinitePoint3::new(Point3::new(x, y, z))
             .ok_or_else(|| invalid("intersection chart point is nonfinite"))?
             .get();
     }
@@ -115,7 +115,7 @@ pub(crate) fn project(
         }
     }
     for point in &mut points {
-        *point = cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
+        *point = cadmpeg_ir::units::FinitePoint3::new(Point3::new(
             point.x * MM_PER_METRE,
             point.y * MM_PER_METRE,
             point.z * MM_PER_METRE,

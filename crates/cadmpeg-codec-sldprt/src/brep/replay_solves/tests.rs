@@ -113,12 +113,13 @@ fn a_reused_fit_replays_admission_and_reruns_at_the_original_refusal() {
         },
     };
     let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
-    let replay = ReplaySolves::default();
+    let budget = Budget::default();
     let memo = RefCell::new(Memo::default());
     let calls = Cell::new(0);
     let solve = || {
-        replay.solve(
+        budget.solve(
             &ctx,
+            &[&memo],
             &memo,
             Some(InputKey::default()),
             || {
@@ -137,4 +138,186 @@ fn a_reused_fit_replays_admission_and_reruns_at_the_original_refusal() {
     };
     assert_eq!(limit.operation, "geometric operation");
     assert_eq!(calls.get(), 2);
+}
+
+#[test]
+fn edge_solves_that_fill_their_budget_leave_the_fits_their_entries() {
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let replay = ReplaySolves::default();
+    let chart = line();
+    let ends = [Point3::new(0.0, 1.0, 1.0), Point3::new(1.0, 1.0, 1.0)];
+    for allowance in 0..CACHE_ENTRIES {
+        let allowance = 1.0 + f64::from(u32::try_from(allowance).unwrap());
+        ReplaySolves::chart_edge_range(Some(&replay), &ctx, &chart, ends, allowance).unwrap();
+    }
+    assert_eq!(replay.edges.entries.get(), CACHE_ENTRIES);
+    let calls = Cell::new(0);
+    let fit = || {
+        replay.fit(
+            &ctx,
+            &replay.sections,
+            Some(InputKey::default()),
+            || {
+                calls.set(calls.get() + 1);
+                Ok(None)
+            },
+            |_| Some(0),
+        )
+    };
+    fit().unwrap();
+    fit().unwrap();
+    assert_eq!(calls.get(), 1);
+}
+
+#[test]
+fn a_full_budget_evicts_the_entries_of_the_least_recent_state() {
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let replay = ReplaySolves::default();
+    let calls = Cell::new(0);
+    let solve = |word: u64| {
+        let mut key = InputKey::default();
+        key.add([word].into_iter()).unwrap();
+        replay.fit(
+            &ctx,
+            &replay.sections,
+            Some(key),
+            || {
+                calls.set(calls.get() + 1);
+                Ok(None)
+            },
+            |_| Some(0),
+        )
+    };
+    let full = u64::try_from(CACHE_ENTRIES).unwrap();
+    for word in 0..full {
+        solve(word).unwrap();
+    }
+    replay.next_state();
+    solve(0).unwrap();
+    solve(full).unwrap();
+    let solved = calls.get();
+    solve(0).unwrap();
+    solve(full).unwrap();
+    assert_eq!(calls.get(), solved);
+    solve(1).unwrap();
+    assert_eq!(calls.get(), solved + 1);
+}
+
+#[test]
+fn a_budget_full_of_its_own_state_admits_what_fits_and_evicts_in_the_next_state() {
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let replay = ReplaySolves::default();
+    let calls = Cell::new(0);
+    let solve = |word: u64, bytes: u64| {
+        let mut key = InputKey::default();
+        key.add([word].into_iter()).unwrap();
+        replay.fit(
+            &ctx,
+            &replay.sections,
+            Some(key),
+            || {
+                calls.set(calls.get() + 1);
+                Ok(None)
+            },
+            |_| Some(bytes),
+        )
+    };
+    let large = CACHE_BYTES / 16 * 5;
+    for word in 0..3 {
+        solve(word, large).unwrap();
+    }
+    solve(3, CACHE_BYTES / 8).unwrap();
+    solve(4, 1024).unwrap();
+    let solved = calls.get();
+    solve(4, 1024).unwrap();
+    assert_eq!(calls.get(), solved);
+    solve(3, CACHE_BYTES / 8).unwrap();
+    assert_eq!(calls.get(), solved + 1);
+    replay.next_state();
+    solve(3, CACHE_BYTES / 8).unwrap();
+    solve(3, CACHE_BYTES / 8).unwrap();
+    assert_eq!(calls.get(), solved + 2);
+}
+
+#[test]
+fn a_memoized_key_is_charged_for_its_words_only() {
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let budget = Budget::default();
+    let memo = RefCell::new(Memo::default());
+    let mut key = InputKey(Vec::with_capacity(64));
+    key.add([1, 2, 3].into_iter()).unwrap();
+    budget
+        .solve(&ctx, &[&memo], &memo, Some(key), || Ok(()), |()| Some(0))
+        .unwrap();
+    assert_eq!(budget.bytes.get(), 3 * 8);
+}
+
+#[test]
+fn a_reused_cover_check_answers_for_its_own_allowance() {
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let axis =
+        || cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 10.0, 10.0], false);
+    let corner = |x, y| Point3::new(x, y, 0.0);
+    let surface = NurbsSurface::new(
+        axis(),
+        axis(),
+        NurbsPoleGrid::Polynomial {
+            rows: vec![
+                vec![corner(0.0, 0.0), corner(0.0, 10.0)],
+                vec![corner(10.0, 0.0), corner(10.0, 10.0)],
+            ],
+        },
+        false,
+    )
+    .unwrap();
+    let cache = BlendCache {
+        surface,
+        fit_tolerance: 0.0,
+    };
+    let spine = line();
+    let points = [Point3::new(2.0, 5.0, 0.5), Point3::new(8.0, 5.0, 0.5)];
+    let replay = ReplaySolves::default();
+    let covers = |allowed| {
+        ReplaySolves::covers(Some(&replay), &ctx, &cache, &spine, &points, allowed).unwrap()
+    };
+    assert_eq!(covers(1.0), Some(true));
+    assert_eq!(covers(0.1), Some(false));
+    assert_eq!(covers(1.0), Some(true));
+    assert_eq!(covers(0.1), Some(false));
+}
+
+#[test]
+fn a_reused_surface_curve_fit_answers_for_its_own_range() {
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let surface = SurfaceGeometry::Solved(plane());
+    let support = sp_curve::Support::Surface(&surface);
+    let pcurve = PcurveGeometry::Nurbs {
+        nurbs: cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![Point2::new(0.0, 0.0), Point2::new(10.0, 0.0)],
+            None,
+            false,
+        )
+        .unwrap(),
+    };
+    let breaks = [0.0, 0.0, 1.0, 1.0];
+    let replay = ReplaySolves::default();
+    let fit = |solves, range| {
+        ReplaySolves::fit_surface_curve(solves, &ctx, support, &pcurve, range, &breaks)
+            .unwrap()
+            .unwrap()
+    };
+    let whole = fit(Some(&replay), [0.0, 1.0]);
+    let half = fit(Some(&replay), [0.0, 0.5]);
+    assert_ne!(whole, half);
+    assert_eq!(fit(Some(&replay), [0.0, 1.0]), whole);
+    assert_eq!(fit(Some(&replay), [0.0, 0.5]), half);
+    assert_eq!(fit(None, [0.0, 0.5]), half);
 }

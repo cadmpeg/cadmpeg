@@ -795,3 +795,73 @@ fn the_ring_of_a_copied_edge_keeps_the_source_order_of_the_coedges_of_its_body()
     }
     assert_eq!(fins, 2 * 4 * 3);
 }
+
+#[test]
+fn pcurve_wrapper_metadata_keeps_faces_and_bodies() {
+    let mut cube = cube_with_supported_pcurves();
+    let pcurve = &mut cube.geometry.pcurves[0];
+    let id = pcurve.id.to_string();
+    let PcurveMetadata::General { form } = &mut pcurve.metadata else {
+        panic!("expected general metadata");
+    };
+    form.wrapper_reversed = Some(true);
+    let ir = shared_cubes(
+        cube,
+        None,
+        Transform::affine([
+            [1.0, 0.0, 0.0, 3.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+        ]),
+        &TOPOLOGY_KINDS,
+    );
+    let (losses, output) = written(&ir);
+    assert_eq!(output.geometry.bodies.len(), 2);
+    assert_eq!(output.geometry.faces.len(), 12);
+    assert!(
+        charged(&losses, "iges/writer.pcurve-metadata-not-represented")
+            .iter()
+            .any(|message| message.contains(&id))
+    );
+    assert!(charged(&losses, "iges/writer.face-omitted").is_empty());
+    assert!(charged(&losses, "iges/writer.body-omitted").is_empty());
+}
+
+#[test]
+fn unowned_coedge_does_not_drop_a_solid() {
+    let mut ir = cube_with_supported_pcurves();
+    let mut orphan = ir.geometry.coedges[0].clone();
+    orphan.id = CoedgeId::mint("test:model:coedge#orphan").expect("identity");
+    ir.geometry.coedges.push(orphan);
+    let (losses, output) = written(&ir);
+    assert_eq!(output.geometry.bodies.len(), 1);
+    assert_eq!(output.geometry.faces.len(), 6);
+    assert!(charged(&losses, "iges/writer.unowned-topology-omitted")
+        .iter()
+        .any(|message| message.contains("test:model:coedge#orphan")));
+    assert!(charged(&losses, "iges/writer.body-omitted").is_empty());
+}
+
+#[test]
+fn source_pcurve_offset_and_fit_tolerance_are_reported() {
+    let mut ir = cube_with_supported_pcurves();
+    let pcurve = &mut ir.geometry.pcurves[0];
+    let id = pcurve.id.to_string();
+    let range = pcurve.parameter_range();
+    let tolerance =
+        cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(0.001).expect("fit tolerance");
+    pcurve.metadata = PcurveMetadata::general(None, range, Some(tolerance));
+    let PcurveMetadata::General { form } = &mut pcurve.metadata else {
+        panic!("expected general metadata");
+    };
+    form.uv_offset = cadmpeg_ir::units::FiniteVector::new([0.0, 0.0]);
+    let (losses, output) = written(&ir);
+    assert_eq!(output.geometry.faces.len(), 6);
+    assert!(
+        charged(&losses, "iges/writer.pcurve-metadata-not-represented")
+            .iter()
+            .any(|message| message.contains(&id)
+                && message.contains("source UV offset")
+                && message.contains("parameter-space fit tolerance"))
+    );
+}

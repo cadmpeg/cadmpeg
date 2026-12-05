@@ -8,9 +8,9 @@ use cadmpeg_core::decode::{u64_from_index, ByteRange, DecodeArena, DecodeContext
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{evaluation_stale, value_unwritable};
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::document::{CadIr, Design};
-use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::container::ContainerScan;

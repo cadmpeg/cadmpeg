@@ -789,7 +789,7 @@ fn placed_brep(
     let rigid = transform.is_proper_rigid();
     let unplaceable =
         || CodecError::NotImplemented("the placed body leaves the finite range".into());
-    let point = |point: cadmpeg_ir::features::geometry::FinitePoint3| {
+    let point = |point: cadmpeg_ir::units::FinitePoint3| {
         transform.apply_point(point.get()).ok_or_else(unplaceable)
     };
     let direction = |direction: cadmpeg_ir::units::UnitVector3| {
@@ -843,13 +843,11 @@ fn placed_brep(
             let along = *line.direction().as_raw();
             let at = |parameter: f64| {
                 point(
-                    cadmpeg_ir::features::geometry::FinitePoint3::new(
-                        cadmpeg_ir::math::Point3::new(
-                            origin.x + along.x * parameter,
-                            origin.y + along.y * parameter,
-                            origin.z + along.z * parameter,
-                        ),
-                    )
+                    cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+                        origin.x + along.x * parameter,
+                        origin.y + along.y * parameter,
+                        origin.z + along.z * parameter,
+                    ))
                     .ok_or_else(unplaceable)?,
                 )
             };
@@ -1227,16 +1225,18 @@ fn prepare_write(
             }
             written_pieces.push(piece);
         }
+        let scope_pieces = &written_pieces[first_written..];
+        let used_edges = if scope_findings.rejoined.is_empty() {
+            BTreeSet::new()
+        } else {
+            scope_pieces
+                .iter()
+                .flat_map(|piece| &piece.ir.geometry.coedges)
+                .map(|coedge| coedge.edge.as_str())
+                .collect::<BTreeSet<_>>()
+        };
         for (edge, gap) in &scope_findings.rejoined {
-            let written = written_pieces[first_written..].iter().any(|piece| {
-                piece
-                    .ir
-                    .geometry
-                    .coedges
-                    .iter()
-                    .any(|coedge| coedge.edge.as_str() == edge)
-            });
-            if written {
+            if used_edges.contains(edge.as_str()) {
                 losses.push(RhinoLossCode::WriterEdgeGapJoined.note(format!(
                     "the curve pieces of edge {edge} of {} are joined at the midpoint of their \
                      ends, which are up to {gap} apart within the edge tolerance",
@@ -1244,16 +1244,21 @@ fn prepare_write(
                 )));
             }
         }
+        let written_edges = if scope_findings.split.is_empty() {
+            BTreeSet::new()
+        } else {
+            scope_pieces
+                .iter()
+                .flat_map(|piece| &piece.ir.geometry.edges)
+                .map(|edge| edge.id.as_str())
+                .collect::<BTreeSet<_>>()
+        };
         for split in &scope_findings.split {
-            let written = written_pieces[first_written..].iter().any(|piece| {
-                piece
-                    .ir
-                    .geometry
-                    .edges
-                    .iter()
-                    .any(|edge| split.pieces.iter().any(|id| edge.id.as_str() == id))
-            });
-            if written {
+            if split
+                .pieces
+                .iter()
+                .any(|id| written_edges.contains(id.as_str()))
+            {
                 losses.push(RhinoLossCode::WriterEdgeSplit.note(format!(
                     "edge {} of {} is written as the edges {}, one for each run of its curve \
                      pieces that meet within the edge tolerance, with a vertex at the midpoint \
@@ -2302,7 +2307,7 @@ fn generated_projected_brep_c2_curve(
                     let mut point = point.get();
                     let uv = plane_uv(point, origin, normal, u_axis);
                     point = cadmpeg_ir::math::Point3::new(uv[0], uv[1], 0.0);
-                    cadmpeg_ir::features::geometry::FinitePoint3::new(point).ok_or_else(|| {
+                    cadmpeg_ir::units::FinitePoint3::new(point).ok_or_else(|| {
                         cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
                             "control_points contains a non-finite point".into(),
                         )
@@ -2616,7 +2621,8 @@ fn validate_nurbs_trim(
                 }
             },
         };
-        let distance = closest_edge_distance(ctx, edge, &edge_parameters, &edge_points, mapped)?;
+        let distance =
+            closest_edge_distance(ctx, edge, &edge_parameters, &edge_points, mapped, tolerance)?;
         if !distance.is_finite() || distance > tolerance {
             return Ok(Some(format!(
                 "pcurve {} misses edge curve {} by {distance}",
@@ -2758,18 +2764,25 @@ fn singular_trim_iso(surface: WritableFaceSurface<'_>, pcurve: &WritablePcurve<'
 
 /// The distance from `point` to the edge curve: the closest of `points`,
 /// sampled at `parameters`, refined by golden-section search over the
-/// sample spans on either side of it.
+/// sample spans on either side of it. A closest sample within `tolerance`
+/// is returned unrefined, since refinement only lowers it.
 fn closest_edge_distance(
     ctx: &DecodeContext<'_>,
     edge: &WritableEdge<'_>,
     parameters: &[f64],
     points: &[cadmpeg_ir::math::Point3],
     point: cadmpeg_ir::math::Point3,
+    tolerance: f64,
 ) -> Result<f64, CodecError> {
     let distances = points
         .iter()
         .map(|sample| cadmpeg_ir::math::Point3::distance(*sample, point))
         .collect::<Vec<_>>();
+    if let Some(least) = distances.iter().copied().min_by(f64::total_cmp) {
+        if least <= tolerance {
+            return Ok(least);
+        }
+    }
     let closest = refine_closest(parameters, &distances, |parameter| {
         Ok::<_, CodecError>(
             edge_curve_point(ctx, edge, parameter)?.map_or(f64::INFINITY, |sample| {
@@ -3609,9 +3622,9 @@ struct MeshPayload {
 /// (a triangle repeats its third), its vertex normals, and the bytes of its
 /// texture, curvature, colour, and surface-parameter channels.
 struct MeshRows<'a> {
-    vertices: Vec<cadmpeg_ir::features::geometry::FinitePoint3>,
+    vertices: Vec<cadmpeg_ir::units::FinitePoint3>,
     faces: Vec<[u32; 4]>,
-    normals: Vec<cadmpeg_ir::features::geometry::FiniteVector3>,
+    normals: Vec<cadmpeg_ir::units::FiniteVector3>,
     channels: [&'a [u8]; 4],
 }
 
@@ -3638,7 +3651,7 @@ impl<'a> MeshRows<'a> {
 }
 
 /// Whether a 3DM `f32` vertex changes a coordinate of `vertices`.
-fn quantizes(vertices: &[cadmpeg_ir::features::geometry::FinitePoint3]) -> bool {
+fn quantizes(vertices: &[cadmpeg_ir::units::FinitePoint3]) -> bool {
     vertices.iter().any(|point| {
         [point.x, point.y, point.z]
             .into_iter()
