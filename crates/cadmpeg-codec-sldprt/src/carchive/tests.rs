@@ -31,14 +31,14 @@ fn name_body() -> Vec<u8> {
 fn walk_with(bytes: &[u8], policy: &DecodePolicy) -> super::Walk {
     let arena = DecodeArena::new();
     let (ctx, _root) = DecodeContext::from_root_bytes(bytes, &arena, policy).expect("context");
-    super::walk(&ctx, &known(), bytes, Some(17000)).expect("the stream holds a count")
+    super::walk(&ctx, &known(), bytes, Some(17000), &[]).expect("the stream holds a count")
 }
 
 fn walk_with_known(bytes: &[u8], known: &BTreeMap<u32, String>) -> super::Walk {
     let arena = DecodeArena::new();
     let (ctx, _root) =
         DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    super::walk(&ctx, known, bytes, Some(17000)).expect("the stream holds a count")
+    super::walk(&ctx, known, bytes, Some(17000), &[]).expect("the stream holds a count")
 }
 
 #[test]
@@ -239,7 +239,7 @@ fn a_parameter_holds_its_identifier_after_its_tolerance() {
     let map = crate::archive::class_index_map(&config_object_stream(), count, &ctx)
         .expect("the class walk succeeds")
         .expect("the map reconciles with the leading count");
-    let walk = super::walk_configuration(&ctx, &map, &resolved, Some(17_000))
+    let walk = super::walk_configuration(&ctx, &map, &resolved, Some(17_000), &[])
         .expect("the walk succeeds")
         .expect("the stream opens with its count");
     assert_eq!(walk.status, Status::End);
@@ -322,7 +322,7 @@ fn a_reconciled_configuration_map_types_the_parameter_object() {
     let map = crate::archive::class_index_map(&config_object_stream(), count, &ctx)
         .expect("the class walk succeeds")
         .expect("the map reconciles with the leading count");
-    let walk = super::walk_configuration(&ctx, &map, &resolved, Some(17_000))
+    let walk = super::walk_configuration(&ctx, &map, &resolved, Some(17_000), &[])
         .expect("the walk succeeds")
         .expect("the stream opens with its count");
     assert_eq!(walk.status, Status::End);
