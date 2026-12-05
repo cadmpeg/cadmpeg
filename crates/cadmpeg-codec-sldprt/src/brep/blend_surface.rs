@@ -486,6 +486,7 @@ impl<'a> Spine<'a> {
         }
         let ratio = (5.0_f64.sqrt() - 1.0) / 2.0;
         for _ in 0..PROJECTION_STEPS {
+            let previous = (low.to_bits(), high.to_bits());
             let left = high - ratio * (high - low);
             let right = low + ratio * (high - low);
             let (Some(at_left), Some(at_right)) = (self.point(ctx, left)?, self.point(ctx, right)?)
@@ -496,6 +497,9 @@ impl<'a> Spine<'a> {
                 high = right;
             } else {
                 low = left;
+            }
+            if (low.to_bits(), high.to_bits()) == previous {
+                break;
             }
         }
         let parameter = 0.5 * (low + high);

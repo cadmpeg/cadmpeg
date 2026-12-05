@@ -82,6 +82,29 @@ fn many_boundary_points_project_to_a_bounded_nurbs_spine() {
 }
 
 #[test]
+fn bounded_spine_projection_refines_between_grid_samples() {
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+    let curve = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+        NurbsCurve::new(
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            NurbsPoles3::Polynomial {
+                points: vec![Point3::new(0.0, 0.0, 0.0), Point3::new(10.0, 0.0, 0.0)],
+            },
+            false,
+        )
+        .unwrap(),
+    ));
+    let spine = super::Spine::new(&ctx, &curve).unwrap().unwrap();
+    let parameter = spine
+        .project(&ctx, [5.001, 1.0, 0.0], None)
+        .unwrap()
+        .unwrap();
+    assert!((parameter - 0.5001).abs() < 1.0e-8);
+}
+
+#[test]
 fn fillet_between_two_planes_is_a_quarter_cylinder_facing_its_spine() {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
