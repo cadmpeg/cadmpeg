@@ -21,6 +21,7 @@
 
 use cadmpeg_core::serde_erase::json;
 use std::borrow::Cow;
+use std::collections::HashSet;
 use std::fmt::{Display, Write as _};
 use std::io::{self, Write};
 use std::ops::Range;
@@ -109,16 +110,62 @@ fn write_i64(out: &mut Vec<u8>, value: i64) {
 pub(super) struct Members {
     /// Where the object's `{` is.
     start: usize,
-    /// The members in key order.
+    /// The members, in key order unless `unsorted` holds their keys.
     entries: Vec<(Cow<'static, str>, Member)>,
+    /// The keys of an object that held [`SORTED_MEMBERS`] members or more when
+    /// a key arrived out of order. Its later members are appended, and the
+    /// entries are sorted once when the object closes.
+    unsorted: Option<HashSet<Cow<'static, str>>>,
     /// Whether the members arrived in strictly increasing key order.
     in_order: bool,
 }
 
+/// The number of members below which an object places each member in key
+/// order as it arrives.
+const SORTED_MEMBERS: usize = 64;
+
 impl Members {
+    /// Where the member `key` goes in `entries`, or the refusal of a key the
+    /// object already holds. `after_last` states that `key` follows the last
+    /// entry.
+    fn place(&mut self, key: &str, after_last: bool) -> Result<usize, Error> {
+        let duplicate = || CanonError::Message(format!("duplicate key {key}"));
+        if let Some(keys) = &self.unsorted {
+            return if keys.contains(key) {
+                Err(duplicate())
+            } else {
+                Ok(self.entries.len())
+            };
+        }
+        if after_last {
+            return Ok(self.entries.len());
+        }
+        match self
+            .entries
+            .binary_search_by(|(existing, _)| existing.as_ref().cmp(key))
+        {
+            Ok(_) => Err(duplicate()),
+            Err(position) if self.entries.len() < SORTED_MEMBERS => Ok(position),
+            Err(_) => {
+                let keys = self.entries.iter().map(|(key, _)| key.clone()).collect();
+                self.unsorted = Some(keys);
+                Ok(self.entries.len())
+            }
+        }
+    }
+
+    /// Puts `entries` in key order.
+    fn sort(&mut self) {
+        if self.unsorted.take().is_some() {
+            self.entries
+                .sort_unstable_by(|left, right| left.0.cmp(&right.0));
+        }
+    }
+
     /// Close the object in `out`, rewriting its members in key order when they
     /// arrived in another order.
-    fn close(self, out: &mut Vec<u8>) {
+    fn close(mut self, out: &mut Vec<u8>) {
+        self.sort();
         if !self.in_order {
             let body = self.start + 1..out.len();
             reorder(
@@ -136,6 +183,7 @@ impl Members {
         mut self,
         out: &mut Vec<u8>,
     ) -> Result<(crate::ids::Identity, Box<str>), NativeConvertError> {
+        self.sort();
         let id_pos = self
             .entries
             .binary_search_by(|(key, _)| key.as_ref().cmp("id"))
@@ -411,6 +459,7 @@ fn open_map<'a, 'o>(
         members: Members {
             start,
             entries: Vec::with_capacity(len.unwrap_or(0).min(32)),
+            unsorted: None,
             in_order: true,
         },
         key: None,
@@ -902,19 +951,12 @@ impl<'o> CanonMap<'_, 'o> {
         key: Cow<'static, str>,
         value: &T,
     ) -> Result<(), Error> {
-        let entries = &mut self.members.entries;
-        let after_last = entries.last().is_none_or(|(last, _)| key > *last);
-        let position = if after_last {
-            entries.len()
-        } else {
-            match entries.binary_search_by(|(existing, _)| existing.cmp(&key)) {
-                Ok(_) => return Err(CanonError::Message(format!("duplicate key {key}"))),
-                Err(position) => position,
-            }
-        };
+        let members = &mut self.members;
+        let after_last = members.entries.last().is_none_or(|(last, _)| key > *last);
+        let position = members.place(&key, after_last)?;
         let out = &mut *self.out;
         let separator = out.len();
-        if !entries.is_empty() {
+        if !members.entries.is_empty() {
             out.push(b',');
         }
         let text = out.len();
@@ -931,8 +973,11 @@ impl<'o> CanonMap<'_, 'o> {
                     text: text..out.len(),
                     value: value_start,
                 };
-                entries.insert(position, (key, member));
-                self.members.in_order &= after_last;
+                if let Some(keys) = &mut members.unsorted {
+                    keys.insert(key.clone());
+                }
+                members.entries.insert(position, (key, member));
+                members.in_order &= after_last;
                 Ok(())
             }
             Err(error) => {
