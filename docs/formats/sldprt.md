@@ -3763,3 +3763,12 @@ The `SourceFidelity.codec_digests` of a SLDPRT decode (CADIR §3.1, Rule B) hold
 | `sldprt_swobjects_local_sha256` | The metadata attributes and the materials of the `swObjects` stream. |
 | `sldprt_swobjects_material_local_sha256` | The materials of the `swObjects` stream. |
 | `sldprt_swobjects_metadata_identity_local_sha256` | The ids and names of the metadata attributes of the `swObjects` stream. |
+
+### Native corner relief and hem controls
+
+`moCornerRelief_c` owns `moOneCornerRelief_c` records. The parameter
+classes are `moCircularCornerReliefParameters_c`,
+`moRectangularCornerReliefParameters_c` and `moTearCornerReliefParameters_c`.
+`moHem_c` owns a profile and a `HemBend` child. Its edge chain uses
+`moHemEdgeChainData_c`, `moHemEdgeChain_c` and `moHemEdgeChainElement_c`.
+Both features remain native; the meaning of their control records is EV-247.

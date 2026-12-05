@@ -1321,6 +1321,14 @@ In the first form, reverse byte `0` gives the right-handed turn about the stored
 
 **Need.** A writer that reemits the stream has to know whether to write them.
 
+### EV-247. Corner relief and hem control semantics
+
+**Question.** Which controls state the corner relief size and ratio, and which controls state the hem form, position and input edge?
+
+**Known.** A corner relief contains a `moOneCornerRelief_c` and a circular, rectangular or tear parameter class. The circular parameter record contains two length values, 0.002 and 0.004 metres; a changed size gives 0.005 metres in the second value. The rectangular record contains an additional 0.0005 metre value. The tear record has a shorter parameter payload. A hem contains a profile, a `HemBend` child and edge-chain data, chain and element records. Its dimension text states `D7` as 8 and `D8` as 1 or 1.5. The relation between the control payloads, the bend dimensions and the selected input topology is unresolved.
+
+**Need.** Save one relief per type on the same corner, then change only its size, ratio or selected corner. Save closed, open, tear-drop and rolled hems on the same edge, then change only length, gap, radius, angle, side or bend position. Compare the parameter records, dimensions and edge-chain references.
+
 ### GC-31. Mesh facet payload and ownership
 
 **Question.** How do the mesh receive index and auxiliary partition data select complete vertex and triangle arrays for each mesh-support face?
