@@ -4,6 +4,7 @@
 use cadmpeg_core::decode::u64_from_index;
 
 pub(crate) mod through_all;
+pub(crate) mod walls;
 
 use super::legacy_class_397;
 use super::legacy_class_415;

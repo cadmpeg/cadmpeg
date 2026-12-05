@@ -364,10 +364,13 @@ impl<'a> Probe<'_, 'a> {
         let shapes = self.shapes(profile);
         let closed = shapes.contains(&Shape::Closed);
         let open = shapes.contains(&Shape::Open);
-        if let Thickness::OneSide {
-            side: Some(side), ..
-        } = &wall.thickness
-        {
+        for thickness in std::iter::once(&wall.thickness).chain(&wall.start) {
+            let Thickness::OneSide {
+                side: Some(side), ..
+            } = thickness
+            else {
+                continue;
+            };
             let wrong = match side {
                 WallSide::Left | WallSide::Right => closed,
                 WallSide::Inside | WallSide::Outside => open,

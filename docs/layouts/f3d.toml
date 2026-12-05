@@ -17100,6 +17100,37 @@ source = "spec"
 anchor = "the first-side value `2` follows that byte"
 
 
+[[record]]
+name = "current_extrude_wall_block"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/extrude/walls.rs"
+kind = "byte"
+section = "3.1"
+anchor = "The thin-wall block follows the measurement word"
+size = 9
+note = "Offsets are relative to the u32 measurement word of a current reference-aware Extrude. The first side's nullable wall slot follows at offset 9, then the second side's u32 wall location and nullable wall slot."
+
+[[record.field]]
+name = "measurement"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "The thin-wall block follows the measurement word"
+
+[[record.field]]
+name = "thin"
+offset = 4
+type = "u8"
+source = "spec"
+anchor = "the thin flag byte at measurement-word offset `+4`"
+
+[[record.field]]
+name = "first_location"
+offset = 5
+type = "u32"
+source = "spec"
+anchor = "the first side's location at measurement-word offset `+5`"
+
+
 # Records of a sketch-driven Extrude (f3d.md §3.1).
 [[record]]
 name = "sketch_extrude_scope_frame"
@@ -17208,12 +17239,74 @@ anchor = "The extent fields follow in the layout `current_extrude_non_target_ext
 note = "The layout `current_extrude_non_target_extent_pair`: first-side extent 1, five zero bytes, target option 0, and second-side extent 0."
 
 [[record.field]]
-name = "zero_run_23"
+name = "taper_gap_zero_run_6"
 offset = 124
-type = "bytes[23]"
+type = "bytes[6]"
 source = "spec"
-anchor = "Then come twenty-three zero bytes"
-value = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+anchor = "Then come six zero bytes, an absent side-two taper slot"
+value = [0, 0, 0, 0, 0, 0]
+
+[[record.field]]
+name = "side_two_taper_slot"
+offset = 130
+type = "u8"
+source = "spec"
+anchor = "an absent side-two taper slot, a zero byte"
+value = 0
+
+[[record.field]]
+name = "measurement_separator"
+offset = 131
+type = "u8"
+source = "spec"
+anchor = "an absent side-two taper slot, a zero byte"
+value = 0
+
+[[record.field]]
+name = "measurement"
+offset = 132
+type = "u32"
+source = "spec"
+anchor = "measurement word `0`, thin flag `0`"
+value = 0
+
+[[record.field]]
+name = "thin"
+offset = 136
+type = "u8"
+source = "spec"
+anchor = "measurement word `0`, thin flag `0`"
+value = 0
+
+[[record.field]]
+name = "first_wall_location"
+offset = 137
+type = "u32"
+source = "spec"
+anchor = "the first-side wall location, an absent wall slot"
+
+[[record.field]]
+name = "first_wall_slot"
+offset = 141
+type = "u8"
+source = "spec"
+anchor = "the first-side wall location, an absent wall slot"
+value = 0
+
+[[record.field]]
+name = "second_wall_location"
+offset = 142
+type = "u32"
+source = "spec"
+anchor = "the second-side wall location, and an absent wall slot"
+
+[[record.field]]
+name = "second_wall_slot"
+offset = 146
+type = "u8"
+source = "spec"
+anchor = "the second-side wall location, and an absent wall slot"
+value = 0
 
 [[record.field]]
 name = "profile_group_count"
@@ -18284,12 +18377,12 @@ anchor = "and the extent fields of the scope frame"
 note = "The layout `current_extrude_non_target_extent_pair`: first-side extent 1, five zero bytes, target option 0, and second-side extent 0."
 
 [[record.field]]
-name = "zero_run_23"
+name = "distance_tail_and_walls"
 offset = 124
 type = "bytes[23]"
 source = "spec"
-anchor = "After the extent fields come twenty-three zero bytes"
-value = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+anchor = "After the extent fields come the six zero bytes, the absent side-two taper slot"
+note = "The fields at offsets 124 through 146 of `sketch_extrude_scope_frame`."
 
 [[record.field]]
 name = "profile_group_count"

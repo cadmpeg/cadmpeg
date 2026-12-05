@@ -9,7 +9,9 @@ use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::swept::{
     DraftNeutral, Extrude, ExtrudeDirection, ExtrudeDraft, ExtrudeOrigin, HoleDraft,
 };
-use cadmpeg_ir::design::options::{BodyForm, LimitOffset, NativeOption, NativeOptions, Targets};
+use cadmpeg_ir::design::options::{
+    BodyForm, LimitOffset, NativeOption, NativeOptions, Targets, Thickness, ThinWall, WallSide,
+};
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::{
     Anchor, NativeOwner, Ordered, OrderedSelection, PickTarget, Picks,
@@ -21,10 +23,12 @@ use cadmpeg_ir::scalar::{Angle, Length};
 
 use super::body::{construction, input, output, Source, MM_PER_CM};
 use super::pattern::has_role;
+use super::read::Read;
 use crate::design::extrude_travel::LimitGroups;
 use crate::loss::F3dLossCode;
 use crate::records::feature::extrude::{
     DesignExtrudeExtent, DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeStart,
+    DesignExtrudeWallLocation, DesignExtrudeWalls,
 };
 use crate::records::feature::fixed_parameters::{
     DesignFixedExtrudeDistance, DesignFixedExtrudeScalar,
@@ -282,21 +286,14 @@ pub(super) fn extrude(
             )),
         );
     }
-    if WALLS.iter().any(|role| !source.held(role).is_empty()) {
-        source.unstated("the wall thickness");
-    }
-    for (role, key) in [
-        (WALLS[0], cadmpeg_ir::codec_name!("f3d:Side1WallThickness")),
-        (WALLS[1], cadmpeg_ir::codec_name!("f3d:Side2WallThickness")),
-    ] {
-        if let Some(thickness) = source.role(role, &ValueKind::Quantity(Quantity::LENGTH)) {
-            native_options.insert(
-                key,
-                NativeOption::Length(Dimension::Parameter(thickness.id.clone())),
-            );
-        }
-    }
-    let body = body_form(Some(prologue.solid_operation()));
+    let body = walled_body(
+        prologue,
+        stored.extrude_walls.as_ref(),
+        sides,
+        profile_kind(&profile, source.read),
+        &mut native_options,
+        source,
+    );
     let targets = targets(prologue.operation(), source);
     Some(FeatureOperation::Extrude(Box::new(Extrude {
         profile,
@@ -314,6 +311,152 @@ pub(super) fn extrude(
         native_options,
         source_settings: NativeOptions::new(),
     })))
+}
+
+/// The form of an extrusion's result. Owning a wall-thickness parameter makes
+/// the result a thin wall (§3.1).
+fn walled_body(
+    prologue: DesignExtrudePrologue,
+    walls: Option<&DesignExtrudeWalls>,
+    sides: Sides,
+    kind: ProfileKind,
+    native_options: &mut NativeOptions,
+    source: &mut Source<'_>,
+) -> Option<BodyForm> {
+    let solid = prologue.solid_operation();
+    let held = WALLS.iter().any(|role| !source.held(role).is_empty());
+    if !held && walls.is_none_or(|walls| !walls.thin) {
+        return body_form(Some(solid));
+    }
+    let wall = walls
+        .filter(|walls| solid && walls.thin)
+        .and_then(|walls| thin_wall(walls, sides, kind, native_options, source));
+    if let Some(wall) = wall {
+        return Some(BodyForm::Thin(wall));
+    }
+    source.unstated("the wall thickness");
+    for (role, key) in [
+        (WALLS[0], cadmpeg_ir::codec_name!("f3d:Side1WallThickness")),
+        (WALLS[1], cadmpeg_ir::codec_name!("f3d:Side2WallThickness")),
+    ] {
+        if let Some(thickness) = source.role(role, &ValueKind::Quantity(Quantity::LENGTH)) {
+            native_options.insert(
+                key,
+                NativeOption::Length(Dimension::Parameter(thickness.id.clone())),
+            );
+        }
+    }
+    (solid && held && walls.is_none()).then(|| {
+        BodyForm::Thin(ThinWall::new(Thickness::Native(
+            cadmpeg_core::nonblank_literal!("f3d:wall"),
+        )))
+    })
+}
+
+/// The wall of a thin extrusion: the first stored side's wall over the first
+/// side and a symmetric span, and the second stored side's wall over the
+/// span's start of a two-sided extrusion. Every held wall parameter is the
+/// one its side's slot names.
+fn thin_wall(
+    walls: &DesignExtrudeWalls,
+    sides: Sides,
+    kind: ProfileKind,
+    native_options: &mut NativeOptions,
+    source: &Source<'_>,
+) -> Option<ThinWall> {
+    let length = ValueKind::Quantity(Quantity::LENGTH);
+    let bound = |index: usize| {
+        let parameter = source.owner(walls.sides[index].owner?, &length)?;
+        has_role(parameter, WALLS[index]).then_some(parameter)
+    };
+    for (index, role) in WALLS.iter().enumerate() {
+        if source.held(role).is_empty() == walls.sides[index].owner.is_some()
+            || (walls.sides[index].owner.is_some() && bound(index).is_none())
+        {
+            return None;
+        }
+    }
+    let mut wall = |index: usize| {
+        let stored = walls.sides[index];
+        let value = Dimension::Parameter(bound(index)?.id.clone());
+        let side = match (stored.location, kind) {
+            (DesignExtrudeWallLocation::Center, _) => return Some(Thickness::Symmetric(value)),
+            (DesignExtrudeWallLocation::Side1, ProfileKind::Regions) => WallSide::Inside,
+            (DesignExtrudeWallLocation::Side2, ProfileKind::Regions) => WallSide::Outside,
+            (DesignExtrudeWallLocation::Side1, ProfileKind::Curves) => WallSide::Left,
+            (DesignExtrudeWallLocation::Side2, ProfileKind::Curves) => WallSide::Right,
+            (location, ProfileKind::Other) => {
+                let (key, name) = if index == 0 {
+                    (
+                        cadmpeg_ir::codec_name!("f3d:side1_wall_location"),
+                        cadmpeg_core::nonblank_literal!("f3d:side1_wall_location"),
+                    )
+                } else {
+                    (
+                        cadmpeg_ir::codec_name!("f3d:side2_wall_location"),
+                        cadmpeg_core::nonblank_literal!("f3d:side2_wall_location"),
+                    )
+                };
+                let raw = if location == DesignExtrudeWallLocation::Side1 {
+                    0
+                } else {
+                    2
+                };
+                native_options.insert(key, NativeOption::Integer(Dimension::Literal(raw)));
+                WallSide::Native(name)
+            }
+        };
+        Some(Thickness::OneSide {
+            value: Some(value),
+            side: Some(side),
+        })
+    };
+    let second = walls.sides[1].owner.is_some();
+    match sides {
+        Sides::One | Sides::Symmetric if !second => Some(ThinWall::new(wall(0)?)),
+        Sides::Two if second => Some(ThinWall {
+            start: Some(wall(1)?),
+            ..ThinWall::new(wall(0)?)
+        }),
+        Sides::One | Sides::Symmetric | Sides::Two | Sides::Second | Sides::Same => None,
+    }
+}
+
+/// What the picks of a profile are.
+#[derive(Clone, Copy)]
+enum ProfileKind {
+    /// Sketch regions, which closed loops bound.
+    Regions,
+    /// Sketch line segments that form one open chain in pick order, each
+    /// starting where the previous one ends.
+    Curves,
+    /// Picks of another kind or of mixed kinds.
+    Other,
+}
+
+fn profile_kind(profile: &OrderedSelection, read: &Read<'_>) -> ProfileKind {
+    let Picks::Named(picks) = &profile.picks else {
+        return ProfileKind::Other;
+    };
+    let picks = picks.as_slice();
+    if !picks.is_empty()
+        && picks
+            .iter()
+            .all(|pick| matches!(pick.target, PickTarget::SketchRegion { .. }))
+    {
+        return ProfileKind::Regions;
+    }
+    let lines: Option<Vec<_>> = picks
+        .iter()
+        .map(|pick| match &pick.target {
+            PickTarget::SketchEntity(id) => Some(id),
+            _ => None,
+        })
+        .collect();
+    match lines {
+        Some(lines) if read.open_line_chain(&lines) => ProfileKind::Curves,
+        _ => ProfileKind::Other,
+    }
 }
 
 /// The profile of an extrusion or a revolution.

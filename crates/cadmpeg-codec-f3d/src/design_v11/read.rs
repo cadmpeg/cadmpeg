@@ -13,6 +13,7 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SheetMetalRuleId;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId, SpatialSketchId};
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
+use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Planar, PlanarCurve, SketchEntity};
 use cadmpeg_ir::design::options::BodyForm;
 use cadmpeg_ir::design::selection::{
     DefinitionRef, MemberOrder, Members, NativeOwner, OccurrencePath, OrderedSelection,
@@ -21,7 +22,7 @@ use cadmpeg_ir::design::selection::{
 };
 use cadmpeg_ir::geometry::InlineSurface;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId, SubdId};
-use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::subd::SubdSurface;
 use cadmpeg_ir::topology::{Body, BodyKind};
@@ -62,6 +63,9 @@ use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::records::topology::face::{DesignFaceOperand, DesignFaceSourceGroup};
 use crate::records::topology::fillet::DesignFilletRadiusGroup;
 use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
+
+/// The distance in sketch units within which two solved line ends join.
+const CHAIN_JOIN_TOLERANCE: f64 = 1e-9;
 
 /// The stream, the record index of the scope, and the record index of an
 /// operand of that scope.
@@ -113,6 +117,7 @@ pub(super) struct Read<'a> {
     pub(super) features: &'a BTreeSet<FeatureId>,
     scope: Scope<'a>,
     sketch_entities: HashMap<&'a str, Option<PickTarget>>,
+    planar_entities: &'a [SketchEntity<Planar>],
     sketches: BTreeSet<&'a SketchId>,
     entity_ids: BTreeSet<&'a SketchEntityId>,
     spatial_sketches: BTreeSet<&'a SpatialSketchId>,
@@ -459,6 +464,7 @@ impl<'a> Read<'a> {
             features,
             scope,
             sketch_entities: unique(planar.chain(spatial)),
+            planar_entities: &sketches.entities,
             sketches: sketches.records.iter().map(|sketch| &sketch.id).collect(),
             entity_ids: sketches.entities.iter().map(|entity| &entity.id).collect(),
             spatial_sketches: sketches.spatial.iter().map(|sketch| &sketch.id).collect(),
@@ -985,6 +991,34 @@ impl<'a> Read<'a> {
     /// The sketch entity whose native record is `id`.
     pub(super) fn sketch_entity(&self, id: &str) -> Option<PickTarget> {
         self.sketch_entities.get(id)?.clone()
+    }
+
+    /// Whether the sketch entities `ids`, in pick order, are line segments
+    /// that form one open chain, each starting where the previous one ends.
+    pub(super) fn open_line_chain(&self, ids: &[&SketchEntityId]) -> bool {
+        let lines: Option<Vec<[Point2; 2]>> = ids
+            .iter()
+            .map(|id| {
+                let entity = self
+                    .planar_entities
+                    .iter()
+                    .find(|entity| entity.id == **id)?;
+                match &entity.definition {
+                    EntityDefinition::Free(PlanarCurve::Line { start, end }) => {
+                        Some([start.get(), end.get()])
+                    }
+                    _ => None,
+                }
+            })
+            .collect();
+        let same = |a: Point2, b: Point2| (a.u - b.u).hypot(a.v - b.v) <= CHAIN_JOIN_TOLERANCE;
+        let Some(lines) = lines else {
+            return false;
+        };
+        let (Some(first), Some(last)) = (lines.first(), lines.last()) else {
+            return false;
+        };
+        !same(first[0], last[1]) && lines.windows(2).all(|pair| same(pair[0][1], pair[1][0]))
     }
 
     fn target(&self, scope: &'a DesignParameterScope, record: u32) -> Option<PickTarget> {
