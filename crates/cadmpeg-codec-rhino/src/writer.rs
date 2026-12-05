@@ -2621,7 +2621,8 @@ fn validate_nurbs_trim(
                 }
             },
         };
-        let distance = closest_edge_distance(ctx, edge, &edge_parameters, &edge_points, mapped)?;
+        let distance =
+            closest_edge_distance(ctx, edge, &edge_parameters, &edge_points, mapped, tolerance)?;
         if !distance.is_finite() || distance > tolerance {
             return Ok(Some(format!(
                 "pcurve {} misses edge curve {} by {distance}",
@@ -2763,18 +2764,25 @@ fn singular_trim_iso(surface: WritableFaceSurface<'_>, pcurve: &WritablePcurve<'
 
 /// The distance from `point` to the edge curve: the closest of `points`,
 /// sampled at `parameters`, refined by golden-section search over the
-/// sample spans on either side of it.
+/// sample spans on either side of it. A closest sample within `tolerance`
+/// is returned unrefined, since refinement only lowers it.
 fn closest_edge_distance(
     ctx: &DecodeContext<'_>,
     edge: &WritableEdge<'_>,
     parameters: &[f64],
     points: &[cadmpeg_ir::math::Point3],
     point: cadmpeg_ir::math::Point3,
+    tolerance: f64,
 ) -> Result<f64, CodecError> {
     let distances = points
         .iter()
         .map(|sample| cadmpeg_ir::math::Point3::distance(*sample, point))
         .collect::<Vec<_>>();
+    if let Some(least) = distances.iter().copied().min_by(f64::total_cmp) {
+        if least <= tolerance {
+            return Ok(least);
+        }
+    }
     let closest = refine_closest(parameters, &distances, |parameter| {
         Ok::<_, CodecError>(
             edge_curve_point(ctx, edge, parameter)?.map_or(f64::INFINITY, |sample| {
