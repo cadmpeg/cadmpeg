@@ -6,7 +6,7 @@ use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3, NurbsSurface};
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 
-use super::{solve, BlendCache, BlendInputs};
+use super::{solve, BlendCache, BlendInputs, Spine, SpineDomain};
 use crate::brep::evaluation::nurbs_surface_point;
 use cadmpeg_core::CodecError;
 
@@ -184,7 +184,32 @@ fn chart_spine_is_moved_onto_the_ball_centres() {
 
 #[test]
 fn closed_chart_with_large_knot_origin_is_periodic() {
-    check_closed_chart(1.0e4);
+    check_closed_chart(16383.0);
+}
+
+#[test]
+fn whole_period_extent_is_marked_where_its_width_rounds() {
+    let curve = CurveGeometry::Solved(SolvedCurveGeometry::Line(
+        LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)).unwrap(),
+    ));
+    let spine = Spine {
+        curve: &curve,
+        domain: SpineDomain::Periodic([16383.0, 16384.0]),
+        knots: Vec::new(),
+    };
+    let start = 16383.5_f64.next_up();
+    let mut parameters = (0..16)
+        .map(|step| 16383.0 + f64::from(step) / 16.0)
+        .collect::<Vec<_>>();
+    parameters[8] = start;
+    let extent = spine.extent(&parameters).expect("a whole-period extent");
+    assert!(extent.full_period);
+    assert_eq!(extent.range[0].to_bits(), start.to_bits());
+    assert_ne!(
+        (extent.range[1] - extent.range[0]).to_bits(),
+        1.0_f64.to_bits()
+    );
+    assert!(spine.widen(extent) == extent);
 }
 
 fn check_closed_chart(origin: f64) {

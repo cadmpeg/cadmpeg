@@ -37,7 +37,8 @@ const EDGE_SAMPLES: usize = 32;
 const CONTACT_RELATIVE_TOLERANCE: f64 = 1.0e-3;
 /// Contact-distance error, as a share of the radius, at which a centre is solved.
 const CENTER_RELATIVE_TOLERANCE: f64 = 1.0e-10;
-/// Largest endpoint gap, as a share of the point norm, for spine closure.
+/// Largest endpoint gap for spine closure, as a share of the start point's
+/// norm, at least 1.
 const CLOSURE_RELATIVE_TOLERANCE: f64 = f64::EPSILON * 1024.0;
 /// Newton steps that move a stored spine point to the ball centre.
 const CENTER_STEPS: usize = 16;
