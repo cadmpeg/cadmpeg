@@ -3281,38 +3281,6 @@ impl CadIr {
         }
     }
 
-    /// Removes each id of `gone`, which no record of the document holds, from
-    /// the collections keyed by their members' own ids: the current name
-    /// table (§3.3). An entry of
-    /// the name table whose name names an id of `gone` keeps its native name
-    /// alone, and is released with its key where it has none (§5.7).
-    pub(crate) fn release_keyed(&mut self, gone: &std::collections::BTreeSet<String>) {
-        let lost = |name: &crate::design::names::TopoName| {
-            crate::hash::finite_json::to_json_value(name)
-                .is_ok_and(|name| crate::give_up::names(&name, gone))
-        };
-        if self.design.names.entries().iter().any(|(entity, entry)| {
-            gone.contains(entity.id()) || entry.name.as_ref().is_some_and(lost)
-        }) {
-            self.design.names = self
-                .design
-                .names
-                .entries()
-                .iter()
-                .filter(|(entity, _)| !gone.contains(entity.id()))
-                .filter_map(|(entity, entry)| match &entry.name {
-                    Some(name) if lost(name) => entry.native.is_some().then(|| {
-                        let mut entry = entry.clone();
-                        entry.name = None;
-                        (entity.clone(), entry)
-                    }),
-                    _ => Some((entity.clone(), entry.clone())),
-                })
-                .collect::<BTreeMap<_, _>>()
-                .into();
-        }
-    }
-
     /// Sort geometry, model, design, process, native, and unknown-record
     /// arenas by identity.
     pub fn finalize(&mut self) {

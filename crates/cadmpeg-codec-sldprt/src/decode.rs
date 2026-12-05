@@ -46,7 +46,8 @@ use crate::container::configuration_index;
 use crate::container::contains_ascii_case_insensitive;
 
 use crate::brep::feature_source::FeatureSourceId;
-use crate::brep::graph::{decode_bodies, Brep};
+use crate::brep::graph::{decode_bodies, decode_bodies_with_solves, Brep};
+use crate::brep::replay_solves::ReplaySolves;
 use crate::container::{self, ActiveParasolidSite, ContainerScan};
 use crate::parasolid::StreamHeader;
 use crate::records::ObjectId;
@@ -62,6 +63,9 @@ struct DecodedBrep {
     configuration_bodies: Vec<(usize, Vec<cadmpeg_ir::ids::BodyId>)>,
     /// The configurations whose partition the decode gave up.
     given_up_partitions: BTreeSet<usize>,
+    /// The solves of the active site's decode, which the replay of the saved
+    /// states continues.
+    solves: ReplaySolves,
 }
 
 /// Decode one seekable `.sldprt` or `.sldasm` stream into IR and diagnostics.
@@ -1368,9 +1372,15 @@ fn try_decode_brep(
         sites.entry(stream.site_key()).or_default().push(index);
     }
     let active_site = container::select_active_parasolid_site(scan).map(|site| site.site_key());
+    let solves = ReplaySolves::default();
     let mut decoded_sites = Vec::new();
     for (site, indices) in &sites {
         let first = indices[0];
+        let replayed = ctx.depth() != DecodeDepth::Geometry
+            && active_site.as_ref() == Some(site)
+            && indices.iter().any(|&index| {
+                contains_ascii_case_insensitive(&streams[index].header.description, "deltas")
+            });
         let decode = || {
             if let ScannedPart::Retained(source) = scan {
                 if active_site.as_ref() == Some(site) {
@@ -1385,7 +1395,12 @@ fn try_decode_brep(
                 .iter()
                 .map(|index| (streams[*index].payload, streams[*index].header))
                 .collect::<Vec<_>>();
-            decode_bodies(ctx, &bodies, streams[first].source_stream())
+            decode_bodies_with_solves(
+                ctx,
+                &bodies,
+                streams[first].source_stream(),
+                replayed.then_some(&solves),
+            )
         };
         match ctx.run_part(decode)? {
             Ok(decoded) => decoded_sites.push((site.clone(), first, decoded)),
@@ -1416,6 +1431,7 @@ fn try_decode_brep(
                 brep: decoded,
                 configuration_bodies: Vec::new(),
                 given_up_partitions,
+                solves,
             },
             report,
         )));
@@ -1557,6 +1573,7 @@ fn try_decode_brep(
             brep: decoded,
             configuration_bodies,
             given_up_partitions,
+            solves,
         },
         report,
     )))
@@ -2305,6 +2322,7 @@ fn build_ir(
         mut brep,
         configuration_bodies,
         given_up_partitions,
+        solves,
     } = decoded.unwrap_or_else(|| DecodedBrep {
         given_up_partitions: partitions_given_up(given_up),
         ..DecodedBrep::default()
@@ -3087,6 +3105,7 @@ fn build_ir(
                 given_up_configurations: &given_up_configurations,
                 scan: Some(&*scan),
                 marks: &stored_marks,
+                solves: &solves,
             },
             &mut pmi_losses,
         )?
