@@ -412,7 +412,7 @@ Tagging slot 0 requires its input and result body revisions, its topology-naming
 
 **Question.** What does an adjusted instance's extent terminate on, and does the file store which Optimized instances the application dropped?
 
-**Known.** Slot 2 of a rectangular-pattern record references an integer variable of type `dfd51dbbd1116e72000817bd0663dc09` whose nominal and model words are equal. The Compute option is 0 Identical, 1 Adjust, or 2 Optimized. Adjust recomputes each instance's extents, so where a seed extent ends at a model face an adjusted instance can differ from the translated seed. Optimized copies the seed result and drops an instance that does not fit, with the feature flagged as failed. The decoder reads both as the Identical construction and reports `feature.rectangular-pattern-computation-assumed`.
+**Known.** Slot 2 of a rectangular-pattern record references an integer variable of type `dfd51dbbd1116e72000817bd0663dc09` whose nominal and model words are equal. The Compute option is 0 Identical, 1 Adjust, or 2 Optimized. Adjust recomputes each instance's extents, so where a seed extent ends at a model face an adjusted instance can differ from the translated seed. Optimized copies the seed result and drops an instance that does not fit, with the feature flagged as failed. The neutral linear pattern is the Identical construction. The decoder reads Adjust and Optimized patterns with it and reports `feature.rectangular-pattern-computation-assumed`.
 
 **Need.** For Adjust, the termination reference of each instance extent and a neutral per-instance extent. For Optimized, the record that marks a dropped instance or the failed state, and a neutral form for an omitted instance that the suppression list does not name.
 
