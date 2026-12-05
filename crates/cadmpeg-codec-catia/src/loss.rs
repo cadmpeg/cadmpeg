@@ -64,6 +64,8 @@ pub(crate) enum CatiaLossCode {
     SourceAnnotationCollision,
     /// The `7C02` catalog scan skipped candidates at its walk allowance.
     SourceCatalogScanBounded,
+    /// Consolidated allocation journal stepped backward on signed header tokens.
+    SourceAllocationBackwardDeltaInferred,
     /// Verbatim vertex points and analytic surface carriers were decoded.
     GeometryCarrierSummary,
     /// A sheet fit extends a rolling section past its stored transverse interval.
@@ -84,6 +86,10 @@ pub(crate) enum CatiaLossCode {
     GeometryPlanePcurveProjected,
     /// A witnessed conic branch exceeds the incident face bounds.
     GeometryConicBranchBoundsInferred,
+    /// An antipodal semicircle pair fell back to loop ordering without an adjacent-face witness.
+    GeometryAntipodalSemicircleInferred,
+    /// A zero-thickness axis-aligned standard plane normal sign was inferred from part bounds.
+    GeometryPlaneNormalInferred,
     /// A sheet face uses a fitted surface carrier.
     GeometrySheetSurfaceFitted,
     /// A transferred rolling-ball fit uses adjusted rail points.
@@ -162,6 +168,10 @@ pub(crate) enum CatiaLossCode {
     TopologyZeroEntityFaceUnresolved,
     /// A face on a plane, cylinder, or cone states no loop, so it is stated partial.
     TopologyFaceBoundaryUnstated,
+    /// Endpoint surface membership used the widened 1.5e-2 mm face-bounds tolerance.
+    TopologySurfaceMembershipToleranceRelaxed,
+    /// Native endpoint pair was retained after incident-face checks rejected all pairs.
+    TopologyNativeEndpointPairOnFaceUnverified,
     /// Outer declarations do not select one physically contained object graph.
     HistoryModelingScopeUnresolved,
     /// Modeling-scope object-graph field records remain unresolved.
@@ -242,10 +252,15 @@ impl CatiaLossCode {
             Self::SourceRouteFellThrough => "source.route-fell-through",
             Self::SourceAnnotationCollision => "source.annotation-identity-collision",
             Self::SourceCatalogScanBounded => "source.catalog-scan-bounded",
+            Self::SourceAllocationBackwardDeltaInferred => {
+                "source.allocation-backward-delta-inferred"
+            }
             Self::GeometryCarrierSummary => "geometry.carrier-summary",
             Self::GeometryRollingSheetExtended => "geometry.rolling-sheet-extended",
             Self::TopologyAffineVertexReconciled => "topology.affine-vertex-reconciled",
             Self::GeometryConicBranchBoundsInferred => "geometry.conic-branch-bounds-inferred",
+            Self::GeometryAntipodalSemicircleInferred => "geometry.antipodal-semicircle-inferred",
+            Self::GeometryPlaneNormalInferred => "geometry.plane-normal-inferred",
             Self::GeometryParameterMapAccuracyInferred => {
                 "geometry.parameter-map-accuracy-inferred"
             }
@@ -303,6 +318,12 @@ impl CatiaLossCode {
             Self::TopologyZeroEntityNotTransferred => "topology.zero-entity-not-transferred",
             Self::TopologyZeroEntityFaceUnresolved => "topology.zero-entity-face-unresolved",
             Self::TopologyFaceBoundaryUnstated => "topology.face-boundary-unstated",
+            Self::TopologySurfaceMembershipToleranceRelaxed => {
+                "topology.surface-membership-tolerance-relaxed"
+            }
+            Self::TopologyNativeEndpointPairOnFaceUnverified => {
+                "topology.native-endpoint-pair-on-face-unverified"
+            }
             Self::HistoryModelingScopeUnresolved => "history.modeling-scope-unresolved",
             Self::HistoryObjectRecordsUnresolved => "history.object-records-unresolved",
             Self::HistoryLegacyRunsUnresolved => "history.legacy-runs-unresolved",
@@ -376,6 +397,7 @@ impl CatiaLossCode {
             Self::SourceRouteFellThrough
             | Self::SourceAnnotationCollision
             | Self::SourceCatalogScanBounded
+            | Self::SourceAllocationBackwardDeltaInferred
             | Self::TopologySheetComponentsInferred
             | Self::HistoryParameterLiteralAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::GeometryCarrierSummary => LossTaxonomy::CarrierSummary,
@@ -384,6 +406,8 @@ impl CatiaLossCode {
             | Self::GeometrySurfaceWeightsInferred
             | Self::GeometryPlanePcurveProjected
             | Self::GeometryConicBranchBoundsInferred
+            | Self::GeometryAntipodalSemicircleInferred
+            | Self::GeometryPlaneNormalInferred
             | Self::GeometrySheetSurfaceFitted
             | Self::GeometryRollingBallRailsAdjusted => LossTaxonomy::GeometryAgreementSampled,
             Self::GeometrySurfaceParametersNotTransferred
@@ -424,7 +448,11 @@ impl CatiaLossCode {
             | Self::TopologyOwnedPatchSenseInferred
             | Self::TopologyEndpointStationReadingInferred
             | Self::TopologySharedBoundaryReconciled
-            | Self::TopologyTwoEdgeBindingInferred => LossTaxonomy::TopologyGaugeSubstituted,
+            | Self::TopologyTwoEdgeBindingInferred
+            | Self::TopologySurfaceMembershipToleranceRelaxed
+            | Self::TopologyNativeEndpointPairOnFaceUnverified => {
+                LossTaxonomy::TopologyGaugeSubstituted
+            }
             Self::AttributesMaterialsMetadataNotTransferred
             | Self::AttributesDimensionQuantityUnresolved
             | Self::AttributesPmiToleranceUntransferred
@@ -500,6 +528,7 @@ mod tests {
                 "source.route-fell-through",
                 "source.annotation-identity-collision",
                 "source.catalog-scan-bounded",
+                "source.allocation-backward-delta-inferred",
                 "geometry.carrier-summary",
                 "geometry.rolling-sheet-extended",
                 "topology.affine-vertex-reconciled",
@@ -510,6 +539,8 @@ mod tests {
                 "geometry.surface-weights-inferred",
                 "geometry.plane-pcurve-projected",
                 "geometry.conic-branch-bounds-inferred",
+                "geometry.antipodal-semicircle-inferred",
+                "geometry.plane-normal-inferred",
                 "geometry.sheet-surface-fitted",
                 "geometry.rolling-ball-rails-adjusted",
                 "geometry.unresolved-carriers",
@@ -549,6 +580,8 @@ mod tests {
                 "topology.zero-entity-not-transferred",
                 "topology.zero-entity-face-unresolved",
                 "topology.face-boundary-unstated",
+                "topology.surface-membership-tolerance-relaxed",
+                "topology.native-endpoint-pair-on-face-unverified",
                 "history.modeling-scope-unresolved",
                 "history.object-records-unresolved",
                 "history.legacy-runs-unresolved",
