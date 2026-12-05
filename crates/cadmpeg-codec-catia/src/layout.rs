@@ -979,3 +979,95 @@ pub(crate) mod owned_pcurve_wide_channel_header {
     /// Offset of `site_count` (`u16`, little-endian). Spec §6.3.
     pub(crate) const SITE_COUNT: usize = 1;
 }
+
+/// Byte offsets for the `mds_bagrep_header` record.
+///
+/// Spec §3.6. Record length 42 B.
+///
+/// ```text
+/// `BagRep` (`0x62`) header starting at the `04 FD FF` marker.
+/// ```
+pub(crate) mod mds_bagrep_header {
+    /// Record length in bytes. Spec §3.6.
+    pub(crate) const LEN: usize = 42;
+    /// Stated value of `marker` (`bytes[3]`). Spec §3.6.
+    pub(crate) const MARKER_VALUE: [u8; 3] = [0x04, 0xfd, 0xff];
+    /// Offset of `has_sphere` (`u32`, big-endian). Spec §3.6.
+    pub(crate) const HAS_SPHERE: usize = 3;
+    /// Offset of `entity_id` (`u32`, little-endian). Spec §3.6.
+    pub(crate) const ENTITY_ID: usize = 28;
+    /// Offset of `kind` (`bytes[2]`). Spec §3.6.
+    pub(crate) const KIND: usize = 32;
+    /// Offset of `vis_byte` (`u8`). Spec §3.6.
+    pub(crate) const VIS_BYTE: usize = 34;
+    /// Offset of `child_count` (`u32`, little-endian). Spec §3.6.
+    pub(crate) const CHILD_COUNT: usize = 38;
+}
+
+/// Byte offsets for the `mds_rep_allocation_header` record.
+///
+/// Spec §3.6. Record length 32 B.
+///
+/// ```text
+/// `3DRep` (`0x95`) and auxiliary (`0x64`/`0x78`) allocation-end header starting at `04 FD FF`.
+/// ```
+pub(crate) mod mds_rep_allocation_header {
+    /// Record length in bytes. Spec §3.6.
+    pub(crate) const LEN: usize = 32;
+    /// Stated value of `marker` (`bytes[3]`). Spec §3.6.
+    pub(crate) const MARKER_VALUE: [u8; 3] = [0x04, 0xfd, 0xff];
+    /// Offset of `has_sphere` (`u32`, big-endian). Spec §3.6.
+    pub(crate) const HAS_SPHERE: usize = 3;
+    /// Offset of `cgm_allocation_end` (`u32`, little-endian). Spec §3.6.
+    pub(crate) const CGM_ALLOCATION_END: usize = 28;
+}
+
+/// Byte offsets for the `b2_unbounded_bitmask_plane_header` record.
+///
+/// Spec §6.5. Record length 3 B.
+///
+/// ```text
+/// Three-byte header of an unbounded `b2 03 27` bitmask plane payload.
+/// ```
+pub(crate) mod b2_unbounded_bitmask_plane_header {
+    /// Stated value of `layout` (`u8`). Spec §6.5.
+    pub(crate) const LAYOUT_VALUE: u8 = 8;
+}
+
+/// Byte offsets for the `b2_axis_mask_cylinder_header` record.
+///
+/// Spec §5.11. Record length 25 B.
+///
+/// ```text
+/// Fixed 25-byte prefix of a consolidated `b2 03 28` axis-mask cylinder before variable radial components.
+/// ```
+pub(crate) mod b2_axis_mask_cylinder_header {
+    /// Record length in bytes. Spec §5.11.
+    pub(crate) const LEN: usize = 25;
+    /// Offset of `zero_mask` (`u8`). Spec §5.11.
+    pub(crate) const ZERO_MASK: usize = 24;
+}
+
+/// Byte offsets for the `compact_nurbs_curve_domain_tail` record.
+///
+/// Spec §6.4. Record length 34 B.
+///
+/// ```text
+/// Fixed 34-byte domain and affine-map tail of a compact `A_16`/`B_16` polynomial NURBS curve.
+/// ```
+pub(crate) mod compact_nurbs_curve_domain_tail {
+    /// Record length in bytes. Spec §6.4.
+    pub(crate) const LEN: usize = 34;
+    /// Offset of `dom0` (`f64`, little-endian). Spec §6.4.
+    pub(crate) const DOM0: usize = 0;
+    /// Offset of `dom1` (`f64`, little-endian). Spec §6.4.
+    pub(crate) const DOM1: usize = 8;
+    /// Offset of `scale` (`f64`, little-endian). Spec §6.4.
+    pub(crate) const SCALE: usize = 16;
+    /// Offset of `offset` (`f64`, little-endian). Spec §6.4.
+    pub(crate) const OFFSET: usize = 24;
+    /// Offset of `terminal` (`bytes[2]`). Spec §6.4.
+    pub(crate) const TERMINAL: usize = 32;
+    /// Stated value of `terminal` (`bytes[2]`). Spec §6.4.
+    pub(crate) const TERMINAL_VALUE: [u8; 2] = [0x00, 0x07];
+}
