@@ -332,9 +332,11 @@ pub(super) fn extrude_prologue_loss(
             start,
             reference_count_at,
             reference_members,
-            false,
-            typed,
-            !typed,
+            PrologueForm {
+                legacy_class_415_symmetric_distance: false,
+                typed,
+                any_direction: !typed,
+            },
             &mut failure,
         );
         if parsed.is_none()
@@ -1156,9 +1158,11 @@ fn exact_current_extrude_prologue(
         start,
         reference_count_at,
         reference_members,
-        legacy_class_415_symmetric_distance,
-        false,
-        false,
+        PrologueForm {
+            legacy_class_415_symmetric_distance,
+            typed: false,
+            any_direction: false,
+        },
         &mut "prologue layout",
     )
 }
@@ -1176,9 +1180,11 @@ fn exact_slotted_extrude_prologue(
         start,
         reference_count_at,
         reference_members,
-        false,
-        false,
-        true,
+        PrologueForm {
+            legacy_class_415_symmetric_distance: false,
+            typed: false,
+            any_direction: true,
+        },
         &mut "prologue layout",
     )
 }
@@ -1196,11 +1202,21 @@ pub(super) fn exact_typed_extrude_prologue(
         start,
         reference_count_at,
         reference_members,
-        false,
-        true,
-        false,
+        PrologueForm {
+            legacy_class_415_symmetric_distance: false,
+            typed: true,
+            any_direction: false,
+        },
         &mut "prologue layout",
     )
+}
+
+/// The prologue spelling and admission scope that one parse attempt accepts.
+#[derive(Clone, Copy)]
+struct PrologueForm {
+    legacy_class_415_symmetric_distance: bool,
+    typed: bool,
+    any_direction: bool,
 }
 
 /// The current Extrude prologue in one reference spelling. The typed form
@@ -1211,12 +1227,16 @@ fn exact_current_extrude_prologue_with(
     start: usize,
     reference_count_at: usize,
     reference_members: &[u32],
-    legacy_class_415_symmetric_distance: bool,
-    typed: bool,
-    any_direction: bool,
+    form: PrologueForm,
     failure: &mut &'static str,
 ) -> Option<DesignExtrudePrologue> {
     const PROFILE_NORMAL_UNIT_EPS: f64 = 1.0e-12;
+
+    let PrologueForm {
+        legacy_class_415_symmetric_distance,
+        typed,
+        any_direction,
+    } = form;
 
     if legacy_class_415_symmetric_distance
         && (View::u32_le_at(bytes, start.checked_add(class_415::PREFIX_CONSTANT)?)? != 1
