@@ -859,6 +859,7 @@ impl<'input, 'ctx, 'arena> Parser<'input, 'ctx, 'arena> {
             omitted_entity_names: None,
             defer_lexical_errors: false,
             entity_names: std::collections::HashSet::new(),
+            list_values: Vec::new(),
             budget,
         }
     }
@@ -891,6 +892,9 @@ struct Parser<'input, 'ctx, 'arena> {
     omitted_entity_names: Option<(usize, NonZeroUsize)>,
     defer_lexical_errors: bool,
     entity_names: std::collections::HashSet<EntityName>,
+    /// Values of the parameter lists still open, outermost first; each list
+    /// moves its values out at its exact length when it closes.
+    list_values: Vec<Value>,
     budget: &'ctx DecodeContext<'arena>,
 }
 
@@ -1732,21 +1736,36 @@ impl Parser<'_, '_, '_> {
         &mut self,
         first_is_name: bool,
     ) -> Result<T, ParseError> {
+        let start = self.list_values.len();
+        match self.list_values_with_name(first_is_name, start) {
+            Ok(()) => Ok(T::from_values(self.list_values.drain(start..))),
+            Err(error) => {
+                self.list_values.truncate(start);
+                Err(error)
+            }
+        }
+    }
+
+    /// Parse one parenthesized list onto `list_values` after `start`.
+    fn list_values_with_name(
+        &mut self,
+        first_is_name: bool,
+        start: usize,
+    ) -> Result<(), ParseError> {
         if first_is_name {
             self.lexer.set_literal_admission(LiteralAdmission::Metadata);
         }
         self.punct(&TokenKind::LParen)?;
-        let mut values = T::default();
         if self.peek(&TokenKind::RParen) {
             if first_is_name {
                 self.lexer.set_literal_admission(LiteralAdmission::Required);
             }
             self.next_kind()?;
-            return Ok(values);
+            return Ok(());
         }
         loop {
             if first_is_name
-                && values.is_empty()
+                && self.list_values.len() == start
                 && matches!(
                     self.current.as_ref().map(|token| &token.kind),
                     Some(TokenKind::LParen | TokenKind::Name(_) | TokenKind::UserName(_))
@@ -1760,15 +1779,14 @@ impl Parser<'_, '_, '_> {
             if first_is_name {
                 self.lexer.set_literal_admission(LiteralAdmission::Required);
             }
-            values.push_value(value);
+            self.list_values.push(value);
             if self.peek(&TokenKind::Comma) {
                 self.next_kind()?;
             } else {
                 break;
             }
         }
-        self.punct(&TokenKind::RParen)?;
-        Ok(values)
+        self.punct(&TokenKind::RParen)
     }
 
     fn value(&mut self) -> Result<Value, ParseError> {
