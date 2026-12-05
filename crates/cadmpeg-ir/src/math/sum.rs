@@ -509,48 +509,7 @@ impl ExactSignedSum {
                 self.promote_to_wide();
             }
         }
-        match &mut self.storage {
-            Accumulator::Empty => {}
-            Accumulator::Small {
-                base,
-                positive,
-                negative: neg,
-            } => {
-                let base = *base;
-                let target = if negative { neg } else { positive };
-                let mut cursor = index - base;
-                let (sum, mut carry) = target[cursor].overflowing_add(value);
-                target[cursor] = sum;
-                cursor += 1;
-                while carry && cursor < SMALL_SUM_WORDS {
-                    let (sum, next) = target[cursor].overflowing_add(1);
-                    target[cursor] = sum;
-                    carry = next;
-                    cursor += 1;
-                }
-                if !carry {
-                    self.window.include(index, base + cursor);
-                    return;
-                }
-                self.promote_to_wide();
-                if let Accumulator::Wide(wide) = &mut self.storage {
-                    let target = if negative {
-                        &mut wide.negative
-                    } else {
-                        &mut wide.positive
-                    };
-                    add_word_wide(target, &mut self.window, index, base + SMALL_SUM_WORDS, 1);
-                }
-            }
-            Accumulator::Wide(wide) => {
-                let target = if negative {
-                    &mut wide.negative
-                } else {
-                    &mut wide.positive
-                };
-                add_word_wide(target, &mut self.window, index, index, value);
-            }
-        }
+        self.add_limbs(negative, index, &[value]);
     }
 
     fn add_shifted(&mut self, negative: bool, value: u128, shift: usize) {
@@ -658,8 +617,10 @@ impl ExactSignedSum {
     }
 
     /// Add `limbs`, least significant first, from word `index` upwards. A
-    /// value inside the inline window is added in one carry chain; elsewhere
-    /// each limb is added as [`Self::add_word`] adds it.
+    /// value inside the inline window is added in one carry chain, and a wide
+    /// accumulator takes each nonzero limb directly. Otherwise each limb goes
+    /// through [`Self::add_word`], which leaves the accumulator in one of those
+    /// two shapes before it adds.
     fn add_limbs(&mut self, negative: bool, index: usize, limbs: &[u64]) {
         if let Accumulator::Small {
             base,
@@ -701,8 +662,21 @@ impl ExactSignedSum {
                 return;
             }
         }
-        for (offset, limb) in limbs.iter().enumerate() {
-            self.add_word(negative, index + offset, *limb);
+        if let Accumulator::Wide(wide) = &mut self.storage {
+            let target = if negative {
+                &mut wide.negative
+            } else {
+                &mut wide.positive
+            };
+            for (word, limb) in (index..).zip(limbs) {
+                if *limb != 0 {
+                    add_word_wide(target, &mut self.window, word, word, *limb);
+                }
+            }
+            return;
+        }
+        for (word, limb) in (index..).zip(limbs) {
+            self.add_word(negative, word, *limb);
         }
     }
 
