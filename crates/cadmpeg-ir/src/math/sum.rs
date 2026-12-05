@@ -620,9 +620,9 @@ impl ExactSignedSum {
                 ]);
                 carry = value >> 64;
             }
-            // Each factor's significand is below `2^64`, so the carry out of
-            // the highest word is one word, and `words` factors fill at most
-            // `words` words.
+            // A product of `k` significands, each below `2^53`, fits in `k`
+            // words, so the carry is the next word. The first factor fills
+            // one word and at most three more multiply it.
             let bytes = carry.to_le_bytes();
             // endian-exception: reconstructed-scalar
             product[words] = u64::from_le_bytes([
