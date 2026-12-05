@@ -1025,6 +1025,62 @@ pub(crate) fn legacy_face_recipe_reference_candidates(
     (!candidates.is_empty()).then_some(candidates)
 }
 
+pub(crate) fn extrude_start_prefix_face(operand: &DesignFaceOperand) -> Option<i64> {
+    if operand.recipe_kind != crate::records::recipes::ConstructionRecipeKind::BoundedFace {
+        return None;
+    }
+    let [selected, boundary, support] = operand.recipe_references.as_slice() else {
+        return None;
+    };
+    if !selected.candidate_edges.is_empty()
+        || !boundary.candidate_faces.is_empty()
+        || !support.candidate_edges.is_empty()
+    {
+        return None;
+    }
+    if [selected, boundary, support].iter().any(|reference| {
+        reference.selector != 1
+            || reference.design_reference != selected.design_reference
+            || !reference.alternate_selector_faces.is_empty()
+            || !reference.alternate_selector_edges.is_empty()
+    }) {
+        return None;
+    }
+    let [face] = selected.candidate_faces.as_slice() else {
+        return None;
+    };
+    let [edge] = boundary.candidate_edges.as_slice() else {
+        return None;
+    };
+    let [_] = support.candidate_faces.as_slice() else {
+        return None;
+    };
+    let slot = face.as_str().rsplit_once('#')?.1.parse::<i64>().ok()?;
+    let edge = edge.as_str().rsplit_once('#')?.1.parse::<i64>().ok()?;
+    let mut contexts = operand
+        .historical_support_contexts
+        .iter()
+        .filter(|context| {
+            context.active_face_slot == slot && context.preceding_face_slots == [slot]
+        });
+    let context = contexts.next()?;
+    if contexts.next().is_some() {
+        return None;
+    }
+    let boundaries = valid_preceding_face_boundaries(context)?;
+    boundaries
+        .iter()
+        .any(|boundary| {
+            boundary.loops.iter().any(|loop_| {
+                loop_
+                    .boundary
+                    .coedges()
+                    .any(|coedge| coedge.edge_slot == edge)
+            })
+        })
+        .then_some(slot)
+}
+
 pub(crate) fn resolve_face_operand_history_candidates(operand: &DesignFaceOperand) -> Option<i64> {
     let Some(direct) = unique_face_operand_history_candidate(operand) else {
         return resolve_face_operand_support_candidate(operand);
@@ -1576,8 +1632,8 @@ fn has_nested_bounded_face_history_candidates(operand: &DesignFaceOperand) -> bo
 /// bounded recipe contains support references but no active face lane.
 ///
 /// This is a candidate-generation proof, not a selection proof. The caller
-/// must reduce the returned faces to one plane coincident with the profile
-/// sketch before binding it to the operand.
+/// requires one candidate face coincident with the profile sketch before
+/// binding it to the operand.
 fn extrude_start_plane_geometry_candidates(
     group: &DesignConstructionOperandGroup,
     operands: &[DesignFaceOperand],
@@ -1661,6 +1717,9 @@ pub(crate) fn extrude_start_plane_candidate(
     if candidates.is_empty() {
         candidates =
             extrude_start_plane_geometry_candidates(group, resolution.operands, resolution.faces)?;
+        if candidates.len() != 1 {
+            return None;
+        }
     }
     candidates.retain(|candidate| {
         face_coincident_with_sketch(
@@ -2601,6 +2660,24 @@ pub(crate) mod tests {
                 postlude_value: None,
             });
         operand
+    }
+
+    #[test]
+    fn extrude_start_prefix_selects_the_face_that_owns_the_boundary() {
+        let mut operand = stable_bounded_face_operand();
+        let mut edge = reference(10, "edge", 9);
+        edge.candidate_faces.clear();
+        edge.candidate_edges =
+            vec![cadmpeg_ir::ids::EdgeId::try_from("f3d:brep:entity#10000").expect("edge")];
+        operand.recipe_references =
+            vec![reference(10, "cap", 9), edge, reference(12, "support", 9)];
+        operand.preceding_candidate_faces = vec![face(11)];
+        assert_eq!(super::extrude_start_prefix_face(&operand), Some(10));
+        operand.recipe_references[0].candidate_faces = vec![face(11)];
+        assert_eq!(super::extrude_start_prefix_face(&operand), Some(11));
+        operand.recipe_references[1].candidate_edges =
+            vec![cadmpeg_ir::ids::EdgeId::try_from("f3d:brep:entity#20000").expect("edge")];
+        assert_eq!(super::extrude_start_prefix_face(&operand), None);
     }
 
     #[test]
