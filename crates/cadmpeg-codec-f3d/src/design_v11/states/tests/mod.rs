@@ -515,7 +515,6 @@ fn walks(
             let head = heads[at].map(|state| want(state, &[]));
             let mut stepper = Stepper::new(
                 targets(head, wants, at),
-                Some(fixture.read.head),
                 current.records(),
                 &names,
                 &histories[at].space,
