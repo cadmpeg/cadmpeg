@@ -1540,3 +1540,13 @@ The other axis-parallel support frames include the frames of those families whos
 **Known.** The retained source image, decoded again, isolates each changed record by its id. The patch writes each edit into the record of its feature and refuses the document as a whole. The refusal names a record for some edits and names no record for others. When both paths refuse, the writer writes the stored part and charges one `export:edit.dropped` loss per arena, which names each record that the document adds, removes or edits.
 
 **Need.** For each edit kind that the patch refuses, a write of the decoded source with that edit only and every other edit restored to its stored state, which shows whether the patch writes the other edits. A refusal that names the record which causes it lets the writer restore that record and write the rest.
+
+### EV-60. Wrap scalar meaning and operands
+
+**Question.** Which wrap control supplies the scalar, and which records identify its effect, sketch, and face?
+
+**Known.** A `moEmboss_c` object carries a named feature followed by a record with f64 `2` at its start. The compact record carries a finite f64 at +55, a high-bit u16 class token at +63, u32 `30` at +65, and an empty Unicode CString at +69. The expanded record carries these fields at +63, +71, +73, and +77. The remaining prefix bytes have unresolved meanings.
+
+**Need.** Save a cylindrical face and one sketch with emboss, deboss, and scribe effects. Change the depth and document length unit separately. Compare the scalar and operand records.
+
+**Note.** The decoder retains the scalar as the native `StoredWrapScalar` property and charges `feature.wrap-scalar-retained`. An unmatched record or ambiguous owner charges `feature.wrap-inputs-unread`.
