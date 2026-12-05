@@ -566,9 +566,14 @@ fn revolution_line_reference_inputs(
     profile_sources: &HashSet<u32>,
 ) -> Option<(u32, cadmpeg_ir::units::FinitePoint3, UnitVector3)> {
     const HANDLE: [u8; 4] = [0xc7, 0xcf, 0xff, 0xff];
+    const TAIL_SCALARS: usize = 7;
+    const TEN_SCALARS: usize = 10;
 
     let search_end = super::DeclaredEnd::of(object_end, payload.len())?;
     let search_end = search_end.get();
+    // Records lie inside the object interval; the boundary after a record
+    // may run past it.
+    let lookahead = payload;
     let payload = &payload[..search_end];
     let scalar = |offset: usize| {
         let value = View::f64_le_at(payload, offset)?;
@@ -597,10 +602,10 @@ fn revolution_line_reference_inputs(
     };
     let next_boundary_after_zeros = |record_end: usize, maximum_padding: usize| {
         (record_end..=record_end + maximum_padding).find(|offset| {
-            payload.get(record_end..*offset).is_some_and(|padding| {
+            lookahead.get(record_end..*offset).is_some_and(|padding| {
                 padding.iter().all(|byte| *byte == 0)
-                    && (payload.get(*offset..*offset + 4) == Some(CLASS_MARKER)
-                        || View::u16_le_at(payload, *offset).is_some_and(is_class_token))
+                    && (lookahead.get(*offset..*offset + 4) == Some(CLASS_MARKER)
+                        || View::u16_le_at(lookahead, *offset).is_some_and(is_class_token))
             })
         })
     };
@@ -699,7 +704,7 @@ fn revolution_line_reference_inputs(
             && payload.get(handle_start + 8..handle_start + 12) == Some(&[0; 4])
             && View::u32_le_at(payload, handle_start + 12).is_some_and(|address| address != 0)
             && payload.get(handle_start + 16..handle_start + 24) == Some(&[0; 8])
-            && payload
+            && lookahead
                 .get(handle_start + 80..handle_start + 80 + nested_end::LEN)
                 .is_some_and(|record_end| {
                     record_end[nested_end::ZERO..nested_end::SELECTOR] == nested_end::ZERO_VALUE
@@ -757,6 +762,7 @@ fn revolution_line_reference_inputs(
         {
             continue;
         }
+        let mut generic = Vec::new();
         for handle_count in [2usize, 3] {
             let handles_end = handle_start.checked_add(handle_count * HANDLE.len())?;
             if (0..handle_count).any(|index| {
@@ -795,29 +801,41 @@ fn revolution_line_reference_inputs(
                     continue;
                 }
                 let frame = handles_end + 8 + frame_gap;
-                for scalar_count in [7usize, 8, 9, 10] {
+                for scalar_count in [TAIL_SCALARS, 8, 9, TEN_SCALARS] {
                     let record_end = frame + scalar_count * 8;
                     let Some(next_record) = (record_end..=record_end + 24).find(|offset| {
-                        payload.get(*offset..*offset + 4) == Some(CLASS_MARKER)
-                            || View::u16_le_at(payload, *offset).is_some_and(is_class_token)
+                        lookahead.get(*offset..*offset + 4) == Some(CLASS_MARKER)
+                            || View::u16_le_at(lookahead, *offset).is_some_and(is_class_token)
                     }) else {
                         continue;
                     };
-                    if payload
+                    if lookahead
                         .get(record_end..next_record)
                         .is_some_and(|bytes| bytes.iter().any(|byte| *byte != 0))
+                    {
+                        continue;
+                    }
+                    if scalar_count == TEN_SCALARS
+                        && !(0..TEN_SCALARS - TAIL_SCALARS)
+                            .all(|index| scalar(frame + index * 8) == Some(0.0))
                     {
                         continue;
                     }
                     let Some((origin, direction)) = axis_record(frame, scalar_count) else {
                         continue;
                     };
-                    let candidate = (source, origin, direction);
-                    let ranked = (handle_start, scalar_count, candidate);
-                    if !candidates.contains(&ranked) {
-                        candidates.push(ranked);
-                    }
+                    generic.push((scalar_count, (source, origin, direction)));
                 }
+            }
+        }
+        // A shorter record followed by zero padding also reads as ten values;
+        // the shorter reading is kept.
+        let shorter = generic.iter().any(|(count, _)| *count < TEN_SCALARS);
+        for (scalar_count, candidate) in generic {
+            let ranked = (handle_start, scalar_count, candidate);
+            let displaced = shorter && scalar_count == TEN_SCALARS;
+            if !displaced && !candidates.contains(&ranked) {
+                candidates.push(ranked);
             }
         }
     }

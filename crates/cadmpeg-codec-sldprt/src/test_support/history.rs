@@ -23,6 +23,7 @@ pub(crate) fn revolution_axis_reference(
     handle_count: usize,
     padding: usize,
     values: &[f64],
+    trailing_zeros: usize,
     declared_boundary: bool,
 ) -> Vec<u8> {
     assert!((2..=3).contains(&handle_count));
@@ -43,7 +44,7 @@ pub(crate) fn revolution_axis_reference(
     for value in values {
         payload.extend_from_slice(&value.to_le_bytes());
     }
-    payload.push(0);
+    payload.resize(payload.len() + trailing_zeros, 0);
     if declared_boundary {
         payload.extend_from_slice(&resolved_feature_classes_with_ids(&[(
             "moProfileFeature_c",
