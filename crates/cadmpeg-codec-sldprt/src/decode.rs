@@ -2373,6 +2373,7 @@ fn build_ir(
     let mut supplemental_config_lanes =
         crate::resolved_features::assembly::supplemental_config_lanes(ctx, scan, &mut annotations)?;
     crate::resolved_features::classes::bind_history_classes(&mut histories, &lanes);
+    crate::resolved_features::split::enrich(&mut histories, &lanes, &mut pmi_losses);
     crate::resolved_features::walked_patterns::enrich_circular_patterns(
         &mut histories,
         &lanes,
