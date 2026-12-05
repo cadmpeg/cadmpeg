@@ -17,7 +17,7 @@ use cadmpeg_ir::design::ids::{
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::ops::sketch::{
     DefiningRole, DistanceAxis, EntityDefinition, EntityForm, EntityRole, Operand, RadialMeasure,
-    SketchPlane, SketchRelation,
+    SketchPlane, SketchPolygon, SketchRelation,
 };
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterOwner, ParameterValue};
 use cadmpeg_ir::design::refs::Member;
@@ -591,6 +591,84 @@ fn in_scope(keys: &[&str]) -> Vec<cadmpeg_ir::design::parameter::DesignParameter
             .any(|key| parameter.id.as_str() == parameter_id(key))
     })
     .collect()
+}
+
+#[test]
+fn a_polygon_states_the_lines_that_join_its_vertices_as_edges_around_its_center() {
+    let mut model = model();
+    let corners = [
+        ("q0", 0.0, 50.0),
+        ("q1", 10.0, 50.0),
+        ("q2", 10.0, 60.0),
+        ("q3", 0.0, 60.0),
+    ];
+    for (key, u, v) in corners {
+        model
+            .entities
+            .push(drawn(key, SketchGeometry::point(Point2::new(u, v))));
+    }
+    model
+        .entities
+        .push(drawn("q", SketchGeometry::point(Point2::new(5.0, 55.0))));
+    let corner = |key: &str| {
+        let (_, u, v) = corners.iter().find(|(name, ..)| *name == key).unwrap();
+        Point2::new(*u, *v)
+    };
+    for (key, start, end) in [
+        ("e0", "q0", "q1"),
+        ("e1", "q2", "q1"),
+        ("e2", "q2", "q3"),
+        ("e3", "q3", "q0"),
+    ] {
+        model
+            .entities
+            .push(drawn(key, SketchGeometry::line(corner(start), corner(end))));
+    }
+    let polygon = |members: &[&str]| SketchConstraintDefinition::Polygon {
+        entities: members.iter().map(|key| eid(key)).collect(),
+    };
+    model
+        .constraints
+        .push(related("square", polygon(&["q0", "q1", "q2", "q3", "q"])));
+    model
+        .constraints
+        .push(related("open", polygon(&["q0", "q1", "q3", "q2", "q"])));
+    let mut features = [unresolved_sketch(OWNER)];
+    let mut out = super::Sketches::default();
+    let mut losses = Vec::new();
+    super::project(
+        &scope(&model, &BTreeSet::new(), &[]),
+        &mut features,
+        &mut out,
+        &mut losses,
+    )
+    .expect("the session admits the evaluation");
+    let relation = |key: &str| {
+        &out.constraints
+            .iter()
+            .find(|candidate| candidate.id.as_str() == constraint(key))
+            .unwrap()
+            .relation
+    };
+    assert_eq!(
+        relation("square"),
+        &SketchRelation::Polygon(SketchPolygon {
+            center: eid("q"),
+            edges: ["e0", "e1", "e2", "e3"].map(eid).to_vec(),
+            circle: None,
+            inscribed: None,
+        })
+    );
+    assert!(
+        matches!(relation("open"), SketchRelation::Native { kind, .. } if kind.as_str() == "f3d:polygon"),
+        "{:#?}",
+        relation("open")
+    );
+    assert!(!names(
+        &losses,
+        F3dLossCode::DesignSketchRelationNative,
+        &constraint("square")
+    ));
 }
 
 #[test]
