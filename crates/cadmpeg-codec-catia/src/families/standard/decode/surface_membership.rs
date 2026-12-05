@@ -256,6 +256,12 @@ type HomogeneousPatch = Vec<Vec<[f64; 4]>>;
 /// Subdivisions examined before a bound that cannot separate the point
 /// defers to the witness search.
 const EXCLUSION_NODE_LIMIT: usize = 512;
+/// Relative widening of the membership tolerance before a box bound may
+/// exclude a point, so rounding in the witness evaluation cannot admit it.
+const EXCLUSION_RELATIVE_TOLERANCE: f64 = 1e-6;
+/// Allowance per unit of coordinate magnitude for rounding in subdivision and
+/// projection.
+const EXCLUSION_MAGNITUDE_TOLERANCE: f64 = 1e-9;
 /// Bezier controls a surface may decompose into before its membership defers
 /// to the witness search, which allocates nothing per pole.
 const EXCLUSION_CONTROL_LIMIT: usize = 1 << 16;
@@ -382,7 +388,8 @@ fn patch_box_distance(patch: &HomogeneousPatch, target: [f64; 3]) -> Option<BoxD
     let distance = squared.sqrt();
     distance.is_finite().then_some(BoxDistance {
         distance,
-        threshold: NURBS_SURFACE_MEMBERSHIP_TOLERANCE * (1.0 + 1e-6) + 1e-9 * magnitude,
+        threshold: NURBS_SURFACE_MEMBERSHIP_TOLERANCE * (1.0 + EXCLUSION_RELATIVE_TOLERANCE)
+            + EXCLUSION_MAGNITUDE_TOLERANCE * magnitude,
     })
 }
 
