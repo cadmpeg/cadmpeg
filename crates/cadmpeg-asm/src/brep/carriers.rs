@@ -73,13 +73,6 @@ impl<'t> StreamCarriers<'t> {
         self.pcurves.keep(table);
         self.tables.set(table + 1);
     }
-
-    fn decoded<T>(&self, decoded: &'t Decoded<T>) -> Shared<'t, T> {
-        Shared {
-            decoded,
-            table: self.tables.get(),
-        }
-    }
 }
 
 /// The carrier decodes of one decode of a record table, under the subtype
@@ -99,7 +92,7 @@ impl CarrierDecodes<'_> {
     ) -> Option<Result<DecodedProceduralSurface, CodecError>> {
         decode(
             self.shared
-                .map(|shared| shared.decoded(&shared.procedural_surfaces)),
+                .map(|shared| (&shared.procedural_surfaces, shared.tables.get())),
             ctx,
             (tokens, 0),
             || {
@@ -117,7 +110,7 @@ impl CarrierDecodes<'_> {
     ) -> Option<Result<NurbsSurface, CodecError>> {
         decode(
             self.shared
-                .map(|shared| shared.decoded(&shared.surface_caches)),
+                .map(|shared| (&shared.surface_caches, shared.tables.get())),
             ctx,
             (tokens, 0),
             || crate::nurbs::core::surface_cache_resolving_refs(ctx, tokens, self.table),
@@ -131,7 +124,7 @@ impl CarrierDecodes<'_> {
     ) -> Option<Result<DecodedProceduralCurve, CodecError>> {
         decode(
             self.shared
-                .map(|shared| shared.decoded(&shared.procedural_curves)),
+                .map(|shared| (&shared.procedural_curves, shared.tables.get())),
             ctx,
             (tokens, 0),
             || crate::nurbs::proc_curve::procedural_curve_resolving_refs(ctx, tokens, self.table),
@@ -145,7 +138,7 @@ impl CarrierDecodes<'_> {
     ) -> Option<Result<HelixDefinition, CodecError>> {
         decode(
             self.shared
-                .map(|shared| shared.decoded(&shared.cacheless_curves)),
+                .map(|shared| (&shared.cacheless_curves, shared.tables.get())),
             ctx,
             (tokens, 0),
             || {
@@ -162,7 +155,8 @@ impl CarrierDecodes<'_> {
         tokens: &Arc<[Token]>,
     ) -> Option<Result<NurbsCurve, CodecError>> {
         decode(
-            self.shared.map(|shared| shared.decoded(&shared.isolines)),
+            self.shared
+                .map(|shared| (&shared.isolines, shared.tables.get())),
             ctx,
             (tokens, 0),
             || crate::nurbs::proc_curve::par_int_cur_isoline(ctx, tokens, Some(self.table)),
@@ -178,7 +172,8 @@ impl CarrierDecodes<'_> {
         selector: i64,
     ) -> Option<Result<(PcurveNurbs, bool), CodecError>> {
         decode(
-            self.shared.map(|shared| shared.decoded(&shared.pcurves)),
+            self.shared
+                .map(|shared| (&shared.pcurves, shared.tables.get())),
             ctx,
             (tokens, selector),
             || {
@@ -236,30 +231,18 @@ impl<T> Decoded<T> {
     }
 }
 
-/// The decodes of one kind of carrier, shared with the record table `table`.
-struct Shared<'a, T> {
-    decoded: &'a Decoded<T>,
-    table: u64,
-}
-
-impl<T> Clone for Shared<'_, T> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<T> Copy for Shared<'_, T> {}
-
-/// What `run` gives for the record `tokens` and selector of `key`, taken
-/// from `decoded` where `ctx` accepts the resource operations of the decode
-/// that gave it. An error, and a decode that a limit refuses, are not kept.
+/// What `run` gives for the record `tokens` and `selector`. With `shared`,
+/// the stream's carriers `decoded` of this kind and the record table `table`
+/// that decodes, the value is taken from `decoded` where `ctx` accepts the
+/// resource operations of the decode that gave it. An error, and a decode
+/// that a limit refuses, are not kept.
 fn decode<T: Clone>(
-    shared: Option<Shared<'_, T>>,
+    shared: Option<(&Decoded<T>, u64)>,
     ctx: &DecodeContext<'_>,
     (tokens, selector): (&Arc<[Token]>, i64),
     run: impl FnOnce() -> Option<Result<T, CodecError>>,
 ) -> Option<Result<T, CodecError>> {
-    let Some(Shared { decoded, table }) = shared else {
+    let Some((decoded, table)) = shared else {
         return run();
     };
     let key = Record {
