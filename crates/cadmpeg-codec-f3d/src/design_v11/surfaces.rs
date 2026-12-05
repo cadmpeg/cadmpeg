@@ -343,6 +343,14 @@ pub(super) fn trim(source: &mut Source<'_>) -> FeatureOperation {
     }
     let targets = source.members(target, "the trimmed bodies");
     let tools = source.members(tool, "the trimming tools");
+    let tools = match &tools.picks {
+        Picks::Named(picks) => body::plane_tool(picks.as_slice(), source, "the trimming tools"),
+        _ => None,
+    }
+    .unwrap_or(SplitTool::Geometry {
+        tools,
+        extend: None,
+    });
     let kept = removed(&targets, source);
     if kept.is_none() {
         source.unstated("the removed pieces");
@@ -350,10 +358,7 @@ pub(super) fn trim(source: &mut Source<'_>) -> FeatureOperation {
     FeatureOperation::Split(Box::new(Split {
         mode: SplitMode::ByTools {
             targets: Some(targets),
-            tools: SplitTool::Geometry {
-                tools,
-                extend: None,
-            },
+            tools,
             method: None,
             kept,
         },
