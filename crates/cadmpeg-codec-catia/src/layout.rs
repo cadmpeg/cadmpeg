@@ -118,10 +118,10 @@ pub(crate) mod vertex_roster_row {
     pub(crate) const LEN: usize = 7;
     /// Offset of `marker` (`u8`). Spec §3.5.
     pub(crate) const MARKER: usize = 0;
-    /// Offset of `tag` (`u24`, little-endian). Spec §3.5.
+    /// Offset of `tag` (`u32`, little-endian). Spec §3.5.
     pub(crate) const TAG: usize = 1;
-    /// Offset of `zero_run` (`bytes[3]`). Spec §3.5.
-    pub(crate) const ZERO_RUN: usize = 4;
+    /// Offset of `zero_run` (`bytes[2]`). Spec §3.5.
+    pub(crate) const ZERO_RUN: usize = 5;
 }
 
 /// Byte offsets for the `freeform_surface_core` record.
@@ -134,8 +134,8 @@ pub(crate) mod vertex_roster_row {
 pub(crate) mod freeform_surface_core {
     /// Record length in bytes. Spec §3.5.
     pub(crate) const LEN: usize = 47;
-    /// Offset of `zero_run` (`bytes[3]`). Spec §3.5.
-    pub(crate) const ZERO_RUN: usize = 3;
+    /// Offset of `zero_run` (`bytes[2]`). Spec §3.5.
+    pub(crate) const ZERO_RUN: usize = 4;
     /// Offset of `bounds` (`f32[10]`, little-endian). Spec §3.5.
     pub(crate) const BOUNDS: usize = 6;
     /// Offset of `sign` (`i8`). Spec §3.5.
@@ -147,7 +147,7 @@ pub(crate) mod freeform_surface_core {
 /// Spec §5.8. Record length 49 B.
 ///
 /// ```text
-/// Record start is `marker_pos − 5`. Grammar: `tag:u24le <parameter_length:u16be> 00 33 <kind> <payload> <sign:i8>`. The payload holds BE f32 parameters; the spec states its slot order but no per-slot offsets.
+/// Record start is `marker_pos − 5`. Grammar: `tag:u32le <parameter_length:u8> 00 33 <kind> <payload> <sign:i8>`. The payload holds BE f32 parameters; the spec states its slot order but no per-slot offsets.
 /// ```
 pub(crate) mod analytic_surface_plane {
     /// Record length in bytes. Spec §5.8.
@@ -167,7 +167,7 @@ pub(crate) mod analytic_surface_plane {
 /// Spec §5.8. Record length 73 B.
 ///
 /// ```text
-/// Cylinder and cone share the parameter-length word and record length; the kind byte distinguishes them. Payload slots are `[px py pz ax ay radius]` as BE f32.
+/// Cylinder and cone share the parameter-length byte and record length; the kind byte distinguishes them. Payload slots are `[px py pz ax ay radius]` as BE f32.
 /// ```
 pub(crate) mod analytic_surface_cylinder {
     /// Record length in bytes. Spec §5.8.

@@ -556,6 +556,14 @@ different, independently constrained orientation route.
 
 **Need.** A frozen coexistence fixture must pin the E5 route selection and its golden snapshots before the precedence rule counts as covered. The documented precedence and the single-variant witnesses leave the coexistence branch uncovered.
 
+### CN-03. Width-2 FBB delimiter trailing bytes
+
+**Question.** What meanings do byte 2 and bytes 5–7 carry in a width-2 FBB edge-table delimiter?
+
+**Known.** `catia.md` §10 states that a width-2 delimiter is `10 F4 04 ff ff 00 00 00`, where the high nibble `F` is a nonzero family discriminator other than `2`, and both delimiters in one stream carry the same discriminator. Whether byte 2 can take values other than `04` or bytes 5–7 can take nonzero values as a variable lane when both delimiters of a stream match byte-for-byte is unestablished; the decoder admits only `04` at byte 2 and `00 00 00` at bytes 5–7.
+
+**Need.** A width-2 FBB-only specimen with non-`04` byte 2 or nonzero bytes 5–7 must establish the field roles and whether both tables require byte-for-byte equality or only equal family nibbles before widening the delimiter gate.
+
 ## 8. Appearance
 
 ### AP-01. `SelectingFeatureForColorUuid` presentation target

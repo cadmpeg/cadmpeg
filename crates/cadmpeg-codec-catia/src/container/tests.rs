@@ -301,6 +301,44 @@ fn coherent_e5_stream_precedes_a_partial_fbb_spine() {
 }
 
 #[test]
+fn multi_population_classifier_admits_standard_form_layout_in_non_largest_run() {
+    let mut main = Vec::new();
+    // Larger 3-face FBB run without an edge table.
+    for _ in 0..3 {
+        main.extend_from_slice(&[0x30, 0x04, 0x04, 0xff, 0xd2, 0xd2, 0xd2, 0xd2]);
+    }
+    main.push(0x00);
+    // Smaller 2-face FBB run with trim packets, standard edge tables, and vertices.
+    main.extend_from_slice(&crate::test_support::test_container::main_stream());
+
+    let fbb_ranges = super::fbb_run_ranges(&main);
+    assert_eq!(fbb_ranges.len(), 2);
+    let inner = InnerDir {
+        inner: 0,
+        descriptors: Vec::new(),
+    };
+    let census = Census {
+        fbb_runs: fbb_ranges.len(),
+        fbb_face_rows: 5,
+        edge_delimiters: 2,
+        vertex_markers: 3,
+        ..Census::default()
+    };
+    assert_eq!(
+        crate::test_support::with_service_context(|ctx| identify_variant(
+            ctx,
+            Some(&inner),
+            Some(&main),
+            Some(&main),
+            &census,
+            false,
+        ))
+        .expect("identify non-largest standard FBB population"),
+        Variant::StandardNested
+    );
+}
+
+#[test]
 fn e5_stream_requires_declared_stride_or_coordinate_rows_between_records() {
     let mut body = Vec::new();
     for id in 0..10 {
