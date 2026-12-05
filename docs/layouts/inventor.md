@@ -605,7 +605,7 @@ Parsed by:
 
 Spec §9 · layout: byte offsets · size: 22 B
 
-The occurrence keys follow at offset 22, then one zero trailer byte; later bytes are retained.
+The ordered occurrence keys follow at offset 22. The complete key array and one zero trailer byte fit within the payload; later bytes are retained.
 
 Parsed by:
 - `crates/cadmpeg-codec-inventor/src/assembly.rs`
@@ -670,6 +670,9 @@ Parsed by:
 ## `pm_dc_edge_selector_prefix`
 
 Spec §13 · layout: byte offsets · size: 22 B
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/feature/edge_selection/historical.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -2140,3 +2143,57 @@ Parsed by:
 Unstated regions:
 
 - `6..9` (3 B): The specification states three bytes between `second` and `third`.
+
+## `pm_dc_member_curve_weight_lane`
+
+Spec §12 · layout: ordered slots (no stated byte offsets) · size: not stated
+
+The weight lane follows the variable-length knot lane. Its count is independent of the pole count.
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/sketch/member_curve.rs`
+
+| # | Slot | Type | Endian | Src | Meaning |
+| -: | ---- | ---- | ------ | --- | ------- |
+| 0 | `weight_count` | `u32` | little | spec | `weight_count`, weight value, scalar width `8` |
+| 1 | `weight_value` | `u32` | little | spec | `weight_count`, weight value, scalar width `8` |
+| 2 | `scalar_width` | `u32` | little | spec | `weight_count`, weight value, scalar width `8` · value `8` |
+| 3 | `weights` | `array` | little | spec | `weight_count` f64 values |
+
+## `ole_typed_property_header`
+
+Spec §6 · layout: byte offsets · size: 4 B
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/property_set.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `type` | `u16` | little | spec | type u16 |
+| 2 | 2 | `padding` | `u16` | little | spec | zero padding u16 |
+
+## `ole_code_page_property`
+
+Spec §6 · layout: byte offsets · size: 8 B
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/property_set.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `type` | `u16` | little | spec | type VT_I2 |
+| 2 | 2 | `padding` | `u16` | little | spec | zero padding u16 |
+| 4 | 2 | `code_page` | `u16` | little | spec | code-page u16 |
+| 6 | 2 | `value_padding` | `u16` | little | spec | zero value-padding u16 |
+
+## `meta_reverse_header`
+
+Spec §3 · layout: byte offsets · size: 8 B
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/records.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `previous_span` | `u32` | little | spec | `previous_span:u32` |
+| 4 | 4 | `discriminator` | `u32` | little | spec | `discriminator:u32` |

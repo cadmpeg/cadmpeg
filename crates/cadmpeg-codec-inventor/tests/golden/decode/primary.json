@@ -192,7 +192,8 @@
             "number": 5,
             "payload_len": 0,
             "payload_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-            "token": "seg"
+            "token": "seg",
+            "untyped_payload": ""
           },
           {
             "discriminator": 0,
@@ -200,7 +201,8 @@
             "number": 6,
             "payload_len": 0,
             "payload_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-            "token": "seg"
+            "token": "seg",
+            "untyped_payload": ""
           },
           {
             "discriminator": 0,
@@ -602,6 +604,18 @@
         },
         "message": "the part has no bodies: its active kernel carrier holds no model records",
         "severity": "blocking"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "rse.auxiliary-section-untyped",
+            "kind": "record_not_typed",
+            "namespace": "inventor"
+          }
+        },
+        "message": "Retained metadata sections 5 and 6 as exact bytes with unresolved item semantics.",
+        "severity": "warning"
       },
       {
         "code": {

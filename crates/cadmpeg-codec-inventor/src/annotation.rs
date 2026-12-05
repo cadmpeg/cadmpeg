@@ -44,8 +44,8 @@ use records::{
     relation, relation_intent_offset, tolerance_feature, tolerance_owner, trailing_reference,
     value, Measure, Record, Segment, Selector, ToleranceFeature, Value, DATUM_FEATURE, DATUM_OWNER,
     EDGE_ITEM, EDGE_SELECTOR, FACE_RELATION, FACE_SELECTOR, FEATURE_FACE_SELECTOR, FRAME_OWNER,
-    FRAME_ROW, GEOMETRY, GEOMETRY_LINK, INTENT, NAMING_TABLE, PAIR_RELATION, SIZE_RELATION,
-    TOLERANCE_DEVIATION, TOLERANCE_FEATURE, TOLERANCE_SYMMETRIC, WORK_AXIS,
+    FRAME_ROW, GEOMETRY, GEOMETRY_LINK, INTENT, LEADER_OWNER, NAMING_TABLE, PAIR_RELATION,
+    SIZE_RELATION, TOLERANCE_DEVIATION, TOLERANCE_FEATURE, TOLERANCE_SYMMETRIC, WORK_AXIS,
 };
 
 /// Internal centimetres per neutral millimetre.
@@ -304,6 +304,7 @@ struct Outcome {
     dimensions: usize,
     frames: usize,
     frames_native: usize,
+    leaders_native: usize,
     datum_systems_unresolved: usize,
     unresolved_targets: usize,
     malformed: Vec<Malformed>,
@@ -521,6 +522,10 @@ fn project_segment(
         let Some(record) = segment.records.get(&label.owner) else {
             continue;
         };
+        if record.type_id == LEADER_OWNER {
+            outcome.leaders_native += 1;
+            continue;
+        }
         if record.type_id == FRAME_OWNER {
             annotations.extend(frame(
                 &scope,
@@ -1188,6 +1193,12 @@ fn losses(outcome: &Outcome) -> Vec<LossNote> {
         losses.push(InventorLossCode::PmiToleranceUnresolved.note(format!(
             "{} dimensions store a tolerance outside the established forms or values; they transfer without a tolerance",
             outcome.tolerance_unresolved
+        )));
+    }
+    if outcome.leaders_native > 0 {
+        losses.push(InventorLossCode::PmiLeaderNative.note(format!(
+            "{} leader annotations have unresolved text and target fields; they stay native",
+            outcome.leaders_native
         )));
     }
     if outcome.frames_native > 0 {

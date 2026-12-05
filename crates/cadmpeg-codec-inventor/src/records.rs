@@ -8,6 +8,7 @@ use cadmpeg_ir::unknown::part::outcome::PartOutcome;
 use cadmpeg_ir::unknown::part::{Cause, Part};
 
 use crate::layout::meta_body_prefix as meta_prefix;
+use crate::layout::meta_reverse_header as reverse_header;
 use crate::layout::meta_type_descriptor as type_desc;
 
 pub(crate) mod references;
@@ -549,7 +550,7 @@ fn reverse_section<'a>(
     // The two subtractions state that sum without forming it: the chain holds
     // the section only when `end` covers the header and then the payload.
     let header = end
-        .checked_sub(8)
+        .checked_sub(reverse_header::LEN)
         .and_then(|after_header| after_header.checked_sub(*payload_len))
         .ok_or_else(|| CodecError::Malformed("RSe metadata section chain underflows".into()))?;
     let mut view = crate::reader::at(body, body.start() + header, "metadata section back span")?;
@@ -563,7 +564,12 @@ fn reverse_section<'a>(
             "RSe metadata section {number} has invalid back span {previous_span}"
         )));
     }
-    let payload = child(body, header + 8, *end, "metadata section payload")?;
+    let payload = child(
+        body,
+        header + reverse_header::LEN,
+        *end,
+        "metadata section payload",
+    )?;
     *end = header;
     *payload_len = previous_span - 4;
     Ok(MetaSection {
@@ -607,6 +613,12 @@ fn counted_section<'a>(
 /// Content checks for bounded reverse sections whose facts the `RSe` inventory
 /// retains in its native section directory.
 pub(crate) fn validate_auxiliary_section(section: &MetaSection<'_>) -> Result<(), CodecError> {
+    if matches!(
+        section.number,
+        MetaSectionNumber::Five | MetaSectionNumber::Six
+    ) {
+        return Ok(());
+    }
     let count = section.discriminator;
     if count > MAX_METADATA_SECTION_ENTRIES {
         return Err(CodecError::NotImplemented(format!(
@@ -1035,12 +1047,29 @@ mod tests {
     }
 
     #[test]
+    fn opaque_auxiliary_discriminators_are_not_counts() {
+        for number in [
+            super::MetaSectionNumber::Five,
+            super::MetaSectionNumber::Six,
+        ] {
+            let bytes = [0x35, 0xa2, 0x17];
+            let section = super::MetaSection {
+                number,
+                discriminator: u32::MAX,
+                payload: View::over_retained(&bytes),
+            };
+            assert!(super::validate_auxiliary_section(&section).is_ok());
+            assert_eq!(section.payload.window(), &bytes);
+        }
+    }
+
+    #[test]
     fn malformed_auxiliary_contents_keep_their_established_section_frame() {
         use cadmpeg_ir::unknown::part::Cause;
 
         for (number, count, payload_len, cause) in [
             (
-                super::ReverseSectionNumber::Six,
+                super::ReverseSectionNumber::Ten,
                 super::MAX_METADATA_SECTION_ENTRIES + 1,
                 0,
                 Cause::Undecoded,

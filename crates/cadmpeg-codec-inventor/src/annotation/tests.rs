@@ -19,8 +19,8 @@ use super::records::{
     edge_selector, frame_row, naming_table, tolerance_feature, trailing_reference, Record, Segment,
     Value, ATTACHMENT, BODY, DATUM_DEFINITION, DATUM_FEATURE, DATUM_FRAME, DATUM_OWNER,
     DIAMETER_LAYOUT, DIAMETER_OWNER, EDGE_ITEM, FACE_SELECTOR, FEATURE_FACE_SELECTOR, FRAME_OWNER,
-    FRAME_ROW, GEOMETRY, GEOMETRY_LINK, HOLE_NOTE_OWNER, HOLE_VALUE, INTENT, LINEAR_OWNER,
-    NAMING_TABLE, PARAMETER, PLANE, SIZE_RELATION, STYLE, TOLERANCE_FEATURE, VALUE,
+    FRAME_ROW, GEOMETRY, GEOMETRY_LINK, HOLE_NOTE_OWNER, HOLE_VALUE, INTENT, LEADER_OWNER,
+    LINEAR_OWNER, NAMING_TABLE, PARAMETER, PLANE, SIZE_RELATION, STYLE, TOLERANCE_FEATURE, VALUE,
 };
 use super::{
     fit, losses, project_segment, tolerance, Label, Malformed, NeedsParameter, Outcome, Selections,
@@ -1203,6 +1203,13 @@ fn every_loss_variant_has_its_note() {
         ),
         (
             Outcome {
+                leaders_native: 1,
+                ..Outcome::default()
+            },
+            InventorLossCode::PmiLeaderNative,
+        ),
+        (
+            Outcome {
                 frames_native: 1,
                 ..Outcome::default()
             },
@@ -1635,4 +1642,25 @@ fn tolerance_feature_refuses_each_departure_from_its_grammar() {
     let mut trailing = bytes.clone();
     trailing.push(0);
     assert!(parse(&trailing).is_err(), "trailing bytes");
+}
+
+#[test]
+fn leader_owner_stays_native_with_a_specific_loss() {
+    let mut fixture = Fixture::dimension(0, 0, 0.0, 0.0);
+    fixture.put(OWNER_AT, LEADER_OWNER, Vec::new());
+    let (annotations, outcome) = run(&fixture, OWNER_AT);
+    assert!(annotations.is_empty());
+    assert_eq!(outcome.leaders_native, 1);
+    assert!(outcome.malformed.is_empty());
+    assert!(has_note(&outcome, InventorLossCode::PmiLeaderNative));
+}
+
+#[test]
+fn unlabelled_leader_record_does_not_create_an_annotation_loss() {
+    let mut fixture = Fixture::dimension(0, 0, 0.0, 0.0);
+    fixture.put(OWNER_AT, LEADER_OWNER, Vec::new());
+    let (annotations, outcome) = run_with(&fixture, &[], &Selections::default());
+    assert!(annotations.is_empty());
+    assert_eq!(outcome.leaders_native, 0);
+    assert!(losses(&outcome).is_empty());
 }
