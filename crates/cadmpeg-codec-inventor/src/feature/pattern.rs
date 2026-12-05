@@ -221,28 +221,13 @@ impl Operands {
         let Some(Operand::Suppression { pairs }) = self.get_for(source, reference) else {
             return Ok(());
         };
-        let count = |number| {
-            let ordinal = slot(source, number)?.record_ordinal()?;
-            let mut records = properties.iter().filter(|record| {
-                record.identity.segment_token == source.identity.segment_token
-                    && record.identity.record_ordinal == ordinal
-            });
-            let record = records.next()?;
-            if records.next().is_some() {
-                return None;
+        let count = |number| match unique_property(source, number, properties)?.kind {
+            PmDcFeaturePropertyKind::RdxVariable { model_value, .. } if model_value > 0 => {
+                Some(model_value)
             }
-            match record.kind {
-                PmDcFeaturePropertyKind::RdxVariable { model_value, .. } if model_value > 0 => {
-                    Some(model_value)
-                }
-                _ => None,
-            }
+            _ => None,
         };
-        let base = if source.save_version_major >= 21 {
-            18
-        } else {
-            12
-        };
+        let base = direction_base(source.save_version_major);
         let first = count(base).ok_or_else(|| {
             CodecError::malformed("Inventor pattern first instance count is unresolved or zero")
         })?;
@@ -697,15 +682,11 @@ fn axis(
     index: &ProjectionIndex<'_>,
     operands: &Operands,
 ) -> Option<super::operation::LinearAxis> {
-    let base = if source.save_version_major >= 21 {
-        18
-    } else {
-        12
-    };
+    let base = direction_base(source.save_version_major);
     let count = count_at(source, base + axis, index)?;
     let spacing = PositiveLength::try_from(length_reference(
         source.identity.segment_token.as_str(),
-        slot(source, base + 2 + axis)?.index(),
+        slot(source, spacing_slot(source, axis))?.index(),
         index,
     )?)
     .ok()?;
@@ -772,10 +753,29 @@ fn direction_base(version: u8) -> usize {
     }
 }
 
+/// Spacing-parameter slot of direction `axis`.
+fn spacing_slot(source: &PmDcPatternFeature, axis: usize) -> usize {
+    direction_base(source.save_version_major) + 2 + axis
+}
+
 /// Spacing-parameter slots of the first and second directions.
 pub(crate) fn spacing_slots(source: &PmDcPatternFeature) -> [usize; 2] {
-    let base = direction_base(source.save_version_major);
-    [base + 2, base + 3]
+    [spacing_slot(source, 0), spacing_slot(source, 1)]
+}
+
+/// The one property record that slot `number` of `source` references.
+fn unique_property<'a>(
+    source: &PmDcPatternFeature,
+    number: usize,
+    properties: &'a [PmDcFeatureProperty],
+) -> Option<&'a PmDcFeatureProperty> {
+    let ordinal = slot(source, number)?.record_ordinal()?;
+    let mut records = properties.iter().filter(|record| {
+        record.identity.segment_token == source.identity.segment_token
+            && record.identity.record_ordinal == ordinal
+    });
+    let record = records.next()?;
+    records.next().is_none().then_some(record)
 }
 
 fn fixed_properties<'a>(property: impl Fn(usize) -> Option<&'a PmDcFeatureProperty>) -> bool {
@@ -829,11 +829,7 @@ fn construction<'a>(
         return None;
     }
     let first = axis(source, 0, index, operands)?;
-    let base = if source.save_version_major >= 21 {
-        18
-    } else {
-        12
-    };
+    let base = direction_base(source.save_version_major);
     let second = if slot(source, base + 1)?.index() == 0 {
         if [3, 5, 7, 9, 11, 13].into_iter().any(|offset| {
             slot(source, base + offset).is_none_or(|reference| reference.index() != 0)
@@ -1040,16 +1036,7 @@ fn stated_computation_mode(
     source: &PmDcPatternFeature,
     properties: &[PmDcFeatureProperty],
 ) -> Option<u32> {
-    let ordinal = slot(source, COMPUTATION_MODE_SLOT)?.record_ordinal()?;
-    let mut records = properties.iter().filter(|record| {
-        record.identity.segment_token == source.identity.segment_token
-            && record.identity.record_ordinal == ordinal
-    });
-    let record = records.next()?;
-    if records.next().is_some() {
-        return None;
-    }
-    computation_mode(record)
+    computation_mode(unique_property(source, COMPUTATION_MODE_SLOT, properties)?)
 }
 
 pub(crate) fn native_losses<'a>(
@@ -1072,33 +1059,42 @@ pub(crate) fn native_losses<'a>(
         .map(|(node, _)| node.record.as_str())
         .collect::<HashSet<_>>();
     sources
-        .filter(|source| source.family == PmDcPatternFamily::Rectangular)
-        .filter_map(|source| {
-            let mode = stated_computation_mode(source, properties);
-            if projected.contains(source.id().as_str()) {
-                return mode.filter(|mode| *mode != 0).map(|mode| {
-                    crate::loss::InventorLossCode::FeatureRectangularPatternComputationAssumed.note(
-                        format!(
-                            "Rectangular pattern {} has computation mode {mode}; its instances are read as translated copies of the seeds, as in computation mode 0.",
-                            source.id()
-                        ),
-                    )
-                });
-            }
-            let reason = match mode {
+        .filter(|source| {
+            source.family == PmDcPatternFamily::Rectangular
+                && !projected.contains(source.id().as_str())
+        })
+        .map(|source| {
+            let reason = match stated_computation_mode(source, properties) {
                 Some(mode) if mode > COMPUTATION_MODE_MAX => {
                     format!("computation mode {mode} has no construction rule")
                 }
                 _ => "construction operands are unresolved".to_owned(),
             };
-            Some(
-                crate::loss::InventorLossCode::FeatureRectangularPatternOperandsNative.note(
-                    format!("Rectangular pattern {} stays native: {reason}.", source.id()),
-                ),
-            )
+            crate::loss::InventorLossCode::FeatureRectangularPatternOperandsNative.note(format!(
+                "Rectangular pattern {} stays native: {reason}.",
+                source.id()
+            ))
         })
         .collect()
 }
 
+/// The assumption note of a stated rectangular pattern whose computation mode
+/// is nonzero.
+pub(crate) fn computation_assumed_loss(
+    source: &PmDcPatternFeature,
+    properties: &[PmDcFeatureProperty],
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    if source.family != PmDcPatternFamily::Rectangular {
+        return None;
+    }
+    let mode = stated_computation_mode(source, properties)?;
+    (mode != 0).then(|| {
+        crate::loss::InventorLossCode::FeatureRectangularPatternComputationAssumed.note(format!(
+            "Rectangular pattern {} has computation mode {mode}; its instances are read as translated copies of the seeds, as in computation mode 0, with the direction spacing as the pitch between adjacent instances.",
+            source.id()
+        ))
+    })
+}
+
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

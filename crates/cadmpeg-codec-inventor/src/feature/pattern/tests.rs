@@ -276,6 +276,51 @@ fn pattern_signature(operation: &Operation) -> serde_json::Value {
         "spacing": spacing.get(), "count": count, "symmetric": symmetric, "second": second, "omitted": omitted })
 }
 
+/// The raw and read spacing parameters of the fixture, at ordinals 70 and 71.
+fn spacing_parameters(
+    spacings: [f64; 2],
+) -> [(crate::design::PmDcParameter, crate::design::ReadParameter); 2] {
+    [(70, spacings[0]), (71, spacings[1])].map(|(ordinal, spacing)| {
+        let raw = raw_parameter(ordinal);
+        let read = neutral_parameter(
+            &raw,
+            ParameterValue::Length(Length::new(spacing).expect("valid synthetic pattern fixture")),
+        );
+        (raw, read)
+    })
+}
+
+/// A fixed-spacing pattern projected through [`super::project`], with the
+/// property records and the raw and read spacing parameters of its fixture.
+pub(crate) struct ProjectedPattern {
+    pub(crate) source: PmDcPatternFeature,
+    pub(crate) operation: Operation,
+    pub(crate) properties: Vec<PmDcFeatureProperty>,
+    pub(crate) parameters: Vec<crate::design::PmDcParameter>,
+    pub(crate) reads: Vec<crate::design::ReadParameter>,
+}
+
+/// The fixture pattern of segment major `version`, with a second direction
+/// when `second` is true and computation mode `mode`, projected with spacings
+/// 6 and 4.
+pub(crate) fn projected_pattern(version: u8, second: bool, mode: u32) -> ProjectedPattern {
+    let source = pattern(version, second);
+    let mut properties = Vec::new();
+    let operation = project_fixture(&source, |_, _, stated| {
+        set_computation_mode(stated, mode);
+        properties.clone_from(stated);
+    })
+    .expect("fixed-spacing pattern projects");
+    let (parameters, reads) = spacing_parameters([6.0, 4.0]).into_iter().unzip();
+    ProjectedPattern {
+        source,
+        operation,
+        properties,
+        parameters,
+        reads,
+    }
+}
+
 fn project_fixture(
     source: &PmDcPatternFeature,
     change: impl FnOnce(&mut Operands, &mut history::History, &mut Vec<PmDcFeatureProperty>),
@@ -345,21 +390,7 @@ fn project_fixture_with_spacings(
             },
         ),
     ];
-    let raw = [raw_parameter(70), raw_parameter(71)];
-    let neutral = [
-        neutral_parameter(
-            &raw[0],
-            ParameterValue::Length(
-                Length::new(spacings[0]).expect("valid synthetic pattern fixture"),
-            ),
-        ),
-        neutral_parameter(
-            &raw[1],
-            ParameterValue::Length(
-                Length::new(spacings[1]).expect("valid synthetic pattern fixture"),
-            ),
-        ),
-    ];
+    let (raw, neutral): (Vec<_>, Vec<_>) = spacing_parameters(spacings).into_iter().unzip();
     let transform = Located::new(
         crate::sketch::PmDcTransformPayload {
             save_version_major: source.save_version_major,
@@ -615,8 +646,7 @@ fn project_fixture_with_spacings(
         },
         &properties,
     )
-    .iter()
-    .all(|loss| loss.code.local_code() != "feature.rectangular-pattern-operands-native"));
+    .is_empty());
     for number in 0..source.property_slots.len() {
         let mut payload = (**source).clone();
         payload.property_slots[number] =
@@ -1568,26 +1598,36 @@ fn integer_count_and_computation_words_must_agree() {
     }
 }
 
-/// The slot-2 computation-mode variable of the fixture, with equal nominal and
-/// model words `mode`.
-fn computation_mode_property(mode: u32) -> PmDcFeatureProperty {
+/// The slot-2 integer variable of the fixture, with nominal word `nominal`
+/// and model word `model`.
+fn computation_words(nominal: u32, model: u32) -> PmDcFeatureProperty {
     test_property(
         82,
         PmDcFeaturePropertyKind::RdxVariable {
             name: String::new(),
             name_value: 0,
-            nominal_value: mode,
-            model_value: mode,
+            nominal_value: nominal,
+            model_value: model,
         },
     )
 }
 
-fn set_computation_mode(properties: &mut [PmDcFeatureProperty], mode: u32) {
+/// The slot-2 computation-mode variable of the fixture, with equal nominal and
+/// model words `mode`.
+fn computation_mode_property(mode: u32) -> PmDcFeatureProperty {
+    computation_words(mode, mode)
+}
+
+fn set_computation_variable(properties: &mut [PmDcFeatureProperty], variable: PmDcFeatureProperty) {
     let record = properties
         .iter_mut()
         .find(|record| record.identity.record_ordinal == 82)
         .expect("computation-mode variable");
-    *record = computation_mode_property(mode);
+    *record = variable;
+}
+
+fn set_computation_mode(properties: &mut [PmDcFeatureProperty], mode: u32) {
+    set_computation_variable(properties, computation_mode_property(mode));
 }
 
 #[test]
@@ -1628,38 +1668,38 @@ fn nonzero_computation_modes_project_one_direction_with_the_assumed_loss() {
             assert!(!symmetric);
             let nodes = [Node::feature(&source.identity, source.id(), 0, None).expect("node")];
             let operations = std::collections::BTreeMap::from([(source.id(), feature.clone())]);
-            let losses = native_losses(
-                std::iter::once(&source),
-                Nodes {
-                    nodes: &nodes,
-                    operations: &operations,
-                },
-                &[computation_mode_property(mode)],
-            );
-            assert_eq!(losses.len(), 1);
-            assert_eq!(
-                losses[0].code,
-                crate::loss::InventorLossCode::FeatureRectangularPatternComputationAssumed.kind()
-            );
-            assert!(losses[0]
-                .message
-                .contains(&format!("computation mode {mode}")));
             assert!(native_losses(
                 std::iter::once(&source),
                 Nodes {
                     nodes: &nodes,
                     operations: &operations,
                 },
-                &[computation_mode_property(0)],
+                &[computation_mode_property(mode)],
             )
             .is_empty());
+            let loss = computation_assumed_loss(&source, &[computation_mode_property(mode)])
+                .expect("assumed computation loss");
+            assert_eq!(
+                loss.code,
+                crate::loss::InventorLossCode::FeatureRectangularPatternComputationAssumed.kind()
+            );
+            assert!(loss.message.contains(&format!("computation mode {mode}")));
+            assert!(loss
+                .message
+                .contains("direction spacing as the pitch between adjacent instances"));
+            assert!(computation_assumed_loss(&source, &[computation_mode_property(0)]).is_none());
         }
     }
+    let source = pattern(19, false);
+    let mut payload = (*source).clone();
+    payload.family = PmDcPatternFamily::Mirror;
+    let mirror = Located::new(payload, source.identity.type_id.clone(), segment(), 20);
+    assert!(computation_assumed_loss(&mirror, &[computation_mode_property(2)]).is_none());
 }
 
 #[test]
 fn unread_computation_modes_keep_the_pattern_native_and_name_the_mode() {
-    for mode in [3, 7] {
+    for mode in [3, 7, u32::MAX] {
         let source = pattern(19, false);
         assert!(project_fixture(&source, |_, _, properties| {
             set_computation_mode(properties, mode);
@@ -1680,39 +1720,60 @@ fn unread_computation_modes_keep_the_pattern_native_and_name_the_mode() {
             .contains(&format!("computation mode {mode} has no construction rule")));
     }
     let source = pattern(19, false);
-    let unresolved = native_losses(
-        std::iter::once(&source),
-        Nodes::EMPTY,
-        &[computation_mode_property(0)],
-    );
-    assert!(unresolved[0]
-        .message
-        .contains("construction operands are unresolved"));
+    for (nominal, model) in [(1, 2), (2, 1), (0, 1)] {
+        assert!(project_fixture(&source, |_, _, properties| {
+            set_computation_variable(properties, computation_words(nominal, model));
+        })
+        .is_none());
+    }
+    for properties in [
+        vec![computation_mode_property(0)],
+        vec![computation_words(1, 2)],
+        vec![computation_words(3, 4)],
+        Vec::new(),
+    ] {
+        let unresolved = native_losses(std::iter::once(&source), Nodes::EMPTY, &properties);
+        assert_eq!(unresolved.len(), 1);
+        assert_eq!(
+            unresolved[0].code,
+            crate::loss::InventorLossCode::FeatureRectangularPatternOperandsNative.kind()
+        );
+        assert!(unresolved[0]
+            .message
+            .contains("construction operands are unresolved"));
+        assert!(!unresolved[0].message.contains("computation mode"));
+    }
 }
 
 #[test]
 fn nonzero_computation_modes_keep_suppression_and_the_second_direction() {
-    let feature = project_fixture(&pattern(19, true), |operands, _, properties| {
-        set_computation_mode(properties, 2);
-        operands.records.insert(
-            ("generated".into(), 81),
-            Some(Operand::Suppression {
-                pairs: vec![[2, 1]],
-            }),
-        );
-    })
-    .expect("two-direction pattern with a suppression projects");
-    let Operation::Pattern {
-        law: PatternLaw::Linear {
-            second, omitted, ..
-        },
-        ..
-    } = feature
-    else {
-        panic!("linear pattern")
-    };
-    assert_eq!(second.expect("second direction").count, 2);
-    assert_eq!(omitted, [[1, 0]]);
+    for version in [19, 23, 29] {
+        for mode in [1, 2] {
+            let feature = project_fixture(&pattern(version, true), |operands, _, properties| {
+                set_computation_mode(properties, mode);
+                operands.records.insert(
+                    ("generated".into(), 81),
+                    Some(Operand::Suppression {
+                        pairs: vec![[2, 1]],
+                    }),
+                );
+            })
+            .expect("two-direction pattern with a suppression projects");
+            let Operation::Pattern {
+                law: PatternLaw::Linear {
+                    second, omitted, ..
+                },
+                ..
+            } = feature
+            else {
+                panic!("linear pattern")
+            };
+            let second = second.expect("second direction");
+            assert_eq!(second.count, 2);
+            assert_eq!(second.spacing.get(), 4.0);
+            assert_eq!(omitted, [[1, 0]]);
+        }
+    }
 }
 
 #[test]

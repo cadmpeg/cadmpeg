@@ -38,6 +38,7 @@ pub(super) fn project(
     let arrangements = cadmpeg_ir::design::regions::Arrangements::default();
     let records = cadmpeg_core::decode::unique_index(records.iter().map(|r| (r.id(), r)));
     let patterns = cadmpeg_core::decode::unique_index(patterns.iter().map(|r| (r.id(), r)));
+    let property_records = properties;
     let properties = cadmpeg_core::decode::unique_index(properties.iter().map(|property| {
         (
             (
@@ -187,11 +188,16 @@ pub(super) fn project(
                     .copied()
                     .cloned()
             };
-            bind_pattern_pitches(
+            if bind_pattern_pitches(
                 &mut definition.operation,
                 crate::feature::pattern::spacing_slots(pattern),
                 &binding,
-            );
+            ) {
+                losses.extend(crate::feature::pattern::computation_assumed_loss(
+                    pattern,
+                    property_records,
+                ));
+            }
         }
         target.definition = definition;
         if partial {
@@ -316,17 +322,17 @@ fn bind_operands(
 }
 
 /// Binds the pitch of each linear pattern run to the spacing parameter of its
-/// direction slot.
+/// direction slot. Returns whether `operation` states a linear pattern.
 fn bind_pattern_pitches(
     operation: &mut FeatureOperation,
     slots: [usize; 2],
     binding: &impl Fn(usize) -> Option<cadmpeg_ir::design::ids::ParameterId>,
-) {
+) -> bool {
     let FeatureOperation::Pattern(pattern) = operation else {
-        return;
+        return false;
     };
     let PatternLayout::Linear(layout) = &mut pattern.layout else {
-        return;
+        return false;
     };
     for (run, slot) in [Some(&mut layout.first), layout.second.as_mut()]
         .into_iter()
@@ -341,6 +347,7 @@ fn bind_pattern_pitches(
             }
         }
     }
+    true
 }
 
 type Projected<T> = Result<T, &'static str>;
