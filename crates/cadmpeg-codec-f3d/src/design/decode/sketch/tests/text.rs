@@ -109,7 +109,7 @@ fn txt_tag_font_weight_is_retained_without_a_neutral_weight_assignment() {
         .unwrap();
         assert_eq!(text.font_weight, weight);
         assert_eq!(text.raw_bytes.as_ref(), bytes);
-        assert!(cadmpeg_ir::sketches::SketchFontWeight::try_from(text.font_weight).is_err());
+        assert!(!crate::design::sketches::text_admits(&text));
     }
 }
 

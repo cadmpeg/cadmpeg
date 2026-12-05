@@ -6,7 +6,6 @@ use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::eval::{admission::EvaluationAdmission, model_surface_point_by_id};
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve};
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
@@ -23,6 +22,7 @@ use cadmpeg_ir::topology::{
     BodyKind, Coedge, Edge, EdgeCarrier, IncreasingParameterInterval, LoopBoundary, LoopRing,
     PcurveUse, Point, Sense, Vertex,
 };
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::CadIr;
 

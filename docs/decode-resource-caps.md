@@ -174,7 +174,7 @@ enrichment. Report the skip as a loss. The enrichment that is built is still
 charged through `retain_bytes`, which can refuse. Do not use the query to
 size, truncate, or skip mandatory output.
 
-F3D history binding is the first user. `decode_design_graph` reads the
+The F3D design history decoder reads the
 availability once and passes it to the history decoder.
 `admit_history_binding` subtracts an estimate for each history stream
 (changed record slots times `HISTORY_RETAINED_BYTES_PER_CHANGED_SLOT`, the

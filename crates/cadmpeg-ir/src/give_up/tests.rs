@@ -142,7 +142,7 @@ fn gone(ir: &CadIr, seed: &str, outcome: &Outcome) -> BTreeSet<String> {
 
 fn holds(ir: &CadIr, id: &str) -> bool {
     ir.references_from(References::default())
-        .held
+        .ids
         .contains_key(id)
 }
 
@@ -151,7 +151,7 @@ fn holds(ir: &CadIr, id: &str) -> bool {
 #[track_caller]
 fn assert_closed(ir: &CadIr, seed: &str, outcome: &Outcome) {
     let gone = gone(ir, seed, outcome);
-    let names: Vec<String> = crate::validate::validate_neutral(ir, Vec::new())
+    let names: Vec<String> = crate::validate::validate_neutral(ir)
         .expect("validation runs")
         .findings
         .into_iter()
@@ -372,7 +372,7 @@ fn a_given_up_face_marks_its_shell_and_a_given_up_region_marks_its_body() {
 fn feature(name: &str, operation: serde_json::Value) -> Feature {
     Feature {
         unstated: None,
-        id: crate::features::FeatureId::mint(format!("test:design:feature#{name}")).unwrap(),
+        id: crate::design::ids::FeatureId::mint(format!("test:design:feature#{name}")).unwrap(),
         name: None,
         suppressed: None,
         definition: FeatureDefinition {
@@ -418,7 +418,7 @@ fn a_feature_whose_operation_names_a_lost_record_states_its_operation_unresolved
         }),
     );
     let mut other = plane.clone();
-    other.id = crate::features::FeatureId::mint("test:design:feature#other").unwrap();
+    other.id = crate::design::ids::FeatureId::mint("test:design:feature#other").unwrap();
     let native = feature(
         "native",
         json!({"kind": "native", "value": {
@@ -432,6 +432,7 @@ fn a_feature_whose_operation_names_a_lost_record_states_its_operation_unresolved
     );
     ir.design.features = vec![base.clone(), plane.clone(), other.clone(), native.clone()];
     let container = crate::design::container::Container::Ordered {
+        name: None,
         id: crate::design::ids::ContainerId::mint("test:design:container#timeline").unwrap(),
         kind: crate::design::container::OrderedKind::Timeline,
         members: vec![
@@ -1055,7 +1056,7 @@ fn a_cache_that_names_a_lost_record_is_cleared_and_the_construction_stays() {
 
 /// Each Error finding of `ir`, by rule and record.
 fn errors(ir: &CadIr) -> BTreeSet<(String, Option<String>)> {
-    crate::validate::validate_neutral(ir, Vec::new())
+    crate::validate::validate_neutral(ir)
         .expect("validation runs")
         .findings
         .into_iter()
@@ -1103,7 +1104,7 @@ fn findings(
     ir: &CadIr,
     checks: &[crate::report::check::Check],
 ) -> BTreeSet<(String, Option<String>)> {
-    crate::validate::validate_neutral(ir, Vec::new())
+    crate::validate::validate_neutral(ir)
         .expect("validation runs")
         .findings
         .into_iter()
@@ -1433,7 +1434,7 @@ fn a_carrier_a_delta_leaves_with_no_user_is_dropped() {
     );
     assert!(!outcome.dropped.contains(carrier.id.as_str()));
     assert!(delta(&ir).records.surfaces.is_empty());
-    let naming: Vec<String> = crate::validate::validate_neutral(&ir, Vec::new())
+    let naming: Vec<String> = crate::validate::validate_neutral(&ir)
         .expect("validation runs")
         .findings
         .into_iter()
@@ -1445,7 +1446,7 @@ fn a_carrier_a_delta_leaves_with_no_user_is_dropped() {
 
 /// The validation findings on resolved states.
 fn resolved_findings(ir: &CadIr) -> BTreeSet<String> {
-    crate::validate::validate_neutral(ir, Vec::new())
+    crate::validate::validate_neutral(ir)
         .expect("validation runs")
         .findings
         .into_iter()
@@ -1596,8 +1597,8 @@ fn names_by_holder(
 ) -> BTreeMap<(Arena, String), BTreeSet<String>> {
     let references = ir.references_from(references);
     let mut names: BTreeMap<(Arena, String), BTreeSet<String>> = BTreeMap::new();
-    for (target, slots) in &references.named_by {
-        for slot in slots {
+    for (target, &index) in &references.ids {
+        for slot in &references.named_by[index] {
             let holder = &references.holders[*slot];
             if holder.1 != *target {
                 names
@@ -1735,23 +1736,9 @@ fn cube_with_model_records() -> CadIr {
     ir
 }
 
-/// The holders of `names` whose arena the CADIR wire carries.
-fn on_the_wire(
-    names: BTreeMap<(Arena, String), BTreeSet<String>>,
-) -> BTreeMap<(Arena, String), BTreeSet<String>> {
-    names
-        .into_iter()
-        .filter(|((arena, _), _)| match arena {
-            Arena::Home { home, field } => !super::wire_omitted(home, field),
-            Arena::Native { .. } => true,
-        })
-        .collect()
-}
-
 /// The typed walk of a record names each id that the walk of its JSON,
 /// typed by the CADIR schema, names, other than the record's own, and no
-/// other (§3.3). A record of an arena the wire omits, which the schema
-/// does not type, names the ids of its typed references.
+/// other (§3.3).
 #[test]
 fn the_typed_walk_names_what_the_schema_walk_names() {
     use super::{NativeLinks, References, Walk};
@@ -1760,7 +1747,6 @@ fn the_typed_walk_names_what_the_schema_walk_names() {
     assert_eq!(Walk::of("model", "product_definitions"), Walk::Typed);
     assert_eq!(Walk::of("model", "colliders"), Walk::Typed);
     assert_eq!(Walk::of("model", "pmi"), Walk::Json);
-    assert_eq!(Walk::of("model", "features"), Walk::Typed);
 
     let mut pointless = crate::examples::unit_cube().unwrap();
     let point = pointless.geometry.points.remove(0).id;
@@ -1772,11 +1758,6 @@ fn the_typed_walk_names_what_the_schema_walk_names() {
             "cube without a point",
             pointless,
             Some(point.as_str().to_owned()),
-        ),
-        (
-            "cube with a feature",
-            crate::examples::unit_cube_with_feature().unwrap(),
-            None,
         ),
         (
             "directed subd sum",
@@ -1807,7 +1788,7 @@ fn the_typed_walk_names_what_the_schema_walk_names() {
         let typed = walk(References::new(NativeLinks::Unread));
         let schema = walk(References::json_walk(NativeLinks::Unread));
         assert!(!typed.is_empty(), "{label}");
-        assert_eq!(on_the_wire(typed), on_the_wire(schema), "{label}");
+        assert_eq!(typed, schema, "{label}");
     }
 
     let model = names_by_holder(

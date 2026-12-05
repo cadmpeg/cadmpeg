@@ -22804,7 +22804,6 @@ kind = "slot"
 section = "3.1"
 anchor = "A `Bend` scope owns one `BendAngle` parameter"
 note = "Ordered reference roles for Bend angular inputs."
-parsed_by = "crates/cadmpeg-codec-f3d/src/design/feature_project/bend_lines.rs"
 
 [[record.field]]
 name = "construction_group"
@@ -26510,6 +26509,34 @@ anchor = "a row-major rigid transform of sixteen little-endian f64 values at off
 offset = 176
 size = 267
 note = "The remaining fixed scope tail ends at the paired class-261 header."
+
+[[record]]
+name = "new_component_group_prefix"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/new_component.rs"
+kind = "byte"
+section = "3.1"
+anchor = "The plain-reference new-component group has type GUID"
+size = 36
+note = "The prefix ends after the local occurrence-step reference; the group continues."
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "Fourteen zero bytes follow its eleven-byte indexed header"
+
+[[record.gap]]
+offset = 11
+size = 14
+note = "The bytes before the occurrence-step reference are zero."
+
+[[record.field]]
+name = "step_reference"
+offset = 25
+type = "bytes[11]"
+source = "spec"
+anchor = "a marked local reference to its occurrence step starts at offset 25"
 
 [[record]]
 name = "derived_instance_relation_310_57"

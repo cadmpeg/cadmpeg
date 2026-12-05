@@ -80,7 +80,8 @@ fn a_property_bound_to_a_named_constraint_is_a_neutral_expression() {
 #[test]
 fn a_reference_to_a_sheet_alias_names_the_cell_parameter() {
     let ir = decode(SHEET_BOUND);
-    let sheet = cadmpeg_ir::features::FeatureId::mint("fcstd:design:feature#Parameters").unwrap();
+    let sheet =
+        cadmpeg_ir::design::ids::FeatureId::mint("fcstd:design:feature#Parameters").unwrap();
     let cell = ir
         .design
         .parameters
@@ -794,7 +795,7 @@ fn driven_constraint_keeps_its_source_expression_on_the_named_native_object() {
         .design
         .features
         .iter()
-        .find(|feature| feature.name.as_deref() == Some("Sketch"))
+        .find(|feature| crate::test_support::of_object(feature, "Sketch"))
         .unwrap();
     assert_eq!(
         feature

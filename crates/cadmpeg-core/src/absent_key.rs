@@ -115,6 +115,7 @@ fn named(field: &str, error: &dyn std::fmt::Display) -> String {
 /// let refusal = serde_json::from_str::<Wire>(r#"{"label": null}"#).unwrap_err();
 /// assert!(refusal.to_string().starts_with("label: this key states a value"));
 /// ```
+#[doc(hidden)]
 #[macro_export]
 macro_rules! named_optional_field {
     ($vis:vis $name:ident, $value:ty, $field:literal) => {

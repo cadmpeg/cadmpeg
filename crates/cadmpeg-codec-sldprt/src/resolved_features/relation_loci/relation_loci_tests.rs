@@ -14,10 +14,10 @@ use crate::records::{
     SketchRelationKind,
 };
 use crate::resolved_features::transforms::ProfileAxis;
-use cadmpeg_ir::features::ParameterId;
+use cadmpeg_ir::design::ids::ParameterId;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use std::collections::{BTreeMap, HashMap};
 mod direct_points;
 mod relation_geometry;
