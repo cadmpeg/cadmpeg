@@ -112,6 +112,7 @@ pub(super) struct Read<'a> {
     pub(super) index: &'a Index<'a>,
     pub(super) features: &'a BTreeSet<FeatureId>,
     scope: Scope<'a>,
+    model_faces: HashMap<String, Vec<cadmpeg_ir::ids::FaceId>>,
     sketch_entities: HashMap<&'a str, Option<PickTarget>>,
     sketches: BTreeSet<&'a SketchId>,
     entity_ids: BTreeSet<&'a SketchEntityId>,
@@ -458,6 +459,7 @@ impl<'a> Read<'a> {
             index,
             features,
             scope,
+            model_faces: HashMap::new(),
             sketch_entities: unique(planar.chain(spatial)),
             sketches: sketches.records.iter().map(|sketch| &sketch.id).collect(),
             entity_ids: sketches.entities.iter().map(|entity| &entity.id).collect(),
@@ -762,6 +764,37 @@ impl<'a> Read<'a> {
         }
     }
 
+    pub(super) fn bind_model_faces(
+        &mut self,
+        faces: &[cadmpeg_ir::topology::Face],
+        histories: &HashMap<String, String>,
+    ) {
+        for (scope, history) in histories {
+            let Some(source) = crate::history::face_resolution::historical_brep_source(history)
+            else {
+                continue;
+            };
+            self.index_faces(scope, source, faces);
+        }
+    }
+
+    fn index_faces(&mut self, scope: &str, source: &str, faces: &[cadmpeg_ir::topology::Face]) {
+        self.model_faces.insert(
+            scope.to_owned(),
+            faces
+                .iter()
+                .filter(|face| {
+                    face.id
+                        .as_str()
+                        .strip_prefix("f3d:brep/")
+                        .and_then(|tail| tail.strip_prefix(source))
+                        .is_some_and(|tail| tail.starts_with('/'))
+                })
+                .map(|face| face.id.clone())
+                .collect(),
+        );
+    }
+
     /// The picks of the members of `group`.
     pub(super) fn members(
         &self,
@@ -771,8 +804,41 @@ impl<'a> Read<'a> {
         group
             .members()
             .iter()
-            .map(|member| self.pick(scope, member.value))
+            .map(|member| {
+                let mut pick = self.pick(scope, member.value);
+                if group.extrude_face_role()
+                    == Some(
+                        crate::records::topology::extrude_selection::DesignExtrudeFaceRole::Start,
+                    )
+                {
+                    pick.resolved = self
+                        .start_face(scope, member.value)
+                        .map(|face| vec![cadmpeg_ir::design::refs::EntityRef::Face(face)]);
+                }
+                pick
+            })
             .collect()
+    }
+
+    fn start_face(
+        &self,
+        scope: &'a DesignParameterScope,
+        record: u32,
+    ) -> Option<cadmpeg_ir::ids::FaceId> {
+        let operand = self.face(scope, record)?;
+        if operand.recipe_kind != crate::records::recipes::ConstructionRecipeKind::BoundedFace {
+            return None;
+        }
+        let [slot] = operand.resolved_face_slots.as_slice() else {
+            return None;
+        };
+        Self::input(
+            scope,
+            scope.previous_history_state_id()?,
+            DesignGroupEntity::Face,
+            *slot,
+        )?;
+        unique_model_face(self.model_faces.get(&scope.id)?, *slot)
     }
 
     /// The selection of the members of `group`. Where the members select more
@@ -789,7 +855,7 @@ impl<'a> Read<'a> {
             Picks::Named(seeds) => seeds,
             _ => return None,
         };
-        let together = Members::new(Self::together(scope, group))
+        let together = Members::new(self.together(scope, group))
             .ok()
             .filter(|together| !together.as_slice().is_empty());
         let picks = match together {
@@ -814,6 +880,7 @@ impl<'a> Read<'a> {
     /// The entities that the members of `group` select together, where they are
     /// more than the entities that its members select each.
     fn together(
+        &self,
         scope: &'a DesignParameterScope,
         group: &DesignConstructionOperandGroup,
     ) -> Vec<Picked> {
@@ -830,6 +897,16 @@ impl<'a> Read<'a> {
             .map(|slot| {
                 let held = Self::input(scope, selected.state_id, selected.entity, *slot)?;
                 Some(Picked {
+                    resolved: (selected.entity == DesignGroupEntity::Face
+                        && group.extrude_face_role().is_some()
+                        && group.members().iter().all(|member| {
+                            self.face(scope, member.value).is_some_and(|operand| {
+                                operand.recipe_kind == crate::records::recipes::ConstructionRecipeKind::BoundedFace
+                            })
+                        }))
+                    .then(|| unique_model_face(self.model_faces.get(&scope.id)?, *slot))
+                    .flatten()
+                    .map(|face| vec![cadmpeg_ir::design::refs::EntityRef::Face(face)]),
                     witness: Some(held.witness.clone()),
                     ..selections::picked(PickTarget::Native { within: None })
                 })
@@ -1389,4 +1466,141 @@ pub(super) fn named(target: PickTarget, record: impl Into<i64>) -> Picked {
 pub(super) fn record<O: MemberOrder>(name: impl Into<i64>) -> Selection<O> {
     let pick = named(PickTarget::Native { within: None }, name);
     selections::selection(vec![pick]).unwrap_or_else(|_| selections::unread())
+}
+
+fn unique_model_face(
+    faces: &[cadmpeg_ir::ids::FaceId],
+    slot: i64,
+) -> Option<cadmpeg_ir::ids::FaceId> {
+    let mut matching = faces
+        .iter()
+        .filter(|face| crate::history::body_closures::stable_ref(face.as_str()) == Some(slot));
+    let face = matching.next()?;
+    matching.next().is_none().then(|| face.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unique_model_face;
+    use cadmpeg_ir::ids::FaceId;
+
+    #[test]
+    fn historical_face_slot_requires_one_model_identity() {
+        let face = |id| FaceId::mint(id).unwrap();
+        let a = face("f3d:brep/a:entity#7");
+        let b = face("f3d:brep/b:entity#7");
+        assert_eq!(
+            unique_model_face(std::slice::from_ref(&a), 7),
+            Some(a.clone())
+        );
+        assert_eq!(unique_model_face(std::slice::from_ref(&a), 8), None);
+        assert_eq!(unique_model_face(&[], 7), None);
+        assert_eq!(unique_model_face(&[a, b], 7), None);
+    }
+}
+
+#[cfg(test)]
+mod start_face_tests {
+    use super::*;
+    use crate::design_v11::body::tests::{face_operand, group, scope, state, Document};
+    use crate::records::feature::scope::{DesignExtrudeScope, DesignScopePayload};
+    use crate::records::topology::construction::DesignConstructionOperandRole;
+    use crate::records::topology::extrude_selection::{
+        DesignExtrudeFaceEncoding, DesignExtrudeFaceRole,
+    };
+    use cadmpeg_ir::design::selection::Picks;
+    use cadmpeg_ir::ids::FaceId;
+
+    #[test]
+    fn start_face_resolution_keeps_the_preceding_witness_and_native_name() {
+        let mut stored = scope(DesignScopePayload::Extrude(Some(
+            DesignExtrudeScope::default(),
+        )));
+        stored
+            .try_edit(|draft| {
+                draft.previous_history_state_id = Some(4);
+                draft.layout_fixture_tail();
+            })
+            .unwrap();
+        stored.input_states = vec![state(
+            4,
+            vec![DesignInputEntity {
+                entity: DesignGroupEntity::Face,
+                slot: 7,
+                witness: Witness::default(),
+                reversed: false,
+            }],
+        )];
+        let mut missing = stored.clone();
+        missing.input_states.clear();
+        let mut document = Document::new([stored, missing]);
+        document
+            .records
+            .design_face_operands
+            .push(face_operand(121, 7));
+        let mut start = group(1, 120, &[121], DesignOperandRole::FACES);
+        start.operand_role = DesignConstructionOperandRole::ExtrudeFaces {
+            encoding: DesignExtrudeFaceEncoding::Faces,
+            usage: DesignExtrudeFaceRole::Start,
+        };
+        let root = crate::tree::file_root_id();
+        let definitions = BTreeMap::from([(String::new(), root.clone())]);
+        let spanned = BTreeSet::from([root.clone()]);
+        let places = crate::design_v11::joint::Places::new(
+            &[],
+            &[],
+            crate::design::assembly::operand_keys::OperandKeys::new(&[], &[], &[]),
+        );
+        let ids = BTreeSet::new();
+        let index = Index::new(
+            &document.records,
+            &document.ir.model.assets,
+            None,
+            (&document.ir.geometry.bodies, &document.ir.geometry.subds),
+        );
+        let mut read = Read::new(
+            &index,
+            &document.sketches,
+            &ids,
+            Scope {
+                definition: &root,
+                spanned: &spanned,
+                definitions: &definitions,
+                places: &places,
+                inserted: None,
+            },
+        );
+        let scope = &document.records.design_parameter_scopes[0];
+        let a = FaceId::mint("f3d:brep/a:entity#7").unwrap();
+        let b = FaceId::mint("f3d:brep/b:entity#7").unwrap();
+        for (faces, expected) in [
+            (vec![a.clone()], Some(a.clone())),
+            (vec![], None),
+            (vec![a.clone(), b], None),
+            (vec![FaceId::mint("f3d:brep/a:entity#8").unwrap()], None),
+        ] {
+            read.model_faces.insert(scope.id.clone(), faces);
+            let selection: cadmpeg_ir::design::selection::SetSelection =
+                read.group_selection(scope, &start).unwrap();
+            let Picks::Named(members) = selection.picks else {
+                panic!("expected named picks")
+            };
+            let pick = &members.as_slice()[0];
+            assert_eq!(
+                pick.resolved,
+                expected.map(|face| vec![cadmpeg_ir::design::refs::EntityRef::Face(face)])
+            );
+            assert_eq!(pick.witness, Some(Witness::default()));
+            assert!(pick.native.is_some());
+        }
+        read.model_faces.insert(scope.id.clone(), vec![a]);
+        assert!(read
+            .start_face(&document.records.design_parameter_scopes[1], 121)
+            .is_none());
+        start.operand_role = DesignConstructionOperandRole::ExtrudeFaces {
+            encoding: DesignExtrudeFaceEncoding::Faces,
+            usage: DesignExtrudeFaceRole::Termination,
+        };
+        assert!(read.members(scope, &start)[0].resolved.is_none());
+    }
 }
