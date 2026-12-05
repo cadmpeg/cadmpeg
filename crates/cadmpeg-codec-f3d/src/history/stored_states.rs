@@ -337,8 +337,8 @@ impl StateDecoder<'_> {
         let kept = current
             .iter()
             .filter_map(|body| graph.get(body).cloned())
-            .collect();
-        Ok(self.records(ctx, brep, kept)?.map(|records| {
+            .collect::<Vec<_>>();
+        Ok(self.records(ctx, brep, &kept)?.map(|records| {
             (
                 Head {
                     bodies,
@@ -381,7 +381,7 @@ impl StateDecoder<'_> {
                 kept.push(body.id.clone());
             }
         }
-        self.records(ctx, brep, kept)
+        self.records(ctx, brep, &kept)
     }
 
     /// The id that the body `body` of a decoded graph takes in the model
@@ -428,7 +428,7 @@ impl StateDecoder<'_> {
         &self,
         ctx: &DecodeContext<'_>,
         mut brep: Brep,
-        kept: Vec<BodyId>,
+        kept: &[BodyId],
     ) -> Result<Result<StateRecords, String>, CodecError> {
         brep.retain_bodies(ctx, kept)?;
         if let Some(namespace) = self.blob.namespace {
