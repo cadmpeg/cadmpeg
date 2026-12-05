@@ -162,12 +162,12 @@ fn write_source_cell(payload: &mut [u8], source: usize, identity: u32, token: u1
 
 const TEN_SCALAR_VALUES: [f64; 10] = [0.0, 0.0, 0.0, 0.025, 0.01, -0.02, 0.03, 0.0, 0.0, -1.0];
 
-fn ten_scalar_axis() -> Option<(u32, Point3, Vector3)> {
-    Some((
+fn ten_scalar_axis() -> (u32, Point3, Vector3) {
+    (
         SOURCE,
         Point3::new(10.0, -20.0, 30.0),
         Vector3::new(0.0, 0.0, -1.0),
-    ))
+    )
 }
 
 fn nine_scalar_values() -> [f64; 9] {
@@ -184,12 +184,12 @@ fn nine_scalar_values() -> [f64; 9] {
     ]
 }
 
-fn nine_scalar_axis() -> Option<(u32, Point3, Vector3)> {
-    Some((
+fn nine_scalar_axis() -> (u32, Point3, Vector3) {
+    (
         SOURCE,
         Point3::new(mm(3), -mm(4), mm(5)),
         Vector3::new(0.0, 1.0, 0.0),
-    ))
+    )
 }
 
 #[test]
@@ -209,7 +209,7 @@ fn ten_scalar_axis_reference_binds_the_profile_and_axis() {
                         payload.len(),
                         &HashSet::from([SOURCE])
                     ),
-                    ten_scalar_axis()
+                    Some(ten_scalar_axis())
                 );
                 assert_eq!(
                     revolution_line_reference_inputs(&payload, 0, payload.len(), &HashSet::new()),
@@ -251,7 +251,7 @@ fn shorter_axis_records_followed_by_zero_padding_keep_their_own_axis() {
         Vector3::new(0.0, 0.0, 1.0),
     ));
     for (values, axis) in [
-        (nine.as_slice(), nine_scalar_axis()),
+        (nine.as_slice(), Some(nine_scalar_axis())),
         (eight.as_slice(), eight_axis),
     ] {
         for handles in [2, 3] {
@@ -298,7 +298,7 @@ fn ten_scalar_axis_reference_rejects_invalid_records() {
         let valid = revolution_axis_reference(SOURCE, 2, padding, &TEN_SCALAR_VALUES, 8, false);
         assert_eq!(
             revolution_line_reference_inputs(&valid, 0, valid.len(), &sources),
-            ten_scalar_axis()
+            Some(ten_scalar_axis())
         );
 
         let record_end = 64 + 2 * 4 + 8 + padding + TEN_SCALAR_VALUES.len() * 8;
@@ -333,7 +333,7 @@ fn ten_scalar_axis_reference_rejects_invalid_records() {
                 conflicting.len(),
                 &HashSet::from([SOURCE])
             ),
-            ten_scalar_axis()
+            Some(ten_scalar_axis())
         );
 
         let mut other = TEN_SCALAR_VALUES;
@@ -361,7 +361,7 @@ fn axis_record_boundary_may_lie_past_the_object_end() {
     for end in marker..marker + CLASS_MARKER.len() {
         assert_eq!(
             revolution_line_reference_inputs(&payload, 0, end, &HashSet::from([SOURCE])),
-            nine_scalar_axis(),
+            Some(nine_scalar_axis()),
             "object end {end}"
         );
     }
