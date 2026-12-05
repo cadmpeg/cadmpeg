@@ -121,6 +121,18 @@ fn missing(operation: &Operation) -> Option<&'static str> {
     }
 }
 
+fn extrusion_termination_unread(extent: &Extent) -> bool {
+    match extent {
+        Extent::One(side) | Extent::Symmetric(side) => {
+            matches!(side.termination, Termination::Unread)
+        }
+        Extent::Two { first, second } => {
+            matches!(first.termination, Termination::Unread)
+                || matches!(second.termination, Termination::Unread)
+        }
+    }
+}
+
 fn project(
     operation: &Operation,
     sketches: SketchData<'_>,
@@ -401,7 +413,10 @@ fn extrude(
     if drafted(extent) {
         reasons.push(format!("draft: {DRAFT}"));
     }
-    let span = match extrude_span(extent, &mut reasons) {
+    if extrusion_termination_unread(extent) {
+        reasons.push("extent: the extrusion termination is unread".to_owned());
+    }
+    let span = match extrude_span(extent) {
         Ok(span) => Some(span),
         Err(reason) => {
             reasons.push(format!("extent: {reason}"));
@@ -441,23 +456,15 @@ fn drafted(extent: &Extent) -> bool {
     }
 }
 
-fn extrude_span(extent: &Extent, reasons: &mut Vec<String>) -> Projected<Span<Length>> {
-    let mut side_limit =
-        |side: &crate::feature::operation::Side| match termination(&side.termination) {
-            Err(NEXT_EXIT) => {
-                reasons.push(format!("extent: {NEXT_EXIT}"));
-                Ok(Limit::Unread)
-            }
-            other => other,
-        };
+fn extrude_span(extent: &Extent) -> Projected<Span<Length>> {
     Ok(match extent {
         Extent::One(side) => Span::Between {
             start: Box::new(Limit::AtOrigin),
-            end: Box::new(side_limit(side)?),
+            end: Box::new(termination(&side.termination)?),
         },
         Extent::Two { first, second } => Span::Between {
-            start: Box::new(side_limit(second)?),
-            end: Box::new(side_limit(first)?),
+            start: Box::new(termination(&second.termination)?),
+            end: Box::new(termination(&first.termination)?),
         },
         Extent::Symmetric(side) => match termination(&side.termination)? {
             Limit::Amount(amount) => Span::Symmetric {
@@ -479,7 +486,8 @@ fn termination(end: &Termination) -> Projected<Limit<Length>> {
             Length::new(length.get()).ok_or("the length is invalid")?,
         )),
         Termination::ThroughAll => Limit::ThroughAll,
-        Termination::ThroughNext => return Err(NEXT_EXIT),
+        Termination::ToFirst => Limit::Next,
+        Termination::Unread => Limit::Unread,
         Termination::ToPlane(target) => Limit::ToPlane(plane_of(target)?),
         Termination::ToFace { native } => Limit::ToGeometry {
             target: selections::native(native)?,

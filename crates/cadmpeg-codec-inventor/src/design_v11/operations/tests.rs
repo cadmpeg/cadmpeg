@@ -1281,13 +1281,102 @@ fn a_hole_to_the_next_material_exit_keeps_its_bore_and_marks_the_extent() {
 }
 
 #[test]
-fn next_material_exit_keeps_the_extrusion_and_marks_its_unstated_span() {
+fn unresolved_termination_keeps_typed_extrude_with_unread_limit() {
     let mut recorded = extrude_record();
     let operation::Operation::Extrude { extent, .. } = &mut recorded else {
         panic!("extrude");
     };
     **extent = operation::Extent::One(operation::Side {
-        termination: operation::Termination::ThroughNext,
+        termination: operation::Termination::Unread,
+        draft: None,
+    });
+    let FeatureOperation::Extrude(mut expected) = admit(&extrude_record()) else {
+        panic!("extrude");
+    };
+    expected.span = Some(Span::Between {
+        start: Box::new(Limit::AtOrigin),
+        end: Box::new(Limit::Unread),
+    });
+    let mut ir = part(&extrude_record());
+    let losses = project_noted(&mut ir, recorded);
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        InventorLossCode::FeatureDesignOperationNative.kind()
+    );
+    assert_eq!(
+        ir.design.features[0].definition.operation,
+        FeatureOperation::Extrude(expected)
+    );
+    assert_eq!(
+        ir.design.features[0].unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
+}
+
+#[test]
+fn unread_second_termination_keeps_the_first_limit() {
+    let mut recorded = extrude_record();
+    let operation::Operation::Extrude { extent, .. } = &mut recorded else {
+        panic!("extrude");
+    };
+    let operation::Extent::Two { second, .. } = extent.as_mut() else {
+        panic!("two sides");
+    };
+    second.termination = operation::Termination::Unread;
+    let FeatureOperation::Extrude(mut expected) = admit(&extrude_record()) else {
+        panic!("extrude");
+    };
+    expected.span = Some(Span::Between {
+        start: Box::new(Limit::Unread),
+        end: Box::new(Limit::Amount(Dimension::Literal(length(8.0)))),
+    });
+    let mut ir = part(&extrude_record());
+    let losses = project_noted(&mut ir, recorded);
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        InventorLossCode::FeatureDesignOperationNative.kind()
+    );
+    assert_eq!(
+        ir.design.features[0].definition.operation,
+        FeatureOperation::Extrude(expected)
+    );
+    assert_eq!(
+        ir.design.features[0].unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
+}
+
+#[test]
+fn first_face_termination_projects_as_the_next_limit() {
+    let mut recorded = extrude_record();
+    let operation::Operation::Extrude { extent, .. } = &mut recorded else {
+        panic!("extrude");
+    };
+    **extent = operation::Extent::One(operation::Side {
+        termination: operation::Termination::ToFirst,
+        draft: None,
+    });
+    let mut ir = part(&extrude_record());
+    assert!(project_noted(&mut ir, recorded).is_empty());
+    let FeatureOperation::Extrude(value) = &ir.design.features[0].definition.operation else {
+        panic!("the extrusion projects");
+    };
+    let Some(Span::Between { end, .. }) = &value.span else {
+        panic!("span");
+    };
+    assert_eq!(**end, Limit::Next);
+}
+
+#[test]
+fn unread_termination_keeps_the_extrusion_and_marks_its_unstated_span() {
+    let mut recorded = extrude_record();
+    let operation::Operation::Extrude { extent, .. } = &mut recorded else {
+        panic!("extrude");
+    };
+    **extent = operation::Extent::One(operation::Side {
+        termination: operation::Termination::Unread,
         draft: None,
     });
     let mut ir = part(&extrude_record());
@@ -1308,14 +1397,14 @@ fn next_material_exit_keeps_the_extrusion_and_marks_its_unstated_span() {
 }
 
 #[test]
-fn next_material_exit_keeps_the_other_side_of_a_two_sided_extrusion() {
+fn unread_termination_keeps_the_other_side_of_a_two_sided_extrusion() {
     let mut recorded = extrude_record();
     let operation::Operation::Extrude { extent, .. } = &mut recorded else {
         panic!("extrude");
     };
     **extent = operation::Extent::Two {
         first: operation::Side {
-            termination: operation::Termination::ThroughNext,
+            termination: operation::Termination::Unread,
             draft: None,
         },
         second: blind(3.0),
@@ -1503,7 +1592,7 @@ fn unread_trimmed_profile_keeps_other_extrusion_operands_and_loss() {
         panic!("extrude");
     };
     **extent = operation::Extent::One(operation::Side {
-        termination: operation::Termination::ThroughNext,
+        termination: operation::Termination::Unread,
         draft: None,
     });
     let (ir, losses) = projected(&recorded);
@@ -1518,7 +1607,9 @@ fn unread_trimmed_profile_keeps_other_extrusion_operands_and_loss() {
         cadmpeg_ir::design::selection::Picks::Unread
     ));
     assert_eq!(losses.len(), 1);
-    assert!(losses[0].message.contains("next-material exit"));
+    assert!(losses[0]
+        .message
+        .contains("the extrusion termination is unread"));
     assert!(losses[0].message.contains("profile"));
 
     let patch = crate::feature::tests::test_property(
