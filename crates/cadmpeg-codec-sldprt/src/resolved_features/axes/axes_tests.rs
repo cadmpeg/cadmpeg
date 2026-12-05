@@ -160,6 +160,248 @@ fn write_source_cell(payload: &mut [u8], source: usize, identity: u32, token: u1
     payload[source + 12..source + 16].copy_from_slice(&[0xff; 4]);
 }
 
+const TEN_SCALAR_VALUES: [f64; 10] = [0.0, 0.0, 0.0, 0.025, 0.01, -0.02, 0.03, 0.0, 0.0, -1.0];
+
+fn ten_scalar_axis() -> (u32, Point3, Vector3) {
+    (
+        SOURCE,
+        Point3::new(10.0, -20.0, 30.0),
+        Vector3::new(0.0, 0.0, -1.0),
+    )
+}
+
+fn nine_scalar_values() -> [f64; 9] {
+    [
+        0.0,
+        0.0,
+        length(2),
+        length(3),
+        -length(4),
+        length(5),
+        0.0,
+        1.0,
+        0.0,
+    ]
+}
+
+fn nine_scalar_axis() -> (u32, Point3, Vector3) {
+    (
+        SOURCE,
+        Point3::new(mm(3), -mm(4), mm(5)),
+        Vector3::new(0.0, 1.0, 0.0),
+    )
+}
+
+#[test]
+fn ten_scalar_axis_reference_binds_the_profile_and_axis() {
+    use crate::test_support::history::revolution_axis_reference;
+
+    let values = TEN_SCALAR_VALUES;
+    for handles in [2, 3] {
+        for padding in [0, 4, 8] {
+            for declared in [false, true] {
+                let payload =
+                    revolution_axis_reference(SOURCE, handles, padding, &values, 1, declared);
+                assert_eq!(
+                    revolution_line_reference_inputs(
+                        &payload,
+                        0,
+                        payload.len(),
+                        &HashSet::from([SOURCE])
+                    ),
+                    Some(ten_scalar_axis())
+                );
+                assert_eq!(
+                    revolution_line_reference_inputs(&payload, 0, payload.len(), &HashSet::new()),
+                    None
+                );
+                let record_end = 64 + handles * 4 + 8 + padding + values.len() * 8;
+                assert_eq!(
+                    revolution_line_reference_inputs(
+                        &payload,
+                        0,
+                        record_end - 8,
+                        &HashSet::from([SOURCE])
+                    ),
+                    None
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn shorter_axis_records_followed_by_zero_padding_keep_their_own_axis() {
+    use crate::test_support::history::revolution_axis_reference;
+
+    let nine = nine_scalar_values();
+    let eight = [
+        0.0,
+        length(1),
+        -length(2),
+        length(3),
+        length(4),
+        0.0,
+        0.0,
+        1.0,
+    ];
+    let eight_axis = Some((
+        SOURCE,
+        Point3::new(-mm(2), mm(3), mm(4)),
+        Vector3::new(0.0, 0.0, 1.0),
+    ));
+    for (values, axis) in [
+        (nine.as_slice(), Some(nine_scalar_axis())),
+        (eight.as_slice(), eight_axis),
+    ] {
+        for handles in [2, 3] {
+            for trailing_zeros in [8, 16] {
+                let payload =
+                    revolution_axis_reference(SOURCE, handles, 0, values, trailing_zeros, false);
+                assert_eq!(
+                    revolution_line_reference_inputs(
+                        &payload,
+                        0,
+                        payload.len(),
+                        &HashSet::from([SOURCE])
+                    ),
+                    axis,
+                    "{} values, {handles} handles, {trailing_zeros} zero bytes",
+                    values.len()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn ten_scalar_axis_reference_requires_zero_leading_values() {
+    use crate::test_support::history::revolution_axis_reference;
+
+    for index in 0..3 {
+        let mut values = TEN_SCALAR_VALUES;
+        values[index] = -length(index);
+        let payload = revolution_axis_reference(SOURCE, 2, 8, &values, 1, false);
+        assert_eq!(
+            revolution_line_reference_inputs(&payload, 0, payload.len(), &HashSet::from([SOURCE])),
+            None
+        );
+    }
+}
+
+#[test]
+fn ten_scalar_axis_reference_rejects_invalid_records() {
+    use crate::test_support::history::revolution_axis_reference;
+
+    let sources = HashSet::from([SOURCE, word(1)]);
+    for padding in [0, 4, 8] {
+        let valid = revolution_axis_reference(SOURCE, 2, padding, &TEN_SCALAR_VALUES, 8, false);
+        assert_eq!(
+            revolution_line_reference_inputs(&valid, 0, valid.len(), &sources),
+            Some(ten_scalar_axis())
+        );
+
+        let record_end = 64 + 2 * 4 + 8 + padding + TEN_SCALAR_VALUES.len() * 8;
+        let mut padded = valid.clone();
+        padded[record_end + 3] = 1;
+        assert_eq!(
+            revolution_line_reference_inputs(&padded, 0, padded.len(), &sources),
+            None
+        );
+
+        let mut values = TEN_SCALAR_VALUES;
+        values[9] = -2.0;
+        let non_unit = revolution_axis_reference(SOURCE, 2, padding, &values, 8, false);
+        assert_eq!(
+            revolution_line_reference_inputs(&non_unit, 0, non_unit.len(), &sources),
+            None
+        );
+
+        let mut conflicting = valid.clone();
+        conflicting[..4].copy_from_slice(&word(1).to_le_bytes());
+        conflicting[4..8].copy_from_slice(&word(2).to_le_bytes());
+        conflicting[8..10].copy_from_slice(&token(0).to_le_bytes());
+        conflicting[12..16].copy_from_slice(&[0xff; 4]);
+        assert_eq!(
+            revolution_line_reference_inputs(&conflicting, 0, conflicting.len(), &sources),
+            None
+        );
+        assert_eq!(
+            revolution_line_reference_inputs(
+                &conflicting,
+                0,
+                conflicting.len(),
+                &HashSet::from([SOURCE])
+            ),
+            Some(ten_scalar_axis())
+        );
+
+        let mut other = TEN_SCALAR_VALUES;
+        other[4] = length(6);
+        let mut two_records = valid.clone();
+        two_records.extend(revolution_axis_reference(
+            SOURCE, 3, padding, &other, 8, false,
+        ));
+        assert_eq!(
+            revolution_line_reference_inputs(&two_records, 0, two_records.len(), &sources),
+            None
+        );
+    }
+}
+
+#[test]
+fn axis_record_boundary_may_lie_past_the_object_end() {
+    use crate::test_support::history::revolution_axis_reference;
+
+    let mut payload = revolution_axis_reference(SOURCE, 2, 0, &nine_scalar_values(), 1, false);
+    payload.truncate(payload.len() - 2);
+    let marker = payload.len();
+    payload.extend_from_slice(CLASS_MARKER);
+    payload.extend_from_slice(&[0; 16]);
+    for end in marker..marker + CLASS_MARKER.len() {
+        assert_eq!(
+            revolution_line_reference_inputs(&payload, 0, end, &HashSet::from([SOURCE])),
+            Some(nine_scalar_axis()),
+            "object end {end}"
+        );
+    }
+    assert_eq!(
+        revolution_line_reference_inputs(&payload, 0, marker - 2, &HashSet::from([SOURCE])),
+        None
+    );
+}
+
+#[test]
+fn revolution_binds_the_profile_and_axis_of_a_ten_scalar_line_reference() {
+    use crate::test_support::history::revolution_axis_reference;
+
+    let mut payload = vec![0; 200];
+    payload.extend(revolution_axis_reference(
+        23,
+        2,
+        8,
+        &TEN_SCALAR_VALUES,
+        1,
+        false,
+    ));
+    let (mut histories, mut lane) = revolution_with_payload(payload);
+    lane.names.remove(0);
+
+    let notes = enrich_history_revolution_inputs_test(&mut histories, &[lane]);
+
+    let revolution = &histories[0].features[1];
+    assert_eq!(revolution.properties.get("Profile"), Some(&"23".into()));
+    assert_eq!(
+        revolution.properties.get("AxisOrigin"),
+        Some(&"10mm,-20mm,30mm".into())
+    );
+    assert_eq!(
+        revolution.properties.get("AxisDirection"),
+        Some(&"0,0,-1".into())
+    );
+    assert!(notes.is_empty(), "{notes:?}");
+}
+
 #[test]
 fn revolution_line_reference_inputs_decode_profile_owner_and_placed_axis() {
     let mut payload = vec![0; 240];
