@@ -273,6 +273,44 @@ impl<'ir> Measurer<'ir> {
         selection: &Selection,
     ) -> Result<MeasureReport, MeasureError> {
         let rows = self.resolve_rows(selection)?;
+        let mut sampled = std::collections::BTreeMap::new();
+        let mut approximator =
+            cadmpeg_ir::codec::write::approximation::Approximator::new(self.input.ir, ctx);
+        for id in self.procedural_carriers(&rows, selection)? {
+            let free_before = approximator.free_form_blend_fits().0;
+            let analytic_before = approximator.analytic_blend_fits().0;
+            if let Some(geometry) = approximator.surface(id) {
+                let fit = if approximator.free_form_blend_fits().0 > free_before {
+                    approximator.free_form_blend_fits().1
+                } else if approximator.analytic_blend_fits().0 > analytic_before {
+                    approximator.analytic_blend_fits().1
+                } else {
+                    approximator.residual_limit()
+                };
+                sampled.insert(id.to_owned(), (geometry, fit));
+            }
+        }
+        if let Some(limit) = approximator.resource_limit() {
+            return Err(limit.into());
+        }
+        if sampled.is_empty() {
+            return self.measure_rows(ctx, selection, rows);
+        }
+        let mut owners = Owners::new(self.input.ir);
+        owners.sampled = Some(&sampled);
+        let prepared = Measurer {
+            input: self.input,
+            options: self.options.clone(),
+            owners,
+        };
+        prepared.measure_rows(ctx, selection, rows)
+    }
+
+    fn procedural_carriers(
+        &self,
+        rows: &ResolvedRows<'ir>,
+        selection: &Selection,
+    ) -> Result<BTreeSet<&'ir str>, MeasureError> {
         let mut surface_ids: BTreeSet<&str> = rows
             .needed_faces
             .iter()
@@ -317,9 +355,7 @@ impl<'ir> Measurer<'ir> {
                 }
             }
         }
-        let mut sampled = std::collections::BTreeMap::new();
-        let mut approximator =
-            cadmpeg_ir::codec::write::approximation::Approximator::new(self.input.ir, ctx);
+        let mut carriers = BTreeSet::new();
         for id in surface_ids {
             let Some(surface) = self.owners.surface(id) else {
                 continue;
@@ -339,33 +375,9 @@ impl<'ir> Measurer<'ir> {
             if carrier.chart().is_ok() {
                 continue;
             }
-            let free_before = approximator.free_form_blend_fits().0;
-            let analytic_before = approximator.analytic_blend_fits().0;
-            if let Some(geometry) = approximator.surface(surface.id.as_str()) {
-                let fit = if approximator.free_form_blend_fits().0 > free_before {
-                    approximator.free_form_blend_fits().1
-                } else if approximator.analytic_blend_fits().0 > analytic_before {
-                    approximator.analytic_blend_fits().1
-                } else {
-                    approximator.residual_limit()
-                };
-                sampled.insert(surface.id.as_str().to_owned(), (geometry, fit));
-            }
+            carriers.insert(surface.id.as_str());
         }
-        if let Some(limit) = approximator.resource_limit() {
-            return Err(limit.into());
-        }
-        if sampled.is_empty() {
-            return self.measure_rows(ctx, selection, rows);
-        }
-        let mut owners = Owners::new(self.input.ir);
-        owners.sampled = Some(&sampled);
-        let prepared = Measurer {
-            input: self.input,
-            options: self.options.clone(),
-            owners,
-        };
-        prepared.measure_rows(ctx, selection, rows)
+        Ok(carriers)
     }
 
     fn resolve_rows(&self, selection: &Selection) -> Result<ResolvedRows<'ir>, MeasureError> {
@@ -1160,6 +1172,65 @@ mod tests {
 
     use crate::owners::Owners;
     use crate::test_support::builders::Builder;
+
+    #[test]
+    fn procedural_carriers_follow_selected_rows() {
+        use super::{MeasureInput, MeasureOptions, Measurer};
+        use crate::select::Selection;
+
+        let mut ir = crate::integration_tests::procedural::ruled_cube();
+        ir.geometry.surfaces[1].geometry =
+            cadmpeg_ir::examples::unit_cube().unwrap().geometry.surfaces[1]
+                .geometry
+                .clone();
+        ir.finalize();
+        let ruled = &ir.geometry.faces[0];
+        let analytic = &ir.geometry.faces[1];
+        let edge = &ir.geometry.edges[0];
+        assert!(edge.carrier.curve().is_some());
+        let measurer = Measurer::new(
+            MeasureInput {
+                ir: &ir,
+                fidelity: None,
+                geometry_transferred: true,
+            },
+            MeasureOptions::default(),
+        );
+        let carriers = |selection: Selection| {
+            let mut rows = measurer.resolve_rows(&selection).unwrap();
+            if selection.face_level() {
+                // Test carrier selection without shell witness expansion.
+                rows.needed_faces = rows.face_rows.clone();
+            }
+            measurer.procedural_carriers(&rows, &selection).unwrap()
+        };
+        assert!(carriers(Selection {
+            edges: vec![edge.id.clone()],
+            ..Selection::default()
+        })
+        .is_empty());
+        assert!(carriers(Selection {
+            faces: vec![analytic.id.clone()],
+            ..Selection::default()
+        })
+        .is_empty());
+        assert_eq!(
+            carriers(Selection {
+                faces: vec![ruled.id.clone()],
+                ..Selection::default()
+            }),
+            BTreeSet::from([ruled.surface.as_str()])
+        );
+        let expected: BTreeSet<_> = ir
+            .geometry
+            .surfaces
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| *index != 1)
+            .map(|(_, surface)| surface.id.as_str())
+            .collect();
+        assert_eq!(carriers(Selection::default()), expected);
+    }
 
     /// A square ring of line edges around `[0, 2]²` at `z`.
     fn ring(builder: &mut Builder, z: f64) -> Vec<(EdgeId, Sense)> {

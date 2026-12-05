@@ -30,4 +30,4 @@ mod tori;
 mod volume;
 mod witnesses;
 
-mod procedural;
+pub(crate) mod procedural;
