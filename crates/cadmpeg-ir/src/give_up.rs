@@ -30,6 +30,7 @@ use crate::design::feature::FeatureOperation;
 use crate::design::refs::{EntityRef, Member, RecordRef};
 use crate::document::{ArenaHome, ArenaName, CadIr};
 use crate::ids::{BodyId, ProductDefinitionId};
+use crate::index::FastBuildHasher;
 use crate::products::RepresentationContent;
 use crate::report::loss::LossNote;
 use crate::schema::{ArenaRecord, EntitySchema};
@@ -367,9 +368,9 @@ pub(crate) enum NativeLinks {
 #[derive(Debug, Default)]
 pub(crate) struct References {
     pub(crate) native_links: NativeLinks,
-    held: HashMap<String, usize>,
+    held: HashMap<String, usize, FastBuildHasher>,
     holders: Vec<(Arena, String)>,
-    named_by: HashMap<String, Vec<usize>>,
+    named_by: HashMap<String, Vec<usize>, FastBuildHasher>,
     /// Whether every record is read through its JSON, so that a test can
     /// compare the typed walk with it.
     #[cfg(test)]
@@ -409,7 +410,12 @@ impl References {
 
     /// Counts one record, neutral or native, that holds `id`.
     pub(crate) fn hold(&mut self, id: &str) {
-        *self.held.entry(id.to_owned()).or_default() += 1;
+        match self.held.get_mut(id) {
+            Some(held) => *held += 1,
+            None => {
+                self.held.insert(id.to_owned(), 1);
+            }
+        }
     }
 
     /// Adds the names `entity`, a record of `arena`, holds of the ids
@@ -605,7 +611,7 @@ impl Walk {
 /// the walk or the serialization of `entity` fails.
 fn typed_targets<T: EntitySchema>(
     ctx: &DecodeContext<'_>,
-    held: &HashMap<String, usize>,
+    held: &HashMap<String, usize, FastBuildHasher>,
     entity: &T,
 ) -> Option<BTreeSet<String>> {
     let mut targets = BTreeSet::new();
