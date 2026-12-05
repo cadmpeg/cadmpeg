@@ -402,8 +402,9 @@ enum Line {
 /// the place of a record, or the end of an element or member cannot show in.
 pub(crate) struct Measure<S> {
     inner: S,
-    /// Bytes written and not yet read and passed on.
-    pending: Vec<u8>,
+    /// Bytes written and not yet read and passed on: the first `held`.
+    pending: Box<[u8]>,
+    held: usize,
     scan: Scan,
     line: Line,
     levels: Vec<Level>,
@@ -419,7 +420,8 @@ impl<S: Sink> Measure<S> {
         clear_balanced();
         Self {
             inner,
-            pending: Vec::with_capacity(PENDING_BYTES),
+            pending: vec![0; PENDING_BYTES].into_boxed_slice(),
+            held: 0,
             scan: Scan::default(),
             line: Line::Read,
             levels: Vec::with_capacity(FOLLOWED),
@@ -542,14 +544,14 @@ impl<S: Sink> Measure<S> {
 
     /// Reads the bytes written and not yet read, and passes them on.
     fn pass_pending(&mut self) {
-        if self.pending.is_empty() {
+        if self.held == 0 {
             return;
         }
         let pending = std::mem::take(&mut self.pending);
-        self.scan_bytes(&pending);
-        self.inner.take(&pending);
+        self.scan_bytes(&pending[..self.held]);
+        self.inner.take(&pending[..self.held]);
         self.pending = pending;
-        self.pending.clear();
+        self.held = 0;
     }
 
     /// Whether a line indented to `level` shows nothing [`Measure`] finds: it
@@ -765,7 +767,7 @@ impl<S: Sink> Measure<S> {
         // Each pending byte was written before the expression was noted, so
         // it is read without the note, as a read of each write read it.
         let noted = expression_noted();
-        if noted && !self.pending.is_empty() {
+        if noted && self.held > 0 {
             take_expression_past();
             self.pass_pending();
             note_expression_past();
@@ -790,10 +792,29 @@ impl<S: Sink> Measure<S> {
             self.inner.take(buf);
             return;
         }
-        self.pending.extend_from_slice(buf);
-        if noted || self.pending.len() >= PENDING_BYTES {
+        if buf.len() > PENDING_BYTES - self.held {
             self.pass_pending();
         }
+        self.hold(buf);
+        if noted || self.held == PENDING_BYTES {
+            self.pass_pending();
+        }
+    }
+
+    /// Holds `buf`, which the batch has room for.
+    #[inline]
+    fn hold(&mut self, buf: &[u8]) {
+        let end = self.held + buf.len();
+        let held = &mut self.pending[self.held..end];
+        // A call to `memcpy` costs more than copying a separator.
+        if buf.len() <= 8 {
+            for (held, &byte) in held.iter_mut().zip(buf) {
+                *held = byte;
+            }
+        } else {
+            held.copy_from_slice(buf);
+        }
+        self.held = end;
     }
 }
 
@@ -807,18 +828,8 @@ impl<S: Sink> Write for Measure<S> {
     /// held without a call.
     #[inline]
     fn write_all(&mut self, buf: &[u8]) -> io::Result<()> {
-        if buf.len() <= PENDING_BYTES - self.pending.len()
-            && !expression_noted()
-            && !balanced_noted()
-        {
-            // A call to `memcpy` costs more than copying a separator.
-            if buf.len() <= 8 {
-                for &byte in buf {
-                    self.pending.push(byte);
-                }
-            } else {
-                self.pending.extend_from_slice(buf);
-            }
+        if buf.len() <= PENDING_BYTES - self.held && !expression_noted() && !balanced_noted() {
+            self.hold(buf);
         } else {
             self.take(buf);
         }
