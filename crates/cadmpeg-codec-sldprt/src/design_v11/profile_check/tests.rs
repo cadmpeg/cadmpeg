@@ -227,6 +227,10 @@ fn a_block_instance_is_skipped() {
         source_settings: NativeOptions::new(),
         native_ref: None,
     };
+    assert_eq!(
+        super::curves(&sketch(), std::slice::from_ref(&entity)),
+        Err(Unchecked::BlockInstance)
+    );
     let mut entities = vec![entity];
     for (key, curve) in rectangle() {
         entities.push(SketchEntity {
