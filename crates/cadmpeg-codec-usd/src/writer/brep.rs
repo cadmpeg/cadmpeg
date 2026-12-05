@@ -23,6 +23,9 @@ const MESH_ANGLE: f64 = 0.3;
 /// across a singular parametrization, so the cap bounds that grind; the
 /// reported deviation stays honest for the returned mesh.
 const MESH_MAX_VERTICES: usize = 4096;
+/// Faces of a body meshed per worker thread before their meshes are copied
+/// into the body mesh.
+const MESHES_PER_WORKER: usize = 8;
 
 /// Expands `grow` by the axis-aligned box of an untrimmed analytic sphere or
 /// the control net of a NURBS face. A complete sphere has no vertices.
@@ -129,13 +132,18 @@ pub(super) fn mesh(
     let mut triangles = Vec::new();
     let mut unmeshed = Vec::new();
     let mut kept = std::collections::BTreeSet::new();
-    let missing: Vec<&FaceId> = faces
-        .iter()
-        .copied()
-        .filter(|face| !(meshed.contains_key(*face) && kept.insert(*face)))
-        .collect();
-    let mut fresh = tessellator.faces(&missing).into_iter();
-    for face in faces {
+    let batch = MESHES_PER_WORKER * cadmpeg_core::parallelism();
+    let mut fresh = Vec::new().into_iter();
+    for (at, face) in faces.iter().enumerate() {
+        if at % batch == 0 {
+            let missing: Vec<&FaceId> = faces[at..]
+                .iter()
+                .take(batch)
+                .copied()
+                .filter(|face| !(meshed.contains_key(*face) && kept.insert(*face)))
+                .collect();
+            fresh = tessellator.faces(&missing).into_iter();
+        }
         let Some(tessellated) = meshed.remove(*face).or_else(|| fresh.next()) else {
             continue;
         };
