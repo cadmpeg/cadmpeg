@@ -8,7 +8,7 @@ use cadmpeg_core::serde_erase::json;
 
 const FACES: DesignOperandRole = DesignOperandRole::ROLE_0X10;
 
-fn construction() -> DesignThreadConstruction {
+pub(super) fn construction() -> DesignThreadConstruction {
     json::from_value(cadmpeg_core::json!({
         "form": "standard_extended", "designation_offset": 100,
         "designation": "M10x1.5", "nominal_size_text": "10", "nominal_size": 10.0,
@@ -166,6 +166,42 @@ fn a_thread_that_names_a_hole_is_the_thread_of_the_hole() {
     unowned(&[], &[thread(40)], &mut losses);
     assert!(matches!(losses.as_slice(), [loss]
         if loss.code == F3dLossCode::ThreadHoleNative.kind()));
+}
+
+#[test]
+fn inch_table_physical_scalars_and_tpi_use_design_centimetres() {
+    const EPS_MM: f64 = 1e-9;
+    let construction: DesignThreadConstruction = json::from_value(cadmpeg_core::json!({
+        "form": "standard", "designation_offset": 0,
+        "designation": "1/2-28 UNEF", "nominal_size_text": "0.5", "nominal_size": 0.5,
+        "profile": "ANSI Unified Screw Threads", "major_diameter": 1.27,
+        "minor_diameter": 1.1, "pitch_diameter": 1.2, "pitch": 2.54 / 28.0,
+        "modeled": false, "angle": 60.0, "face_group_record_indices": [10]
+    }))
+    .unwrap();
+    let projected = spec(&construction, None);
+    for (actual, expected) in [
+        (projected.major_diameter, 12.7),
+        (projected.minor_diameter, 11.0),
+        (projected.pitch_diameter, 12.0),
+        (projected.pitch, 25.4 / 28.0),
+    ] {
+        let Some(Dimension::Literal(actual)) = actual else {
+            panic!("physical length")
+        };
+        assert!((actual.get() - expected).abs() < EPS_MM);
+    }
+}
+
+#[test]
+fn metric_pitch_stays_in_millimetres() {
+    let mut construction = construction();
+    construction.designation = NonBlankString::new("M6x1").unwrap();
+    construction.pitch = cadmpeg_ir::scalar::PositiveReal::new(0.1).unwrap();
+    assert_eq!(
+        spec(&construction, None).pitch,
+        PositiveLength::new(1.0).map(Dimension::Literal)
+    );
 }
 
 #[test]
