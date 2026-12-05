@@ -3392,6 +3392,69 @@ fn constraint_kind(kind: i64) -> &'static str {
     }
 }
 
+/// The largest deviation of a stored sketch conic normal from the unit Z axis.
+const SKETCH_NORMAL_AXIAL_TOLERANCE: f64 = 1e-9;
+
+/// The turn of a sketch conic's `gp_Ax2` frame in the sketch plane.
+///
+/// `FreeCAD` stores a sketch conic with its normal and `AngleXU`, the angle
+/// about that normal from the reference X axis that `gp_Ax2` selects for the
+/// normal to the conic's X axis. The conic's Y axis is the normal crossed with
+/// its X axis.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ConicSense {
+    /// Normal `+Z`: reference X axis `+X`, local Y axis counterclockwise from local X.
+    Counterclockwise,
+    /// Normal `-Z`: reference X axis `-X`, local Y axis clockwise from local X.
+    Clockwise,
+}
+
+impl ConicSense {
+    /// The sense of the stored normal. An absent component takes the
+    /// `FreeCAD` default normal `+Z`. `None` when a component is not a finite
+    /// number or the normal is not along Z.
+    fn read(attributes: &BTreeMap<String, String>) -> Option<Self> {
+        let component = |name: &str, absent: f64| match attributes.get(name) {
+            None => Some(absent),
+            Some(value) => value
+                .parse::<f64>()
+                .ok()
+                .filter(|number| number.is_finite()),
+        };
+        let x = component("NormalX", 0.0)?;
+        let y = component("NormalY", 0.0)?;
+        let z = component("NormalZ", 1.0)?;
+        if x.abs() > SKETCH_NORMAL_AXIAL_TOLERANCE
+            || y.abs() > SKETCH_NORMAL_AXIAL_TOLERANCE
+            || (z.abs() - 1.0).abs() > SKETCH_NORMAL_AXIAL_TOLERANCE
+        {
+            return None;
+        }
+        Some(if z < 0.0 {
+            Self::Clockwise
+        } else {
+            Self::Counterclockwise
+        })
+    }
+
+    /// The sketch angle of the conic's X axis for a stored `AngleXU`.
+    fn axis_angle(self, angle_xu: f64) -> f64 {
+        match self {
+            Self::Counterclockwise => angle_xu,
+            Self::Clockwise => std::f64::consts::PI - angle_xu,
+        }
+    }
+
+    /// The counterclockwise sketch parameter interval, about the axis of
+    /// [`Self::axis_angle`], of a stored parameter interval.
+    fn parameter_range(self, [start, end]: [f64; 2]) -> [f64; 2] {
+        match self {
+            Self::Counterclockwise => [start, end],
+            Self::Clockwise => [-end, -start],
+        }
+    }
+}
+
 fn sketch_geometry(
     kind: &str,
     attributes: &BTreeMap<String, String>,
@@ -3417,11 +3480,14 @@ fn sketch_geometry(
                 FiniteReal::new(number("StartAngle").or_else(|| number("FirstParameter"))?)?;
             let end = FiniteReal::new(number("EndAngle").or_else(|| number("LastParameter"))?)?;
             let frame_angle = FiniteReal::new(frame_angle)?;
+            let sense = ConicSense::read(attributes)?;
+            let axis = sense.axis_angle(frame_angle.get());
+            let [start, end] = sense.parameter_range([start.get(), end.get()]);
             Some(SketchCurve::Arc {
                 center,
                 radius,
-                start_angle: cadmpeg_ir::scalar::Angle::new(start.get() + frame_angle.get())?,
-                end_angle: cadmpeg_ir::scalar::Angle::new(end.get() + frame_angle.get())?,
+                start_angle: cadmpeg_ir::scalar::Angle::new(axis + start)?,
+                end_angle: cadmpeg_ir::scalar::Angle::new(axis + end)?,
             })
         })();
         return match admitted {
@@ -3451,14 +3517,15 @@ fn sketch_geometry(
                 kind,
                 "Part::GeomEllipse" | "Part::GeomArcOfEllipse" | "Ellipse" | "ArcOfEllipse"
             ) {
+                let sense = ConicSense::read(attributes)?;
                 let major_angle = number("MajorAngle")
-                    .or_else(|| number("AngleXU"))
+                    .or_else(|| number("AngleXU").map(|angle| sense.axis_angle(angle)))
                     .or_else(|| Some(number("MajorAxisY")?.atan2(number("MajorAxisX")?)));
                 let bounds = if matches!(kind, "Part::GeomArcOfEllipse" | "ArcOfEllipse") {
                     number("StartAngle")
                         .or_else(|| number("FirstParameter"))
                         .zip(number("EndAngle").or_else(|| number("LastParameter")))
-                        .map(|(start, end)| Some([start, end]))
+                        .map(|(start, end)| Some(sense.parameter_range([start, end])))
                 } else {
                     Some(None)
                 };
@@ -3500,18 +3567,21 @@ fn sketch_geometry(
                 kind,
                 "Part::GeomHyperbola" | "Part::GeomArcOfHyperbola" | "Hyperbola" | "ArcOfHyperbola"
             ) {
+                let sense = ConicSense::read(attributes)?;
                 let bounds = if matches!(kind, "Part::GeomArcOfHyperbola" | "ArcOfHyperbola") {
                     number("StartAngle")
                         .or_else(|| number("FirstParameter"))
                         .zip(number("EndAngle").or_else(|| number("LastParameter")))
-                        .map(|(start, end)| Some([start, end]))
+                        .map(|(start, end)| Some(sense.parameter_range([start, end])))
                 } else {
                     Some(None)
                 };
                 match (
                     number("CenterX"),
                     number("CenterY"),
-                    number("AngleXU").or_else(|| number("MajorAngle")),
+                    number("AngleXU")
+                        .map(|angle| sense.axis_angle(angle))
+                        .or_else(|| number("MajorAngle")),
                     number("MajorRadius"),
                     number("MinorRadius"),
                     bounds,
@@ -3533,18 +3603,21 @@ fn sketch_geometry(
                 kind,
                 "Part::GeomParabola" | "Part::GeomArcOfParabola" | "Parabola" | "ArcOfParabola"
             ) {
+                let sense = ConicSense::read(attributes)?;
                 let bounds = if matches!(kind, "Part::GeomArcOfParabola" | "ArcOfParabola") {
                     number("StartAngle")
                         .or_else(|| number("FirstParameter"))
                         .zip(number("EndAngle").or_else(|| number("LastParameter")))
-                        .map(|(start, end)| Some([start, end]))
+                        .map(|(start, end)| Some(sense.parameter_range([start, end])))
                 } else {
                     Some(None)
                 };
                 match (
                     number("CenterX"),
                     number("CenterY"),
-                    number("AngleXU").or_else(|| number("AxisAngle")),
+                    number("AngleXU")
+                        .map(|angle| sense.axis_angle(angle))
+                        .or_else(|| number("AxisAngle")),
                     number("Focal"),
                     bounds,
                 ) {
@@ -3559,6 +3632,7 @@ fn sketch_geometry(
                     _ => return None,
                 }
             } else if matches!(kind, "Part::GeomCircle" | "Circle") {
+                ConicSense::read(attributes)?;
                 match (number("CenterX"), number("CenterY"), number("Radius")) {
                     (Some(x), Some(y), Some(radius)) if radius > 0.0 => SketchCurve::Circle {
                         center: Point2::new(x, y),
