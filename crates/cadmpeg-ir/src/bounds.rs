@@ -108,12 +108,12 @@ fn find_deep_delim(bytes: &[u8]) -> usize {
     let mut words = bytes.chunks_exact(8);
     let mut at = 0;
     for chunk in &mut words {
-        if let Ok(word) = <[u8; 8]>::try_from(chunk) {
-            let word = u64::from_le_bytes(word);
-            if zero((word & BRACKET_MASK) ^ BRACKET) | zero(word ^ QUOTE) != 0 {
-                if let Some(hit) = chunk.iter().position(|&b| DEEP_DELIM[usize::from(b)]) {
-                    return at + hit;
-                }
+        let word = chunk
+            .iter()
+            .fold(0_u64, |word, &byte| (word << 8) | u64::from(byte));
+        if zero((word & BRACKET_MASK) ^ BRACKET) | zero(word ^ QUOTE) != 0 {
+            if let Some(hit) = chunk.iter().position(|&b| DEEP_DELIM[usize::from(b)]) {
+                return at + hit;
             }
         }
         at += 8;
