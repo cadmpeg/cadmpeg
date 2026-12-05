@@ -58,9 +58,9 @@ pub(super) struct CoilDiscriminators {
     pub(super) operation: DesignExtrudeOperation,
     pub(super) operation_offset: u64,
     pub(super) extent: Option<crate::records::identity::MaybeRecordedValue<DesignCoilExtent>>,
-    pub(super) section: DesignCoilSection,
+    pub(super) section: Option<DesignCoilSection>,
     pub(super) section_offset: Option<u64>,
-    pub(super) section_placement: DesignCoilSectionPlacement,
+    pub(super) section_placement: Option<DesignCoilSectionPlacement>,
     pub(super) section_placement_offset: Option<u64>,
     pub(super) clockwise: bool,
     pub(super) clockwise_offset: Option<u64>,
@@ -535,10 +535,8 @@ pub(super) fn exact_coil_discriminators(
     kind: &scope::DesignFeatureKind,
     reference_members: &[u32],
 ) -> Option<CoilDiscriminators> {
-    if let Some(fields) =
-        exact_long_coil_discriminators(bytes, start, paired_at, kind, reference_members)
-    {
-        return Some(fields);
+    if let Some(frame_length) = long_coil_frame(bytes, start, paired_at, kind, reference_members) {
+        return exact_long_coil_discriminators(bytes, start, frame_length);
     }
     let ten_reference =
         exact_ten_reference_compact_coil(bytes, start, paired_at, kind, reference_members);
@@ -654,9 +652,9 @@ pub(super) fn exact_coil_discriminators(
                 offset: u64_from_index(extent_offset),
             },
         )),
-        section,
+        section: Some(section),
         section_offset: Some(u64_from_index(section_value_offset)),
-        section_placement,
+        section_placement: Some(section_placement),
         section_placement_offset: Some(u64_from_index(section_placement_value_offset)),
         clockwise,
         clockwise_offset: Some(u64_from_index(clockwise_offset)),
@@ -709,13 +707,14 @@ fn exact_ten_reference_compact_coil(
     .unwrap_or(false)
 }
 
-fn exact_long_coil_discriminators(
+/// The frame length of a scope that has the ten-reference long Coil envelope.
+fn long_coil_frame(
     bytes: &[u8],
     start: usize,
     paired_at: usize,
     kind: &scope::DesignFeatureKind,
     reference_members: &[u32],
-) -> Option<CoilDiscriminators> {
+) -> Option<usize> {
     if *kind != scope::DesignFeatureKind::CoilPrimitive || reference_members.len() != 10 {
         return None;
     }
@@ -732,6 +731,14 @@ fn exact_long_coil_discriminators(
     {
         return None;
     }
+    Some(frame_length)
+}
+
+fn exact_long_coil_discriminators(
+    bytes: &[u8],
+    start: usize,
+    frame_length: usize,
+) -> Option<CoilDiscriminators> {
     let matrix_form = matches!(frame_length, 572 | 578) && exact_long_coil_matrix(bytes, start);
     let operation_value = View::u32_le_at(bytes, start.checked_add(coil_long::OPERATION)?)?;
     let operation = match (frame_length, operation_value) {
@@ -759,29 +766,29 @@ fn exact_long_coil_discriminators(
         let placement_at = start.checked_add(placement_at)?;
         let shape_at = start.checked_add(shape_at)?;
         let placement = match View::u32_le_at(bytes, placement_at)? {
-            1 => DesignCoilSectionPlacement::Inside,
-            2 => DesignCoilSectionPlacement::Center,
-            3 => DesignCoilSectionPlacement::Outside,
-            _ => return None,
+            1 => Some(DesignCoilSectionPlacement::Inside),
+            2 => Some(DesignCoilSectionPlacement::Center),
+            3 => Some(DesignCoilSectionPlacement::Outside),
+            _ => None,
         };
         let section = match View::u32_le_at(bytes, shape_at)? {
-            1 => DesignCoilSection::Circular,
-            2 => DesignCoilSection::Square,
-            3 => DesignCoilSection::ExternalTriangle,
-            4 => DesignCoilSection::InternalTriangle,
-            _ => return None,
+            1 => Some(DesignCoilSection::Circular),
+            2 => Some(DesignCoilSection::Square),
+            3 => Some(DesignCoilSection::ExternalTriangle),
+            4 => Some(DesignCoilSection::InternalTriangle),
+            _ => None,
         };
         (
             section,
-            Some(u64_from_index(shape_at)),
+            section.map(|_| u64_from_index(shape_at)),
             placement,
-            Some(u64_from_index(placement_at)),
+            placement.map(|_| u64_from_index(placement_at)),
         )
     } else {
         (
-            DesignCoilSection::Circular,
+            Some(DesignCoilSection::Circular),
             None,
-            DesignCoilSectionPlacement::Inside,
+            Some(DesignCoilSectionPlacement::Inside),
             None,
         )
     };
