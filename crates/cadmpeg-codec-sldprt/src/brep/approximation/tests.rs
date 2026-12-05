@@ -83,3 +83,22 @@ fn approximation_losses_keep_stream_counts_separate_and_exact_carriers_add_nothi
         "1 intersection chart curve(s) use approximate carriers; largest fit tolerance 0.25 mm."
     );
 }
+
+#[test]
+fn approximation_losses_keep_null_charts_out_of_the_largest_tolerance() {
+    let mut counts = ApproximationCounts::default();
+    counts.intersection(&chart(Some(0.25)));
+    counts.intersection(&chart(None));
+    let notes = counts.take_notes();
+    assert_eq!(notes.iter().map(|note| note.message.as_str()).collect::<Vec<_>>(), [
+        "1 intersection chart curve(s) use approximate carriers; largest fit tolerance 0.25 mm.",
+        "1 intersection chart curve(s) use approximate carriers with absent source tolerance; largest fit tolerance unavailable.",
+    ]);
+}
+
+#[test]
+fn approximation_losses_count_no_zero_error_chart() {
+    let mut counts = ApproximationCounts::default();
+    counts.intersection(&chart(Some(0.0)));
+    assert!(counts.take_notes().is_empty());
+}
