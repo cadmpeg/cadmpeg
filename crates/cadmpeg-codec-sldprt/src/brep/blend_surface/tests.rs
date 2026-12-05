@@ -179,6 +179,15 @@ fn ring_around_a_boss_covers_the_whole_spine_as_a_torus() {
 
 #[test]
 fn chart_spine_is_moved_onto_the_ball_centres() {
+    check_closed_chart(0.0);
+}
+
+#[test]
+fn closed_chart_with_large_knot_origin_is_periodic() {
+    check_closed_chart(1.0e4);
+}
+
+fn check_closed_chart(origin: f64) {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
     let floor = plane(Vector3::new(0.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 0.0));
@@ -191,20 +200,30 @@ fn chart_spine_is_moved_onto_the_ball_centres() {
         )
         .unwrap(),
     );
-    // A closed 24-chord polyline through the centre circle stands in for a
-    // stored intersection chart: its chords stray up to 0.2 mm inside it.
-    let chords = 24_u32;
-    let points = (0..=chords)
-        .map(|step| {
-            let angle = f64::from(step) * std::f64::consts::TAU / f64::from(chords);
-            Point3::new(12.0 * angle.cos(), 12.0 * angle.sin(), 2.0)
-        })
-        .collect::<Vec<_>>();
-    let mut knots = vec![0.0];
-    knots.extend((0..=chords).map(f64::from));
-    knots.push(f64::from(chords));
+    let radius = 11.8;
+    let handle = radius * 4.0 / 3.0 * (std::f64::consts::PI / 8.0).tan();
+    let points = vec![
+        Point3::new(radius, 0.0, 2.0),
+        Point3::new(radius, handle, 2.0),
+        Point3::new(handle, radius, 2.0),
+        Point3::new(0.0, radius, 2.0),
+        Point3::new(-handle, radius, 2.0),
+        Point3::new(-radius, handle, 2.0),
+        Point3::new(-radius, 0.0, 2.0),
+        Point3::new(-radius, -handle, 2.0),
+        Point3::new(-handle, -radius, 2.0),
+        Point3::new(0.0, -radius, 2.0),
+        Point3::new(handle, -radius, 2.0),
+        Point3::new(radius, -handle, 2.0),
+        Point3::new(radius, 0.0, 2.0),
+    ];
+    let mut knots = vec![origin; 4];
+    for fraction in [0.25, 0.5, 0.75] {
+        knots.extend([origin + fraction; 3]);
+    }
+    knots.extend([origin + 1.0; 4]);
     let spine = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-        NurbsCurve::new(1, knots, NurbsPoles3::Polynomial { points }, false).unwrap(),
+        NurbsCurve::new(3, knots, NurbsPoles3::Polynomial { points }, false).unwrap(),
     ));
     let mut boundary = Vec::new();
     for step in 0..36 {
@@ -225,6 +244,7 @@ fn chart_spine_is_moved_onto_the_ball_centres() {
     )
     .unwrap()
     .expect("a torus through the corrected centres");
+    assert!(cache.surface.u_periodic());
     assert!(cache.fit_tolerance <= 2.0 * FIT_TOLERANCE);
     let [low, high] = u_range(&cache.surface);
     for fraction in [0.02, 0.21, 0.5, 0.77] {
