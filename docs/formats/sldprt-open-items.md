@@ -549,6 +549,14 @@ Each omitted owner-qualified construction circle can have its own current or ext
 
 **Note.** A complete post-contact path source after a u32 header word supplies the path sketch with `feature.sweep-path-header-assumed`.
 
+### EV-246. Sweep control fields
+
+**Question.** Which fields select guide curves, orientation, twist, thin-wall thickness and end caps for `moSweep_c` and `moSweepCut_c`?
+
+**Known.** The pre-contact general-curve reference selects the section and the post-contact reference selects the path. The path component-reference suffix precedes a 105-byte options record. Its circular-section selector is a u16 at +86, its section word is a u16 at +88, and its diameter is an f64 at +90 in metres. Selector `1` with section word `0` and a positive finite diameter supplies a generated circular section. The other option bytes remain native. The typed sweep retains its section and path and reports `feature.sweep-options-retained` for the control fields.
+
+**Need.** Save boss and cut sweeps with the same section and path. Change one guide curve, orientation mode, twist angle, wall thickness or cap setting per save. Compare the references and options records.
+
 ### DI-29. Composite sweep path identity
 
 **Question.** How do the complete ordered component instances and persistent identifiers select the curves in an earlier feature result?
