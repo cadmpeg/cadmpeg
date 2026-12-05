@@ -535,19 +535,20 @@ impl Serialize for PrettyRecords<'_, '_> {
 /// Depth of `NormalizedDocument.native.<format>.<arena>[i]` in pretty JSON.
 const NATIVE_RECORD_INDENT_LEVEL: usize = 4;
 
+/// Pushes a line break at `level`, after a comma where `comma`.
 #[inline]
-fn push_indent(out: &mut String, level: usize) {
-    const SPACES: &str = "                                                                ";
+fn push_line(out: &mut String, comma: bool, level: usize) {
+    const LINE: &str = ",\n                                                                ";
+    const SPACES: usize = LINE.len() - 2;
     let mut remaining = level * 2;
-    if remaining <= SPACES.len() {
-        out.push_str(&SPACES[..remaining]);
-        return;
+    let first = remaining.min(SPACES);
+    out.push_str(&LINE[usize::from(!comma)..2 + first]);
+    remaining -= first;
+    while remaining > 0 {
+        let part = remaining.min(SPACES);
+        out.push_str(&LINE[2..2 + part]);
+        remaining -= part;
     }
-    while remaining >= SPACES.len() {
-        out.push_str(SPACES);
-        remaining -= SPACES.len();
-    }
-    out.push_str(&SPACES[..remaining]);
 }
 
 /// The nesting of one value that [`pretty_format_compact_json`] wrote.
@@ -601,8 +602,8 @@ fn pretty_format_compact_json(compact: &str, base_indent: usize, out: &mut Strin
                     depth += 1;
                     max_depth = max_depth.max(depth);
                     containers = containers.max(depth);
-                    out.push_str("{\n");
-                    push_indent(out, base_indent + depth);
+                    out.push('{');
+                    push_line(out, false, base_indent + depth);
                     i += 1;
                 }
             }
@@ -616,28 +617,25 @@ fn pretty_format_compact_json(compact: &str, base_indent: usize, out: &mut Strin
                     depth += 1;
                     max_depth = max_depth.max(depth);
                     containers = containers.max(depth);
-                    out.push_str("[\n");
-                    push_indent(out, base_indent + depth);
+                    out.push('[');
+                    push_line(out, false, base_indent + depth);
                     i += 1;
                 }
             }
             b'}' => {
                 depth = depth.max(1) - 1;
-                out.push('\n');
-                push_indent(out, base_indent + depth);
+                push_line(out, false, base_indent + depth);
                 out.push('}');
                 i += 1;
             }
             b']' => {
                 depth = depth.max(1) - 1;
-                out.push('\n');
-                push_indent(out, base_indent + depth);
+                push_line(out, false, base_indent + depth);
                 out.push(']');
                 i += 1;
             }
             b',' => {
-                out.push_str(",\n");
-                push_indent(out, base_indent + depth);
+                push_line(out, true, base_indent + depth);
                 i += 1;
             }
             b':' => {
@@ -1749,6 +1747,12 @@ mod tests {
             cadmpeg_core::json!({
                 "id": "test:scope:kind#1",
                 "payload": [[-0.0], [[[]]], {"a": {"b": {}}}]
+            }),
+            cadmpeg_core::json!({
+                "id": "test:scope:kind#2",
+                "deep": (0..40).fold(cadmpeg_core::json!([1, {"k": -0.0}]), |inner, _| {
+                    cadmpeg_core::json!([inner, {}])
+                })
             }),
         ];
         for sample in &samples {
