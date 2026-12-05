@@ -26,12 +26,12 @@
 
 use crate::{fast_map, fast_map_with_capacity, FastMap};
 use std::collections::BTreeSet;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
-use cadmpeg_core::decode::{DecodeContext, DecodeTrace, ResourceLimit};
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeTrace, ResourceLimit};
 use cadmpeg_ir::report::check::{Check, Finding, RuleName};
 use cadmpeg_ir::report::Severity;
-use cadmpeg_ir::topology::{Face, LoopBoundary};
+use cadmpeg_ir::topology::{Edge, Face, LoopBoundary};
 
 use super::{faces_by_inverted_boundary, Measurer};
 use crate::body::{closure, BodyInput};
@@ -41,6 +41,7 @@ use crate::context::{Eval, Work};
 use crate::edges::{measure_edge, EdgeGeometry};
 use crate::face::{FaceInput, FaceResult, Verdict};
 use crate::failure::Outcome;
+use crate::parallel::in_parallel;
 use crate::reason::CaveatCode;
 use crate::report::{BodyMeasures, ListedOrder, NormalReading, WitnessKind};
 use crate::traversal::{traverse_counted, TraversalError};
@@ -536,14 +537,70 @@ impl<'ir> CombinedPass<'_, 'ir> {
     }
 }
 
-/// One face measured by a parallel worker, with the work its slice used and
-/// the decode operations to apply in face order.
-struct ParallelFace<'ir> {
-    position: usize,
-    result: FaceResult<'ir>,
+/// One item measured on a worker thread: its result, whether its slice ran
+/// out, the work the slice used, and the decode operations to apply in item
+/// order.
+struct Measured<T> {
+    result: T,
     slice_exhausted: bool,
     used: usize,
     trace: DecodeTrace,
+}
+
+/// `measure` of every item in order, each under the slice of `limit` it
+/// draws from `pass`, with whether that slice ran out.
+///
+/// While the work committed before an item leaves at least `limit` in the
+/// pass, the item's slice is a full `limit` and its result does not depend
+/// on the items before it. Worker threads therefore measure the items under
+/// copies of the pass and stop once their total work leaves less than
+/// `limit`; the results commit in item order until the context refuses a
+/// trace, and the items after the committed ones are measured in order on
+/// this thread.
+fn measured_in_order<'i, I: Sync, T: Send>(
+    ctx: &DecodeContext<'_>,
+    pass: &PassAllowance,
+    limit: usize,
+    items: &'i [I],
+    measure: impl Fn(&DecodeContext<'_>, &PassAllowance, &'i I) -> Result<(T, bool), ResourceLimit>
+        + Sync,
+) -> Result<Vec<(T, bool)>, ResourceLimit> {
+    let mut measured = Vec::with_capacity(items.len());
+    let remaining = pass.remaining();
+    if let Some(spare) = remaining.checked_sub(limit) {
+        let checkpoint = ctx.checkpoint();
+        let used = AtomicUsize::new(0);
+        let (face_limit, edge_limit) = (pass.face_limit(), pass.edge_limit());
+        let parallel = in_parallel(items, |item| {
+            let arena = DecodeArena::new();
+            let local_ctx = checkpoint.resume(&arena);
+            let local_pass = PassAllowance::with_limits(remaining, face_limit, edge_limit);
+            let (result, slice_exhausted) = measure(&local_ctx, &local_pass, item).ok()?;
+            let item_used = local_pass.used();
+            used.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |total| {
+                total.checked_add(item_used).filter(|total| *total <= spare)
+            })
+            .ok()?;
+            Some(Measured {
+                result,
+                slice_exhausted,
+                used: item_used,
+                trace: local_ctx.take_trace(),
+            })
+        });
+        for item in parallel.into_iter().flatten() {
+            if !ctx.accept_trace(&item.trace) {
+                break;
+            }
+            // discarded-value: the workers used at most the pass's remaining work less `limit`.
+            let _ = pass.charge_committed(item.used);
+            measured.push((item.result, item.slice_exhausted));
+        }
+    }
+    for item in &items[measured.len()..] {
+        measured.push(measure(ctx, pass, item)?);
+    }
+    Ok(measured)
 }
 
 impl<'ir> Measurer<'ir> {
@@ -588,21 +645,33 @@ impl<'ir> Measurer<'ir> {
                 }
             }
         }
+        let owners = &self.owners;
+        let index = &self.owners.index;
+        let needed_edges: Vec<(&'ir str, &'ir Edge)> = needed_edges
+            .into_iter()
+            .filter_map(|edge_id| owners.edge(edge_id).map(|edge| (edge_id, edge)))
+            .collect();
+        let measured_edges = measured_in_order(
+            ctx,
+            pass,
+            pass.edge_limit(),
+            &needed_edges,
+            |ctx, pass, &(edge_id, edge)| {
+                let slice = pass.edge_slice();
+                let eval = Eval {
+                    ctx,
+                    index,
+                    work: &slice,
+                };
+                let placement = placement_of(owners.edge_body(edge_id));
+                let geometry = measure_edge(&eval, owners, edge, &placement, Work::Orientation)?;
+                Ok((geometry, slice.exhausted()))
+            },
+        )?;
         let mut edges: FastMap<&'ir str, EdgeGeometry<'ir>> =
             fast_map_with_capacity(needed_edges.len());
-        for edge_id in needed_edges {
-            let Some(edge) = self.owners.edge(edge_id) else {
-                continue;
-            };
-            let slice = pass.edge_slice();
-            let eval = Eval {
-                ctx,
-                index: &self.owners.index,
-                work: &slice,
-            };
-            let placement = placement_of(self.owners.edge_body(edge_id));
-            let geometry = measure_edge(&eval, &self.owners, edge, &placement, Work::Orientation)?;
-            if slice.exhausted() {
+        for (&(edge_id, _), (geometry, exhausted)) in needed_edges.iter().zip(measured_edges) {
+            if exhausted {
                 starved.insert(edge_id);
             }
             edges.insert(edge_id, geometry);
@@ -635,134 +704,22 @@ impl<'ir> Measurer<'ir> {
             flux_origins.insert(*id, self.flux_origin(id, &edges, &placement_of(Some(id))));
         }
 
-        let mut faces: FastMap<&'ir str, FaceResult<'ir>> =
-            fast_map_with_capacity(geometry.faces.len());
-        let parallel_workers = cadmpeg_core::parallelism().min(6);
-        let pass_remaining = pass.remaining();
-        let face_limit = pass.face_limit();
-        let edge_limit = pass.edge_limit();
-        let mut measured_parallel = false;
-        if parallel_workers > 1 && geometry.faces.len() >= 16 && pass_remaining >= face_limit {
-            let checkpoint = ctx.checkpoint();
-            let next = AtomicUsize::new(0);
-            // Set when the parallel result is certain to be discarded: a
-            // face was refused, a worker pass ran out, or the workers used
-            // more than the pass can commit while keeping one face slice.
-            let stop = AtomicBool::new(false);
-            let used = AtomicUsize::new(0);
-            let spare = pass_remaining - face_limit;
-            let all_faces = geometry.faces.as_slice();
-            let owners = &self.owners;
-            let index = &self.owners.index;
-            let edges_ref = &edges;
-            let placements_ref = &placements;
-            let flux_origins_ref = &flux_origins;
-            let workers = std::thread::scope(|scope| {
-                let handles: Vec<_> = (0..parallel_workers)
-                    .map(|_| {
-                        let (checkpoint, next, stop, used) = (&checkpoint, &next, &stop, &used);
-                        scope.spawn(move || {
-                            let local_pass =
-                                PassAllowance::with_limits(pass_remaining, face_limit, edge_limit);
-                            let mut measured = Vec::new();
-                            loop {
-                                if stop.load(Ordering::Relaxed) {
-                                    return None;
-                                }
-                                let position = next.fetch_add(1, Ordering::Relaxed);
-                                let Some(face) = all_faces.get(position) else {
-                                    return Some(measured);
-                                };
-                                let arena = cadmpeg_core::decode::DecodeArena::new();
-                                let local_ctx = checkpoint.resume(&arena);
-                                let before = local_pass.used();
-                                let body = owners.face_body(face);
-                                let slice = local_pass.face_slice();
-                                let eval = Eval {
-                                    ctx: &local_ctx,
-                                    index,
-                                    work: &slice,
-                                };
-                                let placement = body
-                                    .and_then(|body| placements_ref.get(body))
-                                    .cloned()
-                                    .unwrap_or(Ok(Placement::identity()));
-                                let input = FaceInput {
-                                    work: Work::Orientation,
-                                    owners,
-                                    edges: edges_ref,
-                                    fidelity: None,
-                                    body,
-                                    placement,
-                                    flux_origin: body
-                                        .and_then(|body| flux_origins_ref.get(body).copied()),
-                                };
-                                let Ok(result) = input.measure(&eval, face) else {
-                                    stop.store(true, Ordering::Relaxed);
-                                    return None;
-                                };
-                                let face_used = local_pass.used() - before;
-                                let total = used
-                                    .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |total| {
-                                        total.checked_add(face_used)
-                                    })
-                                    .ok()
-                                    .map(|total| total + face_used);
-                                if local_pass.exhausted() || total.is_none_or(|total| total > spare)
-                                {
-                                    stop.store(true, Ordering::Relaxed);
-                                    return None;
-                                }
-                                measured.push(ParallelFace {
-                                    position,
-                                    result,
-                                    slice_exhausted: slice.exhausted(),
-                                    used: face_used,
-                                    trace: local_ctx.take_trace(),
-                                });
-                            }
-                        })
-                    })
-                    .collect();
-                handles
-                    .into_iter()
-                    .map(|handle| handle.join().ok().flatten())
-                    .collect::<Option<Vec<_>>>()
-            });
-            if let Some(workers) = workers {
-                let mut in_order: Vec<ParallelFace<'ir>> = workers.into_iter().flatten().collect();
-                in_order.sort_unstable_by_key(|measured| measured.position);
-                debug_assert_eq!(in_order.len(), all_faces.len());
-                measured_parallel = true;
-                for (face, measured) in all_faces.iter().zip(in_order) {
-                    if !ctx.accept_trace(&measured.trace) {
-                        measured_parallel = false;
-                        break;
-                    }
-                    // discarded-value: the workers used at most pass_remaining - face_limit.
-                    let _ = pass.charge_committed(measured.used);
-                    if measured.slice_exhausted || self.uses_starved_edge(face, &starved) {
-                        starved.insert(face.id.as_str());
-                    }
-                    faces.insert(face.id.as_str(), measured.result);
-                }
-            }
-        }
-        if !measured_parallel {
-            for face in &geometry.faces {
-                if faces.contains_key(face.id.as_str()) {
-                    continue;
-                }
-                let body = self.owners.face_body(face);
+        let measured_faces = measured_in_order(
+            ctx,
+            pass,
+            pass.face_limit(),
+            &geometry.faces,
+            |ctx, pass, face| {
+                let body = owners.face_body(face);
                 let slice = pass.face_slice();
                 let eval = Eval {
                     ctx,
-                    index: &self.owners.index,
+                    index,
                     work: &slice,
                 };
                 let input = FaceInput {
                     work: Work::Orientation,
-                    owners: &self.owners,
+                    owners,
                     edges: &edges,
                     fidelity: None,
                     body,
@@ -770,11 +727,16 @@ impl<'ir> Measurer<'ir> {
                     flux_origin: body.and_then(|body| flux_origins.get(body).copied()),
                 };
                 let result = input.measure(&eval, face)?;
-                if slice.exhausted() || self.uses_starved_edge(face, &starved) {
-                    starved.insert(face.id.as_str());
-                }
-                faces.insert(face.id.as_str(), result);
+                Ok((result, slice.exhausted()))
+            },
+        )?;
+        let mut faces: FastMap<&'ir str, FaceResult<'ir>> =
+            fast_map_with_capacity(geometry.faces.len());
+        for (face, (result, exhausted)) in geometry.faces.iter().zip(measured_faces) {
+            if exhausted || self.uses_starved_edge(face, &starved) {
+                starved.insert(face.id.as_str());
             }
+            faces.insert(face.id.as_str(), result);
         }
         let witness_slice = pass.face_slice();
         WitnessInput {
@@ -1079,6 +1041,45 @@ mod tests {
         assert_eq!(finding.severity, Severity::Info);
         assert!(finding.entity.is_none());
         finding
+    }
+
+    /// Items whose slices charge different work, some more than a slice
+    /// holds: under every allowance the parallel measurement gives the
+    /// results, charges and exhaustion of measuring them in order.
+    #[test]
+    fn items_measured_in_parallel_charge_and_run_out_as_in_order() {
+        use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
+
+        let limit = 128;
+        let units: Vec<usize> = (0..40).map(|item| (item * 7919) % 150 + 1).collect();
+        let measure = |_: &DecodeContext<'_>,
+                       pass: &PassAllowance,
+                       &units: &usize|
+         -> Result<(bool, bool), ResourceLimit> {
+            let slice = pass.edge_slice();
+            let charged = slice.charge(units).is_ok();
+            Ok((charged, slice.exhausted()))
+        };
+        let total: usize = units.iter().sum();
+        let ctx = service_context();
+        for allowance in 0..=total + 2 * limit {
+            let in_order = PassAllowance::with_limits(allowance, limit, limit);
+            let expected = units
+                .iter()
+                .map(|item| measure(&ctx, &in_order, item))
+                .collect::<Result<Vec<_>, _>>()
+                .expect("no refusal");
+            let parallel = PassAllowance::with_limits(allowance, limit, limit);
+            let got = super::measured_in_order(&ctx, &parallel, limit, &units, measure)
+                .expect("no refusal");
+            assert_eq!(expected, got, "{allowance}");
+            assert_eq!(
+                (in_order.used(), in_order.exhausted()),
+                (parallel.used(), parallel.exhausted()),
+                "{allowance}"
+            );
+        }
+        ctx.finish_session().expect("session stays unrefused");
     }
 
     #[test]
