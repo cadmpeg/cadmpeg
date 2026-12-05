@@ -3,6 +3,8 @@
 //! parameters, dimensions, bodies, fillets, sheet metal, patterns and
 //! geometry records.
 
+use cadmpeg_core::decode::View;
+
 use super::super::reader::{bad, MarkOwner, ParameterRecord, Ptr, Reader, Res, Stop, V};
 use super::{ctx, sketch};
 use crate::layout::axis_tail_version_15000_prefix as tail_prefix;
@@ -395,9 +397,18 @@ pub(crate) fn bodyhead(reader: &mut Reader<'_>, class: &str) -> Res<V> {
     let head_ = reader.u16()?;
     reader.expect_bytes(&[0, 0], "")?;
     let count_ = reader.u16()?;
-    for _ in 0..count_ {
-        reader.ptr(None)?;
-    }
+    let inputs = if class == "moBaseBody_c" {
+        let mut inputs = reader.object_list_storage(u32::from(count_))?;
+        for input in &mut inputs {
+            *input = V::from(reader.ptr(None)?);
+        }
+        Some(inputs)
+    } else {
+        for _ in 0..count_ {
+            reader.ptr(None)?;
+        }
+        None
+    };
     let flag = reader.u32()?;
     if flag != 0 && flag != 1 {
         return Err(bad(format!("{class} head f")));
@@ -412,9 +423,9 @@ pub(crate) fn bodyhead(reader: &mut Reader<'_>, class: &str) -> Res<V> {
         reader.expect_bytes(&[0, 0], "")?;
     }
     let mask = reader.u32()?;
-    let mut big_m = Vec::new();
-    for _ in 0..mask {
-        big_m.push(V::from(reader.u32()?));
+    let mut big_m = reader.u32_list_storage(mask)?;
+    for value in &mut big_m {
+        *value = V::from(reader.u32()?);
     }
     let kind = reader.u32()?;
     let groups = reader.u32()?;
@@ -440,7 +451,7 @@ pub(crate) fn bodyhead(reader: &mut Reader<'_>, class: &str) -> Res<V> {
             }
             bodies.push(reader.ptr(None)?);
         }
-        return Ok(V::map([
+        let mut head = V::map([
             ("h", V::from(head_)),
             ("n", V::from(count_)),
             ("f", V::from(flag)),
@@ -448,23 +459,37 @@ pub(crate) fn bodyhead(reader: &mut Reader<'_>, class: &str) -> Res<V> {
             ("t", V::from(kind)),
             ("g", V::from(groups)),
             ("bodies", V::from(bodies)),
-        ]));
+        ]);
+        if let Some(inputs) = inputs {
+            head.set("N", V::from(inputs));
+            head.set("M", V::from(big_m));
+        }
+        return Ok(head);
     }
     let entry = reader.u32()?;
     let x_value = reader.u16()?;
+    let mut padding = V::None;
     if x_value == 0 {
         reader.expect_bytes(&[1, 0], "")?;
-        if !reader.eq(reader.p + 18, &[1, 0, 0, 0])
+        let count = if reader.compact_base_body && class == "moBaseBody_c" {
+            use crate::layout::feature_body_head_compact_end as end;
+            end::LAST_ONE - end::DATA
+        } else if !reader.eq(reader.p + 18, &[1, 0, 0, 0])
             && reader.zeros(reader.p, 14)
             && reader.eq(reader.p + 14, &[1, 0, 0, 0])
         {
-            reader.skip(14);
+            14
         } else {
-            reader.skip(18);
+            18
+        };
+        if class == "moBaseBody_c" {
+            padding = V::Bytes(reader.read_bytes(count)?);
+        } else {
+            reader.skip(count);
         }
         reader.expect_bytes(&[1, 0, 0, 0], "")?;
     }
-    Ok(V::map([
+    let mut head = V::map([
         ("h", V::from(head_)),
         ("n", V::from(count_)),
         ("f", V::from(flag)),
@@ -474,7 +499,12 @@ pub(crate) fn bodyhead(reader: &mut Reader<'_>, class: &str) -> Res<V> {
         ("e", V::from(entry)),
         ("x", V::from(x_value)),
         ("M", V::List(big_m)),
-    ]))
+    ]);
+    if let Some(inputs) = inputs {
+        head.set("N", V::from(inputs));
+        head.set("XData", padding);
+    }
+    Ok(head)
 }
 
 /// `isver`: a u32 that looks like a `SolidWorks` version.
@@ -2868,14 +2898,116 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
 /// when present, a `CString`, a u32 and the name. The next object follows
 /// directly.
 pub(crate) fn basebody(r: &mut Reader<'_>) -> Res<V> {
+    let (owner, mut properties) = basebody_head(r)?;
+    let result = basebody_tail(r, &mut properties);
+    if let Some(name) = owner {
+        r.base_bodies.push(super::super::reader::BaseBody {
+            name,
+            properties,
+            assumed: false,
+            tail_unread: result.is_err(),
+        });
+    }
+    result
+}
+
+pub(crate) fn basebody_head(
+    r: &mut Reader<'_>,
+) -> Res<(Option<String>, std::collections::BTreeMap<String, String>)> {
     feature(r, "moBaseBody_c")?;
-    bodyhead(r, "moBaseBody_c")?;
+    let owner = r.open.last().and_then(|(_, at)| r.names.get(at)).cloned();
+    Ok((owner, basebody_head_fields(r)?))
+}
+
+pub(crate) fn basebody_head_fields(
+    r: &mut Reader<'_>,
+) -> Res<std::collections::BTreeMap<String, String>> {
+    let head = bodyhead(r, "moBaseBody_c")?;
+    let mut properties = std::collections::BTreeMap::new();
+    for key in ["h", "n", "f", "m", "t", "g", "e", "x"] {
+        if let Some(value) = head.get(key).as_int() {
+            properties.insert(format!("BaseBodyHead_{key}"), value.to_string());
+        }
+    }
+    if let V::Bytes(bytes) = head.get("XData") {
+        properties.insert("BaseBodyHead_XData".into(), r.hex_bytes(bytes)?);
+    }
+    if let V::List(inputs) = head.get("N") {
+        for (index, input) in inputs.iter().enumerate() {
+            let reference = match input {
+                V::Ptr(pointer) => match &**pointer {
+                    Ptr::Null => Some(0),
+                    Ptr::Ref { index, .. } => Some(*index),
+                    Ptr::Obj { .. } => None,
+                },
+                _ => None,
+            };
+            if let Some(reference) = reference {
+                properties.insert(format!("BaseBodyHead_N_Ref_{index}"), reference.to_string());
+            }
+            if let V::Ptr(pointer) = input {
+                if let Ptr::Obj { class, value } = &**pointer {
+                    if &**class == "moAtom_c" {
+                        properties.insert(
+                            format!("BaseBodyHead_N_Atom_Class_{index}"),
+                            class.to_string(),
+                        );
+                        for key in ["header", "data"] {
+                            if let V::Bytes(bytes) = value.get(key) {
+                                properties.insert(
+                                    format!("BaseBodyHead_N_Atom_{key}_{index}"),
+                                    r.hex_bytes(bytes)?,
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if let V::List(values) = head.get("M") {
+        for (index, value) in values.iter().enumerate() {
+            if let Some(value) = value.as_int() {
+                properties.insert(format!("BaseBodyHead_M_{index}"), value.to_string());
+            }
+        }
+    }
+    Ok(properties)
+}
+
+pub(crate) fn atom(r: &mut Reader<'_>) -> Res<V> {
+    use crate::layout::{atom_compact_null_header as compact, atom_data};
+
+    let header = if r.compact_base_body {
+        let bytes = r.read_bytes(compact::LEN)?;
+        if View::u16_le_at(&bytes, compact::NAME_TAG) != Some(0) {
+            return Err(bad("compact atom name pointer is not null"));
+        }
+        bytes
+    } else {
+        let at = r.p;
+        named(r)?;
+        r.copy_bytes(at, r.p - at)?
+    };
+    let data = r.read_bytes(atom_data::LEN)?;
+    Ok(V::map([
+        ("header", V::Bytes(header)),
+        ("data", V::Bytes(data)),
+    ]))
+}
+
+pub(crate) fn basebody_tail(
+    r: &mut Reader<'_>,
+    properties: &mut std::collections::BTreeMap<String, String>,
+) -> Res<V> {
     r.ptr(Some(PMARK))?;
     let mut nm = V::None;
     if r.eq(r.p, &FFFEFF) {
-        r.cstring()?;
-        r.u32()?;
-        nm = V::from(r.cstring()?);
+        properties.insert("BaseBodyTrailerText".into(), r.cstring()?);
+        properties.insert("BaseBodyTrailerWord".into(), r.u32()?.to_string());
+        let name = r.cstring()?;
+        properties.insert("BaseBodyTrailerName".into(), name.clone());
+        nm = V::from(name);
     }
     Ok(V::map([("name", nm)]))
 }

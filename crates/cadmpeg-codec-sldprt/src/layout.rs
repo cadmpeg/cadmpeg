@@ -3370,6 +3370,56 @@ pub(crate) mod named_object_header {
     pub(crate) const OBJECT_ID: usize = 8;
 }
 
+/// Byte offsets for the `feature_object_block_tail_short` record.
+///
+/// Spec §2.3. Record length 60 B.
+///
+/// ```text
+/// Offsets from the block tail marker. The body head follows the word at +56.
+/// ```
+pub(crate) mod feature_object_block_tail_short {
+    /// Record length in bytes. Spec §2.3.
+    pub(crate) const LEN: usize = 60;
+    /// Offset of `two` (`u16`, little-endian). Spec §2.3.
+    pub(crate) const TWO: usize = 54;
+}
+
+/// Byte offsets for the `feature_object_block_tail_compact` record.
+///
+/// Spec §2.3. Record length 38 B.
+pub(crate) mod feature_object_block_tail_compact {
+    /// Record length in bytes. Spec §2.3.
+    pub(crate) const LEN: usize = 38;
+}
+
+/// Byte offsets for the `feature_body_head_compact_end` record.
+///
+/// Spec §2.3. Record length 16 B.
+pub(crate) mod feature_body_head_compact_end {
+    /// Offset of `data` (`bytes[10]`). Spec §2.3.
+    pub(crate) const DATA: usize = 2;
+    /// Offset of `last_one` (`u32`, little-endian). Spec §2.3.
+    pub(crate) const LAST_ONE: usize = 12;
+}
+
+/// Byte offsets for the `atom_compact_null_header` record.
+///
+/// Spec §Configuration objects. Record length 16 B.
+pub(crate) mod atom_compact_null_header {
+    /// Record length in bytes. Spec §Configuration objects.
+    pub(crate) const LEN: usize = 16;
+    /// Offset of `name_tag` (`u16`, little-endian). Spec §Configuration objects.
+    pub(crate) const NAME_TAG: usize = 0;
+}
+
+/// Byte offsets for the `atom_data` record.
+///
+/// Spec §Configuration objects. Record length 64 B.
+pub(crate) mod atom_data {
+    /// Record length in bytes. Spec §Configuration objects.
+    pub(crate) const LEN: usize = 64;
+}
+
 /// Byte offsets for the `units_length_unit_compound_three_word` record.
 ///
 /// Spec §Configuration objects. Record length 46 B.

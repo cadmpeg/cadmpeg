@@ -16,6 +16,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moAbsolutePoint_c" => |r| feature::abspoint(r),
         "moAbsoluteRefPlnData_c" => |r| feature::refplndata(r),
         "moAngleParameter_c" => |r| feature::parameter(r, false),
+        "moAtom_c" => |r| feature::atom(r),
         "moArcBackedUpData_c" => |r| ctx::arcbackup(r),
         "moBBoxCenterData_c" => |r| feature::bbox(r),
         "moBaseBody_c" => |r| feature::basebody(r),
