@@ -1768,10 +1768,12 @@ type = "u32"
 source = "spec"
 anchor = "A `CLSID_JAsmGearConstraint` object is 41 bytes long."
 
-[[record.gap]]
+[[record.field]]
+name = "mode"
 offset = 40
-size = 1
-note = "No field is stated in this range."
+type = "u8"
+source = "spec"
+anchor = "A `CLSID_JAsmGearConstraint` object is 41 bytes long."
 
 [[record]]
 name = "assembly_ratio_value"
@@ -1803,7 +1805,19 @@ parsed_by = "crates/cadmpeg-codec-solidedge/src/assembly/relations.rs"
 
 [[record.gap]]
 offset = 0
-size = 20
+size = 8
+note = "No field is stated in this range."
+
+[[record.field]]
+name = "state"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "A `CLSID_SEAssemblyRigidSetConstraint` object is 28 bytes long."
+
+[[record.gap]]
+offset = 12
+size = 8
 note = "No field is stated in this range."
 
 [[record.field]]
@@ -1840,9 +1854,16 @@ type = "u32[2]"
 source = "spec"
 anchor = "A `CLSID_JAsmCoordinateSystemConstraint` object is 180 bytes long."
 
-[[record.gap]]
+[[record.field]]
+name = "state"
 offset = 24
-size = 36
+type = "u32"
+source = "spec"
+anchor = "A `CLSID_JAsmCoordinateSystemConstraint` object is 180 bytes long."
+
+[[record.gap]]
+offset = 28
+size = 32
 note = "No field is stated in this range."
 
 [[record.field]]

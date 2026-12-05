@@ -801,3 +801,88 @@ fn further_relation_operand_slots_keep_order_and_repeats() {
         assert!(count(&result, "assembly.relation-unread") > 0);
     }
 }
+
+#[test]
+fn rigid_set_and_coordinate_system_states_use_the_placement_values() {
+    for (form, len, state, words) in [
+        (13, 28, 8, vec![(20, SECOND), (24, FIRST)]),
+        (
+            14,
+            180,
+            24,
+            vec![
+                (8, SECOND),
+                (12, FIRST),
+                (16, PICKS[0]),
+                (20, PICKS[1]),
+                (60, SECOND),
+                (64, FIRST),
+                (68, PICKS[0]),
+                (72, PICKS[1]),
+                (124, SECOND),
+                (128, FIRST),
+                (132, PICKS[0]),
+                (136, PICKS[1]),
+            ],
+        ),
+    ] {
+        for (value, suppressed) in [(1, Some(false)), (0x8000_0200, Some(true)), (0x200, None)] {
+            let mut words = words.clone();
+            words.push((state, value));
+            let result = decode(&[RelationSpec::OperandSlots {
+                id: 30,
+                form,
+                len,
+                words,
+            }]);
+            let records = records(&result);
+            assert_eq!(records.len(), 1);
+            match suppressed {
+                Some(suppressed) => assert_eq!(records[0]["suppressed"], suppressed),
+                None => assert!(records[0].get("suppressed").is_none()),
+            }
+            let messages = messages(&result, "assembly.relation-unread");
+            assert!(messages.iter().any(|message| message.contains(&format!(
+                "the word at offset {state} is read as the relation state"
+            ))));
+            assert_eq!(
+                messages
+                    .iter()
+                    .any(|message| message.contains("is unknown")),
+                suppressed.is_none()
+            );
+            assert_eq!(
+                messages
+                    .iter()
+                    .any(|message| message.contains("pick slots are associated")),
+                form == 14
+            );
+        }
+    }
+}
+
+#[test]
+fn gear_mode_byte_is_kept_apart_from_the_flags() {
+    for mode in [0_u8, 1, 2, 0xff] {
+        let result = decode(&[
+            ground_first(),
+            RelationSpec::Patched {
+                spec: Box::new(RelationSpec::Gear {
+                    id: 35,
+                    operands: [SECOND, FIRST],
+                    picks: PICKS,
+                    values: [7.0, 11.0],
+                    flags: 0x4321,
+                }),
+                at: 40,
+                bytes: vec![mode],
+            },
+        ]);
+        let records = records(&result);
+        assert_eq!(count(&result, "assembly.relation-unread"), 0);
+        assert_eq!(records[1]["kind"], "gear");
+        assert_eq!(records[1]["mode"], mode);
+        assert_eq!(records[1]["flags"], 0x4321);
+        assert_eq!(records[1]["ratio_values"], cadmpeg_core::json!([7.0, 11.0]));
+    }
+}

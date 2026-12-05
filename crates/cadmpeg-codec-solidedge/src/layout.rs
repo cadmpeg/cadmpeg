@@ -579,6 +579,8 @@ pub(crate) mod assembly_gear {
     pub(crate) const ONE: usize = 32;
     /// Offset of `flags` (`u32`, little-endian). Spec §9.10.
     pub(crate) const FLAGS: usize = 36;
+    /// Offset of `mode` (`u8`). Spec §9.10.
+    pub(crate) const MODE: usize = 40;
 }
 
 /// Byte offsets for the `assembly_ratio_value` record.
@@ -601,6 +603,8 @@ pub(crate) mod assembly_ratio_value {
 pub(crate) mod assembly_rigid_set {
     /// Record length in bytes. Spec §9.11.
     pub(crate) const LEN: usize = 28;
+    /// Offset of `state` (`u32`, little-endian). Spec §9.11.
+    pub(crate) const STATE: usize = 8;
     /// Offset of `references` (`u32[2]`, little-endian). Spec §9.11.
     pub(crate) const REFERENCES: usize = 20;
 }
@@ -615,6 +619,8 @@ pub(crate) mod assembly_coordinate_system {
     pub(crate) const REFERENCES_FIRST: usize = 8;
     /// Offset of `picks_first` (`u32[2]`, little-endian). Spec §9.11.
     pub(crate) const PICKS_FIRST: usize = 16;
+    /// Offset of `state` (`u32`, little-endian). Spec §9.11.
+    pub(crate) const STATE: usize = 24;
     /// Offset of `references_second` (`u32[2]`, little-endian). Spec §9.11.
     pub(crate) const REFERENCES_SECOND: usize = 60;
     /// Offset of `picks_second` (`u32[2]`, little-endian). Spec §9.11.

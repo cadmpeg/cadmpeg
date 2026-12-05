@@ -709,11 +709,11 @@ Parsed by:
 | 28 | 4 | `ratio_second` | `u32` | little | spec | A `CLSID_JAsmGearConstraint` object is 41 bytes long. |
 | 32 | 4 | `one` | `u32` | little | spec | A `CLSID_JAsmGearConstraint` object is 41 bytes long. |
 | 36 | 4 | `flags` | `u32` | little | spec | A `CLSID_JAsmGearConstraint` object is 41 bytes long. |
+| 40 | 1 | `mode` | `u8` | little | spec | A `CLSID_JAsmGearConstraint` object is 41 bytes long. |
 
 Unstated regions:
 
 - `0..8` (8 B): No field is stated in this range.
-- `40..41` (1 B): No field is stated in this range.
 
 ## `assembly_ratio_value`
 
@@ -741,11 +741,13 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 4 | `state` | `u32` | little | spec | A `CLSID_SEAssemblyRigidSetConstraint` object is 28 bytes long. |
 | 20 | 8 | `references` | `u32[2]` | little | spec | A `CLSID_SEAssemblyRigidSetConstraint` object is 28 bytes long. |
 
 Unstated regions:
 
-- `0..20` (20 B): No field is stated in this range.
+- `0..8` (8 B): No field is stated in this range.
+- `12..20` (8 B): No field is stated in this range.
 
 ## `assembly_coordinate_system`
 
@@ -758,6 +760,7 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 8 | 8 | `references_first` | `u32[2]` | little | spec | A `CLSID_JAsmCoordinateSystemConstraint` object is 180 bytes long. |
 | 16 | 8 | `picks_first` | `u32[2]` | little | spec | A `CLSID_JAsmCoordinateSystemConstraint` object is 180 bytes long. |
+| 24 | 4 | `state` | `u32` | little | spec | A `CLSID_JAsmCoordinateSystemConstraint` object is 180 bytes long. |
 | 60 | 8 | `references_second` | `u32[2]` | little | spec | A `CLSID_JAsmCoordinateSystemConstraint` object is 180 bytes long. |
 | 68 | 8 | `picks_second` | `u32[2]` | little | spec | A `CLSID_JAsmCoordinateSystemConstraint` object is 180 bytes long. |
 | 124 | 8 | `references_third` | `u32[2]` | little | spec | A `CLSID_JAsmCoordinateSystemConstraint` object is 180 bytes long. |
@@ -766,7 +769,7 @@ Parsed by:
 Unstated regions:
 
 - `0..8` (8 B): No field is stated in this range.
-- `24..60` (36 B): No field is stated in this range.
+- `28..60` (32 B): No field is stated in this range.
 - `76..124` (48 B): No field is stated in this range.
 - `140..180` (40 B): No field is stated in this range.
 

@@ -161,6 +161,9 @@ struct RelationRecord {
     ratio_values: Option<[Option<f64>; 2]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     suppressed: Option<bool>,
+    /// The gear mode byte; each gear mode stores another value.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mode: Option<u32>,
 }
 
 /// A relation read from its object.
@@ -437,43 +440,47 @@ fn placement(
     };
     match class {
         RIGID_CLASS | COORDINATE_CLASS | CENTER_CLASS => {
-            let (len, kind, groups): (usize, &str, &[OperandGroup]) = match class {
-                RIGID_CLASS => (
-                    assembly_rigid_set::LEN,
-                    "rigid-set",
-                    &[(assembly_rigid_set::REFERENCES, None, 2)],
-                ),
-                CENTER_CLASS => (
-                    assembly_center_plane::LEN,
-                    "centre-plane",
-                    &[(
-                        assembly_center_plane::REFERENCES,
-                        Some(assembly_center_plane::PICKS),
-                        4,
-                    )],
-                ),
-                _ => (
-                    assembly_coordinate_system::LEN,
-                    "coordinate-system",
-                    &[
-                        (
-                            assembly_coordinate_system::REFERENCES_FIRST,
-                            Some(assembly_coordinate_system::PICKS_FIRST),
-                            2,
-                        ),
-                        (
-                            assembly_coordinate_system::REFERENCES_SECOND,
-                            Some(assembly_coordinate_system::PICKS_SECOND),
-                            2,
-                        ),
-                        (
-                            assembly_coordinate_system::REFERENCES_THIRD,
-                            Some(assembly_coordinate_system::PICKS_THIRD),
-                            2,
-                        ),
-                    ],
-                ),
-            };
+            let (len, kind, state, groups): (usize, &str, Option<usize>, &[OperandGroup]) =
+                match class {
+                    RIGID_CLASS => (
+                        assembly_rigid_set::LEN,
+                        "rigid-set",
+                        Some(assembly_rigid_set::STATE),
+                        &[(assembly_rigid_set::REFERENCES, None, 2)],
+                    ),
+                    CENTER_CLASS => (
+                        assembly_center_plane::LEN,
+                        "centre-plane",
+                        None,
+                        &[(
+                            assembly_center_plane::REFERENCES,
+                            Some(assembly_center_plane::PICKS),
+                            4,
+                        )],
+                    ),
+                    _ => (
+                        assembly_coordinate_system::LEN,
+                        "coordinate-system",
+                        Some(assembly_coordinate_system::STATE),
+                        &[
+                            (
+                                assembly_coordinate_system::REFERENCES_FIRST,
+                                Some(assembly_coordinate_system::PICKS_FIRST),
+                                2,
+                            ),
+                            (
+                                assembly_coordinate_system::REFERENCES_SECOND,
+                                Some(assembly_coordinate_system::PICKS_SECOND),
+                                2,
+                            ),
+                            (
+                                assembly_coordinate_system::REFERENCES_THIRD,
+                                Some(assembly_coordinate_system::PICKS_THIRD),
+                                2,
+                            ),
+                        ],
+                    ),
+                };
             check_len(bytes, len, kind)?;
             record.kind = kind;
             for &(references, picks, count) in groups {
@@ -488,7 +495,18 @@ fn placement(
                     )?);
                 }
             }
-            notes.push("relation controls are unread; pick slots are associated with reference slots in stored order".into());
+            if let Some(at) = state {
+                record.suppressed = relation_suppressed(bytes, at, &mut notes)?;
+                notes.push(format!(
+                    "the word at offset {at} is read as the relation state with the values of \
+                     placement relations; the other controls are unread"
+                ));
+            } else {
+                notes.push("relation controls are unread".into());
+            }
+            if groups.iter().any(|&(_, picks, _)| picks.is_some()) {
+                notes.push("pick slots are associated with reference slots in stored order".into());
+            }
         }
         POINT_CLASS => {
             check_len(bytes, assembly_point::LEN, "point relation")?;
@@ -536,6 +554,7 @@ fn placement(
             record.ratio_values = Some(values.map(Result::ok));
             expect_word(bytes, assembly_gear::ONE, ONE, &mut notes)?;
             record.flags = Some(word(bytes, assembly_gear::FLAGS)?);
+            record.mode = Some(u32::from(bytes[assembly_gear::MODE]));
         }
         PLANAR_CLASS => {
             check_len(bytes, assembly_planar::LEN, "planar relation")?;

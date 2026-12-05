@@ -457,6 +457,10 @@ pub(crate) fn assembly_document_with_list(
         .collect();
     extra.extend(relations.iter().map(RelationSpec::object));
     for relation in relations {
+        let mut relation = relation;
+        while let RelationSpec::Patched { spec, .. } = relation {
+            relation = spec.as_ref();
+        }
         if let RelationSpec::Gear { id, values, .. } = relation {
             for (index, value) in values.iter().enumerate() {
                 let mut body = vec![0; 8];

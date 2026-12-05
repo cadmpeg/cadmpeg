@@ -802,6 +802,8 @@ start at offsets 8 and 17. Each group holds a `u32` occurrence identifier,
 a `u32` pick identifier and one key-point selector byte. The selector belongs
 to the operand; a change of target geometry can retain its value. Point,
 plane and axis targets use this class. The `u32` at offset 30 holds flags.
+A change of only the key point of the first operand, from the start point
+to the end point of an edge, changes only the selector byte at offset 16.
 
 ### 9.10 Gear relation
 
@@ -810,17 +812,41 @@ identifiers use the four-word layout of §9.7. The `u32` values at offsets 24
 and 28 identify the first and second ratio value objects. Each value object
 has class `CLSID_JDoubleValue` and stores its dimensionless `f64` value at
 offset 8. The `u32` at offset 32 is `1`; the `u32` at offset 36 holds flags.
+The byte at offset 40 holds the gear mode. The rotary/rotary, rotary/linear
+and linear/linear modes store three different values in it.
+
+| Change | Changed bytes |
+| --- | --- |
+| Sense only | the byte at offset 36, the low byte of the flags |
+| One ratio only | bytes of the `f64` of one ratio value object; no byte of the gear relation object |
+| Mode only | the byte at offset 40 of the gear relation object |
+
+Each row holds for each of the three modes. The values of the mode byte and
+the flag bit of the sense are not stated.
 
 ### 9.11 Rigid set, coordinate-system and centre-plane operands
 
 A `CLSID_SEAssemblyRigidSetConstraint` object is 28 bytes long.
+The `u32` at offset 8 holds the relation state.
 Its two `u32` occurrence references are at offsets 20 and 24.
 
 A `CLSID_JAsmCoordinateSystemConstraint` object is 180 bytes long.
 It holds three groups of two occurrence references and two pick identifiers.
 The groups start at offsets 8, 60 and 124. In each group, the two
 `u32` occurrence references precede the two `u32` pick identifiers.
-Two reference slots can name the same occurrence.
+Two reference slots can name the same occurrence. The `u32` at offset 24
+holds the relation state.
+
+A change of only the suppression state changes bytes 0, 1 and 3 of the
+relation state word of a rigid set or a coordinate-system relation, and no
+other byte of the relation object. These are the bytes in which the
+§9.7 values `1` and `0x80000200` differ. The decoder reads the §9.7 values
+and reports that reading with `assembly.relation-unread`.
+
+A replacement of one coordinate-system pick with a coincident coordinate
+system changes no byte of the coordinate-system relation object. It
+changes three `CLSID_JMembassy` objects of 73, 80 and 232 bytes, at the
+same offsets for each of two replaced picks, and `CLSID_JAuspice` bytes.
 
 A `CLSID_SECenterPlaneConstraint` object is 52 bytes long.
 Four `u32` occurrence references start at offset 8. Four `u32` pick
