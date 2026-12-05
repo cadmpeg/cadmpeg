@@ -716,20 +716,20 @@ mod tests {
 
     #[test]
     fn writes_the_text_of_the_serde_json_pretty_writer() {
-        let mut deep = serde_json::json!({"leaf": [1, {"k": "v"}]});
+        let mut deep = crate::json!({"leaf": [1, {"k": "v"}]});
         for level in 0..150 {
             deep = if level % 2 == 0 {
-                serde_json::json!([deep, level])
+                crate::json!([deep, level])
             } else {
-                serde_json::json!({"a": deep, "b": []})
+                crate::json!({"a": deep, "b": []})
             };
         }
         let samples = [
-            serde_json::json!(null),
-            serde_json::json!([]),
-            serde_json::json!({}),
-            serde_json::json!({"a": [], "b": {}, "c": [1, 2.5, "x"], "d": {"e": [[], {}]}}),
-            serde_json::json!([[[1]], {"k": {"l": [true, false, null]}}, "s\"\\\n"]),
+            crate::json!(null),
+            crate::json!([]),
+            crate::json!({}),
+            crate::json!({"a": [], "b": {}, "c": [1, 2.5, "x"], "d": {"e": [[], {}]}}),
+            crate::json!([[[1]], {"k": {"l": [true, false, null]}}, "s\"\\\n"]),
             deep,
         ];
         for sample in &samples {
