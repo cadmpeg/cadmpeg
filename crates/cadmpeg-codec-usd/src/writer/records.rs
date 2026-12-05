@@ -1053,6 +1053,7 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
         let tessellated = if planar {
             None
         } else {
+            // A face that two shells list keeps the mesh of its first use.
             self.pending
                 .remove(face_id)
                 .or_else(|| self.meshes.get(face_id).cloned())
@@ -1377,6 +1378,8 @@ pub(super) fn export<'ir>(
             })
         })
         .collect::<Option<Vec<_>>>()?;
+    // A surface record can add curve records, so the faces that need a mesh
+    // are found by an exporter whose records are discarded.
     let mut scratch = Exporter::new(ir, index);
     let meshed: Vec<&FaceId> = complete
         .iter()

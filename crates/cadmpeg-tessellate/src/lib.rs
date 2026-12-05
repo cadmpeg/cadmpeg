@@ -6,8 +6,9 @@
 //! its surface: from the coedge pcurves when the model has them, otherwise
 //! by inverting samples of the edge curves onto the surface. Edge samples are
 //! shared by every face that uses the edge, so adjacent faces meet at the
-//! same points. [`Tessellator::faces`] meshes faces on several threads. The trimmed parameter domain is triangulated and refined
+//! same points. The trimmed parameter domain is triangulated and refined
 //! until the chordal deviation and normal-angle limits of [`Options`] hold.
+//! [`Tessellator::faces`] meshes several faces on worker threads.
 //!
 //! The result also carries each coedge's directed parameter-space polyline,
 //! a derived pcurve, and the largest distance between a boundary point and
@@ -118,9 +119,8 @@ impl<'ir> Tessellator<'ir> {
     /// Returns the reason when the face's boundary or surface cannot be
     /// evaluated, or its domain cannot be triangulated.
     pub fn face(&mut self, face: &FaceId) -> Result<FaceMesh, Refusal> {
-        self.faces(&[face])
-            .pop()
-            .unwrap_or_else(|| Err(Refusal::new(format!("the face {face} has no mesh"))))
+        self.sample_edges(&[face]);
+        face::tessellate(self.scope(), face)
     }
 
     /// The mesh of each of `faces`, in order, as [`Self::face`] gives it.

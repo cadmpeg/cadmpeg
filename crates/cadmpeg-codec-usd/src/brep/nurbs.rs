@@ -11,16 +11,16 @@ const REMOVAL_CHECKS: usize = 8;
 
 /// Points of a curve at evenly spaced parameters, from the start of its
 /// domain.
-pub(crate) struct Seeds<const N: usize> {
+pub(crate) struct Seeds<'c, const N: usize> {
+    curve: &'c Nurbs<N>,
     domain: [f64; 2],
     step: f64,
     points: Vec<(f64, [f64; N])>,
 }
 
-impl<const N: usize> Seeds<N> {
-    /// The parameter of the domain of `curve`, whose seeds these are, whose
-    /// point is nearest `target`.
-    pub(crate) fn nearest(&self, curve: &Nurbs<N>, target: [f64; N]) -> Option<f64> {
+impl<const N: usize> Seeds<'_, N> {
+    /// The parameter of the curve's domain whose point is nearest `target`.
+    pub(crate) fn nearest(&self, target: [f64; N]) -> Option<f64> {
         let squared = |point: [f64; N]| {
             point
                 .iter()
@@ -28,7 +28,7 @@ impl<const N: usize> Seeds<N> {
                 .map(|(a, b)| (a - b) * (a - b))
                 .sum::<f64>()
         };
-        let distance = |t: f64| curve.point_at(t).map(squared);
+        let distance = |t: f64| self.curve.point_at(t).map(squared);
         let [low, high] = self.domain;
         let step = self.step;
         let mut best = (low, f64::INFINITY);
@@ -427,12 +427,12 @@ impl<const N: usize> Nurbs<N> {
 
     /// The parameter of the domain whose point is nearest `target`.
     pub(crate) fn nearest(&self, target: [f64; N]) -> Option<f64> {
-        self.seeds()?.nearest(self, target)
+        self.seeds()?.nearest(target)
     }
 
     /// The evenly spaced points that seed each nearest-point search on this
     /// curve.
-    pub(crate) fn seeds(&self) -> Option<Seeds<N>> {
+    pub(crate) fn seeds(&self) -> Option<Seeds<'_, N>> {
         let [low, high] = self.domain()?;
         let samples = 4 * (self.points.len() + 1) * (self.degree + 1);
         let step = (high - low) / cadmpeg_core::convert::f64_from_index(samples)?;
@@ -443,6 +443,7 @@ impl<const N: usize> Nurbs<N> {
             points.push((t, self.point_at(t)?));
         }
         Some(Seeds {
+            curve: self,
             domain: [low, high],
             step,
             points,

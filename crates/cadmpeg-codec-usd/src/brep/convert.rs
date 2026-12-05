@@ -1265,7 +1265,7 @@ fn on_edge(
             return false;
         };
         seeds
-            .nearest(&edge, point)
+            .nearest(point)
             .and_then(|t| edge.point_at(t))
             .is_some_and(|nearest| {
                 let gap = sub(nearest, point);
