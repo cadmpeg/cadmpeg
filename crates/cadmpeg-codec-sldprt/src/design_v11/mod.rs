@@ -57,6 +57,7 @@ use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, ProductDefinitio
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
+use crate::brep::replay_solves::ReplaySolves;
 use crate::container::ContainerScan;
 use crate::design_read::configurations::{of_record, Configuration};
 use crate::design_read::DesignRead;
@@ -129,6 +130,9 @@ pub(crate) struct Part<'a> {
     pub(crate) scan: Option<&'a ContainerScan<'a>>,
     /// The mark records of each partition site.
     pub(crate) marks: &'a StoredMarks<'a>,
+    /// The solves that the decode of the current state left, which the
+    /// replay of the saved states continues.
+    pub(crate) solves: &'a ReplaySolves,
 }
 
 /// What [`project`] stated.
@@ -194,6 +198,7 @@ pub(crate) fn project(
         given_up_configurations,
         scan,
         marks,
+        solves,
     } = part;
     let active = equations::active_slot(histories, ir.source.as_ref());
     let mut timeline = tree::timeline(histories)?;
@@ -248,6 +253,7 @@ pub(crate) fn project(
             histories,
             lanes,
             marks,
+            solves,
         });
     let joins = sources
         .as_ref()

@@ -119,6 +119,7 @@ fn a_reused_fit_replays_admission_and_reruns_at_the_original_refusal() {
     let solve = || {
         budget.solve(
             &ctx,
+            &[&memo],
             &memo,
             Some(InputKey::default()),
             || {
@@ -153,7 +154,7 @@ fn edge_solves_that_fill_their_budget_leave_the_fits_their_entries() {
     assert_eq!(replay.edges.entries.get(), CACHE_ENTRIES);
     let calls = Cell::new(0);
     let fit = || {
-        replay.fits.solve(
+        replay.fit(
             &ctx,
             &replay.sections,
             Some(InputKey::default()),
@@ -170,6 +171,41 @@ fn edge_solves_that_fill_their_budget_leave_the_fits_their_entries() {
 }
 
 #[test]
+fn a_full_budget_evicts_the_entries_of_the_least_recent_state() {
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let replay = ReplaySolves::default();
+    let calls = Cell::new(0);
+    let solve = |word: u64| {
+        let mut key = InputKey::default();
+        key.add([word].into_iter()).unwrap();
+        replay.fit(
+            &ctx,
+            &replay.sections,
+            Some(key),
+            || {
+                calls.set(calls.get() + 1);
+                Ok(None)
+            },
+            |_| Some(0),
+        )
+    };
+    let full = u64::try_from(CACHE_ENTRIES).unwrap();
+    for word in 0..full {
+        solve(word).unwrap();
+    }
+    replay.next_state();
+    solve(0).unwrap();
+    solve(full).unwrap();
+    let solved = calls.get();
+    solve(0).unwrap();
+    solve(full).unwrap();
+    assert_eq!(calls.get(), solved);
+    solve(1).unwrap();
+    assert_eq!(calls.get(), solved + 1);
+}
+
+#[test]
 fn a_memoized_key_is_charged_for_its_words_only() {
     let arena = DecodeArena::new();
     let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
@@ -178,7 +214,7 @@ fn a_memoized_key_is_charged_for_its_words_only() {
     let mut key = InputKey(Vec::with_capacity(64));
     key.add([1, 2, 3].into_iter()).unwrap();
     budget
-        .solve(&ctx, &memo, Some(key), || Ok(()), |()| Some(0))
+        .solve(&ctx, &[&memo], &memo, Some(key), || Ok(()), |()| Some(0))
         .unwrap();
     assert_eq!(budget.bytes.get(), 3 * 8);
 }
