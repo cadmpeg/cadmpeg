@@ -2378,6 +2378,7 @@ fn build_ir(
         &lanes,
         &walked_patterns,
     )?;
+    crate::resolved_features::walked_profiles::bind(&mut histories, &lanes, &exact_profiles.inputs);
     let linear = ir.tolerances.linear;
     pmi_losses.extend(crate::resolved_features::bindings::bind_scalar_operands(
         ctx, &histories, &mut lanes, linear,
