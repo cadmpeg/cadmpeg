@@ -172,8 +172,8 @@ fn ten_scalar_axis() -> (u32, Point3, Vector3) {
 
 fn nine_scalar_values() -> [f64; 9] {
     [
-        length(0),
-        length(1),
+        0.0,
+        0.0,
         length(2),
         length(3),
         -length(4),
@@ -236,7 +236,7 @@ fn shorter_axis_records_followed_by_zero_padding_keep_their_own_axis() {
 
     let nine = nine_scalar_values();
     let eight = [
-        length(0),
+        0.0,
         length(1),
         -length(2),
         length(3),
