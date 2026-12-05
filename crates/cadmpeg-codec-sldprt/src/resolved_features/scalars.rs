@@ -460,10 +460,14 @@ impl FeatureObjectStarts {
     /// End of the feature object named at `start`: the next feature object
     /// start after it, else `payload_len`.
     pub(crate) fn end(&self, start: u64, payload_len: usize) -> usize {
+        self.next(start).unwrap_or(payload_len)
+    }
+
+    /// The next feature object start after `start`.
+    pub(crate) fn next(&self, start: u64) -> Option<usize> {
         self.0
             .get(self.0.partition_point(|offset| *offset <= start))
             .and_then(|offset| usize::try_from(*offset).ok())
-            .unwrap_or(payload_len)
     }
 }
 

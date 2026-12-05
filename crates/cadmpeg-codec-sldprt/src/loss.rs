@@ -202,6 +202,8 @@ pub(crate) enum SldprtLossCode {
     SplitBodyHeadUnread,
     SplitBodyHeadInferred,
     SplitBodyDocumentsInferred,
+    /// A source property is kept over a different decoded split-body value.
+    SplitBodySourceValueKept,
     /// Native feature-input operation object does not bind uniquely to a feature.
     FeatureInputObjectUnbound,
     /// A solid-body transmit remains in its native feature-input or stock-body section.
@@ -720,6 +722,7 @@ impl SldprtLossCode {
             Self::SplitBodyHeadUnread => "feature.split-body-head-unread",
             Self::SplitBodyHeadInferred => "feature.split-body-head-inferred",
             Self::SplitBodyDocumentsInferred => "feature.split-body-documents-inferred",
+            Self::SplitBodySourceValueKept => "feature.split-body-source-value-kept",
             Self::FeatureInputObjectUnbound => "feature.input-object-unbound",
             Self::FeatureInputSolidBodyRetained => "feature.input-solid-body-retained",
             Self::FeatureInputArchiveWalkStopped => "feature.input-archive-walk-stopped",
@@ -1019,6 +1022,7 @@ impl SldprtLossCode {
             | Self::SplitBodyHeadUnread
             | Self::SplitBodyHeadInferred
             | Self::SplitBodyDocumentsInferred
+            | Self::SplitBodySourceValueKept
             | Self::FeatureInputSolidBodyRetained
             | Self::FeatureInputObjectUnbound
             | Self::FeatureInputArchiveWalkStopped
@@ -1371,6 +1375,7 @@ impl SldprtLossCode {
             | Self::SplitBodyHeadUnread
             | Self::SplitBodyHeadInferred
             | Self::SplitBodyDocumentsInferred
+            | Self::SplitBodySourceValueKept
             | Self::FeatureInputSolidBodyRetained
             | Self::FeatureInputObjectUnbound
             | Self::FeatureInputArchiveWalkStopped
@@ -1638,6 +1643,7 @@ mod tests {
                 "feature.split-body-head-unread",
                 "feature.split-body-head-inferred",
                 "feature.split-body-documents-inferred",
+                "feature.split-body-source-value-kept",
                 "feature.input-object-unbound",
                 "feature.input-solid-body-retained",
                 "feature.input-archive-walk-stopped",

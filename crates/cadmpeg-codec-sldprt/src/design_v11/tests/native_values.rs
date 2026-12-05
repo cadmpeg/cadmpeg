@@ -82,6 +82,12 @@ fn a_split_body_keeps_its_class_and_names_unread_operands() {
         SldprtLossCode::SplitBodyOperandsUnread
     )
     .is_some());
+    assert!(noted(&result.report().losses, SldprtLossCode::SplitBodyHeadUnread).is_some());
+    assert!(noted(
+        &result.report().losses,
+        SldprtLossCode::SplitBodyHeadInferred
+    )
+    .is_none());
 }
 
 #[test]
