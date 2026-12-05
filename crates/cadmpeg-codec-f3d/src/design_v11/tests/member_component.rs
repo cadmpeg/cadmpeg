@@ -80,6 +80,136 @@ fn a_member_design_without_a_scope_is_held_by_the_nearest_member_that_places_it(
         .contains(&BodyId::mint("f3d:deep.f3d@brep:entity#1").unwrap()));
 }
 
+#[test]
+fn a_group_scope_excludes_unreachable_member_bodies() {
+    use cadmpeg_ir::design::feature::{Feature, FeatureDefinition};
+    let member = "f3d:xref:product-definition#member.f3d";
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    ir.model.product_definitions = vec![
+        definition(member, Storage::Embedded, &[]),
+        definition(
+            "f3d:member.f3d@model:component#part",
+            Storage::Embedded,
+            &["f3d:member.f3d@brep:entity#1"],
+        ),
+    ];
+    let feature = Feature {
+        id: FeatureId::mint("f3d:member.f3d@model:feature#sketch").unwrap(),
+        name: None,
+        suppressed: None,
+        definition: FeatureDefinition {
+            operation: FeatureOperation::unresolved(OperationFamily::Sketch),
+            assembly: None,
+            refine: None,
+            fuzzy_tolerance: None,
+        },
+        placement: None,
+        component: None,
+        driven_by: None,
+        native_ref: None,
+        unstated: None,
+    };
+    let mut projected = super::super::timeline::Projected::default();
+    crate::test_support::with_decode_context(|ctx| {
+        super::super::sketch::hold(
+            ctx,
+            "member.f3d@",
+            vec![feature],
+            &[],
+            &Default::default(),
+            &mut projected,
+            &mut Vec::new(),
+        )
+    })
+    .unwrap();
+    let scopes = BTreeMap::from([(
+        "member.f3d@".to_owned(),
+        (ProductDefinitionId::mint(member).unwrap(), projected),
+    )]);
+    let mut losses = Vec::new();
+    let mut spans = super::super::span(&mut ir, &scopes);
+    super::super::restrict_group_spans(&ir, &HashMap::new(), &scopes, &mut spans, &mut losses);
+    assert_eq!(scopes.len(), 1);
+    assert!(spans["member.f3d@"].bodies.is_empty());
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        crate::loss::F3dLossCode::DesignScopeBodyUnspanned.kind()
+    );
+    assert_eq!(ir.model.product_definitions[1].bodies.len(), 1);
+}
+
+#[test]
+fn a_group_scope_with_its_own_bodies_is_retained() {
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    let root = crate::tree::file_root_id();
+    ir.model.product_definitions = vec![definition(
+        root.as_str(),
+        Storage::Embedded,
+        &["f3d:brep:entity#1"],
+    )];
+    let mut projected = super::super::timeline::Projected::default();
+    crate::test_support::with_decode_context(|ctx| {
+        super::super::sketch::hold(
+            ctx,
+            "",
+            Vec::new(),
+            &[],
+            &Default::default(),
+            &mut projected,
+            &mut Vec::new(),
+        )
+    })
+    .unwrap();
+    let scopes = BTreeMap::from([(String::new(), (root, projected))]);
+    let mut losses = Vec::new();
+    let mut spans = super::super::span(&mut ir, &scopes);
+    super::super::restrict_group_spans(&ir, &HashMap::new(), &scopes, &mut spans, &mut losses);
+    assert_eq!(scopes.len(), 1);
+    assert!(losses.is_empty());
+    assert!(spans[""]
+        .bodies
+        .contains(&BodyId::mint("f3d:brep:entity#1").unwrap()));
+}
+
+#[test]
+fn a_root_group_excludes_unplaced_member_bodies() {
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    let root = crate::tree::file_root_id();
+    ir.model.product_definitions = vec![
+        definition(root.as_str(), Storage::Embedded, &[]),
+        definition(
+            "f3d:member.f3d@model:component#part",
+            Storage::Embedded,
+            &["f3d:member.f3d@brep:entity#1"],
+        ),
+    ];
+    let mut projected = super::super::timeline::Projected::default();
+    crate::test_support::with_decode_context(|ctx| {
+        super::super::sketch::hold(
+            ctx,
+            "",
+            Vec::new(),
+            &[],
+            &Default::default(),
+            &mut projected,
+            &mut Vec::new(),
+        )
+    })
+    .unwrap();
+    let scopes = BTreeMap::from([(String::new(), (root, projected))]);
+    let mut spans = super::super::span(&mut ir, &scopes);
+    let mut losses = Vec::new();
+    super::super::restrict_group_spans(&ir, &HashMap::new(), &scopes, &mut spans, &mut losses);
+    assert!(spans[""].bodies.is_empty());
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        crate::loss::F3dLossCode::DesignScopeBodyUnspanned.kind()
+    );
+    assert_eq!(ir.model.product_definitions[1].bodies.len(), 1);
+}
+
 /// The root component of an archive member folds into the definition that
 /// stands for the member, and its scopes keep the id of the component.
 #[test]

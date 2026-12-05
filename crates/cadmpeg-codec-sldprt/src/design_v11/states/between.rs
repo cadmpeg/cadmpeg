@@ -47,6 +47,7 @@ pub(in crate::design_v11) struct Sources<'a> {
     pub(in crate::design_v11) histories: &'a [FeatureHistory],
     pub(in crate::design_v11) lanes: &'a [FeatureInputLane],
     pub(in crate::design_v11) marks: &'a StoredMarks<'a>,
+    pub(in crate::design_v11) solves: &'a ReplaySolves,
 }
 
 pub(in crate::design_v11) struct Latest<'a> {
@@ -176,6 +177,7 @@ pub(in crate::design_v11) fn states(
         names,
         definition: scope.definition,
         features: scope.features,
+        solves: sources.solves,
     };
     let mut between = Between::default();
     let mut output = Output {
@@ -462,6 +464,7 @@ struct Reader<'a, 'c> {
     definition: &'a ProductDefinitionId,
     /// The timeline.
     features: &'a [Feature],
+    solves: &'a ReplaySolves,
 }
 
 impl Reader<'_, '_> {
@@ -515,10 +518,8 @@ impl Reader<'_, '_> {
         } else {
             end
         };
-        let solves = (joined.states.len() > 1).then(ReplaySolves::default);
-        let read = |transmit: &[u8], mark: u32, prefix: &Prefix| {
-            self.read(site, transmit, mark, prefix, solves.as_ref())
-        };
+        let read =
+            |transmit: &[u8], mark: u32, prefix: &Prefix| self.read(site, transmit, mark, prefix);
         self.replay(end, &line, &primary, &mut joined, read, output)?;
         Ok(joined.unread)
     }
@@ -529,14 +530,13 @@ impl Reader<'_, '_> {
         transmit: &[u8],
         mark: u32,
         prefix: &Prefix,
-        solves: Option<&ReplaySolves>,
     ) -> Result<Result<Read, String>, CodecError> {
         let decoded = match crate::decode::replayed_states::decode_state(
             self.ctx,
             site.section,
             site.qualifier.as_deref(),
             transmit,
-            solves,
+            self.solves,
         )? {
             Ok(decoded) => decoded,
             Err(reason) => return Ok(Err(reason)),

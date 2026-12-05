@@ -379,6 +379,7 @@ pub(crate) fn project_with_states(
     );
     settle_projected_components(ir, &mut scopes, &owners, &unstated, losses);
     let mut spans = span(ir, &scopes);
+    restrict_group_spans(ir, &owners, &scopes, &mut spans, losses);
     let joints = joint_inputs(records, &ir.model, scope_joints);
     let component_places = joint::Places::new(
         &ir.model.product_definitions,
@@ -1239,4 +1240,116 @@ fn span(
             )
         })
         .collect()
+}
+
+fn restrict_group_spans(
+    ir: &CadIr,
+    owners: &HashMap<FeatureId, ProductDefinitionId>,
+    scopes: &BTreeMap<String, (ProductDefinitionId, timeline::Projected)>,
+    spans: &mut BTreeMap<String, Span>,
+    losses: &mut Vec<LossNote>,
+) {
+    let grouped = |projected: &timeline::Projected| {
+        matches!(
+            projected.containers.first(),
+            Some(Container::Unordered { .. })
+        )
+    };
+    if !scopes.values().any(|(_, projected)| grouped(projected)) {
+        return;
+    }
+    let mut probe = CadIr::empty();
+    probe
+        .model
+        .product_definitions
+        .clone_from(&ir.model.product_definitions);
+    probe.model.occurrences.clone_from(&ir.model.occurrences);
+    probe.design.scopes = scopes
+        .values()
+        .map(|(definition, projected)| DesignScope {
+            definition: definition.clone(),
+            roots: projected
+                .containers
+                .iter()
+                .map(|container| container.id().clone())
+                .collect(),
+            active_configuration: None,
+            active_arrangements: BTreeSet::new(),
+            occurrences: BTreeMap::new(),
+            current: Vec::new(),
+            unproduced: BTreeSet::new(),
+            unstated: None,
+        })
+        .collect();
+    for (prefix, (_, projected)) in scopes {
+        let spanned = spans.get(prefix).map(|span| &span.definitions);
+        probe
+            .design
+            .containers
+            .extend(projected.containers.iter().cloned());
+        for feature in &projected.features {
+            let mut feature = feature.clone();
+            if let Some(spanned) = spanned.filter(|spanned| spanned.len() > 1) {
+                let owner = owners.get(&feature.id).filter(|owner| {
+                    spanned.contains(*owner) && feature.component.as_ref() == Some(*owner)
+                });
+                feature.component = owner.and_then(|owner| member_component(&feature, owner));
+            }
+            probe.design.features.push(feature);
+        }
+    }
+    let placers = Placers::new(&ir.model.product_definitions);
+    for (prefix, (definition, projected)) in scopes {
+        if !grouped(projected) {
+            continue;
+        }
+        let actual = probe.spanned_definitions(definition);
+        let Some(assigned) = spans.get_mut(prefix) else {
+            continue;
+        };
+        let mut previous = assigned.definitions.clone();
+        for record in &ir.model.product_definitions {
+            let own = scopes
+                .iter()
+                .find(|(_, (scoped, _))| scoped == &record.id)
+                .map(|(prefix, _)| prefix.clone());
+            let candidate = match &record.storage {
+                _ if own.is_some() => own,
+                Storage::Embedded => {
+                    placers.nearest(crate::ids::document_prefix(record.id.as_str()), scopes)
+                }
+                Storage::File { .. } | Storage::External(_) => None,
+            };
+            if candidate.as_ref() == Some(prefix) {
+                previous.insert(record.id.clone());
+            }
+        }
+        assigned.bodies.clear();
+        for record in &ir.model.product_definitions {
+            if previous.contains(&record.id) && actual.contains(record.id.as_str()) {
+                assigned.bodies.extend(
+                    record
+                        .bodies
+                        .iter()
+                        .chain(
+                            record
+                                .instance_bodies
+                                .iter()
+                                .flat_map(|entry| &entry.bodies),
+                        )
+                        .cloned(),
+                );
+            } else if (!record.bodies.is_empty()
+                || record
+                    .instance_bodies
+                    .iter()
+                    .any(|entry| !entry.bodies.is_empty()))
+                && previous.contains(&record.id)
+            {
+                losses.push(F3dLossCode::DesignScopeBodyUnspanned.note(format!(
+                    "definition {} retains its bodies in the model: sketch group scope {definition} does not span it", record.id
+                )));
+            }
+        }
+    }
 }
