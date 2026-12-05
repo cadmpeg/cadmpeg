@@ -65,7 +65,7 @@ pub(super) fn read<'a>(
     mid: &str,
     manifest: &Value,
 ) -> Result<Model, Error> {
-    let mut model = Model::from_decoded(empty(ctx, root), None);
+    let mut model = Model::from_decoded(empty(ctx, root));
     let mut bodies = BTreeMap::new();
     let mut single_bodies = BTreeMap::new();
     let elements = rows(manifest, "elements").map_err(Error::Decode)?;

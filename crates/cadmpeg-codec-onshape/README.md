@@ -45,7 +45,7 @@ Inspect `decoded.report().losses` before consuming model data. In typical applic
 
 ## Format and transfer
 
-Manifest layout, canonical member paths, consistency rules, units, and resource caps are specified in the [Onshape bundle contract][spec]. Nonempty admitted members embed as document assets; empty members report `container.empty-member`.
+Manifest layout, canonical member paths, consistency rules, units, and resource caps are specified in the [Onshape bundle contract][spec]. Nonempty admitted members embed as document assets; empty members report `container.empty-member`. A STEP export that is not UTF-8 text keeps its final geometry and reports `onshape/step.source-text-unavailable`. An unsupported schema, a manifest with `"consistent": false`, an archive over its directory bound, a manifest over its admission bound, and a Part Studio with no history and no STEP export are refused as an unsupported dialect. Bytes that break the bundle form are refused as malformed.
 
 ### Part Studios
 

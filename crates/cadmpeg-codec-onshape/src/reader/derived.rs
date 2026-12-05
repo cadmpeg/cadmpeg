@@ -344,7 +344,7 @@ pub(super) fn map(
             },
         },
     };
-    if source.source_step.is_none() {
+    if !source.final_step {
         return Err("the derived Part Studio has no solid bodies".into());
     }
     if made.len() != source.ir.geometry.bodies.len() {

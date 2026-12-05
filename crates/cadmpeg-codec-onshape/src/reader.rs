@@ -28,13 +28,15 @@ use serde_json::Value;
 
 use crate::error::Error;
 use crate::loss::OnshapeLossCode;
-use archive::{Bundle, SCHEMA};
+use archive::Bundle;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_ir::codec::Decoded;
 use cadmpeg_ir::unknown::part::{record_given_up, Cause, GivenUpPart};
 
 type Mapping<T> = Result<T, String>;
 pub(super) const ROWS: usize = 10_000;
+/// The refusal of a bundle whose manifest states `"consistent": false`.
+pub(super) const INCONSISTENT: &str = "Onshape bundle is marked inconsistent: its files do not reflect one microversion; fetch it again, or use a version link";
 /// Nesting limit of referenced Part Studios.
 // resource-cap: MAX_REFERENCE_DEPTH = 2
 pub(super) const MAX_REFERENCE_DEPTH: usize = 7;
@@ -417,17 +419,9 @@ pub(super) fn read(
     report.notes.append(&mut bundle.losses);
     report.parts.append(&mut bundle.given_up);
     let manifest = bundle.json("manifest.json")?;
-    if manifest.get("schema").and_then(Value::as_str) != Some(SCHEMA) {
-        return Err(Error::Decode(
-            "Onshape bundle schema is not supported yet; fetch a format 1 bundle".into(),
-        ));
-    }
+    crate::dialect::validate(manifest)?;
     match manifest.get("consistent") {
-        Some(Value::Bool(false)) => report.push_coded(
-            "manifest.json",
-            OnshapeLossCode::RecordMalformed,
-            "bundle consistency is false; each response uses its pinned microversion for admission",
-        ),
+        Some(Value::Bool(false)) => return Err(Error::Refused(INCONSISTENT.into())),
         Some(Value::Bool(true)) | None => {}
         Some(_) => {
             return Err(Error::Decode(
@@ -436,7 +430,7 @@ pub(super) fn read(
         }
     }
     if ctx.container_only() {
-        let mut model = Model::from_decoded(empty(ctx, root), None);
+        let mut model = Model::from_decoded(empty(ctx, root));
         report.commit_parts(ctx, &mut model.ir, &mut model.source_fidelity)?;
         return Ok(model);
     }
@@ -649,16 +643,13 @@ fn studio_in(
         let source = bundle.view(&step_path)?;
         let decoded = ctx.run_part(|| {
             let _depth = ctx.enter_nested("Onshape STEP member")?;
-            std::str::from_utf8(source.window())
-                .map_err(|_| {
-                    cadmpeg_core::CodecError::malformed("Onshape STEP export is not UTF-8")
-                })
-                .and_then(|text| {
-                    step_decoder(ctx, source).map(|decoded| (decoded, text.to_owned()))
-                })
+            step_decoder(ctx, source)
         })?;
         match decoded {
-            Ok((decoded, text)) => Some(Model::from_decoded(decoded, Some(text))),
+            Ok(decoded) => Some(Model::from_step(
+                decoded,
+                std::str::from_utf8(source.window()).ok().map(str::to_owned),
+            )),
             Err(error) if features.is_empty() => return Err(error.into()),
             Err(error) => {
                 report.give_up(
@@ -673,7 +664,7 @@ fn studio_in(
         }
     } else {
         if features.is_empty() {
-            return Err(Error::Decode(
+            return Err(Error::Refused(
                 "Onshape bundle has no history or final geometry".into(),
             ));
         }
@@ -693,8 +684,15 @@ fn studio_in(
         }
         None
     };
-    let mut model = step.unwrap_or_else(|| Model::from_decoded(empty(ctx, root), None));
-    if model.source_step.is_some() {
+    let mut model = step.unwrap_or_else(|| Model::from_decoded(empty(ctx, root)));
+    if model.final_step && model.source_step.is_none() {
+        report.push_coded(
+            &step_path,
+            OnshapeLossCode::StepTextUnavailable,
+            "STEP export is not UTF-8 text; decoded the final geometry from its bytes; the source STEP text is unavailable",
+        );
+    }
+    if !model.ir.geometry.bodies.is_empty() {
         part_studio_bodies(&mut model);
     }
     if ctx.depth() == cadmpeg_core::decode::DecodeDepth::Geometry {
@@ -910,7 +908,7 @@ fn studio_in(
                     .is_ok_and(|recovery| recovery.exhausted());
                 let code =
                     mapping_loss_code(feature, region_budget_exhausted, suppressed.is_ok(), &cause);
-                loss(report, name, &reason, model.source_step.is_some(), code);
+                loss(report, name, &reason, model.final_step, code);
                 if design::Source::independently_projected(feature) && suppressed.is_ok() {
                     legacy = report
                         .notes
@@ -1086,7 +1084,10 @@ pub(super) struct Model {
     pub(super) ir: cadmpeg_ir::CadIr,
     pub(super) body: cadmpeg_ir::codec::DecodeBody,
     pub(super) source_fidelity: cadmpeg_ir::SourceFidelity,
+    /// The text of the decoded STEP export, where it is UTF-8.
     pub(super) source_step: Option<String>,
+    /// Whether the final geometry comes from a decoded STEP export.
+    pub(super) final_step: bool,
 }
 
 #[derive(Default)]
@@ -1164,12 +1165,22 @@ fn empty(ctx: &DecodeContext<'_>, root: View<'_>) -> Decoded {
 }
 
 impl Model {
-    pub(super) fn from_decoded(decoded: Decoded, source_step: Option<String>) -> Self {
+    /// A model with no STEP geometry.
+    pub(super) fn from_decoded(decoded: Decoded) -> Self {
         Self {
             ir: decoded.ir,
             body: decoded.body,
             source_fidelity: decoded.source_fidelity,
+            source_step: None,
+            final_step: false,
+        }
+    }
+    /// A model of a decoded STEP export with its source text.
+    pub(super) fn from_step(decoded: Decoded, source_step: Option<String>) -> Self {
+        Self {
             source_step,
+            final_step: true,
+            ..Self::from_decoded(decoded)
         }
     }
     pub(super) fn into_decoded(self) -> Decoded {

@@ -18,6 +18,20 @@ snapshot; `false` identifies mixed snapshots. Omission selects the version 1
 legacy consistency convention. A consistent bundle has one document
 microversion across all responses that declare a microversion.
 
+The decoder refuses a bundle whose root manifest states `"consistent": false`
+with the message `Onshape bundle is marked inconsistent: its files do not
+reflect one microversion; fetch it again, or use a version link`. A
+`consistent` value that is not Boolean makes the manifest malformed.
+
+The decoder refuses an intact bundle that it does not decode as an
+unsupported dialect, not as a malformed container. These refusals are a
+`schema` other than `dutchman.onshape-bundle/1` (dialect `onshape:unknown`),
+a root manifest with `"consistent": false`, an archive over its directory
+bound, a manifest over its admission bound or with an unsupported compression method, and a root Part Studio with
+no feature history and no `export.step` (dialect `onshape:bundle-1`). Bytes
+that break the bundle form stay malformed: a ZIP directory that does not
+read, a missing `manifest.json`, or a manifest that is not JSON.
+
 ## 2. Manifest and members
 
 `document.microversion` is a nonblank string. `elements` is an array of
@@ -53,6 +67,16 @@ The STEP member can be absent for a nonempty feature list composed of
 sketches, variable assignments and suppressed features. Other feature lists
 require the STEP member. Configuration and variable response members are
 optional. Additional members carry opaque data.
+
+Each member stays an asset under its stored member name. The root definition
+of a Part Studio bundle stores the root element ID in `storage.document.object`.
+The asset named `partstudios/<object>/export.step` is the root STEP asset.
+The decoder does not rename it.
+
+The decoder decodes `export.step` from its bytes. When the bytes are not UTF-8
+text, the decoder keeps the final geometry and charges
+`step.source-text-unavailable` (Warning): the source STEP text is not
+available as text. The asset keeps the stored bytes.
 
 The optional manifest field `root_element` is a nonblank element ID. A manifest
 with several elements has a `root_element`. When `root_element` is present it

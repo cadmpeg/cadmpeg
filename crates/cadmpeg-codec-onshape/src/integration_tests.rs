@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Synthetic bundle parity and admission tests.
+mod admission;
 mod assembly;
 mod assembly_bodies;
 mod assembly_design;
