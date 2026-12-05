@@ -22,9 +22,8 @@
 //! members, and whose bodies are unproduced (§5.2, §5.5). A document with
 //! neither has no scope.
 //!
-//! A scope spans its definition and the embedded component definitions below
-//! it; where it spans several, each feature names the component the decoder
-//! lists it under. The scope holds the parameters (§5.12) and configurations
+//! Scope spans use the validator lookup (§5.1) after component settlement;
+//! where a scope spans several definitions, each feature names its component. The scope holds the parameters (§5.12) and configurations
 //! (§5.11) of its document, and its current state, at the rollback marker of
 //! its first timeline, holds the bodies of the definitions it spans. The user
 //! parameters and configuration rows of a referenced design without a scope
@@ -83,7 +82,7 @@ use cadmpeg_ir::design::ops::sketch::{RadialMeasure, SketchRelation};
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
-use cadmpeg_ir::products::{ProductDefinition, Storage};
+use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{CadIr, SourceFidelity};
@@ -350,7 +349,6 @@ pub(crate) fn project(
     }
     let incidence =
         sketch::Incidence::from_records(&records.sketch_curve_identities, &records.sketch_points);
-    let mut spans = span(&ir.model.product_definitions, &placers, &scopes);
     let sketch_records = sketch::Records::new(sketches, stated);
     let mut sketches = sketch::Sketches::default();
     let placed = stored
@@ -365,7 +363,8 @@ pub(crate) fn project(
         })
         .collect::<HashMap<_, _>>();
     let unstated = unstated_components(scope_records);
-    settle_projected_components(ir, &mut scopes, &owners, &unstated, losses);
+    let spanned = settle_projected_components(ir, &mut scopes, &owners, &unstated, losses);
+    let mut spans = span(&ir.model.product_definitions, &spanned, &scopes);
     let joints = joint_inputs(records, &ir.model, scope_joints);
     let component_places = joint::Places::new(
         &ir.model.product_definitions,
@@ -780,7 +779,7 @@ fn settle_projected_components(
     owners: &HashMap<FeatureId, ProductDefinitionId>,
     unstated: &BTreeSet<&str>,
     losses: &mut Vec<LossNote>,
-) {
+) -> BTreeMap<String, BTreeSet<String>> {
     let first_scope = ir.design.scopes.len();
     let mut ranges = Vec::new();
     let mut scoped = Vec::new();
@@ -812,6 +811,7 @@ fn settle_projected_components(
         ir.design.containers.append(&mut projected.containers);
     }
     settle_components(ir, &scoped, owners, unstated, losses);
+    let spanned = ir.spanned_definitions_of_scopes();
     for ((_, projected), (features, containers)) in
         scopes.values_mut().rev().zip(ranges.into_iter().rev())
     {
@@ -819,6 +819,7 @@ fn settle_projected_components(
         projected.containers = ir.design.containers.split_off(containers);
     }
     ir.design.scopes.truncate(first_scope);
+    spanned
 }
 
 fn settle_components(
@@ -1014,34 +1015,34 @@ struct Span {
     bodies: BTreeSet<BodyId>,
 }
 
-/// What each scope spans, keyed by document prefix: its own definition and
-/// every `Embedded` definition without a scope that its document stores, or
-/// the nearest scope that holds the records of that document (§5.1). A
-/// definition stored as a file of its own, or held outside the document, is
-/// spanned by no scope here.
+/// The settled validator spans, keyed by document prefix, and their bodies.
 fn span<T>(
     definitions: &[ProductDefinition],
-    placers: &Placers,
+    spanned: &BTreeMap<String, BTreeSet<String>>,
     scopes: &BTreeMap<String, (ProductDefinitionId, T)>,
 ) -> BTreeMap<String, Span> {
-    let mut out = BTreeMap::<String, Span>::new();
-    for definition in definitions {
-        let own = scopes
-            .iter()
-            .find(|(_, (scoped, _))| scoped == &definition.id)
-            .map(|(prefix, _)| prefix.clone());
-        let prefix = match &definition.storage {
-            _ if own.is_some() => own,
-            Storage::Embedded => {
-                placers.nearest(crate::ids::document_prefix(definition.id.as_str()), scopes)
-            }
-            Storage::File { .. } | Storage::External(_) => None,
-        };
-        if let Some(prefix) = prefix {
-            let span = out.entry(prefix).or_default();
-            span.definitions.insert(definition.id.clone());
-            span.bodies.extend(definition.bodies.iter().cloned());
-        }
-    }
-    out
+    scopes
+        .iter()
+        .map(|(prefix, (definition, _))| {
+            let definitions = definitions
+                .iter()
+                .filter(|candidate| {
+                    spanned
+                        .get(definition.as_str())
+                        .is_some_and(|ids| ids.contains(candidate.id.as_str()))
+                })
+                .collect::<Vec<_>>();
+            let span = Span {
+                definitions: definitions
+                    .iter()
+                    .map(|definition| definition.id.clone())
+                    .collect(),
+                bodies: definitions
+                    .iter()
+                    .flat_map(|definition| definition.bodies.iter().cloned())
+                    .collect(),
+            };
+            (prefix.clone(), span)
+        })
+        .collect()
 }
