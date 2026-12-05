@@ -55,11 +55,8 @@ fn bounded(attr: u32, surface: u32) -> SurfaceCurveCarrier {
 /// face surfaces of `emitted`.
 fn attach(out: &mut Brep, carrier: &SurfaceCurveCarrier, emitted: &HashMap<u32, u32>) {
     attach_surface_curve(
-        &mut super::BrepSink {
-            ctx: &ctx(),
-            solves: None,
-            out,
-        },
+        &mut super::BrepSink { ctx: &ctx(), out },
+        None,
         &mut AnnotationBuilder::new(),
         carrier,
         &super::CarrierIndex::default(),
@@ -195,9 +192,9 @@ fn a_surface_curve_retains_a_known_support_without_a_face() {
     attach_surface_curve(
         &mut super::BrepSink {
             ctx: &ctx,
-            solves: None,
             out: &mut out,
         },
+        None,
         &mut AnnotationBuilder::new(),
         &bounded(31, 200),
         &carriers,

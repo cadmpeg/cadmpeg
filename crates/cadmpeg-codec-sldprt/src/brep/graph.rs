@@ -1056,8 +1056,6 @@ fn id_offset_construction(attr: u32) -> ProceduralSurfaceId {
 
 struct BrepSink<'ctx, 'arena, 'out> {
     ctx: &'ctx DecodeContext<'arena>,
-    /// The site's memo of solves shared by its saved states.
-    solves: Option<&'ctx ReplaySolves>,
     out: &'out mut Brep,
 }
 
@@ -2060,8 +2058,10 @@ fn surface_curve_ends(carrier: &super::sp_curve::SurfaceCurveCarrier) -> [Point3
 /// Emit `carrier` as curve `attr` (spec §7.6): a parametric curve on the
 /// emitted support surface with a fitted cache; the fitted B-curve alone on a
 /// sweep or on an offset no face emits; else opaque.
+#[allow(clippy::too_many_arguments)]
 fn attach_surface_curve(
     sink: &mut BrepSink<'_, '_, '_>,
+    solves: Option<&ReplaySolves>,
     annotations: &mut AnnotationBuilder,
     carrier: &super::sp_curve::SurfaceCurveCarrier,
     carriers: &CarrierIndex,
@@ -2097,7 +2097,7 @@ fn attach_surface_curve(
             &mut HashSet::new(),
         )?;
     }
-    let (ctx, solves) = (sink.ctx, sink.solves);
+    let ctx = sink.ctx;
     let out = &mut *sink.out;
     let breaks: &[f64] = match &carrier.pcurve {
         PcurveGeometry::Nurbs { nurbs } => nurbs.knots(),
@@ -4739,11 +4739,7 @@ fn decode_graph_inner(
                     if let Some(offset) = offset_for_face(f, t, carriers, &exact_boundary_edges) {
                         if support_is_acyclic(ctx, offset.support, carriers, &mut HashSet::new())? {
                             ensure_surface_support(
-                                &mut BrepSink {
-                                    ctx,
-                                    solves,
-                                    out: &mut out,
-                                },
+                                &mut BrepSink { ctx, out: &mut out },
                                 offset.support,
                                 carriers,
                                 &emitted_face_surface_by_carrier,
@@ -4833,11 +4829,7 @@ fn decode_graph_inner(
                 })()?;
                 let resolved_blend = if let Some((blend, first_attr, second_attr)) = blend_attrs {
                     if let Some(first) = ensure_surface_support(
-                        &mut BrepSink {
-                            ctx,
-                            solves,
-                            out: &mut out,
-                        },
+                        &mut BrepSink { ctx, out: &mut out },
                         first_attr,
                         carriers,
                         &emitted_face_surface_by_carrier,
@@ -4846,11 +4838,7 @@ fn decode_graph_inner(
                         &mut HashSet::new(),
                     )? {
                         ensure_surface_support(
-                            &mut BrepSink {
-                                ctx,
-                                solves,
-                                out: &mut out,
-                            },
+                            &mut BrepSink { ctx, out: &mut out },
                             second_attr,
                             carriers,
                             &emitted_face_surface_by_carrier,
@@ -4871,11 +4859,7 @@ fn decode_graph_inner(
                         f.bridge_attr,
                     );
                     emit_offset_surface(
-                        &mut BrepSink {
-                            ctx,
-                            solves,
-                            out: &mut out,
-                        },
+                        &mut BrepSink { ctx, out: &mut out },
                         &mut annotations,
                         &source_stream,
                         id_surf(f.bridge_attr),
@@ -5207,11 +5191,7 @@ fn decode_graph_inner(
                     });
                 } else if !face_has_exact_boundary(f, t, &exact_boundary_edges)
                     || emit_sweep_support(
-                        &mut BrepSink {
-                            ctx,
-                            solves,
-                            out: &mut out,
-                        },
+                        &mut BrepSink { ctx, out: &mut out },
                         f.surface_attr,
                         id_surf(f.bridge_attr),
                         carriers,
@@ -5285,11 +5265,8 @@ fn decode_graph_inner(
     for attr in surface_curve_attrs {
         if let Some(carrier) = surface_curve(attr) {
             attach_surface_curve(
-                &mut BrepSink {
-                    ctx,
-                    solves,
-                    out: &mut out,
-                },
+                &mut BrepSink { ctx, out: &mut out },
+                solves,
                 &mut annotations,
                 carrier,
                 carriers,
