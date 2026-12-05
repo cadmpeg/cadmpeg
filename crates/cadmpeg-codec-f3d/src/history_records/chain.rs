@@ -1547,8 +1547,7 @@ impl AsmHistory {
         result
     }
 
-    /// Revisions of topology slots for independent reconstruction tests.
-    #[cfg(test)]
+    /// Revisions of topology slots.
     pub(crate) fn entity_versions(&self, state: &AsmDeltaState) -> Vec<AsmEntityVersion> {
         let Some(topology) = self.topology(state) else {
             return Vec::new();

@@ -364,7 +364,11 @@ pub(crate) fn project(
             Some((feature.id.clone(), owner))
         })
         .collect::<HashMap<_, _>>();
-    let unstated = unstated_components(scope_records);
+    let unstated = unstated_components(
+        scope_records,
+        &records.design_body_bindings,
+        &ir.model.product_definitions,
+    );
     settle_projected_components(ir, &mut scopes, &owners, &unstated, losses);
     let joints = joint_inputs(records, &ir.model, scope_joints);
     let component_places = joint::Places::new(
@@ -759,9 +763,15 @@ fn member_component(
         .then(|| owner.clone())
 }
 
-fn unstated_components(
-    scopes: &[crate::records::feature::scope::DesignParameterScope],
-) -> BTreeSet<&str> {
+/// The scopes whose features leave the component unstated: Base Feature,
+/// `CutPaste` and Component Insert scopes, except a Base Feature whose stored
+/// bodies the definition that owns the scope holds (§5.1), which the body
+/// membership of that definition states.
+fn unstated_components<'a>(
+    scopes: &'a [crate::records::feature::scope::DesignParameterScope],
+    bindings: &[crate::records::bodies::DesignBodyBinding],
+    definitions: &[ProductDefinition],
+) -> BTreeSet<&'a str> {
     scopes
         .iter()
         .filter(|scope| {
@@ -770,8 +780,56 @@ fn unstated_components(
                 "Base Feature" | "CutPaste" | "Component Insert"
             )
         })
+        .filter(|scope| {
+            !owning_definition(definitions, scope).is_some_and(|owner| {
+                bound_base_bodies(scope, bindings)
+                    .is_some_and(|bodies| held_by(&bodies, &owner, definitions))
+            })
+        })
         .map(|scope| scope.id.as_str())
         .collect()
+}
+
+/// The bodies that the body entities of a Base Feature scope bind, where the
+/// scope names at least one entity and every entity binds one body.
+fn bound_base_bodies(
+    scope: &crate::records::feature::scope::DesignParameterScope,
+    bindings: &[crate::records::bodies::DesignBodyBinding],
+) -> Option<Vec<BodyId>> {
+    let crate::records::feature::scope::DesignScopePayload::BaseFeature(Some(stored)) =
+        scope.payload()
+    else {
+        return None;
+    };
+    let stream = crate::ids::native_stream(&scope.id)?;
+    let bodies = stored
+        .body_entity_suffixes()
+        .map(|suffix| {
+            let mut bound = bindings
+                .iter()
+                .filter(|binding| {
+                    binding.entity_suffix == suffix
+                        && crate::ids::native_stream(binding.id()) == Some(stream)
+                })
+                .map(|binding| binding.body.as_ref());
+            let first = bound.next()??;
+            bound.all(|body| body == Some(first)).then(|| first.clone())
+        })
+        .collect::<Option<Vec<_>>>()?;
+    (!bodies.is_empty()).then_some(bodies)
+}
+
+/// Whether the definition `owner` holds every one of `bodies`.
+fn held_by(
+    bodies: &[BodyId],
+    owner: &ProductDefinitionId,
+    definitions: &[ProductDefinition],
+) -> bool {
+    !bodies.is_empty()
+        && definitions
+            .iter()
+            .find(|definition| &definition.id == owner)
+            .is_some_and(|definition| bodies.iter().all(|body| definition.bodies.contains(body)))
 }
 
 fn settle_projected_components(
