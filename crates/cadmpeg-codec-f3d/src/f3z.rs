@@ -270,7 +270,7 @@ fn finalize_result(
         .collect();
     let depth = body.transfer.depth();
     let mut projected = crate::design_v11::Projected::default();
-    let mut project = |walk: Option<&crate::design_v11::Walk<'_>>| {
+    let mut project = |ctx: &DecodeContext<'_>, walk: Option<&crate::design_v11::Walk<'_>>| {
         cadmpeg_ir::design::projection::project_layer(
             ctx,
             "f3d",
@@ -293,22 +293,28 @@ fn finalize_result(
             },
         )
     };
-    let walked = root.and_then(|(session, root)| {
-        session
-            .archive
-            .with_member_scan(&session.scan, &session.model_root, |scan| {
-                Ok(project(Some(&crate::design_v11::Walk {
-                    scan,
-                    scope_histories: &root.scope_histories,
-                    history_owners: &root.history_owners,
-                    fidelity: &source_fidelity,
-                })))
-            })
-            .ok()
+    let walked = root.map(|(session, root)| {
+        session.archive.with_charged_member_scan(
+            ctx,
+            &session.scan,
+            &session.model_root,
+            |local, scan| {
+                Ok(project(
+                    local,
+                    Some(&crate::design_v11::Walk {
+                        scan,
+                        scope_histories: &root.scope_histories,
+                        history_owners: &root.history_owners,
+                        fidelity: &source_fidelity,
+                    }),
+                ))
+            },
+        )
     });
     match walked {
-        Some(projection) => projection?,
-        None => project(None)?,
+        Some(Ok(projection)) => projection?,
+        Some(Err(error @ CodecError::ResourceLimit(_))) => return Err(error),
+        Some(Err(_)) | None => project(ctx, None)?,
     }
     source_fidelity.attach_native_unknown_records(&mut ir, "f3d", projected.carried, ctx)?;
     crate::design_v11::exactness::annotate(&ir, &mut source_fidelity.annotations, projected.marks)?;

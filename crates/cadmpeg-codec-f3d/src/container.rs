@@ -555,6 +555,24 @@ impl<'a> ContainerScan<'a> {
         ctx.give_up_part(part, cause, error)
     }
 
+    /// The view of member `name`, with its expansion charged to `ctx`.
+    pub(crate) fn open_member<'b>(
+        &'b self,
+        ctx: &DecodeContext<'b>,
+        name: &str,
+    ) -> Result<View<'b>, CodecError> {
+        if self.deferred_members.contains_key(name) {
+            let archive: &ArchiveSnapshot<'b> = self
+                .archive
+                .as_ref()
+                .ok_or_else(|| CodecError::malformed("F3Z member directory is absent"))?;
+            archive.open(ctx, name)
+        } else {
+            self.entry_view(name)
+                .ok_or_else(|| CodecError::malformed(format_args!("entry {name} not found")))
+        }
+    }
+
     pub(crate) fn member_view<'b>(
         &'b self,
         arena: &'b DecodeArena,
