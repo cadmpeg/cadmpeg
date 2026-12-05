@@ -685,7 +685,7 @@ fn a_stream_sketch_with_more_loops_than_the_marker_records_keeps_the_binding() {
 fn a_marker_sketch_two_lanes_read_alike_is_retained_once() {
     let stream = stream_id(0);
     let mut stream_read = stream_sketch(&stream, Some(NAME), &[&[circle(&stream, "circle", 5.0)]]);
-    stream_read.placement = SketchPlacement::Unresolved {};
+    stream_read.0.placement = SketchPlacement::Unresolved {};
     let decoded = decode_lanes(
         vec![stream_read],
         &stream,
@@ -1007,7 +1007,7 @@ fn a_marker_reading_with_a_held_arc_handle_repeats_the_other_lanes_reading() {
 fn a_marker_sketch_two_configurations_read_alike_keeps_both() {
     let stream = stream_id(0);
     let mut stream_read = stream_sketch(&stream, Some(NAME), &[&[circle(&stream, "circle", 5.0)]]);
-    stream_read.placement = SketchPlacement::Unresolved {};
+    stream_read.0.placement = SketchPlacement::Unresolved {};
     let decoded = decode_lanes(
         vec![stream_read],
         &stream,

@@ -185,7 +185,7 @@ fn curve_marks(
             let weights = curve.weights().map(|weights| {
                 weights
                     .into_iter()
-                    .map(|weight| weight.get())
+                    .map(cadmpeg_ir::scalar::NonZeroReal::get)
                     .collect::<Vec<_>>()
             });
             let mut marks = Vec::new();

@@ -3131,7 +3131,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                             feature.clone(),
                             stream.clone(),
                             sketch.configuration.clone(),
-                            sketch.placement.clone(),
+                            sketch.placement,
                             geometry,
                             reason,
                         );
