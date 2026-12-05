@@ -597,12 +597,12 @@ fn a_marker_circle_that_repeats_the_stream_circle_adds_nothing() {
 }
 
 /// The addition with the given parts.
-fn added(loops: bool, open_curves: bool, free_points: bool) -> Option<Addition> {
-    Some(Addition {
+fn added(loops: bool, open_curves: bool, free_points: bool) -> Addition {
+    Addition {
         loops,
         open_curves,
         free_points,
-    })
+    }
 }
 
 /// A marker box that repeats a stream box adds nothing; beside a stream
@@ -622,7 +622,7 @@ fn a_marker_box_adds_loops_only_where_the_stream_loops_differ() {
     assert_eq!(addition(&marker, &marker_sides, &same, &entities), None);
     assert_eq!(
         addition(&marker, &marker_sides, &holed, &entities),
-        added(true, false, false)
+        Some(added(true, false, false))
     );
 }
 
@@ -652,11 +652,11 @@ fn a_marker_loop_of_the_stream_loop_length_and_other_shape_adds_loops() {
     );
     assert_eq!(
         addition(&marker, &marker_sides, &stream, &entities),
-        added(true, false, false)
+        Some(added(true, false, false))
     );
     assert_eq!(
         addition(&moved, [&moved_circle], &circled, &entities),
-        added(true, false, false)
+        Some(added(true, false, false))
     );
 }
 
@@ -695,12 +695,12 @@ fn a_marker_box_on_another_plane_adds_loops() {
     );
     assert_eq!(
         addition(&upright, &marker_sides, &stream, &entities),
-        added(true, false, false)
+        Some(added(true, false, false))
     );
     let above = placed(marker, [0.0, 0.0, 5.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
     assert_eq!(
         addition(&above, &marker_sides, &stream, &entities),
-        added(true, false, false)
+        Some(added(true, false, false))
     );
     let shifted = placed(
         sketch("shifted", &[&shifted_sides.iter().collect::<Vec<_>>()]),
@@ -752,23 +752,23 @@ fn a_curve_in_no_loop_is_an_open_addition() {
     );
     assert_eq!(
         addition(&repeating, [&marker_circle, &free], &stream, &entities),
-        added(false, false, true)
+        Some(added(false, false, true))
     );
     assert_eq!(
         addition(&repeating, [&marker_circle, &open], &stream, &entities),
-        added(false, true, false)
+        Some(added(false, true, false))
     );
     assert_eq!(
         addition(&unclosed, [&open, &end], &stream, &entities),
-        added(false, true, false)
+        Some(added(false, true, false))
     );
     assert_eq!(
         addition(&unclosed, [&free], &stream, &entities),
-        added(false, false, true)
+        Some(added(false, false, true))
     );
     assert_eq!(
         addition(&other, [&other_circle, &open], &stream, &entities),
-        added(true, true, false)
+        Some(added(true, true, false))
     );
     assert_eq!(
         addition(
@@ -777,7 +777,7 @@ fn a_curve_in_no_loop_is_an_open_addition() {
             &stream,
             &entities
         ),
-        added(true, false, false),
+        Some(added(true, false, false)),
         "a point that a curve names as its centre is no free point"
     );
 }

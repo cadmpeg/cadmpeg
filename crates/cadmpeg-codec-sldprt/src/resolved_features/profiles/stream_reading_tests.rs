@@ -86,7 +86,7 @@ fn box_markers_with(
     let marker =
         |id: String, ordinal: usize, offset: u64, kind, coordinates_m: Option<[f64; 2]>| {
             let mut marker = SketchInputEntity::new(
-                &format!("{prefix}{id}"),
+                format!("{prefix}{id}"),
                 lane,
                 u32::try_from(ordinal).unwrap(),
                 offset,
@@ -256,12 +256,14 @@ fn decode_on(
     decode_lanes(streams, bound, vec![(LANE, None, markers)], revolve, solid)
 }
 
+type LaneInput<'a> = (&'a str, Option<&'a str>, (Vec<SketchInputEntity>, Vec<u8>));
+
 /// `decode_on` over one lane per entry of `lanes`, each with its id, its
 /// configuration and its marker records.
 fn decode_lanes(
     streams: Vec<(Sketch, Vec<SketchEntity>)>,
     bound: &SketchId,
-    lanes: Vec<(&str, Option<&str>, (Vec<SketchInputEntity>, Vec<u8>))>,
+    lanes: Vec<LaneInput<'_>>,
     revolve: bool,
     solid: &SolidEdges,
 ) -> Decoded {
@@ -909,7 +911,7 @@ fn with_stray_handle(
     let stray = u64::try_from(payload.len()).unwrap();
     payload.extend([0; 16]);
     let mut handle = SketchInputEntity::new(
-        &format!("{lane}:stray"),
+        format!("{lane}:stray"),
         lane,
         99,
         stray,
