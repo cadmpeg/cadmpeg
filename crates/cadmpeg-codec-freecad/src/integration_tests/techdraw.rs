@@ -9,6 +9,9 @@ use cadmpeg_ir::pmi::{
     PresentationForm, ViewElementRef,
 };
 
+const EPS_ANGLE_DEGREES: f64 = 1.0e-12;
+const EPS_SCALE: f64 = 1.0e-9;
+
 const BOX_VOLUME_TOLERANCE: f64 = 1.0e-5;
 const BOX_AREA_TOLERANCE: f64 = 1.0e-5;
 const BOX_BOUNDS_TOLERANCE: f64 = 1.0e-6;
@@ -287,7 +290,7 @@ fn assert_authored_view(
     let stated = view(ir, name);
     assert_eq!(placed.position.unwrap().get(), position, "{name}");
     assert!(
-        (placed.rotation.unwrap().get().to_degrees() - rotation_degrees).abs() < 1e-12,
+        (placed.rotation.unwrap().get().to_degrees() - rotation_degrees).abs() < EPS_ANGLE_DEGREES,
         "{name}"
     );
     assert_eq!(stated.scale.unwrap().get(), scale, "{name}");
@@ -495,7 +498,7 @@ fn a_page_written_to_step_reads_back() {
         let DrawingDefinition::View(view) = &drawing.definition else {
             panic!("{drawing:?}")
         };
-        assert!((view.scale.unwrap().get() - scale).abs() < 1.0e-9);
+        assert!((view.scale.unwrap().get() - scale).abs() < EPS_SCALE);
         assert_eq!(view.direction.unwrap().as_raw(), &direction);
         assert_eq!(view.shows.len(), 1);
         // The file states no model point at the origin.

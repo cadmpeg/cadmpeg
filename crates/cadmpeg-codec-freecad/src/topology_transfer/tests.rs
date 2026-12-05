@@ -24,6 +24,8 @@ use cadmpeg_ir::{Codec, DecodeOptions};
 use std::collections::HashMap;
 use std::io::Cursor;
 
+const EPS_RANGE_PAD: f64 = 1.0e-11;
+
 fn admitted_range(values: [f64; 2]) -> [FiniteReal; 2] {
     values.map(|value| FiniteReal::new(value).expect("finite test endpoint"))
 }
@@ -879,7 +881,7 @@ fn adjacent_pcurve_domain_rounding_is_canonicalized() {
     assert_eq!(
         normalize_pcurve_parameter_range(
             &geometry,
-            Some(admitted_range([2.0 - 1.0e-11, 4.0 + 1.0e-11]))
+            Some(admitted_range([2.0 - EPS_RANGE_PAD, 4.0 + EPS_RANGE_PAD]))
         )
         .map(raw_range),
         Some([2.0, 4.0])
