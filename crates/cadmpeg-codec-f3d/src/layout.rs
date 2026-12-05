@@ -11458,6 +11458,16 @@ pub(crate) mod derived_instance_prefix {
     pub(crate) const REFERENCE_MARKER: usize = 21;
 }
 
+/// Byte offsets for the `derived_instance_prefix_flagged` record.
+///
+/// Spec §3.1. Record length 40 B.
+pub(crate) mod derived_instance_prefix_flagged {
+    /// Offset of `extension_flag` (`u8`). Spec §3.1.
+    pub(crate) const EXTENSION_FLAG: usize = 20;
+    /// Offset of `reference_marker` (`u8`). Spec §3.1.
+    pub(crate) const REFERENCE_MARKER: usize = 25;
+}
+
 /// Byte offsets for the `derived_instance_source_entry_prefix` record.
 ///
 /// Spec §3.1. Record length 12 B.
@@ -13843,4 +13853,64 @@ pub(crate) mod local_component_occurrence_attributed_source_matrix {
     pub(crate) const SOURCE_FLAG_VALUE: u8 = 0;
     /// Offset of `source_matrix` (`bytes[128]`). Spec §3.1.
     pub(crate) const SOURCE_MATRIX: usize = 1;
+}
+
+/// Byte offsets for the `external_derive_prefix` record.
+///
+/// Spec §1.5. Record length 24 B.
+///
+/// ```text
+/// Offsets are relative to the primary indexed header of an ExternalDerived record. The counted result elements start at the end of the prefix.
+/// ```
+pub(crate) mod external_derive_prefix {
+    /// Record length in bytes. Spec §1.5.
+    pub(crate) const LEN: usize = 24;
+    /// Offset of `result_marker` (`u8`). Spec §1.5.
+    pub(crate) const RESULT_MARKER: usize = 19;
+    /// Stated value of `result_marker` (`u8`). Spec §1.5.
+    pub(crate) const RESULT_MARKER_VALUE: u8 = 1;
+    /// Offset of `result_count` (`u32`, little-endian). Spec §1.5.
+    pub(crate) const RESULT_COUNT: usize = 20;
+}
+
+/// Byte offsets for the `external_derive_result` record.
+///
+/// Spec §1.5. Record length 15 B.
+///
+/// ```text
+/// Offsets are relative to the start of one result element.
+/// ```
+pub(crate) mod external_derive_result {
+    /// Record length in bytes. Spec §1.5.
+    pub(crate) const LEN: usize = 15;
+    /// Offset of `marker` (`u8`). Spec §1.5.
+    pub(crate) const MARKER: usize = 0;
+    /// Offset of `target` (`u64`, little-endian). Spec §1.5.
+    pub(crate) const TARGET: usize = 1;
+    /// Offset of `zero` (`bytes[2]`). Spec §1.5.
+    pub(crate) const ZERO: usize = 9;
+    /// Offset of `flag` (`u32`, little-endian). Spec §1.5.
+    pub(crate) const FLAG: usize = 11;
+}
+
+/// Byte offsets for the `external_derive_element` record.
+///
+/// Spec §1.5. Record length 59 B.
+///
+/// ```text
+/// Offsets are relative to the start of one cross-document typed reference element.
+/// ```
+pub(crate) mod external_derive_element {
+    /// Record length in bytes. Spec §1.5.
+    pub(crate) const LEN: usize = 59;
+    /// Offset of `target` (`u64`, little-endian). Spec §1.5.
+    pub(crate) const TARGET: usize = 1;
+    /// Offset of `document_marker` (`u8`). Spec §1.5.
+    pub(crate) const DOCUMENT_MARKER: usize = 9;
+    /// Offset of `document_key` (`u64`, little-endian). Spec §1.5.
+    pub(crate) const DOCUMENT_KEY: usize = 10;
+    /// Offset of `separator` (`u8`). Spec §1.5.
+    pub(crate) const SEPARATOR: usize = 18;
+    /// Offset of `type_guid_length` (`u32`, little-endian). Spec §1.5.
+    pub(crate) const TYPE_GUID_LENGTH: usize = 19;
 }
