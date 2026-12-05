@@ -495,6 +495,9 @@ pub(crate) enum F3dLossCode {
     /// The evaluations of a timeline's states hold a current body that lies
     /// in no model blob with a history as the current geometry does.
     HistoryStateBodyInherited,
+    /// The evaluations of the root timeline's states of a `.f3z` archive hold
+    /// a current body of another member as the current geometry does.
+    HistoryStateMemberBodyInherited,
     /// An evaluation keeps the current state's name of an entity whose
     /// record it changes.
     HistoryStateNameInherited,
@@ -1449,6 +1452,7 @@ impl F3dLossCode {
             Self::HistoryStateTailAssumed => "history.state-tail-assumed",
             Self::HistoryStateOwnerAssumed => "history.state-owner-assumed",
             Self::HistoryStateBodyInherited => "history.state-body-inherited",
+            Self::HistoryStateMemberBodyInherited => "history.state-member-body-inherited",
             Self::HistoryStateNameInherited => "history.state-name-inherited",
             Self::HistoryStatePosesAssumed => "history.state-poses-assumed",
             Self::HistoryStateInferred => "history.state-inferred",
@@ -2196,6 +2200,7 @@ impl F3dLossCode {
             | Self::HistoryStateTailAssumed
             | Self::HistoryStateOwnerAssumed
             | Self::HistoryStateBodyInherited
+            | Self::HistoryStateMemberBodyInherited
             | Self::HistoryStateNameInherited
             | Self::HistoryStatePosesAssumed
             | Self::HistoryStateInferred
@@ -2712,6 +2717,7 @@ impl F3dLossCode {
             | Self::HistoryStateTailAssumed
             | Self::HistoryStateOwnerAssumed
             | Self::HistoryStateBodyInherited
+            | Self::HistoryStateMemberBodyInherited
             | Self::HistoryStateNameInherited
             | Self::HistoryStatePosesAssumed
             | Self::HistoryStateInferred
@@ -3352,6 +3358,7 @@ mod tests {
                 "history.state-tail-assumed",
                 "history.state-owner-assumed",
                 "history.state-body-inherited",
+                "history.state-member-body-inherited",
                 "history.state-name-inherited",
                 "history.state-poses-assumed",
                 "history.state-inferred",

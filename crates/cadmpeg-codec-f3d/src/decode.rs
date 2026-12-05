@@ -2650,6 +2650,8 @@ pub(crate) fn decode_scanned(
                 records: &decoded.records,
                 sketches: &decoded.sketches,
                 parameters: &decoded.parameters,
+            };
+            let walk = crate::design_v11::Walk {
                 scan,
                 scope_histories: &decoded.scope_histories,
                 history_owners: &decoded.history_owners,
@@ -2667,7 +2669,10 @@ pub(crate) fn decode_scanned(
                         depth,
                         &decoded.joints,
                         &std::collections::HashMap::new(),
-                        Some(&sources),
+                        crate::design_v11::Reads {
+                            document: Some(&sources),
+                            walk: Some(&walk),
+                        },
                         losses,
                     )?;
                     Ok(())

@@ -473,7 +473,7 @@ pub(in crate::design_v11) fn datum(plane: &DesignParameterScope) -> PickTarget {
     }
 }
 
-fn combine_transition(
+pub(in crate::design_v11) fn combine_transition(
     scope: &mut DesignParameterScope,
     delete: bool,
     incomplete: bool,
