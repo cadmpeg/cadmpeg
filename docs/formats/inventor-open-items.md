@@ -408,13 +408,13 @@ Tagging slot 0 requires its input and result body revisions, its topology-naming
 
 **Need.** Join the references and selection point to the selected path and its orientation. Check that the path, the instance counts, and the spacing reproduce the stored state after the pattern in at least three distinct designs.
 
-### DE-36. Rectangular-pattern computation modes
+### DE-36. Rectangular-pattern Adjust extent termination
 
-**Question.** Which instance construction does each nonzero value of the rectangular-pattern computation mode select?
+**Question.** What does each adjusted instance's extent terminate on?
 
-**Known.** Slot 2 of a rectangular-pattern record (section 13.6) references an integer variable of type `dfd51dbbd1116e72000817bd0663dc09` whose nominal and model words are equal. Value 0 places each instance as a copy of the seeds translated by its displacement. Slot 2 holds one integer for the pattern, and the count and spacing slots hold one value for each direction. Thus the slot-2 value is a per-pattern option and not a per-direction spacing type. The mirror record also has an integer variable in slot 2, and the mirror has no spacing type. The most likely reading is that slot 2 stores the pattern compute option: Optimized, Identical, or Adjust. Two of these options give translated copies. Adjust differs from them only where a seed extent ends at model faces. The decoder reads values 1 and 2 as translated copies of the seeds, with the direction-slot spacing as the pitch between adjacent instances, and reports `feature.rectangular-pattern-computation-assumed`. It keeps a pattern with a value above 2 Native with `feature.rectangular-pattern-operands-native`.
+**Known.** Slot 2 of a rectangular-pattern record references an integer variable of type `dfd51dbbd1116e72000817bd0663dc09` whose nominal and model words are equal. The Compute option is 0 Identical, 1 Adjust, or 2 Optimized. Adjust recomputes each instance's extents. Where a seed extent ends at a model face, an adjusted instance can differ from the translated seed. The decoder assumes that Adjust instances equal translated seeds and reports `feature.rectangular-pattern-computation-assumed`.
 
-**Need.** Save one part with the same feature pattern three times, once with each computation option, and compare the slot-2 values. Then save a seed whose extent ends at a face that the instances meet at different distances, and compare the instance faces of each option with the translated seed faces.
+**Need.** Build a seed whose extent ends at a face that the instances meet at different distances. Save the pattern with each Compute option. Compare the instance faces and their termination references with the translated seed faces.
 
 ### DE-25. Extrusion draft sense and neutral plane
 

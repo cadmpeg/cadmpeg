@@ -1631,14 +1631,14 @@ fn set_computation_mode(properties: &mut [PmDcFeatureProperty], mode: u32) {
 }
 
 #[test]
-fn nonzero_computation_modes_project_one_direction_with_the_assumed_loss() {
+fn computation_modes_project_one_direction_with_only_adjust_assumed() {
     for version in [19, 20, 23, 29] {
-        for mode in [1, 2] {
+        for mode in [0, 1, 2] {
             let source = pattern(version, false);
             let feature = project_fixture(&source, |_, _, properties| {
                 set_computation_mode(properties, mode);
             })
-            .expect("pattern with a nonzero computation mode projects");
+            .expect("pattern with a known computation mode projects");
             let Operation::Pattern {
                 seeds,
                 law:
@@ -1677,17 +1677,23 @@ fn nonzero_computation_modes_project_one_direction_with_the_assumed_loss() {
                 &[computation_mode_property(mode)],
             )
             .is_empty());
-            let loss = computation_assumed_loss(&source, &[computation_mode_property(mode)])
-                .expect("assumed computation loss");
-            assert_eq!(
-                loss.code,
-                crate::loss::InventorLossCode::FeatureRectangularPatternComputationAssumed.kind()
-            );
-            assert!(loss.message.contains(&format!("computation mode {mode}")));
-            assert!(loss
-                .message
-                .contains("direction spacing as the pitch between adjacent instances"));
-            assert!(computation_assumed_loss(&source, &[computation_mode_property(0)]).is_none());
+            let loss = computation_assumed_loss(&source, &[computation_mode_property(mode)]);
+            if mode == 1 {
+                let loss = loss.expect("Adjust computation loss");
+                assert_eq!(
+                    loss.code,
+                    crate::loss::InventorLossCode::FeatureRectangularPatternComputationAssumed
+                        .kind()
+                );
+                assert!(loss.message.contains("Adjust"));
+                assert!(loss.message.contains("computation mode 1"));
+                assert!(loss
+                    .message
+                    .contains("instances are assumed to equal translated copies of the seeds"));
+                assert!(!loss.message.contains("pitch"));
+            } else {
+                assert!(loss.is_none());
+            }
         }
     }
     let source = pattern(19, false);

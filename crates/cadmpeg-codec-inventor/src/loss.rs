@@ -139,8 +139,7 @@ pub(crate) enum InventorLossCode {
     FeatureExtrusionTargetFaceNative,
     /// Rectangular patterns retain construction operands outside the fixed-spacing feature form.
     FeatureRectangularPatternOperandsNative,
-    /// A rectangular pattern with a nonzero computation mode is read as translated copies of its seeds,
-    /// with the direction spacing as the pitch between adjacent instances.
+    /// A rectangular pattern with the Adjust option assumes instances equal translated copies of its seeds.
     FeatureRectangularPatternComputationAssumed,
     /// Thread annotations retain class, handedness, termination, and unresolved sizing operands natively.
     FeatureThreadDefinitionPartial,

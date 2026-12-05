@@ -724,8 +724,7 @@ fn fixed_header(source: &PmDcPatternFeature) -> bool {
                 .all(|number| slot(source, number).is_some_and(|reference| reference.index() == 0)))
 }
 
-/// Largest slot-2 computation-mode value that the projection reads. Values 1
-/// and 2 are read as the translated-copy construction of value 0.
+/// Largest slot-2 computation-mode value that the projection reads.
 const COMPUTATION_MODE_MAX: u32 = 2;
 
 /// Slot of the computation-mode integer variable.
@@ -1078,8 +1077,7 @@ pub(crate) fn native_losses<'a>(
         .collect()
 }
 
-/// The assumption note of a stated rectangular pattern whose computation mode
-/// is nonzero.
+/// The assumption note for the Adjust option of a stated rectangular pattern.
 pub(crate) fn computation_assumed_loss(
     source: &PmDcPatternFeature,
     properties: &[PmDcFeatureProperty],
@@ -1088,9 +1086,9 @@ pub(crate) fn computation_assumed_loss(
         return None;
     }
     let mode = stated_computation_mode(source, properties)?;
-    (mode != 0).then(|| {
+    (mode == 1).then(|| {
         crate::loss::InventorLossCode::FeatureRectangularPatternComputationAssumed.note(format!(
-            "Rectangular pattern {} has computation mode {mode}; its instances are read as translated copies of the seeds, as in computation mode 0, with the direction spacing as the pitch between adjacent instances.",
+            "Rectangular pattern {} uses the Adjust option (computation mode {mode}); its instances are assumed to equal translated copies of the seeds.",
             source.id()
         ))
     })
