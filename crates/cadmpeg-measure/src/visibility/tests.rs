@@ -145,7 +145,7 @@ fn unresolved_configuration_keeps_an_explicit_hidden_body() {
             definition: definition("root"),
             roots: Vec::new(),
             active_configuration: Some(
-                cadmpeg_ir::features::ConfigurationId::mint("test:model:configuration#missing")
+                cadmpeg_ir::design::ids::ConfigurationId::mint("test:model:configuration#missing")
                     .unwrap(),
             ),
             active_arrangements: BTreeSet::new(),
