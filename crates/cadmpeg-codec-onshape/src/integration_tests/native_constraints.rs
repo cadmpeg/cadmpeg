@@ -130,3 +130,146 @@ fn a_relation_at_a_spline_end_keeps_its_other_operand_and_its_dimension() {
     );
     crate::test_support::review::validate(result);
 }
+
+#[test]
+fn stored_length_quantities_and_point_axes_are_typed() {
+    for (direction, axis) in [
+        ("MINIMUM", None),
+        ("HORIZONTAL", Some("horizontal")),
+        ("VERTICAL", Some("vertical")),
+    ] {
+        let bytes = changed(|response| {
+            response["features"][0]["constraints"] = json!([
+                {"constraintType":"DISTANCE","entityId":"spacing","parameters":[
+                    {"parameterId":"localFirst","value":"line0.start"},
+                    {"parameterId":"localSecond","value":if direction == "VERTICAL" { "line1.end" } else { "line0.end" }},
+                    {"parameterId":"length","expression":if direction == "VERTICAL" { "10 mm" } else { "20 mm" }},
+                    {"parameterId":"direction","value":direction}]},
+                {"constraintType":"HORIZONTAL","entityId":"axis","parameters":[
+                    {"parameterId":"localFirst","value":"line0.start"},
+                    {"parameterId":"localSecond","value":"line0.end"}]}
+            ]);
+        });
+        let result = crate::test_support::review::decode(&bytes);
+        let distance = constraint(&result, "spacing");
+        assert_eq!(distance["relation"]["kind"], "distance");
+        if let Some(axis) = axis {
+            assert_eq!(distance["relation"]["value"]["along"]["kind"], axis);
+        } else {
+            assert!(distance["relation"]["value"].get("along").is_none());
+        }
+        assert_eq!(
+            constraint(&result, "axis")["relation"]["kind"],
+            "horizontal"
+        );
+        crate::test_support::review::validate(result);
+    }
+}
+
+#[test]
+fn a_point_and_line_midpoint_is_typed_and_a_line_point_is_native() {
+    for (point, expected) in [("middle-point", "midpoint"), ("outline.side0", "native")] {
+        let bytes = changed(|response| {
+            response["features"][0]["entities"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({
+                    "btType":"BTMSketchPoint-158","entityId":"middle-point","x":0.02,"y":0.005
+                }));
+            response["features"][0]["constraints"] = json!([
+                {"constraintType":"MIDPOINT","entityId":"middle","parameters":[
+                    {"parameterId":"localEntity1","value":point},
+                    {"parameterId":"localEntity2","value":"outline.side1"}]}
+            ]);
+        });
+        let result = crate::test_support::review::decode(&bytes);
+        assert_eq!(constraint(&result, "middle")["relation"]["kind"], expected);
+        crate::test_support::review::validate(result);
+    }
+}
+
+#[test]
+fn a_radius_uses_the_stored_length_quantity() {
+    let bytes = changed(|response| {
+        response["features"][0]["entities"].as_array_mut().unwrap().push(json!({
+            "btType":"BTMSketchCurve-4","entityId":"round",
+            "geometry":{"btType":"BTCurveGeometryCircle-115","xCenter":0.0,"yCenter":0.0,"radius":0.01}
+        }));
+        response["features"][0]["constraints"] = json!([
+            {"constraintType":"RADIUS","entityId":"size","parameters":[
+                {"parameterId":"localFirst","value":"round"},
+                {"parameterId":"length","expression":"10 mm"}]}
+        ]);
+    });
+    let result = crate::test_support::review::decode(&bytes);
+    assert_eq!(constraint(&result, "size")["relation"]["kind"], "radial");
+    crate::test_support::review::validate(result);
+}
+
+#[test]
+fn origin_constraints_accept_either_coincident_operand_order() {
+    for (kind, external, local, expected) in [
+        ("COINCIDENT", "externalFirst", "localSecond", "coincident"),
+        ("HORIZONTAL", "externalSecond", "localFirst", "horizontal"),
+        ("VERTICAL", "externalSecond", "localFirst", "vertical"),
+    ] {
+        let bytes = changed(|response| {
+            response["features"][0]["constraints"] = json!([
+                {"constraintType":kind,"entityId":"at-origin","parameters":[
+                    {"parameterId":local,"value":"line0.start"},
+                    {"parameterId":external,"queries":[{"queryString":"qOrigin(EntityType.VERTEX)"}]}]}
+            ]);
+        });
+        let result = crate::test_support::review::decode(&bytes);
+        assert_eq!(
+            constraint(&result, "at-origin")["relation"]["kind"],
+            expected
+        );
+        crate::test_support::review::validate(result);
+    }
+}
+
+#[test]
+fn ellipse_diameters_and_invalid_radial_carriers_stay_native() {
+    let bytes = changed(|response| {
+        response["features"][0]["constraints"] = json!([
+            {"constraintType":"MAJOR_DIAMETER","entityId":"major","parameters":[
+                {"parameterId":"localFirst","value":"outline.side0"},
+                {"parameterId":"length","expression":"20 mm"}]},
+            {"constraintType":"MINOR_DIAMETER","entityId":"minor","parameters":[
+                {"parameterId":"localFirst","value":"outline.side0"},
+                {"parameterId":"length","expression":"10 mm"}]},
+            {"constraintType":"RADIUS","entityId":"bad-radius","parameters":[
+                {"parameterId":"localFirst","value":"outline.side0"},
+                {"parameterId":"length","expression":"10 mm"}]}
+        ]);
+    });
+    let result = crate::test_support::review::decode(&bytes);
+    for name in ["major", "minor", "bad-radius"] {
+        assert_eq!(constraint(&result, name)["relation"]["kind"], "native");
+    }
+    crate::test_support::review::validate(result);
+}
+
+#[test]
+fn an_unstated_distance_keeps_its_decoded_quantity() {
+    let bytes = changed(|response| {
+        response["features"][0]["constraints"] = json!([
+            {"constraintType":"DISTANCE","entityId":"unknown-axis","parameters":[
+                {"parameterId":"localFirst","value":"line0.start"},
+                {"parameterId":"localSecond","value":"line0.end"},
+                {"parameterId":"length","expression":"20 mm"},
+                {"parameterId":"direction","value":"OTHER"}]}
+        ]);
+    });
+    let result = crate::test_support::review::decode(&bytes);
+    let row = constraint(&result, "unknown-axis");
+    assert_eq!(row["relation"]["kind"], "native");
+    assert_eq!(
+        row["relation"]["value"]["values"],
+        json!([
+            {"kind":"length","value":{"kind":"parameter","value":id("parameter", "drawn-profile/unknown-axis")}}
+        ])
+    );
+    crate::test_support::review::validate(result);
+}
