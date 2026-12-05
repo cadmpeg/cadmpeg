@@ -9,6 +9,12 @@ use crate::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_core::decode::u64_from_index;
 use serde::{Deserialize, Serialize};
 
+cadmpeg_core::named_optional_field!(
+    deserialize_target_owner_collection_record_index,
+    u32,
+    "target_owner_collection_record_index"
+);
+
 pub(crate) const CONTEXT_TYPE: &str = "C3423E04-7E85-4B44-8E31-A5FA9C100052";
 pub(crate) const OWNER_TYPE: &str = "3A6D1E62-99F8-4E32-BAAA-DBA0A2CFB27C";
 pub(crate) const COMPONENT_TYPE: &str = "E03784ED-5E19-4E14-B9F2-3B07017018CD";
@@ -28,6 +34,12 @@ pub(crate) struct DesignOccurrenceTransferIntent {
     pub(crate) occurrence_record_index: Option<u32>,
     pub(crate) component_record_index: Option<u64>,
     pub(crate) source_owner_component_record_index: Option<u32>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_target_owner_collection_record_index"
+    )]
+    pub(crate) target_owner_collection_record_index: Option<u32>,
     pub(crate) target_owner_component_record_index: Option<u32>,
     pub(crate) source_transform: Option<SketchPlacementMatrix>,
     pub(crate) target_transform: Option<SketchPlacementMatrix>,
@@ -46,13 +58,14 @@ impl DesignOccurrenceTransferIntent {
             DesignOccurrenceTransferMode::Copy => {
                 self.source_owner_component_record_index.is_none()
             }
-            DesignOccurrenceTransferMode::Reparent => self.source_transform.is_none(),
+            DesignOccurrenceTransferMode::Reparent => true,
         };
         let indices_nonzero = [
             self.relation_record_index,
             self.occurrence_record_index,
             self.source_owner_component_record_index,
             self.target_owner_component_record_index,
+            self.target_owner_collection_record_index,
         ]
         .into_iter()
         .flatten()
@@ -74,6 +87,9 @@ impl DesignOccurrenceTransferIntent {
                 .target_owner_component_record_index
                 .is_none_or(|_| self.relation_record_index.is_some())
             && self
+                .target_owner_collection_record_index
+                .is_none_or(|_| self.relation_record_index.is_some())
+            && self
                 .source_owner_component_record_index
                 .is_none_or(|_| self.mode == DesignOccurrenceTransferMode::Reparent)
     }
@@ -86,6 +102,9 @@ impl DesignOccurrenceTransferIntent {
         has_type: impl Fn(u32, &str) -> bool,
     ) -> bool {
         self.valid_for_scope(scope)
+            && self
+                .target_owner_collection_record_index
+                .is_none_or(|index| before_scope(index) && has_type(index, OWNER_TYPE))
             && self.relation_record_index.is_none_or(&before_scope)
             && self.occurrence_record_index.is_none_or(|index| {
                 before_scope(index) && has_type(index, OCCURRENCE_PLACEMENT_TYPE_GUID)
@@ -263,11 +282,11 @@ impl DesignOccurrenceTransfer {
             }
         }
         let target_at = match (&self.source, scope.kind_name(), scope.frame_length()) {
-            (DesignOccurrenceTransferSource::Cut { .. }, "CutPaste", 277) => None,
-            (DesignOccurrenceTransferSource::Cut { .. }, "CutPaste", 405) => {
+            (DesignOccurrenceTransferSource::Cut { .. }, "CutPaste", 266 | 277) => None,
+            (DesignOccurrenceTransferSource::Cut { .. }, "CutPaste", 394 | 405) => {
                 Some(u64_from_index(cut_prefix::LEN))
             }
-            (DesignOccurrenceTransferSource::Cut { .. }, "CutPaste", 409) => {
+            (DesignOccurrenceTransferSource::Cut { .. }, "CutPaste", 398 | 409) => {
                 Some(u64_from_index(cut_prefix::LEN) + 4)
             }
             (
@@ -303,7 +322,7 @@ impl DesignOccurrenceTransfer {
 
 rewrite_native_record!(DesignPasteOwner, []; {collection, context, component});
 rewrite_native_scalar!(DesignOccurrenceTransferMode);
-rewrite_native_record!(DesignOccurrenceTransferIntent, []; {mode, relation_record_index, occurrence_record_index, component_record_index, source_owner_component_record_index, target_owner_component_record_index, source_transform, target_transform});
+rewrite_native_record!(DesignOccurrenceTransferIntent, []; {mode, relation_record_index, occurrence_record_index, component_record_index, source_owner_component_record_index, target_owner_collection_record_index, target_owner_component_record_index, source_transform, target_transform});
 rewrite_native_record!(DesignOccurrenceTransfer, []; {relation_record_index, occurrence_record_index, component_record_index, target_owner, target_transform, target_transform_offset, source});
 rewrite_native_enum!(DesignOccurrenceTransferSource, []; {Cut {removal_record_index, source_relation_record_index, source_owner, occurrence_key}, Copy {source_transform, source_transform_offset}});
 

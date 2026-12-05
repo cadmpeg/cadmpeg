@@ -602,7 +602,7 @@ fn the_shared_paste_type_selects_complete_cut_and_keeps_changed_copy_native() {
 }
 
 #[test]
-fn the_58_byte_relation_is_admitted_for_a_copy_and_refused_for_a_cut() {
+fn the_58_byte_relation_is_admitted_for_copy_and_cut() {
     for cut in [false, true] {
         let (mut bytes, scope) = fixture(cut, false, 0);
         let relation_at = IndexedRecordOffsets::build(&bytes)
@@ -611,9 +611,34 @@ fn the_58_byte_relation_is_admitted_for_a_copy_and_refused_for_a_cut() {
         bytes.insert(relation_at + 32, 1);
         let scope = parse(&bytes, scope.byte_offset() + 1, false).unwrap();
         let records = IndexedRecordOffsets::build(&bytes);
-        assert_eq!(
-            exact_occurrence_transfer(&bytes, &records, &scope, &types()).is_some(),
-            !cut
-        );
+        assert!(exact_occurrence_transfer(&bytes, &records, &scope, &types()).is_some());
     }
+}
+
+#[test]
+fn a_cut_source_world_locator_reads_identity_and_checks_its_scope_backlink() {
+    let (mut bytes, scope) = fixture(true, false, 0);
+    header(&mut bytes, 22);
+    bytes.extend_from_slice(&[0; 28]);
+    bytes.extend_from_slice(&3u32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 13]);
+    reference(&mut bytes, 40);
+    bytes.extend_from_slice(&[1, 0]);
+    let backlink = bytes.len();
+    reference(&mut bytes, 21);
+    reference(&mut bytes, 41);
+    bytes.extend_from_slice(&[0; 6]);
+    header(&mut bytes, 40);
+    let mut types = types();
+    types.insert(22, ("2E3AC990-483D-4A55-8662-C064B976A957", 0));
+    let records = IndexedRecordOffsets::build(&bytes);
+    assert_eq!(records.offsets(22).len(), 1);
+    let intent = occurrence_transfer_intent(&bytes, &records, &scope, &types).unwrap();
+    assert_eq!(
+        intent.source_transform,
+        Some(SketchPlacementMatrix::IDENTITY)
+    );
+    bytes[backlink + 1..backlink + 5].copy_from_slice(&99u32.to_le_bytes());
+    let intent = occurrence_transfer_intent(&bytes, &records, &scope, &types).unwrap();
+    assert!(intent.source_transform.is_none());
 }

@@ -432,6 +432,16 @@ it can bind a shorter run. The decoder binds only a run whose cardinality
 equals the operand count. The records of any other run stay unrepaired lost
 edge references.
 
+### DR-1193. Source placement of compact CutPaste locators
+
+**Question.** Which frame and history state do the source matrices of the compact and typed CutPaste locator forms represent?
+
+**Known.** The first locator of the 97-byte identity or 225-byte matrix wide form with prefix word `3` and discriminator `0` stores the occurrence's world placement before the transfer. Its second locator stores the destination owner's world frame. The scope matrix stores the target placement relative to that owner. An uncaptured move after the transfer can change the active world pose while these historical operands remain unchanged. Compact source locators have 62-byte identity or 190-byte matrix frames. Their matrices can equal the target scope matrix when the containing frame is identity. The frame of those compact matrices and of typed locator forms is not established by that equality.
+
+**Need.** Save a transfer with distinct rotated and translated source and destination owners in generations that write compact or typed source locators. Compare the locator matrices and occurrence paths with the source world pose, the source owner-local pose and the target pose. Repeat after an uncaptured move.
+
+**Note.** The decoder retains a recognized wide source world placement as `f3d:source_world_transform_cm`. The earlier-placement omission remains for the other forms.
+
 ### DR-472. CopyPaste source occurrence identity
 
 **Question.** Which persistent identity selects the source occurrence of a CopyPaste scope whose occurrence key is the null GUID?
