@@ -177,11 +177,77 @@ impl PayloadAllowance {
     }
 }
 
+/// An entity name, shared by every partial that states it.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct EntityName(Arc<str>);
+
+impl EntityName {
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::ops::Deref for EntityName {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::borrow::Borrow<str> for EntityName {
+    fn borrow(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<&str> for EntityName {
+    fn from(name: &str) -> Self {
+        Self(Arc::from(name))
+    }
+}
+
+impl PartialEq<str> for EntityName {
+    fn eq(&self, other: &str) -> bool {
+        *self.0 == *other
+    }
+}
+
+impl PartialEq<&str> for EntityName {
+    fn eq(&self, other: &&str) -> bool {
+        *self.0 == **other
+    }
+}
+
+impl PartialEq<String> for EntityName {
+    fn eq(&self, other: &String) -> bool {
+        *self.0 == **other
+    }
+}
+
+impl PartialEq<EntityName> for &str {
+    fn eq(&self, other: &EntityName) -> bool {
+        **self == *other.0
+    }
+}
+
+impl fmt::Debug for EntityName {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(&*self.0, formatter)
+    }
+}
+
+impl fmt::Display for EntityName {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&*self.0, formatter)
+    }
+}
+
 /// One simple entity leaf within an entity instance.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PartialRecord {
     /// Uppercase standard or `!`-prefixed user-defined entity name.
-    pub(crate) name: String,
+    pub(crate) name: EntityName,
     /// Explicit external-mapping parameters.
     pub(crate) parameters: RecordParameters,
 }
@@ -269,11 +335,12 @@ pub(crate) mod partials {
     mod tests {
         use super::{PartialRecord, RecordPartials};
         use crate::parse::parameters::RecordParameters;
+        use crate::parse::EntityName;
 
         #[test]
         fn one_partial_is_inline_and_a_second_leaf_is_appended() {
             let partial = || PartialRecord {
-                name: String::from("ITEM"),
+                name: EntityName::from("ITEM"),
                 parameters: RecordParameters::default(),
             };
             let parts = RecordPartials::single(partial());
@@ -411,7 +478,7 @@ pub(crate) struct Exchange {
 }
 
 #[derive(Debug, Clone, Default)]
-struct EntityIndex(Arc<HashMap<String, Vec<u64>>>);
+struct EntityIndex(Arc<HashMap<EntityName, Vec<u64>>>);
 
 impl PartialEq for EntityIndex {
     fn eq(&self, _other: &Self) -> bool {
@@ -421,7 +488,7 @@ impl PartialEq for EntityIndex {
 
 impl EntityIndex {
     fn build(records: &Records) -> EntityIndex {
-        let mut index = HashMap::<String, Vec<u64>>::new();
+        let mut index = HashMap::<EntityName, Vec<u64>>::new();
         for (&id, record) in records {
             for partial in &record.partials {
                 if let Some(ids) = index.get_mut(partial.name.as_str()) {
@@ -541,7 +608,7 @@ impl Exchange {
     }
 
     // The record graph is immutable while its name index exists.
-    fn entity_ids(&self) -> &HashMap<String, Vec<u64>> {
+    fn entity_ids(&self) -> &HashMap<EntityName, Vec<u64>> {
         &self.entity_ids.0
     }
 
@@ -791,6 +858,7 @@ impl<'input, 'ctx, 'arena> Parser<'input, 'ctx, 'arena> {
             given_up_anchors: BTreeMap::new(),
             omitted_entity_names: None,
             defer_lexical_errors: false,
+            entity_names: std::collections::HashSet::new(),
             budget,
         }
     }
@@ -822,6 +890,7 @@ struct Parser<'input, 'ctx, 'arena> {
     given_up_anchors: BTreeMap<String, usize>,
     omitted_entity_names: Option<(usize, NonZeroUsize)>,
     defer_lexical_errors: bool,
+    entity_names: std::collections::HashSet<EntityName>,
     budget: &'ctx DecodeContext<'arena>,
 }
 
@@ -1635,6 +1704,14 @@ impl Parser<'_, '_, '_> {
                 });
             }
         }
+        let name = match self.entity_names.get(name.as_str()) {
+            Some(shared) => shared.clone(),
+            None => {
+                let shared = EntityName::from(name.as_str());
+                self.entity_names.insert(shared.clone());
+                shared
+            }
+        };
         Ok(PartialRecord { name, parameters })
     }
 
