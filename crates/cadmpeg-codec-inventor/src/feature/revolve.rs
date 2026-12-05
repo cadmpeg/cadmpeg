@@ -253,7 +253,7 @@ pub(crate) fn operands<'a>(
     let control =
         enumeration(5, PmDcFeatureEnumFamily::Auxiliary, 3).ok_or(NativeReason::Slot(5))?;
     if !matches!(control, 0 | 1) {
-        return Err(NativeReason::Slot(5));
+        return Err(NativeReason::Direction(control));
     }
     for (slot, expected) in [(10, true), (12, false)] {
         if !matches!(&property(slot).ok_or(NativeReason::Slot(slot))?.kind, PmDcFeaturePropertyKind::Boolean { value, .. } if *value == expected)
@@ -313,7 +313,7 @@ pub(crate) fn operands<'a>(
     let direction_vector =
         cadmpeg_ir::units::UnitVector3::normalized(Vector3::new(span[0], span[1], span[2]))
             .ok_or(NativeReason::Axis)?;
-    let axis = Axis {
+    let mut axis = Axis {
         origin: FinitePoint3::new(Point3::new(
             origin[0] * 10.0,
             origin[1] * 10.0,
@@ -331,16 +331,19 @@ pub(crate) fn operands<'a>(
         enumeration(3, PmDcFeatureEnumFamily::Extent, extent_type).ok_or(NativeReason::Slot(3))?;
     let travel = match extent_value {
         REVOLVE_EXTENT_FULL => std::f64::consts::TAU,
-        1 if control == 0 => angle_value.get(),
-        // A full turn about the axis covers the same swept region in either
-        // rotation direction.
-        1 if (angle_value.get() - std::f64::consts::TAU).abs() <= EPS_FULL_TURN_ANGLE => {
+        1 if control == 1
+            && (angle_value.get() - std::f64::consts::TAU).abs() <= EPS_FULL_TURN_ANGLE =>
+        {
             std::f64::consts::TAU
         }
-        1 => return Err(NativeReason::Direction(control)),
+        1 => angle_value.get(),
         other => return Err(NativeReason::Extent(other)),
     };
     let angle = PositiveAngle::new(travel).ok_or(NativeReason::Angle)?;
+    let full_turn = (travel - std::f64::consts::TAU).abs() <= EPS_FULL_TURN_ANGLE;
+    if extent_value == 1 && control == 1 && !full_turn {
+        axis.direction = NonzeroVector3::new(-axis.direction.get()).ok_or(NativeReason::Axis)?;
+    }
     Ok(Operands {
         axis,
         angle,
