@@ -75,14 +75,6 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                 &mut ir,
                 &mut body.losses,
             )?;
-            features::project(
-                ctx,
-                &snapshot,
-                cluster,
-                &definition,
-                &mut ir,
-                &mut body.losses,
-            )?;
         }
         let displays = match snapshot.stream(parts_lite::STREAM) {
             Some(entry) => match snapshot.open(ctx, entry) {
@@ -250,6 +242,16 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             std::collections::BTreeMap::default(),
         ));
         ir.state_root_definition(ctx, root_definition(), ExternalDocument::default())?;
+        if let Ok(cluster) = cluster {
+            features::project(
+                ctx,
+                &snapshot,
+                cluster,
+                &definition,
+                &mut ir,
+                &mut body.losses,
+            )?;
+        }
         for part in given_up {
             body.losses.push(part.commit(ctx, &mut ir, &mut fidelity)?);
         }

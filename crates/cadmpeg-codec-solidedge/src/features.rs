@@ -456,7 +456,18 @@ pub(crate) fn project<'a>(
         active_arrangements: BTreeSet::new(),
         occurrences: BTreeMap::new(),
         current: Vec::new(),
-        unproduced: BTreeSet::new(),
+        unproduced: ir
+            .model
+            .product_definitions
+            .iter()
+            .filter(|product| &product.id == definition)
+            .flat_map(|product| {
+                product.bodies.iter().chain(
+                    product.instance_bodies.iter().flat_map(|entry| &entry.bodies),
+                )
+            })
+            .cloned()
+            .collect(),
     });
     ir.design.containers.push(container);
     ir.design.features.extend(features);
