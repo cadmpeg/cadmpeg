@@ -7,6 +7,7 @@
 //! two contact points: a rational surface, quadratic across the section and
 //! cubic along the spine. Its natural normal points away from the ball centre.
 
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::f64::consts::{PI, TAU};
 
@@ -365,6 +366,9 @@ struct Spine<'a> {
     domain: SpineDomain,
     /// Interior knots of a NURBS spine, where its derivatives can jump.
     knots: Vec<f64>,
+    /// The points at the `SPINE_SAMPLES` fractions of a bounded or periodic
+    /// domain, which every projection compares, evaluated once.
+    samples: OnceCell<Vec<Option<Vec3>>>,
 }
 
 impl<'a> Spine<'a> {
@@ -417,6 +421,7 @@ impl<'a> Spine<'a> {
             curve,
             domain,
             knots,
+            samples: OnceCell::new(),
         }))
     }
 
@@ -447,10 +452,20 @@ impl<'a> Spine<'a> {
             }
             SpineDomain::Bounded(range) | SpineDomain::Periodic(range) => range,
         };
+        let samples = match self.samples.get() {
+            Some(samples) => samples,
+            None => {
+                let samples = (0..=SPINE_SAMPLES)
+                    .map(|index| {
+                        self.point(ctx, lerp([first, last], fraction_of(index, SPINE_SAMPLES)))
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                self.samples.get_or_init(|| samples)
+            }
+        };
         let mut best: Option<(usize, f64)> = None;
-        for index in 0..=SPINE_SAMPLES {
-            let parameter = lerp([first, last], fraction_of(index, SPINE_SAMPLES));
-            let Some(sample) = self.point(ctx, parameter)? else {
+        for (index, sample) in samples.iter().enumerate() {
+            let Some(sample) = *sample else {
                 continue;
             };
             let distance = norm(sub(sample, point));
