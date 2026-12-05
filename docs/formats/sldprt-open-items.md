@@ -1540,3 +1540,19 @@ The other axis-parallel support frames include the frames of those families whos
 **Known.** The retained source image, decoded again, isolates each changed record by its id. The patch writes each edit into the record of its feature and refuses the document as a whole. The refusal names a record for some edits and names no record for others. When both paths refuse, the writer writes the stored part and charges one `export:edit.dropped` loss per arena, which names each record that the document adds, removes or edits.
 
 **Need.** For each edit kind that the patch refuses, a write of the decoded source with that edit only and every other edit restored to its stored state, which shows whether the patch writes the other edits. A refusal that names the record which causes it lets the writer restore that record and write the rest.
+
+### EV-150. Hole Wizard end condition
+
+**Question.** Which fields state the Hole Wizard end condition independently of the generated profile?
+
+**Known.** The catalogue group has two parameter names, three control words, and the standard, fastener type and size strings. The profile sketch supplies diameter and depth parameters. A profile depth states an amount. The catalogue designation does not establish Blind, Through All, Up To Next or Up To Surface. The typed hole retains the profile amount or inferred Through All value with losses for the inferred extent and unread end condition.
+
+**Need.** A part with one plain Hole Wizard hole, saved with Blind, Through All, Up To Next and Up To Surface at the same diameter and position. Compare the data groups, profile dimensions and terminating references with one control changed per save.
+
+### EV-152. Hole Wizard start face
+
+**Question.** Which reference identifies the start face of a Hole Wizard operation?
+
+**Known.** The operation owns a position sketch and a generated profile sketch. Position-sketch points and a placement frame locate the hole axes. The catalogue group supplies standard, fastener type and size strings. These fields do not identify a start face. The typed hole retains its positions and direction with a loss for the unread start face.
+
+**Need.** A part with one plain Hole Wizard hole, saved on each of two parallel planar faces with the same diameter and end condition. Compare operation references and position-sketch support references. Repeat on two nonparallel faces.
