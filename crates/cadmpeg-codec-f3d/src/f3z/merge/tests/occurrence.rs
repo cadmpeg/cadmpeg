@@ -1152,7 +1152,7 @@ fn merged_joint_descent_selects_unique_member_children_and_retains_ambiguous_pat
             .count();
         assert_eq!(ambiguous, if duplicate { 2 } else { 0 });
         ir.finalize();
-        let checked = cadmpeg_ir::validate::validate_neutral(&ir, Vec::new()).unwrap();
+        let checked = cadmpeg_ir::validate::validate_neutral(&ir).unwrap();
         assert!(checked.is_ok(), "{:?}", checked.findings);
     }
 }

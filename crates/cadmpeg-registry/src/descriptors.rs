@@ -228,20 +228,21 @@ pub(crate) struct OutputDescriptor {
     pub(crate) extensions: &'static [&'static str],
     /// The dialect that an output extension names, for the extensions that
     /// name one.
-    pub(crate) extension_dialects: &'static [(&'static str, &'static str)],
+    pub(crate) extension_dialects:
+        &'static [(&'static str, cadmpeg_core::dialect::StaticDialectId)],
     pub(crate) physics: OutputPhysics,
     pub(crate) encoder: EncoderConstructor,
 }
 
 /// One compiled format and all registration facts owned by the registry.
 #[derive(Debug)]
-pub struct FormatDescriptor {
+pub(crate) struct FormatDescriptor {
     pub(crate) kind: FormatKind,
 }
 
 impl FormatDescriptor {
     /// Stable format identifier.
-    pub const fn id(&self) -> FormatId {
+    pub(crate) const fn id(&self) -> FormatId {
         match &self.kind {
             FormatKind::Neutral { id, .. } => *id,
             #[cfg(any(
@@ -269,7 +270,7 @@ impl FormatDescriptor {
     }
 
     /// Recognized lowercase filename extensions.
-    pub const fn input_extensions(&self) -> &'static [&'static str] {
+    pub(crate) const fn input_extensions(&self) -> &'static [&'static str] {
         match &self.kind {
             FormatKind::Neutral {
                 input_extensions, ..
@@ -538,7 +539,16 @@ writable!(
     &["usda", "usd", "usdz", "usdc"],
     OutputPhysics::Text,
     || Box::new(cadmpeg_codec_usd::UsdCodec),
-    &[("usdz", "usdz"), ("usdc", "usdc")]
+    &[
+        (
+            "usdz",
+            cadmpeg_core::dialect::StaticDialectId::new("usd:usdz").unwrap()
+        ),
+        (
+            "usdc",
+            cadmpeg_core::dialect::StaticDialectId::new("usd:usdc-0.8.0").unwrap()
+        )
+    ]
 );
 static CADIR_OUTPUT: OutputDescriptor = OutputDescriptor {
     extensions: &["cadir", "json"],

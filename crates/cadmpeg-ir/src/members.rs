@@ -139,11 +139,11 @@ impl<T> Default for DistinctMembers<T> {
 }
 
 impl<T: Eq + std::hash::Hash> TryFrom<Vec<T>> for DistinctMembers<T> {
-    type Error = FeatureCollectionError;
+    type Error = DistinctMembersError;
     /// Admit members that are pairwise distinct, in source order.
     fn try_from(value: Vec<T>) -> Result<Self, Self::Error> {
         if !distinct(&value, |_| true) {
-            return Err(FeatureCollectionError::Invalid("members must be distinct"));
+            return Err(DistinctMembersError::Invalid("members must be distinct"));
         }
         Ok(Self(value))
     }
@@ -238,16 +238,16 @@ pub enum BodySelectionError {
 
 /// Invalid collection membership.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum FeatureCollectionError {
+pub enum DistinctMembersError {
     /// The collection violates its member constraint.
     #[error("{0}")]
     Invalid(&'static str),
 }
 
-impl From<FeatureCollectionError> for cadmpeg_core::CodecError {
-    fn from(error: FeatureCollectionError) -> Self {
+impl From<DistinctMembersError> for cadmpeg_core::CodecError {
+    fn from(error: DistinctMembersError) -> Self {
         match error {
-            FeatureCollectionError::Invalid(message) => Self::malformed(message),
+            DistinctMembersError::Invalid(message) => Self::malformed(message),
         }
     }
 }

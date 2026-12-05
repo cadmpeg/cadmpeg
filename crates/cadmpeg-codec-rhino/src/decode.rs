@@ -2487,15 +2487,14 @@ impl<'a> DecodeContext<'a> {
         )?);
         Ok(Decoded {
             ir,
-            body: DecodeBody {
-                transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(
+            body: {
+                let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
                     cadmpeg_core::decode::DecodeDepth::Design,
                     self.geometry_transferred,
-                ),
-                coverage: cadmpeg_ir::report::decode::Coverage::default(),
-                losses,
-                notes,
-                transfer_ledger: cadmpeg_ir::report::decode::TransferLedger::default(),
+                ));
+                body.losses = losses;
+                body.notes = notes;
+                body
             },
             source_fidelity,
         })

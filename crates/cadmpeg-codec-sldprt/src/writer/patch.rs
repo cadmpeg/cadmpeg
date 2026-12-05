@@ -549,7 +549,7 @@ fn dropped_losses(dropped: &[(String, Option<String>)]) -> Vec<LossNote> {
     for (path, why) in dropped {
         let kind = ArenaName::ALL
             .iter()
-            .zip(EntityKind::ALL)
+            .zip(EntityKind::ALL.iter().copied())
             .find(|(arena, _)| {
                 path.strip_prefix("design.")
                     .and_then(|path| path.strip_prefix(arena.as_str()))

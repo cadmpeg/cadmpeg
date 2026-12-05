@@ -202,7 +202,7 @@ def crate_line(fmt: str, formats: dict[str, Format], profiles: dict[str, Profile
 # Anchors
 # --------------------------------------------------------------------------
 
-ANCHOR_DROP = re.compile(r"[^a-z0-9 -]")
+ANCHOR_DROP = re.compile(r"[^a-z0-9_ -]")
 
 
 def _anchor(heading: str) -> str:

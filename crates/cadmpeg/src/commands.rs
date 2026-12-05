@@ -640,6 +640,9 @@ pub(crate) fn diff(
                 reporting::render_scope(after)
             );
         }
+        if let Some((before, after)) = result.fragment_change {
+            println!("  fragment: {before} → {after}");
+        }
         print_source_diff(&result.source)?;
         for arena in &result.per_arena {
             if arena.added.is_empty() && arena.removed.is_empty() && arena.modified.is_empty() {

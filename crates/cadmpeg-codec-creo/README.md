@@ -18,7 +18,7 @@ Support: L1 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-s
 ## Install
 
 ```sh
-cargo add cadmpeg-codec-creo cadmpeg-ir
+cargo add cadmpeg-codec-creo cadmpeg-ir cadmpeg-core
 ```
 
 ## Inspect

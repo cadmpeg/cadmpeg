@@ -184,12 +184,12 @@ pub(crate) fn decode_assembly<'a>(
             classification.layers()?,
             cadmpeg_core::text::named_entries("the alibre assembly", BTreeMap::new())?,
         ));
+        let mut body =
+            DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::ContainerOnly {});
+        body.losses = losses;
         return Ok(Decoded {
             ir,
-            body: DecodeBody {
-                losses,
-                ..DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::ContainerOnly {})
-            },
+            body,
             source_fidelity: cadmpeg_ir::SourceFidelity::new(digest),
         });
     }
@@ -288,13 +288,11 @@ pub(crate) fn decode_assembly<'a>(
     }
     let active = configure(&mut build, &model, &owned, &root);
     scope(&mut build, active);
-    let body = DecodeBody {
-        losses: build.losses,
-        ..DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
-            cadmpeg_core::decode::DecodeDepth::Design,
-            build.geometry_transferred,
-        ))
-    };
+    let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
+        cadmpeg_core::decode::DecodeDepth::Design,
+        build.geometry_transferred,
+    ));
+    body.losses = build.losses;
     Ok(Decoded {
         ir: build.ir,
         body,

@@ -221,23 +221,23 @@ pub(crate) fn plan(
         ));
     }
     let members = writer.package.take().unwrap_or_default();
-    let body = ExportBody {
-        bytes: text.into_bytes(),
-        synthesis_cause: None,
-        census: cadmpeg_ir::report::export::EntityCensus {
-            basis: cadmpeg_ir::report::export::CensusBasis::IrArenas,
-            counts: written.census(),
-        },
-        write_path: WritePath::Synthesized {
-            consumption: Consumption::NotConsumed,
-        },
-        coverage: ArenaCoverage::Declared(COVERAGE),
+    let body = {
         // A USD layer holds no native record of any format.
-        native: NativeDispositions::dropped("which the USD writer does not write"),
-        losses,
-        notes: vec![format!("USDA {version} text layer, {}", units_note(metres))],
-        written_row: None,
-        annotations: None,
+        let mut body = ExportBody::new(
+            text.into_bytes(),
+            cadmpeg_ir::report::export::EntityCensus {
+                basis: cadmpeg_ir::report::export::CensusBasis::IrArenas,
+                counts: written.census(),
+            },
+            WritePath::Synthesized {
+                consumption: Consumption::NotConsumed,
+            },
+            ArenaCoverage::Declared(COVERAGE),
+            NativeDispositions::dropped("which the USD writer does not write"),
+        );
+        body.losses = losses;
+        body.notes = vec![format!("USDA {version} text layer, {}", units_note(metres))];
+        body
     };
     Ok((body, members))
 }

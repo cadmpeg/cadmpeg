@@ -5,13 +5,11 @@
 //! typed IDs. Its B-rep topology follows
 //! `body → region → shell → face → loop → coedge → edge → vertex`; topology
 //! references geometry carriers instead of nesting them. The document also
-//! carries neutral construction features, tessellation, appearance, source
+//! carries design features, tessellation, appearance, source
 //! attributes, source-native namespaces, and uninterpreted [`UnknownRecord`]s.
 //!
-//! Document state machine: [`draft::ModelDraft`] commits into [`CadIr`];
-//! [`validate_neutral()`] then yields a
-//! [`report::check::ValidationReport`]. Decode produces [`DecodeResult`]
-//! without embedding validation. Start a hand-built document with [`CadIr::empty`], populate its
+//! Decode produces [`DecodeResult`] without embedding validation.
+//! Start a hand-built document with [`CadIr::empty`], populate its
 //! arenas, call [`CadIr::finalize`] to establish canonical identity order, then
 //! call [`validate_neutral()`]. Use [`CadIr::to_canonical_json`] (sorted view)
 //! to write the versioned JSON form and [`CadIr::read`] to read it, and
@@ -44,7 +42,7 @@ pub mod appearance;
 pub mod assets;
 pub mod attributes;
 pub mod bounds;
-pub mod bytes;
+pub(crate) mod bytes;
 pub mod codec;
 pub mod compare;
 pub mod container;
@@ -53,8 +51,10 @@ pub mod declared_measures;
 pub mod design;
 pub mod diff;
 pub mod document;
+#[doc(hidden)]
 pub mod draft;
 pub mod drawings;
+#[doc(hidden)]
 pub mod eval;
 pub mod examples;
 pub mod geometry;
@@ -62,10 +62,12 @@ pub(crate) mod give_up;
 pub mod hash;
 
 pub mod ids;
+#[doc(hidden)]
 pub mod index;
 pub mod math;
 pub mod members;
 pub mod native;
+mod one_zero;
 pub mod physics;
 pub mod pmi;
 pub mod point_cloud;
@@ -99,6 +101,7 @@ pub use document::read::{CadirRead, ReadFailure, ReadOptions};
 pub use document::{
     ArenaHome, ArenaName, CadIr, CensusKey, ScopeViolation, SourceMeta, IR_VERSION,
 };
+#[doc(hidden)]
 pub use draft::ModelDraft;
 pub use ids::{is_valid_identity, IdentityError};
 pub use native::{
@@ -257,6 +260,8 @@ mod integration_tests;
 mod test_support;
 
 /// Reference edges used by graph queries.
+#[doc(hidden)]
 pub mod reference_walk;
 /// Reproducible document fragments and stable finding signatures.
+#[doc(hidden)]
 pub mod repro;

@@ -142,6 +142,35 @@ fn a_strict_copy_transfer_retains_its_source_records_and_placement() {
 }
 
 #[test]
+fn a_strict_copy_with_intent_joins_its_occurrence() {
+    use crate::design::components::paths::LocalOccurrencePaths;
+    use crate::design::components::placed::{read, Sources};
+    let mut scopes = [strict_copy_scope(translated(6.0))];
+    let carriers = [
+        carrier(
+            340,
+            "00000000-0000-4000-8000-000000000340",
+            placed(1, identity_matrix()),
+            DOCUMENT_ROOT,
+        ),
+        copy(),
+    ];
+    let occurrence = product_occurrence(&carriers[1]);
+    let timeline = scopes.iter().map(|scope| scope.id.clone()).collect();
+    let sources = Sources {
+        references: &[],
+        paths: &LocalOccurrencePaths::default(),
+        carriers: &carriers,
+        occurrences: std::slice::from_ref(&occurrence),
+    };
+    read(&mut scopes, &timeline, &sources);
+    assert_eq!(
+        scopes[0].placed_occurrences.as_ref().unwrap().occurrences,
+        [occurrence.id]
+    );
+}
+
+#[test]
 fn a_copy_transfer_keeps_placement_without_a_joined_occurrence() {
     let scope = round_trip(&copy_scope(translated(6.0)));
     let intent = scope.occurrence_transfer_intent.as_ref().unwrap();

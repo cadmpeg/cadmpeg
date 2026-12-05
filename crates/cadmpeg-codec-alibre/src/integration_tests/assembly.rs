@@ -244,7 +244,7 @@ fn assert_at(ir: &CadIr, name: &str, expected: [f64; 3]) {
 }
 
 pub(super) fn assert_valid(result: &DecodeResult, name: &str) {
-    let report = cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).unwrap();
+    let report = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
     let errors: Vec<_> = report
         .findings
         .iter()
