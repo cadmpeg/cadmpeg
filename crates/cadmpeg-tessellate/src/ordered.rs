@@ -2,14 +2,20 @@
 //! Independent evaluations across worker threads, committed in input order.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeTrace};
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 
+/// Time the items of one call run on the calling thread before the rest
+/// start worker threads, so that a short call starts none.
+const SERIAL_SPAN: Duration = Duration::from_millis(5);
+
 /// `run` of each of `items`, in order, under `admission`.
 ///
-/// Under a write session or standard admission the items run on
-/// [`cadmpeg_core::parallelism`] threads. A write item runs against its own
+/// Items run on the calling thread for [`SERIAL_SPAN`]. Under a write session
+/// or standard admission the rest run on [`cadmpeg_core::parallelism`]
+/// threads. A write item runs against its own
 /// resumed copy of the session, and the session accepts the item's charges
 /// in input order; from the first item whose charges it does not accept, the
 /// items run again in order against the session. Every thread count gives
@@ -19,11 +25,24 @@ pub(crate) fn map<T: Sync, R: Send>(
     items: &[T],
     run: impl for<'a> Fn(EvaluationAdmission<'a, 'a>, &T) -> R + Sync,
 ) -> Vec<R> {
+    let started = Instant::now();
+    let mut out = Vec::with_capacity(items.len());
+    let mut items = items;
+    while let Some((item, rest)) = items.split_first() {
+        if started.elapsed() >= SERIAL_SPAN {
+            break;
+        }
+        out.push(run(admission, item));
+        items = rest;
+    }
     let workers = cadmpeg_core::parallelism().min(items.len());
     let checkpoint = match admission {
         EvaluationAdmission::Write(context) if workers > 1 => Some(context.checkpoint()),
         EvaluationAdmission::Standard if workers > 1 => None,
-        _ => return items.iter().map(|item| run(admission, item)).collect(),
+        _ => {
+            out.extend(items.iter().map(|item| run(admission, item)));
+            return out;
+        }
     };
     let next = AtomicUsize::new(0);
     let mut slots: Vec<Option<(R, Option<DecodeTrace>)>> =
@@ -38,7 +57,7 @@ pub(crate) fn map<T: Sync, R: Send>(
                         let Some(item) = items.get(at) else {
                             break done;
                         };
-                        let out = match &checkpoint {
+                        let evaluated = match &checkpoint {
                             Some(checkpoint) => {
                                 let arena = DecodeArena::new();
                                 let context = checkpoint.resume(&arena);
@@ -47,7 +66,7 @@ pub(crate) fn map<T: Sync, R: Send>(
                             }
                             None => (run(EvaluationAdmission::Standard, item), None),
                         };
-                        done.push((at, out));
+                        done.push((at, evaluated));
                     }
                 })
             })
@@ -55,8 +74,8 @@ pub(crate) fn map<T: Sync, R: Send>(
         for handle in handles {
             match handle.join() {
                 Ok(done) => {
-                    for (at, out) in done {
-                        slots[at] = Some(out);
+                    for (at, evaluated) in done {
+                        slots[at] = Some(evaluated);
                     }
                 }
                 Err(panic) => std::panic::resume_unwind(panic),
@@ -64,22 +83,17 @@ pub(crate) fn map<T: Sync, R: Send>(
         }
     });
     let mut accepting = true;
-    items
-        .iter()
-        .zip(slots)
-        .map(|(item, slot)| {
-            if let (true, Some((result, trace))) = (accepting, slot) {
-                accepting = match (admission, trace) {
-                    (EvaluationAdmission::Write(context), Some(trace)) => {
-                        context.accept_trace(&trace)
-                    }
-                    _ => true,
-                };
-                if accepting {
-                    return result;
-                }
+    out.extend(items.iter().zip(slots).map(|(item, slot)| {
+        if let (true, Some((result, trace))) = (accepting, slot) {
+            accepting = match (admission, trace) {
+                (EvaluationAdmission::Write(context), Some(trace)) => context.accept_trace(&trace),
+                _ => true,
+            };
+            if accepting {
+                return result;
             }
-            run(admission, item)
-        })
-        .collect()
+        }
+        run(admission, item)
+    }));
+    out
 }

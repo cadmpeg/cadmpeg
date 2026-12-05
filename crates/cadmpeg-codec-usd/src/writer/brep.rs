@@ -63,11 +63,12 @@ pub(super) fn mesh_options(index: &ModelIndex<'_>, body: &Body) -> cadmpeg_tesse
             high[axis] = high[axis].max(value);
         }
     };
-    let geometry = &index.ir().geometry;
-    let faces = geometry
+    let lists = index.child_lists();
+    let faces = lists
         .stated_body_regions(&body.id)
-        .flat_map(cadmpeg_ir::topology::Region::stated_shells)
-        .flat_map(|shell| geometry.stated_shell_faces(shell));
+        .iter()
+        .flat_map(|region| region.stated_shells())
+        .flat_map(|shell| lists.stated_shell_faces(shell));
     for face in faces {
         if let Some(geometry) = index
             .surfaces(face.surface.as_str(), query)

@@ -1362,8 +1362,7 @@ pub(super) fn export<'ir>(
     body: &Body,
     tessellator: &mut Tessellator<'ir>,
 ) -> Option<Exported> {
-    let geometry = &index.ir().geometry;
-    let lists = geometry.child_lists();
+    let lists = index.child_lists();
     let regions = lists.complete_body_regions(&body.id)?;
     let complete = regions
         .iter()

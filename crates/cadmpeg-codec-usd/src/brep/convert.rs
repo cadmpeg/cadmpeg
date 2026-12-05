@@ -1709,15 +1709,29 @@ fn oriented_pcurve(
     }
 }
 
-/// `run` of each index below `count`, in order, on
-/// [`cadmpeg_core::parallelism`] threads.
+/// Time the indices of one [`ordered`] call run on the calling thread before
+/// the rest start worker threads, so that a short call starts none.
+const SERIAL_SPAN: std::time::Duration = std::time::Duration::from_millis(5);
+
+/// `run` of each index below `count`, in order. Indices run on the calling
+/// thread for [`SERIAL_SPAN`] and the rest on [`cadmpeg_core::parallelism`]
+/// threads.
 fn ordered<R: Send>(count: usize, run: impl Fn(usize) -> R + Sync) -> Vec<R> {
-    let workers = cadmpeg_core::parallelism().min(count);
-    if workers < 2 {
-        return (0..count).map(run).collect();
+    let started = std::time::Instant::now();
+    let mut out = Vec::with_capacity(count);
+    while out.len() < count && started.elapsed() < SERIAL_SPAN {
+        out.push(run(out.len()));
     }
-    let next = std::sync::atomic::AtomicUsize::new(0);
-    let mut slots: Vec<Option<R>> = std::iter::repeat_with(|| None).take(count).collect();
+    let first = out.len();
+    let workers = cadmpeg_core::parallelism().min(count - first);
+    if workers < 2 {
+        out.extend((first..count).map(run));
+        return out;
+    }
+    let next = std::sync::atomic::AtomicUsize::new(first);
+    let mut slots: Vec<Option<R>> = std::iter::repeat_with(|| None)
+        .take(count - first)
+        .collect();
     std::thread::scope(|scope| {
         let handles: Vec<_> = (0..workers)
             .map(|_| {
@@ -1737,14 +1751,15 @@ fn ordered<R: Send>(count: usize, run: impl Fn(usize) -> R + Sync) -> Vec<R> {
             match handle.join() {
                 Ok(done) => {
                     for (at, result) in done {
-                        slots[at] = Some(result);
+                        slots[at - first] = Some(result);
                     }
                 }
                 Err(panic) => std::panic::resume_unwind(panic),
             }
         }
     });
-    slots.into_iter().flatten().collect()
+    out.extend(slots.into_iter().flatten());
+    out
 }
 
 /// The boundary curve of `surface` along `axis` at the low or high end of
