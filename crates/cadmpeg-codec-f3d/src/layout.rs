@@ -13844,3 +13844,47 @@ pub(crate) mod local_component_occurrence_attributed_source_matrix {
     /// Offset of `source_matrix` (`bytes[128]`). Spec §3.1.
     pub(crate) const SOURCE_MATRIX: usize = 1;
 }
+
+/// Byte offsets for the `current_extrude_tapered_through_all_tail` record.
+///
+/// Spec §3.1. Record length 39 B.
+///
+/// ```text
+/// Offsets are relative to the first-side extent word.
+/// ```
+pub(crate) mod current_extrude_tapered_through_all_tail {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 39;
+    /// Offset of `first_side_extent` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const FIRST_SIDE_EXTENT: usize = 0;
+    /// Stated value of `first_side_extent` (`u32`). Spec §3.1.
+    pub(crate) const FIRST_SIDE_EXTENT_VALUE: u32 = 0x0000_0004;
+    /// Offset of `separator` (`u8`). Spec §3.1.
+    pub(crate) const SEPARATOR: usize = 4;
+    /// Offset of `first_control` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const FIRST_CONTROL: usize = 5;
+    /// Stated value of `first_control` (`u32`). Spec §3.1.
+    pub(crate) const FIRST_CONTROL_VALUE: u32 = 0x0000_0002;
+    /// Offset of `target_option` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const TARGET_OPTION: usize = 9;
+    /// Stated value of `target_option` (`u32`). Spec §3.1.
+    pub(crate) const TARGET_OPTION_VALUE: u32 = 0x0000_0001;
+    /// Offset of `second_side_extent` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const SECOND_SIDE_EXTENT: usize = 13;
+    /// Stated value of `second_side_extent` (`u32`). Spec §3.1.
+    pub(crate) const SECOND_SIDE_EXTENT_VALUE: u32 = 0x0000_0004;
+    /// Offset of `zero_run_2` (`bytes[2]`). Spec §3.1.
+    pub(crate) const ZERO_RUN_2: usize = 17;
+    /// Offset of `second_control` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const SECOND_CONTROL: usize = 19;
+    /// Stated value of `second_control` (`u32`). Spec §3.1.
+    pub(crate) const SECOND_CONTROL_VALUE: u32 = 0x0000_0002;
+    /// Offset of `second_taper_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const SECOND_TAPER_REFERENCE: usize = 23;
+    /// Offset of `post_taper_separator` (`u8`). Spec §3.1.
+    pub(crate) const POST_TAPER_SEPARATOR: usize = 34;
+    /// Offset of `measurement` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const MEASUREMENT: usize = 35;
+    /// Stated value of `measurement` (`u32`). Spec §3.1.
+    pub(crate) const MEASUREMENT_VALUE: u32 = 0x0000_0000;
+}

@@ -343,6 +343,8 @@ pub(crate) enum F3dLossCode {
     FeatureDesignOperandNative,
     /// A native operation value cannot be stated in the design layer.
     FeatureNativeValueOmitted,
+    /// The Extrude prologue fails admission of its controls or extent.
+    FeatureExtrudePrologueUnparsed,
     /// A single linear rectangular-pattern direction record disagrees with
     /// the generated-instance run; the run direction is kept.
     FeatureRectangularPatternDirectionRecordDisagrees,
@@ -597,6 +599,8 @@ pub(crate) enum F3dLossCode {
     FeatureExtrudeAuxiliarySelectionNative,
     FeatureExtrudeFaceControlAssumed,
     FeatureExtrudeTargetOptionAssumed,
+    /// The through-all control reading assumes independent side taper laws (DR-1197).
+    FeatureExtrudeThroughAllControlsAssumed,
     FeatureExtrudeOpaqueDistanceWordAssumed,
     FeatureExtrudeStartFaceAbsentAssumed,
     /// An Extrude assumes the travel reading of its stored start-face offset.
@@ -1347,6 +1351,7 @@ impl F3dLossCode {
             Self::FeatureDesignOperandOmitted => "feature.design-operand-omitted",
             Self::FeatureDesignOperandNative => "feature.design-operand-native",
             Self::FeatureNativeValueOmitted => "feature.native-value-omitted",
+            Self::FeatureExtrudePrologueUnparsed => "feature.extrude-prologue-unparsed",
             Self::FeatureRectangularPatternDirectionRecordDisagrees => {
                 "feature.rectangular-pattern-direction-record-disagrees"
             }
@@ -1515,6 +1520,9 @@ impl F3dLossCode {
             }
             Self::FeatureExtrudeFaceControlAssumed => "feature.extrude-face-control-assumed",
             Self::FeatureExtrudeTargetOptionAssumed => "feature.extrude-target-option-assumed",
+            Self::FeatureExtrudeThroughAllControlsAssumed => {
+                "feature.extrude-through-all-controls-assumed"
+            }
             Self::FeatureExtrudeOpaqueDistanceWordAssumed => {
                 "feature.extrude-opaque-distance-word-assumed"
             }
@@ -2122,6 +2130,7 @@ impl F3dLossCode {
             | Self::FeatureDesignOperandOmitted
             | Self::FeatureDesignOperandNative
             | Self::FeatureNativeValueOmitted
+            | Self::FeatureExtrudePrologueUnparsed
             | Self::FeatureRectangularPatternDirectionRecordDisagrees
             | Self::FeatureSweepResultModeInferred
             | Self::FeaturePipePathParameterizationAssumed
@@ -2242,6 +2251,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudeAuxiliarySelectionNative
             | Self::FeatureExtrudeFaceControlAssumed
             | Self::FeatureExtrudeTargetOptionAssumed
+            | Self::FeatureExtrudeThroughAllControlsAssumed
             | Self::FeatureExtrudeOpaqueDistanceWordAssumed
             | Self::FeatureExtrudeStartFaceAbsentAssumed
             | Self::FeatureExtrudeStartOffsetDirectionAssumed
@@ -2632,6 +2642,7 @@ impl F3dLossCode {
             | Self::FeatureDesignOperandOmitted
             | Self::FeatureDesignOperandNative
             | Self::FeatureNativeValueOmitted
+            | Self::FeatureExtrudePrologueUnparsed
             | Self::FeatureRectangularPatternDirectionRecordDisagrees
             | Self::FeatureSweepResultModeInferred
             | Self::FeaturePipePathParameterizationAssumed
@@ -2753,6 +2764,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudeAuxiliarySelectionNative
             | Self::FeatureExtrudeFaceControlAssumed
             | Self::FeatureExtrudeTargetOptionAssumed
+            | Self::FeatureExtrudeThroughAllControlsAssumed
             | Self::FeatureExtrudeOpaqueDistanceWordAssumed
             | Self::FeatureExtrudeStartFaceAbsentAssumed
             | Self::FeatureExtrudeStartOffsetDirectionAssumed
@@ -3277,6 +3289,7 @@ mod tests {
                 "feature.design-operand-omitted",
                 "feature.design-operand-native",
                 "feature.native-value-omitted",
+                "feature.extrude-prologue-unparsed",
                 "feature.rectangular-pattern-direction-record-disagrees",
                 "feature.output-state-chain-unbound",
                 "feature.output-body-unbound",
@@ -3399,6 +3412,7 @@ mod tests {
                 "feature.extrude-auxiliary-selection-native",
                 "feature.extrude-face-control-assumed",
                 "feature.extrude-target-option-assumed",
+                "feature.extrude-through-all-controls-assumed",
                 "feature.extrude-opaque-distance-word-assumed",
                 "feature.extrude-start-face-absent-assumed",
                 "feature.extrude-start-offset-direction-assumed",

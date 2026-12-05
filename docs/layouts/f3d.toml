@@ -57279,3 +57279,92 @@ offset = 217
 type = "u8"
 source = "spec"
 anchor = "A compact legacy external placement uses the 88-byte legacy target prefix."
+
+
+[[record]]
+name = "current_extrude_tapered_through_all_tail"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/extrude.rs"
+kind = "byte"
+section = "3.1"
+anchor = "The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2`"
+size = 39
+note = "Offsets are relative to the first-side extent word."
+
+[[record.field]]
+name = "first_side_extent"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2`"
+value = 4
+
+[[record.field]]
+name = "separator"
+offset = 4
+type = "u8"
+source = "spec"
+anchor = "The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2`"
+value = 0
+
+[[record.field]]
+name = "first_control"
+offset = 5
+type = "u32"
+source = "spec"
+anchor = "The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2`"
+value = 2
+
+[[record.field]]
+name = "target_option"
+offset = 9
+type = "u32"
+source = "spec"
+anchor = "The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2`"
+value = 1
+
+[[record.field]]
+name = "second_side_extent"
+offset = 13
+type = "u32"
+source = "spec"
+anchor = "The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2`"
+value = 4
+
+[[record.field]]
+name = "zero_run_2"
+offset = 17
+type = "bytes[2]"
+source = "spec"
+anchor = "The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2`"
+value = [0, 0]
+
+[[record.field]]
+name = "second_control"
+offset = 19
+type = "u32"
+source = "spec"
+anchor = "The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2`"
+value = 2
+
+[[record.field]]
+name = "second_taper_reference"
+offset = 23
+type = "bytes[11]"
+source = "spec"
+anchor = "The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2`"
+
+[[record.field]]
+name = "post_taper_separator"
+offset = 34
+type = "u8"
+source = "spec"
+anchor = "The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2`"
+value = 0
+
+[[record.field]]
+name = "measurement"
+offset = 35
+type = "u32"
+source = "spec"
+anchor = "The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2`"
+value = 0

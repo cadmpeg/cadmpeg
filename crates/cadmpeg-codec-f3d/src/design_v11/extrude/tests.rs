@@ -1120,3 +1120,45 @@ fn the_absent_bodies_of_a_boolean_are_charged() {
     empty.records.design_parameter_scopes[0].input_states = vec![state(4, Vec::new())];
     assert!(empty.stated().complete());
 }
+
+#[test]
+fn tapered_through_all_keeps_both_angles_and_reports_the_control_assumption() {
+    use crate::records::feature::extrude::{DesignExtrudeDistanceTail, DesignExtrudeMeasurement};
+    let mut stored = stored(to(DesignExtrudeExtent::TwoSidedThroughAll));
+    let Some(DesignExtrudePrologue::ReferenceAware {
+        direction_face_extend_values,
+        side_extent_discriminators,
+        distance_tail,
+        ..
+    }) = &mut stored.extrude_prologue
+    else {
+        panic!("reference-aware prologue")
+    };
+    *direction_face_extend_values = [2, 1];
+    *side_extent_discriminators = [4, 4];
+    *distance_tail = Some(DesignExtrudeDistanceTail {
+        target_option: 1,
+        target_option_offset: 9,
+        measurement: DesignExtrudeMeasurement::Sided,
+        measurement_offset: 35,
+    });
+    let document = angle(with(extrusion(stored)), "TaperAngle", 0.1);
+    let stated = angle(document, "Side2TaperAngle", 0.2).stated();
+    assert_eq!(limits(&stated), (&Limit::ThroughAll, &Limit::ThroughAll));
+    assert_eq!(
+        extrude(&stated).draft,
+        Some(ExtrudeDraft {
+            end: Some(negated(0)),
+            start: Some(negated(1)),
+            neutral: Some(DraftNeutral::Origin),
+            holes: Some(HoleDraft::WithRegion),
+        })
+    );
+    assert!(stated.noted(F3dLossCode::FeatureExtrudeThroughAllControlsAssumed));
+    assert_eq!(
+        extrude(&stated)
+            .native_options
+            .get(&cadmpeg_ir::codec_name!("f3d:through_all_target_option")),
+        Some(&NativeOption::Integer(Dimension::Literal(1)))
+    );
+}
