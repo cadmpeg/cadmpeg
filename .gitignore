@@ -36,3 +36,6 @@ crates/cadmpeg-fuzz/artifacts/
 *.pyc
 # Merge conflict backups
 *.premerge
+
+# Local unit-property probe.
+/zread/st2e.sh
