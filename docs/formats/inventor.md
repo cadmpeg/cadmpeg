@@ -10,19 +10,53 @@ An IPT, IAM, or IDW document is a Compound File Binary container. The container 
 
 The last DIFAT sector's next-sector link is ENDOFCHAIN (`0xfffffffe`). Some Inventor documents store FREESECT (`0xffffffff`) in that link instead. That link is a chain terminator only when the header DIFAT count equals `ceil((fat_count - 109) / (sector_size / 4 - 1))`, the walk visits exactly that many DIFAT sectors, and the walk collects exactly `fat_count` FAT sector identifiers. Such a document decodes and reports `inventor/container.noncanonical` ("CFB DIFAT chain ended with FREESECT instead of ENDOFCHAIN"). A FREESECT link under any other count, an empty DIFAT whose start is not ENDOFCHAIN, and a FREESECT terminator on any FAT chain are malformed.
 
-The database storage-band number `<n>` and the database schema are independent values. An `M<token>` metadata stream and a `B<token>` bulk stream are one segment pair only when both are direct children of `RSeStorage` and their nonempty `<token>` suffixes are byte-equal. The reader gives up a metadata or bulk stream without a partner as an `rse-metadata` or `rse-bulk` part over the whole stream.
+The database storage-band number `<n>` and the database schema are independent values. A segment stream is a direct child of `RSeStorage` or a child of an `RSeStorage/V<n>` band storage. An `M<token>` metadata stream and a `B<token>` bulk stream are one segment pair only when both are children of the same storage and their nonempty `<token>` suffixes are byte-equal. A database of schema 26 keeps its segment streams and its `RSeDbRevisionInfo` stream in the band storage that holds its `RSeDb` stream. Schemas 30 and 31 keep them as direct children of `RSeStorage`. A stream in a band storage whose `RSeDb` stream does not declare schema 26 is not a segment stream. The reader gives up a metadata or bulk stream without a partner as an `rse-metadata` or `rse-bulk` part over the whole stream.
 
 ## 2. RSe database and indexes
 
-An `RSeDb` stream starts with a 16-byte database identifier, a u32 schema, an 8-byte creation-version tuple, a u64 creation FILETIME, an 8-byte save-version tuple, a u64 save FILETIME, and a u32-counted UTF-16LE note. A version tuple contains `revision`, `minor`, `major`, and five state bytes. Schema 31 selects the supported registry grammar. The stream ends after the note.
+An `RSeDb` stream starts with a 16-byte database identifier, a u32 schema, an 8-byte creation-version tuple, a u64 creation FILETIME, an 8-byte save-version tuple, a u64 save FILETIME, and a u32-counted UTF-16LE note. A version tuple contains `revision`, `minor`, `major`, and five state bytes. The schema selects the registry grammar. In schemas 30 and 31, the stream ends after the note.
 
-`RSeStorage/RSeSegInfo` starts with a u32 segment count. Each registry entry contains counted UTF-16LE display and type names, segment and revision identifiers, state words, an 8-byte version tuple, object records, and node records. The last object record's u32 node count stores the number of node records plus one; a stored zero, like an entry without object records, is followed by no node records. A segment metadata identifier resolves to exactly one registry entry. The registry type name selects the segment family.
+In schema 26, the band extension follows the note and the stream ends after it:
+
+```text
+first_version    version tuple
+first_value      u64
+second_version   version tuple
+second_filetime  u64
+revision_id      bytes[16]
+state            u16
+values           u32[2]
+label            u32-counted UTF-16LE
+label_state      u64
+path             u32-counted UTF-16LE
+path_state       u32[2] = [1, 0]
+references       reference entries
+end_index        u32 = 0
+closing_value    u32 = 0
+registry         segment registry
+```
+
+`label` is a decimal number, and `path` is the path of the document. The reference table lists the external databases that the document references. Each reference entry is:
+
+```text
+index            u32
+database_id      bytes[16]
+path             u32-counted UTF-16LE
+label            u32-counted UTF-16LE
+state            bytes[16]
+name             u32-counted UTF-16LE
+values           u32[3]
+```
+
+`index` is not zero. The entries store the indexes 1 through n in order, and `end_index` ends the table. Both `values` of the extension header equal n + 1. `database_id` is the 16-byte identifier at the start of the `RSeDb` stream of the referenced document, `path` is the path of that document, `label` is a decimal number, and `name` is the file name of that document. A part stores no reference entry. The registry in the extension has the registry grammar below. A schema-26 document has no `RSeStorage/RSeSegInfo` stream.
+
+`RSeStorage/RSeSegInfo` contains the segment registry of schemas 30 and 31. The registry starts with a u32 segment count. Each registry entry contains counted UTF-16LE display and type names, segment and revision identifiers, state words, an 8-byte version tuple, object records, and node records. The last object record's u32 node count stores the number of node records plus one; a stored zero, like an entry without object records, is followed by no node records. A node record contains a u32 index, two i16 segment-list indexes, `value_count` u16 values, and a u16 number. `value_count` is 4 in schema 26 and 6 in schemas 30 and 31. Two u16 registry state values follow the entries. Two key lists follow the state values. Each list is a u32 count and that many keys. A key is a u32-counted UTF-16LE class name in schemas 26 and 30 and a 16-byte identifier in schema 31. The registry ends after the second list. A segment metadata identifier resolves to exactly one registry entry. The registry type name selects the segment family.
 
 `RSeStorage/RSeDbRevisionInfo` starts with u32 version 3 and a u32 record count. Each record contains a 16-byte identifier, u32 flags, and a u16 kind. Kind `0xffff` is followed by a one-byte selector and an 8-byte value when the selector is nonzero or a 16-byte value when it is zero. Other kinds have no value payload. The stream ends after the declared records.
 
 ## 3. RSe metadata stream
 
-An `M<token>` stream starts with a u32 byte count and that many UTF-8 marker bytes. The supported marker is `RSe Meta Stream Version 8`. It is followed by u16 version 8, eight u16 header values, a u32-counted UTF-16LE display name, a 16-byte segment identifier, three u32 state words, two u32-counted UTF-8 timestamp strings, and a one-byte body form. The body form selects compression: method 1 is zlib and method 2 is Zstandard. Other methods are invalid. The compressed body occupies the remainder of the stream. Method 1 contains one complete zlib member with no trailing bytes. Method 2 contains one complete Zstandard frame with no trailing bytes. Concatenated frames and skippable frames are invalid. Truncated frames are invalid.
+An `M<token>` stream starts with a u32 byte count and that many UTF-8 marker bytes. The markers are `RSe Meta Stream Version 5`, `RSe Meta Stream Version 7`, and `RSe Meta Stream Version 8`. The marker is followed by a u16 version equal to the marker digit, eight u16 header values, a u32-counted UTF-16LE display name, a 16-byte segment identifier, three u32 state words, two u32-counted UTF-8 timestamp strings, and a one-byte body form. In version 5, a u32 value precedes each timestamp string. Header values 4 through 7 contain the version tuple of the segment's registry entry. The body form selects compression: method 1 is zlib and method 2 is Zstandard. Other methods are invalid. The compressed body occupies the remainder of the stream. Method 1 contains one complete zlib member with no trailing bytes. Method 2 contains one complete Zstandard frame with no trailing bytes. Concatenated frames and skippable frames are invalid. Truncated frames are invalid.
 
 The inflated body starts with seven u16 values and contains 11 sections plus a terminal 16-byte identifier. Sections 1 through 4 use a forward counted frame:
 
@@ -38,6 +72,8 @@ Sections 5 through 11 use backward framing. The eight bytes before a section pay
 
 Section 9 is a counted sequence of tagged reference entries. Each entry starts with `key:u16` and `tag:u8`. Tags 1 and 2 carry a 16-byte identifier. Tag 3 carries two u32 values. Entries have no padding, and the sequence exhausts the section payload. A section-9 payload that is not a complete tagged sequence, and whose length is the count times 19 bytes, keeps its entries untyped.
 
+In segment major version 10, the long section-7 form stores the discriminator's number of variable-length entries. Each entry starts with a 48-byte prefix of three 16-byte identifiers in stored order. A u32-counted UTF-16LE path follows the prefix, then two u32 state values, a u32-counted UTF-16LE name, and three u32 values. An empty string has a zero count. The entries exhaust the section payload.
+
 ## 4. RSe bulk stream and records
 
 A `B<token>` stream starts with a 16-byte prefix and a u16 form. The low byte at offset 16 is the envelope value. The high byte at offset 17 is the compression method: 1 is zlib and 2 is Zstandard. Other methods are invalid. The compressed body starts at offset 18 and occupies the remainder. Its compression framing follows section 3. The prefix and full u16 form are retained as envelope values; they do not select a segment by themselves.
@@ -52,6 +88,8 @@ versioned_trailer bytes[]
 ```
 
 The selector low byte indexes the section 4 type table, so a record selects one of the first 256 type descriptors. `trailing_payload_len` is zero or equals `block.payload_len`. Segment major versions above 18 have an extended trailer. Its presence byte selects an empty trailer or a typed property and reference list. After all records, the expanded stream has a u32 `0xffffffff` marker and a retained trailer. The stream is exhausted exactly.
+
+A record reference selects a record in the same segment. Bit 31 is a reference qualifier, and bits 0 through 30 are a one-based record index. Qualified and unqualified references use the same index arithmetic. Index 0 is null. In segment major versions 15 and below, the index counts the stored records of the segment in block order: index `n` selects the `n`-th record whose block descriptor has the stored bit. A block without the stored bit has no index, and an index above the stored-record count selects no record. In segment major versions 16 and later, the index minus one is the block ordinal of the record. The two rules select the same record when every block of the segment is stored. The segment major version is the major version of the segment's registry entry.
 
 In PmDc and PmBRep segments of major versions 16, 17, 22, 25, and 28, records with type identifier `a5c245062846bbe61da9eda12072ce35` start with this payload prefix:
 
@@ -73,13 +111,17 @@ Two u32 metadata values and `list_count` ordered pairs `(source_index:u32, name_
 
 ## 5. Active part kernel carrier
 
-The active part kernel carrier is the sole record with type identifier `5c5945f6d5113313100060a6bba647b5` in the sole `PmBRep` segment. The record payload starts with u32 header state, u16 header kind, u32 header value, and u32 schema. The kernel bytes start at payload offset 14.
+The active part kernel carrier is the sole record with type identifier `5c5945f6d5113313100060a6bba647b5` in the sole `PmBRep` segment. The record payload starts with u32 header state, u16 header kind, u32 header value, and u32 schema. The carrier schema selects the header and footer layout.
 
-Segment major versions 15 through 22 use a 17-byte footer. Segment major versions 23 and later use an 18-byte footer with one additional zero byte. The footer contains a u32 selected key, a Boolean byte, an i32 delta state, the optional zero byte, a u32 history reference, and u32 `0xffffffff`. The footer ends at the record boundary.
+Carrier schema 29 has a 22-byte header and a 16-byte footer. Two u32 header values follow the schema, and the kernel bytes start at payload offset 22. The footer contains u32 kernel end, u32 selected key, i32 delta state, and u32 history reference. The kernel end is the payload offset of the footer. The footer has no Boolean byte and no terminator, and it ends at the record boundary.
 
-Kernel bytes beginning with `ASM BinaryFile4` or `ASM BinaryFile8` use the ASM header and SAB grammar in [asm.md](asm.md). Kernel bytes beginning with `ACIS BinaryFile` use the 32-bit ACIS header and SAB grammar in [asm.md](asm.md) at every save format. Save-format majors 217 and 218 are the verified bands. A kernel signature validates the already typed record. It is not a record locator.
+At other carrier schemas, the kernel bytes start at payload offset 14. Segment major versions 15 through 22 use a 17-byte footer. Segment major versions 23 and later use an 18-byte footer with one additional zero byte. The footer contains a u32 selected key, a Boolean byte, an i32 delta state, the optional zero byte, a u32 history reference, and u32 `0xffffffff`. The footer ends at the record boundary.
+
+Kernel bytes beginning with `ASM BinaryFile4` or `ASM BinaryFile8` use the ASM header and SAB grammar in [asm.md](asm.md). Kernel bytes beginning with `ACIS BinaryFile` use the 32-bit ACIS header and SAB grammar in [asm.md](asm.md) at every save format. Save-format majors 217 and 218 are the verified bands. The `NamingMatching` attribute records of a save-format 21100 kernel can contain the untagged naming block of [asm.md §2.5](asm.md#25-untagged-naming-block). A kernel signature validates the already typed record. It is not a record locator.
 
 The reader gives up a carrier that it cannot read. When the record envelope does not parse, the part is an `rse-record` part over the record payload. When the kernel header or the kernel stream does not decode, the part is a `kernel-carrier` part over the kernel bytes. Each part is in the expanded bulk stream of its segment, and its stub links to the RSe record that frames the carrier. The give-up is the one loss of the carrier's geometry. The loss `geometry.kernel-carrier-not-transferred` records a part whose geometry is not transferred and whose carrier is not given up.
+
+In PmDc segment major versions 10 and 13, a profile kernel carrier has a 22-byte class-offset header. Its fields are `header_state:u32`, `header_kind:u16`, `first_class_offset:u32`, `header_value:u32`, `second_class_offset:u32`, and `schema:u32`, in that order. Each class-offset word equals its own payload offset. The kernel bytes follow this header. The 16-byte footer has the schema-29 footer grammar of section 5, including the kernel-end offset measured in the stored payload. The carrier schema is 17 in segment major version 10 and 30 in segment major version 13. Profile kernel carriers keep their class-offset words.
 
 ## 6. OLE properties and preview
 
@@ -95,7 +137,7 @@ A schema or instance member that does not read gives up its own `protein-member`
 
 ## 8. External references
 
-`UFRxDoc` schemas 11 through 15 start with a u16 schema and a u16 section-version count. The section-version table governs optional header fields. When section-version entry 2 is 17, each entry of the u32-counted level-of-detail table adds a u16 state and a counted UTF-16LE model-state identifier after its two-byte state, and the header-pair table and the u16 active level-of-detail state are absent. The schema-15 representation branch follows the header-pair table with a u16 state, a u16 design-view count, and a u16 representation prefix. Parts and assemblies then store that many design-view entries. Each entry is a counted UTF-16LE name and a counted UTF-16LE kind, and the entries keep the order of the design-view list. Both document kinds continue with a two-u16 secondary LOD state, a counted UTF-16LE active design-view name, and a two-u16 state pair; they omit the older header-version-flags field. The active design-view name selects one entry of the list. Schema 15 then stores a u32 and a u16 header state, one more u32, and the u16 invariant 1. The model-state table precedes the external-reference table. Each model-state record contains a u8 prefix, counted UTF-16LE name, two-u16 state pair, u32 prefix count, u32 parameter count, the counted parameter records, and a suffix. A part's suffix has 77 bytes. An assembly's suffix has 77 bytes when section-version entry 2 is 16 or earlier and 81 bytes when it is 17 or later. Each parameter record contains a counted UTF-16LE name, u8 tag, u16 kind, u16 state, counted UTF-16LE value, and u16 trailer. When section-version entry 2 is 17, the u32 model-state count includes every model state, and only the first model state has a record. In that record, a parameter with tag 1 has no value field.
+`UFRxDoc` schemas 11 through 15 start with a u16 schema and a u16 section-version count. Schema 9 has the same grammar as schemas 11 through 14, except where this section states a schema-9 form. The section-version table governs optional header fields. When section-version entry 2 is 17, each entry of the u32-counted level-of-detail table adds a u16 state and a counted UTF-16LE model-state identifier after its two-byte state, and the header-pair table and the u16 active level-of-detail state are absent. The schema-15 representation branch follows the header-pair table with a u16 state, a u16 design-view count, and a u16 representation prefix. Parts and assemblies then store that many design-view entries. Each entry is a counted UTF-16LE name and a counted UTF-16LE kind, and the entries keep the order of the design-view list. Both document kinds continue with a two-u16 secondary LOD state, a counted UTF-16LE active design-view name, and a two-u16 state pair; they omit the older header-version-flags field. The active design-view name selects one entry of the list. Schema 15 then stores a u32 and a u16 header state, one more u32, and the u16 invariant 1. The model-state table precedes the external-reference table. Each model-state record contains a u8 prefix, counted UTF-16LE name, two-u16 state pair, u32 prefix count, u32 parameter count, the counted parameter records, and a suffix. A part's suffix has 77 bytes. An assembly's suffix has 77 bytes when section-version entry 2 is 16 or earlier and 81 bytes when it is 17 or later. Each parameter record contains a counted UTF-16LE name, u8 tag, u16 kind, u16 state, counted UTF-16LE value, and u16 trailer. When section-version entry 2 is 17, the u32 model-state count includes every model state, and only the first model state has a record. In that record, a parameter with tag 1 has no value field.
 
 Schemas before 15 store level-of-detail records at the same position, after the u32 LOD count. Each record contains a u8 prefix, counted UTF-16LE name, two-u16 state pair, u32 member count, the members, and a zero-byte record terminator. A member contains a counted UTF-16LE occurrence key, a u8 kind, and a zero-byte member trailer. Kind 1 has no payload. Kind 2 inserts a two-u16 state pair and a counted UTF-16LE level-of-detail name of the referenced subassembly before the trailer. Other kinds are not implemented. The member keys are the decimal form of the occurrence key described below.
 
@@ -115,7 +157,7 @@ title_count u32
 
 `reference_id` equals the `reference_id` of the external reference that the occurrence instantiates. `occurrence_id` is the identifier of the occurrence's `AmDc` and `AmGraphics` records. `occurrence_key` is a dense per-document key that level-of-detail members name. `header_value` is the occurrence's instance number among the occurrences of the same component. For occurrence section versions before 28, `title_count` is the code-unit count of the UTF-16LE title that follows, and 0 stores no title. The header then contains five state bytes, one additional byte at version 20 or later, and another byte at version 21 or later. At version 28 or later, every nonzero `title_count` of a save before 2026 is followed by a separately counted UTF-16LE title; in saves from 2026 onward, `title_count` is the code-unit count of the title that follows. The header then contains at most eight zero u16 values, u16 marker `0x2080`, and the u32 sequence 0, 1, 0. In saves from 2026 onward, bit 1 of the first u32 of that sequence can be set.
 
-Two property sections follow the header. Each starts with a u32 section value and u32 property count. A property contains a Boolean presence byte, u8 type tag, u32 value, the repeated type tag, the tag-selected value, and a u32 trailer. In the first property section, tag `0x03` holds the 16-byte document identifier of the component the occurrence instantiates, and tag `0x05` holds the component file name without its directory and extension. In either property section, tag `0x2e` holds a 16-byte identifier. Settings follow as counted UTF-16LE name, 16-byte identifier, and counted UTF-8 value records. The export section contains ten state bytes, version-selected padding, and either an empty count, a `0x00ffffff` or `0xffffffff` sentinel followed by zero u32, or a bounded typed export table. Saves from 2025 onward store no padding after the ten state bytes; they end the export section with a padding byte and a u32. In saves from 2026 onward, the occurrence with `reference_id` 0 adds a 16-byte document identifier and a u32 state after that u32. Each export entry contains a counted UTF-16LE name, the typed item list, eight state bytes, a u32 linked-name count, that many counted UTF-16LE names of other export entries, and, for saves from 2015 onward, one padding byte. Export item tag `0x1a` carries a 16-byte identifier. Each occurrence record is bounded by exhaustion of these nested counts.
+Two property sections follow the header. Each starts with a u32 section value and u32 property count. A property contains a Boolean presence byte, u8 type tag, u32 value, the repeated type tag, the tag-selected value, and a u32 trailer. In the first property section, tag `0x03` holds the 16-byte document identifier of the component the occurrence instantiates, and tag `0x05` holds the component file name without its directory and extension. In either property section, tag `0x2e` holds a 16-byte identifier. Settings follow as counted UTF-16LE name, 16-byte identifier, and counted UTF-8 value records. The export section contains ten state bytes, version-selected padding, and either an empty count, a `0x00ffffff` or `0xffffffff` sentinel followed by zero u32, or a bounded typed export table. Saves from 2025 onward store no padding after the ten state bytes; they end the export section with a padding byte and a u32. In saves from 2026 onward, the occurrence with `reference_id` 0 adds a 16-byte document identifier and a u32 state after that u32. Each export entry contains a counted UTF-16LE name, the typed item list, eight state bytes, a u32 linked-name count, that many counted UTF-16LE names of other export entries, and, for saves from 2015 onward, one padding byte. In schema 9, an export entry ends after its eight state bytes: the linked-name count and the linked names are absent. Export item tag `0x1a` carries a 16-byte identifier. Each occurrence record is bounded by exhaustion of these nested counts.
 
 ## 9. Assembly records
 
@@ -144,13 +186,48 @@ label counted UTF-16LE = "DCx"
 trailer u16 = 1
 ```
 
-The record ends after the trailer. Before segment major version 28 the fields from header_value through related_count occupy 50 bytes. From segment major version 28 the flags_extension field makes them occupy 54 bytes. Occurrence identifiers are document-local values and are not required to be dense.
+The record ends after the trailer. From segment major version 16 to segment major version 27 the fields from header_value through related_count occupy 50 bytes. From segment major version 28 the flags_extension field makes them occupy 54 bytes. Occurrence identifiers are document-local values and are not required to be dense.
+
+Before segment major version 16, assembly records contain u32 version words between their field groups. The version words have fixed values. An occurrence record of these versions contains:
+
+```text
+header_value u32
+header_id u16
+version_word u32 = 6
+next_reference u32
+flags u32
+version_word u32 = 18
+owner_reference u32
+node_index u32
+version_word u32 = 30
+state_0 i32
+version_words u32[2] = [38, 42]
+state_1 i32
+relation_marker u32 = 0x30000002
+relation_count u32 = 0
+version_word u32 = 58
+ordinal_key u32
+related_marker u32 = 0x30000002
+related_count u32
+related_header u32[2] when related_count is nonzero
+related_references u32[related_count]
+child_reference u32
+identity_mode u16 = 0x0200
+occurrence_id u32
+label counted UTF-16LE = "DCx"
+trailer u16 = 1
+version_word u32 = 18
+```
+
+The record ends after the last version word. `state_0` and `state_1` are the two `state` values of the later form.
 
 An `AmGraphics` record with type identifier `a26371cad011b2d30008bfbb21eddc09` or `07d0d0b9d4112d5f6000f8830e73fcb0` stores an assembly placement. Its common payload prefix contains u32 zero, u16 header identifier, u32 owner reference, u32 attribute reference, u8 state, and a compact 4-by-4 transform. The transform can start with optional u32 `0x00000203`, followed by a u16 set mask and a u16 zero mask. The 16 matrix elements use row-major bit positions. A clear zero-mask bit stores an f64 when the set-mask bit is clear and represents `1` when the set-mask bit is set. A set zero-mask bit represents `0` when the set-mask bit is clear and `-1` when the set-mask bit is set. Stored f64 values are finite.
 
 The active placement branch continues with u8 branch, u8 graphics state, u32 occurrence identifier, counted UTF-16LE label `"GRx"`, u16 invariant 1, u32 graphics index, u32 object reference, and the occurrence identifier again. Both occurrence-identifier fields are equal. The remaining branch-specific suffix is retained. A placement joins an occurrence through the exact occurrence identifier.
 
-The related references of an `AmDc` occurrence select occurrence state records of type `614d8790d011f8d10008cabc0663dc09` in the same segment. Record references use bit 31 as a qualifier and bits 0 through 30 as a one-based record index; the referenced record ordinal is the index minus one. A state record starts with:
+Before segment major version 16, a placement record adds three version words and a graphics offset. The u32 version word 6 follows the header identifier. The u32 version word 19 follows the u8 state and precedes the transform. After the u16 invariant 1, the active branch stores the u32 version word 18 and a u32 graphics offset before the graphics index. The graphics offset equals the payload offset of the graphics offset field.
+
+The related references of an `AmDc` occurrence are record references (section 4). They select occurrence state records of type `614d8790d011f8d10008cabc0663dc09` in the same segment. A state record starts with:
 
 ```text
 header_value u32
@@ -159,7 +236,7 @@ next_reference u32
 flags u32
 ```
 
-The remaining bytes of a state record are retained. Flag bit `0x02000000` marks the occurrence as grounded. An occurrence is grounded when a state record that its related references select has this bit set.
+Before segment major version 16, the u32 version word 6 follows `header_id`, and the u32 version word 18 follows `flags`. The remaining bytes of a state record are retained. Flag bit `0x02000000` marks the occurrence as grounded. An occurrence is grounded when a state record that its related references select has this bit set.
 
 The `DesignViewSegment` stores one representation record of type `41a2c29dd211cc99a0002aa976d456c9` for each design-view representation. Its payload starts with:
 
@@ -174,7 +251,7 @@ member_metadata u32[2] when member_count is nonzero
 member_references u32[member_count]
 ```
 
-The remaining bytes of a representation record are retained. The member references select records of the same segment. The active representation of an assembly is the one representation record whose name equals the active design-view name of the `UFRxDoc` header. When no representation record or more than one representation record has that name, no representation is active and no occurrence is hidden. Each representation lists its own members, so a visibility-off record that the user makes in one representation is a member of that representation only.
+Before segment major version 16, the u32 version word 6 follows `kind`. The remaining bytes of a representation record are retained. The member references are record references (section 4) to records of the same segment. The active representation of an assembly is the one representation record whose name equals the active design-view name of the `UFRxDoc` header. When no representation record or more than one representation record has that name, no representation is active and no occurrence is hidden. Each representation lists its own members, so a visibility-off record that the user makes in one representation is a member of that representation only.
 
 A visibility-off record has type `2123c271d21187a9a0002ea976d456c9`. Its payload is:
 
@@ -190,6 +267,52 @@ trailer u8 = 0
 ```
 
 The remaining bytes of a visibility-off record are retained. A visibility-off record hides an occurrence when the active representation lists it as a member. A key path of one key names the root occurrence whose `occurrence_key` equals that key. A key path of two keys names an occurrence inside an assembly that a root occurrence instantiates: the first key is the `occurrence_key` of the root occurrence, and the second key is the `occurrence_key` of an occurrence in the occurrence table of that assembly. A representation that lists no such record leaves the occurrence visible.
+
+A schema-26 assembly has no `UFRxDoc` stream and no `AmDc` occurrence record of type `604d8790d011f8d10008cabc0663dc09`. Its external references are the reference entries of the `RSeDb` band extension (section 2), and its occurrence table is the set of component instance records in the `AmRxSegment` segment. In segment major version 10, an `AmRx` record of type `b712783b6e489f621f97889291c22243` is a component reference record:
+
+```text
+header_value u32 = 0
+header_id u16
+version_word u32 = 6
+reference_index u32
+state u8
+value u32
+```
+
+The record ends after `value`. `reference_index` selects the database reference entry with the same `index`. An `AmRx` record of type `bc922723b04480c82c6d528fa117de79` is a component instance record:
+
+```text
+header_value u32 = 0
+header_id u16
+version_word u32 = 6
+component u32
+state u32 = 0
+transform compact 4-by-4 transform
+state_bytes bytes[101]
+value u32
+occurrence_id u32
+occurrence_key u32
+state_0 u32 = 0
+instance_number u32
+state_1 u32
+state_2 u32 = 0
+```
+
+The record ends after `state_2`. `component` is a record reference (section 4) to a component reference record in the same segment. The component instance instantiates the database reference that the selected component reference record names. `occurrence_id` is unique in the document. The `occurrence_key` values of the document are the integers 1 through the instance count. `instance_number` is unique among the instances of one database reference. The compact transform has the form of the `AmGraphics` placement transform and stores the same matrix as the placement of the occurrence.
+
+In segment major version 10, the active branch of an `AmGraphics` placement stores no branch byte, no label, and no repeated occurrence identifier. After the transform, the placement contains:
+
+```text
+graphics_index u32
+graphics_values u32[2]
+object_reference u32
+occurrence_id u32
+suffix u32
+```
+
+The version words of the earlier placement form, 6 after the header identifier and 19 before the transform, are present. A placement joins a component instance through the exact `occurrence_id`. Each component instance of a schema-26 assembly is a root placement of the document that its database reference names. A referenced assembly remains an unresolved external prototype. No `UFRxDoc` header names an active design view, so no component instance is hidden. The visibility-off records of segment major version 10 have a different payload form and are not read.
+
+In segment major version 10, the state-record suffix starts with `state_value u32` and `placement_key u32`. The remaining suffix bytes are retained. The `placement_key` equals the `suffix u32` of the occurrence placement. One state record with that key selects the placement. Flag bit `0x02000000` of the selected state record marks its component instance as grounded. Repeated state keys or placement keys select no grounding.
 
 A `UFRxDoc` occurrence joins the `AmDc` and `AmGraphics` records through `occurrence_id`. It joins its external prototype through `reference_id`: the one external reference with the same `reference_id` is the prototype. Copies of one file keep its document identifier, so the document identifier alone does not select a copy. When the occurrence stores a first-section document identifier, the prototype must store the same document identifier. Otherwise, and when no reference or several references have the `reference_id`, the occurrence is unresolved. The external-reference occurrence count equals the number of joined `UFRxDoc` occurrences. Each occurrence in the current document is a root placement. A referenced assembly remains an unresolved external prototype; its internal occurrences are not inserted into the current document.
 
@@ -210,7 +333,22 @@ terminal_reference u32
 padding bytes[8] = 0
 ```
 
-Record references use bit 31 as a reference qualifier and bits 0 through 30 as a one-based record index. The referenced RSe record ordinal is the index minus one. A zero index is null.
+Segment major version 10 and below use a 51-byte compact payload:
+
+```text
+header_value u32
+header_id u16
+legacy_value u32
+material_reference u32
+rendering_style_reference u32
+related_references u32[7]
+state u8
+terminal_reference u32
+```
+
+Segment major versions 11 through 14 store the compact fields and a u32 record reference `state_reference` between `state` and `terminal_reference`. The payload is then 55 bytes.
+
+The `PmApp` record references are record references (section 4).
 
 A `PmApp` record with type identifier `6fd85967d2113878600094b70b02ecb0` stores one rendering style. For segment major versions above 23, its fixed prefix contains:
 
@@ -230,7 +368,7 @@ The prefix is followed by a u32-counted UTF-16LE name and a u32-counted UTF-16LE
 
 The document-default rendering style is the rendering-style record selected by the default-style record's one-based reference in the same `PmApp` segment. Its Protein asset GUID and asset-library identifier resolve one unique appearance catalog entry. That appearance is the document default for every transferred part body. A missing, null, cross-carrier, or ambiguous reference does not produce an appearance binding.
 
-A `PmGraphics` record reference stores a one-based record index in bits 0 through 30. Bit 31 is retained as the reference qualifier. Qualified and unqualified references use the same index arithmetic. Every non-null reference resolves within the same `PmGraphics` segment.
+A `PmGraphics` record reference is a record reference (section 4). Bit 31 is retained as the reference qualifier. Every non-null reference resolves within the same `PmGraphics` segment.
 
 A current `PmGraphics` list starts with u16 values `2, 0x3000` and a u32 item count. A nonempty list then contains two u32 metadata values followed by the counted items. A node-reference list stores one u32 record reference per item. An empty list ends after the count and has no metadata values.
 
@@ -251,9 +389,11 @@ key u32
 values u32[2]
 ```
 
+Segment major versions 14 and below add 4-byte values to this payload: one u32 after `header_id`, one u32 after `state`, two u32 values after `visibility_state`, and one u32 after `bounds`. Segment major version 10 and below store one u32 value after `key` in place of `values`.
+
 The `key` is the graphics face's Design-join key. It joins the face to the unique transferred ASM face whose `face.chunk[1]` has the same nonnegative value. Graphics face records with keys absent from the transferred B-rep do not bind active topology.
 
-A `PmGraphics` record with type identifier `0786eb48d2110c076000f99ac5361ab0` stores an object-style collection as one node-reference list. A graphics face's non-null `styles_reference` selects this record by its one-based reference in the same segment.
+A `PmGraphics` record with type identifier `0786eb48d2110c076000f99ac5361ab0` stores an object-style collection as one node-reference list. In segment major versions 14 and below, a u32 value precedes the list. A graphics face's non-null `styles_reference` selects this record by its one-based reference in the same segment.
 
 A `PmGraphics` record with type identifier `0f5648afd411c78d1000d58dc04a0ab5` stores a primary-color style. For segment major versions above 14, its 94-byte payload contains:
 
@@ -342,7 +482,7 @@ Parameter ownership requires exactly one document model root in the segment, exa
 
 ## 12. Planar sketches
 
-PmDc records follow the grammar of this section and sections 11, 13, and 14 in segment major versions 15 through 23, 25, and 28 through 31. In segment major versions 15 through 22, PmDc content records start with this 22-byte header:
+PmDc records follow the grammar of this section and sections 11, 13, and 14 in segment major versions 15 through 23, 25, and 28 through 31. In segment major versions 10 and 13, the record types in the class-offset table below follow the segment-major-15 grammar after their class-offset words are removed. In segment major versions 15 through 22, PmDc content records start with this 22-byte header:
 
 ```text
 header_value u32
@@ -366,6 +506,81 @@ source_index u32
 ```
 
 Records whose body starts with a state value store no stamps: planar sketches, sketch constraints, features, pattern features, and end-of-features records. A stamp is −1 or a nonnegative value. Model roots and parameter tables, which have no context and source fields, store `flags_extension` after `flags` from version 28.
+
+In PmDc segment major versions 10 and 13, each class layer of a record stores one u32 class-offset word. The value of a class-offset word is its own byte offset in the record payload. The words of a record type occupy fixed positions. A position counts from the payload start, or it is a distance from the payload end to the start of the word. A record without its class-offset words has the segment-major-15 layout of its type. The reference rule of section 4 for segment major versions 15 and below applies.
+
+| Record type | Versions | Word offsets from the start | Distances from the end |
+|---|---|---|---|
+| `914d8790d011f8d10008cabc0663dc09` feature | 10, 13 | 6, 18, 30, 38, 42 | 8 |
+| `2ba4482bd2115864600074b79b49ebb0` feature label | 10, 13 | 6, 18, 34 | |
+| `24fd418fd211ac6e00082aab32a3dc09` end of features | 10, 13 | 6, 18, 30, 38, 42 | |
+| `28be9a72d111440900084eba32a3dc09`, `297d6392d1113cb9000831bd0663dc09`, `117ccd43d2119658a00021803603c8c9`, `3200aa7dd2112b836000f3a89dccefb0`, `7339fdce7a4e4011bee343897908ba92`, `4a374949d211001d00083bab1b14dc09` enumerations | 10, 13 | 6, 18, 30, 34, 38, 46 | |
+| `2788f278c54dd7be4313b3986039b52e` fillet form | 13 | 6, 18, 30, 34, 38, 46 | |
+| `474d8790d011f8d10008cabc0663dc09` body reference | 10, 13 | 6, 18, 30, 34 | |
+| `42df52ced011d0d20008ccbc0663dc09` work plane | 10, 13 | 6, 18, 30, 34, 38, 46, 58, 62 | |
+| `896cf08ed1113c0460007cb801f31bb0` work axis | 10, 13 | 6, 18, 30, 34, 38, 46, 58, 70 | |
+| `3edf52ced011d0d20008ccbc0663dc09` work point | 10, 13 | 6, 18, 30, 34, 38, 46, 58 | |
+| `1641d6aad211db2c00083eab1b14dc09` fillet edge set | 10, 13 | 6, 18, 30, 34, 38 | |
+| `dae9481bd211dc2c00083eab1b14dc09`, `82695c37d111516b0008a1ba32a3dc09`, `ccb59f50d1114f6b0008a1ba32a3dc09` fillet edge sets, edge item, face item | 10, 13 | 6, 18, 30, 34, 38 | |
+| `21750fccd1112780e38619962259017a` kernel-entity link | 10, 13 | 6 | |
+| `bc204162d2119b0b60006ab760fec3b0`, `f679a7f8d2118f09c0005a9a2378d04f`, `f0cd305cd2113f0d60006ab760fec3b0`, `f6cd305cd2113f0d60006ab760fec3b0` base units | 10, 13 | 6, 10, 30, 34 | |
+| `23009d5fd2118e09c0005a9a2378d04f` dimensionless base unit | 10 | 6, 10, 30, 34 | |
+| `22009d5fd2118e09c0005a9a2378d04f` unitless base unit | 10 | 6, 10, 30 | |
+| `fd79a7f8d2118f09c0005a9a2378d04f` unit definition | 10, 13 | 6, 10 | |
+| `164d8790d011f8d10008cabc0663dc09` model root | 13 | 6, 18 | 106, 94, 74, 50 |
+| `164d8790d011f8d10008cabc0663dc09` model root | 10 | 6, 18 | 170, 162, 142, 50 |
+| `114d8790d011f8d10008cabc0663dc09` planar sketch | 10, 13 | 6, 18, 30, 38, 42, 46 | 20 |
+| `184d8790d011f8d10008cabc0663dc09` sketch transform | 10, 13 | 6, 18, 30, 34 | |
+| `35df52ced011d0d20008ccbc0663dc09` planar point | 10, 13 | 6, 18, 30, 34, 38, 46, 54 | |
+| `3adf52ced011d0d20008ccbc0663dc09` planar line | 10, 13 | 6, 18, 30, 34, 38, 46, 54 | 36 |
+| `3bdf52ced011d0d20008ccbc0663dc09` planar circle | 10, 13 | 6, 18, 30, 34, 38, 46, 54 | 17 |
+| `154d8790d011f8d10008cabc0663dc09` entity-style link | 10, 13 | 6, 18, 34 | |
+| `3b2477a4d1118f96000826bd0663dc09` profile selection | 10, 13 | 6, 18, 30, 34, 42 | 4 |
+| `514d8790d011f8d10008cabc0663dc09` edge collection | 10, 13 | 6, 18, 30, 34, 38 | |
+| `b1226593d2115359a00021803603c8c9` hole center-point selection | 10, 13 | 6, 18, 30, 34, 38 | |
+| `2c9256724d4d6d709427fd964d84df16` hole placement | 10 | 6, 18, 30, 34 | |
+| `634d8790d011f8d10008cabc0663dc09` parameter table | 10, 13 | 6, 18 | |
+| `264d8790d011f8d10008cabc0663dc09` parameter | 10, 13 | 6, 18, 30, 34, 38 | 32 |
+| `284d8790d011f8d10008cabc0663dc09` Boolean | 10, 13 | 6, 18, 30, 34, 38 | |
+| `9f8f2a40d21120e66000aaabc8433cb0` Boolean | 10 | 6, 18, 30, 34, 38 | 4 |
+| `91739422d11107cf000835bd0663dc09` boundary patch | 10, 13 | 6, 18, 30, 34, 38 | |
+| `71f23ed8d2115094a00049803603c8c9` feature dimensions | 10, 13 | 6, 18, 30, 34 | |
+| `b1377779d2116794a00049803603c8c9` feature parameter dimension | 10, 13 | 6 | |
+| `40df52ced011d0d20008ccbc0663dc09` direction | 10, 13 | 6, 18, 30, 34, 38, 46 | 28 |
+| `dfd51dbbd1116e72000817bd0663dc09` RDx variable | 10, 13 | 6, 18, 30, 34, 38 | 12 |
+| `047aa7f8d2118f09c0005a9a2378d04f` value expression | 10, 13 | 6, 14 | |
+| `057aa7f8d2118f09c0005a9a2378d04f` parameter-reference expression | 10 | 6, 14 | |
+| `0c7aa7f8d2118f09c0005a9a2378d04f` unary-minus expression | 10 | 6, 14, 22 | |
+| `087aa7f8d2118f09c0005a9a2378d04f`, `097aa7f8d2118f09c0005a9a2378d04f` multiplication and division expressions | 10 | 6, 14, 22, 30 | |
+| `384853529f445255e1e1dab410eb06c4` polygon | 10 | 6, 18, 30, 34, 38, 46, 54 | |
+| `944d8790d011f8d10008cabc0663dc09`, `954d8790d011f8d10008cabc0663dc09`, `964d8790d011f8d10008cabc0663dc09`, `974d8790d011f8d10008cabc0663dc09`, `984d8790d011f8d10008cabc0663dc09`, `994d8790d011f8d10008cabc0663dc09` coincident, parallel, perpendicular, tangent, horizontal, and vertical constraints | 10, 13 | 6, 18, 30, 38, 46, 50 | |
+| `008c10e1d11102e680006db1e13554c7`, `d07d2c44d11189e680006fb1e13554c7`, `00b71b67d11168e0800066b1e13554c7`, `e096df74d11169e0800066b1e13554c7`, `bf70e821d011d0d20008ccbc0663dc09`, `100a0d59d111cae680006fb1e13554c7` circle-center, equal-radius, radius, diameter, midpoint, and angle constraints | 10, 13 | 6, 18, 30, 38, 46, 50 | |
+| `b07b170fd11196e680006fb1e13554c7`, `107cdd0dd1119ce680006fb1e13554c7`, `e0c281c6d11110e680006eb1e13554c7`, `bc144b4ed211fea4600010b38932edb0`, `1f89dbfbd84778b6b0967285c7ec8bb9` fix, symmetric, equal-length, equal-distance, and polygon-relation constraints | 10 | 6, 18, 30, 38, 46, 50 | |
+| `00c0ac00d1115fe0800066b1e13554c7` horizontal-distance constraint | 10 | 6, 18, 30, 38, 46, 50 | 24 |
+| `40ff8336d1115fe0800066b1e13554c7` vertical-distance constraint | 10, 13 | 6, 18, 30, 38, 46, 50 | 24 |
+| `58850511d211e39560000cb38932edb0` distance dimension | 10, 13 | 6, 18, 30, 38, 46, 50 | 36 |
+
+In a content record, the first two class-offset words follow `header_id` and `flags`. In a parameter and an RDx variable, the word at the distance from the end follows `name`. In a direction, it precedes the vector. In a planar sketch, one word precedes `state`, three words follow it, and the word at distance 20 precedes the transform reference. In a planar point, line, or circle, three words precede `entity_flags`, one word precedes the sketch reference, and one word follows it. In a line, the word at distance 36 precedes the carrier vectors; in a circle, the word at distance 17 precedes the center reference. In a profile selection, the word at offset 42 precedes the value byte, and the word at distance 4 follows it. In a `9f8f2a40d21120e66000aaabc8433cb0` Boolean, the word at offset 38 precedes the value byte, and the word at distance 4 follows it. In a feature parameter dimension, the word follows `header_id`. In a base unit, the words at offsets 6 and 10 follow `header_id`, and the words at offsets 30 and 34 follow `factor`; a unitless base unit stores only the word at offset 30 after `factor`. In a sketch constraint, one word precedes `state`, one precedes the group reference, and two precede the parameter reference. In a horizontal-distance or vertical-distance constraint, the word at distance 24 precedes the parameter reference of the distance. In a distance dimension, the word at distance 36 follows the second of the six values. In an entity-style link, the words follow `header_id`, `values`, and `next_reference`. In an expression, the words follow `header_id`, `unit_reference`, and each operand reference of a unary or binary expression.
+
+Some fields of the segment-major-15 layout are not present in these versions. A parameter has no `name_value` field; its name value is 0. An RDx variable has no name value; its two u32 values after `name` are the nominal value and the model value, and its name value is 0. A value expression has no `value_state` field; its state is 0. A Boolean of type `284d8790d011f8d10008cabc0663dc09` or `9f8f2a40d21120e66000aaabc8433cb0` stores no name and no name value: the value byte follows the content header, and the Boolean has an empty name and name value 0. In segment major version 10, a fillet edge set stores the edge-collection, radius, and selection-mode references and no continuity reference. In segment major version 10, a planar sketch stores `count_value` as a u16, and an entity-style link stores `value` and `associative_id` as u16 values. A planar sketch of these versions stores no trailing type-2 list. An extent enumeration stores type value 10. In segment major version 10, a hole-form enumeration stores type value 2. The enumeration values have the segment-major-15 meanings.
+
+In segment major version 10, the model root stores 11 u32 values after its member list, then four 16-byte identifiers, then five u32 values. The segment name, the scale, and the terminal value follow as in the segment-major-15 layout. Value 4 is the parameter-table reference, and value 9 is null or repeats it.
+
+In these versions, a reference counts the stored records of its segment (section 4). A PmDc record of a type or version that the table does not list, or whose listed positions do not hold their own offsets, has no grammar in this specification. Its stored bytes are retained, and a reference to it selects no typed record. A PmBRep record of these versions is not read by the PmDc grammar. In a feature record, the three words after the content header surround `state`, and the word at distance 8 precedes the final u32 value. An extrusion property vector has 26 slots in segment major version 13 and 25 slots in segment major version 10. Slots 0 through 23 have the roles of the segment-major-15 extrusion slots, and slot 14 selects a `474d8790d011f8d10008cabc0663dc09` body-reference record.
+
+In these versions a feature property vector stores no result object collection, and the vector ends before the result slot of section 13. The slot that is null in later versions selects a `474d8790d011f8d10008cabc0663dc09` body-reference record instead. That record is the result of the feature. Every feature of a part selects the same body-reference record.
+
+| Feature class | Slots in version 10 | Slots in version 13 | Body-reference slot | Later result slot |
+|---|---|---|---|---|
+| Extrusion | 25 | 26 | 14 | 26 |
+| Hole | 22 | 24 | 18 | 24 |
+| Edge fillet | 10 | 15 | 6 | 15 |
+| Chamfer | 11 | 11 | 7 | 11 |
+| Revolve | 13 | | 6 | 17 |
+
+The other slots of these classes have the roles of section 13 up to the length of the vector. A segment-major-10 edge fillet stores no fillet-form slot: slots 0 through 9 have the roles of section 13, and slot 9 is null. Its edge sets have no continuity reference. Each edge set is a constant-radius edge set, and each blend face of the fillet has the radius of its edge set. A segment-major-10 revolve stores slots 0 through 12 with the roles of section 13, except slot 5 and slot 6. Slot 5 selects a `9f8f2a40d21120e66000aaabc8433cb0` Boolean in place of the control enumeration. Slot 6 selects the body-reference record. Slot 8 is null. With extent value 3 the revolve is a full revolution, and the slot-5 Boolean does not change it. A profile selection of these versions selects a kernel-entity link.
+
+In segment major version 13, feature label class `07bf96d3344d4745cb00a48531198cd7` selects a ten-slot property vector. Slot 0 selects a boundary patch. Slots 1 and 2 select parameters. Slot 3 is null. Slots 4 through 7 select Booleans. Slot 8 selects a body-reference record. Slot 9 selects feature dimensions.
 
 Type `114d8790d011f8d10008cabc0663dc09` is a planar sketch. The content header is followed by `state:i32`, `count_value:u32`, a type-8 entity-reference array, transform and direction references, and two u32 values. A trailing type-2 reference list is optional. The entity-reference array contains geometric entities, constraints, and helper records.
 
@@ -562,7 +777,7 @@ Types `1990e1b8d311467bc000e39545df724f` and `1790e1b8d311467bc000e39545df724f` 
 
 Type `3200aa7dd2112b836000f3a89dccefb0` stores the chamfer form. It adds the same `type_value:i16` and `value:u16` fields, followed by a zero u32 terminal value.
 
-The part-operation, hole-form, fillet-form, and chamfer-form records use type values 5, 3, 2, and 2 respectively. Extent records use type value 11 through segment major version 21 and type value 12 from segment major version 22. The face-motion mode uses type value 2.
+The part-operation, hole-form, fillet-form, and chamfer-form records use type values 5, 3, 2, and 2 respectively. Extent records use type value 11 from segment major version 15 through 21 and type value 12 from segment major version 22. Section 12 gives the type values of segment major versions 10 and 13. The face-motion mode uses type value 2.
 
 Type `284d8790d011f8d10008cabc0663dc09` adds a counted UTF-16LE name, `name_value:u32`, and a Boolean byte. The Boolean byte is 0 or 1. Types `91739422d11107cf000835bd0663dc09`, `71f23ed8d2115094a00049803603c8c9`, `ae70680ed14a1e86d76248b03c2a96e1`, and `dae9481bd211dc2c00083eab1b14dc09` add one type-2 reference list. They identify a boundary patch, feature dimensions, an object collection, and constant-radius fillet edge sets respectively.
 
@@ -644,6 +859,8 @@ The body reference selects a kernel-body record in the link's segment, of type `
 
 A PmDc kernel-body record uses the record envelope and footer of the active part kernel carrier (§5). Its footer selected key is the record's own qualified reference. Its kernel bytes hold ASM profile bodies. A profile body contains wires or planar faces. The kernel-entity link of a profile selection selects the body whose ASM body key equals the link's entity identifier. Each closed wire or face boundary loop of that body is a profile boundary ring. An open wire is an edge chain with two distinct boundary vertices. Face loops store their edges through the ordered coedge references. Model-space lengths in these bodies use internal centimetres.
 
+In PmDc segment major versions 10 and 13, an edge naming attribute of type `NMx_Generated_Brep_tag-NMx_Brep_Name_tag-NMx_Brep_tag-NamingMatching-attrib` stores four integers after its five attribute-header values: 0, `associative_id`, 0, 2. Its naming type is the profile carrier schema. The selecting kernel-entity link has that schema as its `entity_type`. The associative identifier names the curve through its entity-style link in the consumed sketch.
+
 A closed profile selection holds one or more closed loops for each selected key. Each of its edges carries one ASM naming attribute. The class chain `NMx_Generated_Brep_tag-NMx_Brep_Name_tag-NMx_Brep_tag-NamingMatching-attrib` stores five common attribute fields, followed by the integers `naming_type`, 0, `associative_id`, 0, and 2. The class chain `ATTRIB_CUSTOM-attrib` stores the same five common fields, the string `INV_NMX_GEN_TAG`, integer 1, and the same five naming integers. The value 2 marks an edge name. `naming_type` equals the entity type of the kernel-entity link. `associative_id` equals the associative identifier of the sketch curve that the edge comes from, in the sketch that the extrusion consumes: the identifier of the curve's curve-type entity-style link, or the identifier that a block instance gives a curve it places. The end points of each edge lie on that curve in the sketch plane, and the edge runs along the part of the curve between them. On a full circle, the point at the middle of the edge's parameter interval selects which of the two arcs between the end points the edge runs along. An edge whose end points lie at the end points of its curve runs along the whole curve. A full circle can run through more than one edge. Each of these edges carries the name of the circle, and the circle is then the only curve of the wire. Consecutive edges of a wire share an end point, and the last edge ends where the first one starts.
 
 Type `1641d6aad211db2c00083eab1b14dc09` stores one constant-radius fillet edge set. The content header is followed by edge-collection, radius, selection-mode, and continuity references. The continuity reference is null or selects a Boolean record. From segment major version 23 a fifth reference follows; it is null or a `284d8790d011f8d10008cabc0663dc09` Boolean record. Type `514d8790d011f8d10008cabc0663dc09` stores an edge collection as a type-2 reference list after the content header. The members identify type `82695c37d111516b0008a1ba32a3dc09` edge-item records. An edge item stores a type-2 `u32` index-reference list after the content header, an `i32` when the list is not empty, and a final `u32`.
@@ -687,7 +904,7 @@ The extrusion construction rules above describe feature-label class `3111a90cd01
 
 The surface extrusion uses the direction, extent, termination-target, and dimension slots of the extrusion form above. The extent is one-sided from the profile plane: through-all (value 5) or to a plane face (value 7, with the termination flag and plane surface of the extrusion face target). Slots 8, 9, 10, 12, 17, and 26 are null. Slot 14 is null, or it selects the surface-body wrapper that an earlier new-body solid extrusion stores in its result collection; that wrapper differs from the slot-16 wrapper. The form with a non-null slot 14 has the through-all extent. With a null slot 14, the feature has no input body. With a non-null slot 14, the through-all extent ends at the far side of the selected solid body, measured from the profile plane along the travel direction, with the solid body as it stands at the history position of the feature. In both forms the surface body in slot 16 is a new sheet body, and it is the result of the feature. Each profile selection of the boundary patch has value 0. The profile is the selection of the boundary patch in the consumed sketch; it does not state whether a closed ring is filled.
 
-A constant-radius edge fillet has form value 0 in slot 11, null slots 1 and 10, a nonempty ordered edge-set collection in slot 0, and a result object collection in slot 15. Fillet form value 0 is an edge fillet. Each edge set supplies its own positive radius and edge collection. Selection type 4 with value 0 lists the exact edge items. The continuity Boolean of each edge set is false. A sheet-metal corner round can have a null continuity reference; this supplies no additional continuity condition. The fifth edge-set reference is absent, null, or a false Boolean. An edge item that stores an empty index-reference list selects no edge and has no blend face. The selector that selects such an item through its edge-item reference has no matching attribute in the construction-history archive. An edge collection selects the edges of its listed items and can also hold empty items. An edge set whose edge items all store an empty list selects no edge. A fillet whose edge items all store an empty list selects no edge.
+A constant-radius edge fillet has form value 0 in slot 11, null slots 1 and 10, a nonempty ordered edge-set collection in slot 0, and a result object collection in slot 15. Fillet form value 0 is an edge fillet. Each edge set supplies its own positive radius and edge collection. Selection type 4 with value 0 lists the exact edge items. The continuity Boolean of each edge set is false. A sheet-metal corner round can have a null continuity reference; this supplies no additional continuity condition. The fifth edge-set reference is absent, null, or a false Boolean. An edge item that stores an empty index-reference list selects no edge and has no blend face. The selector that selects such an item through its edge-item reference has no matching attribute in the construction-history archive. An edge collection selects the edges of its listed items and can also hold empty items. An edge set whose edge items all store an empty list selects no edge. A fillet whose edge items all store an empty list selects no edge. Section 12 states the segment-major-10 edge fillet, which has no form slot.
 
 The qualified explicit-edge fillet control tuples are:
 
@@ -702,11 +919,11 @@ Each of these slots is a qualified reference to a Boolean property.
 
 Type `534d8790d011f8d10008cabc0663dc09` stores an edge naming selector. An edge item's index-reference values name selector `source_index` values in the same PmDc segment. They are not record ordinals or ASM entity indexes.
 
-The fixed selector prefix after the content header contains `state:i32`, `enabled:u8`, `form:u8`, a body reference, `topology:u32`, `qualifier:u32`, and `naming_form:u32`. The direct edge form stores −1, 1, 5, a surface-body reference, the topology word, 0, and the naming-form word. The `topology` and `naming_form` words are equal, and each equals the `source_index` of the record that the body reference selects. In PmDc segment major versions 19, 20, and 21 the selector has no `qualifier` word. A type-8 integer array follows. Its one to four distinct nonzero values are generating features' content-header `source_index` values. An array of five or more values is not a direct edge selector of this grammar. The next type-8 integer array is empty. A zero byte, an edge-item reference, a context reference, and `key:u32` end the selector.
+The fixed selector prefix after the content header contains `state:i32`, `enabled:u8`, `form:u8`, a body reference, `topology:u32`, `qualifier:u32`, and `naming_form:u32`. The direct edge form stores −1, 1, 5, a surface-body reference, the topology word, 0, and the naming-form word. The `topology` and `naming_form` words are equal, and each equals the `source_index` of the record that the body reference selects. In PmDc segment major versions 16, 19, 20, and 21 the selector has no `qualifier` word. A type-8 integer array follows. Its one to four distinct nonzero values are generating features' content-header `source_index` values. An array of five or more values is not a direct edge selector of this grammar. The next type-8 integer array is empty. A zero byte, an edge-item reference, a context reference, and `key:u32` end the selector.
 
 The selector's edge-item reference selects its owning edge-item record in the same PmDc segment. An edge item with an empty index-reference list can be the target of this reference. The body, edge-item, and context references of the qualified direct form are qualified non-null references. Their target types are `474d8790d011f8d10008cabc0663dc09`, `82695c37d111516b0008a1ba32a3dc09`, and `4220e9ccd111c5710008a7ba32a3dc09`, respectively. An explicit edge item has a nonempty index-reference list, index-reference value −1, and final value 0. Each selected source index identifies a selector whose edge-item reference selects that item.
 
-In a schema-44 ASM carrier, an `ATTRIB_CUSTOM-attrib` record has five common attribute fields followed by a family string and family values. The common fields are an attribute reference, a signed integer, two attribute-chain references, and the owning entity reference. Family `INV_NMX_MATCHED_ATTRIB` stores the integers 1, 44, 1, `selector_source_index`, −1, `key`, and `qualifier`. Qualifier 0 identifies the selected edge; qualifier 1 can identify its vertices. Qualifier 1 on a face owner identifies the selected face. The pair (`selector_source_index`, `key`) joins the direct edge selector to its matching attribute. The owner reference identifies the edge record in the ASM entity-revision namespace. The attribute and edge can be in the construction-history archive rather than the active body. The first record of the archive snapshot is wrapped by the name chain `End-of-ASM-History-Section` ([asm.md §3.2](asm.md#32-delta_state-records)). The wrapped record can be any entity record, including a topology, geometry, or attribute record.
+In a schema-44 ASM carrier, an `ATTRIB_CUSTOM-attrib` record has five common attribute fields followed by a family string and family values. The common fields are an attribute reference, a signed integer, two attribute-chain references, and the owning entity reference. Family `INV_NMX_MATCHED_ATTRIB` stores the integers 1, 44, 1, `selector_source_index`, −1, `key`, and `qualifier`. Qualifier 0 identifies the selected edge; qualifier 1 can identify its vertices. Qualifier 1 on a face owner identifies the selected face. The pair (`selector_source_index`, `key`) joins the direct edge selector to its matching attribute. The owner reference identifies the edge record in the ASM entity-revision namespace. The attribute and edge can be in the construction-history archive rather than the active body. The first record of the archive snapshot is wrapped by the name chain `End-of-ASM-History-Section` ([asm.md §3.2](asm.md#32-delta_state-records)). The wrapped record can be any entity record, including a topology, geometry, or attribute record. An ACIS-branch carrier (`ACIS BinaryFile` signature) has the same archive grammar with the record names `Begin-of-ACIS-History-Data`, `End-of-ACIS-History-Section`, and `End-of-ACIS-data` ([asm.md §3](asm.md#3-history-partition)). Its solved records and its archive records use one index sequence, as in an ASM-branch carrier. A schema-38 ACIS-branch carrier stores the class-chain naming attributes of schema 38, and its matching attributes join direct edge and face selectors by the rules of this section.
 
 In a schema-44 carrier, generated naming families `INV_NMX_GEN_TAG`, `INV_NMX_SWEEPGENERATED_TAG`, `INV_NMX_BLEND_TAG`, `INV_NMX_FLANGE_TAG`, and `INV_NMX_BEND_TAG` have the same five common attribute fields. Family `INV_NMX_FEATURE_TAG` has the same common fields. The family values of these families start with 1, 44, a positive source-name count, and that many ordered `(feature_source_index, name_value)` integer pairs. A count of 1 with name value −1 is the common form; the later pair integers and the family-specific tail follow the pairs. The source index names the generating feature, including a plate, bend, or corner. The owning entity reference names the attributed face, edge, or vertex. The remaining integers are part of the generated name. A generated source index identifies a naming contribution; it does not identify a browser history position or a body revision.
 
@@ -718,9 +935,9 @@ A generated name on that same owning edge identifies the edge in the generating 
 
 A direct selector's source-index and key pair identifies its matched owning edge revisions in schema-38, schema-40, schema-42, schema-43, and schema-44 naming attributes. The secondary-name array is empty or lists nonzero source indexes. Each secondary source index differs from the other secondary and generator source indexes, and names a feature or pattern feature of the same PmDc segment. The secondary names preserve the source-index and key join. The selected edge's stored vertex, point, curve, sense, and parameter records define its historical geometry. The curve is straight, an `ellipse`, or an `intcurve` with an exact cache. Each parameter endpoint evaluated on the signed carrier equals its corresponding stored vertex within the kernel linear tolerance. For a `tvertex` whose last tolerance slot is set, the tolerance is the larger of the kernel linear tolerance and that slot. All items of an explicit edge group select distinct edge revisions.
 
-Type `2c81aa03d211ff2600081fbb32a3dc09` stores a face naming selector. A face item's index-reference values name selector `source_index` values in the same PmDc segment. They are not record ordinals or ASM entity indexes. After the content header the selector stores `state:i32`, `enabled:u8 = 1`, `form:u8 = 5`, a surface-body reference, `topology:u32`, `qualifier:u32 = 0` in every segment major version except 19, 20, and 21, and `naming_form:u32`. The `topology` and `naming_form` words are equal, and each equals the `source_index` of the record that the body reference selects. Two type-8 integer arrays follow. The generator array lists one or more nonzero feature source indexes; its values need not be distinct. The secondary array lists nonzero source indexes. A zero byte, a context reference, `key:u32`, `entity_count:u32`, `entity_count` pairs, and a face-item reference end the selector. `key` is nonzero. Each pair stores a reference equal to the context reference and a nonzero u32 source index. The body, context, and face-item references are qualified. Their target types are `474d8790d011f8d10008cabc0663dc09`, `4220e9ccd111c5710008a7ba32a3dc09`, and `ccb59f50d1114f6b0008a1ba32a3dc09`, respectively. The face-item reference selects the owning face item, which lists the selector's source index. The `source_index` of each selector is unique among the face selectors of its segment. A feature operand stores `state` 0 or 2. A face of a tolerance feature stores `state` 1 or 2; section 13.11 gives its join.
+Type `2c81aa03d211ff2600081fbb32a3dc09` stores a face naming selector. A face item's index-reference values name selector `source_index` values in the same PmDc segment. They are not record ordinals or ASM entity indexes. After the content header the selector stores `state:i32`, `enabled:u8 = 1`, `form:u8 = 5`, a surface-body reference, `topology:u32`, `qualifier:u32 = 0` in every segment major version except 16, 19, 20, and 21, and `naming_form:u32`. The `topology` and `naming_form` words are equal, and each equals the `source_index` of the record that the body reference selects. Two type-8 integer arrays follow. The generator array lists one or more nonzero feature source indexes; its values need not be distinct. The secondary array lists nonzero source indexes. A zero byte, a context reference, `key:u32`, `entity_count:u32`, `entity_count` pairs, and a face-item reference end the selector. `key` is nonzero. Each pair stores a reference equal to the context reference and a nonzero u32 source index. The body, context, and face-item references are qualified. Their target types are `474d8790d011f8d10008cabc0663dc09`, `4220e9ccd111c5710008a7ba32a3dc09`, and `ccb59f50d1114f6b0008a1ba32a3dc09`, respectively. The face-item reference selects the owning face item, which lists the selector's source index. The `source_index` of each selector is unique among the face selectors of its segment. A feature operand stores `state` 0 or 2. A face of a tolerance feature stores `state` 1 or 2; section 13.11 gives its join.
 
-Type `554d8790d011f8d10008cabc0663dc09` stores a direct face selector. After the content header it has the fields of the direct edge selector in the same order: `state:i32 = -1`, `enabled:u8 = 1`, `form:u8 = 5`, a surface-body reference, `topology:u32`, `qualifier:u32 = 0` in every segment major version except 19, 20, and 21, and `naming_form:u32`. The `topology` and `naming_form` words are equal, and each equals the `source_index` of the record that the body reference selects. Two type-8 integer arrays follow. The generator array lists one to four distinct nonzero feature source indexes. The secondary array lists nonzero source indexes that differ from each other and from the generators. A zero byte, a face-item reference, a context reference, and `key:u32` end the selector. The body, face-item, and context references are qualified, with the target types of the face naming selector. The face-item reference selects the owning face item, which lists the selector's source index. The `source_index` of each face selector, of either type, is unique among the face selectors of its segment. The pair (`source_index`, `key`) of a direct face selector joins attributes, and selects face revisions, by the rules of the face naming selector.
+Type `554d8790d011f8d10008cabc0663dc09` stores a direct face selector. After the content header it has the fields of the direct edge selector in the same order: `state:i32 = -1`, `enabled:u8 = 1`, `form:u8 = 5`, a surface-body reference, `topology:u32`, `qualifier:u32 = 0` in every segment major version except 16, 19, 20, and 21, and `naming_form:u32`. The `topology` and `naming_form` words are equal, and each equals the `source_index` of the record that the body reference selects. Two type-8 integer arrays follow. The generator array lists one to four distinct nonzero feature source indexes. The secondary array lists nonzero source indexes that differ from each other and from the generators. A zero byte, a face-item reference, a context reference, and `key:u32` end the selector. The body, face-item, and context references are qualified, with the target types of the face naming selector. The face-item reference selects the owning face item, which lists the selector's source index. The `source_index` of each face selector, of either type, is unique among the face selectors of its segment. The pair (`source_index`, `key`) of a direct face selector joins attributes, and selects face revisions, by the rules of the face naming selector.
 
 The pair (`selector_source_index`, `key`) of a face selector joins the matching attribute of the same pair whose qualifier is 1. The attribute grammar is the one defined above for the edge selector; its owner is a face record in the ASM entity-revision namespace, in the active body or in the construction-history archive. The generated-name families defined above also attribute faces. In schema-38, schema-40, schema-42, schema-43, and schema-44 carriers, a face selector selects one face revision when every matched attribute of the pair has qualifier 1, every matched owner is a `face` record or a history snapshot of a face record, and the generator array of the selector shares a feature source index with a generated-name family on each owner; an owner without a generated name satisfies the last condition. A pair with one owner selects that owner. A pair with several owners selects the owner with the lowest entity index when all owners store a surface record with identical fields and the same face sense. A pair with several owners of different surfaces or of an unstored surface, a qualifier other than 1, an owner of another record kind, or an owner whose generated names share no feature source index with the generator array selects nothing. A face item with an empty index-reference list selects no face; a face collection selects the faces of its nonempty items. Two selector operands of one selection that match the same owner select nothing.
 
@@ -736,7 +953,7 @@ In chamfer forms 1 and 2, slot 1 selects the support-face collection. Slot 2 is 
 
 A form-2 chamfer has a support side when its slot-2 and slot-3 lengths differ, its slot-0 collection holds one edge item with one edge selector that selects an edge revision with one matched owner, its slot-1 collection holds one face item with one face selector of one or two generators that selects face revisions with no repeated matching attribute and no generated-name family that shares no generator, and its slot-5, slot-6, and slot-9 controls have the forms defined above. The edge revision has two faces. Exactly one matched owner of the face selector is one of those two faces. That owner is the support face. The slot-2 distance is measured from the edge on the support face. The slot-3 distance is measured from the edge on the other face of the edge. The input state of the chamfer holds the support face as the only face that uses the edge.
 
-A revolve has 20 property slots. A one-sided closed-profile solid revolve has these slot roles and control values:
+A revolve has 20 property slots; section 12 states the 13-slot segment-major-10 form. A one-sided closed-profile solid revolve has these slot roles and control values:
 
 | Slot | Property or value |
 | --- | --- |
@@ -756,6 +973,8 @@ A revolve has 20 property slots. A one-sided closed-profile solid revolve has th
 | 17 | Result object collection |
 
 The feature label's sole participant identifies the owning planar sketch. The boundary patch selects its profile as for an extrusion. Slot 1 selects the stored profile when slot 11 is null. A non-null slot 11 repeats the same boundary-patch record, including every member of a multi-member patch. It supplies no additional profile selection. Extent value 1 is a fixed angular travel given by slot 4. With slot-5 value 0, the travel is positive rotation about the work-axis span. The angle is greater than zero. Extent value 3 is a full revolution. Its stored slot-4 angle is inactive. The profile lies on one side of the work axis; profile points on the axis belong to neither side. The slot-5 enumeration uses the versioned content header, followed by `type_value:i16` and `value:u16`, and ends there. A full revolution has slot-5 value 0 or 1. Both values specify a full turn. A fixed-angle extent whose slot-4 angle is one full turn also has slot-5 value 0 or 1, and both values specify the same full turn.
+
+In segment major version 16, slot-5 value 1 with a fixed-angle extent less than a full turn reverses the work-axis span. The travel is positive about that reversed axis. A full turn keeps the stored axis direction.
 
 Type `b1377779d2116794a00049803603c8c9` is a feature parameter dimension. It starts with `header_value:u32`, `header_id:u16`, and a type-2 annotation list. The annotation list prefix contains `marker:u32 = 0x30000002` and `item_count:u32`. A nonzero count adds two u32 metadata words and annotation data bytes. A zero count has no metadata or data. The annotation data fills the record up to the nine-byte terminal tail. Its tail contains five annotation bytes and a parameter reference. The terminal parameter reference identifies the parameter that the dimension annotates. The dimension header has no content-header stamps or flags extension.
 
@@ -1006,6 +1225,8 @@ In segment major version 19, the surface-tool body trim has a type-2 property li
 
 In segment major versions 19 and 23, the work-plane body trim has a type-2 property list with ten slots and slot-0 type/value `(3, 1)`. Slot 1 is false. Slots 2, 8, and 9 are unqualified null references. Slot 3 has type/value `(4, 2)`. Slot 4 is an empty type-2 boundary-patch list. Slot 5 is a qualified reference to the work plane that the trim uses. Both Booleans have an empty name and a zero name-value word. Slot 7 is a type-2 body selection with one qualified surface-body wrapper that has a non-null unqualified body reference. Slots 0, 1, 3, 4, 5, 6, and 7 are qualified references. The plane trims the selected body, and the slot-7 wrapper identifies the modified result body. The slot-6 Boolean selects the retained side. The plane normal is the normal of the work-plane frame (section 13). In segment major versions 19 and 23, a false slot 6 retains the side opposite the plane normal. In segment major version 19, a true slot 6 retains the side that the plane normal points into.
 
+In segment major version 16, the work-plane body trim has the segment-major-19 work-plane form with false slots 1 and 6. It retains the side opposite the work-plane normal.
+
 For a solid split or either body-trim form, a qualified slot-7 reference with one qualified surface-body member whose body reference is non-null and unqualified selects a persistent body of the input state when the wrapper has no complete current-body join and is a result member of an earlier, unsuppressed feature in history order.
 
 ### 13.4 Stored-body base features
@@ -1029,6 +1250,8 @@ For Combine operands and Split body targets, the slot-1 result wrapper of an ear
 A wrapper record owns one feature label, the label in the wrapper's segment whose owner reference selects the wrapper record. The label's counted string is the stored name of the body that the wrapper identifies. A current body has this name only when exactly one wrapper joins the body, exactly one label owns that wrapper, and the string is non-blank and holds no unpaired surrogate. A body with no wrapper join, with several joined wrappers, or with zero or several owning labels has no stored name. One label names one wrapper, so one stored name applies to at most one body.
 
 The derived stored-body form has feature-label class `eecb298e2c45650820104eb55d062c80`. In segment major versions 19, 23, 25, and 31 its three property slots select the stored source-body wrapper, the result-body wrapper, and a source property of type `3cc048210042420ba62103b20b7f4891`, respectively. All three references are non-null and qualified. The label participant list is empty. The source-body wrapper has a non-null qualified body reference. The two body wrappers have the stored-source and current-result identity rules above. The source property in segment major versions 19, 23, 25, and 31 contains the content header followed by one qualified component reference, then ends. The source header includes no stamp in version 19, one stamp in version 23, and two stamps in versions 25 and 31. In segment major version 31, the content headers of the source property and of the derived component include `flags_extension`.
+
+In segment major version 16, the derived source property has the same content header and qualified component reference as the version-19 source property. It ends after that reference. The derived component has a variable-length body.
 
 In segment major versions 19, 23, 25, and 31, a derived component has type `a034363fd31191b5c0000385e89c6b4f` and a state content header with no stamps. Its 32-byte body contains:
 
@@ -1405,7 +1628,7 @@ The face collection references face-item records of type `ccb59f50d1114f6b0008a1
 
 ### 13.8 Tagging selections
 
-Feature-label class `e899dbdfd31165afc0000185e89c6b4f` identifies Tagging. In segment major versions 19, 23, and 31, its owner uses the generic feature grammar of section 13. The property vector uses the type-2 reference-list grammar of section 12 and has one slot:
+Feature-label class `e899dbdfd31165afc0000185e89c6b4f` identifies Tagging. In segment major versions 16, 19, 23, and 31, its owner uses the generic feature grammar of section 13. The property vector uses the type-2 reference-list grammar of section 12 and has one slot:
 
 | Slot | Property |
 | --- | --- |
@@ -1727,9 +1950,11 @@ The decoder gives up a part or a record (CADIR §3.3) in these cases:
 |---|---|---|
 | `rse-database` | The database declaration or the body of a schema-31 stream breaks its framing. | `record.unreadable` |
 | `rse-database` | The stream declares a different schema and its body is outside the schema-31 grammar. | `record.undecoded` |
+| `rse-database-extension` | The schema-26 band extension after the note breaks its framing (§2). The database keeps its header fields and has no extension. | `record.unreadable` |
 | `rse-table` | `RSeStorage/RSeSegInfo` or `RSeStorage/RSeDbRevisionInfo` does not parse. | `record.unreadable` |
 | `rse-metadata` | An RSe metadata stream does not parse under the version-8 grammar (§3). | `record.undecoded` |
 | `rse-metadata`, `rse-bulk` | An RSe metadata or bulk stream has no partner (§1). | `record.unreadable` |
+| `rse-metadata`, `rse-bulk` | An RSe metadata or bulk stream has the token of a stream of the same kind in an earlier storage (§1). The earlier stream is the segment stream. | `record.unreadable` |
 | `rse-bulk` | The bulk envelope or its compressed member breaks its framing (§4). | `record.unreadable` |
 | `rse-bulk-records` | A stored block in the expanded bulk data breaks the record framing (§4). | `record.unreadable` |
 | `rse-bulk-trailer` | The marker after the last framed record is absent or differs from `0xffffffff`. The preceding records remain readable (§4). | `record.unreadable` |
@@ -1752,11 +1977,12 @@ The decoder gives up a part or a record (CADIR §3.3) in these cases:
 | `property-section` | A section uses an unsupported code page or exceeds the 65536-entry decoder limit on a property, dictionary, or vector count (§6). | `record.undecoded` |
 | `protein-stream` | The `Protein` stream does not read as a package (§7). | `record.unreadable` |
 | Protein record | A Protein native record or asset record does not admit. The record is given up by its id. | `record.undecoded` |
-| `ufrx-stream` | A `UFRxDoc` stream of schema 11 through 15 breaks its framing or a value that §8 states. | `record.unreadable` |
-| `ufrx-stream` | The `UFRxDoc` stream declares a schema outside 11 through 15 whose bytes the 11-15 grammar does not read, holds a form of §8 that the decoder does not read, or holds a count above the decoder's bound for that count (§8). | `record.undecoded` |
+| `ufrx-stream` | A `UFRxDoc` stream of schema 9 or 11 through 15 breaks its framing or a value that §8 states. | `record.unreadable` |
+| `ufrx-stream` | The `UFRxDoc` stream declares a schema other than 9 and 11 through 15 whose bytes the grammar of §8 does not read, holds a form of §8 that the decoder does not read, or holds a count above the decoder's bound for that count (§8). | `record.undecoded` |
 | `UFRxDoc` record | A model state, external reference, embedded reference, or occurrence does not admit. The record is given up by its id. | `record.undecoded` |
 | Occurrence | The placement transform of an occurrence is not affine after unit conversion (§9). | `record.unreadable` |
 | Occurrence | The external reference, `AmDc` occurrence, or `AmGraphics` placement of an occurrence is missing or ambiguous (§9). | `record.undecoded` |
+| Occurrence | The database reference or the `AmGraphics` placement of a schema-26 component instance is missing or ambiguous (§9). | `record.undecoded` |
 | `rse-record` | A typed drawing record does not parse (§15). | `record.undecoded` |
 | `meta-section` | Metadata section 7, 8, or 10 of an RSe segment has extra bytes after its entry count times the entry width of the surface-body reference form (§13.4, §15). | `record.undecoded` |
 | `meta-section` | Metadata section 7, 8, or 10 of an RSe segment is shorter than its entry count times the entry width of the surface-body reference form (§13.4, §15). | `record.unreadable` |

@@ -727,7 +727,13 @@ pub(crate) fn inventory(
         let Some(version) = segment.registry.map(|join| join.version_major) else {
             continue;
         };
-        if !crate::pmdc::record_version_supported(version) {
+        // The class-offset words of segment major versions 10 and 13 are
+        // removed from `PmDc` records only; other segments of those versions
+        // keep their stored bytes and are not read.
+        if !crate::pmdc::record_version_supported(version)
+            || (segment.kind != SegmentKind::PmDc
+                && crate::pmdc::class_offsets::stores_class_offsets(version))
+        {
             continue;
         }
         let SegmentBulkState::Framed(bulk) = &segment.bulk else {
@@ -1295,8 +1301,16 @@ fn parse_boolean(
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
     let mut cursor = Cursor::new(source);
     let header = content_header(&mut cursor, version)?;
-    let name = cursor.utf16(ctx, "feature Boolean name")?;
-    let name_value = cursor.u32("feature Boolean name value")?;
+    // Segment major versions with class-offset words store no name and no
+    // name value.
+    let (name, name_value) = if crate::pmdc::class_offsets::stores_class_offsets(version) {
+        (String::new(), 0)
+    } else {
+        (
+            cursor.utf16(ctx, "feature Boolean name")?,
+            cursor.u32("feature Boolean name value")?,
+        )
+    };
     let raw = cursor.u8("feature Boolean raw value")?;
     if raw > 1 {
         return Err(CodecError::malformed(format_args!(
@@ -1377,7 +1391,12 @@ fn parse_rdx_variable(
     let mut cursor = Cursor::new(source);
     let header = content_header(&mut cursor, version)?;
     let name = cursor.utf16(ctx, "feature RDx variable name")?;
-    let name_value = cursor.u32("feature RDx variable name value")?;
+    // Segment major versions with class-offset words store no name value.
+    let name_value = if crate::pmdc::class_offsets::stores_class_offsets(version) {
+        0
+    } else {
+        cursor.u32("feature RDx variable name value")?
+    };
     let nominal_value = cursor.u32("feature RDx variable nominal value")?;
     let model_value = cursor.u32("feature RDx variable model value")?;
     cursor.finish("feature RDx variable")?;
@@ -1652,14 +1671,29 @@ fn parse_surface(
     )))
 }
 
+/// The segment major version whose entity-style links store their value and
+/// associative identifier as u16 values.
+const NARROW_ENTITY_STYLE_LINK_MAJOR: u8 = 10;
+
 fn parse_entity_style_link(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcEntityStyleLinkPayload, CodecError> {
     let mut cursor = Cursor::new(source);
     let header = linked_header(&mut cursor, version)?;
-    let value = cursor.u32("entity-style link value")?;
-    let associative_id = cursor.u32("entity-style link associative id")?;
+    // Segment major version 10 stores the value and the associative identifier
+    // as u16 values.
+    let (value, associative_id) = if version == NARROW_ENTITY_STYLE_LINK_MAJOR {
+        (
+            u32::from(cursor.u16("entity-style link value")?),
+            u32::from(cursor.u16("entity-style link associative id")?),
+        )
+    } else {
+        (
+            cursor.u32("entity-style link value")?,
+            cursor.u32("entity-style link associative id")?,
+        )
+    };
     let entity_type = cursor.u32("entity-style link entity type")?;
     cursor.finish("entity-style link")?;
     Ok(PmDcEntityStyleLinkPayload {
@@ -1693,6 +1727,10 @@ fn parse_placement(
     ))
 }
 
+/// The segment major version whose fillet edge sets store no continuity
+/// reference and whose fillets store no fillet-form property.
+pub(crate) const FILLET_EDGE_SET_NO_CONTINUITY_MAJOR: u8 = 10;
+
 fn parse_fillet_edge_set(
     _: &DecodeContext<'_>,
     source: View<'_>,
@@ -1703,7 +1741,12 @@ fn parse_fillet_edge_set(
     let edges = cursor.reference("fillet edge-set edges reference")?;
     let radius = cursor.reference("fillet edge-set radius reference")?;
     let selection = cursor.reference("fillet edge-set selection reference")?;
-    let continuity = cursor.reference("fillet edge-set continuity reference")?;
+    // Segment major version 10 stores no continuity reference.
+    let continuity = if version == FILLET_EDGE_SET_NO_CONTINUITY_MAJOR {
+        crate::pmdc::PmDcReference::from_packed(0)
+    } else {
+        cursor.reference("fillet edge-set continuity reference")?
+    };
     let option = if version >= 23 {
         Some(cursor.reference("fillet edge-set option reference")?)
     } else {
@@ -3322,7 +3365,7 @@ fn project_extrusion(
         origin,
         extent,
     } = extrusion::indexed_operands(source, label, index, extrusion::Output::Solid)?;
-    let result = match feature_result(ctx, source, 26, index)? {
+    let result = match versioned_result(ctx, source, ResultSlots::EXTRUSION, index)? {
         Ok(value) => value,
         Err(error) => return Some(Err(error)),
     };
@@ -3432,7 +3475,12 @@ fn project_revolve(
         unresolved_control,
     } = revolve::indexed_operands(source, index).ok()?;
     let boundary = BoundaryProfile::new(source, label, 1, index)?;
-    let result = match feature_result(ctx, source, 17, index)? {
+    let result = if revolve::is_body_form(source) {
+        body_result(ctx, source, revolve::BODY_SLOT, index)?
+    } else {
+        feature_result(ctx, source, 17, index)?
+    };
+    let result = match result {
         Ok(value) => value,
         Err(error) => return Some(Err(error)),
     };
@@ -4030,7 +4078,7 @@ fn project_fillet(
         })
         .collect::<Vec<_>>();
     let operation = Operation::Fillet { sets };
-    let result = match feature_result(ctx, source, 15, index)? {
+    let result = match versioned_result(ctx, source, ResultSlots::FILLET, index)? {
         Ok(value) => value,
         Err(error) => return Some(Err(error)),
     };
@@ -4075,7 +4123,7 @@ fn project_chamfer(
         size,
         flip: flip_direction,
     };
-    let result = match feature_result(ctx, source, 11, index)? {
+    let result = match versioned_result(ctx, source, ResultSlots::CHAMFER, index)? {
         Ok(value) => value,
         Err(error) => return Some(Err(error)),
     };
@@ -4204,7 +4252,7 @@ fn project_hole(
         direction,
         end,
     }));
-    let result = match feature_result(ctx, source, 24, index)? {
+    let result = match versioned_result(ctx, source, ResultSlots::HOLE, index)? {
         Ok(value) => value,
         Err(error) => return Some(Err(error)),
     };
@@ -4302,6 +4350,53 @@ fn project_thicken(
     Some(Ok(result))
 }
 
+/// The result slots of one feature class: the object collection of segment
+/// major versions from 15, and the body reference that segment major versions
+/// 10 and 13 store in its place.
+#[derive(Clone, Copy)]
+struct ResultSlots {
+    collection: usize,
+    body: usize,
+}
+
+impl ResultSlots {
+    const EXTRUSION: Self = Self {
+        collection: 26,
+        body: 14,
+    };
+    const HOLE: Self = Self {
+        collection: 24,
+        body: 18,
+    };
+    const FILLET: Self = Self {
+        collection: 15,
+        body: 6,
+    };
+    const CHAMFER: Self = Self {
+        collection: 11,
+        body: 7,
+    };
+}
+
+/// The result of `source`. In segment major versions 10 and 13 the property
+/// vector ends before the result collection, and the body-reference slot
+/// selects the one surface body that the feature changes.
+fn versioned_result(
+    ctx: &DecodeContext<'_>,
+    source: &PmDcFeature,
+    slots: ResultSlots,
+    index: &ProjectionIndex<'_>,
+) -> Option<Result<FeatureResult, CodecError>> {
+    if crate::pmdc::class_offsets::stores_class_offsets(source.save_version_major()) {
+        if source.properties.references().len() > slots.collection {
+            return None;
+        }
+        body_result(ctx, source, slots.body, index)
+    } else {
+        feature_result(ctx, source, slots.collection, index)
+    }
+}
+
 fn feature_result(
     ctx: &DecodeContext<'_>,
     source: &PmDcFeature,
@@ -4388,6 +4483,27 @@ fn references<'a>(
 /// First segment major version whose extent enumerations use type value 12.
 const EXTENT_TYPE_12_FIRST_MAJOR: u8 = 22;
 
+/// The type value of an extent enumeration in segment major version `major`.
+pub(crate) const fn extent_type_value(major: u8) -> i16 {
+    if crate::pmdc::class_offsets::stores_class_offsets(major) {
+        10
+    } else if major >= EXTENT_TYPE_12_FIRST_MAJOR {
+        12
+    } else {
+        11
+    }
+}
+
+/// The type value of a hole-form enumeration in segment major version
+/// `major`.
+const fn hole_type_value(major: u8) -> i16 {
+    if major == 10 {
+        2
+    } else {
+        3
+    }
+}
+
 fn enum16(
     source: &PmDcFeature,
     slot: usize,
@@ -4397,13 +4513,8 @@ fn enum16(
     let property = slot_property(source, slot, index)?;
     let expected_type = match family {
         PmDcFeatureEnumFamily::PartOperation => 5,
-        PmDcFeatureEnumFamily::Extent
-            if property.save_version_major >= EXTENT_TYPE_12_FIRST_MAJOR =>
-        {
-            12
-        }
-        PmDcFeatureEnumFamily::Extent => 11,
-        PmDcFeatureEnumFamily::Hole => 3,
+        PmDcFeatureEnumFamily::Extent => extent_type_value(property.save_version_major),
+        PmDcFeatureEnumFamily::Hole => hole_type_value(property.save_version_major),
         PmDcFeatureEnumFamily::Fillet
         | PmDcFeatureEnumFamily::Chamfer
         | PmDcFeatureEnumFamily::PlateSide
@@ -4576,8 +4687,9 @@ pub(crate) mod tests {
         PmDcFeatureReferenceFamily, PmDcLinkedHeader, PmDcPatternFamily, PmDcWorkPlane,
         PmDcWorkPlanePayload, ProjectionIndex, BOOLEAN_TYPE, CHAMFER_CLASS_ID,
         END_OF_FEATURES_TYPE, ENTITY_STYLE_LINK_TYPE, EXTRUSION_CLASS_ID, FEATURE_LABEL_TYPE,
-        FEATURE_TYPE, FILLET_CLASS_ID, HOLE_CLASS_ID, MIRROR_FEATURE_TYPE, PLANE_SURFACE_FORM,
-        RECTANGULAR_PATTERN_FEATURE_TYPE, SURFACE_EXTRUSION_CLASS_ID, WORK_PLANE_TYPE,
+        FEATURE_TYPE, FILLET_CLASS_ID, FILLET_EDGE_SET_NO_CONTINUITY_MAJOR, HOLE_CLASS_ID,
+        MIRROR_FEATURE_TYPE, PLANE_SURFACE_FORM, RECTANGULAR_PATTERN_FEATURE_TYPE,
+        SURFACE_EXTRUSION_CLASS_ID, WORK_PLANE_TYPE,
     };
     fn read_fillet(
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -5025,13 +5137,23 @@ pub(crate) mod tests {
         slot_count: usize,
         slots: &[(usize, u32)],
     ) -> PmDcFeature {
+        test_feature_at(16, ordinal, slot_count, slots)
+    }
+
+    /// A feature record of segment major version `version`.
+    pub(crate) fn test_feature_at(
+        version: u8,
+        ordinal: u32,
+        slot_count: usize,
+        slots: &[(usize, u32)],
+    ) -> PmDcFeature {
         let mut references = vec![reference(0); slot_count];
         for (slot, record_ordinal) in slots {
             references[*slot] = reference(record_ordinal + 1);
         }
         Located::new(
             PmDcFeaturePayload {
-                save_version_major: 16,
+                save_version_major: version,
                 header: test_header(),
                 state: 69,
                 outline_value: 0,
@@ -5528,6 +5650,20 @@ pub(crate) mod tests {
         policy: DecodePolicy,
     ) -> Option<Result<(super::operation::Operation, super::result::FeatureResult), CodecError>>
     {
+        generated_extrusion_at(16, 27, selections, policy)
+    }
+
+    /// The generated extrusion as a feature record of segment major version
+    /// `version` with `slot_count` property slots. From version 15 slot 26 is
+    /// the result collection; in versions 10 and 13 slot 14 is the body
+    /// reference.
+    fn generated_extrusion_at(
+        version: u8,
+        slot_count: usize,
+        selections: &[u32],
+        policy: DecodePolicy,
+    ) -> Option<Result<(super::operation::Operation, super::result::FeatureResult), CodecError>>
+    {
         let raw_length = raw_parameter(70);
         let raw_taper = raw_parameter(71);
         let neutral_parameters = vec![
@@ -5661,9 +5797,15 @@ pub(crate) mod tests {
                 },
             ),
         ];
-        let feature = test_feature(
+        let result = if crate::pmdc::class_offsets::stores_class_offsets(version) {
+            (14, 8)
+        } else {
+            (26, 7)
+        };
+        let feature = test_feature_at(
+            version,
             100,
-            27,
+            slot_count,
             &[
                 (0, 1),
                 (1, 2),
@@ -5674,7 +5816,7 @@ pub(crate) mod tests {
                 (6, 5),
                 (7, 6),
                 (23, 2),
-                (26, 7),
+                result,
             ],
         );
         let label = test_label(100, 5, EXTRUSION_CLASS_ID, &[51]);
@@ -5735,6 +5877,27 @@ pub(crate) mod tests {
         );
         assert!(matches!(side.draft, Some(draft) if draft.get() == 0.1));
         assert_eq!(*direction.as_raw(), Vector3::new(0.0, 0.0, -1.0));
+    }
+
+    #[test]
+    fn segment_major_13_extrusion_reads_its_body_reference_as_the_result() {
+        let (projected, _) = generated_extrusion_at(13, 26, &[4], DecodePolicy::service())
+            .expect("extrusion candidate")
+            .expect("extrusion projection");
+        assert!(matches!(
+            projected,
+            super::operation::Operation::Extrude { .. }
+        ));
+        let (projected, _) = generated_extrusion_at(10, 25, &[4], DecodePolicy::service())
+            .expect("extrusion candidate")
+            .expect("extrusion projection");
+        assert!(matches!(
+            projected,
+            super::operation::Operation::Extrude { .. }
+        ));
+        // A vector long enough to hold a result collection is not the
+        // body-reference form.
+        assert!(generated_extrusion_at(13, 27, &[4], DecodePolicy::service()).is_none());
     }
 
     #[test]
@@ -6008,6 +6171,22 @@ pub(crate) mod tests {
         assert_eq!(parsed.header.next.index(), 9);
         assert_eq!(parsed.associative_id, 2);
 
+        // Segment major version 10 stores the value and the associative
+        // identifier as u16 values.
+        let mut narrow = entity_link[..26].to_vec();
+        narrow.extend_from_slice(&0u16.to_le_bytes());
+        narrow.extend_from_slice(&5u16.to_le_bytes());
+        narrow.extend_from_slice(&2u32.to_le_bytes());
+        let parsed = parse(&narrow, |_, source| {
+            parse_entity_style_link(source, 10).expect("segment-major-10 entity-style link")
+        });
+        assert_eq!(parsed.value, 0);
+        assert_eq!(parsed.associative_id, 5);
+        assert_eq!(parsed.entity_type, 2);
+        parse(&narrow, |_, source| {
+            assert!(parse_entity_style_link(source, 13).is_err());
+        });
+
         let mut placement = content(17);
         placement.extend_from_slice(&0x8000_0009u32.to_le_bytes());
         placement.extend_from_slice(&0x8000_000au32.to_le_bytes());
@@ -6028,6 +6207,24 @@ pub(crate) mod tests {
             parsed.kind,
             PmDcFeaturePropertyKind::FilletEdgeSet { radius, .. } if radius.index() == 17
         ));
+        // Segment major version 10 stores edges, radius, and selection and no
+        // continuity reference.
+        let three = &fillet_set[..fillet_set.len() - 4];
+        let parsed = parse(three, |ctx, source| {
+            parse_fillet_edge_set(ctx, source, FILLET_EDGE_SET_NO_CONTINUITY_MAJOR)
+                .expect("segment-major-10 fillet edge set")
+        });
+        assert!(matches!(
+            parsed.kind,
+            PmDcFeaturePropertyKind::FilletEdgeSet { edges, radius, selection, continuity, option: None }
+                if edges.index() == 16
+                    && radius.index() == 17
+                    && selection.index() == 18
+                    && continuity.index() == 0
+        ));
+        parse(three, |ctx, source| {
+            assert!(parse_fillet_edge_set(ctx, source, 13).is_err());
+        });
 
         let mut edge_item = content(18);
         edge_item.extend_from_slice(&2u16.to_le_bytes());

@@ -88,11 +88,7 @@ pub(crate) fn operands<'a>(
             4,
             crate::feature::EXTENT_TYPE,
             PmDcFeatureEnumFamily::Extent,
-            if source.save_version_major >= crate::feature::EXTENT_TYPE_12_FIRST_MAJOR {
-                12
-            } else {
-                11
-            },
+            crate::feature::extent_type_value(source.save_version_major),
             3,
         ),
     ] {

@@ -713,7 +713,7 @@ fn selector_bytes_without_qualifier() -> Vec<u8> {
 }
 
 #[test]
-fn only_versions_19_to_21_omit_the_qualifier_word() {
+fn versions_16_and_19_to_21_omit_the_qualifier_word() {
     let expected = Selector {
         source: 150,
         generator: 115,
@@ -721,7 +721,7 @@ fn only_versions_19_to_21_omit_the_qualifier_word() {
     };
     let without = selector_bytes_without_qualifier();
     assert_eq!(without.len() + 8, selector_bytes().len());
-    for version in [19, 20, 21] {
+    for version in [16, 19, 20, 21] {
         assert!(!selector_has_qualifier(version));
         assert_eq!(
             selector(View::over_retained(&without), version).expect("no qualifier"),

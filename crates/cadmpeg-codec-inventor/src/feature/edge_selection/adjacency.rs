@@ -15,10 +15,10 @@ const EDGE_COEDGE: usize = 7;
 const LOOP_FACE: usize = 5;
 
 /// Whether the record is a `kind` record, directly or as the first record of
-/// the history snapshot that the `End-of-ASM-History-Section` name chain wraps.
+/// the history snapshot that a history-section name chain wraps.
 fn is_kind(record: &Record, kinds: &[&str]) -> bool {
     kinds.contains(&record.head())
-        || (record.name == "End-of-ASM-History-Section"
+        || (super::history_section(&record.name)
             && matches!(record.tokens.first(),
                 Some(Token::Ident(name)) if kinds.contains(&name.as_str())))
 }

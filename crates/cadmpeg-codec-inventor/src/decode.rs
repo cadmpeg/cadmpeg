@@ -45,11 +45,11 @@ use crate::native::ufrx::{
 };
 use crate::native::{
     ActiveCarrierRecord, AssemblyGroundingRecord, AssemblyOccurrenceRecord,
-    AssemblyPlacementRecord, AssemblyPlacementRecordWire, DatabaseIssueRecord, DatabaseRecord,
-    DesignViewRepresentationRecord, DesignViewVisibilityOffRecord, PropertyRecord,
-    PropertySectionRecord, PropertySetIssueRecord, PropertySetRecord, PropertyValueKind,
-    RevisionPayloadForm, RevisionRecord, SegmentRegistryRecord, StorageBandRecord,
-    StructuralIssueRecord, VersionTupleRecord,
+    AssemblyPlacementRecord, AssemblyPlacementRecordWire, ComponentInstanceRecord,
+    DatabaseIssueRecord, DatabaseRecord, DatabaseReferenceRecord, DesignViewRepresentationRecord,
+    DesignViewVisibilityOffRecord, PropertyRecord, PropertySectionRecord, PropertySetIssueRecord,
+    PropertySetRecord, PropertyValueKind, RevisionPayloadForm, RevisionRecord,
+    SegmentRegistryRecord, StorageBandRecord, StructuralIssueRecord, VersionTupleRecord,
 };
 use crate::property_set::{PropertySection, PropertySetState, PropertyValue};
 use crate::protein::ProteinState;
@@ -73,9 +73,19 @@ fn decode_container<'a>(
     let dialects = crate::dialect::layers(&matched, &container.rse.active_carrier)?;
     let mut assembly_inventory = crate::assembly::inventory(ctx, &container.rse)?;
     let mut presentation_inventory = crate::presentation::inventory(ctx, &container.rse)?;
-    let design_inventory = crate::design::inventory(ctx, &container.rse)?;
-    let sketch_inventory = crate::sketch::inventory(ctx, &container.rse)?;
-    let feature_inventory = crate::feature::inventory(ctx, &container.rse)?;
+    let mut design_inventory = crate::design::inventory(ctx, &container.rse)?;
+    let mut sketch_inventory = crate::sketch::inventory(ctx, &container.rse)?;
+    let mut feature_inventory = crate::feature::inventory(ctx, &container.rse)?;
+    // A record of a segment major version with class-offset words that does
+    // not parse keeps its stored bytes as a loss, not as a record issue.
+    let unparsed_derived_records = [
+        &mut design_inventory.issues,
+        &mut sketch_inventory.issues,
+        &mut feature_inventory.issues,
+    ]
+    .into_iter()
+    .map(|issues| crate::pmdc::class_offsets::take_derived_issues(&container.rse, issues))
+    .sum::<usize>();
     let mut ir = CadIr::empty();
     // Design projection derives only design-class records (features,
     // sketches, parameters) and the native records behind them, so a geometry
@@ -445,6 +455,29 @@ fn decode_container<'a>(
         .iter()
         .map(|grounding| AssemblyGroundingRecord::from_grounding(ctx, grounding))
         .collect::<Result<Vec<_>, CodecError>>()?;
+    let component_instances = assembly_inventory
+        .instances
+        .iter()
+        .map(|instance| ComponentInstanceRecord::from_instance(ctx, instance))
+        .collect::<Result<Vec<_>, CodecError>>()?;
+    let mut database_references = Vec::new();
+    for descriptor in &container.rse.databases {
+        let DatabaseState::Parsed(database) = &descriptor.state else {
+            continue;
+        };
+        let Some(extension) = &database.extension else {
+            continue;
+        };
+        for (ordinal, reference) in extension.references.iter().enumerate() {
+            database_references.push(DatabaseReferenceRecord::from_reference(
+                ctx,
+                descriptor.band.value(),
+                ordinal,
+                reference,
+                hex(&reference.database_id),
+            )?);
+        }
+    }
     let presentation_native =
         presentation_native_projection::project(ctx, &mut presentation_inventory)?;
     let pm_app_default_styles = presentation_native.default_styles;
@@ -460,19 +493,38 @@ fn decode_container<'a>(
     let active_design_view = ufrx
         .representation()
         .map(|representation| representation.active_design_view.as_str());
-    let assembly_projection = crate::assembly::project_occurrences(
-        ctx,
-        ufrx_occurrences,
-        external_references,
-        &assembly_occurrences,
-        &assembly_placements,
-        crate::assembly::OccurrenceStates {
-            active_design_view,
-            representations: &design_view_representations,
-            visibility_off: &design_view_visibility,
-            groundings: &assembly_groundings,
-        },
-    )?;
+    let record_ordinals = crate::rse::RecordReferenceTargets::from_records(
+        rse_records
+            .iter()
+            .map(|record| (record.token.as_str(), record.ordinal)),
+        &container.rse.segment_majors(),
+    );
+    // A document without `UFRxDoc` occurrences and with `AmRx` component
+    // instances keeps its occurrence table in those instances.
+    let assembly_projection = if ufrx_occurrences.is_empty() && !component_instances.is_empty() {
+        crate::assembly::project_component_instances(
+            ctx,
+            &component_instances,
+            &database_references,
+            &assembly_placements,
+            &assembly_groundings,
+        )?
+    } else {
+        crate::assembly::project_occurrences(
+            ctx,
+            ufrx_occurrences,
+            external_references,
+            &assembly_occurrences,
+            &assembly_placements,
+            crate::assembly::OccurrenceStates {
+                active_design_view,
+                representations: &design_view_representations,
+                visibility_off: &design_view_visibility,
+                groundings: &assembly_groundings,
+                record_ordinals: Some(&record_ordinals),
+            },
+        )?
+    };
     if let Some(root) = ir
         .model
         .product_definitions
@@ -513,6 +565,12 @@ fn decode_container<'a>(
     )?;
     namespace.set_arena(ctx, "design_view_visibility", &design_view_visibility)?;
     namespace.set_arena(ctx, "assembly_groundings", &assembly_groundings)?;
+    if !database_references.is_empty() {
+        namespace.set_arena(ctx, "database_references", &database_references)?;
+    }
+    if !component_instances.is_empty() {
+        namespace.set_arena(ctx, "component_instances", &component_instances)?;
+    }
     namespace.set_arena(ctx, "assembly_record_issues", &assembly_inventory.issues)?;
     namespace.set_arena(ctx, "pm_app_default_styles", &pm_app_default_styles)?;
     namespace.set_arena(ctx, "pm_app_rendering_styles", &pm_app_rendering_styles)?;
@@ -1160,6 +1218,28 @@ fn decode_container<'a>(
                 face.face.as_str()
             )));
         }
+        let unread_pmdc_records = container
+            .rse
+            .segments
+            .iter()
+            .filter_map(|segment| match &segment.bulk {
+                crate::rse::SegmentBulkState::Framed(bulk) => match &bulk.records {
+                    crate::rse::RecordFrameState::Framed(table) => Some(table.unread.len()),
+                    crate::rse::RecordFrameState::Unavailable(_) => None,
+                },
+                crate::rse::SegmentBulkState::Malformed(_) => None,
+            })
+            .sum::<usize>();
+        if unread_pmdc_records != 0 {
+            losses.push(InventorLossCode::RsePmDcRecordUnread.note(format!(
+                "Retained {unread_pmdc_records} PmDc record(s) of segment major versions 10 and 13 whose type has no class-offset layout; their stored bytes are not read."
+            )));
+        }
+        if unparsed_derived_records != 0 {
+            losses.push(InventorLossCode::RsePmDcRecordUnread.note(format!(
+                "Retained {unparsed_derived_records} PmDc record(s) of segment major versions 10 and 13 that do not parse without their class-offset words; their stored bytes are not read."
+            )));
+        }
         if !segment_pairs.is_empty() {
             losses.push(InventorLossCode::RseSegmentPairUntyped.note(format!(
                 "Retained {} structurally paired RSe segment(s) without record semantics.",
@@ -1490,64 +1570,62 @@ fn decode_container<'a>(
                 .loss(),
             );
         }
-        match &container.ufrx {
-            UfrxState::Parsed(_) if matches!(document_kind, DocumentKind::Assembly) => {
-                if !external_references.is_empty() {
-                    losses.push(InventorLossCode::AssemblyComponentExternal.note(format!(
-                        "Retained {} unresolved external component reference(s).",
-                        external_references.len()
-                    )));
-                }
-                losses.extend(nested_visibility_loss(assembly_projection.nested_hidden));
-                // An occurrence given up below has its one loss there.
-                let mut kept = assembly_projection
-                    .unresolved_placements
-                    .iter()
-                    .map(|(cause, count)| (*cause, count.get()))
-                    .collect::<BTreeMap<_, _>>();
-                for (_, cause) in &assembly_projection.unbuilt_placements {
-                    if let Some(count) = kept.get_mut(&cause.unresolved()) {
-                        if let Some(left) = count.checked_sub(1) {
-                            *count = left;
-                        }
-                    }
-                }
-                for (cause, count) in kept.into_iter().filter(|(_, count)| *count != 0) {
-                    losses.push(
-                        InventorLossCode::AssemblyPlacementNotTransferred.note(format!(
-                            "Could not transfer {count} assembly occurrence placement(s): {}.",
-                            cause.description()
-                        )),
-                    );
-                }
-                let placed = assembly_placements
-                    .iter()
-                    .map(|placement| placement.occurrence_id)
-                    .collect::<std::collections::HashSet<_>>();
-                let mut rejected = Vec::new();
-                for placement in &assembly_inventory.placements {
-                    if placed.contains(&placement.occurrence_id) {
-                        continue;
-                    }
-                    let Some(frame) = rse_record_frame(
-                        container,
-                        &placement.segment_token,
-                        placement.record_ordinal,
-                    ) else {
-                        continue;
-                    };
-                    let part = rse_record_part(frame, ArenaClass::Model);
-                    rejected.push((placement.occurrence_id, part.id()?.into()));
-                }
-                losses.extend(crate::assembly::unbuilt_losses(
-                    &assembly_projection.unbuilt_placements,
-                    &rejected,
-                )?);
+        // The `UFRxDoc` tables, or the `RSeDb` reference table and the `AmRx`
+        // component instances, hold the occurrence table of an assembly.
+        let occurrence_table =
+            matches!(container.ufrx, UfrxState::Parsed(_)) || !component_instances.is_empty();
+        if occurrence_table && matches!(document_kind, DocumentKind::Assembly) {
+            let component_references = external_references.len() + database_references.len();
+            if component_references != 0 {
+                losses.push(InventorLossCode::AssemblyComponentExternal.note(format!(
+                    "Retained {component_references} unresolved external component reference(s)."
+                )));
             }
-            UfrxState::Absent
-            | UfrxState::Malformed { .. }
-            | UfrxState::Unsupported { .. }
-            | UfrxState::Parsed(_) => {}
+            losses.extend(nested_visibility_loss(assembly_projection.nested_hidden));
+            // An occurrence given up below has its one loss there.
+            let mut kept = assembly_projection
+                .unresolved_placements
+                .iter()
+                .map(|(cause, count)| (*cause, count.get()))
+                .collect::<BTreeMap<_, _>>();
+            for (_, cause) in &assembly_projection.unbuilt_placements {
+                if let Some(count) = kept.get_mut(&cause.unresolved()) {
+                    if let Some(left) = count.checked_sub(1) {
+                        *count = left;
+                    }
+                }
+            }
+            for (cause, count) in kept.into_iter().filter(|(_, count)| *count != 0) {
+                losses.push(
+                    InventorLossCode::AssemblyPlacementNotTransferred.note(format!(
+                        "Could not transfer {count} assembly occurrence placement(s): {}.",
+                        cause.description()
+                    )),
+                );
+            }
+            let placed = assembly_placements
+                .iter()
+                .map(|placement| placement.occurrence_id)
+                .collect::<std::collections::HashSet<_>>();
+            let mut rejected = Vec::new();
+            for placement in &assembly_inventory.placements {
+                if placed.contains(&placement.occurrence_id) {
+                    continue;
+                }
+                let Some(frame) = rse_record_frame(
+                    container,
+                    &placement.segment_token,
+                    placement.record_ordinal,
+                ) else {
+                    continue;
+                };
+                let part = rse_record_part(frame, ArenaClass::Model);
+                rejected.push((placement.occurrence_id, part.id()?.into()));
+            }
+            losses.extend(crate::assembly::unbuilt_losses(
+                &assembly_projection.unbuilt_placements,
+                &rejected,
+            )?);
         }
     }
     let preview_asset_count = ir.model.assets.len();
@@ -2244,7 +2322,7 @@ fn rse_record_part<'s>(
         "rse-record",
         (key, frame.ordinal),
         frame.payload_offset,
-        frame.payload.window(),
+        frame.stored().window(),
         holds,
     )
 }
@@ -2274,6 +2352,7 @@ fn rse_record_frame<'s, 'a>(
     let frame = table
         .records
         .iter()
+        .chain(&table.unread)
         .find(|record| record.ordinal == ordinal)?;
     Some((segment.pair.token.key(), frame))
 }

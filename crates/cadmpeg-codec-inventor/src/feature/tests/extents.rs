@@ -1759,3 +1759,13 @@ fn has_native_profile(operation: &Operation) -> bool {
         }
     )
 }
+
+#[test]
+fn extent_and_hole_form_type_values_follow_the_segment_major_version() {
+    for (major, extent) in [(10, 10), (13, 10), (15, 11), (21, 11), (22, 12), (31, 12)] {
+        assert_eq!(crate::feature::extent_type_value(major), extent, "{major}");
+    }
+    for (major, hole) in [(10, 2), (13, 3), (16, 3), (31, 3)] {
+        assert_eq!(crate::feature::hole_type_value(major), hole, "{major}");
+    }
+}
