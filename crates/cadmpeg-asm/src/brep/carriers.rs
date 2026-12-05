@@ -4,13 +4,14 @@
 //! The states of a history are record tables of one stream that share most
 //! of their records. A carrier decode reads the tokens of its record and the
 //! stream's subtype table, so a record that several tables hold decodes to
-//! the same carrier in each. [`StreamCarriers`] keeps each carrier that a
-//! table decodes, with the resource operations its decode made, and a later
-//! table takes it where its context accepts those operations. A context that
-//! does not accept them decodes the record again, so every table decodes
+//! the same carrier in each. [`StreamCarriers`] keeps each carrier that the
+//! last table decodes or takes, with the resource operations its decode
+//! made, and the next table takes it where its context accepts those
+//! operations. A table decodes again each record whose carrier is not kept
+//! or whose operations its context does not accept, so every table decodes
 //! with the outputs and the charges of its own decode.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
@@ -29,6 +30,7 @@ use crate::sab::Token;
 /// records of its record tables.
 pub struct StreamCarriers<'t> {
     table: &'t SubtypeTable,
+    tables: Cell<u64>,
     procedural_surfaces: Decoded<DecodedProceduralSurface>,
     surface_caches: Decoded<NurbsSurface>,
     procedural_curves: Decoded<DecodedProceduralCurve>,
@@ -43,6 +45,7 @@ impl<'t> StreamCarriers<'t> {
     pub fn new(table: &'t SubtypeTable) -> Self {
         Self {
             table,
+            tables: Cell::new(0),
             procedural_surfaces: Decoded::default(),
             surface_caches: Decoded::default(),
             procedural_curves: Decoded::default(),
@@ -56,6 +59,26 @@ impl<'t> StreamCarriers<'t> {
     #[must_use]
     pub fn table(&self) -> &'t SubtypeTable {
         self.table
+    }
+
+    /// Drop the carriers that the last decoded record table did not decode
+    /// or take, and start the next table.
+    pub fn end_table(&self) {
+        let table = self.tables.get();
+        self.procedural_surfaces.keep(table);
+        self.surface_caches.keep(table);
+        self.procedural_curves.keep(table);
+        self.cacheless_curves.keep(table);
+        self.isolines.keep(table);
+        self.pcurves.keep(table);
+        self.tables.set(table + 1);
+    }
+
+    fn decoded<T>(&self, decoded: &'t Decoded<T>) -> Shared<'t, T> {
+        Shared {
+            decoded,
+            table: self.tables.get(),
+        }
     }
 }
 
@@ -75,7 +98,8 @@ impl CarrierDecodes<'_> {
         tokens: &Arc<[Token]>,
     ) -> Option<Result<DecodedProceduralSurface, CodecError>> {
         decode(
-            self.shared.map(|shared| &shared.procedural_surfaces),
+            self.shared
+                .map(|shared| shared.decoded(&shared.procedural_surfaces)),
             ctx,
             (tokens, 0),
             || {
@@ -92,7 +116,8 @@ impl CarrierDecodes<'_> {
         tokens: &Arc<[Token]>,
     ) -> Option<Result<NurbsSurface, CodecError>> {
         decode(
-            self.shared.map(|shared| &shared.surface_caches),
+            self.shared
+                .map(|shared| shared.decoded(&shared.surface_caches)),
             ctx,
             (tokens, 0),
             || crate::nurbs::core::surface_cache_resolving_refs(ctx, tokens, self.table),
@@ -105,7 +130,8 @@ impl CarrierDecodes<'_> {
         tokens: &Arc<[Token]>,
     ) -> Option<Result<DecodedProceduralCurve, CodecError>> {
         decode(
-            self.shared.map(|shared| &shared.procedural_curves),
+            self.shared
+                .map(|shared| shared.decoded(&shared.procedural_curves)),
             ctx,
             (tokens, 0),
             || crate::nurbs::proc_curve::procedural_curve_resolving_refs(ctx, tokens, self.table),
@@ -118,7 +144,8 @@ impl CarrierDecodes<'_> {
         tokens: &Arc<[Token]>,
     ) -> Option<Result<HelixDefinition, CodecError>> {
         decode(
-            self.shared.map(|shared| &shared.cacheless_curves),
+            self.shared
+                .map(|shared| shared.decoded(&shared.cacheless_curves)),
             ctx,
             (tokens, 0),
             || {
@@ -135,7 +162,7 @@ impl CarrierDecodes<'_> {
         tokens: &Arc<[Token]>,
     ) -> Option<Result<NurbsCurve, CodecError>> {
         decode(
-            self.shared.map(|shared| &shared.isolines),
+            self.shared.map(|shared| shared.decoded(&shared.isolines)),
             ctx,
             (tokens, 0),
             || crate::nurbs::proc_curve::par_int_cur_isoline(ctx, tokens, Some(self.table)),
@@ -151,7 +178,7 @@ impl CarrierDecodes<'_> {
         selector: i64,
     ) -> Option<Result<(PcurveNurbs, bool), CodecError>> {
         decode(
-            self.shared.map(|shared| &shared.pcurves),
+            self.shared.map(|shared| shared.decoded(&shared.pcurves)),
             ctx,
             (tokens, selector),
             || {
@@ -186,10 +213,12 @@ impl Hash for Record {
     }
 }
 
-/// What one decode gave and the resource operations it made.
+/// What one decode gave, the resource operations it made, and the last
+/// record table that decoded or took it.
 struct Kept<T> {
     value: Option<T>,
     trace: DecodeTrace,
+    table: u64,
 }
 
 /// The decodes of one kind of carrier, by record and selector.
@@ -201,27 +230,46 @@ impl<T> Default for Decoded<T> {
     }
 }
 
+impl<T> Decoded<T> {
+    fn keep(&self, table: u64) {
+        self.0.borrow_mut().retain(|_, kept| kept.table == table);
+    }
+}
+
+/// The decodes of one kind of carrier, shared with the record table `table`.
+struct Shared<'a, T> {
+    decoded: &'a Decoded<T>,
+    table: u64,
+}
+
+impl<T> Clone for Shared<'_, T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> Copy for Shared<'_, T> {}
+
 /// What `run` gives for the record `tokens` and selector of `key`, taken
 /// from `decoded` where `ctx` accepts the resource operations of the decode
 /// that gave it. An error, and a decode that a limit refuses, are not kept.
 fn decode<T: Clone>(
-    decoded: Option<&Decoded<T>>,
+    shared: Option<Shared<'_, T>>,
     ctx: &DecodeContext<'_>,
     (tokens, selector): (&Arc<[Token]>, i64),
     run: impl FnOnce() -> Option<Result<T, CodecError>>,
 ) -> Option<Result<T, CodecError>> {
-    let Some(decoded) = decoded else {
+    let Some(Shared { decoded, table }) = shared else {
         return run();
     };
     let key = Record {
         tokens: Arc::clone(tokens),
         selector,
     };
-    let reused = decoded
-        .0
-        .borrow()
-        .get(&key)
-        .map(|kept| ctx.accept_trace(&kept.trace).then(|| kept.value.clone()));
+    let reused = decoded.0.borrow_mut().get_mut(&key).map(|kept| {
+        kept.table = table;
+        ctx.accept_trace(&kept.trace).then(|| kept.value.clone())
+    });
     match reused {
         Some(Some(value)) => return value.map(Ok),
         Some(None) => return run(),
@@ -239,6 +287,7 @@ fn decode<T: Clone>(
             Kept {
                 value: value.clone(),
                 trace,
+                table,
             },
         );
     }

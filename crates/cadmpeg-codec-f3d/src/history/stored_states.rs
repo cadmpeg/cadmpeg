@@ -406,14 +406,16 @@ impl StateDecoder<'_> {
         else {
             return Ok(Err("its record table is incomplete".to_owned()));
         };
-        let brep = match crate::brep::decode_state(
+        let decoded = crate::brep::decode_state(
             ctx,
             &table,
             self.blob.bytes,
             self.header,
             &self.carriers,
             self.blob.stream,
-        ) {
+        );
+        self.carriers.end_table();
+        let brep = match decoded {
             Ok(brep) => brep,
             Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
             Err(error) => return Ok(Err(format!("its record table does not decode: {error}"))),
