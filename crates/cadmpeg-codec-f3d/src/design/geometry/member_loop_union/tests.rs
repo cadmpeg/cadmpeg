@@ -285,28 +285,30 @@ fn hole_crossing_the_split_is_refused() {
 }
 
 #[test]
-fn mixed_curve_rings_refuse_before_spending_the_shared_arrangement_budget() {
+fn ellipse_rings_refuse_before_spending_the_shared_arrangement_budget() {
     let (sketch, mut entities, members) = divided_rectangle();
-    let circle = SketchEntity::new(
-        SketchEntityId::mint("synthetic:test:id#circle").unwrap(),
+    let ellipse = SketchEntity::new(
+        SketchEntityId::mint("synthetic:test:id#ellipse").unwrap(),
         sketch.id.clone(),
-        SketchGeometry::circle(
-            Point2::new(1.0, 1.0),
-            cadmpeg_ir::scalar::Length::new(0.25).unwrap(),
-        )
-        .unwrap(),
+        SketchGeometry::Curve(PlanarCurve::Ellipse {
+            center: cadmpeg_ir::units::FinitePoint2::new(Point2::new(1.0, 1.0)).unwrap(),
+            major: cadmpeg_ir::units::UnitVector2::new([1.0, 0.0]).unwrap(),
+            radii: [0.25, 0.125]
+                .map(|radius| cadmpeg_ir::scalar::PositiveLength::new(radius).unwrap()),
+            range: None,
+        }),
     );
     let rings = vec![
         members.into_iter().map(|member| (member, [1, 1])).collect(),
         vec![(
             SketchEntityUse {
-                entity: circle.id().clone(),
+                entity: ellipse.id().clone(),
                 reversed: false,
             },
             [1, 1],
         )],
     ];
-    entities.push(circle);
+    entities.push(ellipse);
     let work = ProfileGeometryWork::with_arrangement_work(1);
     assert!(crate::test_support::with_decode_context(|ctx| {
         resolve_rings(&sketch, &entities, &rings, LOOP_UNION_TOLERANCE, &work, ctx)
@@ -314,4 +316,528 @@ fn mixed_curve_rings_refuse_before_spending_the_shared_arrangement_budget() {
     .unwrap()
     .is_none());
     assert!(work.arrangement.charge_by(1));
+}
+
+/// Two concentric circles joined by two radial lines on the u axis, with a
+/// divider across the upper half. The arrangement of the four named curves
+/// has two faces, the upper and the lower half annulus, and each holds every
+/// named curve.
+fn divided_half_annuli() -> (Sketch, Vec<SketchEntity>) {
+    let (sketch, _, _) = divided_rectangle();
+    let entity = |name: &str, geometry| {
+        SketchEntity::new(
+            SketchEntityId::mint(format!("synthetic:test:id#{name}")).unwrap(),
+            sketch.id.clone(),
+            geometry,
+        )
+    };
+    let circle = |radius| {
+        SketchGeometry::circle(
+            Point2::new(0.0, 0.0),
+            cadmpeg_ir::scalar::Length::new(radius).unwrap(),
+        )
+        .unwrap()
+    };
+    let line = |start, end| SketchGeometry::line(start, end).unwrap();
+    let entities = vec![
+        entity("outer", circle(2.0)),
+        entity("left", line(Point2::new(-2.0, 0.0), Point2::new(-1.0, 0.0))),
+        entity("inner", circle(1.0)),
+        entity("right", line(Point2::new(1.0, 0.0), Point2::new(2.0, 0.0))),
+        entity(
+            "divider",
+            line(Point2::new(0.0, 1.0), Point2::new(0.0, 2.0)),
+        ),
+    ];
+    (sketch, entities)
+}
+
+fn half_annulus(
+    sketch: &Sketch,
+    entities: &[SketchEntity],
+    members: [(bool, [u32; 2]); 4],
+) -> Option<Vec<SketchProfileRegion>> {
+    let program = entities[..4]
+        .iter()
+        .zip(members)
+        .map(|(entity, (reversed, fields))| {
+            (
+                SketchEntityUse {
+                    entity: entity.id().clone(),
+                    reversed,
+                },
+                fields,
+            )
+        })
+        .collect::<Vec<_>>();
+    crate::test_support::with_decode_context(|ctx| {
+        resolve(
+            sketch,
+            entities,
+            &program,
+            LOOP_UNION_TOLERANCE,
+            &ProfileGeometryWork::new(),
+            ctx,
+        )
+    })
+    .unwrap()
+}
+
+/// The midpoint angles of the circle uses of each region's exterior.
+fn circle_use_midpoints(regions: &[SketchProfileRegion], circles: &[&SketchEntityId]) -> Vec<f64> {
+    regions
+        .iter()
+        .flat_map(|region| {
+            let SketchProfileRegion::Trimmed { outer_boundary, .. } = region else {
+                panic!("trimmed region");
+            };
+            outer_boundary.iter()
+        })
+        .filter(|use_| circles.contains(&&use_.entity))
+        .map(|use_| {
+            let [start, end] = use_.parameter_range.endpoints();
+            f64::midpoint(start, end).rem_euclid(std::f64::consts::TAU)
+        })
+        .collect()
+}
+
+#[test]
+fn traversal_directions_select_one_of_two_half_annuli_with_the_named_curves() {
+    let (sketch, entities) = divided_half_annuli();
+    let circles = [entities[0].id(), entities[2].id()];
+    let upper = half_annulus(
+        &sketch,
+        &entities,
+        [
+            (false, [1, 2]),
+            (false, [1, 1]),
+            (true, [1, 2]),
+            (false, [1, 1]),
+        ],
+    )
+    .unwrap();
+    assert_eq!(upper.len(), 2);
+    let midpoints = circle_use_midpoints(&upper, &circles);
+    assert_eq!(midpoints.len(), 4);
+    assert!(midpoints
+        .iter()
+        .all(|angle| *angle > 0.0 && *angle < std::f64::consts::PI));
+
+    let lower = half_annulus(
+        &sketch,
+        &entities,
+        [
+            (false, [2, 2]),
+            (true, [1, 1]),
+            (true, [2, 2]),
+            (true, [1, 1]),
+        ],
+    )
+    .unwrap();
+    assert_eq!(lower.len(), 1);
+    let midpoints = circle_use_midpoints(&lower, &circles);
+    assert_eq!(midpoints.len(), 2);
+    assert!(midpoints
+        .iter()
+        .all(|angle| *angle > std::f64::consts::PI && *angle < std::f64::consts::TAU));
+}
+
+#[test]
+fn circle_piece_words_that_name_the_other_half_annulus_stay_native() {
+    let (sketch, entities) = divided_half_annuli();
+    assert!(half_annulus(
+        &sketch,
+        &entities,
+        [
+            (false, [2, 2]),
+            (false, [1, 1]),
+            (true, [2, 2]),
+            (false, [1, 1])
+        ],
+    )
+    .is_none());
+}
+
+/// The member uses of one ring with their piece ordinals and counts.
+type MemberRing = Vec<(SketchEntityUse, [u32; 2])>;
+
+/// One ring per `(center u, radius)`: the upper and the lower semicircle,
+/// each named once.
+fn circle_rings(circles: &[(f64, f64)]) -> (Sketch, Vec<SketchEntity>, Vec<MemberRing>) {
+    phased_circle_rings(
+        &circles
+            .iter()
+            .map(|(center, radius)| (Point2::new(*center, 0.0), *radius, 0.0))
+            .collect::<Vec<_>>(),
+    )
+}
+
+/// One ring per `(center, radius, phase)`: the semicircles from `phase` to
+/// `phase + PI` and from `phase + PI` to `phase + TAU`, each named once.
+fn phased_circle_rings(
+    circles: &[(Point2, f64, f64)],
+) -> (Sketch, Vec<SketchEntity>, Vec<MemberRing>) {
+    use cadmpeg_ir::scalar::{Angle, Length};
+    use std::f64::consts::{PI, TAU};
+    let (sketch, _, _) = divided_rectangle();
+    let mut entities = Vec::new();
+    let mut rings = Vec::new();
+    for (index, (center, radius, phase)) in circles.iter().enumerate() {
+        let mut ring = Vec::new();
+        for (half, [start, end]) in [[0.0, PI], [PI, TAU]]
+            .map(|range| range.map(|angle| phase + angle))
+            .into_iter()
+            .enumerate()
+        {
+            let entity = SketchEntity::new(
+                SketchEntityId::mint(format!("synthetic:test:id#circle-{index}-{half}")).unwrap(),
+                sketch.id.clone(),
+                SketchGeometry::arc(
+                    *center,
+                    Length::new(*radius).unwrap(),
+                    Angle::new(start).unwrap(),
+                    Angle::new(end).unwrap(),
+                )
+                .unwrap(),
+            );
+            ring.push((
+                SketchEntityUse {
+                    entity: entity.id().clone(),
+                    reversed: false,
+                },
+                [1, 1],
+            ));
+            entities.push(entity);
+        }
+        rings.push(ring);
+    }
+    (sketch, entities, rings)
+}
+
+#[test]
+fn a_circle_ring_around_a_circle_ring_selects_one_region_with_that_hole() {
+    let (sketch, entities, rings) = circle_rings(&[(0.0, 2.0), (0.0, 1.0)]);
+    let regions = crate::test_support::with_decode_context(|ctx| {
+        resolve_rings(
+            &sketch,
+            &entities,
+            &rings,
+            LOOP_UNION_TOLERANCE,
+            &ProfileGeometryWork::new(),
+            ctx,
+        )
+    })
+    .unwrap()
+    .unwrap();
+    let [SketchProfileRegion::Trimmed {
+        outer_boundary,
+        hole_boundaries,
+    }] = regions.as_slice()
+    else {
+        panic!("one trimmed region");
+    };
+    let outer = [entities[0].id(), entities[1].id()];
+    let inner = [entities[2].id(), entities[3].id()];
+    assert_eq!(outer_boundary.len(), 2);
+    assert!(outer_boundary
+        .iter()
+        .all(|use_| outer.contains(&&use_.entity)));
+    assert_eq!(hole_boundaries.len(), 1);
+    assert_eq!(hole_boundaries[0].len(), 2);
+    assert!(hole_boundaries[0]
+        .iter()
+        .all(|use_| inner.contains(&&use_.entity)));
+}
+
+#[test]
+fn circle_rings_in_disjoint_boxes_decline_without_containment_work() {
+    let (sketch, entities, rings) = circle_rings(&[(0.0, 1.0), (5.0, 1.0)]);
+    let work = ProfileGeometryWork::new();
+    let rings_only = ProfileGeometryWork::new();
+    crate::test_support::with_decode_context(|ctx| {
+        assert!(
+            resolve_rings(&sketch, &entities, &rings, LOOP_UNION_TOLERANCE, &work, ctx)?.is_none()
+        );
+        for (selected, program) in entities.chunks(2).zip(&rings) {
+            assert!(resolve(
+                &sketch,
+                selected,
+                program,
+                LOOP_UNION_TOLERANCE,
+                &rings_only,
+                ctx
+            )?
+            .is_some());
+            assert!(curve_arrangement_faces(
+                &sketch,
+                selected,
+                LOOP_UNION_TOLERANCE,
+                &rings_only,
+                ctx,
+                true
+            )?
+            .is_some());
+        }
+        Ok::<_, CodecError>(())
+    })
+    .unwrap();
+    assert!(!work.arrangement_skipped.get());
+    assert_eq!(
+        work.arrangement.consumed(),
+        rings_only.arrangement.consumed()
+    );
+}
+
+/// The regions that `rings` select from `entities`.
+fn ring_regions(
+    sketch: &Sketch,
+    entities: &[SketchEntity],
+    rings: &[MemberRing],
+    work: &ProfileGeometryWork,
+) -> Option<Vec<SketchProfileRegion>> {
+    crate::test_support::with_decode_context(|ctx| {
+        resolve_rings(sketch, entities, rings, LOOP_UNION_TOLERANCE, work, ctx)
+    })
+    .unwrap()
+}
+
+/// The one region of `regions`, with the curves of its exterior and of each
+/// hole.
+fn one_region_curves(regions: &[SketchProfileRegion]) -> (Vec<String>, Vec<Vec<String>>) {
+    let [SketchProfileRegion::Trimmed {
+        outer_boundary,
+        hole_boundaries,
+    }] = regions
+    else {
+        panic!("one trimmed region");
+    };
+    let curves = |uses: &[crate::design::profiles::SketchProfileBoundaryUse]| {
+        let mut curves = uses
+            .iter()
+            .map(|use_| use_.entity.as_str().to_owned())
+            .collect::<Vec<_>>();
+        curves.sort_unstable();
+        curves.dedup();
+        curves
+    };
+    let mut holes = hole_boundaries
+        .iter()
+        .map(|hole| curves(hole))
+        .collect::<Vec<_>>();
+    holes.sort_unstable();
+    (curves(outer_boundary), holes)
+}
+
+/// The curve names of ring `index` of `circle_rings`.
+fn ring_curves(index: usize) -> Vec<String> {
+    (0..2)
+        .map(|half| format!("synthetic:test:id#circle-{index}-{half}"))
+        .collect()
+}
+
+/// The arrangement work that resolving each ring alone and building its
+/// faces spends, and the polyline length of each ring's face.
+fn ring_work(
+    sketch: &Sketch,
+    entities: &[SketchEntity],
+    rings: &[MemberRing],
+) -> (usize, Vec<usize>) {
+    let work = ProfileGeometryWork::new();
+    let lengths = crate::test_support::with_decode_context(|ctx| {
+        rings
+            .iter()
+            .map(|program| {
+                let selected = entities
+                    .iter()
+                    .filter(|entity| program.iter().any(|(use_, _)| &use_.entity == entity.id()))
+                    .cloned()
+                    .collect::<Vec<_>>();
+                assert!(
+                    resolve(sketch, &selected, program, LOOP_UNION_TOLERANCE, &work, ctx)?
+                        .is_some()
+                );
+                let faces = curve_arrangement_faces(
+                    sketch,
+                    &selected,
+                    LOOP_UNION_TOLERANCE,
+                    &work,
+                    ctx,
+                    true,
+                )?
+                .unwrap();
+                Ok::<_, CodecError>(faces[0].polyline.len())
+            })
+            .collect::<Result<Vec<_>, _>>()
+    })
+    .unwrap();
+    (work.arrangement.consumed(), lengths)
+}
+
+/// One ring per `(center u, radius)`: one full circle, named once.
+fn full_circle_rings(circles: &[(f64, f64)]) -> (Sketch, Vec<SketchEntity>, Vec<MemberRing>) {
+    let (sketch, _, _) = divided_rectangle();
+    let mut entities = Vec::new();
+    let mut rings = Vec::new();
+    for (index, (center, radius)) in circles.iter().enumerate() {
+        let entity = SketchEntity::new(
+            SketchEntityId::mint(format!("synthetic:test:id#full-circle-{index}")).unwrap(),
+            sketch.id.clone(),
+            SketchGeometry::circle(
+                Point2::new(*center, 0.0),
+                cadmpeg_ir::scalar::Length::new(*radius).unwrap(),
+            )
+            .unwrap(),
+        );
+        rings.push(vec![(
+            SketchEntityUse {
+                entity: entity.id().clone(),
+                reversed: false,
+            },
+            [1, 1],
+        )]);
+        entities.push(entity);
+    }
+    (sketch, entities, rings)
+}
+
+#[test]
+fn a_lone_circle_ring_selects_its_disk() {
+    let (sketch, entities, rings) = full_circle_rings(&[(0.0, 1.0)]);
+    let regions = crate::test_support::with_decode_context(|ctx| {
+        resolve(
+            &sketch,
+            &entities,
+            &rings[0],
+            LOOP_UNION_TOLERANCE,
+            &ProfileGeometryWork::new(),
+            ctx,
+        )
+    })
+    .unwrap()
+    .unwrap();
+    let [SketchProfileRegion::Trimmed {
+        outer_boundary,
+        hole_boundaries,
+    }] = regions.as_slice()
+    else {
+        panic!("one trimmed region");
+    };
+    assert!(hole_boundaries.is_empty());
+    let turn = outer_boundary
+        .iter()
+        .map(|use_| {
+            assert_eq!(&use_.entity, entities[0].id());
+            let [start, end] = use_.parameter_range.endpoints();
+            (end - start).abs()
+        })
+        .sum::<f64>();
+    assert!((turn - std::f64::consts::TAU).abs() < LOOP_UNION_TOLERANCE);
+}
+
+#[test]
+fn a_lone_circle_ring_inside_a_lone_circle_ring_is_its_hole() {
+    for inner_center in [0.0, 0.5] {
+        let (sketch, entities, rings) = full_circle_rings(&[(0.0, 2.0), (inner_center, 1.0)]);
+        let regions =
+            ring_regions(&sketch, &entities, &rings, &ProfileGeometryWork::new()).unwrap();
+        let (outer, holes) = one_region_curves(&regions);
+        assert_eq!(outer, [entities[0].id().as_str()]);
+        assert_eq!(holes, [[entities[1].id().as_str()]]);
+    }
+}
+
+#[test]
+fn a_lone_circle_ring_traversed_clockwise_stays_native() {
+    let (sketch, entities, mut rings) = full_circle_rings(&[(0.0, 1.0)]);
+    rings[0][0].0.reversed = true;
+    assert!(crate::test_support::with_decode_context(|ctx| {
+        resolve(
+            &sketch,
+            &entities,
+            &rings[0],
+            LOOP_UNION_TOLERANCE,
+            &ProfileGeometryWork::new(),
+            ctx,
+        )
+    })
+    .unwrap()
+    .is_none());
+}
+
+#[test]
+fn a_refused_exterior_containment_charge_stays_native() {
+    let (sketch, entities, rings) = circle_rings(&[(0.0, 2.0), (0.0, 1.0)]);
+    let (rings_only, _) = ring_work(&sketch, &entities, &rings);
+    let work = ProfileGeometryWork::with_arrangement_work(rings_only);
+    assert!(ring_regions(&sketch, &entities, &rings, &work).is_none());
+    assert!(work.arrangement_skipped.get());
+}
+
+/// An exterior ring of radius 4 at the origin around two unit hole rings at
+/// `left` and `right`.
+fn two_hole_rings(left: Point2, right: Point2) -> (Sketch, Vec<SketchEntity>, Vec<MemberRing>) {
+    phased_circle_rings(&[
+        (Point2::new(0.0, 0.0), 4.0, 0.0),
+        (left, 1.0, 0.0),
+        (right, 1.0, 0.0),
+    ])
+}
+
+#[test]
+fn disjoint_hole_rings_are_holes_of_one_region() {
+    for (left, right) in [
+        (Point2::new(-2.0, 0.0), Point2::new(2.0, 0.0)),
+        (Point2::new(-0.8, -0.8), Point2::new(0.8, 0.8)),
+    ] {
+        let (sketch, entities, rings) = two_hole_rings(left, right);
+        let work = ProfileGeometryWork::new();
+        let regions = ring_regions(&sketch, &entities, &rings, &work).unwrap();
+        let (outer, holes) = one_region_curves(&regions);
+        assert_eq!(outer, ring_curves(0));
+        assert_eq!(holes, [ring_curves(1), ring_curves(2)]);
+        assert!(!work.arrangement_skipped.get());
+    }
+}
+
+#[test]
+fn overlapping_or_nested_hole_rings_stay_native() {
+    let overlapping = two_hole_rings(Point2::new(-0.5, 0.0), Point2::new(0.5, 0.0));
+    let nested = phased_circle_rings(&[
+        (Point2::new(0.0, 0.0), 4.0, 0.0),
+        (Point2::new(0.0, 0.0), 2.0, 0.0),
+        (Point2::new(0.0, 0.0), 1.0, 0.0),
+    ]);
+    for (sketch, entities, rings) in [overlapping, nested] {
+        let work = ProfileGeometryWork::new();
+        assert!(ring_regions(&sketch, &entities, &rings, &work).is_none());
+        assert!(!work.arrangement_skipped.get());
+    }
+}
+
+#[test]
+fn a_refused_hole_pair_charge_stays_native() {
+    let (sketch, entities, rings) = two_hole_rings(Point2::new(-0.8, -0.8), Point2::new(0.8, 0.8));
+    let (rings_only, lengths) = ring_work(&sketch, &entities, &rings);
+    let exterior = 2 * lengths[0] * (lengths[1] + lengths[2]);
+    let work = ProfileGeometryWork::with_arrangement_work(rings_only + exterior);
+    assert!(ring_regions(&sketch, &entities, &rings, &work).is_none());
+    assert!(work.arrangement_skipped.get());
+}
+
+#[test]
+fn a_hole_ring_that_crosses_a_chord_of_the_exterior_ring_is_its_hole() {
+    let theta = std::f64::consts::PI / 512.0;
+    let center = 0.999_999;
+    let (sketch, entities, rings) = phased_circle_rings(&[
+        (Point2::new(0.0, 0.0), 2.0, 0.0),
+        (
+            Point2::new(center * theta.cos(), center * theta.sin()),
+            1.0,
+            theta,
+        ),
+    ]);
+    let regions = ring_regions(&sketch, &entities, &rings, &ProfileGeometryWork::new()).unwrap();
+    let (outer, holes) = one_region_curves(&regions);
+    assert_eq!(outer, ring_curves(0));
+    assert_eq!(holes, [ring_curves(1)]);
 }
