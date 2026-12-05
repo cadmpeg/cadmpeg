@@ -1540,3 +1540,11 @@ The other axis-parallel support frames include the frames of those families whos
 **Known.** The retained source image, decoded again, isolates each changed record by its id. The patch writes each edit into the record of its feature and refuses the document as a whole. The refusal names a record for some edits and names no record for others. When both paths refuse, the writer writes the stored part and charges one `export:edit.dropped` loss per arena, which names each record that the document adds, removes or edits.
 
 **Need.** For each edit kind that the patch refuses, a write of the decoded source with that edit only and every other edit restored to its stored state, which shows whether the patch writes the other edits. A refusal that names the record which causes it lets the writer restore that record and write the rest.
+
+### EV-88. Compact mate-list class map
+
+**Question.** Which class-map count precedes a compact mate list?
+
+**Known.** The compact header holds a u16 mate count. A new-class tag follows it. It carries no initial class-map count. Declared mate classes and their parameters remain readable. Class references need the preceding archive map.
+
+**Need.** Save an assembly with two coincident mates, add a distance mate, and compare the class declarations and references in the configuration and its mate list.

@@ -16670,3 +16670,19 @@ type = "bytes[14]"
 source = "spec"
 anchor = "which end with fourteen zero bytes after the version"
 value = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+[[record]]
+name = "mate_list_compact_header"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/assembly/mates.rs"
+kind = "byte"
+section = "11.3"
+anchor = "The compact list header holds only the u16 number of mates"
+size = 2
+endianness = "little"
+
+[[record.field]]
+name = "mate_count"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "The compact list header holds only the u16 number of mates"

@@ -428,13 +428,13 @@ fn a_record_without_the_operand_head_keeps_its_name_and_components() {
         panic!("one record");
     };
     assert_eq!(record.name, "Coincident1");
-    assert_eq!(record.suppressed, None);
+    assert_eq!(record.suppressed, Some(false));
     assert_eq!(record.alignment, None);
     assert_eq!(record.operand_count, None);
     assert_eq!(record.components.len(), 2);
     assert_eq!(
         mates.unread,
-        ["mate list 0 mate Coincident1: suppression, alignment and operand count"]
+        ["mate list 0 mate Coincident1: alignment and operand count"]
     );
 }
 
@@ -459,4 +459,66 @@ fn an_empty_list_and_a_cut_header_give_no_record() {
     let cut = read(&[0xc8, 0, 0]);
     assert_eq!(cut.records, Vec::new());
     assert_eq!(cut.unread, ["mate list 0: the header is cut short"]);
+}
+
+#[test]
+fn compact_empty_list_has_no_unread_header() {
+    let mates = read(&0_u16.to_le_bytes());
+    assert!(mates.records.is_empty());
+    assert!(mates.unread.is_empty());
+}
+
+#[test]
+fn compact_list_counts_declared_mates_and_keeps_parameters() {
+    let mut distance = mate(Class::New("moMateDistanceDim_c"), "Distance", 1);
+    distance.texts = vec!["left-1@Assembly", "right-1@Assembly"];
+    distance.value = Some(0.025);
+    distance.tail = distance_tail(1);
+    let bytes = list(1, &[distance]);
+    let mates = read(&bytes[4..]);
+    assert_eq!(mates.records.len(), 1);
+    assert_eq!(
+        mates.records[0]
+            .distance
+            .map(cadmpeg_ir::scalar::FiniteReal::get),
+        Some(25.0)
+    );
+    assert!(!mates
+        .unread
+        .iter()
+        .any(|note| note.contains("header counts")));
+}
+
+#[test]
+fn suppression_survives_an_unread_operand_head() {
+    let mut source = mate(Class::New("moMateCoincident"), "Coincident", 1);
+    source.suppressed = 1;
+    let mut bytes = list(1, &[source]);
+    let marker = 6
+        + class_tag(Class::New("moMateCoincident")).len()
+        + 2
+        + framed("Coincident").len()
+        + 163
+        + 2;
+    bytes[marker] = 2;
+    let mates = read(&bytes);
+    assert_eq!(mates.records.len(), 1);
+    assert_eq!(mates.records[0].suppressed, Some(true));
+    assert_eq!(mates.records[0].alignment, None);
+    assert!(mates
+        .unread
+        .iter()
+        .any(|note| note.ends_with("alignment and operand count")));
+}
+
+#[test]
+fn compact_list_count_survives_an_unread_mate_body() {
+    let mut bytes = 3_u16.to_le_bytes().to_vec();
+    bytes.extend(class_tag(Class::New("moMateCoincident")));
+    let mates = read(&bytes);
+    assert!(mates.records.is_empty());
+    assert_eq!(
+        mates.unread,
+        ["mate list 0: the header counts 3 mate(s) and 0 are found"]
+    );
 }
