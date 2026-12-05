@@ -173,6 +173,7 @@ pub(super) struct FaceNode {
     pub(super) front: Option<[u32; 3]>,
     /// Stored face sense marker.
     pub(super) sense: Sense,
+    pub(super) sense_valid: bool,
     /// Byte offset of the node tag.
     pub(super) offset: usize,
     /// First byte after the complete node.
@@ -967,9 +968,8 @@ fn parse_face_fields(bytes: &[u8], offset: usize, payload: usize) -> Option<Face
     at += 8;
     let refs = read_refs::<5>(bytes, &mut at)?;
     let sense = match *bytes.get(at)? {
-        0x2b => Sense::Forward,
         0x2d => Sense::Reversed,
-        _ => return None,
+        _ => Sense::Forward,
     };
     if refs[3] <= 1 {
         return None;
@@ -981,6 +981,7 @@ fn parse_face_fields(bytes: &[u8], offset: usize, payload: usize) -> Option<Face
         node_id,
         refs,
         front,
+        sense_valid: matches!(*bytes.get(at)?, b'+' | b'-'),
         sense,
         offset,
         end,
@@ -1293,6 +1294,18 @@ pub(super) fn scan_with_payload_exclusions(stream: &super::topology::ScopedBody<
     facts.shells.sort_by_key(|node| node.offset);
     facts.regions.sort_by_key(|node| node.offset);
     facts.faces.sort_by_key(|node| node.offset);
+    let valid_face_ranges: Vec<_> = facts
+        .faces
+        .iter()
+        .filter(|face| face.sense_valid)
+        .map(|face| face.offset..face.end)
+        .collect();
+    facts.faces.retain(|face| {
+        face.sense_valid
+            || !valid_face_ranges
+                .iter()
+                .any(|range| face.offset < range.end && range.start < face.end)
+    });
     facts
 }
 
@@ -2090,6 +2103,7 @@ mod tests {
                 node_id: 55,
                 refs: [1, 1, 1, 8, 12],
                 front: None,
+                sense_valid: true,
                 sense: Sense::Forward,
                 offset: 9,
                 end: 10,
@@ -2190,6 +2204,7 @@ mod tests {
                     node_id: 55,
                     refs: [1, 1, 1, 65_536, 12],
                     front: None,
+                    sense_valid: true,
                     sense: Sense::Forward,
                     offset: 7,
                     end: 8,
@@ -2199,6 +2214,7 @@ mod tests {
                     node_id: 56,
                     refs: [1, 1, 1, 8, 12],
                     front: None,
+                    sense_valid: true,
                     sense: Sense::Forward,
                     offset: 9,
                     end: 10,
@@ -2496,6 +2512,7 @@ mod tests {
             node_id: attr,
             refs: [next, 1, 1, 5, 1],
             front: None,
+            sense_valid: true,
             sense: Sense::Forward,
             offset: 0,
             end: 0,
@@ -2530,6 +2547,7 @@ mod tests {
             node_id: attr,
             refs: [next, 1, 1, 5, 1],
             front: None,
+            sense_valid: true,
             sense: Sense::Forward,
             offset: 0,
             end: 0,

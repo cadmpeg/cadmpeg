@@ -3666,6 +3666,37 @@ fn decode_graph_inner(
         },
         ..Brep::default()
     };
+    for face in &typed_facts.faces {
+        if !face.sense_valid {
+            out.losses.push(
+                crate::loss::SldprtLossCode::TopologyFaceSenseInvalid.note(format!(
+                    "FACE {} ownership sense is invalid; forward is assumed.",
+                    face.attr
+                )),
+            );
+        }
+        if let Some(bridge) = t.bridges().get(&face.attr) {
+            if face.sense_valid && bridge.sense_valid && face.sense != bridge.sense {
+                out.losses
+                    .push(
+                        crate::loss::SldprtLossCode::TopologyFaceSenseConflict.note(format!(
+                            "FACE {} senses disagree; bridge sense is retained.",
+                            face.attr
+                        )),
+                    );
+            }
+        }
+    }
+    for bridge in t.bridges().values() {
+        if !bridge.sense_valid {
+            out.losses.push(
+                crate::loss::SldprtLossCode::TopologyFaceSenseInvalid.note(format!(
+                    "FACE {} bridge sense is invalid; forward is assumed.",
+                    bridge.attr
+                )),
+            );
+        }
+    }
     if carriers.has_unvalidated_offset() {
         out.losses.push(crate::loss::SldprtLossCode::GeometryOffsetValidityUnresolved.note(
             "Offset records with unresolved validity, sense, distance, or support graphs retain opaque geometry.",
@@ -9800,6 +9831,8 @@ fn emit_curve(
 
 #[cfg(test)]
 mod tests {
+    mod node_sequence_face_sense;
+
     #[test]
     fn incomplete_brep_marker_decodes_empty() {
         let arena = cadmpeg_core::decode::DecodeArena::new();
@@ -10111,6 +10144,7 @@ mod tests {
             attr,
             sequence: 0,
             refs,
+            sense_valid: true,
             sense: Sense::Forward,
             attributes_head: None,
             offset: 0,
@@ -10918,24 +10952,67 @@ mod tests {
 
     #[test]
     fn stored_face_sense_reaches_cadir() {
+        use super::{topology, typed};
         use crate::layout::face_bare;
-
-        for (marker, expected) in [(b'+', Sense::Forward), (b'-', Sense::Reversed)] {
-            let mut body = crate::test_support::parasolid::triangle_body();
-            let at = body
-                .windows(4)
-                .position(|bytes| bytes == [0, 0x0e, 0, 10])
-                .expect("triangle FACE");
-            body[at + 2 + face_bare::SENSE] = marker;
-            with_test_context(|ctx| {
-                let decoded =
-                    super::decode_body(ctx, &body, &cadmpeg_ir::stream_name!("face-sense"), false)
-                        .expect("triangle decodes");
-                let [face] = decoded.faces.as_slice() else {
-                    panic!("one FACE");
-                };
-                assert_eq!(face.sense, expected);
-            });
+        for marker in [b'+', b'-', 0, b'?'] {
+            for ownership in [b'+', b'-', 0, b'?'] {
+                for reversed_support in [false, true] {
+                    let mut body = crate::test_support::parasolid::triangle_body();
+                    for (attr, next, previous) in
+                        [(30_u16, 31_u16, 32_u16), (31, 32, 30), (32, 30, 31)]
+                    {
+                        let tag = [0, 0x11, 0, u8::try_from(attr).unwrap()];
+                        let at = body.windows(4).position(|bytes| bytes == tag).unwrap();
+                        let refs = at + 2 + crate::layout::fin_bare::REFS;
+                        body[refs + 4..refs + 6].copy_from_slice(&next.to_be_bytes());
+                        body[refs + 6..refs + 8].copy_from_slice(&previous.to_be_bytes());
+                    }
+                    let at = body
+                        .windows(4)
+                        .position(|bytes| bytes == [0, 0x0e, 0, 10])
+                        .unwrap();
+                    body[at + 2 + face_bare::SENSE] = marker;
+                    let scoped = topology::ScopedBody::new(&body, false);
+                    let facts = typed::scan_with_payload_exclusions(&scoped);
+                    let end = facts.faces.iter().find(|face| face.attr == 10).unwrap().end;
+                    body[end - 1] = ownership;
+                    if reversed_support {
+                        let markers = super::super::bare_carrier_markers(&body, 0, 0x32);
+                        body[markers[0].1] = b'-';
+                    }
+                    with_test_context(|ctx| {
+                        let decoded = super::decode_body(
+                            ctx,
+                            &body,
+                            &cadmpeg_ir::stream_name!("face-sense"),
+                            false,
+                        )
+                        .unwrap();
+                        assert_eq!(decoded.faces.len(), 1);
+                        let reversed = (marker == b'-') ^ reversed_support;
+                        assert_eq!(
+                            decoded.faces[0].sense,
+                            if reversed {
+                                Sense::Reversed
+                            } else {
+                                Sense::Forward
+                            }
+                        );
+                        let valid = |value| matches!(value, b'+' | b'-');
+                        let conflict = valid(marker) && valid(ownership) && marker != ownership;
+                        let invalid = usize::from(!valid(marker)) + usize::from(!valid(ownership));
+                        let count = |code| {
+                            decoded
+                                .losses
+                                .iter()
+                                .filter(|note| note.code.local_code() == code)
+                                .count()
+                        };
+                        assert_eq!(count("topology.face-sense-conflict"), usize::from(conflict));
+                        assert_eq!(count("topology.face-sense-invalid"), invalid);
+                    });
+                }
+            }
         }
     }
 
@@ -11003,6 +11080,7 @@ mod tests {
                 node_id: 900,
                 refs: [1, 1, 49, 7, 8],
                 front: None,
+                sense_valid: true,
                 sense: Sense::Forward,
                 offset: 9,
                 end: 10,
@@ -11013,6 +11091,7 @@ mod tests {
             attr: 100,
             sequence: 0,
             refs: [1, 1, 49, 7, 8],
+            sense_valid: true,
             sense: Sense::Forward,
             attributes_head: None,
             offset: 11,

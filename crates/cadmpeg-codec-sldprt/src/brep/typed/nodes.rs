@@ -153,11 +153,12 @@ fn face(node: &impl NodeFields, body_offset: usize) -> Option<Read<FaceNode>> {
     let node_id = node.integer("node_id")?;
     let refs = node.pointers(["next", "previous", "loop", "shell", "surface"])?;
     let tolerance = node.real("tolerance")?;
-    let sense = match node.char("sense")? {
-        b'+' => Some(Sense::Forward),
-        b'-' => Some(Sense::Reversed),
-        _ => None,
-    };
+    let sense_valid = matches!(node.char("sense")?, b'+' | b'-');
+    let sense = Some(if node.char("sense")? == b'-' {
+        Sense::Reversed
+    } else {
+        Sense::Forward
+    });
     let (offset, end) = span(node, "sense", body_offset)?;
     let tolerance_admitted =
         node.is_null("tolerance")? || (tolerance.is_finite() && tolerance >= 0.0);
@@ -168,6 +169,7 @@ fn face(node: &impl NodeFields, body_offset: usize) -> Option<Read<FaceNode>> {
             node_id,
             refs,
             front: node.pointers(["next_front", "previous_front", "front_shell"]),
+            sense_valid,
             sense,
             offset,
             end,
