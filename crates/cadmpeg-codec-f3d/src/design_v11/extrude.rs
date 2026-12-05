@@ -751,7 +751,7 @@ fn assumptions(prologue: DesignExtrudePrologue, source: &Source<'_>, losses: &mu
     let feature = &source.feature;
     if crate::design::decode::scopes::extrude::assumes_tapered_through_all(prologue) {
         losses.push(F3dLossCode::FeatureExtrudeThroughAllControlsAssumed.note(format!(
-            "Extrude {feature} assumes target option 1 preserves both through-all terminations and the independent side taper angles, including the control-word-2 spelling."
+            "Extrude {feature} assumes target option 1 preserves both through-all terminations and the independent side taper angles, including the control-word-2 spelling (DR-1197)."
         )));
     }
 

@@ -20,6 +20,18 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 ## 1. Container, header, and design records
 
+### DR-1197. Control words of a tapered two-sided through-all Extrude
+
+**Question.** Do the two control words `2` or target option `1` change the through-all termination or the independent side taper laws?
+
+**Known.** The current reference-aware Extrude prologue stores direction `2` and first- and second-side extent words `4`. Relative to the first extent word, the tail stores a zero byte at `+4`, control word `2` at `+5`, target option `1` at `+9`, and the second extent word at `+13`. Two zero bytes at `+17` precede control word `2` at `+19`. A marked reference at `+23` names the `Side2TaperAngle` owner in the scope reference table. A zero byte at `+34` precedes sided measurement word `0` at `+35`. Nullable slot five before the first extent names the `TaperAngle` owner. Extent tag `4` means through all; the measurement word selects a two-sided reading. These tags do not state the effect of the two control words.
+
+**Need.** Controlled saves of a two-sided through-all Extrude with a fixed profile and fixed affected bodies. Vary the first and second taper angles independently through zero, equal, and unequal angles of both signs. Vary each available side termination control separately. Compare the two control words, target option, taper-owner references, termination groups, and resulting side faces to determine which controls change the termination or taper laws.
+
+**Conflict.** None.
+
+**Note.** The decoder assumes target option `1` and the control-word-`2` spelling preserve through-all termination on both sides and the independent side taper angles. It retains the target option as a native option and charges `feature.extrude-through-all-controls-assumed` for this reading.
+
 ### DR-1078. Island in the profile of an Intersect Extrude
 
 **Question.** Does the counted region selection of an Intersect Extrude ever name a face that encloses an island?
