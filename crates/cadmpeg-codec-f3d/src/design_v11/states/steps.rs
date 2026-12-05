@@ -51,6 +51,9 @@ pub(super) struct Steps {
     /// The step into each later target, in order, up to the first that is
     /// not read.
     pub(super) changes: Vec<Change>,
+    /// Its first change steps from the head into the head state with the
+    /// unnamed bodies of the head.
+    pub(super) unnamed: bool,
 }
 
 /// The records of a target that a step reads.
@@ -68,6 +71,12 @@ pub(super) struct Stepper<'c> {
     targets: Vec<Option<Want>>,
     /// The head state id of the history.
     head: Option<i64>,
+    /// The states keep the unnamed bodies of the head, so a target of the
+    /// head state that keeps no consumed body takes the records of the head
+    /// with them where they are read.
+    unnamed: bool,
+    /// The wants of the head state are all taken.
+    settled: bool,
     current: &'c Topology,
     /// The ids of the named entities of the current state.
     names: &'c HashSet<&'c str>,
@@ -100,6 +109,9 @@ impl Sink for Stepper<'_> {
     /// Takes the state `want`, or why it is not read, and steps into each
     /// target that the states read so far reach.
     fn state(&mut self, want: &Want, records: Result<StateRecords, String>) {
+        if Some(want.state) != self.head {
+            self.settled = true;
+        }
         if self.uses.contains_key(want) {
             self.pending.insert(want.clone(), records);
             self.advance();
@@ -108,11 +120,13 @@ impl Sink for Stepper<'_> {
 }
 
 impl<'c> Stepper<'c> {
-    /// A stepper along `targets` of a history whose head is `head` and whose
-    /// record ids begin with `space`.
+    /// A stepper along `targets` of a history whose head is `head`, whose
+    /// states keep the `unnamed` bodies of the head, and whose record ids
+    /// begin with `space`.
     pub(super) fn new(
         targets: Vec<Option<Want>>,
         head: Option<i64>,
+        unnamed: bool,
         current: &'c Topology,
         names: &'c HashSet<&'c str>,
         space: &'c str,
@@ -125,6 +139,8 @@ impl<'c> Stepper<'c> {
         Self {
             targets,
             head,
+            unnamed,
+            settled: false,
             current,
             names,
             uses,
@@ -146,8 +162,17 @@ impl<'c> Stepper<'c> {
         self.differs
     }
 
-    pub(super) fn finish(self) -> Steps {
+    /// The steps, once the walk has handed over every state it reads.
+    pub(super) fn finish(mut self) -> Steps {
+        if self.unnamed {
+            self.settled = true;
+            self.advance();
+        }
         Steps {
+            unnamed: self
+                .targets
+                .get(1)
+                .is_some_and(|target| target.is_some() && Some(target) == self.targets.first()),
             first: self.first,
             changes: self.changes,
         }
@@ -162,7 +187,16 @@ impl<'c> Stepper<'c> {
             let next = match &target {
                 None => Held::Empty,
                 Some(want) if Some(want.state) == self.head && want.consumed.is_empty() => {
-                    Held::Head
+                    if self.unnamed {
+                        match self.pending.remove(want) {
+                            Some(Ok(records)) => Held::State(Box::new(records)),
+                            Some(Err(_)) => Held::Head,
+                            None if self.settled => Held::Head,
+                            None => return,
+                        }
+                    } else {
+                        Held::Head
+                    }
                 }
                 Some(want) => match self.pending.remove(want) {
                     None => return,
