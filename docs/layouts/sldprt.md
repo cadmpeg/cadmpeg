@@ -2803,7 +2803,7 @@ Parsed by:
 | 0 | 2 | `class_token` | `u16` | little | spec | class token at `+0` |
 | 2 | 4 | `record_version` | `u32` | little | spec | u32 `2` at `+2` |
 | 6 | 2 | `flags` | `bytes[2]` | little | spec | `40 00` flags at `+6..+7` |
-| 104 | 16 | `component_marker` | `bytes[16]` | little | spec | component-path marker 104 bytes after the body start |
+| 104 | 16 | `component_marker` | `bytes[16]` | little | spec | has its component-path marker at `+104` |
 | 120 | 2 | `marker_tail` | `u16` | little | spec | zero marker tail at `+120..+121` |
 
 Unstated regions:
@@ -2824,7 +2824,7 @@ Parsed by:
 | 0 | 2 | `class_token` | `u16` | little | spec | class token at `+0` |
 | 2 | 4 | `record_version` | `u32` | little | spec | u32 `2` at `+2` |
 | 6 | 2 | `flags` | `bytes[2]` | little | spec | `40 00` flags at `+6..+7` |
-| 108 | 16 | `component_marker` | `bytes[16]` | little | spec | component-path marker 108 bytes after the body start |
+| 108 | 16 | `component_marker` | `bytes[16]` | little | spec | in the extended form, at `+108` |
 | 124 | 2 | `marker_tail` | `u16` | little | spec | zero marker tail at `+124..+125` |
 
 Unstated regions:

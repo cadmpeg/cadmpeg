@@ -10840,7 +10840,7 @@ name = "component_face_shell_operation_prefix"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/selections.rs"
 kind = "byte"
 section = "2"
-anchor = "An operation `moCompFace_c` body with `40 00` flags has its component-path marker at `+104` and a zero marker tail at `+120..+121`"
+anchor = "An operation `moCompFace_c` body with `40 00` flags at `+6..+7` has its component-path marker at `+104`, with a zero marker tail at `+120..+121`"
 size = 122
 endianness = "little"
 note = "Offsets begin at the `moCompFace_c` body. The component-path entries follow the marker tail."
@@ -10876,7 +10876,7 @@ name = "component_marker"
 offset = 104
 type = "bytes[16]"
 source = "spec"
-anchor = "component-path marker 104 bytes after the body start"
+anchor = "has its component-path marker at `+104`"
 
 [[record.field]]
 name = "marker_tail"
@@ -10890,7 +10890,7 @@ name = "component_face_shell_extended_operation_prefix"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/selections.rs"
 kind = "byte"
 section = "2"
-anchor = "An operation `moCompFace_c` body with `40 00` flags has its component-path marker at `+108` and a zero marker tail at `+124..+125`"
+anchor = "in the extended form, at `+108`, with a zero marker tail at `+124..+125`"
 size = 126
 endianness = "little"
 note = "Offsets begin at the `moCompFace_c` body. The component-path entries follow the marker tail."
@@ -10926,7 +10926,7 @@ name = "component_marker"
 offset = 108
 type = "bytes[16]"
 source = "spec"
-anchor = "component-path marker 108 bytes after the body start"
+anchor = "in the extended form, at `+108`"
 
 [[record.field]]
 name = "marker_tail"
