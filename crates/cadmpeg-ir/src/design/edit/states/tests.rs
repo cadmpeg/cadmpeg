@@ -183,7 +183,7 @@ fn two_cubes() -> (Topology, BTreeSet<String>) {
 #[test]
 fn a_body_reaches_what_its_records_name_but_not_the_parents_of_a_named_record() {
     let (mut topology, own) = two_cubes();
-    let body = |id: String| -> BodyId { serde_json::from_value(Json::String(id)).unwrap() };
+    let body = |id: String| BodyId::try_from(id).unwrap();
     let cube = topology.bodies[0].id.clone();
     let copy = body(copied(cube.as_str()));
     let named = topology.coedges[0].clone();
