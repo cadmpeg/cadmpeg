@@ -1854,6 +1854,7 @@ fn the_manager_length_decides_a_dimension_whose_classes_disagree() {
 mod display_rounded;
 mod enriched;
 mod outside_timeline;
+mod sheet_metal_thickness;
 mod text;
 mod unread;
 
