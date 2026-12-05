@@ -40,10 +40,11 @@
 //! the walk stands at that state in. Two items that change a history and
 //! whose parameter scopes bind one of its states lie the same way in that
 //! history or in another one that stores the state id and that no other
-//! item binds at it; where several of them are compatible, the later item
-//! keeps the history its parameter scope binds. A loss names each state so
-//! placed. An item whose preceding state id is its state id changes no state
-//! of its history.
+//! item binds at it; where several of them are compatible, the item keeps
+//! the history its parameter scope binds if that history is one of them, and
+//! a history that the walk stands at that state in takes precedence over one
+//! across a forward gap. A loss names each state so placed. An item whose
+//! preceding state id is its state id changes no state of its history.
 //! Another item whose state the walk does not place has no evaluation, and
 //! a loss names it and the assumption that it commits no state. The walk
 //! stops where the stored states of the items of one history do not meet,
@@ -201,10 +202,10 @@ enum Kind {
     Tailless,
     /// The state id is not placed in one history, for this reason.
     Unresolved(String),
-    /// The histories `stored` store the state id `state`, and the parameter
-    /// scope binds none of them, or binds the history `contested` whose state
-    /// `state` the parameter scope of another item also binds. `previous` is
-    /// the preceding state id of the scope tail.
+    /// The histories `stored` store the state id `state` and can hold the
+    /// item, and the parameter scope binds none of them, or binds the history
+    /// `contested` whose state `state` the parameter scope of another item
+    /// also binds. `previous` is the preceding state id of the scope tail.
     Ambiguous {
         state: i64,
         stored: Vec<usize>,
@@ -410,7 +411,8 @@ fn meets(earlier: &[Entry<'_>], history: usize, previous: Option<i64>) -> bool {
 
 /// Releases the binding of each item of `entries` whose parameter scope binds
 /// a state of one of `histories` that the parameter scope of another item
-/// binds, where both items change that history. Each such item then lies in
+/// binds, where both items change that history and several histories store
+/// that state. Each such item then lies in
 /// one of the histories that store its state id and that no other item binds
 /// at that state, or in the history its parameter scope binds.
 fn contest(entries: &mut [Entry<'_>], histories: &[History<'_>]) {
@@ -428,7 +430,7 @@ fn contest(entries: &mut [Entry<'_>], histories: &[History<'_>]) {
         }
     }
     for ((history, state), items) in &binders {
-        if items.len() < 2 {
+        if items.len() < 2 || storing(histories, *state) < 2 {
             continue;
         }
         let stored = histories
@@ -454,6 +456,14 @@ fn contest(entries: &mut [Entry<'_>], histories: &[History<'_>]) {
     }
 }
 
+/// The number of `histories` that store the state `state`.
+fn storing(histories: &[History<'_>], state: i64) -> usize {
+    histories
+        .iter()
+        .filter(|history| history.states.contains_key(&state))
+        .count()
+}
+
 /// Why an item whose parameter scope binds the state `state` of the history
 /// `contested` of `histories`, which another item also binds, lies in none of
 /// them by that binding.
@@ -471,7 +481,8 @@ fn contested_binding(histories: &[History<'_>], contested: usize, state: i64) ->
 /// between the last item of a history and a head above its state, takes
 /// that gap. An item whose state id several histories store takes a unique
 /// compatible history. A later cursor at the item's state takes precedence
-/// over a forward gap. The walk
+/// over a forward gap, also for an item whose contested binding keeps its
+/// history. The walk
 /// goes on past a gap that no single such item takes, and ends where the
 /// state before a later item of a history is below the state of an earlier
 /// one, or is none. Returns each item so bound, by index, with why.
@@ -518,25 +529,26 @@ fn resolve(
                 }
                 match (exact.as_slice(), forward.as_slice()) {
                     ([(history, upper, previous)], _) | ([], [(history, upper, previous)]) => {
-                        Some((*history, *state, *upper, *previous, stored.len(), false))
+                        Some((*history, *state, *upper, *previous, false))
                     }
                     _ => contested.and_then(|contested| {
-                        exact
+                        let candidates = if exact.is_empty() { &forward } else { &exact };
+                        candidates
                             .iter()
-                            .chain(&forward)
                             .find(|(history, ..)| *history == contested)
                             .map(|(history, upper, previous)| {
-                                (*history, *state, *upper, *previous, stored.len(), true)
+                                (*history, *state, *upper, *previous, true)
                             })
                     }),
                 }
             }
             _ => None,
         };
-        if let Some((history, state, upper, previous, count, kept)) = shared {
+        if let Some((history, state, upper, previous, kept)) = shared {
             let stream = histories[history].blob.stream;
+            let count = storing(histories, state);
             let evidence = if kept {
-                format!("several of them are compatible, and it is the latest of the items that bind that state of {stream}, which keeps its binding")
+                format!("several of them are compatible, and no later item lies at that state of {stream}, so it keeps its binding")
             } else if upper == state {
                 format!("the items after it leave {stream} at that state")
             } else {
@@ -918,13 +930,10 @@ fn unresolved(
                 Kind::Unresolved(reason) => reason.clone(),
                 Kind::Tailless => "its scope tail is not read".to_owned(),
                 Kind::Ambiguous {
-                    state,
-                    stored,
-                    contested,
-                    ..
+                    state, contested, ..
                 } => format!(
                     "{} ASM histories store state {state}, {}, and the timeline does not establish a unique history with a consistent state sequence",
-                    stored.len(),
+                    storing(histories, *state),
                     contested.map_or_else(
                         || "its parameter scope binds none of them".to_owned(),
                         |contested| contested_binding(histories, contested, *state)

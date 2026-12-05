@@ -891,6 +891,51 @@ fn a_body_before_the_first_item_of_a_history_is_charged() {
 }
 
 #[test]
+fn a_first_item_whose_preceding_state_is_its_state_charges_no_body_before_it() {
+    let design = design(&["a", "b", "c"], "c", vec![body("1", None)]);
+    let stored = [
+        Stored {
+            name: "BREP.x.smbh",
+            states: &[1, 2],
+        },
+        Stored {
+            name: "BREP.y.smbh",
+            states: &[4, 5],
+        },
+    ];
+    let (entries, _) = walk(
+        &design,
+        vec![
+            bound(0, 1, Some(1)),
+            bound(1, 5, Some(4)),
+            bound(0, 2, Some(1)),
+        ],
+        &stored,
+    );
+    let held = ["f3d:asm:state#1", "f3d:asm:state#4"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let [loss] = unstated_starts(
+        &design.scope.definition,
+        &entries,
+        &histories(&stored),
+        &held,
+    )
+    .try_into()
+    .expect("one loss");
+    assert_eq!(loss.code, F3dLossCode::HistoryStateUnread.kind());
+    assert!(
+        loss.message.contains(&format!(
+            "the state before feature {} is not stated: state 4 of BREP.y.smbh holds a body",
+            feature_id("b")
+        )),
+        "{}",
+        loss.message
+    );
+}
+
+#[test]
 fn a_state_that_several_histories_store_lies_in_the_history_its_scope_binds() {
     let histories = histories(&[
         Stored {
