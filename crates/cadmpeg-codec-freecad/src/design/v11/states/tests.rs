@@ -86,14 +86,27 @@ fn a_state_keeps_its_base_body_by_position_and_shares_equal_records() {
         panic!("{:?}", second.records.points)
     };
     assert_eq!(new.id.as_str(), "fcstd:model:point#Pocket:Shape:B.brp:2");
-    assert!(second.renamed.contains(&(
-        "fcstd:model:point#Pocket:Shape:B.brp:1".to_owned(),
-        "fcstd:model:point#Pad:Shape:A.brp:2".to_owned()
-    )));
-    assert!(second.renamed.contains(&(
-        "fcstd:model:body#Pocket:Shape:B.brp:1".to_owned(),
-        "fcstd:model:body#Pad:Shape:A.brp:1".to_owned()
-    )));
+    let points = second
+        .resolved
+        .records
+        .points
+        .iter()
+        .map(|point| point.id.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        points,
+        [
+            "fcstd:model:point#Pad:Shape:A.brp:2",
+            "fcstd:model:point#Pocket:Shape:B.brp:2"
+        ]
+    );
+    assert_eq!(
+        second.renamed,
+        [(
+            "fcstd:model:body#Pocket:Shape:B.brp:1".to_owned(),
+            "fcstd:model:body#Pad:Shape:A.brp:1".to_owned()
+        )]
+    );
     let [RecordRef::Point(removed)] = second.removed.as_slice() else {
         panic!("{:?}", second.removed)
     };

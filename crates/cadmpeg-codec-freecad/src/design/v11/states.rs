@@ -278,8 +278,8 @@ pub(crate) fn state(
     let mut drained = drain(&mut ir.geometry, &moving);
 
     let mut evaluations = Vec::new();
-    // Each record a state holds, by its id in the payload, and its id in
-    // the state.
+    // Each body a state holds, by its id in the payload, and its id in the
+    // state.
     let mut moved = HashMap::<String, String>::new();
     // The payloads whose shapes are states.
     let mut payload_states = HashSet::<String>::new();
@@ -366,7 +366,10 @@ pub(crate) fn state(
             }
             ctx.charge_entities(1, "state a FreeCAD tool body")?;
             let of = Evaluated::Tool(feature.clone());
-            moved.extend(record_ids(&topology).into_iter().map(|id| (id.clone(), id)));
+            moved.extend(topology.bodies.iter().map(|body| {
+                let id = body.id.as_str().to_owned();
+                (id.clone(), id)
+            }));
             payload_states.insert(key.clone());
             evaluations.push(Evaluation {
                 id: evaluation_id(key)?,
@@ -739,7 +742,7 @@ impl Base {
 struct Snapshot {
     records: Topology,
     removed: Vec<RecordRef>,
-    /// Each record's id in the payload and in the state.
+    /// Each body's id in the payload and in the state, in body order.
     renamed: Vec<(String, String)>,
     resolved: Resolved,
 }
@@ -764,11 +767,11 @@ fn snapshot(
         Owners::of(&topology, &in_state),
         Owners::of(&base.records, &str::to_owned),
     ];
-    let bodies = topology
+    let renamed = topology
         .bodies
         .iter()
-        .map(|body| in_state(body.id.as_str()))
-        .collect();
+        .map(|body| (body.id.as_str().to_owned(), in_state(body.id.as_str())))
+        .collect::<Vec<_>>();
 
     // The state: every record under its id in the state; a record equal to
     // the base's record of that id but for `source_object` is shared and
@@ -777,7 +780,6 @@ fn snapshot(
     let mut identities = IdentityMap::new(|id: &str| Ok(in_state(id)));
     let mut state = Topology::default();
     let mut stated = Topology::default();
-    let mut renamed = Vec::new();
     let mut removed = Vec::new();
     let base = base.records;
     macro_rules! restate_arenas {
@@ -788,7 +790,6 @@ fn snapshot(
                 &base.$arena,
                 &mut identities,
                 &owners,
-                &mut renamed,
                 &mut removed,
             )?;
         )*};
@@ -796,6 +797,7 @@ fn snapshot(
     with_arenas!(restate_arenas);
     identities.finish()?;
     close(ctx, &state, &mut stated)?;
+    let bodies = renamed.iter().map(|(_, id)| id.clone()).collect();
     Ok(Snapshot {
         records: stated,
         removed,
@@ -817,14 +819,12 @@ fn restate<T: Record>(
     base: &[T],
     identities: &mut IdentityMap<'_>,
     owners: &[Owners; 2],
-    renamed: &mut Vec<(String, String)>,
     removed: &mut Vec<RecordRef>,
 ) -> Result<(Vec<T>, Vec<T>), CodecError> {
     let mut kept = vec![false; base.len()];
     let mut state = Vec::with_capacity(rows.len());
     let mut stated = Vec::new();
     for row in rows {
-        let id = row.record_identity().to_owned();
         let mut row = row.rewrite_identities(ctx, identities)?;
         let shared = find(base, row.record_identity()).is_some_and(|(index, base)| {
             kept[index] = true;
@@ -833,7 +833,6 @@ fn restate<T: Record>(
         if !shared {
             stated.push(row.clone());
         }
-        renamed.push((id, row.record_identity().to_owned()));
         state.push(row);
     }
     removed.extend(
