@@ -249,7 +249,10 @@ fn unequal_weight_and_pole_counts_keep_both_lanes_native() {
             weights
         );
         assert_eq!(curve.poles.len(), 3);
-        assert_eq!(curve.interval.map(|v| v.get()), [0.0, 1.0]);
+        assert_eq!(
+            curve.interval.map(cadmpeg_ir::scalar::FiniteReal::get),
+            [0.0, 1.0]
+        );
         assert_eq!(
             data.native_loss_code(),
             crate::loss::InventorLossCode::SketchMemberCurveWeightsNative
