@@ -31,3 +31,91 @@
 **Known.** A swept surface stores a `section` curve, a unit `sweep` direction, and `scale`. With a null `scale` the sweep parameter is the distance along the direction.
 
 **Need.** A part whose swept face stores a non-null `scale`, with its edge or pcurve parameters along the sweep.
+
+### DR-1015. Feature suppression, rollback and folders
+
+**Question.** Which fields store a feature's suppressed state, the feature-tree rollback position, and the features a folder holds?
+
+**Known.** The feature navigator object lists the features in order (§4.1). A folder is a `CLSID_JMFeatureGroup` entry of the navigator list. In documents without suppressed features and without a rollback, the navigator flag word is `0x08000003` or `0x08800013`.
+
+**Need.** A document saved with one feature suppressed, one saved with the rollback position moved, and a no-edit resave of each.
+
+### DR-1097. Body role values and the position of body records
+
+**Question.** Which role numbers other than 86 and 96 occur, which role number does a design sheet body or a design wire body carry, which field locates the first body record in a `CLSID_JMPartOwner` object, and what do the other bits of the flag word of a body entry state?
+
+**Known.** The role numbers 86 and 96 are stated in §12.1. Body records and body entries are stated in §12.2 and §12.3. The position of the first body record differs between objects of different content.
+
+**Need.** A part with a design sheet body and a part with a design wire body, and parts with a body in each state that changes bits of the flag word other than `0x0800`.
+
+**Note.** A design sheet body and a design wire body cannot be created through the producer's automation interface: converting an open construction surface to a design body produces no model.
+
+### DR-1021. Thin wall faces after the first
+
+**Question.** Where does a thin wall with several open faces store the faces after the first?
+
+**Known.** A thin wall stores a proxy of 881 bytes 152 bytes after the end of its function name, whatever number of faces the thin wall opens.
+
+**Need.** A thin wall whose volume shows two open faces, saved from the Solid Edge user interface.
+
+**Note.** The automation interface opens only the first face of a face array, so it cannot build the document.
+
+### DR-1022. Tapped hole thread data
+
+**Question.** At which offset does a tapped hole's `CLSID_JMHolePropData` object store its thread diameters and designation?
+
+**Known.** A tapped hole's property data holds two `f64` diameters in millimetres, then a `u32` character count and the UTF-16LE thread designation. The block's offset varies with the object length. A tapped M6 hole with a 12.7 mm by 12.7 mm counterbore stores a tap drill diameter of 5 mm, and its solid removes about 200 mm³ more than a 5 mm bore with that counterbore.
+
+**Need.** Tapped holes of two thread sizes, with and without a counterbore.
+
+### DR-1025. Round set kinds
+
+**Question.** What do the blend shape and the setback of a round set store?
+
+**Known.** Set kind `1` is a constant radius and set kind `2` is a variable radius (§7.3). A corner round with unequal radii holds one set of kind `1` for each edge.
+
+**Need.** A round with a conic or G2 blend shape and a round with a setback, each with a copy that differs in one value, saved from the Solid Edge user interface.
+
+### DR-1023. Swept, lofted and thin-wall operands
+
+**Question.** Where do swept, lofted and thin-wall features store their paths, sections, thicknesses and open faces?
+
+**Known.** Swept and lofted features store their first profile at the §5.3 position. Extruded, revolved, hole, round, chamfer, pattern and mirror features store their parameters as §6 to §8 state.
+
+**Need.** Documents of each of these feature kinds that differ in one parameter.
+
+### DR-1024. Circular pattern sense and mirrors of several seeds
+
+**Question.** Which sense does a circular pattern turn about its axis, and where does a mirror of more than one seed store its plane?
+
+**Known.** Every read circular pattern fills a full turn. Every read mirror has one seed and stores its plane at object offset 329 (§8.2).
+
+**Need.** A circular pattern of three instances 30 degrees apart, and a mirror of two features.
+
+### DR-1098. Relation pick objects
+
+**Question.** Which fields identify cylinder face and edge selections, and which fields link a plane pick to persistent topology?
+
+**Known.** A plane pick has marker `0x4B02280C` at offset 8, byte `14` at offset 22, a local point of three `f64` values at offset 23 in metres, and a local outward unit normal at offset 47. Occurrence placement preserves these fields. A `CLSID_JRelationElemList` lists the picks and companion `CLSID_JMembassy` objects. A companion holds a 16-byte identifier that also occurs in the referenced document cluster.
+
+**Need.** Cylinder face and circular edge selection pairs that change one operand at a time, with independent repeats and occurrence translation and rotation controls. Compare the picks and companion objects with the referenced document topology.
+
+**Note.** The construction API rejected the boss extrusion with a type mismatch. Later retries failed at the shared part save. Cylinder and edge relations were not saved.
+
+### DR-1099. Axial normal sense and driven dimensions
+
+**Question.** Which field states axial normal sense, and which dimension field states driving or driven status?
+
+**Known.** The axial flags include `0x80003000`. Bit `0x8` locks rotation. Placement relation state `0x80000200` states suppression. Planar flag bit `0x4` states a free offset. Angular operand direction bytes are `2` and `3` for original and reversed directions.
+
+**Need.** Save a dimension with each constraint state, reopen it, and read its constraint state. Save axial relations with opposed and aligned axes and read the solved axes. Compare the dimension and operand records.
+
+### DR-1065. Further relation layouts and controls
+
+**Question.** Which layouts store rigid sets, coordinate-system alignment, centre planes, cam and path relations, and which fields select gear modes and point relation states?
+
+**Known.** A point connect relation has class `CLSID_JAsmPointConstraint`, length 62, operand groups at offsets 8 and 17, and flags at offset 30. Each group holds a `u32` occurrence identifier, a `u32` pick identifier and a selector byte. A gear relation has class `CLSID_JAsmGearConstraint`, length 41, occurrence identifiers at offsets 8 and 12, pick identifiers at 16 and 20, ratio value references at 24 and 28, `u32` `1` at 32 and flags at 36. Each ratio reference names a `CLSID_JDoubleValue` with a dimensionless `f64` at offset 8. Rigid sets use `CLSID_SEAssemblyRigidSetConstraint`; coordinate-system alignment uses `CLSID_JAsmCoordinateSystemConstraint`; centre planes use `CLSID_SECenterPlaneConstraint`.
+
+**Need.** For each rigid set, coordinate-system and centre-plane relation, two saves with different operands. For each gear mode, two saves with a changed ratio or sense. A point connect pair with one changed key point and a pair with one changed range limit. Valid cam, path and axial parallel-offset relations with a changed operand or offset.
+
+**Note.** The automation interface rejects the cam, path, axial parallel-offset and non-rotary gear operand combinations used for these controls. A coordinate-origin point target saves with missing geometry; plane and axis targets solve. The interface has no separate fixed, parallel, perpendicular or distance creation methods.
