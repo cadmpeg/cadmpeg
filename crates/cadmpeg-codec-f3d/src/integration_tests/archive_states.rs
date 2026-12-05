@@ -3,8 +3,10 @@
 
 use std::io::Cursor;
 
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::{Codec, DecodeOptions, DecodeResult};
 
+use crate::loss::F3dLossCode;
 use crate::test_support::assembly_fixture::f3z_archive;
 use crate::F3dCodec;
 
@@ -12,6 +14,20 @@ fn decode(bytes: &[u8]) -> DecodeResult {
     F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode the fixture")
+}
+
+/// The Combine assumption losses of `result`.
+fn combine_assumptions(result: &DecodeResult) -> Vec<&LossNote> {
+    let codes = [
+        F3dLossCode::FeatureCombineKeptToolsJoinAssumed.kind(),
+        F3dLossCode::FeatureCombineKeptToolsCutAssumed.kind(),
+    ];
+    result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| codes.contains(&loss.code))
+        .collect()
 }
 
 #[test]
@@ -22,6 +38,8 @@ fn an_archive_root_states_the_evaluations_that_its_document_states_alone() {
     let evaluations = &alone.ir().design.evaluations;
     assert!(!evaluations.is_empty());
     assert_eq!(&archived.ir().design.evaluations, evaluations);
+    assert_eq!(archived.ir().design.features, alone.ir().design.features);
+    assert_eq!(combine_assumptions(&archived), combine_assumptions(&alone));
     let unread = archived
         .report()
         .losses
@@ -30,3 +48,4 @@ fn an_archive_root_states_the_evaluations_that_its_document_states_alone() {
         .collect::<Vec<_>>();
     assert!(unread.is_empty(), "{unread:#?}");
 }
+

@@ -393,7 +393,7 @@ pub(crate) fn project(
     let index = read::Index::new(
         records,
         &ir.model.assets,
-        sources.and(walk).map(|walk| walk.scope_histories),
+        walk.map(|walk| walk.scope_histories),
         (&ir.geometry.bodies, &ir.geometry.subds),
     );
     let inserted = sources.is_none().then(|| combine_tools::Inserted {
