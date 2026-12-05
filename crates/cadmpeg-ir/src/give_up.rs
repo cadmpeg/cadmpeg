@@ -30,6 +30,7 @@ use crate::design::feature::FeatureOperation;
 use crate::design::refs::{EntityRef, Member, RecordRef};
 use crate::document::{ArenaHome, ArenaName, CadIr};
 use crate::ids::{BodyId, ProductDefinitionId};
+use crate::index::identities::MixedBuildHasher;
 use crate::products::RepresentationContent;
 use crate::report::loss::LossNote;
 use crate::schema::{ArenaRecord, EntitySchema};
@@ -367,7 +368,7 @@ pub(crate) enum NativeLinks {
 pub(crate) struct References {
     pub(crate) native_links: NativeLinks,
     /// The index of each id that a record holds or that a removal names.
-    ids: HashMap<String, usize>,
+    ids: HashMap<String, usize, MixedBuildHasher>,
     /// The number of records that hold each id, by its index.
     held: Vec<usize>,
     /// The holders that name each id, by its index, as slots of `holders`.
@@ -633,7 +634,7 @@ impl Walk {
 /// where `ctx` refuses the walk or the serialization of `entity` fails.
 fn typed_targets<T: EntitySchema>(
     ctx: &DecodeContext<'_>,
-    ids: &HashMap<String, usize>,
+    ids: &HashMap<String, usize, MixedBuildHasher>,
     entity: &T,
 ) -> Option<Vec<usize>> {
     let mut targets = Vec::new();
