@@ -44,6 +44,8 @@ pub(super) struct NativeAssembly {
     given_up: Vec<GivenUpPart>,
 }
 
+/// The document and configuration of a sub-assembly definition, which
+/// neutral `Embedded` storage cannot name.
 #[derive(Debug, serde::Serialize)]
 pub(super) struct AssemblyLink {
     pub(super) id: String,
@@ -92,9 +94,6 @@ impl NativeAssembly {
     }
 
     pub(super) fn push_link(&mut self, link: AssemblyLink) {
-        self.losses.push(SldprtLossCode::AssemblyDocumentLinkNative.note(
-            format!("Definition {} keeps its document link in native.sldprt/assembly_links; neutral storage keeps the recorded child occurrences.", link.definition),
-        ));
         self.links.push(link);
     }
 
