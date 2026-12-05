@@ -461,3 +461,52 @@ fn a_record_that_repeats_a_sketch_feature_names_its_sketch() {
     );
     assert!(profile_sketches(&read(Vec::new())).is_empty());
 }
+
+#[test]
+fn object_links_join_a_polygon_in_creation_order() {
+    let lines = square();
+    let records = [
+        record(0, 1, Some(lines[0])),
+        record(0, 4, Some(lines[2])),
+        record(0, 3, Some(lines[1])),
+        record(0, 0, Some(lines[3])),
+    ];
+    let links = [(1, 2), (2, 3), (3, 4), (4, 0)];
+    assert_eq!(
+        super::linked_polygon_faces(&records, &ids(&[1, 2, 3, 4]), &links),
+        Some(vec![Some(2), Some(1), Some(4), Some(3)])
+    );
+    let mut broken = links;
+    broken[1].1 = 4;
+    assert_eq!(
+        super::linked_polygon_faces(&records, &ids(&[1, 2, 3, 4]), &broken),
+        None
+    );
+    let mut open = records.clone();
+    open[3].read = Some(([4.0, 4.0], [5.0, 4.0], entity("open")));
+    assert_eq!(
+        super::linked_polygon_faces(&open, &ids(&[1, 2, 3, 4]), &links),
+        None
+    );
+    assert_eq!(
+        super::linked_polygon_faces(&records, &ids(&[1, 2, 3, 4, 5]), &links),
+        None
+    );
+}
+
+#[test]
+fn inline_identity_reuse_leaves_one_end_face_cell() {
+    let mut lane = surface_lane(0x814e, 0x814b);
+    lane.generated_surface_identities = vec![
+        identity(231, None, 6),
+        identity(300, Some(0x814e), 6),
+        identity(320, Some(0x814e), 2),
+        identity(400, Some(0x814b), 1),
+    ];
+    let classes = SurfaceClasses::of(&lane).expect("one unmatched end cell");
+    assert_eq!((classes.side, classes.end), (0x814e, 0x814b));
+    assert!(classes.assumed);
+    lane.generated_surface_identities
+        .push(identity(420, Some(0x8150), 3));
+    assert!(SurfaceClasses::of(&lane).is_none());
+}

@@ -3155,7 +3155,7 @@ the face's local identifier, not the object index of a sketch segment.
 
 The local identifier of a side face of a feature that extrudes a closed polygon
 of lines joins to the profile line that sweeps it through the profile's 92-byte
-line records (§2). The records of the polygon's lines are in contour order: the
+line records (§2). In the contour-ordered form, the
 line of each record shares a corner with the line of the next record, and the
 order can run in either rotational direction. In a line record whose u32 at
 marker +80 is zero, the u32 at marker +84 is the local identifier of the side
@@ -3169,6 +3169,22 @@ side-class generated-surface identities that no +84 value of the profile
 names. The identifiers are not in record order, they can start above 1, and
 each piece of a side face that a later feature cuts keeps its identifier. A
 line after a record whose u32 at +80 is nonzero is not named by the profile.
+
+An inline surface identity and a later one-cell identity with the same type
+prefix, feature source, local identifier and component signature bind that
+cell to the inline identity's declared class. When these joins leave one cell
+and one end-face class without an inline identity, the decoder assigns that
+cell to the end-face class (`feature.surface-class-cell-assumed`).
+
+A complete object-linked line list also joins side identifiers to profile
+lines in creation order. Each line's identity word names the next line's
+object index; the terminal line has a zero identity word and the zero-tail
+profile-curve form. The object indices are distinct and nonzero. The lines
+form one closed polygon, with one continuation at each corner. For this list,
+the side word names the next record's side face, including side identifier 1.
+Every record has zero line state. The terminal side word is zero, and the
+first record takes the one remaining side identifier. All side identifiers
+must resolve exactly once.
 
 A component path of an edge selection lists the two faces beside the edge, then
 the faces at the edge's two ends. Each entry carries an instance cell and a
