@@ -2120,11 +2120,15 @@ fn attach_surface_curve(
             |low, high| support.resolves(ctx, &carrier.pcurve, low, high),
         )?;
         let (geometry, note, exactness) = match fitted {
-            Some(fitted) => (
-                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(fitted)),
-                fitted_note,
-                Exactness::Derived,
-            ),
+            Some(fitted) => {
+                out.approximations
+                    .surface_curve(super::fit::FIT_TOLERANCE_MM);
+                (
+                    CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(fitted)),
+                    fitted_note,
+                    Exactness::Derived,
+                )
+            }
             None => (
                 CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
                 "unknown_curve",
