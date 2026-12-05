@@ -2,9 +2,10 @@
 //! Read and write ZIP-packaged `FreeCAD` `.FCStd` documents.
 //!
 //! [`FcstdCodec`] implements [`cadmpeg_ir::codec::Codec`] and
-//! [`cadmpeg_ir::codec::write::Encoder`]. Retained writes preserve
-//! unedited persistence records and named side entries. Other target bands and
-//! edits without a lossless serializer are rejected explicitly.
+//! [`cadmpeg_ir::codec::write::Encoder`]. Decode reads `Document.xml` and side
+//! entries for schemas 2, 3, and 4 into [`CadIr`]. Retained writes patch
+//! `Document.xml` and repack side entries deterministically while keeping
+//! unedited XML records and named side entries intact.
 //!
 //! <!-- generated: capability fcstd -->
 //! Support: L5 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#freecad-fcstd)).

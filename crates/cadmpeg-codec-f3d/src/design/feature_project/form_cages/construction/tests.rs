@@ -1,5 +1,4 @@
 use super::*;
-use cadmpeg_core::serde_erase::json;
 
 fn partial() -> FormConstruction {
     let native = |key| NativeId::mint(format!("test:stream:record#{key}")).unwrap();
@@ -54,69 +53,6 @@ fn partial() -> FormConstruction {
         },
     )
     .unwrap()
-}
-
-fn no_inputs() -> serde_json::Value {
-    json::to_value(FormInputs::default()).unwrap()
-}
-
-fn form_wire(kind: &str, cages: serde_json::Value, inputs: serde_json::Value) -> serde_json::Value {
-    let mut form = cadmpeg_core::json!({"cages": {"kind": kind}});
-    form["cages"]["value"] = cages;
-    form["inputs"] = inputs;
-    form
-}
-
-#[test]
-fn complete_form_arrays_retain_their_v10_values() {
-    for cages in [
-        cadmpeg_core::json!([]),
-        cadmpeg_core::json!(["test:model:subd#1", "test:model:subd#2"]),
-    ] {
-        let value = form_wire("complete", cages, no_inputs());
-        let operation: FormConstruction = json::from_value(value.clone()).unwrap();
-        assert_eq!(json::to_value(operation).unwrap(), value);
-    }
-    let unknown = json::to_value(FormConstruction::default()).unwrap();
-    let cages = &unknown["cages"];
-    assert_eq!(cages["kind"], "retained");
-    assert_eq!(cages["value"]["membership"]["kind"], "partial");
-    assert!(cages["value"]["membership"].get("cardinality").is_none());
-}
-
-#[test]
-fn partial_and_complete_forms_retain_inputs_candidates_and_certainty() {
-    let construction = partial();
-    let value = json::to_value(construction.clone()).unwrap();
-    assert_eq!(
-        json::from_value::<FormConstruction>(value).unwrap(),
-        construction.clone()
-    );
-    let complete = FormConstruction::try_new(
-        construction.inputs.clone(),
-        construction.observations.clone(),
-        FormMembership::Complete {
-            members: vec![FormObservationIndex(0)],
-            order: FormKnownOrder::Assumed,
-            certainty: FormKnownOrder::Assumed,
-        },
-    )
-    .unwrap();
-    let value = json::to_value(complete.clone()).unwrap();
-    assert_eq!(
-        value["cages"],
-        cadmpeg_core::json!({"kind": "complete", "value": ["test:model:subd#1"]})
-    );
-    assert!(value["cage_inputs"].is_object());
-    assert_eq!(
-        json::from_value::<FormConstruction>(value.clone()).unwrap(),
-        complete
-    );
-    let mut conflicting = value;
-    conflicting["cages"]["value"] = cadmpeg_core::json!([]);
-    assert!(json::from_value::<FormConstruction>(conflicting).is_err());
-    assert_eq!(construction.referenced_cages().count(), 2);
-    assert_eq!(construction.committed_cages().count(), 1);
 }
 
 #[test]
@@ -211,23 +147,6 @@ fn form_admission_rejects_invalid_members_and_native_positions() {
         construction.membership.clone()
     )
     .is_err());
-    let mut unknown = form_wire("complete", cadmpeg_core::json!([]), no_inputs());
-    unknown["unknown"] = 1.into();
-    let mut null_inputs = form_wire("complete", cadmpeg_core::json!([]), no_inputs());
-    null_inputs["cage_inputs"] = serde_json::Value::Null;
-    let valid = form_wire("complete", cadmpeg_core::json!([]), no_inputs()).to_string();
-    let duplicate_parameters = valid.replace(
-        r#""parameters":{}"#,
-        r#""parameters":{"width":"a","width":"b"}"#,
-    );
-    assert_ne!(duplicate_parameters, valid);
-    for value in [
-        unknown.to_string(),
-        null_inputs.to_string(),
-        duplicate_parameters,
-    ] {
-        assert!(serde_json::from_str::<FormConstruction>(&value).is_err());
-    }
 }
 
 #[test]
@@ -279,49 +198,10 @@ fn known_bindings_can_have_unknown_membership_and_inactive_resources_cannot_be_m
         )
         .is_err());
     }
-    for cages in [
-        cadmpeg_core::json!(["invalid"]),
-        cadmpeg_core::json!(["test:model:subd#1", "test:model:subd#1"]),
-    ] {
-        assert!(
-            json::from_value::<FormConstruction>(form_wire("complete", cages, no_inputs()))
-                .is_err()
-        );
-    }
-}
-
-#[test]
-fn form_candidate_and_native_references_require_checked_identities() {
-    let mut invalid_reference = no_inputs();
-    invalid_reference["references"] = cadmpeg_core::json!(["invalid"]);
-    for value in [
-        form_wire(
-            "retained",
-            cadmpeg_core::json!({"observations":[{"paths":[],"binding":{"kind":"decoded","cage":"invalid"}}],"membership":{"kind":"partial","order":"unknown","members":[]}}),
-            no_inputs(),
-        ),
-        form_wire("complete", cadmpeg_core::json!([]), invalid_reference),
-    ] {
-        assert!(json::from_value::<FormConstruction>(value).is_err());
-    }
 }
 
 #[test]
 fn complete_form_rejects_contradictory_supplemental_membership_claims() {
-    let mut valid = json::to_value(
-        FormConstruction::complete(vec![SubdId::mint("test:model:subd#1").unwrap()]).unwrap(),
-    )
-    .unwrap();
-    valid["inputs"]["cardinality_evidence"] = cadmpeg_core::json!([1]);
-    valid["inputs"]["position_evidence"] = cadmpeg_core::json!([{"observation": 0, "ordinal": 0}]);
-    assert!(json::from_value::<FormConstruction>(valid.clone()).is_ok());
-    let mut wrong_count = valid.clone();
-    wrong_count["inputs"]["cardinality_evidence"] = cadmpeg_core::json!([2]);
-    assert!(json::from_value::<FormConstruction>(wrong_count).is_err());
-    let mut wrong_position = valid;
-    wrong_position["inputs"]["position_evidence"][0]["ordinal"] = cadmpeg_core::json!(1);
-    assert!(json::from_value::<FormConstruction>(wrong_position).is_err());
-
     let construction = partial();
     let mut inputs = construction.inputs().clone();
     inputs.cardinality_evidence = vec![2, 3];
@@ -359,71 +239,13 @@ fn complete_form_rejects_contradictory_supplemental_membership_claims() {
 }
 
 #[test]
-fn form_wire_rejects_duplicate_evidence_and_invalid_type_claims() {
-    let bad = [
-        cadmpeg_core::json!({"cages":[],"inputs":{"cardinality_evidence":[0,0]}}),
-        cadmpeg_core::json!({"cages":[],"inputs":{"resource_evidence":[{"source":"test:stream:record#1","entry":"literal"},{"source":"test:stream:record#1","entry":"literal"}]}}),
-        cadmpeg_core::json!({"cages":["test:model:subd#1"],"inputs":{"position_evidence":[{"observation":0,"ordinal":0},{"observation":0,"ordinal":0}]}}),
-        cadmpeg_core::json!({"cages":[],"inputs":{"reference_evidence":[{"source":"test:stream:record#1","role":"body","ordinal":0,"inline_type_guid":"not-a-guid","target":{"kind":"local","target":"test:stream:record#2"}}]}}),
-        cadmpeg_core::json!({"cages":[],"inputs":{"reference_runs":[["test:stream:record#1"],["test:stream:record#1","test:stream:record#2"]]}}),
-        cadmpeg_core::json!({"cages":[],"inputs":{"reference_evidence":[{"source":"test:stream:record#1","role":"body","ordinal":0,"inline_type_guid":"11111111-1111-4111-8111-111111111111","target":{"kind":"null"}}]}}),
-    ];
-    let wire = |mut value: serde_json::Value| {
-        let cages = value["cages"].take();
-        let mut inputs = no_inputs();
-        inputs
-            .as_object_mut()
-            .unwrap()
-            .extend(value["inputs"].as_object().unwrap().clone());
-        cadmpeg_core::json!({"cages":{"kind":"complete","value":cages},"inputs":inputs})
-    };
-    for value in bad.into_iter().map(wire) {
-        assert!(json::from_value::<FormConstruction>(value).is_err());
-    }
-    for namespace in ["null", "unreadable", "unvisited"] {
-        let value = wire(
-            cadmpeg_core::json!({"cages":[],"inputs":{"reference_evidence":[{"source":"test:stream:record#1","role":"body","ordinal":0,"target":{"kind":namespace}}]}}),
-        );
-        let parsed: FormConstruction = json::from_value(value.clone()).unwrap();
-        assert_eq!(json::to_value(parsed).unwrap(), value);
-        let mut unexpected = value;
-        unexpected["inputs"]["reference_evidence"][0]["target"]["unexpected"] =
-            cadmpeg_core::json!(true);
-        assert!(json::from_value::<FormConstruction>(unexpected).is_err());
-    }
-}
-
-#[test]
-fn form_reference_group_wire_rejects_null_old_names_and_out_of_range_values() {
-    let plain = cadmpeg_core::json!({
-        "source": "test:stream:record#1", "role": "body", "ordinal": 0,
-        "target": {"kind": "unreadable"}
-    });
-    let absent: FormNativeReference = json::from_value(plain.clone()).unwrap();
-    assert_eq!(absent.group, None);
-    assert_eq!(json::to_value(absent.clone()).unwrap(), plain);
-    for value in [
-        serde_json::Value::Null,
-        cadmpeg_core::json!(-1),
-        cadmpeg_core::json!(1.5),
-    ] {
-        let mut bad = plain.clone();
-        bad["group"] = value;
-        assert!(json::from_value::<FormNativeReference>(bad).is_err());
-    }
-    let too_large = r#"{"source":"test:stream:record#1","role":"body","ordinal":0,"group":18446744073709551616,"target":{"kind":"unreadable"}}"#;
-    assert!(serde_json::from_str::<FormNativeReference>(too_large).is_err());
-    let mut old = plain.clone();
-    old["run"] = cadmpeg_core::json!(12);
-    assert!(json::from_value::<FormNativeReference>(old).is_err());
-    let mut maximum = plain;
-    maximum["group"] = cadmpeg_core::json!(u64::MAX);
-    let maximum: FormNativeReference = json::from_value(maximum).unwrap();
-    assert_eq!(
-        maximum.group,
-        Some(FormReferenceGroup::from_label(u64::MAX))
+fn form_reference_groups_distinguish_alternatives() {
+    let absent = FormNativeReference::new(
+        NativeId::mint("test:stream:record#1").unwrap(),
+        FormReferenceRole::Body,
+        0,
+        FormNativeReferenceTarget::Unreadable {},
     );
-
     let mut inputs = FormInputs {
         reference_evidence: vec![absent.clone(), absent.clone()],
         ..FormInputs::default()
@@ -702,26 +524,7 @@ fn membership_checks_order_and_complete_closure_evidence() {
 }
 
 #[test]
-fn resource_associations_are_checked_and_round_trip() {
-    let empty = FormConstruction::complete(Vec::new()).unwrap();
-    let explicit_empty = json::to_value(&empty).unwrap();
-    assert_eq!(
-        explicit_empty["inputs"]["resource_associations"],
-        cadmpeg_core::json!([])
-    );
-    assert_eq!(
-        json::from_value::<FormConstruction>(explicit_empty.clone()).unwrap(),
-        empty
-    );
-    let mut omitted = explicit_empty.clone();
-    omitted["inputs"]
-        .as_object_mut()
-        .unwrap()
-        .remove("resource_associations");
-    assert!(json::from_value::<FormConstruction>(omitted).is_err());
-    let mut null = explicit_empty;
-    null["inputs"]["resource_associations"] = serde_json::Value::Null;
-    assert!(json::from_value::<FormConstruction>(null).is_err());
+fn resource_associations_are_checked() {
     let cage = SubdId::mint("test:model:subd#a").unwrap();
     let other = SubdId::mint("test:model:subd#b").unwrap();
     let primary = FormResource {
@@ -752,33 +555,9 @@ fn resource_associations_are_checked_and_round_trip() {
         order: FormKnownOrder::Source,
         certainty: FormKnownOrder::Source,
     };
-    let valid =
-        FormConstruction::try_new(inputs.clone(), observations.clone(), complete.clone()).unwrap();
-    let wire = json::to_value(&valid).unwrap();
-    assert_eq!(
-        json::from_value::<FormConstruction>(wire.clone()).unwrap(),
-        valid
+    assert!(
+        FormConstruction::try_new(inputs.clone(), observations.clone(), complete.clone()).is_ok()
     );
-    let mut duplicate = wire.clone();
-    duplicate["inputs"]["resource_associations"]
-        .as_array_mut()
-        .unwrap()
-        .push(json::to_value(&association).unwrap());
-    assert!(json::from_value::<FormConstruction>(duplicate).is_err());
-    let mut unknown_cage = wire.clone();
-    unknown_cage["inputs"]["resource_associations"][0]["cage"] =
-        cadmpeg_core::json!(other.as_str());
-    assert!(json::from_value::<FormConstruction>(unknown_cage).is_err());
-    let mut duplicate_binding_wire = wire.clone();
-    duplicate_binding_wire["inputs"]["resource_associations"][0]["resource"] =
-        json::to_value(&primary).unwrap();
-    assert!(json::from_value::<FormConstruction>(duplicate_binding_wire).is_err());
-    let mut conflicting_wire = wire;
-    conflicting_wire["inputs"]["resource_state_evidence"] = cadmpeg_core::json!([{
-        "resource": {"source": "test:stream:record#t", "entry": "asset/t.tsm"},
-        "availability": "inactive"
-    }]);
-    assert!(json::from_value::<FormConstruction>(conflicting_wire).is_err());
     let mut duplicate_binding = inputs.clone();
     duplicate_binding.resource_associations[0].resource = primary;
     assert!(

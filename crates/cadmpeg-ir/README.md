@@ -37,7 +37,7 @@ use cadmpeg_ir::{validate_neutral, CadIr};
 let mut ir = CadIr::empty();
 // Populate ir.geometry and ir.model arenas and use typed IDs to connect entities.
 ir.finalize();
-let report = validate_neutral(&ir, Vec::new())?;
+let report = validate_neutral(&ir).expect("validation runs");
 assert!(report.is_ok());
 assert_eq!(ir.ir_version(), cadmpeg_ir::IR_VERSION);
 ```
