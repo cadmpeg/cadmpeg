@@ -17,12 +17,34 @@ pub(crate) enum On {
     Annotation { object: String },
 }
 
-/// What an annotation lies on, and whether its stored position is measured
-/// from there.
+/// What an annotation's stored position is measured from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Frame {
+    /// The stored position is not measured from the host.
+    Elsewhere,
+    /// The stored position is measured from the host.
+    Host,
+    /// No usable link names the frame of a dimension, so its stored position
+    /// is read in the frame of the page or the clip that lists it.
+    Listing,
+}
+
+/// What an annotation lies on, and what its stored position is measured
+/// from.
 #[derive(Debug, Clone)]
 pub(crate) struct Host {
     pub(crate) on: On,
-    pub(crate) positions: bool,
+    pub(crate) frame: Frame,
+    /// Whether the placement states the parent link, so the link is no
+    /// native option.
+    pub(crate) reads_link: bool,
+}
+
+impl Host {
+    /// Whether the stored position is read as a position on the host.
+    pub(crate) fn positions(&self) -> bool {
+        self.frame != Frame::Elsewhere
+    }
 }
 
 /// The host of each annotation object that has one.
@@ -39,12 +61,13 @@ impl Hosts {
             .iter()
             .map(|record| (record.object.as_str(), record.kind))
             .collect::<HashMap<_, _>>();
-        let listed = |record: &SemanticAnnotationRecord, positions| {
+        let listed = |record: &SemanticAnnotationRecord, frame, reads_link| {
             listers
                 .get(record.object.as_str())
                 .map(|on| Host {
                     on: on.clone(),
-                    positions,
+                    frame,
+                    reads_link,
                 })
                 .filter(|_| !is_model_space(record.kind))
         };
@@ -54,31 +77,37 @@ impl Hosts {
                 .references
                 .get(parent_property(record.kind))
                 .and_then(|links| links.first()?.as_ref());
-            let host = match link {
-                Some(link) => match targets.drawing(link) {
-                    Some((_, Role::Template)) => listed(record, false),
-                    Some((id, role)) => Some(Host {
-                        on: On::Drawing {
-                            id: id.clone(),
-                            role: *role,
+            let linked = link.and_then(|link| match targets.drawing(link) {
+                Some((_, Role::Template)) => None,
+                Some((id, role)) => Some(Host {
+                    on: On::Drawing {
+                        id: id.clone(),
+                        role: *role,
+                    },
+                    frame: Frame::Host,
+                    reads_link: true,
+                }),
+                None => link
+                    .object()
+                    .filter(|_| link.document().is_none())
+                    .and_then(|object| kinds.get_key_value(object))
+                    .filter(|(_, kind)| !is_model_space(**kind))
+                    .map(|(object, kind)| Host {
+                        on: On::Annotation {
+                            object: (*object).to_owned(),
                         },
-                        positions: true,
+                        frame: if is_positioned(*kind) && is_positioned(record.kind) {
+                            Frame::Host
+                        } else {
+                            Frame::Elsewhere
+                        },
+                        reads_link: true,
                     }),
-                    None => link
-                        .object()
-                        .filter(|_| link.document().is_none())
-                        .and_then(|object| kinds.get_key_value(object))
-                        .filter(|(_, kind)| !is_model_space(**kind))
-                        .map(|(object, kind)| Host {
-                            on: On::Annotation {
-                                object: (*object).to_owned(),
-                            },
-                            positions: is_positioned(*kind) && is_positioned(record.kind),
-                        })
-                        .or_else(|| listed(record, false)),
-                },
-                None => listed(record, stands_alone(record.kind)),
-            };
+            });
+            let host = linked.or_else(|| {
+                let frame = unlinked_frame(record.kind);
+                listed(record, frame, link.is_none() && frame != Frame::Elsewhere)
+            });
             if let Some(host) = host {
                 hosts.insert(record.object.clone(), host);
             }
@@ -98,7 +127,7 @@ impl Hosts {
             })
             .collect::<Vec<_>>();
         for record in unframed {
-            match listed(record, false) {
+            match listed(record, Frame::Elsewhere, false) {
                 Some(host) => hosts.insert(record.object.clone(), host),
                 None => hosts.remove(&record.object),
             };
@@ -212,21 +241,32 @@ fn is_positioned(kind: AnnotationRuntimeType) -> bool {
     )
 }
 
-/// Whether an annotation with no parent is placed on the page that lists it.
-fn stands_alone(kind: AnnotationRuntimeType) -> bool {
+/// What the stored position of an annotation is measured from when no link
+/// names a page, a clip, a view, a group, or an annotation that it lies on.
+/// A picture, a symbol, a note, and a rich annotation are placed on the page
+/// or the clip that lists them. A dimension's X/Y is measured from the view
+/// that its references name; with no such view, the listing page or clip is
+/// the most likely frame.
+fn unlinked_frame(kind: AnnotationRuntimeType) -> Frame {
     use AnnotationRuntimeType as Kind;
-    matches!(
-        kind,
-        Kind::DrawViewDimension
-            | Kind::DrawViewDimExtent
-            | Kind::LandmarkDimension
-            | Kind::DrawViewAnnotation
-            | Kind::DrawViewAnnotationPython
-            | Kind::DrawRichAnno
-            | Kind::DrawRichAnnoPython
-            | Kind::DrawViewSymbol
-            | Kind::DrawViewSymbolPython
-            | Kind::DrawViewImage
-            | Kind::DrawViewImagePython
-    )
+    match kind {
+        Kind::DrawViewDimension | Kind::DrawViewDimExtent | Kind::LandmarkDimension => {
+            Frame::Listing
+        }
+        Kind::DrawViewAnnotation
+        | Kind::DrawViewAnnotationPython
+        | Kind::DrawRichAnno
+        | Kind::DrawRichAnnoPython
+        | Kind::DrawViewSymbol
+        | Kind::DrawViewSymbolPython
+        | Kind::DrawViewImage
+        | Kind::DrawViewImagePython => Frame::Host,
+        Kind::Annotation
+        | Kind::AnnotationLabel
+        | Kind::DrawViewBalloon
+        | Kind::DrawLeaderLine
+        | Kind::DrawLeaderLinePython
+        | Kind::DrawWeldSymbol
+        | Kind::DrawWeldSymbolPython => Frame::Elsewhere,
+    }
 }
