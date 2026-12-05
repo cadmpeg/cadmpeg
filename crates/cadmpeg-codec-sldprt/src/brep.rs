@@ -443,6 +443,9 @@ mod tests {
     use cadmpeg_ir::math::Vector3;
     use cadmpeg_parasolid::pointer::write;
 
+    const EPS_RADIUS: f64 = 1.0e-12;
+    const EPS_ANGLE: f64 = 1.0e-12;
+
     fn compact_carrier(tag: u8, attr: u16, values: &[f64]) -> Vec<u8> {
         let mut bytes = vec![0, tag];
         bytes.extend_from_slice(&attr.to_be_bytes());
@@ -636,9 +639,9 @@ mod tests {
         assert_eq!(origin, Point3::new(0.0, 0.0, 6.7));
         assert_eq!(axis, Vector3::new(0.0, 0.0, -1.0));
         assert_eq!(ref_direction, Vector3::new(-1.0, 0.0, 0.0));
-        assert!((radius - 1.5).abs() < 1.0e-12);
+        assert!((radius - 1.5).abs() < EPS_RADIUS);
         assert_eq!(ratio, 1.0);
-        assert!((half_angle - std::f64::consts::FRAC_PI_4).abs() < 1.0e-12);
+        assert!((half_angle - std::f64::consts::FRAC_PI_4).abs() < EPS_ANGLE);
     }
 
     #[test]
@@ -665,8 +668,8 @@ mod tests {
         assert_eq!(center, Point3::new(0.0, 0.0, 0.2));
         assert_eq!(axis, Vector3::new(0.0, 0.0, -1.0));
         assert_eq!(ref_direction, Vector3::new(-1.0, 0.0, 0.0));
-        assert!((major_radius - 2.2).abs() < 1.0e-12);
-        assert!((minor_radius - 0.2).abs() < 1.0e-12);
+        assert!((major_radius - 2.2).abs() < EPS_RADIUS);
+        assert!((minor_radius - 0.2).abs() < EPS_RADIUS);
         assert!(!carrier.orientation_reversed);
     }
 
@@ -715,8 +718,8 @@ mod tests {
         };
         let major_radius = torus_surface.major_radius().get();
         let minor_radius = torus_surface.minor_radius().get();
-        assert!((major_radius - 2.2).abs() < 1.0e-12);
-        assert!((minor_radius - 4.4).abs() < 1.0e-12);
+        assert!((major_radius - 2.2).abs() < EPS_RADIUS);
+        assert!((minor_radius - 4.4).abs() < EPS_RADIUS);
     }
 
     #[test]
@@ -737,8 +740,8 @@ mod tests {
         };
         let major_radius = torus_surface.major_radius().get();
         let minor_radius = torus_surface.minor_radius().get();
-        assert!((major_radius - 2.2).abs() < 1.0e-12);
-        assert!((minor_radius - 4.4).abs() < 1.0e-12);
+        assert!((major_radius - 2.2).abs() < EPS_RADIUS);
+        assert!((minor_radius - 4.4).abs() < EPS_RADIUS);
         assert!(carrier.orientation_reversed);
     }
 

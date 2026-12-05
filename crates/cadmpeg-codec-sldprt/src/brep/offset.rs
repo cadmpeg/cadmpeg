@@ -176,6 +176,8 @@ pub(super) fn from_nodes_of<N: NodeFields>(
 mod tests {
     use super::TAG;
 
+    const EPS_RADIUS: f64 = 1.0e-12;
+
     fn partition(discriminator: u8, flag: u8, support: u16, distance: f64) -> Vec<u8> {
         let mut bytes = TAG.to_vec();
         bytes.extend_from_slice(&12u16.to_be_bytes());
@@ -216,12 +218,12 @@ mod tests {
         let partition = super::scan(&partition(b'V', 1, 6, -0.0025));
         let carrier = partition.get(&12).expect("partition offset surface");
         assert_eq!(carrier.support, 6);
-        assert!((carrier.distance.get() + 2.5).abs() < 1.0e-12);
+        assert!((carrier.distance.get() + 2.5).abs() < EPS_RADIUS);
 
         let deltas = super::scan(&deltas(0.0045));
         let carrier = deltas.get(&12).expect("deltas offset surface");
         assert_eq!(carrier.support, 6);
-        assert!((carrier.distance.get() - 4.5).abs() < 1.0e-12);
+        assert!((carrier.distance.get() - 4.5).abs() < EPS_RADIUS);
     }
 
     #[test]
@@ -338,7 +340,7 @@ mod tests {
         let offsets = super::from_nodes(&records, body_offset).unwrap();
         assert_eq!(offsets.len(), 2);
         assert_eq!(offsets[&3].support, 20);
-        assert!((offsets[&3].distance.get() - 2.0).abs() < 1.0e-12);
+        assert!((offsets[&3].distance.get() - 2.0).abs() < EPS_RADIUS);
         assert!(offsets[&3].transferable);
         assert!(!offsets[&4].transferable);
         let first = records.nodes().next().unwrap();
