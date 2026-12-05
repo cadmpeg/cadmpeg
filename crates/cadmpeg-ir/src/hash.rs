@@ -386,12 +386,12 @@ impl Serialize for DigestNativeArena<'_, '_> {
                         if i > 0 {
                             out.push_str(",\n        ");
                         }
-                        let d = pretty_format_compact_json(
+                        let nesting = pretty_format_compact_json(
                             record.json_text(),
                             NATIVE_RECORD_INDENT_LEVEL,
                             &mut out,
                         );
-                        local_max = local_max.max(d);
+                        local_max = local_max.max(nesting.levels);
                     }
                     if tx.send((out, local_max)).is_err() {
                         break;
@@ -550,16 +550,26 @@ fn push_indent(out: &mut String, level: usize) {
     out.push_str(&SPACES[..remaining]);
 }
 
+/// The nesting of one value that [`pretty_format_compact_json`] wrote.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Nesting {
+    /// The deepest serializer level inside the value: its containers and its
+    /// scalar leaves.
+    levels: usize,
+    /// The deepest container nesting of the value (§2.5).
+    containers: usize,
+}
+
 /// Format canonical compact JSON text into `serde_json::ser::PrettyFormatter`
 /// text starting at `base_indent`, normalizing `-0.0` outside strings to
-/// `0.0`. Returns the maximum serializer depth reached inside the value
-/// (containers plus scalar leaves).
-fn pretty_format_compact_json(compact: &str, base_indent: usize, out: &mut String) -> usize {
+/// `0.0`, and return the nesting of the text.
+fn pretty_format_compact_json(compact: &str, base_indent: usize, out: &mut String) -> Nesting {
     let bytes = compact.as_bytes();
     let len = bytes.len();
     let mut i = 0;
     let mut depth = 0_usize;
     let mut max_depth = 1_usize;
+    let mut containers = 0_usize;
     while i < len {
         match bytes[i] {
             b'"' => {
@@ -585,10 +595,12 @@ fn pretty_format_compact_json(compact: &str, base_indent: usize, out: &mut Strin
                 if bytes.get(i + 1) == Some(&b'}') {
                     out.push_str("{}");
                     max_depth = max_depth.max(depth + 1);
+                    containers = containers.max(depth + 1);
                     i += 2;
                 } else {
                     depth += 1;
                     max_depth = max_depth.max(depth);
+                    containers = containers.max(depth);
                     out.push_str("{\n");
                     push_indent(out, base_indent + depth);
                     i += 1;
@@ -598,10 +610,12 @@ fn pretty_format_compact_json(compact: &str, base_indent: usize, out: &mut Strin
                 if bytes.get(i + 1) == Some(&b']') {
                     out.push_str("[]");
                     max_depth = max_depth.max(depth + 1);
+                    containers = containers.max(depth + 1);
                     i += 2;
                 } else {
                     depth += 1;
                     max_depth = max_depth.max(depth);
+                    containers = containers.max(depth);
                     out.push_str("[\n");
                     push_indent(out, base_indent + depth);
                     i += 1;
@@ -649,7 +663,10 @@ fn pretty_format_compact_json(compact: &str, base_indent: usize, out: &mut Strin
             }
         }
     }
-    max_depth
+    Nesting {
+        levels: max_depth,
+        containers,
+    }
 }
 
 impl Serialize for DigestNativeRecord<'_, '_> {
@@ -672,7 +689,8 @@ impl Serialize for DigestNativeRecord<'_, '_> {
             if buf.capacity() < reserve {
                 buf.reserve(reserve);
             }
-            let max_depth = pretty_format_compact_json(text, NATIVE_RECORD_INDENT_LEVEL, &mut buf);
+            let nesting = pretty_format_compact_json(text, NATIVE_RECORD_INDENT_LEVEL, &mut buf);
+            let max_depth = nesting.levels;
             if max_depth + NATIVE_RECORD_INDENT_LEVEL > crate::bounds::MAX_DOCUMENT_DEPTH {
                 drop(buf);
                 return self.record.serialize(serializer);
@@ -712,7 +730,7 @@ impl Serialize for DigestNativeRecord<'_, '_> {
                 }
             }
             let mut state = serializer.serialize_struct("$serde_json::private::RawValue", 1)?;
-            crate::bounds::note_balanced(buf.len(), self.record.depth());
+            crate::bounds::note_balanced(buf.len(), nesting.containers);
             let written = state.serialize_field("$serde_json::private::RawValue", buf.as_str());
             crate::bounds::clear_balanced();
             written?;
@@ -1736,8 +1754,13 @@ mod tests {
         for sample in &samples {
             let compact = json::to_string(sample).unwrap();
             let mut formatted = String::new();
-            let max_depth = super::pretty_format_compact_json(&compact, 0, &mut formatted);
-            assert!(max_depth >= 2);
+            let nesting = super::pretty_format_compact_json(&compact, 0, &mut formatted);
+            assert!(nesting.levels >= 2);
+            assert_eq!(
+                nesting.containers,
+                crate::bounds::text_depth(&compact),
+                "container depth of {compact}"
+            );
             let canonical = crate::hash::finite_json::to_canonical_json_string(sample).unwrap();
             assert_eq!(formatted, canonical, "mismatch for {compact}");
         }
@@ -1768,6 +1791,34 @@ mod tests {
             digest_fast,
             cloned_local_digest(&ir, "test", "test:file:source#0")
         );
+    }
+
+    #[test]
+    fn digest_walk_measures_native_record_depth_from_its_text() {
+        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+        let arena = DecodeArena::new();
+        let mut policy = DecodePolicy::service();
+        policy.limits.max_recursion_depth = 1024;
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let id = "test:scope:item#0";
+        let stated_depth = crate::bounds::MAX_DOCUMENT_DEPTH;
+        let record = NativeRecord::from_canonical_flat(
+            &ctx,
+            id,
+            format!("{{\"id\":\"{id}\",\"seq\":[1]}}"),
+            stated_depth,
+        )
+        .unwrap();
+        let mut ir = CadIr::empty();
+        ir.native
+            .namespace_mut(crate::codec_id!("test"))
+            .set_arena_records("items", vec![record])
+            .unwrap();
+        ir.finalize();
+        let (digest, measured) = super::measured_content_digest(&ctx, &ir);
+        digest.unwrap();
+        assert!(measured.records.is_empty(), "{:?}", measured.records);
+        assert!(measured.outside.is_empty(), "{:?}", measured.outside);
     }
 }
 
