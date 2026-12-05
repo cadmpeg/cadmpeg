@@ -182,3 +182,55 @@ fn chain_back_bases_each_state_on_the_one_stated_before_it() {
         vec![RecordRef::Point(later.points[1].id.clone())]
     );
 }
+
+/// `topology` with each arena sorted by id, as a held state's.
+fn by_id(mut topology: Topology) -> Topology {
+    topology.bodies.sort_by(|a, b| a.id.cmp(&b.id));
+    topology.regions.sort_by(|a, b| a.id.cmp(&b.id));
+    topology.shells.sort_by(|a, b| a.id.cmp(&b.id));
+    topology.faces.sort_by(|a, b| a.id.cmp(&b.id));
+    topology.loops.sort_by(|a, b| a.id.cmp(&b.id));
+    topology.coedges.sort_by(|a, b| a.id.cmp(&b.id));
+    topology.edges.sort_by(|a, b| a.id.cmp(&b.id));
+    topology.vertices.sort_by(|a, b| a.id.cmp(&b.id));
+    topology.points.sort_by(|a, b| a.id.cmp(&b.id));
+    topology.surfaces.sort_by(|a, b| a.id.cmp(&b.id));
+    topology.curves.sort_by(|a, b| a.id.cmp(&b.id));
+    topology
+}
+
+#[test]
+fn a_chain_told_which_records_changed_states_the_contents_of_a_full_comparison() {
+    let at = Position::Start(ContainerId::try_from("test:design:container#1".to_owned()).unwrap());
+    let end = by_id(cube());
+    let mut later = by_id(edited(&end));
+    let mut added = later.points[1].clone();
+    added.id = crate::ids::PointId::try_from("test:design:point#added".to_owned()).unwrap();
+    later.points.push(added.clone());
+    let later = by_id(later);
+    let mut earlier = later.clone();
+    earlier.points.retain(|point| point.id != added.id);
+    earlier.faces.pop();
+    let mut full = ChainBack::new(StateBase::Current(at.clone()), held(end.clone()));
+    let mut told = ChainBack::new(StateBase::Current(at), held(end.clone()));
+    let moved = later.points[0].id.clone();
+    for (key, state, changed) in [
+        (1, later, vec![moved.as_str().to_owned()]),
+        (2, earlier.clone(), Vec::new()),
+        (3, end, vec![moved.as_str().to_owned()]),
+    ] {
+        let content = full.push(evaluation(key), held(state.clone()));
+        assert_eq!(
+            told.push_changed(evaluation(key), held(state), |id| changed
+                .iter()
+                .any(|changed| changed == id)),
+            content
+        );
+    }
+    let unsorted = edited(&cube());
+    let content = full.push(evaluation(4), held(unsorted.clone()));
+    assert_eq!(
+        told.push_changed(evaluation(4), held(unsorted), |_| true),
+        content
+    );
+}

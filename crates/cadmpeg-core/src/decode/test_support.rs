@@ -24,6 +24,34 @@ pub fn desktop_decode_context() -> DecodeContext<'static> {
     DecodeContext::new(arena, &DecodePolicy::desktop(), DecodeDepth::Design)
 }
 
+/// What a decode context has charged in each resource dimension, and its
+/// current recursion depth.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResourceUsage {
+    /// Retained bytes.
+    pub retained: u64,
+    /// Entities.
+    pub entities: u64,
+    /// Decompressed bytes.
+    pub decompressed: u64,
+    /// Recursion depth.
+    pub depth: u64,
+}
+
+impl DecodeContext<'_> {
+    /// What the context has charged, to compare two routes to one result.
+    #[must_use]
+    pub fn usage(&self) -> ResourceUsage {
+        let state = self.budget.state();
+        ResourceUsage {
+            retained: state.retained,
+            entities: state.entities,
+            decompressed: state.decompressed,
+            depth: state.depth,
+        }
+    }
+}
+
 #[derive(Debug)]
 struct Target {
     dimension: ResourceDimension,
