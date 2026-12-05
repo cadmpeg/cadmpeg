@@ -1586,3 +1586,28 @@ fn a_filtered_query_that_is_not_a_region_query_keeps_the_extrude_native() {
 }
 
 mod planes;
+
+#[test]
+fn schema_version_1_spellings_decode_to_the_same_document() {
+    let original = fixture("revolve");
+    let neutral = changed(&original, |path, value| {
+        if path == "manifest.json" {
+            value["schema"] = "onshape-bundle/1".into();
+        }
+    });
+    let decoded = |bytes: &[u8], schema: &str| {
+        let (model, _) = read(bytes).unwrap();
+        let mut ir = cadmpeg_test_support::wire::in_memory_json(&model.ir);
+        let primary = ir
+            .pointer_mut("/source/identity/dialects/primary")
+            .and_then(Value::as_object_mut)
+            .expect("source identity primary layer");
+        let declared = primary.remove("declared").expect("declared entries");
+        assert_eq!(declared["schema"], schema, "declared schema is verbatim");
+        ir
+    };
+    assert_eq!(
+        decoded(&original, "dutchman.onshape-bundle/1"),
+        decoded(&neutral, "onshape-bundle/1"),
+    );
+}

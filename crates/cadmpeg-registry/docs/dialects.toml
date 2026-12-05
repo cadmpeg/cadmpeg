@@ -1720,7 +1720,7 @@ complete = false
 [[dialect]]
 id = "onshape:bundle-1"
 title = "Onshape offline bundle version 1"
-discriminants = { schema = "dutchman.onshape-bundle/1" }
+discriminants = { schema = "dutchman.onshape-bundle/1 | onshape-bundle/1" }
 witness = "spec:docs/formats/onshape.md"
 
 [[dialect]]
