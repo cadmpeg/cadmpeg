@@ -1514,6 +1514,17 @@ pub(super) fn reference_support_frame_with_cache(
     {
         return Some(SupportFrame::stored(frame));
     }
+    if !matches!(
+        plane_index.profile_source_route(context_start, start, end),
+        Some((_, SourceRoute::Profile))
+    ) {
+        if let Some(frame) = payload
+            .get(start..end)
+            .and_then(super::reference_geometry::profile_face_plane_frame)
+        {
+            return Some(SupportFrame::stored(frame));
+        }
+    }
     let reference = plane_index
         .profile_source_route(context_start, start, end)
         .and_then(|(source, route)| {
