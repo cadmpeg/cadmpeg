@@ -98,21 +98,9 @@ const DEEP_LINE_DELIM: [bool; 256] = build_delim_table(false, true);
 /// (`"`, `{`, `[`, `}`, `]`, `,`, `\n`).
 const SHALLOW_DELIM: [bool; 256] = build_delim_table(true, true);
 
-/// The number of spaces that start `bytes`, read a word at a time.
+/// The number of spaces that start `bytes`.
 fn leading_spaces(bytes: &[u8]) -> usize {
-    const SPACES: u64 = u64::from_le_bytes([b' '; 8]);
-    let mut words = bytes.chunks_exact(8);
-    let mut at = 0;
-    for chunk in &mut words {
-        let mut word = [0; 8];
-        word.copy_from_slice(chunk);
-        if u64::from_le_bytes(word) != SPACES {
-            return at + chunk.iter().position(|&b| b != b' ').unwrap_or(8);
-        }
-        at += 8;
-    }
-    let rest = words.remainder();
-    at + rest.iter().position(|&b| b != b' ').unwrap_or(rest.len())
+    bytes.iter().position(|&b| b != b' ').unwrap_or(bytes.len())
 }
 
 /// The depth of JSON text (§2.5), read without parsing it.
@@ -420,7 +408,7 @@ impl<S: Sink> Measure<S> {
         clear_balanced();
         Self {
             inner,
-            pending: vec![0; PENDING_BYTES].into_boxed_slice(),
+            pending: std::iter::repeat_n(0, PENDING_BYTES).collect(),
             held: 0,
             scan: Scan::default(),
             line: Line::Read,
