@@ -905,36 +905,25 @@ fn split(
     }))
 }
 
-/// The tool that `group` selects: the plane of its one construction plane, else
-/// its members. The stored choice to extend the tool does not change a split by
-/// a plane, so there it is a source setting.
+/// The tool that `group` selects: the plane of its one datum or principal
+/// entity, else its members. The stored choice to extend the tool does not
+/// change a split by a plane, so there it is a source setting.
 fn split_tool(
     group: &DesignConstructionOperandGroup,
     extend: Option<bool>,
     source_settings: &mut NativeOptions,
     source: &mut Source<'_>,
 ) -> SplitTool {
-    use cadmpeg_ir::design::selection::PickTarget;
     const OPERAND: &str = "the splitting tool";
     let picks = source.read.members(source.scope, group);
-    if let [Picked {
-        target: PickTarget::Datum { .. },
-        ..
-    }] = picks.as_slice()
-    {
+    if let Some(plane) = plane_tool(&picks, source, OPERAND) {
         if let Some(extend) = extend {
             source_settings.insert(
                 cadmpeg_ir::codec_name!("f3d:extend_splitting_tool"),
                 NativeOption::Bool(Dimension::Literal(extend)),
             );
         }
-        return SplitTool::Plane(Box::new(construction(
-            vec![input(
-                source.selection(picks, OPERAND),
-                Some((Subject::Whole, Relation::Coincident)),
-            )],
-            None,
-        )));
+        return plane;
     }
     SplitTool::Geometry {
         tools: source.selection(picks, OPERAND),
@@ -946,6 +935,29 @@ fn split_tool(
             }
         }),
     }
+}
+
+/// The plane of a tool that picks one datum or principal entity alone.
+pub(super) fn plane_tool(
+    picks: &[Picked],
+    source: &mut Source<'_>,
+    operand: &'static str,
+) -> Option<SplitTool> {
+    use cadmpeg_ir::design::selection::PickTarget;
+    let [Picked {
+        target: PickTarget::Datum { .. } | PickTarget::Principal { .. },
+        ..
+    }] = picks
+    else {
+        return None;
+    };
+    Some(SplitTool::Plane(Box::new(construction(
+        vec![input(
+            source.selection(picks.to_vec(), operand),
+            Some((Subject::Whole, Relation::Coincident)),
+        )],
+        None,
+    ))))
 }
 
 /// A split of bodies stores its tool group before its target group.
