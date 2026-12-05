@@ -1780,18 +1780,38 @@ fn without_unwritable_records(
 /// declared: a record dropped with a record the write does not write, or
 /// left out of the empty document.
 fn declare_absent_native_records(source: &CadIr, written: &CadIr, native: &mut NativeDispositions) {
-    let kept: std::collections::HashSet<&str> = written
-        .native
-        .0
-        .values()
-        .flat_map(|namespace| namespace.arenas().values().flatten())
-        .map(crate::NativeRecord::id)
-        .collect();
+    const REASON: &str = "that the CADIR write drops with a record it does not write";
+    let mut kept: Option<std::collections::HashSet<&str>> = None;
     for (codec, namespace) in &source.native.0 {
         for (arena, records) in namespace.arenas() {
             if arena.as_str() == native::UNKNOWNS_ARENA {
                 continue;
             }
+            let unchanged = written
+                .native
+                .0
+                .get(codec)
+                .and_then(|namespace| namespace.arenas().get(arena))
+                .is_some_and(|written| {
+                    written.len() == records.len()
+                        && written
+                            .iter()
+                            .zip(records)
+                            .all(|(written, record)| written.id() == record.id())
+                });
+            if unchanged {
+                native.drop_records(codec.as_str(), REASON, std::iter::empty::<&str>());
+                continue;
+            }
+            let kept = kept.get_or_insert_with(|| {
+                written
+                    .native
+                    .0
+                    .values()
+                    .flat_map(|namespace| namespace.arenas().values().flatten())
+                    .map(crate::NativeRecord::id)
+                    .collect()
+            });
             let absent: Vec<&str> = records
                 .iter()
                 .map(crate::NativeRecord::id)
@@ -1801,11 +1821,7 @@ fn declare_absent_native_records(source: &CadIr, written: &CadIr, native: &mut N
                             != NativeDisposition::Dropped
                 })
                 .collect();
-            native.drop_records(
-                codec.as_str(),
-                "that the CADIR write drops with a record it does not write",
-                absent,
-            );
+            native.drop_records(codec.as_str(), REASON, absent);
         }
     }
 }

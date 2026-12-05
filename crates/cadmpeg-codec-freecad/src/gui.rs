@@ -370,6 +370,10 @@ fn transfer_schema_one(
             ));
         }
         let provider_key = provider_identity_key(name);
+        let provider_start = PlanStart {
+            appearances: plan.appearances.len(),
+            bindings: plan.bindings.len(),
+        };
         let Some(object_id) = objects_by_name.get(name).copied() else {
             append_native_provider(
                 xml,
@@ -469,6 +473,7 @@ fn transfer_schema_one(
                 TopologyColorRequest {
                     provider_name: name,
                     provider_key: &provider_key,
+                    provider_start,
                     object_id,
                     entry_name: file,
                     kind: TopologyColorKind::Face,
@@ -513,6 +518,7 @@ fn transfer_schema_one(
                 TopologyColorRequest {
                     provider_name: name,
                     provider_key: &provider_key,
+                    provider_start,
                     object_id,
                     entry_name: file,
                     kind: TopologyColorKind::Edge,
@@ -557,6 +563,7 @@ fn transfer_schema_one(
                 TopologyColorRequest {
                     provider_name: name,
                     provider_key: &provider_key,
+                    provider_start,
                     object_id,
                     entry_name: file,
                     kind: TopologyColorKind::Vertex,
@@ -3807,9 +3814,18 @@ impl TopologyColorKind {
     }
 }
 
+/// The lengths of a plan's appearances and bindings where a provider's
+/// transfer starts.
+#[derive(Clone, Copy)]
+struct PlanStart {
+    appearances: usize,
+    bindings: usize,
+}
+
 struct TopologyColorRequest<'a> {
     provider_name: &'a str,
     provider_key: &'a IdentityKey,
+    provider_start: PlanStart,
     object_id: &'a str,
     entry_name: &'a str,
     kind: TopologyColorKind,
@@ -3827,6 +3843,7 @@ fn transfer_topology_colors(
     let TopologyColorRequest {
         provider_name,
         provider_key,
+        provider_start,
         object_id,
         entry_name,
         kind,
@@ -3864,7 +3881,7 @@ fn transfer_topology_colors(
     let inherited_properties = default_appearance
         .as_ref()
         .and_then(|id| {
-            plan.appearances
+            plan.appearances[provider_start.appearances..]
                 .iter()
                 .find(|appearance| appearance.id == *id)
         })
@@ -3872,17 +3889,19 @@ fn transfer_topology_colors(
         .unwrap_or_default();
     if let Some(default_appearance) = default_appearance {
         let overridden = group.iter().flatten().copied().collect::<HashSet<_>>();
-        plan.bindings.retain(|binding| {
-            if binding.appearance != default_appearance {
-                return true;
-            }
-            let topology_id = match &binding.target.entity {
-                AppearanceTarget::Edge(id) => id.as_str(),
-                AppearanceTarget::Vertex(id) => id.as_str(),
-                _ => return true,
-            };
-            !overridden.contains(topology_id)
-        });
+        let provider_bindings = plan.bindings.split_off(provider_start.bindings);
+        plan.bindings
+            .extend(provider_bindings.into_iter().filter(|binding| {
+                if binding.appearance != default_appearance {
+                    return true;
+                }
+                let topology_id = match &binding.target.entity {
+                    AppearanceTarget::Edge(id) => id.as_str(),
+                    AppearanceTarget::Vertex(id) => id.as_str(),
+                    _ => return true,
+                };
+                !overridden.contains(topology_id)
+            }));
     }
     for (index, packed) in colors.into_iter().enumerate() {
         let appearance_id = topology_appearance_id(kind, provider_key, index)?;

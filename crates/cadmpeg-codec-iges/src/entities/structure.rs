@@ -496,29 +496,6 @@ fn has_association_back_pointer(
         .is_some_and(|groups| groups.associations().contains(&group_sequence))
 }
 
-/// The records whose unambiguous trailing property group names each
-/// property, in ascending record sequence.
-fn property_owners(
-    records: &BTreeMap<u32, &ParameterRecord>,
-    trailing_pointer_analysis: &BTreeMap<u32, TrailingPointerAnalysis>,
-) -> BTreeMap<u32, Vec<u32>> {
-    let mut owners_by_property = BTreeMap::<u32, Vec<u32>>::new();
-    for (sequence, record) in records {
-        let Some(TrailingPointerAnalysis::Unambiguous(groups)) =
-            trailing_pointer_analysis.get(&record.directory_sequence)
-        else {
-            continue;
-        };
-        for property in groups.properties() {
-            let owners = owners_by_property.entry(*property).or_default();
-            if owners.last() != Some(sequence) {
-                owners.push(*sequence);
-            }
-        }
-    }
-    owners_by_property
-}
-
 fn legacy_primary_end_valid(
     record: &ParameterRecord,
     primary_end: usize,
@@ -2525,6 +2502,7 @@ pub(super) struct ProjectInputs<'a> {
     pub(super) directory: &'a [DirectoryEntry],
     pub(super) parameters: &'a [ParameterRecord],
     pub(super) trailing_pointer_analysis: &'a BTreeMap<u32, TrailingPointerAnalysis>,
+    pub(super) property_owners: &'a BTreeMap<u32, Vec<u32>>,
     pub(super) global: &'a ProjectedGlobal,
     pub(super) limits: super::geometry::ProjectionLimits,
 }
@@ -2539,6 +2517,7 @@ pub(super) fn project(
         directory,
         parameters,
         trailing_pointer_analysis,
+        property_owners: owners_by_property,
         global,
         limits,
     } = inputs;
@@ -2587,7 +2566,6 @@ pub(super) fn project(
         }
     }
 
-    let owners_by_property = property_owners(&records, trailing_pointer_analysis);
     for entry in directory
         .iter()
         .filter(|entry| entry.entity_type == 406 && matches!(entry.form, 2..=15 | 18..=36))
