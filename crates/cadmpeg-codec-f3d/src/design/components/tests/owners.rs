@@ -269,3 +269,87 @@ fn a_history_only_pair_takes_the_live_bodies_and_definition_of_its_entity_cluste
     );
     assert_eq!(pair(5000), super::super::HistoryPairOwner::default());
 }
+
+/// A fallback-owned body and an owned body of the same ASM stream, with the
+/// cluster component placed by `placement` below the root.
+fn fallback_beside_owned_body(
+    placement: DesignComponentOccurrencePlacement,
+) -> super::super::LocalComponentProjection {
+    let components = two_component_stream(Some(276));
+    let fallback = cadmpeg_ir::ids::BodyId::mint(super::COMPONENT_BODY).unwrap();
+    let owned = cadmpeg_ir::ids::BodyId::mint(super::ROOT_BODY).unwrap();
+    let bodies = BTreeSet::from([fallback, owned]);
+    let mut unowned = super::binding(1000, 194, super::COMPONENT_BODY);
+    unowned.component_owner = None;
+    let bindings = [unowned, super::binding(2000, 901, super::ROOT_BODY)];
+    let carriers = [carrier(
+        100,
+        "00000000-0000-4000-8000-000000000001",
+        placement,
+        DOCUMENT_ROOT,
+    )];
+    super::super::project_local_components(&super::super::LocalComponentSources {
+        hidden_bodies: None,
+        scopes: &[],
+        occurrences: &carriers,
+        paths: &[],
+        components: &components,
+        body_bindings: &bindings,
+        bodies: Some(&bodies),
+        limits: cadmpeg_core::decode::ResourceLimits::default(),
+    })
+    .unwrap()
+}
+
+fn has_loss(
+    projection: &super::super::LocalComponentProjection,
+    code: crate::loss::F3dLossCode,
+) -> bool {
+    projection
+        .losses
+        .iter()
+        .any(|loss| loss.code == code.kind())
+}
+
+#[test]
+fn candidate_owners_that_all_sit_at_the_stored_frame_place_the_fallback_body_in_its_cluster() {
+    use crate::loss::F3dLossCode;
+    let projection = fallback_beside_owned_body(DesignComponentOccurrencePlacement::Base);
+    // The root occurrence and the carrier: no occurrence is minted for the body.
+    assert_eq!(projection.occurrences.len(), 2);
+    assert!(!has_loss(&projection, F3dLossCode::StoredFrameOccurrence));
+    assert!(has_loss(
+        &projection,
+        F3dLossCode::ComponentBodyOwnerPlacementAgreed
+    ));
+    assert!(has_loss(
+        &projection,
+        F3dLossCode::ComponentBodyOwnerFallback
+    ));
+    let cluster = crate::ids::neutral_component_id(&super::guid(super::COMPONENT_CONTEXT));
+    let definition = projection
+        .definitions
+        .iter()
+        .find(|definition| definition.id == cluster)
+        .unwrap();
+    assert_eq!(definition.bodies.len(), 1);
+    assert_eq!(definition.bodies[0].as_str(), super::COMPONENT_BODY);
+}
+
+#[test]
+fn candidate_owners_at_different_poses_keep_the_stored_frame_placement() {
+    use crate::loss::F3dLossCode;
+    let mut transform = super::super::IDENTITY;
+    transform[0][3] = 20.0;
+    let projection = fallback_beside_owned_body(super::placed(1, transform));
+    assert_eq!(projection.occurrences.len(), 3);
+    assert!(has_loss(&projection, F3dLossCode::StoredFrameOccurrence));
+    assert!(has_loss(
+        &projection,
+        F3dLossCode::ComponentBodyOwnerFallback
+    ));
+    assert!(!has_loss(
+        &projection,
+        F3dLossCode::ComponentBodyOwnerPlacementAgreed
+    ));
+}
