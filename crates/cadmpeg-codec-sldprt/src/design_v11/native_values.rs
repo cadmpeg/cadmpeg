@@ -51,6 +51,12 @@ pub(super) fn project(
         let Some(Some(record)) = record else {
             continue;
         };
+        if record.input_class.as_deref() == Some("moSplitBody_c") {
+            losses.push(SldprtLossCode::SplitBodyOperandsUnread.note(format!(
+                "feature {}: moSplitBody_c source bodies, tools and retained pieces are unread.",
+                feature.id
+            )));
+        }
         for name in record.parameters.keys() {
             let option = entries
                 .owned(&feature.id, name.as_str())

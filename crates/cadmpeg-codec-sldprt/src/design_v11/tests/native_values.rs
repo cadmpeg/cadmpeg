@@ -60,6 +60,37 @@ fn a_base_body_is_named() {
 }
 
 #[test]
+fn a_split_body_keeps_its_class_and_names_unread_operands() {
+    let source = with_history(
+        sldprt_with_body(&triangle_body()),
+        br#"<Keywords Name="Part"><Feature Name="Stock" Type="Localized" id="11"/></Keywords>"#,
+        &[("moSplitBody_c", "Stock", 11)],
+    );
+    let result = SldprtCodec
+        .decode(
+            &mut Cursor::new(native_envelope_fixture(&source)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let feature = feature_named(result.ir(), "Stock");
+    let FeatureOperation::Native { kind, .. } = &feature.definition.operation else {
+        panic!("native split body")
+    };
+    assert_eq!(kind.as_str(), "sldprt:moSplitBody_c");
+    assert!(noted(
+        &result.report().losses,
+        SldprtLossCode::SplitBodyOperandsUnread
+    )
+    .is_some());
+    assert!(noted(&result.report().losses, SldprtLossCode::SplitBodyHeadUnread).is_some());
+    assert!(noted(
+        &result.report().losses,
+        SldprtLossCode::SplitBodyHeadInferred
+    )
+    .is_none());
+}
+
+#[test]
 fn a_block_instance_loss_names_its_missing_operands() {
     let source = with_history(
         sldprt_with_body(&triangle_body()),
