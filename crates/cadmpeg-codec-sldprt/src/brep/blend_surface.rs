@@ -121,12 +121,21 @@ pub(super) struct SolvedBlend {
     pub(super) holds: bool,
 }
 
+/// The cache fitted over one stretch of spine, or `None` when no fit
+/// reaches the tolerance there.
+pub(super) type StretchFit = Result<Option<BlendCache>, CodecError>;
+
 /// Solve the cache of one blend over the stretch of spine its face covers.
 /// `None` when the blend's data does not define a section along that
 /// stretch, or when no fit within `MAX_PATCHES` reaches the tolerance.
+///
+/// `fit_stretch` receives each stretch the solve tries and the fit over it,
+/// and gives that fit's result. The fit reads the spine, the supports, the
+/// radius, the tolerance and the stretch alone.
 pub(super) fn solve(
     ctx: &DecodeContext<'_>,
     inputs: &BlendInputs<'_>,
+    mut fit_stretch: impl FnMut([f64; 2], &dyn Fn() -> StretchFit) -> StretchFit,
 ) -> Result<Option<SolvedBlend>, CodecError> {
     if !(inputs.radius.is_finite() && inputs.radius > 0.0) || inputs.boundary.is_empty() {
         return Ok(None);
@@ -150,7 +159,7 @@ pub(super) fn solve(
     // stretch where the ball does not reach both supports beyond it.
     let widened = spine.widen(extent);
     for stretch in [widened, extent] {
-        if let Some(cache) = solve_over(ctx, inputs, &spine, stretch)? {
+        if let Some(cache) = fit_stretch(stretch, &|| solve_over(ctx, inputs, &spine, stretch))? {
             let holds = passes_through(ctx, &cache, &spine, stretch, inputs.vertices)?;
             return Ok(Some(SolvedBlend { cache, holds }));
         }
