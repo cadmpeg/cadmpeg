@@ -3713,6 +3713,10 @@ An `.sldasm` assembly document uses the container of §1. A document is an assem
 
 The `id` values of `swModel` and `swReference` elements are decimal numbers, distinct within the document. Models form a directed acyclic graph: one sub-assembly model can have more than one `swReference`. The placed-instance tree has one occurrence for each path from the root model.
 
+A sub-assembly model retains its document path and configuration independently of its child instances. `swFileRef` selects the document path; `swConfigurationName` selects the object within that document. Multiple instances can share this model and link. The root model is the document itself and has no link. A virtual component model (§11.5) has its document in the assembly document and has no link.
+
+The decoder records one link for each sub-assembly definition, in the native arena `native.sldprt/assembly_links`. The record id is `sldprt:assembly:link#<model id>`, `definition` is the product definition and `document` is the path with the configuration as its object. The neutral definition has `Embedded` storage and keeps the instances that the model places, also when no instance places the definition (§11.2). One `assembly.document-link-native` loss counts and names these definitions. A sub-assembly model without `swFileRef`, whose `swFile` is missing or whose `swPath` is blank, has no readable document identity: one `assembly.document-link-unread` loss counts and names these definitions. A model is virtual when an instance of it has `swIsVirtualComponent="YES"` or when its file stem is `<name>^<assembly>` with `<assembly>` the stem of the decoded document.
+
 ### 11.2 Instance placement
 
 `swTransform` is 16 decimal numbers: a 4x4 matrix `M` in row-major order for row vectors, `p' = p M`. Rows 0 to 2 hold the rotation, with a fourth column of `0`. Row 3 holds the translation in metres, then `1`. The column-vector rotation is the transpose of the upper-left 3x3 block. The translation converts to millimetres by a factor of `1000` (§9).
