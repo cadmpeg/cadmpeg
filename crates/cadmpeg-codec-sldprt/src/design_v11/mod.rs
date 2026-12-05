@@ -605,9 +605,12 @@ pub(crate) fn project(
         &mut features,
         &parameters,
         histories,
+        parameter_histories,
         &entries,
-        &stated_instances,
-        &complete_instances,
+        &native_values::BlockInstances {
+            stated: stated_instances,
+            complete: complete_instances,
+        },
         losses,
     );
     let roots = containers
