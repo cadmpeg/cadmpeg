@@ -55,15 +55,16 @@ pub(crate) struct Token {
 
 impl Serialize for Token {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        // Members in ascending key order need no reordering by the canonical writer.
         #[derive(Serialize)]
         struct Wire<'a> {
-            start: usize,
             end: usize,
+            start: usize,
             value: &'a TokenValue,
         }
         Wire {
-            start: self.span.start,
             end: self.span.end,
+            start: self.span.start,
             value: &self.value,
         }
         .serialize(serializer)
