@@ -281,15 +281,20 @@ impl ReplaySolves {
             key.nurbs_curve(chart)?;
             key.surface_geometry(surface)?;
             key.add([u64::from(surface_attr)].into_iter())?;
-            key.add(support_data.supports.map(u64::from).into_iter())?;
-            match support_data.fit_tolerance_mm {
+            let super::intersection::IntersectionSupportData {
+                supports,
+                fit_tolerance_mm,
+                support_uv,
+            } = support_data;
+            key.add(supports.map(u64::from).into_iter())?;
+            match *fit_tolerance_mm {
                 Some(tolerance) => {
                     key.add([1].into_iter())?;
                     key.numbers(&[tolerance])?;
                 }
                 None => key.add([0].into_iter())?,
             }
-            match &support_data.support_uv {
+            match support_uv {
                 Some(sides) => {
                     key.add([1].into_iter())?;
                     for side in sides {
@@ -342,10 +347,10 @@ impl ReplaySolves {
                     key.add([2].into_iter())?;
                     key.surface_geometry(surface)?;
                 }
-                sp_curve::Support::Sweep(sweep) => {
+                sp_curve::Support::Sweep(sp_curve::SweepSupport { profile, kind }) => {
                     key.add([0].into_iter())?;
-                    key.curve(&sweep.profile)?;
-                    match &sweep.kind {
+                    key.curve(profile)?;
+                    match kind {
                         SweepKind::Swept { direction } => {
                             key.add([0].into_iter())?;
                             key.numbers(&<[f64; 3]>::from(*direction.as_raw()))?;
@@ -370,10 +375,10 @@ impl ReplaySolves {
                         }
                     }
                 }
-                sp_curve::Support::Offset(offset) => {
+                sp_curve::Support::Offset(sp_curve::OffsetSupport { base, distance }) => {
                     key.add([1].into_iter())?;
-                    key.surface_geometry(&offset.base)?;
-                    key.numbers(&[offset.distance])?;
+                    key.surface_geometry(base)?;
+                    key.numbers(&[*distance])?;
                 }
             }
             let PcurveGeometry::Nurbs { nurbs } = pcurve else {
