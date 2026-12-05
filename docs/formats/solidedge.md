@@ -840,8 +840,7 @@ holds the relation state.
 A change of only the suppression state changes bytes 0, 1 and 3 of the
 relation state word of a rigid set or a coordinate-system relation, and no
 other byte of the relation object. These are the bytes in which the
-§9.7 values `1` and `0x80000200` differ. The decoder reads the §9.7 values
-and reports that reading with `assembly.relation-unread`.
+§9.7 values `1` and `0x80000200` differ.
 
 A replacement of one coordinate-system pick with a coincident coordinate
 system changes no byte of the coordinate-system relation object. It
