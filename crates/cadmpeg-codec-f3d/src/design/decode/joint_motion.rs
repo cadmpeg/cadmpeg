@@ -257,6 +257,8 @@ fn decode_stream(
         }
     }
     let mut out = Vec::new();
+    // Records of π entries that bind no joint, with their extents: a partner
+    // of a bound motion record is not one of them.
     let mut unbound = Vec::new();
     for (motion_start, motion_index, mut entries) in by_record {
         // A record with π entries stores no zero-lane entry.
@@ -279,7 +281,7 @@ fn decode_stream(
             let partner = marked_record_reference(bytes, motion.start + MOTION_JOINT_REFERENCE)
                 .is_some_and(|scope| assemble_scopes.contains_key(&scope));
             if full && !partner {
-                unbound.push(motion_index);
+                unbound.push((motion_start, motion.end, motion_index));
             }
             continue;
         };
@@ -299,6 +301,16 @@ fn decode_stream(
             limits: joint_limits(bytes, joint_start, record_end(joint_start), joint_index),
         });
     }
+    // A partner record repeats the entries of a motion record and names that
+    // record, wherever its references stand.
+    let unbound: Vec<u32> = unbound
+        .into_iter()
+        .filter(|&(start, end, _)| {
+            !out.iter()
+                .any(|bound| contains_reference(bytes, start, end, bound.motion_record_index))
+        })
+        .map(|(_, _, index)| index)
+        .collect();
     (out, unbound)
 }
 
