@@ -1077,7 +1077,9 @@ pub(crate) fn native_losses<'a>(
         .collect()
 }
 
-/// The assumption note for the Adjust option of a stated rectangular pattern.
+/// The assumption note for the Adjust or Optimized option of a stated
+/// rectangular pattern. The neutral linear pattern is the Identical
+/// construction.
 pub(crate) fn computation_assumed_loss(
     source: &PmDcPatternFeature,
     properties: &[PmDcFeatureProperty],
@@ -1086,12 +1088,17 @@ pub(crate) fn computation_assumed_loss(
         return None;
     }
     let mode = stated_computation_mode(source, properties)?;
-    (mode == 1).then(|| {
+    let assumption = match mode {
+        1 => "the Adjust option (computation mode 1); each instance's extents are assumed to equal the seed's",
+        2 => "the Optimized option (computation mode 2); every instance is assumed to fit, with none dropped",
+        _ => return None,
+    };
+    Some(
         crate::loss::InventorLossCode::FeatureRectangularPatternComputationAssumed.note(format!(
-            "Rectangular pattern {} uses the Adjust option (computation mode {mode}); its instances are assumed to equal translated copies of the seeds.",
+            "Rectangular pattern {} uses {assumption}; its instances are read as translated copies of the seeds.",
             source.id()
-        ))
-    })
+        )),
+    )
 }
 
 #[cfg(test)]

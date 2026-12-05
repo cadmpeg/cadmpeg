@@ -408,13 +408,13 @@ Tagging slot 0 requires its input and result body revisions, its topology-naming
 
 **Need.** Join the references and selection point to the selected path and its orientation. Check that the path, the instance counts, and the spacing reproduce the stored state after the pattern in at least three distinct designs.
 
-### DE-36. Rectangular-pattern Adjust extent termination
+### DE-36. Rectangular-pattern Adjust and Optimized instances
 
-**Question.** What does each adjusted instance's extent terminate on?
+**Question.** What does an adjusted instance's extent terminate on, and does the file store which Optimized instances the application dropped?
 
-**Known.** Slot 2 of a rectangular-pattern record references an integer variable of type `dfd51dbbd1116e72000817bd0663dc09` whose nominal and model words are equal. The Compute option is 0 Identical, 1 Adjust, or 2 Optimized. Adjust recomputes each instance's extents. Where a seed extent ends at a model face, an adjusted instance can differ from the translated seed. The decoder assumes that Adjust instances equal translated seeds and reports `feature.rectangular-pattern-computation-assumed`.
+**Known.** Slot 2 of a rectangular-pattern record references an integer variable of type `dfd51dbbd1116e72000817bd0663dc09` whose nominal and model words are equal. The Compute option is 0 Identical, 1 Adjust, or 2 Optimized. Adjust recomputes each instance's extents, so where a seed extent ends at a model face an adjusted instance can differ from the translated seed. Optimized copies the seed result and drops an instance that does not fit, with the feature flagged as failed. The decoder reads both as the Identical construction and reports `feature.rectangular-pattern-computation-assumed`.
 
-**Need.** Build a seed whose extent ends at a face that the instances meet at different distances. Save the pattern with each Compute option. Compare the instance faces and their termination references with the translated seed faces.
+**Need.** For Adjust, the termination reference of each instance extent and a neutral per-instance extent. For Optimized, the record that marks a dropped instance or the failed state, and a neutral form for an omitted instance that the suppression list does not name.
 
 ### DE-25. Extrusion draft sense and neutral plane
 
