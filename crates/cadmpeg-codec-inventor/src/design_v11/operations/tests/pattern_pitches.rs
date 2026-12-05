@@ -42,9 +42,9 @@ fn rectangular_pattern_pitches_bind_their_spacing_parameters() {
             ir.node.record = record.id();
             let read = [first_value.clone(), next_value.clone()];
             let operations = BTreeMap::from([(record.id(), recorded)]);
-            let reads = super::super::Reads {
+            let reads = crate::design_v11::Reads {
                 parameters: &read,
-                ..super::super::Reads::EMPTY
+                ..crate::design_v11::Reads::EMPTY
             };
             let losses = project_patterns_over(
                 &mut ir,
@@ -120,9 +120,9 @@ fn projected_rectangular_pattern_pitches_bind_their_spacing_parameters() {
         let mut ir = part(&fixture.operation);
         ir.node.record = fixture.source.id();
         let operations = BTreeMap::from([(fixture.source.id(), fixture.operation.clone())]);
-        let reads = super::super::Reads {
+        let reads = crate::design_v11::Reads {
             parameters: &fixture.reads,
-            ..super::super::Reads::EMPTY
+            ..crate::design_v11::Reads::EMPTY
         };
         let losses = project_patterns_over(
             &mut ir,
@@ -183,9 +183,9 @@ fn rectangular_pattern_pitches_stay_literal_without_a_unique_parameter() {
     ir.node.record = record.id();
     let read = [first_value];
     let operations = BTreeMap::from([(record.id(), recorded)]);
-    let reads = super::super::Reads {
+    let reads = crate::design_v11::Reads {
         parameters: &read,
-        ..super::super::Reads::EMPTY
+        ..crate::design_v11::Reads::EMPTY
     };
     project_patterns_over(
         &mut ir,

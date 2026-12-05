@@ -137,9 +137,11 @@ fn project_patterns_over(
     project(
         &ctx,
         &mut ir.ir,
-        records,
-        patterns,
-        properties,
+        Records {
+            features: records,
+            patterns,
+            properties,
+        },
         parameters,
         reads,
         &mut losses,
@@ -1819,9 +1821,11 @@ fn source_boolean_controls_are_stated_on_the_design_operation() {
     project(
         &ctx,
         &mut fixture.ir,
-        &[record],
-        &[],
-        &properties,
+        Records {
+            features: &[record],
+            patterns: &[],
+            properties: &properties,
+        },
         &[],
         reads,
         &mut Vec::new(),

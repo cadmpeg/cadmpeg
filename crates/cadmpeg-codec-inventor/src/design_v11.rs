@@ -89,9 +89,11 @@ fn finish(
     operations::project(
         ctx,
         ir,
-        &features.features,
-        &features.pattern_features,
-        &features.properties,
+        operations::Records {
+            features: &features.features,
+            patterns: &features.pattern_features,
+            properties: &features.properties,
+        },
         parameters,
         reads,
         losses,

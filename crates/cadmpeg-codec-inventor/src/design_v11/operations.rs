@@ -21,16 +21,27 @@ mod swept;
 
 pub(super) use selections::edge_witness;
 
+/// The feature records that operations project from.
+#[derive(Clone, Copy)]
+pub(super) struct Records<'a> {
+    pub(super) features: &'a [crate::feature::PmDcFeature],
+    pub(super) patterns: &'a [crate::feature::PmDcPatternFeature],
+    pub(super) properties: &'a [crate::feature::PmDcFeatureProperty],
+}
+
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
-    records: &[crate::feature::PmDcFeature],
-    patterns: &[crate::feature::PmDcPatternFeature],
-    properties: &[crate::feature::PmDcFeatureProperty],
+    records: Records<'_>,
     parameters: &[crate::design::PmDcParameter],
     reads: super::Reads<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
+    let Records {
+        features: records,
+        patterns,
+        properties,
+    } = records;
     if ir.model.product_definitions.is_empty() {
         return Ok(());
     }
