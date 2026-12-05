@@ -1597,7 +1597,8 @@ fn schema_version_1_spellings_decode_to_the_same_document() {
     });
     let decoded = |bytes: &[u8], schema: &str| {
         let (model, _) = read(bytes).unwrap();
-        let mut ir = cadmpeg_test_support::wire::in_memory_json(&model.ir);
+        let mut ir =
+            cadmpeg_core::serde_erase::json::to_value(&model.ir).expect("serialize the document");
         let primary = ir
             .pointer_mut("/source/identity/dialects/primary")
             .and_then(Value::as_object_mut)
