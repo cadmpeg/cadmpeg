@@ -139,6 +139,8 @@ pub(crate) enum InventorLossCode {
     FeatureExtrusionTargetFaceNative,
     /// Rectangular patterns retain construction operands outside the fixed-spacing feature form.
     FeatureRectangularPatternOperandsNative,
+    /// A rectangular pattern with a nonzero computation mode is read as translated copies of its seeds.
+    FeatureRectangularPatternComputationAssumed,
     /// Thread annotations retain class, handedness, termination, and unresolved sizing operands natively.
     FeatureThreadDefinitionPartial,
     /// Thicken selections, construction controls, or thickness side remain native.
@@ -398,6 +400,9 @@ impl InventorLossCode {
             Self::FeatureRectangularPatternOperandsNative => {
                 "feature.rectangular-pattern-operands-native"
             }
+            Self::FeatureRectangularPatternComputationAssumed => {
+                "feature.rectangular-pattern-computation-assumed"
+            }
             Self::FeatureExtrusionOperandsNative => "feature.extrusion-operands-native",
             Self::FeatureExtrusionProfileNative => "feature.extrusion-profile-native",
             Self::FeatureSurfaceExtrusionPolarityAssumed => {
@@ -605,6 +610,7 @@ impl InventorLossCode {
             | Self::FeatureSurfaceExtrusionSolidBoundAssumed
             | Self::FeatureExtrusionTargetFaceNative
             | Self::FeatureRectangularPatternOperandsNative
+            | Self::FeatureRectangularPatternComputationAssumed
             | Self::FeatureThreadDefinitionPartial
             | Self::FeatureThickenOperandsNative
             | Self::FeatureThickenConstructionNative
@@ -822,6 +828,7 @@ mod tests {
                 "feature.surface-extrusion-solid-bound-assumed",
                 "feature.extrusion-target-face-native",
                 "feature.rectangular-pattern-operands-native",
+                "feature.rectangular-pattern-computation-assumed",
                 "feature.thread-definition-partial",
                 "feature.thicken-operands-native",
                 "feature.thicken-construction-native",

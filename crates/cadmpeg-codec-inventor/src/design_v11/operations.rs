@@ -5,7 +5,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{FeatureDefinition, FeatureOperation};
-use cadmpeg_ir::design::ops::shared::{Limit, Span};
+use cadmpeg_ir::design::ops::shared::{Limit, PatternLayout, Spacing, Span};
 use cadmpeg_ir::design::ops::swept::ExtrudeOrigin;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::units::Tolerances;
@@ -25,6 +25,7 @@ pub(super) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     records: &[crate::feature::PmDcFeature],
+    patterns: &[crate::feature::PmDcPatternFeature],
     properties: &[crate::feature::PmDcFeatureProperty],
     parameters: &[crate::design::PmDcParameter],
     reads: super::Reads<'_>,
@@ -36,6 +37,7 @@ pub(super) fn project(
     // One arrangement per sketch serves every feature that cuts it.
     let arrangements = cadmpeg_ir::design::regions::Arrangements::default();
     let records = cadmpeg_core::decode::unique_index(records.iter().map(|r| (r.id(), r)));
+    let patterns = cadmpeg_core::decode::unique_index(patterns.iter().map(|r| (r.id(), r)));
     let properties = cadmpeg_core::decode::unique_index(properties.iter().map(|property| {
         (
             (
@@ -173,6 +175,24 @@ pub(super) fn project(
                 }
             }
         }
+        if let Some(pattern) = patterns.get(&node.record).and_then(Option::as_ref) {
+            let binding = |slot: usize| {
+                let ordinal = pattern.property_slots.get(slot)?.record_ordinal()?;
+                let parameter = parameters
+                    .get(&(pattern.identity.segment_token.as_str(), ordinal))?
+                    .as_ref()?;
+                values
+                    .get(parameter.id().as_str())?
+                    .as_ref()
+                    .copied()
+                    .cloned()
+            };
+            bind_pattern_pitches(
+                &mut definition.operation,
+                crate::feature::pattern::spacing_slots(pattern),
+                &binding,
+            );
+        }
         target.definition = definition;
         if partial {
             target.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
@@ -292,6 +312,34 @@ fn bind_operands(
             }
         }
         _ => {}
+    }
+}
+
+/// Binds the pitch of each linear pattern run to the spacing parameter of its
+/// direction slot.
+fn bind_pattern_pitches(
+    operation: &mut FeatureOperation,
+    slots: [usize; 2],
+    binding: &impl Fn(usize) -> Option<cadmpeg_ir::design::ids::ParameterId>,
+) {
+    let FeatureOperation::Pattern(pattern) = operation else {
+        return;
+    };
+    let PatternLayout::Linear(layout) = &mut pattern.layout else {
+        return;
+    };
+    for (run, slot) in [Some(&mut layout.first), layout.second.as_mut()]
+        .into_iter()
+        .zip(slots)
+    {
+        if let (Some(run), Some(id)) = (run, binding(slot)) {
+            if let Spacing::Pitch {
+                pitch: Some(pitch), ..
+            } = &mut run.run.spacing
+            {
+                *pitch = Dimension::Parameter(id);
+            }
+        }
     }
 }
 

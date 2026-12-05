@@ -743,24 +743,55 @@ fn fixed_header(source: &PmDcPatternFeature) -> bool {
                 .all(|number| slot(source, number).is_some_and(|reference| reference.index() == 0)))
 }
 
+/// Largest slot-2 computation-mode value that the projection reads. Values 1
+/// and 2 are read as the translated-copy construction of value 0.
+const COMPUTATION_MODE_MAX: u32 = 2;
+
+/// Slot of the computation-mode integer variable.
+const COMPUTATION_MODE_SLOT: usize = 2;
+
+/// The computation-mode value of a slot-2 integer variable whose nominal and
+/// model words agree.
+fn computation_mode(record: &PmDcFeatureProperty) -> Option<u32> {
+    match record.kind {
+        PmDcFeaturePropertyKind::RdxVariable {
+            nominal_value,
+            model_value,
+            ..
+        } if nominal_value == model_value => Some(model_value),
+        _ => None,
+    }
+}
+
+/// First direction slot of the count, spacing, direction, and control groups.
+fn direction_base(version: u8) -> usize {
+    if version >= 21 {
+        18
+    } else {
+        12
+    }
+}
+
+/// Spacing-parameter slots of the first and second directions.
+pub(crate) fn spacing_slots(source: &PmDcPatternFeature) -> [usize; 2] {
+    let base = direction_base(source.save_version_major);
+    [base + 2, base + 3]
+}
+
 fn fixed_properties<'a>(property: impl Fn(usize) -> Option<&'a PmDcFeatureProperty>) -> bool {
     matches!(
         property(11).map(|record| &record.kind),
         Some(PmDcFeaturePropertyKind::Boolean { value: false, .. })
-    ) && matches!(
-        property(2).map(|record| &record.kind),
-        Some(PmDcFeaturePropertyKind::RdxVariable {
-            nominal_value: 0,
-            model_value: 0,
-            ..
-        })
-    ) && matches!(
-        property(5).map(|record| &record.kind),
-        Some(PmDcFeaturePropertyKind::References {
-            family: super::PmDcFeatureReferenceFamily::FeatureDimensions,
-            ..
-        })
-    )
+    ) && property(COMPUTATION_MODE_SLOT)
+        .and_then(computation_mode)
+        .is_some_and(|mode| mode <= COMPUTATION_MODE_MAX)
+        && matches!(
+            property(5).map(|record| &record.kind),
+            Some(PmDcFeaturePropertyKind::References {
+                family: super::PmDcFeatureReferenceFamily::FeatureDimensions,
+                ..
+            })
+        )
 }
 
 fn construction<'a>(
@@ -1003,9 +1034,28 @@ pub(super) fn project(
     Some(Ok(result))
 }
 
+/// The slot-2 computation-mode value of a pattern, when its slot resolves to
+/// one integer variable with equal nominal and model words.
+fn stated_computation_mode(
+    source: &PmDcPatternFeature,
+    properties: &[PmDcFeatureProperty],
+) -> Option<u32> {
+    let ordinal = slot(source, COMPUTATION_MODE_SLOT)?.record_ordinal()?;
+    let mut records = properties.iter().filter(|record| {
+        record.identity.segment_token == source.identity.segment_token
+            && record.identity.record_ordinal == ordinal
+    });
+    let record = records.next()?;
+    if records.next().is_some() {
+        return None;
+    }
+    computation_mode(record)
+}
+
 pub(crate) fn native_losses<'a>(
     sources: impl Iterator<Item = &'a PmDcPatternFeature>,
     nodes: super::node::Nodes<'_>,
+    properties: &[PmDcFeatureProperty],
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     use super::operation::{Operation, PatternLaw};
     let projected = nodes
@@ -1022,15 +1072,30 @@ pub(crate) fn native_losses<'a>(
         .map(|(node, _)| node.record.as_str())
         .collect::<HashSet<_>>();
     sources
-        .filter(|source| {
-            source.family == PmDcPatternFamily::Rectangular
-                && !projected.contains(source.id().as_str())
-        })
-        .map(|source| {
-            crate::loss::InventorLossCode::FeatureRectangularPatternOperandsNative.note(format!(
-                "Rectangular pattern {} retains unresolved construction operands.",
-                source.id()
-            ))
+        .filter(|source| source.family == PmDcPatternFamily::Rectangular)
+        .filter_map(|source| {
+            let mode = stated_computation_mode(source, properties);
+            if projected.contains(source.id().as_str()) {
+                return mode.filter(|mode| *mode != 0).map(|mode| {
+                    crate::loss::InventorLossCode::FeatureRectangularPatternComputationAssumed.note(
+                        format!(
+                            "Rectangular pattern {} has computation mode {mode}; its instances are read as translated copies of the seeds, as in computation mode 0.",
+                            source.id()
+                        ),
+                    )
+                });
+            }
+            let reason = match mode {
+                Some(mode) if mode > COMPUTATION_MODE_MAX => {
+                    format!("computation mode {mode} has no construction rule")
+                }
+                _ => "construction operands are unresolved".to_owned(),
+            };
+            Some(
+                crate::loss::InventorLossCode::FeatureRectangularPatternOperandsNative.note(
+                    format!("Rectangular pattern {} stays native: {reason}.", source.id()),
+                ),
+            )
         })
         .collect()
 }

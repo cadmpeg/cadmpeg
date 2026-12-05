@@ -107,6 +107,19 @@ fn project_over(
     operations: &BTreeMap<String, operation::Operation>,
     reads: super::super::Reads<'_>,
 ) -> Vec<LossNote> {
+    project_patterns_over(ir, records, &[], properties, parameters, operations, reads)
+}
+
+/// [`project_over`] with the rectangular-pattern and mirror records `patterns`.
+fn project_patterns_over(
+    ir: &mut Fixture,
+    records: &[crate::feature::PmDcFeature],
+    patterns: &[crate::feature::PmDcPatternFeature],
+    properties: &[crate::feature::PmDcFeatureProperty],
+    parameters: &[crate::design::PmDcParameter],
+    operations: &BTreeMap<String, operation::Operation>,
+    reads: super::super::Reads<'_>,
+) -> Vec<LossNote> {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
@@ -125,6 +138,7 @@ fn project_over(
         &ctx,
         &mut ir.ir,
         records,
+        patterns,
         properties,
         parameters,
         reads,
@@ -804,6 +818,131 @@ fn extrusion_sides_bind_their_source_parameter_slots() {
         Limit::Amount(Dimension::Parameter(second_value.id))
     );
     assert_eq!(**end, Limit::Amount(Dimension::Parameter(first_value.id)));
+}
+
+fn linear_pattern_record(second: bool) -> operation::Operation {
+    operation::Operation::Pattern {
+        seeds: vec![operation::Seed::Feature(feature_id(
+            "inventor:design:feature#seed",
+        ))],
+        law: operation::PatternLaw::Linear {
+            direction: Some(direction(1.0, 0.0, 0.0)),
+            spacing: positive(6.0),
+            count: 3,
+            symmetric: false,
+            second: second.then(|| operation::LinearAxis {
+                direction: direction(0.0, 1.0, 0.0),
+                spacing: positive(4.0),
+                count: 2,
+                symmetric: false,
+            }),
+            omitted: Vec::new(),
+        },
+    }
+}
+
+#[test]
+fn rectangular_pattern_pitches_bind_their_spacing_parameters() {
+    use crate::design::ParameterValue;
+    for (version, base) in [(19, 12), (20, 12), (23, 18)] {
+        for second in [false, true] {
+            let record = crate::test_support::rectangular_pattern::pattern(
+                version,
+                &[(base + 2, 71), (base + 3, 72)],
+            );
+            let (first, first_value) =
+                crate::feature::fillet::tests::parameter(70, ParameterValue::Length(length(6.0)));
+            let (next, next_value) =
+                crate::feature::fillet::tests::parameter(71, ParameterValue::Length(length(4.0)));
+            let recorded = linear_pattern_record(second);
+            let mut ir = part(&recorded);
+            ir.node.record = record.id();
+            let read = [first_value.clone(), next_value.clone()];
+            let operations = BTreeMap::from([(record.id(), recorded)]);
+            let reads = super::super::Reads {
+                parameters: &read,
+                ..super::super::Reads::EMPTY
+            };
+            let losses = project_patterns_over(
+                &mut ir,
+                &[],
+                std::slice::from_ref(&record),
+                &[],
+                &[first, next],
+                &operations,
+                reads,
+            );
+            assert!(losses.is_empty());
+            let FeatureOperation::Pattern(value) = &ir.design.features[0].definition.operation
+            else {
+                panic!("pattern")
+            };
+            let PatternLayout::Linear(LinearLayout {
+                first: first_run,
+                second: second_run,
+                ..
+            }) = &value.layout
+            else {
+                panic!("linear")
+            };
+            assert_eq!(
+                first_run.run.spacing,
+                Spacing::Pitch {
+                    count: Some(Dimension::Literal(3)),
+                    pitch: Some(Dimension::Parameter(first_value.id.clone()))
+                }
+            );
+            assert_eq!(second_run.is_some(), second);
+            if let Some(second_run) = second_run {
+                assert_eq!(
+                    second_run.run.spacing,
+                    Spacing::Pitch {
+                        count: Some(Dimension::Literal(2)),
+                        pitch: Some(Dimension::Parameter(next_value.id.clone()))
+                    }
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn rectangular_pattern_pitches_stay_literal_without_a_unique_parameter() {
+    use crate::design::ParameterValue;
+    let record = crate::test_support::rectangular_pattern::pattern(19, &[(14, 71)]);
+    let (first, first_value) =
+        crate::feature::fillet::tests::parameter(70, ParameterValue::Length(length(6.0)));
+    let recorded = linear_pattern_record(false);
+    let mut ir = part(&recorded);
+    ir.node.record = record.id();
+    let read = [first_value];
+    let operations = BTreeMap::from([(record.id(), recorded)]);
+    let reads = super::super::Reads {
+        parameters: &read,
+        ..super::super::Reads::EMPTY
+    };
+    project_patterns_over(
+        &mut ir,
+        &[],
+        std::slice::from_ref(&record),
+        &[],
+        &[first.clone(), first],
+        &operations,
+        reads,
+    );
+    let FeatureOperation::Pattern(value) = &ir.design.features[0].definition.operation else {
+        panic!("pattern")
+    };
+    let PatternLayout::Linear(LinearLayout { first: run, .. }) = &value.layout else {
+        panic!("linear")
+    };
+    assert_eq!(
+        run.run.spacing,
+        Spacing::Pitch {
+            count: Some(Dimension::Literal(3)),
+            pitch: Some(Dimension::Literal(length(6.0)))
+        }
+    );
 }
 
 #[test]

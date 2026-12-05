@@ -90,6 +90,7 @@ fn finish(
         ctx,
         ir,
         &features.features,
+        &features.pattern_features,
         &features.properties,
         parameters,
         reads,
