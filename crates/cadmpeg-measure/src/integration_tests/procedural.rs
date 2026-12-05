@@ -88,3 +88,102 @@ fn a_missing_ruled_directrix_keeps_the_member_unavailable() {
     );
     assert!(report.faces().iter().any(|face| matches!(face.measures().area(), crate::value::Quantity::Unavailable(value) if value.reason() == crate::reason::UnavailableReason::CarrierProceduralUnevaluated)));
 }
+
+#[test]
+fn unrelated_rows_do_not_sample_a_procedural_face() {
+    use cadmpeg_core::decode::{
+        DecodeArena, DecodeContext, DecodePolicy, ResourceDimension, WorkBudget,
+    };
+    use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+    use cadmpeg_ir::geometry::ProceduralCurve;
+    use cadmpeg_ir::ids::ProceduralCurveId;
+    use cadmpeg_ir::topology::IncreasingParameterInterval;
+    use cadmpeg_ir::transform::Transform;
+
+    use crate::{MeasureError, MeasureInput, MeasureOptions, Measurer};
+
+    let mut ir = ruled_cube();
+    let analytic_geometry = cadmpeg_ir::examples::unit_cube().unwrap().geometry.surfaces[1]
+        .geometry
+        .clone();
+    ir.geometry.surfaces[1].geometry = analytic_geometry;
+    let procedural = ir.geometry.faces[0].id.clone();
+    let analytic = ir.geometry.faces[1].id.clone();
+    let edge = ir.geometry.edges[0].id.clone();
+    let definition = ir.geometry.procedural_surfaces[0].definition().clone();
+    let ProceduralSurfaceDefinition::Ruled { first, second, .. } = definition else {
+        panic!("ruled carrier")
+    };
+    let mut source = first;
+    for ordinal in 0..WorkBudget::RECURSION_DEPTH {
+        let replica = CurveId::mint(format!("test:model:curve#replica-{ordinal}")).unwrap();
+        ir.geometry.curves.push(Curve {
+            id: replica.clone(),
+            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
+            parameter_range: Some(IncreasingParameterInterval::new([-10.0, 10.0]).unwrap()),
+            source_object: None,
+        });
+        ir.geometry
+            .add_procedural_curve(
+                &replica,
+                ProceduralCurve::new(
+                    ProceduralCurveId::mint(format!("test:model:procedural#replica-{ordinal}"))
+                        .unwrap(),
+                    ProceduralCurveDefinition::Replica {
+                        source,
+                        transform: Transform::identity(),
+                    },
+                ),
+            )
+            .unwrap();
+        source = replica;
+    }
+    ir.geometry.procedural_surfaces[0].edit_definition(|definition| {
+        *definition = ProceduralSurfaceDefinition::Ruled {
+            first: source,
+            second,
+            cache: None,
+        };
+    });
+    ir.finalize();
+    let measurer = Measurer::new(
+        MeasureInput {
+            ir: &ir,
+            fidelity: None,
+            geometry_transferred: true,
+        },
+        MeasureOptions::default(),
+    );
+    let policy = DecodePolicy::desktop();
+    for selection in [
+        Selection {
+            edges: vec![edge],
+            ..Selection::default()
+        },
+        Selection {
+            faces: vec![analytic],
+            ..Selection::default()
+        },
+    ] {
+        let arena = DecodeArena::new();
+        let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
+        let report = measurer.measure(&ctx, &selection).unwrap();
+        assert_eq!(report.edges().len() + report.faces().len(), 1);
+        assert!(ctx.resource_refusal().is_none());
+    }
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
+    let selection = Selection {
+        faces: vec![procedural],
+        ..Selection::default()
+    };
+    let Err(MeasureError::Codec(cadmpeg_core::CodecError::ResourceLimit(limit))) =
+        measurer.measure(&ctx, &selection)
+    else {
+        panic!("the ruled fit must exceed the work slice recursion limit");
+    };
+    assert_eq!(limit.dimension, ResourceDimension::RecursionDepth);
+    assert_eq!(limit.limit, WorkBudget::RECURSION_DEPTH as u64);
+    assert_eq!(limit.operation, "work_budget_recursion");
+    assert!(ctx.resource_refusal().is_none());
+}
