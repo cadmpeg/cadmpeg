@@ -23,8 +23,11 @@
 //! one of the two branches is not something the source declared.
 //!
 //! `swVersion` is the axis. It is not in the container header: it is an
-//! attribute of a `swSolidWorks` XML payload extracted after the scan, and it
-//! selects the dialect row, whose [`SldprtDialect::form_code_padding`] method owns the byte width of
+//! attribute of a `swSolidWorks` XML payload extracted after the scan. A
+//! document with no `swSolidWorks` envelope, such as a drawing, states the same
+//! number in the `_MO_VERSION_<n>` names of its sections, and that number stands
+//! in for the attribute. The declared value selects the dialect row, whose
+//! [`SldprtDialect::form_code_padding`] method owns the byte width of
 //! the feature-operation form-code padding — four bytes below 12000, eight at
 //! 12000 and above. That padding shifts every feature-operation read, so the
 //! boundary is B1.
@@ -103,6 +106,13 @@ pub(crate) const TARGETS: &[TargetDescriptor] = &[TargetDescriptor {
 /// number.
 const DECLARED_SW_VERSION: &str = "sw_version";
 
+/// Key of the version number the `_MO_VERSION_<n>` section names state, in
+/// [`DialectMatch::declared`].
+///
+/// Present only where the document holds no `swSolidWorks` envelope and every
+/// such name states the same decimal number. It then selects the row.
+const DECLARED_STORAGE_VERSION: &str = "storage_version";
+
 /// One row of `crates/cadmpeg-registry/docs/dialects.toml` under the `sldprt` namespace.
 ///
 /// Three rows, and the classification is total over them: the two grammar
@@ -178,8 +188,9 @@ pub(crate) fn classify_layers(scan: &ContainerScan<'_>) -> Result<LayerClassific
         }
     }
     let declaration = crate::container::declared_sw_version(scan);
-    let host = SldprtDialect::from_declaration(declaration);
-    let mut layers = DialectLayers::of(host.matched(declaration));
+    let storage = crate::container::storage_sw_version(scan);
+    let host = SldprtDialect::from_declaration(declaration.or(storage));
+    let mut layers = DialectLayers::of(host.matched(declaration, storage));
     let extra =
         cadmpeg_parasolid::extra_layers(kernels, crate::SldprtCodec::VERIFIED_PARASOLID_GRAMMARS);
     let mut losses = Vec::new();
@@ -233,15 +244,22 @@ impl SldprtDialect {
     /// classification bug and the report can never disagree.
     #[cfg(test)]
     pub(crate) fn classify(sw_version: Option<&str>) -> DialectMatch {
-        Self::from_declaration(sw_version).matched(sw_version)
+        Self::from_declaration(sw_version).matched(sw_version, None)
     }
 
-    /// Build the wire identity for this typed row and its source declaration.
-    fn matched(self, sw_version: Option<&str>) -> DialectMatch {
+    /// Build the wire identity for this typed row, the `swVersion` declaration
+    /// and the version number the `_MO_VERSION_<n>` section names state.
+    fn matched(self, sw_version: Option<&str>, storage_version: Option<&str>) -> DialectMatch {
         let mut declared = BTreeMap::new();
         if let Some(value) = sw_version {
             declared.insert(
                 cadmpeg_core::nonblank_const!(DECLARED_SW_VERSION),
+                value.to_owned(),
+            );
+        }
+        if let Some(value) = storage_version {
+            declared.insert(
+                cadmpeg_core::nonblank_const!(DECLARED_STORAGE_VERSION),
                 value.to_owned(),
             );
         }
@@ -258,7 +276,9 @@ impl SldprtDialect {
     /// declaration has one extraction and one report location.
     #[cfg(test)]
     fn classify_scan(scan: &ContainerScan<'_>) -> DialectMatch {
-        Self::classify(crate::container::declared_sw_version(scan))
+        let declaration = crate::container::declared_sw_version(scan);
+        let storage = crate::container::storage_sw_version(scan);
+        Self::from_declaration(declaration.or(storage)).matched(declaration, storage)
     }
 }
 

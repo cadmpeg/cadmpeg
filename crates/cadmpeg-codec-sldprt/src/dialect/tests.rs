@@ -10,7 +10,9 @@
 //! containers built by [`crate::test_support::container`].
 
 use super::registry_ids::FORMAT;
-use super::{dialect_loss, SldprtDialect, DECLARED_SW_VERSION, PARASOLID_FORMAT};
+use super::{
+    dialect_loss, SldprtDialect, DECLARED_STORAGE_VERSION, DECLARED_SW_VERSION, PARASOLID_FORMAT,
+};
 use crate::loss::SldprtLossCode;
 use crate::test_support::container::add_solidworks_version;
 use crate::test_support::container::make_block;
@@ -507,4 +509,106 @@ fn exactly_one_entry_names_the_reporting_format() {
             .map(cadmpeg_core::dialect::DialectMatch::dialect),
         Some(&SldprtDialect::SwVersion12000Plus.id())
     );
+}
+
+/// A container whose sections carry the given names and no `swSolidWorks`
+/// envelope.
+fn container_with_sections(names: &[&str]) -> Vec<u8> {
+    let mut bytes = outer_header();
+    for name in names {
+        bytes.extend(make_block(0x44, name, &[0, 0, 0, 0]));
+    }
+    bytes
+}
+
+#[test]
+fn a_version_storage_name_selects_the_row_when_no_envelope_declares_one() {
+    for (names, id, version) in [
+        (
+            &[
+                "_MO_VERSION_5300/Biography",
+                "_DL_VERSION_5300/DLUpdateStamp",
+            ][..],
+            "sldprt:sw-version-pre-12000",
+            "5300",
+        ),
+        (
+            &["_MO_VERSION_5300/Biography", "_MO_VERSION_5300/History"][..],
+            "sldprt:sw-version-pre-12000",
+            "5300",
+        ),
+        (
+            &["_MO_VERSION_14200/AssyVisualData"][..],
+            "sldprt:sw-version-12000-plus",
+            "14200",
+        ),
+        (
+            &["_MO_VERSION_2900/History"][..],
+            "sldprt:sw-version-pre-12000",
+            "2900",
+        ),
+    ] {
+        let bytes = container_with_sections(names);
+        let scan = scan(&bytes);
+        let matched = SldprtDialect::classify_scan(&scan);
+
+        assert_eq!(crate::container::declared_sw_version(&scan), None);
+        assert_eq!(matched.dialect().as_str(), id, "{names:?}");
+        assert_eq!(matched.admission(), &Admission::Admitted, "{names:?}");
+        assert_eq!(
+            matched
+                .declared()
+                .get(DECLARED_STORAGE_VERSION)
+                .map(String::as_str),
+            Some(version),
+            "{names:?}"
+        );
+        assert!(!matched.declared().contains_key(DECLARED_SW_VERSION));
+        assert!(dialect_loss(&matched, &[]).is_none(), "{names:?}");
+    }
+}
+
+#[test]
+fn a_version_storage_name_that_cannot_be_read_as_one_number_declares_nothing() {
+    for names in [
+        &["_MO_VERSION_5300/Biography", "_MO_VERSION_6100/History"][..],
+        &["_MO_VERSION_5x00/Biography"][..],
+        &["_MO_VERSION_/Biography"][..],
+        &["_DL_VERSION_5300/DLUpdateStamp"][..],
+        &["_MO_VERSION_0/History"][..],
+    ] {
+        let bytes = container_with_sections(names);
+        let scan = scan(&bytes);
+        let matched = SldprtDialect::classify_scan(&scan);
+
+        assert_eq!(matched.dialect().as_str(), "sldprt:unknown", "{names:?}");
+        assert_eq!(matched.admission(), &Admission::Residual, "{names:?}");
+    }
+}
+
+#[test]
+fn a_version_storage_name_never_replaces_an_envelope() {
+    let mut declaring = outer_header();
+    declaring.extend(make_block(
+        0x43,
+        "Contents/SolidWorks",
+        br#"<?xml version="1.0"?><swSolidWorks swVersion="13300"/>"#,
+    ));
+    declaring.extend(make_block(0x44, "_MO_VERSION_5300/History", &[0; 4]));
+    let scan_declaring = scan(&declaring);
+    let matched = SldprtDialect::classify_scan(&scan_declaring);
+    assert_eq!(matched.dialect().as_str(), "sldprt:sw-version-12000-plus");
+    assert!(!matched.declared().contains_key(DECLARED_STORAGE_VERSION));
+
+    let mut silent = outer_header();
+    silent.extend(make_block(
+        0x43,
+        "Contents/SolidWorks",
+        br#"<?xml version="1.0"?><swSolidWorks/>"#,
+    ));
+    silent.extend(make_block(0x44, "_MO_VERSION_5300/History", &[0; 4]));
+    let scan_silent = scan(&silent);
+    let matched = SldprtDialect::classify_scan(&scan_silent);
+    assert_eq!(matched.dialect().as_str(), "sldprt:unknown");
+    assert!(matched.declared().is_empty());
 }
