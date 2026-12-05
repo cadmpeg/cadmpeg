@@ -3,6 +3,7 @@
 
 use cadmpeg_core::serde_erase::json;
 use std::io::Cursor;
+use std::rc::Rc;
 
 use cadmpeg_ir::design::evaluation::StateBase;
 use cadmpeg_ir::design::ids::FeatureId;
@@ -311,7 +312,10 @@ fn coupled_records_share_equal_self_referencing_shapes_in_id_order() {
     for index in 0..300 {
         let old_id = format!("old-{index:03}");
         let new_id = format!("new-{index:03}");
-        old.insert(old_id.clone(), cadmpeg_core::json!({"next": old_id}));
+        old.insert(
+            old_id.clone(),
+            Rc::new(cadmpeg_core::json!({"next": old_id})),
+        );
         new.push((new_id.clone(), cadmpeg_core::json!({"next": new_id})));
     }
     let base = Resolved {
@@ -336,8 +340,14 @@ fn coupled_record_matching_prunes_references_to_unmatched_shapes() {
         arenas: BTreeMap::from([(
             "loops",
             BTreeMap::from([
-                ("old-a".into(), cadmpeg_core::json!({"next": "old-b"})),
-                ("old-b".into(), cadmpeg_core::json!({"kind": "original"})),
+                (
+                    "old-a".into(),
+                    Rc::new(cadmpeg_core::json!({"next": "old-b"})),
+                ),
+                (
+                    "old-b".into(),
+                    Rc::new(cadmpeg_core::json!({"kind": "original"})),
+                ),
             ]),
         )]),
         ..Resolved::default()

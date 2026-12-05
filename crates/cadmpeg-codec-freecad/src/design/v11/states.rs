@@ -23,6 +23,7 @@
 //! parsed B-rep.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::rc::Rc;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -565,7 +566,7 @@ fn strings(value: &Value, out: &mut Vec<String>) {
 /// order of its bodies.
 #[derive(Default)]
 struct Resolved {
-    arenas: BTreeMap<&'static str, BTreeMap<String, Value>>,
+    arenas: BTreeMap<&'static str, BTreeMap<String, Rc<Value>>>,
     bodies: Vec<String>,
 }
 
@@ -615,9 +616,13 @@ impl Base {
         );
         let mut resolved = Resolved::default();
         for (arena, records) in arenas(&topology)? {
-            resolved
-                .arenas
-                .insert(arena, records.into_iter().collect::<BTreeMap<_, _>>());
+            resolved.arenas.insert(
+                arena,
+                records
+                    .into_iter()
+                    .map(|(id, value)| (id, Rc::new(value)))
+                    .collect(),
+            );
         }
         resolved.bodies = bodies.iter().map(|body| body.as_str().to_owned()).collect();
         Ok(Self {
@@ -949,22 +954,24 @@ fn snapshot(topology: &Topology, base: Option<&Base>) -> Result<Snapshot, CodecE
     // the base's record of that id but for `source_object` is shared and
     // keeps the base's, every other is in the delta.
     let mut resolved = Resolved::default();
-    let mut stated = BTreeMap::<&'static str, BTreeMap<String, Value>>::new();
+    let mut stated = BTreeMap::<&'static str, BTreeMap<String, Rc<Value>>>::new();
     let mut renamed = Vec::new();
     for (arena, _) in ARENAS {
         let stated = stated.entry(arena).or_default();
         let mut state = BTreeMap::new();
         for (id, value) in rows(arena) {
             let id_in_state = map.get(id).cloned().unwrap_or_else(|| id.clone());
-            let mut value = mapped(value, &map);
+            let value = mapped(value, &map);
             let shared = base_rows(arena)
                 .and_then(|records| records.get(&id_in_state))
                 .filter(|base_value| equal_compared(base_value, &value));
-            if let Some(base_value) = shared {
-                value = base_value.clone();
+            let value = if let Some(base_value) = shared {
+                Rc::clone(base_value)
             } else {
-                stated.insert(id_in_state.clone(), value.clone());
-            }
+                let value = Rc::new(value);
+                stated.insert(id_in_state.clone(), Rc::clone(&value));
+                value
+            };
             renamed.push((id.clone(), id_in_state.clone()));
             state.insert(id_in_state, value);
         }
@@ -996,7 +1003,7 @@ fn snapshot(topology: &Topology, base: Option<&Base>) -> Result<Snapshot, CodecE
                     stated
                         .entry(linked)
                         .or_default()
-                        .insert(target.clone(), value.clone());
+                        .insert(target.clone(), Rc::clone(value));
                     pending.push((linked, target.clone()));
                 }
             }
@@ -1008,7 +1015,8 @@ fn snapshot(topology: &Topology, base: Option<&Base>) -> Result<Snapshot, CodecE
             .remove(arena)
             .unwrap_or_default()
             .into_iter()
-            .map(|(id, mut record)| {
+            .map(|(id, record)| {
+                let mut record = Rc::unwrap_or_clone(record);
                 if let Value::Object(fields) = &mut record {
                     fields.insert("id".to_owned(), Value::String(id));
                 }
