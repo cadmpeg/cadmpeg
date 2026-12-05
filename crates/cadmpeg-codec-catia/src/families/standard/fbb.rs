@@ -1723,8 +1723,17 @@ pub(crate) fn boundary_cycles(triangles: &[[u32; 3]]) -> Option<Vec<Vec<u32>>> {
             .checked_mul(3)
             .map_or(triangles.len(), |edges| edges / 2 + 1),
     );
+    // Map each oriented edge `(a, b)` to the third vertex `c` of its unique
+    // oriented triangle `[a, b, c]` so pinch vertices can be decomposed by
+    // walking the local triangle fan.
+    let mut half_edge_opp = HashMap::<(u32, u32), u32>::with_capacity(
+        triangles
+            .len()
+            .checked_mul(3)
+            .map_or(triangles.len(), |edges| edges),
+    );
     for &[a, b, c] in triangles {
-        for (start, end) in [(a, b), (b, c), (c, a)] {
+        for (start, end, opp) in [(a, b, c), (b, c, a), (c, a, b)] {
             if start == end {
                 return None;
             }
@@ -1741,9 +1750,11 @@ pub(crate) fn boundary_cycles(triangles: &[[u32; 3]]) -> Option<Vec<Vec<u32>>> {
             } else {
                 edge_directions.insert(edge, direction);
             }
+            half_edge_opp.insert((start, end), opp);
         }
     }
-    let mut successors = HashMap::with_capacity(edge_directions.len());
+    let mut boundary_edges = HashSet::<(u32, u32)>::new();
+    let mut out_map = HashMap::<u32, Vec<u32>>::new();
     for (&(low, high), &directions) in &edge_directions {
         let boundary = match directions {
             1 => Some((low, high)),
@@ -1752,37 +1763,66 @@ pub(crate) fn boundary_cycles(triangles: &[[u32; 3]]) -> Option<Vec<Vec<u32>>> {
             _ => return None,
         };
         if let Some((start, end)) = boundary {
-            if successors.contains_key(&start) {
-                return None;
-            }
-            successors.insert(start, end);
+            boundary_edges.insert((start, end));
+            out_map.entry(start).or_default().push(end);
         }
     }
-    let mut seen = HashSet::new();
+    // Pair every incoming boundary half-edge `(prev, v)` with its unique
+    // outgoing boundary half-edge `(v, next)`: directly when `out_deg(v) == 1`,
+    // or by walking the oriented triangle fan around `v` across shared interior
+    // edges when `out_deg(v) > 1` (pinch vertex).
+    let mut next_edge = HashMap::<(u32, u32), (u32, u32)>::with_capacity(boundary_edges.len());
+    let mut used_out = HashSet::<(u32, u32)>::with_capacity(boundary_edges.len());
+    for &(prev, v) in &boundary_edges {
+        let outs = out_map.get(&v)?;
+        let next = if outs.len() == 1 {
+            outs[0]
+        } else {
+            let mut cur_other = *half_edge_opp.get(&(prev, v))?;
+            let mut steps = 0usize;
+            loop {
+                if boundary_edges.contains(&(v, cur_other)) {
+                    break cur_other;
+                }
+                steps += 1;
+                if steps > triangles.len() {
+                    return None;
+                }
+                // Cross interior edge `(v, cur_other)` to twin `(cur_other, v)`.
+                cur_other = *half_edge_opp.get(&(cur_other, v))?;
+            }
+        };
+        if !used_out.insert((v, next)) {
+            return None;
+        }
+        next_edge.insert((prev, v), (v, next));
+    }
+    let mut seen = HashSet::<(u32, u32)>::with_capacity(boundary_edges.len());
+    let mut sorted_edges: Vec<(u32, u32)> = boundary_edges.into_iter().collect();
+    sorted_edges.sort_unstable();
     let mut cycles = Vec::new();
-    for &start in successors.keys() {
-        if seen.contains(&start) {
+    for start_edge in sorted_edges {
+        if !seen.insert(start_edge) {
             continue;
         }
         let mut cycle = Vec::new();
-        cycle.push(start);
-        seen.insert(start);
-        let &mut_current = successors.get(&start)?;
-        let mut current = mut_current;
-        while current != start {
-            if !seen.insert(current) {
+        let mut current = start_edge;
+        loop {
+            cycle.push(current.0);
+            let &following = next_edge.get(&current)?;
+            if following == start_edge {
+                break;
+            }
+            if !seen.insert(following) {
                 return None;
             }
-            cycle.push(current);
-            let &next = successors.get(&current)?;
-            current = next;
+            current = following;
         }
         let minimum = cycle
             .iter()
             .enumerate()
             .min_by_key(|(_, handle)| *handle)
-            .map(|(index, _)| index);
-        let minimum = minimum?;
+            .map(|(index, _)| index)?;
         cycle.rotate_left(minimum);
         cycles.push(cycle);
     }
@@ -1975,6 +2015,66 @@ mod tests {
     fn boundary_cycles_reject_duplicate_directed_edges() {
         let triangles = [[0, 1, 2], [0, 1, 3]];
         assert_eq!(boundary_cycles(&triangles), None);
+    }
+
+    #[test]
+    fn boundary_cycles_decompose_pinch_vertex_fan_into_disjoint_loops() {
+        // Two triangles sharing only pinch vertex 0 form two separate loops
+        // around the pinch vertex.
+        let triangles = [[0, 1, 2], [0, 3, 4]];
+        let mut cycles = boundary_cycles(&triangles).expect("pinch vertex loops decompose cleanly");
+        cycles.sort();
+        assert_eq!(cycles, vec![vec![0, 1, 2], vec![0, 3, 4]]);
+    }
+
+    #[test]
+    fn parse_fbb_decodes_pinch_vertex_face_into_two_loops() {
+        // One face with triangles [[0, 1, 2], [0, 3, 4]] sharing pinch handle 0,
+        // six arity-2 FBB-only edge rows, and five 05 08 01 vertices.
+        let mut bytes = Vec::new();
+        // Trim packet: kind=0x41, A=2 independent triangles, N=6 handles.
+        bytes.extend_from_slice(&[0x01, 0x41, 2, 0xff, 6, 0, 0, 0]);
+        for handle in [0u16, 1, 2, 0, 3, 4] {
+            bytes.extend_from_slice(&handle.to_be_bytes());
+        }
+        // One FBB row.
+        bytes.extend_from_slice(&[0x30, 0x04, 0x04, 0xff, 0xd2, 0xd2, 0xd2, 0xd2]);
+        // Two FBB-only edge tables (width-2 delimiter 10 14 04 ff ff 00 00 00).
+        for (kind, rows) in [
+            (1u8, vec![[0u16, 1], [1, 2], [2, 0]]),
+            (2u8, vec![[0u16, 3], [3, 4], [4, 0]]),
+        ] {
+            bytes.extend_from_slice(&[0x01, kind]);
+            bytes.push(u8::try_from(rows.len()).unwrap());
+            for row in rows {
+                bytes.extend_from_slice(&[0x02, 2]);
+                for handle in row {
+                    bytes.extend_from_slice(&handle.to_be_bytes());
+                }
+            }
+            bytes.extend_from_slice(&[0x10, 0x14, 0x04, 0xff, 0xff, 0x00, 0x00, 0x00]);
+        }
+        // Counted vertex table: 5 coordinates.
+        bytes.extend_from_slice(&[0x01, 0x06, 5]);
+        for xyz in [
+            [0.0f32, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [-1.0, 0.0, 0.0],
+            [0.0, -1.0, 0.0],
+        ] {
+            bytes.extend_from_slice(&[0x05, 0x08, 0x01]);
+            for v in xyz {
+                bytes.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+        let draft = crate::test_support::with_service_context(|ctx| {
+            crate::families::standard::topology::parse_fbb(ctx, &bytes)
+        })
+        .expect("parse FBB pinch face")
+        .expect("pinch face produces solved topology draft");
+        assert_eq!(draft.faces.len(), 1);
+        assert_eq!(draft.faces[0].boundaries.len(), 2);
     }
 }
 
