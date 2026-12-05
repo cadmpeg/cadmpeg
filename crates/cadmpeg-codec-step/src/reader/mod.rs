@@ -26,9 +26,11 @@ use crate::ids;
 use crate::loss::StepLossCode;
 use crate::parse::{self, Exchange, ParseDiagnostic, RawRecord, Value};
 
+use self::byte_classes::{ByteAccounting, ByteClass, ByteClasses};
 use self::claims::{ClaimSets, SourceClaims};
 use self::closure_ids::ClosureIds;
 
+mod byte_classes;
 mod claims;
 mod closure_ids;
 mod csg;
@@ -1626,23 +1628,6 @@ fn source_record_id(identity: &str) -> Option<u64> {
     identity.rsplit_once('#')?.1.split('-').next()?.parse().ok()
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[repr(u8)]
-enum ByteClass {
-    Unclassified,
-    Structural,
-    Typed,
-    Opaque,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-struct ByteAccounting {
-    structural: usize,
-    typed: usize,
-    opaque: usize,
-    unclassified: usize,
-}
-
 fn byte_accounting(
     input: &[u8],
     exchange: &Exchange,
@@ -1650,8 +1635,7 @@ fn byte_accounting(
     header_spans: &[std::ops::Range<usize>],
     ctx: &DecodeContext<'_>,
 ) -> Result<ByteAccounting, CodecError> {
-    let mut classes =
-        ctx.alloc_filled(input.len(), ByteClass::Unclassified, "step byte classes")?;
+    let mut classes = ByteClasses::new(input.len(), ctx, "step byte classes")?;
     for span in header_spans
         .iter()
         .chain(exchange.retained_statement_spans())
@@ -1755,17 +1739,7 @@ fn byte_accounting(
     }
     claim_trivia(input, cursor..input.len(), &mut classes, draft)?;
 
-    Ok(classes
-        .into_iter()
-        .fold(ByteAccounting::default(), |mut counts, class| {
-            match class {
-                ByteClass::Unclassified => counts.unclassified += 1,
-                ByteClass::Structural => counts.structural += 1,
-                ByteClass::Typed => counts.typed += 1,
-                ByteClass::Opaque => counts.opaque += 1,
-            }
-            counts
-        }))
+    Ok(classes.counts())
 }
 
 /// Mark every byte of `range` that no earlier claim took.
@@ -1775,24 +1749,18 @@ fn byte_accounting(
 /// input does not hold, so it is refused with the declared end and the
 /// available length.
 fn claim_range(
-    classes: &mut [ByteClass],
+    classes: &mut ByteClasses,
     range: &std::ops::Range<usize>,
     class: ByteClass,
     owner: std::fmt::Arguments<'_>,
 ) -> Result<(), CodecError> {
     let available = classes.len();
-    let claimed = classes.get_mut(range.start..range.end).ok_or_else(|| {
+    classes.claim(range, class).ok_or_else(|| {
         CodecError::malformed(format_args!(
             "STEP {owner} claims bytes {}..{}, but the input holds {available} bytes",
             range.start, range.end
         ))
-    })?;
-    for byte_class in claimed {
-        if *byte_class == ByteClass::Unclassified {
-            *byte_class = class;
-        }
-    }
-    Ok(())
+    })
 }
 
 /// Mark the whitespace, comments and print-control directives of `range`.
@@ -1804,7 +1772,7 @@ fn claim_range(
 fn claim_trivia(
     input: &[u8],
     range: std::ops::Range<usize>,
-    classes: &mut [ByteClass],
+    classes: &mut ByteClasses,
     draft: bool,
 ) -> Result<(), CodecError> {
     let end = range.end;
@@ -1820,7 +1788,7 @@ fn claim_trivia(
         let Some(&byte) = input.get(at) else {
             return Ok(());
         };
-        if classes.get(at) != Some(&ByteClass::Unclassified) {
+        if classes.get(at) != Some(ByteClass::Unclassified) {
             at += 1;
         } else if byte.is_ascii_control() || byte == b' ' {
             claim_range(
