@@ -715,7 +715,15 @@ impl<S: Sink> Write for Measure<S> {
                 return Ok(buf.len());
             }
         }
-        self.pending.extend_from_slice(buf);
+        // A call to `memcpy` costs more than copying an indent or a
+        // separator, which is most of what the pretty writer writes.
+        if buf.len() <= 8 {
+            for &byte in buf {
+                self.pending.push(byte);
+            }
+        } else {
+            self.pending.extend_from_slice(buf);
+        }
         if noted || self.pending.len() >= PENDING_BYTES {
             self.pass_pending();
         }
