@@ -621,3 +621,24 @@ fn a_dimension_that_no_operand_holds_leaves_an_extrude_marked() {
     assert!(!held.unread(free));
     assert!(!held.unread("the body form of an extrude"));
 }
+
+#[test]
+fn a_picture_before_a_base_extrude_does_not_supply_a_boolean_target() {
+    let ir = part_with_history(
+        br#"<Keywords><Feature Name="Picture" Type="Sketch Picture" id="20"/><Extrusion Name="Boss" Type="BossExtrude" id="21" Operation="Join"><Dimension Name="Depth">2mm</Dimension></Extrusion></Keywords>"#,
+        &[("moSketchBitmap_c", "Picture", 20), ("moExtrusion_c", "Boss", 21)],
+    );
+    let feature = ir
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.name.as_deref() == Some("Boss"))
+        .unwrap();
+    let FeatureOperation::Extrude(extrude) = &feature.definition.operation else {
+        panic!("extrude");
+    };
+    assert_eq!(
+        extrude.output.boolean,
+        Some(cadmpeg_ir::design::options::Boolean::NewBody)
+    );
+}

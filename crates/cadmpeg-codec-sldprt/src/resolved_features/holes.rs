@@ -1284,6 +1284,7 @@ pub(crate) fn feature_object_byte_ranges<'a>(
     for (input_index, feature) in histories
         .iter()
         .flat_map(|history| &history.features)
+        .filter(|feature| feature.input_class.as_deref() != Some("moSketchBitmap_c"))
         .enumerate()
     {
         let Some(name) = names.of(feature) else {
