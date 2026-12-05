@@ -178,7 +178,7 @@ fn edge_geometry(source: u32) -> crate::feature::edge_selection::geometry::EdgeG
 /// the flange `parent`.
 fn attached_plate(parent: Flange) -> CadIr {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-    use cadmpeg_ir::features::FeatureId;
+    use cadmpeg_ir::design::ids::FeatureId;
     let (_, source, properties) = fixture();
     let operation = Operation::AttachedPlate {
         profile: crate::feature::maps::ProfileRead::Native(

@@ -23,7 +23,7 @@ fn a_body_of_the_head_that_no_body_map_pair_names_is_in_each_state_that_holds_it
             (want(1, &[]), Ok(records(with(&["1"])))),
         ],
     );
-    x.head_unnamed = BTreeSet::from([body("hidden", None).id]);
+    x.read.head_unnamed = BTreeSet::from([body("hidden", None).id]);
     let outcome = run(
         &design,
         vec![
@@ -106,7 +106,7 @@ fn a_consumed_body_that_no_item_consumes_is_in_each_state_that_holds_it() {
             (want(1, &[7]), Ok(records(head))),
         ],
     );
-    stored.head_consumed = BTreeMap::from([(7, body("hidden", None).id)]);
+    stored.read.head_consumed = BTreeMap::from([(7, body("hidden", None).id)]);
     let outcome = run(
         &design,
         vec![
@@ -154,12 +154,12 @@ fn a_head_state_with_unnamed_bodies_that_is_not_read_keeps_the_current_state_and
             Err("the state work bound is reached".to_owned()),
         )],
     );
-    head.head_unnamed = BTreeSet::from([body("loose", None).id]);
+    head.read.head_unnamed = BTreeSet::from([body("loose", None).id]);
     let [loss] = omitted(
         &definition,
         "BREP.x",
         &Consumed::default(),
-        &head,
+        &head.read,
         Some(&definition),
     )
     .try_into()
@@ -182,12 +182,12 @@ fn a_hidden_body_that_no_stated_state_holds_charges_a_loss() {
         ..Consumed::default()
     };
     let mut head = read(3, Topology::default(), Vec::new());
-    head.head_consumed = BTreeMap::from([
+    head.read.head_consumed = BTreeMap::from([
         (5, body("consumed", None).id),
         (7, body("stated", None).id),
         (8, body("late", None).id),
     ]);
-    head.head_unnamed = BTreeSet::from([body("loose", None).id]);
+    head.read.head_unnamed = BTreeSet::from([body("loose", None).id]);
     let evaluation = Evaluation {
         id: evaluation_id(STREAM, 10).expect("an evaluation id"),
         scope: definition.clone(),
@@ -210,7 +210,7 @@ fn a_hidden_body_that_no_stated_state_holds_charges_a_loss() {
         &definition,
         "BREP.x",
         &consumed,
-        &head,
+        &head.read,
         Some(&definition),
         std::slice::from_ref(&evaluation),
     )
@@ -224,8 +224,15 @@ fn a_hidden_body_that_no_stated_state_holds_charges_a_loss() {
         "{}",
         loss.message
     );
-    let loss =
-        unheld(&definition, "BREP.x", &consumed, &head, None, &[evaluation]).expect("a loss");
+    let loss = unheld(
+        &definition,
+        "BREP.x",
+        &consumed,
+        &head.read,
+        None,
+        &[evaluation],
+    )
+    .expect("a loss");
     assert!(
         !loss.message.contains("f3d:brep:entity#loose"),
         "{}",
@@ -252,7 +259,7 @@ fn an_unread_plain_head_state_leaves_an_earlier_state_and_charges_a_loss_for_its
                 (want(1, &[]), Ok(records(Topology::default()))),
             ],
         );
-        x.head_unnamed = BTreeSet::from([body("hidden", None).id]);
+        x.read.head_unnamed = BTreeSet::from([body("hidden", None).id]);
         x
     };
     let outcome = run(
@@ -300,7 +307,7 @@ fn an_unread_plain_head_state_leaves_an_earlier_state_and_charges_a_loss_for_its
         &design.scope.definition,
         "BREP.x",
         &Consumed::default(),
-        &x(),
+        &x().read,
         Some(&design.scope.definition),
     )
     .try_into()
@@ -320,7 +327,7 @@ fn head_reads(
     design: &Design,
     stored: &Stored,
     held: BTreeSet<BodyId>,
-) -> Vec<Result<Read, String>> {
+) -> Vec<Result<Walk, String>> {
     let arena = DecodeArena::new();
     let (ctx, _) =
         DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).expect("a context");
@@ -395,7 +402,7 @@ fn a_hidden_body_of_a_history_whose_items_all_want_its_head_is_in_each_state() {
         with(&["1"]),
         vec![(want(1, &[]), Ok(records(with(&["1", "hidden"]))))],
     );
-    x.head_unnamed = BTreeSet::from([body("hidden", None).id]);
+    x.read.head_unnamed = BTreeSet::from([body("hidden", None).id]);
     let outcome = run(
         &design,
         vec![bound(0, 1, None), bound(1, 1, None), bound(1, 2, Some(1))],

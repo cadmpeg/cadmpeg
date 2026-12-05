@@ -13,7 +13,7 @@ use crate::history_records::{
     AsmBulletinBoard, AsmDeltaState, AsmEntityChange, AsmEntityChangeKind,
 };
 
-use super::{Ambiguous, Blob, Budget, Kept, Read, Want, MAX_STATE_WORK};
+use super::{Ambiguous, Blob, Budget, HeadBodies, Read, StateRecords, Want, MAX_STATE_WORK};
 
 fn state(state_id: i64, changes: Vec<AsmEntityChangeKind>) -> AsmDeltaState {
     AsmDeltaState {
@@ -102,15 +102,28 @@ fn read_head(
     super::read(
         ctx,
         &blob(bytes),
-        &Kept {
+        &HeadBodies {
             current: &BTreeSet::new(),
-            consumed: &BTreeSet::new(),
+            keys: &BTreeSet::new(),
             unnamed: false,
         },
         &BTreeSet::new(),
         &Tolerances::default(),
         budget,
+        &mut Collected::default(),
     )
+}
+
+/// The wanted states that a read gives, in order.
+#[derive(Default)]
+struct Collected(Vec<(Want, Result<StateRecords, String>)>);
+
+impl super::Sink for Collected {
+    fn head(&mut self, _: cadmpeg_ir::document::Topology) {}
+
+    fn state(&mut self, want: &Want, records: Result<StateRecords, String>) {
+        self.0.push((want.clone(), records));
+    }
 }
 
 /// The retained bytes that `work` charges under the desktop policy.
@@ -193,22 +206,24 @@ fn a_want_of_the_head_state_that_keeps_consumed_bodies_is_read() {
     };
     crate::test_support::with_decode_context(|ctx| {
         let budget = Budget::new(MAX_STATE_WORK);
+        let mut states = Collected::default();
         let read = super::read(
             ctx,
             &blob,
-            &Kept {
+            &HeadBodies {
                 current: &BTreeSet::new(),
-                consumed: &BTreeSet::new(),
+                keys: &BTreeSet::new(),
                 unnamed: false,
             },
             &BTreeSet::from([want.clone()]),
             &Tolerances::default(),
             &budget,
+            &mut states,
         )
         .expect("no ceiling")
         .expect("history read");
         assert_eq!(read.head, head);
-        assert!(matches!(read.states.as_slice(), [(found, Ok(_))] if *found == want));
+        assert!(matches!(states.0.as_slice(), [(found, Ok(_))] if *found == want));
     });
 }
 
@@ -228,23 +243,26 @@ fn a_plain_want_of_the_head_state_is_read_only_where_the_states_keep_its_unnamed
     for unnamed in [false, true] {
         crate::test_support::with_decode_context(|ctx| {
             let budget = Budget::new(MAX_STATE_WORK);
+            let mut states = Collected::default();
             let read = super::read(
                 ctx,
                 &blob,
-                &Kept {
+                &HeadBodies {
                     current: &BTreeSet::new(),
-                    consumed: &BTreeSet::new(),
+                    keys: &BTreeSet::new(),
                     unnamed,
                 },
                 &BTreeSet::from([want.clone()]),
                 &Tolerances::default(),
                 &budget,
+                &mut states,
             )
             .expect("no ceiling")
             .expect("history read");
             assert!(!read.head_unnamed.is_empty());
+            assert_eq!(read.head_unread, None);
             if unnamed {
-                let [(found, Ok(state))] = read.states.as_slice() else {
+                let [(found, Ok(state))] = states.0.as_slice() else {
                     panic!("one read state");
                 };
                 assert_eq!(*found, want);
@@ -254,7 +272,7 @@ fn a_plain_want_of_the_head_state_is_read_only_where_the_states_keep_its_unnamed
                     .iter()
                     .any(|kept| kept.id == *body)));
             } else {
-                assert!(read.states.is_empty());
+                assert!(states.0.is_empty());
             }
         });
     }
@@ -272,26 +290,30 @@ fn plain_wants(states: &[i64]) -> BTreeSet<Want> {
 }
 
 /// The read of the wants `wanted` of the history `bytes`, whose states keep
-/// the unnamed bodies of its head, charged to `budget`.
+/// the unnamed bodies of its head, charged to `budget`, with the wanted
+/// states it gives in order.
 fn read_unnamed(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
     wanted: &BTreeSet<Want>,
     budget: &Budget,
-) -> Result<Read, String> {
+) -> Result<(Read, Collected), String> {
+    let mut states = Collected::default();
     super::read(
         ctx,
         &blob(bytes),
-        &Kept {
+        &HeadBodies {
             current: &BTreeSet::new(),
-            consumed: &BTreeSet::new(),
+            keys: &BTreeSet::new(),
             unnamed: true,
         },
         wanted,
         &Tolerances::default(),
         budget,
+        &mut states,
     )
     .expect("no ceiling")
+    .map(|read| (read, states))
 }
 
 #[test]
@@ -310,9 +332,10 @@ fn a_plain_head_want_that_is_not_read_leaves_an_earlier_state_readable() {
     policy.limits.max_retained_bytes = earlier;
     crate::test_support::with_decode_policy(&policy, |ctx| {
         let budget = Budget::new(MAX_STATE_WORK);
-        let read = read_unnamed(ctx, &bytes, &plain_wants(&[1, 2]), &budget).expect("history read");
+        let (read, states) =
+            read_unnamed(ctx, &bytes, &plain_wants(&[1, 2]), &budget).expect("history read");
         assert!(!read.head_unnamed.is_empty());
-        let [(head, Err(reason)), (earlier, Ok(_))] = read.states.as_slice() else {
+        let [(head, Err(reason)), (earlier, Ok(_))] = states.0.as_slice() else {
             panic!("an unread head want and a read earlier want");
         };
         assert_eq!([head.state, earlier.state], [2, 1]);
@@ -320,6 +343,7 @@ fn a_plain_head_want_that_is_not_read_leaves_an_earlier_state_readable() {
             reason.ends_with("does not fit the decode's resource limits left"),
             "{reason}"
         );
+        assert_eq!(read.head_unread.as_ref(), Some(reason));
     });
 }
 
@@ -334,11 +358,13 @@ fn a_plain_head_want_takes_no_work_beyond_that_of_the_head() {
     });
     crate::test_support::with_decode_context(|ctx| {
         let budget = Budget::new(spent);
-        let read = read_unnamed(ctx, &bytes, &plain_wants(&[1, 2]), &budget).expect("history read");
-        let [(head, Ok(_)), (earlier, Ok(_))] = read.states.as_slice() else {
+        let (_, states) =
+            read_unnamed(ctx, &bytes, &plain_wants(&[1, 2]), &budget).expect("history read");
+        let [(head, Ok(_)), (earlier, Ok(_))] = states.0.as_slice() else {
             panic!(
                 "two read wants: {:?}",
-                read.states
+                states
+                    .0
                     .iter()
                     .map(|(_, state)| state.as_ref().err())
                     .collect::<Vec<_>>()

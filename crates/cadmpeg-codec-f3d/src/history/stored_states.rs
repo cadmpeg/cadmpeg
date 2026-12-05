@@ -99,17 +99,6 @@ pub(crate) struct Want {
     pub(crate) consumed: BTreeSet<u64>,
 }
 
-/// The bodies of the head that the states of a history keep.
-pub(crate) struct Kept<'a> {
-    /// The bodies of the current geometry.
-    pub(crate) current: &'a BTreeSet<BodyId>,
-    /// The body-map keys of the consumed bodies.
-    pub(crate) consumed: &'a BTreeSet<u64>,
-    /// The states keep the bodies of the head that are not current, that no
-    /// consumed key selects, and that are no sketch region.
-    pub(crate) unnamed: bool,
-}
-
 /// The records of one stored state.
 pub(crate) struct StateRecords {
     pub(crate) records: Topology,
@@ -119,37 +108,57 @@ pub(crate) struct StateRecords {
     pub(crate) notes: Vec<Note>,
 }
 
-/// The states of one history that a timeline's states use.
+/// The head of one history that a timeline's states use.
 pub(crate) struct Read {
     /// The state id of the head.
     pub(crate) head: i64,
-    /// The records of the head that the current bodies reach.
-    pub(crate) head_records: Topology,
     /// The body of the head that each key of the read's consumed keys
     /// selects.
     pub(crate) head_consumed: BTreeMap<u64, BodyId>,
     /// The bodies of the head that are not current, that no consumed key
     /// selects, and that are no sketch region.
     pub(crate) head_unnamed: BTreeSet<BodyId>,
-    /// Each state of the wanted states, newest first, with its records, or
-    /// why they are not read.
-    pub(crate) states: Vec<(Want, Result<StateRecords, String>)>,
+    /// Why the want of the head state that keeps no consumed body is not
+    /// read, where it is wanted.
+    pub(crate) head_unread: Option<String>,
 }
 
-/// The states `wanted` of the history of `blob`, with the bodies `kept` of
-/// its head. A want of the head state that keeps no body beyond the current
-/// bodies has no entry. A want that is not read leaves the wants of earlier
-/// states unread, except a want of the head state that keeps no consumed
-/// body. The outer error is a decode ceiling. The inner error says why the
-/// history gives no states. Each decoded table charges `budget`, and the
-/// table of the head charges once for the head and that want.
+/// What takes the records of the head of a history and of its wanted
+/// states as the walk reads them.
+pub(crate) trait Sink {
+    /// Takes the records of the head that the current bodies reach.
+    fn head(&mut self, records: Topology);
+    /// Takes the wanted state `want`, or why it is not read.
+    fn state(&mut self, want: &Want, records: Result<StateRecords, String>);
+}
+
+/// The bodies of the head of a history that a read keeps.
+pub(crate) struct HeadBodies<'a> {
+    /// The bodies that the current geometry holds.
+    pub(crate) current: &'a BTreeSet<BodyId>,
+    /// The body-map keys whose consumed bodies the head holds.
+    pub(crate) keys: &'a BTreeSet<u64>,
+    /// The states keep the bodies of the head that are not current, that no
+    /// key selects, and that are no sketch region.
+    pub(crate) unnamed: bool,
+}
+
+/// The states `wanted` of the history of `blob`, whose head holds the
+/// bodies `held`. The head and then each wanted state, newest first, go to
+/// `sink`. A want of the head state that keeps no body beyond the current
+/// bodies does not go to `sink`. A want that is not read leaves the wants of
+/// earlier states unread, except a want of the head state that keeps no
+/// consumed body. The outer error is a decode ceiling. The inner error says
+/// why the history gives no states. Each decoded table charges `budget`, and
+/// the table of the head charges once for the head and that want.
 pub(crate) fn read(
     ctx: &DecodeContext<'_>,
     blob: &Blob<'_>,
-    kept: &Kept<'_>,
+    held: &HeadBodies<'_>,
     wanted: &BTreeSet<Want>,
     tolerances: &Tolerances,
     budget: &Budget,
+    sink: &mut dyn Sink,
 ) -> Result<Result<Read, String>, CodecError> {
     let Some(header) = cadmpeg_asm::asm_header::parse(blob.bytes) else {
         return Ok(Err("the blob has no ASM header".to_owned()));
@@ -188,10 +197,10 @@ pub(crate) fn read(
         budget,
     };
     let mut head = None::<Result<(i64, Head), String>>;
-    let mut read = Vec::new();
     let mut stopped = None::<String>;
     let mut failure = None::<CodecError>;
     let mut undone = None::<usize>;
+    let mut unread = None::<String>;
     let mut ambiguous = Ambiguous::default();
     let complete = super::walk_entity_versions_hashed(
         &states,
@@ -206,8 +215,13 @@ pub(crate) fn read(
             }
             let state_id = states[index].state_id;
             if head.is_none() {
-                match task(ctx, "its head", |ctx| decoder.head(ctx, versions, kept)) {
-                    Ok(found) => head = Some(found.map(|found| (state_id, found))),
+                match task(ctx, "its head", |ctx| decoder.head(ctx, versions, held)) {
+                    Ok(found) => {
+                        head = Some(found.map(|(found, records)| {
+                            sink.head(records);
+                            (state_id, found)
+                        }));
+                    }
                     Err(error) => {
                         failure = Some(error);
                         return;
@@ -218,31 +232,35 @@ pub(crate) fn read(
                 return;
             };
             let at_head = state_id == *head_id;
-            let plain = at_head && (!kept.unnamed || found.unnamed.is_empty());
+            let plain = at_head && (!held.unnamed || found.unnamed.is_empty());
             for want in wanted
                 .iter()
                 .filter(|want| want.state == state_id)
                 .filter(|want| !(plain && want.consumed.is_empty()))
             {
                 if let Some(reason) = &stopped {
-                    read.push((want.clone(), Err(reason.clone())));
+                    sink.state(want, Err(reason.clone()));
                     continue;
                 }
                 if let Some((slot, by)) = ambiguous.first() {
                     let reason = format!("slot {slot} is updated twice by state {by}");
                     stopped = Some(format!("a later state is not read ({reason})"));
-                    read.push((want.clone(), Err(reason)));
+                    sink.state(want, Err(reason));
                     continue;
                 }
                 let projection = at_head && want.consumed.is_empty();
                 match task(ctx, "its record table", |ctx| {
-                    decoder.state(ctx, versions, kept, found, &want.consumed, !projection)
+                    decoder.state(ctx, versions, held, found, &want.consumed, !projection)
                 }) {
                     Ok(records) => {
-                        if let (Err(reason), false) = (&records, projection) {
-                            stopped = Some(format!("a later state is not read ({reason})"));
+                        match (&records, projection) {
+                            (Err(reason), false) => {
+                                stopped = Some(format!("a later state is not read ({reason})"));
+                            }
+                            (Err(reason), true) => unread = Some(reason.clone()),
+                            (Ok(_), _) => {}
                         }
-                        read.push((want.clone(), records));
+                        sink.state(want, records);
                     }
                     Err(error) => {
                         failure = Some(error);
@@ -261,10 +279,9 @@ pub(crate) fn read(
     match head {
         Some(Ok((head, found))) => Ok(Ok(Read {
             head,
-            head_records: found.records,
             head_consumed: found.consumed,
             head_unnamed: found.unnamed,
-            states: read,
+            head_unread: unread,
         })),
         Some(Err(reason)) => Ok(Err(reason)),
         None => Ok(Err("the history stores no state".to_owned())),
@@ -279,8 +296,6 @@ struct Head {
     /// Its bodies that are not current, that no consumed key selects, and
     /// that are no sketch region.
     unnamed: BTreeSet<BodyId>,
-    /// The records its current bodies reach.
-    records: Topology,
 }
 
 /// What decodes the record table of one state of a history.
@@ -294,33 +309,37 @@ struct StateDecoder<'a> {
 }
 
 impl StateDecoder<'_> {
-    /// The head, or why it is not read.
+    /// The head and the records its current bodies reach, or why it is not
+    /// read.
     fn head(
         &self,
         ctx: &DecodeContext<'_>,
         versions: &super::binding::FastMap<i64, i64>,
-        kept: &Kept<'_>,
-    ) -> Result<Result<Head, String>, CodecError> {
-        let current = kept.current;
+        held: &HeadBodies<'_>,
+    ) -> Result<Result<(Head, Topology), String>, CodecError> {
+        let current = held.current;
         let brep = match self.brep(ctx, versions, true)? {
             Ok(brep) => brep,
             Err(reason) => return Ok(Err(format!("its head is not read ({reason})"))),
         };
-        let bodies = brep
-            .asm
-            .bodies
-            .iter()
-            .map(|body| body.id.clone())
-            .collect::<BTreeSet<_>>();
+        let mut graph = BTreeMap::new();
+        for body in &brep.asm.bodies {
+            graph.insert(self.qualified(&body.id)?, body.id.clone());
+        }
+        let bodies = graph.keys().cloned().collect::<BTreeSet<_>>();
         if let Some(body) = current.iter().find(|body| !bodies.contains(*body)) {
             return Ok(Err(format!("its head holds no body {body}")));
         }
-        let regions = brep.sketch_region_bodies();
+        let regions = brep
+            .sketch_region_bodies()
+            .iter()
+            .map(|body| self.qualified(body))
+            .collect::<Result<BTreeSet<_>, _>>()?;
         let mut keyed = BTreeMap::new();
-        for key in kept.consumed {
+        for key in held.keys {
             match crate::brep::resolve_body_selector(brep.asm.body_native_keys.iter(), *key) {
                 Ok(Some(body)) => {
-                    keyed.insert(*key, body.clone());
+                    keyed.insert(*key, self.qualified(body)?);
                 }
                 Ok(None) => {}
                 Err(error) => {
@@ -336,26 +355,32 @@ impl StateDecoder<'_> {
             })
             .cloned()
             .collect();
-        Ok(self
-            .records(ctx, brep, current.iter().cloned().collect())?
-            .map(|records| Head {
-                bodies,
-                consumed: keyed,
-                unnamed,
-                records: records.records,
-            }))
+        let kept = current
+            .iter()
+            .filter_map(|body| graph.get(body).cloned())
+            .collect();
+        Ok(self.records(ctx, brep, kept)?.map(|records| {
+            (
+                Head {
+                    bodies,
+                    consumed: keyed,
+                    unnamed,
+                },
+                records.records,
+            )
+        }))
     }
 
     /// The records of one state: those its current bodies reach, those of
     /// the consumed bodies of `head` that `consumed` keys, those of the
-    /// unnamed bodies of `head` where `kept` keeps them, and those of each
+    /// unnamed bodies of `head` where `held` keeps them, and those of each
     /// body the head does not hold that is no sketch region. Where `charge`
     /// is false, the table is that of the head and does not charge again.
     fn state(
         &self,
         ctx: &DecodeContext<'_>,
         versions: &super::binding::FastMap<i64, i64>,
-        kept: &Kept<'_>,
+        held: &HeadBodies<'_>,
         head: &Head,
         consumed: &BTreeSet<u64>,
         charge: bool,
@@ -369,25 +394,31 @@ impl StateDecoder<'_> {
             .iter()
             .filter_map(|key| head.consumed.get(key))
             .collect::<BTreeSet<_>>();
-        let retained = brep
-            .asm
-            .bodies
-            .iter()
-            .map(|body| &body.id)
-            .filter(|body| {
-                kept.current.contains(*body)
-                    || kept_consumed.contains(body)
-                    || kept.unnamed && head.unnamed.contains(*body)
-                    || !(head.bodies.contains(*body) || regions.contains(*body))
-            })
-            .cloned()
-            .collect();
-        self.records(ctx, brep, retained)
+        let mut kept = Vec::new();
+        for body in &brep.asm.bodies {
+            let id = self.qualified(&body.id)?;
+            if held.current.contains(&id)
+                || kept_consumed.contains(&id)
+                || held.unnamed && head.unnamed.contains(&id)
+                || !(head.bodies.contains(&id) || regions.contains(&body.id))
+            {
+                kept.push(body.id.clone());
+            }
+        }
+        self.records(ctx, brep, kept)
     }
 
-    /// The B-rep graph of the record table `versions` maps to, with the ids
-    /// of the model blob. Where `charge` is true, the table charges the
-    /// budget.
+    /// The id that the body `body` of a decoded graph takes in the model
+    /// blob.
+    fn qualified(&self, body: &BodyId) -> Result<BodyId, CodecError> {
+        match self.blob.namespace {
+            Some(namespace) => Brep::qualified_body(crate::ids::ID_FORMAT, namespace, body),
+            None => Ok(body.clone()),
+        }
+    }
+
+    /// The B-rep graph of the record table `versions` maps to. Where
+    /// `charge` is true, the table charges the budget.
     fn brep(
         &self,
         ctx: &DecodeContext<'_>,
@@ -401,7 +432,7 @@ impl StateDecoder<'_> {
         else {
             return Ok(Err("its record table is incomplete".to_owned()));
         };
-        let mut brep = match crate::brep::decode_state(
+        let brep = match crate::brep::decode_state(
             ctx,
             &table,
             self.blob.bytes,
@@ -412,15 +443,12 @@ impl StateDecoder<'_> {
             Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
             Err(error) => return Ok(Err(format!("its record table does not decode: {error}"))),
         };
-        if let Some(namespace) = self.blob.namespace {
-            brep.qualify_ids(ctx, crate::ids::ID_FORMAT, namespace)?;
-        }
         Ok(Ok(brep))
     }
 
-    /// The topology records of `brep` that the bodies `kept` reach, as the
-    /// model geometry admits them, and the native records they leave
-    /// undecoded.
+    /// The topology records of `brep` that its bodies `kept` reach, with the
+    /// ids of the model blob, as the model geometry admits them, and the
+    /// native records they leave undecoded.
     fn records(
         &self,
         ctx: &DecodeContext<'_>,
@@ -428,6 +456,9 @@ impl StateDecoder<'_> {
         kept: Vec<BodyId>,
     ) -> Result<Result<StateRecords, String>, CodecError> {
         brep.retain_bodies(ctx, kept)?;
+        if let Some(namespace) = self.blob.namespace {
+            brep.qualify_ids(ctx, crate::ids::ID_FORMAT, namespace)?;
+        }
         let mut scratch = CadIr::empty();
         scratch.tolerances = *self.tolerances;
         let remainder = cadmpeg_asm::brep::transfer::transfer_into_ir(

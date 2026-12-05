@@ -7,6 +7,7 @@ use cadmpeg_ir::design::construction::{
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::dressup::{
     BlendControls, Bore, Chamfer, ChamferSet, ChamferSize, Draft, DraftSet, Fillet, FilletSection,
     FilletSet, FilletSize, Hole, HoleBottom, HoleHead, HolePositions, HoleShape, Thicken,
@@ -14,7 +15,6 @@ use cadmpeg_ir::design::ops::dressup::{
 use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions, Targets, Thickness, WallSide};
 use cadmpeg_ir::design::selection::Anchor;
-use cadmpeg_ir::features::FeatureId;
 
 use crate::decode::operation::{self, Faces, HoleForm, HolePlacement, Round, ThickenSide};
 

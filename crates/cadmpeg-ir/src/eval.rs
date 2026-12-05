@@ -16,7 +16,6 @@ use crate::math::portable::Portable;
 use cadmpeg_core::convert::f64_from_index;
 use std::cmp::Ordering;
 
-use crate::features::geometry::{FinitePoint3, FiniteVector3};
 use crate::geometry::helix::HelixCurveConstruction;
 use crate::geometry::laws::{LawExpression, LawFormula};
 use crate::geometry::nurbs::bezier::{homogeneous_spans, positive_controls};
@@ -38,6 +37,7 @@ use crate::scalar::{
 use crate::topology::{IncreasingParameterInterval, ParameterInterval};
 use crate::transform::Transform;
 use crate::units::{FinitePoint2, FiniteVector, UnitVector3};
+use crate::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit, WorkBudget};
 use cadmpeg_core::CodecError;
 
@@ -1541,7 +1541,7 @@ fn homogeneous_curve_sum(
 /// stored interval, or the effective knot domain of a clamped NURBS curve.
 /// Validation checks such an edge's vertices at its ends, and a writer that
 /// states the edge's range seeds its inversions from them.
-pub fn bounded_curve_domain(curve: &crate::geometry::Curve) -> Option<[f64; 2]> {
+pub(crate) fn bounded_curve_domain(curve: &crate::geometry::Curve) -> Option<[f64; 2]> {
     if let Some(range) = curve.parameter_range {
         return Some(range.endpoints());
     }
