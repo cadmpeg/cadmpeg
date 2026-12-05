@@ -170,3 +170,159 @@ fn scalar_owner_links_resolve_duplicate_roles() {
         NativeOption::Angle(Dimension::Parameter(document.parameters[6].id.clone()))
     );
 }
+
+/// `document` where the last parameter is placed at owner record `record`.
+fn place(mut document: Document, record: u32) -> Document {
+    use crate::design_v11::body::tests::{SCOPE, STREAM};
+    use crate::design_v11::parameters::OwnerPlace;
+
+    let ordinal = document.parameters.len() - 1;
+    let native = format!("{STREAM}:design-parameter#{ordinal}");
+    document.parameters[ordinal].native_ref = cadmpeg_ir::native::native_record_id(native.clone());
+    let Some(ParameterValue::Number(value)) = document.parameters[ordinal].value.clone() else {
+        panic!("expected a number")
+    };
+    document.places.insert(
+        native,
+        OwnerPlace {
+            list: (STREAM.to_owned(), SCOPE),
+            ordinal: u32::try_from(ordinal).unwrap(),
+            owner_index: record,
+            evaluated: value,
+        },
+    );
+    document
+}
+
+fn noted_with(stated: &Stated, code: F3dLossCode, text: &str) -> bool {
+    stated
+        .losses
+        .iter()
+        .any(|loss| loss.code == code.kind() && loss.message.contains(text))
+}
+
+#[test]
+fn an_owner_record_binds_its_parameter_against_another_role_label() {
+    let document = place(
+        document(true).parameter(
+            "Horizontal Distance",
+            LENGTH,
+            ParameterValue::Number(real(2.0)),
+        ),
+        60,
+    );
+    let stated = document.stated();
+    assert!(noted_with(
+        &stated,
+        F3dLossCode::EmbossScalarOwnerAssumed,
+        "the Depth parameter is read by owner record 60, whose parameter has the role label Horizontal Distance"
+    ));
+    assert!(stated.lost("a scalar whose parameter the owner record of another role holds"));
+    let emboss = emboss(&stated);
+    assert_eq!(
+        emboss.effect,
+        EmbossEffect::Emboss {
+            depth: Some(Dimension::Parameter(document.parameters[0].id.clone())),
+        }
+    );
+    assert!(!emboss
+        .native_options
+        .contains_key(&cadmpeg_ir::codec_name!("f3d:emboss_horizontal_distance")));
+}
+
+#[test]
+fn an_owner_record_with_another_quantity_falls_back_to_the_role() {
+    let document = place(
+        document(true).parameter("Rotation Angle", LENGTH, ParameterValue::Number(real(1.0))),
+        69,
+    )
+    .parameter(
+        "Rotation Angle",
+        ValueKind::Quantity(Quantity::ANGLE),
+        ParameterValue::Number(real(0.5)),
+    );
+    let stated = document.stated();
+    assert!(noted_with(
+        &stated,
+        F3dLossCode::EmbossScalarOwnerAssumed,
+        "the Rotation Angle parameter is read by its role, because owner record 69"
+    ));
+    assert_eq!(
+        emboss(&stated).native_options[&cadmpeg_ir::codec_name!("f3d:emboss_rotation")],
+        NativeOption::Angle(Dimension::Parameter(document.parameters[1].id.clone()))
+    );
+}
+
+#[test]
+fn an_owner_record_with_two_parameters_falls_back_to_the_role() {
+    let document = place(
+        place(
+            document(true).parameter("Depth", LENGTH, ParameterValue::Number(real(-2.0))),
+            60,
+        )
+        .parameter(
+            "Horizontal Distance",
+            LENGTH,
+            ParameterValue::Number(real(3.0)),
+        ),
+        60,
+    );
+    let stated = document.stated();
+    assert!(noted_with(
+        &stated,
+        F3dLossCode::EmbossScalarOwnerAssumed,
+        "the Depth parameter is read by its role, because owner record 60"
+    ));
+    assert!(stated.lost("a scalar whose parameter the owner record of another role holds"));
+    let emboss = emboss(&stated);
+    assert_eq!(
+        emboss.effect,
+        EmbossEffect::Engrave {
+            depth: Some(Dimension::Negated(document.parameters[0].id.clone())),
+        }
+    );
+    assert!(!emboss
+        .native_options
+        .contains_key(&cadmpeg_ir::codec_name!("f3d:emboss_horizontal_distance")));
+}
+
+#[test]
+fn unplaced_duplicate_roles_are_ambiguous() {
+    for read in [true, false] {
+        let stated = document(read)
+            .parameter("Depth", LENGTH, ParameterValue::Number(real(2.0)))
+            .parameter("Depth", LENGTH, ParameterValue::Number(real(3.0)))
+            .parameter(
+                "Vertical Distance",
+                LENGTH,
+                ParameterValue::Number(real(4.0)),
+            )
+            .parameter(
+                "Vertical Distance",
+                LENGTH,
+                ParameterValue::Number(real(5.0)),
+            )
+            .stated();
+        assert!(!stated.noted(F3dLossCode::EmbossScalarOwnerAssumed));
+        let losses = stated
+            .losses
+            .iter()
+            .filter(|loss| loss.code == F3dLossCode::FeatureDesignOperandOmitted.kind())
+            .map(|loss| loss.message.as_str())
+            .collect::<Vec<_>>();
+        assert!(losses
+            .iter()
+            .any(|message| message.contains("a scalar role that more than one parameter holds")));
+        assert!(!losses
+            .iter()
+            .any(|message| message.contains("a scalar with no unit of its role")));
+        let emboss = emboss(&stated);
+        assert_eq!(
+            emboss.effect,
+            EmbossEffect::Native(cadmpeg_core::nonblank_literal!("f3d:wrap_unresolved"))
+        );
+        assert!(!emboss
+            .native_options
+            .contains_key(&cadmpeg_ir::codec_name!("f3d:emboss_vertical_distance")));
+    }
+}
