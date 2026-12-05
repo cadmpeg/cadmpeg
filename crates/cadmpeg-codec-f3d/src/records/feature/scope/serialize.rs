@@ -209,6 +209,9 @@ impl Serialize for DesignParameterScope {
             DesignScopePayload::MotionLink(Some(value)) => {
                 emit!("linked_rotations", value);
             }
+            DesignScopePayload::GeometricRelationship(Some(value)) => {
+                emit!("geometric_relationship", value);
+            }
             DesignScopePayload::SilhouetteSplit(Some(value)) => {
                 emit!("silhouette_split_operation", value);
             }

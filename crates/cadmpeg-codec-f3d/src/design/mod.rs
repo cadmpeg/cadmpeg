@@ -157,6 +157,7 @@ pub(crate) fn design_feature_family(
         | Kind::CopyPaste
         | Kind::JointOrigin
         | Kind::MotionLink
+        | Kind::GeometricRelationship
         | Kind::BaseFlange
         | Kind::SplitFace
         | Kind::PathPattern
