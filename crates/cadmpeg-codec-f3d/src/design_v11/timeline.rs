@@ -132,6 +132,10 @@ pub(super) fn project(
                 ctx.charge_entities(1, "project F3D v11 timeline item")?;
                 let record = entry.record();
                 let scope = order.scope(record);
+                let stored = match entry {
+                    Entry::Follower(record) => order.features.get(&record).copied(),
+                    Entry::Item(record) => order.feature(record),
+                };
                 let feature = match entry {
                     Entry::Follower(record) => match order.features.get(&record) {
                         Some(stored) => resolved_item(stored),
@@ -150,9 +154,16 @@ pub(super) fn project(
                         .map(|flags| flags.rolled_back),
                 );
                 members.push(Member::Feature(feature.id.clone()));
-                projected
-                    .items
-                    .insert(feature.id.clone(), (stream.to_owned(), record));
+                let tail_key = stored.map_or_else(
+                    || (stream.to_owned(), record),
+                    |stored| {
+                        (
+                            native_stream(&stored.scope.id).unwrap_or(stream).to_owned(),
+                            u64::from(stored.scope.record_index),
+                        )
+                    },
+                );
+                projected.items.insert(feature.id.clone(), tail_key);
                 projected.features.push(feature);
             }
             ctx.charge_entities(1, "project F3D v11 timeline")?;
@@ -427,8 +438,10 @@ struct ItemTypes<'a>(HashMap<u64, &'a str>);
 
 impl<'a> ItemTypes<'a> {
     fn new(types: &'a [SegmentType], stream: &str) -> Self {
+        let prefix = document_prefix(stream);
         let Some(entry) = stream
             .strip_prefix("f3d:")
+            .and_then(|local| local.strip_prefix(prefix))
             .and_then(crate::ids::decode_identity_key_component)
         else {
             return Self(HashMap::new());
@@ -436,7 +449,16 @@ impl<'a> ItemTypes<'a> {
         let mut guids = HashMap::new();
         for design_type in types.iter().filter(|design_type| {
             native_stream(design_type.id()).is_some_and(|scope| {
-                crate::design::decode::meta::meta_scope_matches_bulk(scope, &entry)
+                document_prefix(scope) == prefix
+                    && scope
+                        .strip_prefix("f3d:")
+                        .and_then(|local| local.strip_prefix(prefix))
+                        .is_some_and(|local| {
+                            crate::design::decode::meta::meta_scope_matches_bulk(
+                                &format!("f3d:{local}"),
+                                &entry,
+                            )
+                        })
             })
         }) {
             for &entity in design_type.entities.values() {
@@ -481,4 +503,98 @@ fn container_id(native: &str) -> ContainerId {
             .then(cadmpeg_ir::identity_key!(":"))
             .with_tail(&native),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::records::entity_header::DesignTimelineFrame;
+    use crate::records::feature::scope::DesignFeatureKind;
+    use crate::records::identity::Located;
+
+    #[test]
+    fn member_base_features_use_their_scope_record_for_state_tails() {
+        let streams = [
+            "f3d:first@Design/BulkStream.dat",
+            "f3d:second@Design/BulkStream.dat",
+        ];
+        let scopes = streams.map(|stream| {
+            DesignParameterScope::empty(
+                &format!("{stream}:design-parameter-scope#20"),
+                DesignFeatureKind::BaseFeature,
+                20,
+            )
+        });
+        let stored = scopes
+            .iter()
+            .map(|scope| Stored {
+                scope,
+                id: crate::ids::neutral_feature_id(scope),
+                ordinal: 0,
+                name: "Base Feature".to_owned(),
+                suppressed: false,
+                sketch: None,
+            })
+            .collect::<Vec<_>>();
+        let timelines = streams.map(|stream| {
+            DesignFeatureTimeline::try_new(
+                format!("{stream}:design-feature-timeline#0"),
+                DesignTimelineFrame::test_items(
+                    0,
+                    vec![Located {
+                        value: 10,
+                        offset: 0,
+                    }],
+                ),
+                crate::records::references::DesignClassTag::try_from("256".to_owned()).unwrap(),
+                std::num::NonZeroU64::new(1).unwrap(),
+                0,
+                std::num::NonZeroU64::new(1).unwrap(),
+            )
+            .unwrap()
+        });
+        let documents = crate::test_support::with_decode_context(|ctx| {
+            project(ctx, &stored, &scopes, &timelines, &[], &mut Vec::new())
+        })
+        .unwrap();
+        for (index, prefix) in ["first@", "second@"].iter().enumerate() {
+            let projected = &documents[*prefix];
+            let feature = &stored[index].id;
+            assert_eq!(projected.items[feature], (streams[index].to_owned(), 20));
+        }
+    }
+    #[test]
+    fn member_item_types_do_not_use_another_members_registration() {
+        use crate::records::entity_header::{BaseTypeGuid, SegmentTypeData};
+        use crate::records::identity::ReferenceRun;
+        let types = [
+            ("first", "54F9ACE8-B5B8-4A6E-B582-64F629511DE4"),
+            ("second", "BA3059E4-4B23-4D02-9D18-E7BB95C991F3"),
+        ]
+        .map(|(member, guid)| {
+            SegmentType::try_new(
+                format!("f3d:{member}@Design/MetaStream.dat:design-type#0"),
+                SegmentTypeData {
+                    byte_offset: 0,
+                    type_guid: guid.to_owned().try_into().unwrap(),
+                    type_guid_offset: 0,
+                    base_type_guid: BaseTypeGuid::Absent,
+                    version: 1,
+                    version_offset: 0,
+                    module: "Fusion".into(),
+                    entities: ReferenceRun::unlocated(vec![10]),
+                },
+            )
+            .unwrap()
+        });
+        for (member, expected) in [("first", "NewComponent"), ("second", "Paste")] {
+            let stream = format!("f3d:{member}@Design/BulkStream.dat");
+            let types = ItemTypes::new(&types, &stream);
+            assert_eq!(
+                operation::type_family(types.guid(10).unwrap()),
+                Family::Native(expected.to_owned())
+            );
+            assert!(types.guid(20).is_none());
+        }
+    }
 }

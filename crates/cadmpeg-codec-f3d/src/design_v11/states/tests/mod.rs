@@ -48,6 +48,7 @@ use super::{
 };
 
 mod gaps_and_stops;
+mod member_bindings;
 mod native_carry;
 mod revision_changes;
 

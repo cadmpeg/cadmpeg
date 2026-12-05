@@ -1378,7 +1378,7 @@ impl<'r> Reader<'r, '_> {
             _ if document_prefix(stream) != history_prefix(self.scope.definition.as_str()) => {
                 Kind::Unresolved("its timeline item lies in another document".to_owned())
             }
-            None if role == Role::Assembly => Kind::NoState,
+            None if matches!(role, Role::Assembly | Role::Inert) => Kind::NoState,
             None => Kind::Tailless,
             Some((_, None)) => Kind::NoState,
             Some((tail, Some(state))) if tail.flags.is_some_and(|flags| flags.no_result) => {
@@ -2079,6 +2079,18 @@ fn bind(histories: &[History<'_>], tail: &Tail<'_>, state: i64) -> Kind {
                     .iter()
                     .copied()
                     .find(|index| histories[*index].name.strip_prefix("BREP.") == Some(source))
+                    .or_else(|| {
+                        let mut matching = stored.iter().copied().filter(|index| {
+                            histories[*index]
+                                .name
+                                .strip_prefix("BREP.")
+                                .is_some_and(|name| {
+                                    crate::ids::encoded_identity_key_component_matches(source, name)
+                                })
+                        });
+                        let first = matching.next()?;
+                        matching.next().is_none().then_some(first)
+                    })
             }),
     };
     let Some(history) = history else {

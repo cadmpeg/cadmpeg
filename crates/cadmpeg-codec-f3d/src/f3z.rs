@@ -352,7 +352,7 @@ fn finalize_result(
             let scopes = history
                 .scopes
                 .iter()
-                .map(|(id, history)| (map(id), history.clone()))
+                .map(|(id, history)| (map(id), map(history)))
                 .collect();
             let owners = history
                 .owners
