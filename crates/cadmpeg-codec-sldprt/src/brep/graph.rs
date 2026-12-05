@@ -4036,13 +4036,12 @@ fn decode_graph_inner(
                             .map(vertex_tolerance)
                             .into_iter()
                             .flatten()
-                            .fold(
+                            .chain(
                                 carriers
                                     .stored_chordal_error(curve_attr)
-                                    .or(chart.support_data.fit_tolerance_mm)
-                                    .unwrap_or(0.0),
-                                f64::max,
-                            );
+                                    .or(chart.support_data.fit_tolerance_mm),
+                            )
+                            .fold(LINEAR_RESOLUTION_MM, f64::max);
                         chart_edge_range(ctx, chart, *endpoints, allowance)?.map(
                             |(range, reversed, gap)| {
                                 chart_vertex_gap = gap;
@@ -4225,10 +4224,14 @@ fn decode_graph_inner(
             .map_err(cadmpeg_core::CodecError::malformed)?,
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(start_id, end_id)),
             tolerance: match carriers.curve(curve_attr) {
-                Some(IndexedCurve::Derived(chart)) => chart
-                    .support_data
-                    .fit_tolerance_mm
-                    .map(|tolerance| tolerance.max(chart_vertex_gap)),
+                Some(IndexedCurve::Derived(chart)) => Some(
+                    chart
+                        .support_data
+                        .fit_tolerance_mm
+                        .map_or(chart_vertex_gap, |tolerance| {
+                            tolerance.max(chart_vertex_gap)
+                        }),
+                ),
                 _ => None,
             }
             .into_iter()
@@ -6819,14 +6822,82 @@ struct SphereLineSpan {
 
 /// The circle parameters inside `[start, end]` where a meridian with latitude
 /// `phase + t` reaches a sphere pole, `margin` clear of the interval's ends.
-fn meridian_poles([start, end]: [f64; 2], phase: f64, margin: f64) -> Vec<f64> {
+fn meridian_poles([start, end]: [f64; 2], phase: f64, margin: f64) -> impl Iterator<Item = f64> {
     let (pi, half) = (std::f64::consts::PI, std::f64::consts::FRAC_PI_2);
     let first = ((start + phase - half) / pi).ceil();
-    [0.0, 1.0, 2.0, 3.0]
-        .into_iter()
-        .map(|step| (first + step) * pi + half - phase)
-        .filter(|pole| *pole > start + margin && *pole < end - margin)
-        .collect()
+    std::iter::successors(Some(first), |&step| {
+        Some(step + 1.0).filter(|next| *next > step)
+    })
+    .map(move |step| step * pi + half - phase)
+    .take_while(move |pole| *pole < end - margin)
+    .filter(move |pole| *pole > start + margin)
+}
+
+/// The parameter interval of a great-circle edge: its stored range, else the
+/// sweep from its start vertex angle to its end vertex angle, a whole turn when
+/// the edge closes on one vertex.
+fn meridian_interval(
+    range: Option<[f64; 2]>,
+    vertex_angles: Option<[f64; 2]>,
+    closed: bool,
+) -> Option<[f64; 2]> {
+    let tau = std::f64::consts::TAU;
+    range.or_else(|| {
+        let [start, end] = vertex_angles?;
+        let sweep = (end - start).rem_euclid(tau);
+        let sweep = if sweep == 0.0 && closed { tau } else { sweep };
+        Some([start, start + sweep])
+    })
+}
+
+/// The chart lines of a meridian over `interval`, one per piece between the
+/// interior poles, in the direction the coedge runs.
+fn meridian_spans(
+    ctx: &DecodeContext<'_>,
+    longitude: f64,
+    phase: f64,
+    interval: Option<[f64; 2]>,
+    margin: f64,
+    reversed: bool,
+) -> Result<Vec<SphereLineSpan>, cadmpeg_core::CodecError> {
+    let mut bounds = Vec::new();
+    if let Some(interval) = interval {
+        bounds.push(interval[0]);
+        for pole in meridian_poles(interval, phase, margin) {
+            admit_brep_entity(ctx)?;
+            bounds.push(pole);
+        }
+        bounds.push(interval[1]);
+    }
+    if bounds.len() <= 2 {
+        let middle = interval.map(|[start, end]| start.midpoint(end));
+        let (origin, direction) = meridian_line(longitude, phase, middle);
+        return Ok(vec![SphereLineSpan {
+            origin,
+            direction,
+            range: None,
+        }]);
+    }
+    let mut spans: Vec<SphereLineSpan> = bounds
+        .windows(2)
+        .map(|pair| {
+            let (origin, direction) =
+                meridian_line(longitude, phase, Some(pair[0].midpoint(pair[1])));
+            SphereLineSpan {
+                origin,
+                direction,
+                range: Some(if reversed {
+                    [pair[1], pair[0]]
+                } else {
+                    [pair[0], pair[1]]
+                }),
+            }
+        })
+        .collect();
+    if reversed {
+        spans.reverse();
+    }
+    Ok(spans)
 }
 
 /// The line of a meridian with latitude `phase + t`. It shifts by whole turns
@@ -6994,55 +7065,24 @@ fn derive_spherical_pcurves(
             };
             let longitude = equator.dot(tangent).atan2(equator.dot(u_reference));
             let phase = reference.dot(v_reference).atan2(reference.dot(equator));
-            let range = edge.param_range().map(cadmpeg_ir::units::FiniteVector::get);
-            let middle = range.map(|[start, end]| start.midpoint(end)).or_else(|| {
-                let circle = CurveGeometry::Solved(SolvedCurveGeometry::Circle(*circle_curve));
-                let angle = |vertex: &VertexId| {
-                    carrier_angle(&circle, *vertex_points.get(vertex)?, f64::INFINITY)
-                };
-                let start = angle(edge.start()?)?;
-                let sweep = (angle(edge.end()?)? - start).rem_euclid(std::f64::consts::TAU);
-                Some(start + 0.5 * sweep)
-            });
-            let poles = range.map_or_else(Vec::new, |range| {
-                meridian_poles(range, phase, fit_tolerance / radius)
-            });
-            match range {
-                Some(range) if !poles.is_empty() => {
-                    let mut bounds = vec![range[0]];
-                    bounds.extend(poles);
-                    bounds.push(range[1]);
-                    let mut spans: Vec<SphereLineSpan> = bounds
-                        .windows(2)
-                        .map(|pair| {
-                            let (origin, direction) =
-                                meridian_line(longitude, phase, Some(pair[0].midpoint(pair[1])));
-                            let ends = if coedge.sense == Sense::Reversed {
-                                [pair[1], pair[0]]
-                            } else {
-                                [pair[0], pair[1]]
-                            };
-                            SphereLineSpan {
-                                origin,
-                                direction,
-                                range: Some(ends),
-                            }
-                        })
-                        .collect();
-                    if coedge.sense == Sense::Reversed {
-                        spans.reverse();
-                    }
-                    spans
-                }
-                _ => {
-                    let (origin, direction) = meridian_line(longitude, phase, middle);
-                    vec![SphereLineSpan {
-                        origin,
-                        direction,
-                        range: None,
-                    }]
-                }
-            }
+            let circle = CurveGeometry::Solved(SolvedCurveGeometry::Circle(*circle_curve));
+            let angle = |vertex: Option<&VertexId>| {
+                carrier_angle(&circle, *vertex_points.get(vertex?)?, f64::INFINITY)
+            };
+            let vertex_angles = angle(edge.start()).zip(angle(edge.end()));
+            let interval = meridian_interval(
+                edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
+                vertex_angles.map(|(start, end)| [start, end]),
+                edge.start().is_some() && edge.start() == edge.end(),
+            );
+            meridian_spans(
+                ctx,
+                longitude,
+                phase,
+                interval,
+                fit_tolerance / radius,
+                coedge.sense == Sense::Reversed,
+            )?
         } else {
             continue;
         };
@@ -10021,39 +10061,6 @@ mod tests {
     }
 
     #[test]
-    fn spherical_meridian_splits_at_both_interior_poles() {
-        use std::f64::consts::{FRAC_PI_2, PI, TAU};
-        let poles = super::meridian_poles([0.0, TAU], 0.0, 1.0e-10);
-        assert_eq!(poles, vec![FRAC_PI_2, PI + FRAC_PI_2]);
-        assert!(super::meridian_poles([FRAC_PI_2, PI + FRAC_PI_2], 0.0, 1.0e-10).is_empty());
-    }
-
-    #[test]
-    fn spherical_meridian_chart_fold_preserves_the_model_space_circle() {
-        use std::f64::consts::{FRAC_PI_2, PI, TAU};
-        let longitude = 0.3_f64;
-        let bounds = [0.0, FRAC_PI_2, PI + FRAC_PI_2, TAU];
-        for pair in bounds.windows(2) {
-            let (origin, direction) =
-                super::meridian_line(longitude, 0.0, Some(pair[0].midpoint(pair[1])));
-            for fraction in [0.0, 0.25, 0.5, 0.75, 1.0] {
-                let parameter = pair[0] + fraction * (pair[1] - pair[0]);
-                let u = origin.u + parameter * direction.u;
-                let v = origin.v + parameter * direction.v;
-                let actual = [v.cos() * u.cos(), v.cos() * u.sin(), v.sin()];
-                let expected = [
-                    parameter.cos() * longitude.cos(),
-                    parameter.cos() * longitude.sin(),
-                    parameter.sin(),
-                ];
-                for (actual, expected) in actual.into_iter().zip(expected) {
-                    assert!((actual - expected).abs() < 1.0e-12);
-                }
-            }
-        }
-    }
-
-    #[test]
     fn line_edge_parameters_convert_from_metres_to_millimetres() {
         let carrier = crate::brep::CurveCarrier {
             marker_reversed: None,
@@ -11795,3 +11802,6 @@ mod face_color_tests;
 
 #[cfg(test)]
 mod approximation_loss_tests;
+
+#[cfg(test)]
+mod spherical_meridian_tests;

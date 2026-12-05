@@ -2366,10 +2366,9 @@ fn scan_records(
             .collect();
         if let [reading] = admitted.as_slice() {
             let bytes = body[reading.record.offset..reading.end].to_vec();
-            let supported = reading
-                .record
-                .tolerance_m
-                .is_none_or(|value| value > 0.0 && (value * super::LEN_TO_MM).is_finite());
+            let supported = reading.record.tolerance_m.is_none_or(|value| {
+                (STORED_TOLERANCE_MIN_M..=STORED_TOLERANCE_MAX_M).contains(&value)
+            });
             t.merge_vertex_frame(
                 reading.record.attr,
                 RecordFrame {
@@ -3711,6 +3710,8 @@ mod tests {
             (Some(0.0), true, false),
             (Some(-1.0), true, false),
             (Some(f64::MAX), true, false),
+            (Some(1.0), true, false),
+            (Some(1.0e-302), true, false),
             (Some(f64::NAN), false, false),
             (Some(f64::INFINITY), false, false),
         ] {
