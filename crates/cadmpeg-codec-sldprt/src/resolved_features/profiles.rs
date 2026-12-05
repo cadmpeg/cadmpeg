@@ -51,8 +51,8 @@ use super::sketch_lists::{
 };
 use super::sketch_projection::is_profile_stream_sketch;
 use super::stream_readings::{
-    addition, is_revolve_profile, marker_reading, note_dropped_configuration, note_dropped_reading,
-    EntityIndex, MarkerReading, SolidEdges, UnboundMarkerReading, UnboundReason,
+    addition, is_revolve_profile, marker_reading, note_dropped_reading, EntityIndex, MarkerReading,
+    SolidEdges, UnboundMarkerReading, UnboundReason,
 };
 use super::transforms::{
     component_sketch_marker_transform, record_component_marker_coordinates,
@@ -1526,6 +1526,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
 
     let native_features = crate::records::HistoryFeatures::new(histories);
     let mut marker_owners = HashSet::new();
+    let mut dropped_readings = Vec::new();
     for owner in lanes
         .iter()
         .flat_map(|lane| &lane.sketch_entities)
@@ -3092,11 +3093,13 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                         MarkerReading::Unbound(reason) => Some(reason),
                         MarkerReading::Stays => {
                             let Some(added) = addition(
+                                ctx,
                                 &sketch,
                                 projected.iter().chain(&held),
                                 stream_sketch,
                                 &entities,
-                            ) else {
+                            )?
+                            else {
                                 forget_projection_notes(losses, projection_notes, &sketch_id);
                                 continue;
                             };
@@ -3111,7 +3114,31 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                 if let Some(reason) = reason {
                     if !planar {
                         forget_projection_notes(losses, projection_notes, &sketch_id);
-                        note_dropped_reading(&sketch_id, stream, &feature, reason, losses);
+                        let geometry = projected
+                            .iter()
+                            .chain(&held)
+                            .map(|entity| {
+                                final_definition(entity, |marker| {
+                                    listed_elsewhere
+                                        .iter()
+                                        .find(|(listed, _)| listed == marker)
+                                        .map(|(_, read)| &read.record.geometry)
+                                })
+                                .clone()
+                            })
+                            .collect::<Vec<_>>();
+                        let key = (
+                            feature.clone(),
+                            stream.clone(),
+                            sketch.configuration.clone(),
+                            sketch.placement.clone(),
+                            geometry,
+                            reason,
+                        );
+                        if !dropped_readings.contains(&key) {
+                            note_dropped_reading(&sketch_id, stream, &feature, reason, losses);
+                            dropped_readings.push(key);
+                        }
                         continue;
                     }
                     let drawn = projected
@@ -3126,24 +3153,17 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                             })
                         })
                         .collect::<Vec<_>>();
-                    if let Some(kept) = repeated_marker_reading(
+                    if repeated_marker_reading(
                         sketches,
                         sketch_entities,
                         held_geometry,
                         &sketch,
                         &drawn,
                         native_feature.ordinal,
-                    ) {
+                    )
+                    .is_some()
+                    {
                         forget_projection_notes(losses, projection_notes, &sketch_id);
-                        if kept.configuration != sketch.configuration {
-                            note_dropped_configuration(
-                                &sketch_id,
-                                sketch.configuration.as_deref(),
-                                kept,
-                                &feature,
-                                losses,
-                            );
-                        }
                         continue;
                     }
                     unbound = Some(UnboundMarkerReading {
@@ -3239,6 +3259,7 @@ fn repeated_marker_reading<'s>(
         .iter()
         .filter(|other| {
             other.id != sketch.id
+                && other.configuration == sketch.configuration
                 && other.placement == sketch.placement
                 && marker_sketch_ordinal(&other.id) == Some(ordinal)
         })

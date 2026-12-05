@@ -88,11 +88,12 @@ impl Addition {
 /// of `drawn` names as an end or centre and that lies at no end or centre of
 /// one, within the linear resolution. `None` when it adds none of these.
 pub(super) fn addition<'a>(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     marker: &Sketch,
     drawn: impl IntoIterator<Item = &'a SketchEntity>,
     stream: &Sketch,
     entities: &EntityIndex<'_>,
-) -> Option<Addition> {
+) -> Result<Option<Addition>, cadmpeg_core::CodecError> {
     let drawn = drawn.into_iter().collect::<Vec<_>>();
     let in_loops = marker
         .profiles
@@ -115,10 +116,10 @@ pub(super) fn addition<'a>(
         .flat_map(|curve| curve.endpoint_refs.iter().chain(&curve.center_ref))
         .map(String::as_str)
         .collect::<HashSet<_>>();
-    let marks = curves
-        .iter()
-        .flat_map(|curve| curve_marks(curve.geometry.definition()))
-        .collect::<Vec<_>>();
+    let mut marks = Vec::new();
+    for curve in &curves {
+        marks.extend(curve_marks(ctx, curve.geometry.definition())?);
+    }
     let addition = Addition {
         loops: !marker.profiles.is_empty() && !same_loop_geometry(marker, stream, entities),
         open_curves: curves.iter().any(|curve| !in_loops.contains(curve.id())),
@@ -136,15 +137,76 @@ pub(super) fn addition<'a>(
                 })
         }),
     };
-    (addition.loops || addition.open_curves || addition.free_points).then_some(addition)
+    Ok((addition.loops || addition.open_curves || addition.free_points).then_some(addition))
 }
 
 /// The ends and the centre of a curve, in sketch coordinates.
-fn curve_marks(definition: &SketchGeometryKind) -> Vec<Point2> {
-    match *definition {
+fn curve_marks(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    definition: &SketchGeometryKind,
+) -> Result<Vec<Point2>, cadmpeg_core::CodecError> {
+    Ok(match *definition {
         SketchGeometryDefinition::Line { start, end } => vec![start.get(), end.get()],
-        SketchGeometryDefinition::Circle { center, .. }
-        | SketchGeometryDefinition::Ellipse { center, .. } => vec![center.get()],
+        SketchGeometryDefinition::Circle { center, .. } => vec![center.get()],
+        SketchGeometryDefinition::Ellipse {
+            center,
+            major_angle,
+            radii,
+            bounds,
+        } => {
+            let center = center.get();
+            let mut marks = vec![center];
+            if let Some(bounds) = bounds {
+                let (sin, cos) = major_angle.get().sin_cos();
+                for angle in bounds {
+                    let u = radii.major().get() * angle.get().cos();
+                    let v = radii.minor().get() * angle.get().sin();
+                    marks.push(Point2::new(
+                        center.u + cos * u - sin * v,
+                        center.v + sin * u + cos * v,
+                    ));
+                }
+            }
+            marks
+        }
+        SketchGeometryDefinition::Nurbs { ref curve } => {
+            let points = curve
+                .control_points()
+                .iter()
+                .map(|point| point.get())
+                .collect::<Vec<_>>();
+            let Some(domain) = cadmpeg_ir::eval::nurbs_pcurve_parameter_domain(
+                curve.degree(),
+                curve.knots(),
+                points.len(),
+            ) else {
+                return Ok(Vec::new());
+            };
+            let weights = curve.weights().map(|weights| {
+                weights
+                    .into_iter()
+                    .map(|weight| weight.get())
+                    .collect::<Vec<_>>()
+            });
+            let mut marks = Vec::new();
+            for parameter in domain.endpoints() {
+                match cadmpeg_ir::eval::nurbs_pcurve_uv(
+                    ctx,
+                    curve.degree(),
+                    curve.knots(),
+                    &points,
+                    weights.as_deref(),
+                    parameter,
+                ) {
+                    Ok(point) => marks.push(point.get()),
+                    Err(cadmpeg_ir::eval::EvaluationFailure::ResourceLimit(limit)) => {
+                        return Err(limit.into())
+                    }
+                    Err(_) => {}
+                }
+            }
+            marks
+        }
         SketchGeometryDefinition::Arc {
             center,
             radius,
@@ -159,7 +221,7 @@ fn curve_marks(definition: &SketchGeometryKind) -> Vec<Point2> {
             ]
         }
         _ => Vec::new(),
-    }
+    })
 }
 
 /// The point of the circle about `center` of `radius` at `angle`.
@@ -486,8 +548,7 @@ pub(super) fn is_revolve_profile(nodes: &[Node], node: &Node, stream: &SketchId)
 /// marker records of `feature` give, which stays unbound beside the
 /// profile-stream sketch `stream` bound to the feature for `reason` and is
 /// not read because one of its entities has no planar geometry. The charge
-/// is made once per feature and stream sketch: another lane or pass that
-/// meets the feature's marker sketch charges nothing more.
+/// names the lane whose reading is dropped.
 pub(super) fn note_dropped_reading(
     marker: &SketchId,
     stream: &SketchId,
@@ -499,47 +560,13 @@ pub(super) fn note_dropped_reading(
     let reading = format!(
         "the marker records of feature {feature} give this sketch, and the feature stays bound to profile-stream sketch {stream}:"
     );
-    if losses
-        .iter()
-        .any(|loss| loss.code == code.kind() && loss.message.contains(&reading))
-    {
-        return;
-    }
-    losses.push(code.note(format!(
+    let note = code.note(format!(
         "sketch {marker}: {reading} {}; an entity of it has no planar geometry, so the sketch is not read",
         reason.text()
-    )));
-}
-
-/// Charges `sketch.marker-reading-configuration-dropped` for `marker`, the
-/// unbound sketch the marker records of `feature` give in the lane of
-/// `configuration`, which repeats `kept`, the unbound marker sketch another
-/// lane of the feature gives for another configuration. The model keeps one
-/// sketch with one configuration, so the statement of `configuration` is
-/// dropped. A pass that meets the same lane again charges nothing more.
-pub(super) fn note_dropped_configuration(
-    marker: &SketchId,
-    configuration: Option<&str>,
-    kept: &Sketch,
-    feature: &FeatureId,
-    losses: &mut Vec<LossNote>,
-) {
-    let name = |configuration: Option<&str>| {
-        configuration.map_or_else(
-            || "no configuration".to_owned(),
-            |name| format!("configuration {name}"),
-        )
-    };
-    let note = SldprtLossCode::SketchMarkerReadingConfigurationDropped.note(format!(
-        "sketch {}: sketch {marker} of {} repeats this unbound marker sketch of feature {feature}, which keeps {} only; the statement of {} is dropped",
-        kept.id,
-        name(configuration),
-        name(kept.configuration.as_deref()),
-        name(configuration),
     ));
     if !losses
         .iter()
-        .any(|loss| loss.code == note.code && loss.message == note.message)
+        .any(|existing| existing.code == note.code && existing.message == note.message)
     {
         losses.push(note);
     }
@@ -672,12 +699,12 @@ impl Trace {
     }
 }
 
-/// Whether the loops of `marker` have the geometry of the loops of `stream`,
-/// loop for loop and curve for curve (`Trace::coincides`). Where both
+/// Whether every loop of `marker` repeats a loop of `stream`,
+/// curve for curve (`Trace::coincides`). Where both
 /// placements are resolved, the curves are compared in model coordinates,
 /// and the two planes must be one: normals parallel and origins apart by no
 /// more than the linear resolution along the normal. Where a placement is
-/// unresolved, the curves are compared in their sketch coordinates. A loop
+/// unresolved on both sides, the curves are compared in their sketch coordinates. A loop
 /// with a curve other than a line, an arc or a circle matches no loop.
 fn same_loop_geometry(marker: &Sketch, stream: &Sketch, entities: &EntityIndex<'_>) -> bool {
     let frames = match (marker.resolved_placement(), stream.resolved_placement()) {
@@ -695,7 +722,8 @@ fn same_loop_geometry(marker: &Sketch, stream: &Sketch, entities: &EntityIndex<'
             }
             (Some(left), Some(right))
         }
-        _ => (None, None),
+        (None, None) => (None, None),
+        _ => return false,
     };
     let (Some(left), Some(right)) = (
         loop_traces(marker, frames.0, entities),
@@ -704,8 +732,10 @@ fn same_loop_geometry(marker: &Sketch, stream: &Sketch, entities: &EntityIndex<'
         return false;
     };
     !left.is_empty()
-        && matched_one_for_one(&left, &right, |left, right| {
-            matched_one_for_one(left, right, Trace::coincides)
+        && left.iter().all(|left| {
+            right
+                .iter()
+                .any(|right| matched_one_for_one(left, right, Trace::coincides))
         })
 }
 

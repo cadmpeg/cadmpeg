@@ -8,9 +8,7 @@ use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length};
 
-use super::{
-    addition, marker_reading, Addition, EntityIndex, MarkerReading, SolidEdges, UnboundReason,
-};
+use super::{marker_reading, Addition, EntityIndex, MarkerReading, SolidEdges, UnboundReason};
 
 fn sketch(id: &str, loops: &[&[&SketchEntity]]) -> Sketch {
     Sketch {
@@ -606,7 +604,7 @@ fn added(loops: bool, open_curves: bool, free_points: bool) -> Addition {
 }
 
 /// A marker box that repeats a stream box adds nothing; beside a stream
-/// box with a hole it adds loops.
+/// box with a hole it adds nothing.
 #[test]
 fn a_marker_box_adds_loops_only_where_the_stream_loops_differ() {
     let stream_sides = rectangle("stream", 460.0, 60.0);
@@ -620,10 +618,7 @@ fn a_marker_box_adds_loops_only_where_the_stream_loops_differ() {
     );
     let entities = EntityIndex::new(stream_sides.iter().chain(&marker_sides).chain([&hole]));
     assert_eq!(addition(&marker, &marker_sides, &same, &entities), None);
-    assert_eq!(
-        addition(&marker, &marker_sides, &holed, &entities),
-        Some(added(true, false, false))
-    );
+    assert_eq!(addition(&marker, &marker_sides, &holed, &entities), None);
 }
 
 /// Loops of the same lengths are not the same loops: a 400 x 120 marker box
@@ -805,4 +800,80 @@ fn the_stream_binding_reason_states_the_addition() {
             && all.contains("close no loop")
             && all.contains("points that end no curve")
     );
+}
+
+#[test]
+fn mixed_placement_resolution_adds_loops_in_either_direction() {
+    let sides = rectangle("box", 460.0, 60.0);
+    let resolved = sketch("resolved", &[&sides.iter().collect::<Vec<_>>()]);
+    let mut unresolved = resolved.clone();
+    unresolved.placement = SketchPlacement::Unresolved {};
+    let entities = EntityIndex::new(&sides);
+    assert_eq!(
+        addition(&resolved, &sides, &unresolved, &entities),
+        Some(added(true, false, false))
+    );
+    assert_eq!(
+        addition(&unresolved, &sides, &resolved, &entities),
+        Some(added(true, false, false))
+    );
+}
+
+fn addition<'a>(
+    marker: &Sketch,
+    drawn: impl IntoIterator<Item = &'a SketchEntity>,
+    stream: &Sketch,
+    entities: &EntityIndex<'_>,
+) -> Option<Addition> {
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let policy = cadmpeg_core::decode::DecodePolicy::service();
+    let ctx = cadmpeg_core::decode::DecodeContext::new(
+        &arena,
+        &policy,
+        cadmpeg_core::decode::DecodeDepth::Design,
+    );
+    super::addition(&ctx, marker, drawn, stream, entities).unwrap()
+}
+
+#[test]
+fn elliptical_arc_and_nurbs_ends_are_curve_marks() {
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let policy = cadmpeg_core::decode::DecodePolicy::service();
+    let ctx = cadmpeg_core::decode::DecodeContext::new(
+        &arena,
+        &policy,
+        cadmpeg_core::decode::DecodeDepth::Design,
+    );
+    let ellipse = SketchGeometry::try_from(SketchGeometryDefinition::Ellipse {
+        center: Point2::new(0.0, 0.0),
+        major_angle: Angle::new(0.0).unwrap(),
+        radii: EllipseRadii {
+            major_radius: Length::new(5.0).unwrap(),
+            minor_radius: Length::new(2.0).unwrap(),
+        },
+        bounds: Some([
+            Angle::new(0.0).unwrap(),
+            Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
+        ]),
+    })
+    .unwrap();
+    let marks = super::curve_marks(&ctx, ellipse.definition()).unwrap();
+    for expected in [Point2::new(5.0, 0.0), Point2::new(0.0, 2.0)] {
+        assert!(marks
+            .iter()
+            .any(|point| (point.u - expected.u).hypot(point.v - expected.v)
+                <= crate::brep::graph::LINEAR_RESOLUTION_MM));
+    }
+    let ends = [Point2::new(1.0, 2.0), Point2::new(4.0, 6.0)];
+    let curve = cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        ends.to_vec(),
+        None,
+        false,
+    )
+    .unwrap();
+    let nurbs = SketchGeometry::try_from(SketchGeometryDefinition::Nurbs { curve }).unwrap();
+    let marks = super::curve_marks(&ctx, nurbs.definition()).unwrap();
+    assert_eq!(marks, ends);
 }
