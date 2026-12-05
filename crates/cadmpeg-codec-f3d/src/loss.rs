@@ -1130,6 +1130,10 @@ pub(crate) enum F3dLossCode {
     /// carriers all name an expanded occurrence and none names this carrier;
     /// the reference frame of that matrix is assumed.
     LocalOccurrenceObjectPreludeAssumed,
+    /// An object-prelude carrier with the one-byte ordinal prefix value `1`
+    /// is placed by the rules of the zero prefix; the meaning of that value
+    /// is assumed.
+    LocalOccurrenceOrdinalPrefixOneAssumed,
     /// A nested occurrence that only some placements of its definition hold
     /// is owned by the definition, so every placement shows it.
     PlacementChildrenDiffer,
@@ -2239,6 +2243,9 @@ impl F3dLossCode {
             Self::LocalOccurrenceObjectPreludeAssumed => {
                 "assembly.local-occurrence-object-prelude-assumed"
             }
+            Self::LocalOccurrenceOrdinalPrefixOneAssumed => {
+                "assembly.local-occurrence-ordinal-prefix-one-assumed"
+            }
             Self::PlacementChildrenDiffer => "assembly.placement-children-differ",
             Self::InstanceReferenceShared => "assembly.instance-reference-shared",
             Self::XrefContainedPose => "xref.contained-pose",
@@ -2974,6 +2981,7 @@ impl F3dLossCode {
             | Self::LocalOccurrencePathPoseInferred
             | Self::LocalOccurrenceMarkedPreludeAssumed
             | Self::LocalOccurrenceObjectPreludeAssumed
+            | Self::LocalOccurrenceOrdinalPrefixOneAssumed
             | Self::PlacementChildrenDiffer
             | Self::InstanceReferenceShared
             | Self::XrefContainedPoseDisagrees
@@ -3123,6 +3131,7 @@ impl F3dLossCode {
             | Self::LocalOccurrencePathPoseInferred
             | Self::LocalOccurrenceMarkedPreludeAssumed
             | Self::LocalOccurrenceObjectPreludeAssumed
+            | Self::LocalOccurrenceOrdinalPrefixOneAssumed
             | Self::PlacementChildrenDiffer
             | Self::InstanceReferenceShared
             | Self::XrefContainedPose
@@ -4407,6 +4416,7 @@ mod tests {
                 "assembly.local-occurrence-path-pose-inferred",
                 "assembly.local-occurrence-marked-prelude-assumed",
                 "assembly.local-occurrence-object-prelude-assumed",
+                "assembly.local-occurrence-ordinal-prefix-one-assumed",
                 "assembly.placement-children-differ",
                 "assembly.instance-reference-shared",
                 "xref.contained-pose",

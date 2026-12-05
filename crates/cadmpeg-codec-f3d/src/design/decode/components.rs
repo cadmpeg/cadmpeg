@@ -941,6 +941,7 @@ fn parse_attributed_component_occurrence_frame(
             guid_marker,
             source_transform,
             ordinal_prefix,
+            ordinal_prefix_bytes: u8::try_from(ordinal_prefix_bytes).ok()?,
             path_discriminator,
             key_record_index,
             key_segment_index,
