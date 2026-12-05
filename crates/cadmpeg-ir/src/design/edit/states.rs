@@ -215,7 +215,10 @@ pub(crate) fn reached(
 /// [`reached`], borrowing the ids from `topology`. A record names each
 /// record id that is a string value of it other than its own id; of several
 /// records of one id, the last in arena order names for it.
-fn reach<'t>(topology: &'t Topology, bodies: &[BodyId]) -> Result<Ids<'t>, EditError> {
+fn reach<'t>(
+    topology: &'t Topology,
+    bodies: &[BodyId],
+) -> Result<HashSet<&'t str, MixedBuildHasher>, EditError> {
     let mut records: HashMap<&str, &dyn ErasedSerialize, MixedBuildHasher> = HashMap::default();
     macro_rules! index {
         ($($field:ident $arm:ident),*) => {
@@ -243,7 +246,7 @@ fn reach<'t>(topology: &'t Topology, bodies: &[BodyId]) -> Result<Ids<'t>, EditE
     adopt!(faces, shell);
     adopt!(loops, face);
     adopt!(coedges, owner_loop);
-    let mut held = Ids::default();
+    let mut held = HashSet::default();
     let mut stack: Vec<&str> = bodies
         .iter()
         .filter_map(|body| records.get_key_value(body.as_str()).map(|(id, _)| *id))
@@ -268,9 +271,6 @@ fn reach<'t>(topology: &'t Topology, bodies: &[BodyId]) -> Result<Ids<'t>, EditE
     }
     Ok(held)
 }
-
-/// A set of record ids borrowed from a topology.
-type Ids<'t> = HashSet<&'t str, MixedBuildHasher>;
 
 /// A state as records and maps.
 #[derive(Debug, Clone, Default, PartialEq)]
