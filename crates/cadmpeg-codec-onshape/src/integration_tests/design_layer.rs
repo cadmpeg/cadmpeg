@@ -602,3 +602,46 @@ fn a_tapped_major_diameter_binds_its_owned_parameter() {
         .all(|loss| !crate::loss::OnshapeLossCode::VariableEvaluated.matches(loss)));
     validate(result);
 }
+
+#[test]
+fn any_numeric_variables_keep_units_and_extrude_references() {
+    for expression in ["#width", "#width * 2"] {
+        let bytes = crate::test_support::projection::with_variables(
+            &fixture("plate-fillet"),
+            &[crate::test_support::projection::variable(
+                "width-variable",
+                "width",
+                "ANY",
+                "anyValue",
+                "3 mm",
+            )],
+            |response| {
+                for parameter in response["features"][1]["parameters"]
+                    .as_array_mut()
+                    .unwrap()
+                {
+                    if parameter["parameterId"] == "depth" {
+                        parameter["expression"] = json!(expression);
+                    }
+                }
+            },
+        );
+        let result = decode(&bytes);
+        let serialized = wire(&result);
+        let width = serialized["design"]["parameters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == "width")
+            .unwrap();
+        assert_eq!(width["definition"]["value"]["value"]["text"], "3[mm]");
+        let parameters = serialized["design"]["parameters"].as_array().unwrap();
+        assert!(parameters
+            .iter()
+            .any(|p| p["definition"]["value"]["value"]["refs"]
+                .as_array()
+                .is_some_and(|refs| refs.iter().any(|r| r["target"]["value"] == width["id"]))));
+        assert_eq!(design_operation(result.ir(), "Plate")["kind"], "extrude");
+        validate(result);
+    }
+}

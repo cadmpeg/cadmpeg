@@ -799,6 +799,33 @@ pub(super) fn map(
                 Some("LENGTH") => ("lengthValue", Dimension::Length),
                 Some("ANGLE") => ("angleValue", Dimension::Angle),
                 Some("NUMBER") => ("numberValue", Dimension::Scalar),
+                Some("ANY") => {
+                    let source = parameter(feature, "anyValue")?;
+                    let dimensions = [Dimension::Scalar, Dimension::Length, Dimension::Angle];
+                    let dimension = dimensions
+                        .into_iter()
+                        .find(|dimension| {
+                            source
+                                .get("expression")
+                                .and_then(Value::as_str)
+                                .is_some_and(|text| {
+                                    super::expression::evaluate(text, *dimension, history).is_ok()
+                                })
+                        })
+                        .or_else(|| {
+                            dimensions.into_iter().find(|dimension| {
+                                super::expression::stored(source, *dimension).is_some()
+                                    && (*dimension != Dimension::Scalar
+                                        || source
+                                            .get("units")
+                                            .and_then(Value::as_str)
+                                            .unwrap_or("")
+                                            .is_empty())
+                            })
+                        })
+                        .ok_or("the ANY variable is not a supported numeric quantity")?;
+                    ("anyValue", dimension)
+                }
                 _ => return Err("this variable type is not supported yet".into()),
             };
             let source = parameter(feature, key)?;
@@ -836,7 +863,7 @@ pub(super) fn map(
                 usage.account(&["description"]);
             }
             usage.account(&["mode", "name", "variableType", key]);
-            for inactive in ["lengthValue", "angleValue", "numberValue"] {
+            for inactive in ["lengthValue", "angleValue", "numberValue", "anyValue"] {
                 if inactive != key {
                     usage.account(&[inactive]);
                 }
