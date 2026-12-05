@@ -187,7 +187,7 @@ def format_section(fmt: str, formats: dict[str, Format]) -> str:
 
 def readme_lines(formats: dict[str, Format], profiles: dict[str, Profile]) -> str:
     lines = [
-        f"- **{profile.name}** — {formats[fmt].headline} "
+        f"- **{profile.name}**: {formats[fmt].headline} "
         f"([profile](docs/format-support.md#{profile.anchor}))"
         for fmt, profile in profiles.items()
     ]
@@ -202,7 +202,7 @@ def crate_line(fmt: str, formats: dict[str, Format], profiles: dict[str, Profile
 # Anchors
 # --------------------------------------------------------------------------
 
-ANCHOR_DROP = re.compile(r"[^a-z0-9 -]")
+ANCHOR_DROP = re.compile(r"[^a-z0-9_ -]")
 
 
 def _anchor(heading: str) -> str:

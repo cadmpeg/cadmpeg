@@ -958,6 +958,7 @@ fn context_free_pole_reconstruction_does_not_enter_a_decode_constructor() {
 
     #[derive(Clone, Copy)]
     struct Pole(Point3);
+    impl super::sealed::Sealed for Pole {}
     impl PoleValue<FinitePoint3> for Pole {
         fn admit(self) -> Option<FinitePoint3> {
             FinitePoint3::new(self.0)

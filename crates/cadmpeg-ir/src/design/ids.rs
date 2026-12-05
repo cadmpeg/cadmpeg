@@ -96,7 +96,7 @@ crate::ids::id_type!(
 );
 
 crate::ids::id_type!(
-    /// Identifies a neutral construction feature.
+    /// Identifies a design feature.
     FeatureId, compose, into_string, key
 );
 
