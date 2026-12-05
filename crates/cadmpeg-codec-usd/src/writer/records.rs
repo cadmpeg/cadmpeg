@@ -1380,14 +1380,16 @@ pub(super) fn export<'ir>(
         .collect::<Option<Vec<_>>>()?;
     // A surface record can add curve records, so the faces that need a mesh
     // are found by an exporter whose records are discarded.
-    let mut scratch = Exporter::new(ir, index);
-    let meshed: Vec<&FaceId> = complete
-        .iter()
-        .flatten()
-        .flat_map(|faces| faces.iter())
-        .map(|face| &face.id)
-        .filter(|face| scratch.wants_mesh(face))
-        .collect();
+    let meshed: Vec<&FaceId> = {
+        let mut scratch = Exporter::new(ir, index);
+        complete
+            .iter()
+            .flatten()
+            .flat_map(|faces| faces.iter())
+            .map(|face| &face.id)
+            .filter(|face| scratch.wants_mesh(face))
+            .collect()
+    };
     let mut exporter = Exporter::new(ir, index);
     exporter.pending = meshed
         .iter()
