@@ -137,12 +137,18 @@ fn root_part_studio_step_asset_is_named_by_the_root_element() {
         .assets
         .iter()
         .find(|asset| {
-            asset.name.as_ref().map(|name| name.as_str())
+            asset
+                .name
+                .as_ref()
+                .map(cadmpeg_core::text::NonBlankString::as_str)
                 == Some(format!("partstudios/{element}/export.step").as_str())
         })
         .expect("root STEP asset");
     assert_eq!(
-        asset.media_type.as_ref().map(|t| t.as_str()),
+        asset
+            .media_type
+            .as_ref()
+            .map(cadmpeg_core::text::NonBlankString::as_str),
         Some("application/step")
     );
     validate(result);
@@ -183,7 +189,7 @@ fn non_utf8_step_keeps_final_geometry_with_a_text_loss() {
     assert!(result.ir().model.assets.iter().any(|asset| asset
         .name
         .as_ref()
-        .map(|name| name.as_str())
+        .map(cadmpeg_core::text::NonBlankString::as_str)
         == Some(ROOT_STEP)));
     validate(result);
 }
