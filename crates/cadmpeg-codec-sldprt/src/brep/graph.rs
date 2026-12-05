@@ -1056,6 +1056,8 @@ fn id_offset_construction(attr: u32) -> ProceduralSurfaceId {
 
 struct BrepSink<'ctx, 'arena, 'out> {
     ctx: &'ctx DecodeContext<'arena>,
+    /// The site's memo of solves shared by its saved states.
+    solves: Option<&'ctx ReplaySolves>,
     out: &'out mut Brep,
 }
 
@@ -2095,7 +2097,7 @@ fn attach_surface_curve(
             &mut HashSet::new(),
         )?;
     }
-    let ctx = sink.ctx;
+    let (ctx, solves) = (sink.ctx, sink.solves);
     let out = &mut *sink.out;
     let breaks: &[f64] = match &carrier.pcurve {
         PcurveGeometry::Nurbs { nurbs } => nurbs.knots(),
@@ -2112,11 +2114,13 @@ fn attach_surface_curve(
         _ => None,
     };
     if let Some((support, fitted_note)) = fitted_only {
-        let fitted = super::fit::fit_curve(
-            |t| support.point(ctx, &carrier.pcurve, t),
+        let fitted = ReplaySolves::fit_surface_curve(
+            solves,
+            ctx,
+            support,
+            &carrier.pcurve,
             parameter_range,
             breaks,
-            |low, high| support.resolves(ctx, &carrier.pcurve, low, high),
         )?;
         let (geometry, note, exactness) = match fitted {
             Some(fitted) => (
@@ -2197,11 +2201,13 @@ fn attach_surface_curve(
         (None, None) => None,
     };
     let cache = match support {
-        Some(support) => super::fit::fit_curve(
-            |t| support.point(ctx, &carrier.pcurve, t),
+        Some(support) => ReplaySolves::fit_surface_curve(
+            solves,
+            ctx,
+            support,
+            &carrier.pcurve,
             parameter_range,
             breaks,
-            |low, high| support.resolves(ctx, &carrier.pcurve, low, high),
         )?
         .map(SolvedCurveGeometry::Nurbs),
         None => None,
@@ -4355,13 +4361,16 @@ fn decode_graph_inner(
                             return Ok(None);
                         };
                         let mut solver_capped = false;
-                        let derived = intersection_support_pcurve(
+                        let derived = ReplaySolves::intersection_support_pcurve(
+                            solves,
                             ctx,
-                            support_data,
-                            curve,
-                            f.surface_attr,
-                            surface,
-                            *endpoint_positions,
+                            IntersectionPcurveInputs {
+                                support_data,
+                                chart: curve,
+                                surface_attr: f.surface_attr,
+                                surface,
+                                edge_endpoints: *endpoint_positions,
+                            },
                             &mut IntersectionPcurveSinks {
                                 refusal: pcurve_refusal,
                                 solver_capped: &mut solver_capped,
@@ -4730,7 +4739,11 @@ fn decode_graph_inner(
                     if let Some(offset) = offset_for_face(f, t, carriers, &exact_boundary_edges) {
                         if support_is_acyclic(ctx, offset.support, carriers, &mut HashSet::new())? {
                             ensure_surface_support(
-                                &mut BrepSink { ctx, out: &mut out },
+                                &mut BrepSink {
+                                    ctx,
+                                    solves,
+                                    out: &mut out,
+                                },
                                 offset.support,
                                 carriers,
                                 &emitted_face_surface_by_carrier,
@@ -4820,7 +4833,11 @@ fn decode_graph_inner(
                 })()?;
                 let resolved_blend = if let Some((blend, first_attr, second_attr)) = blend_attrs {
                     if let Some(first) = ensure_surface_support(
-                        &mut BrepSink { ctx, out: &mut out },
+                        &mut BrepSink {
+                            ctx,
+                            solves,
+                            out: &mut out,
+                        },
                         first_attr,
                         carriers,
                         &emitted_face_surface_by_carrier,
@@ -4829,7 +4846,11 @@ fn decode_graph_inner(
                         &mut HashSet::new(),
                     )? {
                         ensure_surface_support(
-                            &mut BrepSink { ctx, out: &mut out },
+                            &mut BrepSink {
+                                ctx,
+                                solves,
+                                out: &mut out,
+                            },
                             second_attr,
                             carriers,
                             &emitted_face_surface_by_carrier,
@@ -4850,7 +4871,11 @@ fn decode_graph_inner(
                         f.bridge_attr,
                     );
                     emit_offset_surface(
-                        &mut BrepSink { ctx, out: &mut out },
+                        &mut BrepSink {
+                            ctx,
+                            solves,
+                            out: &mut out,
+                        },
                         &mut annotations,
                         &source_stream,
                         id_surf(f.bridge_attr),
@@ -5182,7 +5207,11 @@ fn decode_graph_inner(
                     });
                 } else if !face_has_exact_boundary(f, t, &exact_boundary_edges)
                     || emit_sweep_support(
-                        &mut BrepSink { ctx, out: &mut out },
+                        &mut BrepSink {
+                            ctx,
+                            solves,
+                            out: &mut out,
+                        },
                         f.surface_attr,
                         id_surf(f.bridge_attr),
                         carriers,
@@ -5256,7 +5285,11 @@ fn decode_graph_inner(
     for attr in surface_curve_attrs {
         if let Some(carrier) = surface_curve(attr) {
             attach_surface_curve(
-                &mut BrepSink { ctx, out: &mut out },
+                &mut BrepSink {
+                    ctx,
+                    solves,
+                    out: &mut out,
+                },
                 &mut annotations,
                 carrier,
                 carriers,
@@ -7379,7 +7412,7 @@ fn derive_nurbs_isoparametric_pcurves(
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum IntersectionPcurveSource {
+pub(super) enum IntersectionPcurveSource {
     StoredCache,
     AnalyticInverse,
     NurbsInverse,
@@ -7428,22 +7461,37 @@ fn analytic_pcurve_chord_bound(
     bound.is_finite().then_some(bound)
 }
 
-struct IntersectionPcurveSinks<'a> {
-    refusal: &'a mut crate::lane_refusal::LaneRefusals,
+pub(super) struct IntersectionPcurveSinks<'a> {
+    pub(super) refusal: &'a mut crate::lane_refusal::LaneRefusals,
     /// Set when a NURBS surface solve stops at its local work cap.
-    solver_capped: &'a mut bool,
+    pub(super) solver_capped: &'a mut bool,
 }
 
-fn intersection_support_pcurve(
+/// What an intersection pcurve on one of its supports is derived from.
+#[derive(Clone, Copy)]
+pub(super) struct IntersectionPcurveInputs<'a> {
+    pub(super) support_data: &'a super::intersection::IntersectionSupportData,
+    pub(super) chart: &'a cadmpeg_ir::geometry::nurbs::NurbsCurve,
+    pub(super) surface_attr: u32,
+    pub(super) surface: &'a SurfaceGeometry,
+    pub(super) edge_endpoints: [cadmpeg_ir::math::Point3; 2],
+}
+
+/// An intersection pcurve, its parameter range, and where its poles come from.
+pub(super) type IntersectionPcurve = (PcurveGeometry, [f64; 2], IntersectionPcurveSource);
+
+pub(super) fn intersection_support_pcurve(
     ctx: &DecodeContext<'_>,
-    support_data: &super::intersection::IntersectionSupportData,
-    chart: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
-    surface_attr: u32,
-    surface: &SurfaceGeometry,
-    edge_endpoints: [cadmpeg_ir::math::Point3; 2],
+    inputs: IntersectionPcurveInputs<'_>,
     sinks: &mut IntersectionPcurveSinks<'_>,
-) -> Result<Option<(PcurveGeometry, [f64; 2], IntersectionPcurveSource)>, cadmpeg_core::CodecError>
-{
+) -> Result<Option<IntersectionPcurve>, cadmpeg_core::CodecError> {
+    let IntersectionPcurveInputs {
+        support_data,
+        chart,
+        surface_attr,
+        surface,
+        edge_endpoints,
+    } = inputs;
     macro_rules! some_or_none {
         ($value:expr) => {
             match $value {
@@ -9954,11 +10002,13 @@ mod tests {
         .expect("empty test root fits service policy");
         super::intersection_support_pcurve(
             &ctx,
-            support_data,
-            chart,
-            surface_attr,
-            surface,
-            edge_endpoints,
+            super::IntersectionPcurveInputs {
+                support_data,
+                chart,
+                surface_attr,
+                surface,
+                edge_endpoints,
+            },
             &mut super::IntersectionPcurveSinks {
                 refusal,
                 solver_capped: &mut false,
