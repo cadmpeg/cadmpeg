@@ -13,6 +13,7 @@ mod ellipse_regions;
 mod face_frames;
 mod face_sketch;
 mod member_isolation;
+mod modify_fillet;
 mod native_constraints;
 mod permissive;
 mod pipeline;
@@ -29,3 +30,5 @@ mod sweep;
 mod thin_scope;
 mod thin_wall;
 mod up_to_next;
+
+mod face_edit;
