@@ -102,8 +102,10 @@ fn read_head(
     super::read(
         ctx,
         &blob(bytes),
-        &BTreeSet::new(),
-        &BTreeSet::new(),
+        &super::HeadBodies {
+            current: &BTreeSet::new(),
+            keys: &BTreeSet::new(),
+        },
         &BTreeSet::new(),
         &Tolerances::default(),
         budget,
@@ -207,8 +209,10 @@ fn a_want_of_the_head_state_that_keeps_consumed_bodies_is_read() {
         let read = super::read(
             ctx,
             &blob,
-            &BTreeSet::new(),
-            &BTreeSet::new(),
+            &super::HeadBodies {
+                current: &BTreeSet::new(),
+                keys: &BTreeSet::new(),
+            },
             &BTreeSet::from([want.clone()]),
             &Tolerances::default(),
             &budget,

@@ -205,7 +205,9 @@ impl<'c> Stepper<'c> {
     /// The source of the state `want`, which takes one of its uses.
     fn source(&mut self, want: &Want, state: &StateRecords) -> Source {
         if let Some(uses) = self.uses.get_mut(want) {
-            *uses = uses.saturating_sub(1);
+            if let Some(left) = uses.checked_sub(1) {
+                *uses = left;
+            }
         }
         Source {
             unknowns: state.unknowns.clone(),

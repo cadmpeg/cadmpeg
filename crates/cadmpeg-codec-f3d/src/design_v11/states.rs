@@ -1523,8 +1523,10 @@ impl<'r> Reader<'r, '_> {
             let read = match stored_states::read(
                 self.ctx,
                 &history.blob,
-                &held[index],
-                &keys,
+                &stored_states::HeadBodies {
+                    current: &held[index],
+                    keys: &keys,
+                },
                 &wanted,
                 &self.ir.tolerances,
                 &budget,

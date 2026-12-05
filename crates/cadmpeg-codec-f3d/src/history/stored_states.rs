@@ -127,22 +127,28 @@ pub(crate) trait Sink {
     fn state(&mut self, want: &Want, records: Result<StateRecords, String>);
 }
 
+/// The bodies of the head of a history that a read keeps.
+pub(crate) struct HeadBodies<'a> {
+    /// The bodies that the current geometry holds.
+    pub(crate) current: &'a BTreeSet<BodyId>,
+    /// The body-map keys whose consumed bodies the head holds.
+    pub(crate) keys: &'a BTreeSet<u64>,
+}
+
 /// The states `wanted` of the history of `blob`, whose head holds the
-/// `current` bodies and the consumed bodies that `keys` select. The head
-/// and then each wanted state, newest first, go to `sink`. The outer error
-/// is a decode ceiling. The inner error says why the history gives no
-/// states. The decoded states charge `budget`.
-#[allow(clippy::too_many_arguments)]
+/// bodies `held`. The head and then each wanted state, newest first, go to
+/// `sink`. The outer error is a decode ceiling. The inner error says why
+/// the history gives no states. The decoded states charge `budget`.
 pub(crate) fn read(
     ctx: &DecodeContext<'_>,
     blob: &Blob<'_>,
-    current: &BTreeSet<BodyId>,
-    keys: &BTreeSet<u64>,
+    held: &HeadBodies<'_>,
     wanted: &BTreeSet<Want>,
     tolerances: &Tolerances,
     budget: &Budget,
     sink: &mut dyn Sink,
 ) -> Result<Result<Read, String>, CodecError> {
+    let HeadBodies { current, keys } = *held;
     let Some(header) = cadmpeg_asm::asm_header::parse(blob.bytes) else {
         return Ok(Err("the blob has no ASM header".to_owned()));
     };
