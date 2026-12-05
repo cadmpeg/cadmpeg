@@ -3719,6 +3719,12 @@ The `id` values of `swModel` and `swReference` elements are decimal numbers, dis
 
 The placement is relative to the assembly model that contains the `swReference`. The world placement of an occurrence is the product of the placements on its path from the root model.
 
+An instance that the Mirror Components command makes is a `swReference` with a proper rigid `swTransform`. Its model selects the geometry:
+
+- A copy names the model of its source component, for a part and for a sub-assembly. The instances of that sub-assembly model keep their placements. The rigid placement turns or moves the source geometry, so the copy of a component without mirror symmetry has the hand of the source.
+- An opposite-hand part names a model whose geometry is the mirror image: a model of a separate part document, or a model of another configuration of the source part document (`swConfigurationName`).
+- An opposite-hand sub-assembly can name a model of a separate assembly document, whose instances name opposite-hand part documents.
+
 An instance with a valid, unrepeated identity is given up by its occurrence id. The loss is `record.undecoded` when it names no model or when its `swTransform` is not a proper rigid motion. The loss is `record.unreadable` when its model is not defined, when its model contains the instance, or when its model has no valid identity. Where the model of a given-up instance has no valid identity, the `record.unreadable` loss lists as dropped the instances that this model places. Every other model of a given-up or omitted sub-assembly instance is kept as a definition that no occurrence places, with the instances it places. An instance with no valid identity, an instance that repeats an earlier identity, and an instance with a mirrored placement are omitted, and the loss `assembly.placement-unresolved` records each of them.
 
 ### 11.3 Mate lists
@@ -3750,6 +3756,34 @@ A distance mate record ends with a 16-byte distance tail: the u16 distance flip 
 ### 11.5 Virtual components
 
 A virtual component (`swIsVirtualComponent="YES"`) has its document stored in the assembly document that places it. The document of a virtual component model has a file stem `<name>^<assembly>`, where `<assembly>` is the stem of the assembly document that holds the section. Its section is `VirtualComp/<name>-sldprt`, where `<name>` matches without ASCII case. The section holds a complete part document of the container of §1, with the partition of each of that document's configurations. The Parasolid streams of the section belong only to the virtual component's document. A virtual component of a sub-assembly is stored in the sub-assembly's document.
+
+### 11.7 Component mirrors
+
+The `swXmlContents/KeyWords` index lists each Mirror Components feature as a `Feature` element whose `Type` is `MirrorComponent`. Its `id` is the feature identifier.
+
+A class declaration in the streams below is `ff ff`, a little-endian u16 class schema, a little-endian u16 name length, and the class name. After the declaration, a named object writes a u16 tag, its name as a Unicode `CString`, u32 `0`, a u32 of flags, and its u32 identifier. A later object of a declared class writes a class tag in place of the declaration.
+
+The `Contents/Config-N-ResolvedFeatures` stream holds the feature record of configuration `N`. The record holds these objects in order:
+
+1. `moMirrorCompFeat_c`, a named object whose identifier is the feature identifier.
+2. `moPlaneRef_w`, the mirror plane reference. It holds the plane as a point (three f64) and a unit normal (three f64) in metres, a flag byte, a frame, and f64 `1`. With the flag `1`, the frame is the three rows of a rotation (nine f64), whose columns are the first axis of the plane, its second axis, and the normal or its opposite, then a translation (three f64). With the flag `0`, the rotation is the identity and the frame is the translation. The translation is a point of the plane. The [layout table](../layouts/sldprt.md) gives the offsets of the flag-`1` form.
+3. `moMirrorCompFeatData_c`: after the declaration, a u16 and the u16 orientation code of a component copy.
+4. In the data object, a `su_CDWordArray` (class schema `0`): a little-endian u16 count and that many little-endian u32. Each is the `swTransformStamp` of the `swReference` of a seed component (§11.1).
+
+The orientation code names an axis of the seed component's own frame:
+
+| Code | Reversed |
+|---|---|
+| `0` | the Z axis |
+| `1` | the X axis |
+| `2` | the Y axis |
+| `3` | all three axes |
+
+The placement of a component copy is the placement of its seed reflected in the plane, with the seed then reversed along the axes that the code names, through a centre of the seed. For one axis, the position of that centre moves the copy only along the reversed axis.
+
+In `Contents/Config-N`, a component that a pattern or mirror makes is a `moReferencePattern_c`, a named object whose name is the instance name and whose identifier is the `swID` of its `swReference`. Later in the object, the instance name occurs again, followed by a u16 and the u32 identifier of the feature that made the component. Eight `ff` bytes and that feature identifier also come immediately before the component's `moLPatternItemId_c`.
+
+A mirror joins its seed and its result when all of these conditions are true: its feature record has the feature identifier and one seed stamp; the stamp names one component that the root model places; and the declared `moReferencePattern_c` names the feature, and its identifier names another such component. A listed mirror that does not join is a native operation of kind `sldprt:MirrorComponent`. A joined mirror is a component mirror feature of the root definition with its seed, plane, and result when one plane reads from the plane reference. A result that names another component model than the seed (§11.2) is an opposite-hand result, with no orientation. A result that names the seed's component model is a copy, with its orientation, when the two placements agree with the plane and the orientation code. The point of the reversal is not stated. Each other joined mirror is a feature of the component mirror family with no operands. The loss `assembly.mirror-not-typed` names each mirror that has no operands, and the reason. The mirror features are members of an unordered group in a design scope of the root definition.
 
 ## 12. Codec digests
 
