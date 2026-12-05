@@ -77,6 +77,7 @@ fn a_pure_translation_states_its_direction_and_distance_in_millimetres() {
             .map(|loss| loss.code.clone())
             .collect::<Vec<_>>(),
         [
+            F3dLossCode::FeatureMoveFaceSelectionUnbound.kind(),
             F3dLossCode::FeatureMoveFaceMatrixAssumed.kind(),
             F3dLossCode::FeatureDesignOperandNative.kind(),
         ]
@@ -115,6 +116,7 @@ fn a_quarter_turn_about_a_line_states_its_axis_and_angle() {
             .map(|loss| loss.code.clone())
             .collect::<Vec<_>>(),
         [
+            F3dLossCode::FeatureMoveFaceSelectionUnbound.kind(),
             F3dLossCode::FeatureMoveFaceMatrixAssumed.kind(),
             F3dLossCode::FeatureDesignOperandNative.kind(),
         ]
@@ -167,6 +169,7 @@ fn a_reflection_is_not_a_step_and_leaves_the_motion_unread() {
             .map(|loss| loss.code.clone())
             .collect::<Vec<_>>(),
         [
+            F3dLossCode::FeatureMoveFaceSelectionUnbound.kind(),
             F3dLossCode::FeatureDesignOperandNative.kind(),
             F3dLossCode::FeatureDesignOperandOmitted.kind(),
         ]

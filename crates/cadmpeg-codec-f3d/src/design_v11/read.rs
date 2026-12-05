@@ -873,7 +873,7 @@ impl<'a> Read<'a> {
             .iter()
             .map(|member| member.value)
             .collect::<Vec<_>>();
-        let operands = self.direct_faces(scope).iter().copied().collect::<Vec<_>>();
+        let operands = self.direct_faces(scope).to_vec();
         let slots = super::move_faces::binding::selected(
             &members,
             &motion,
