@@ -355,6 +355,46 @@ impl LaneRefusals {
         );
     }
 
+    pub(crate) fn push_circle_branch_bounds_inferred(&mut self, source: usize, gap: f64) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::GeometryConicBranchBoundsInferred.note(format!(
+                "For circular edge support at offset {source}, selected the unambiguous circle branch whose extrema exceed incident face bounds beyond the standard roundoff allowance; raw stored-box excess {gap:.9} mm."
+            )),
+        );
+    }
+
+    pub(crate) fn push_antipodal_semicircle_inferred(&mut self, source: usize) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::GeometryAntipodalSemicircleInferred.note(format!(
+                "For antipodal circular edge support at offset {source}, adjacent-face bounds did not distinguish the two semicircles; assigned the positive semicircle from loop ordering."
+            )),
+        );
+    }
+
+    pub(crate) fn push_plane_normal_inferred(&mut self, target: u32, pos: usize) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::GeometryPlaneNormalInferred.note(format!(
+                "For standard plane surface {target:#x} at offset {pos}, inferred the axis-aligned normal sign from zero-thickness face bounds relative to the part AABB center."
+            )),
+        );
+    }
+
+    pub(crate) fn push_allocation_backward_delta_inferred(&mut self, count: usize) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::SourceAllocationBackwardDeltaInferred.note(format!(
+                "Interpreted {count} consolidated allocation header delta(s) in `4n+3`, `06`, `0a`, or `0e` form as backward address steps."
+            )),
+        );
+    }
+
+    pub(crate) fn push_unresolved_5f_carrier(&mut self, tag: u64) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::GeometryUnresolvedCarriers.note(format!(
+                "Left standard face carrier {tag:#x} unknown because its class-0x5f record is a compact face node or failed counted-owner validation."
+            )),
+        );
+    }
+
     pub(crate) fn push_sheet_boundary_recovery(
         &mut self,
         code: crate::loss::CatiaLossCode,

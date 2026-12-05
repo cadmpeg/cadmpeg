@@ -201,5 +201,12 @@ mod tests {
             Cursor::new_at(&[0x08, 0x2a, 0x00], 0).expect("a position inside the payload");
         assert_eq!(cursor.compact_uint(), Some(42));
         assert_eq!(cursor.position(), 3);
+
+        assert_eq!(
+            Cursor::new_at(&[0x14, 0x01, 0x00, 0x00, 0x00, 0x00], 0)
+                .expect("a position inside the payload")
+                .compact_uint(),
+            None
+        );
     }
 }
