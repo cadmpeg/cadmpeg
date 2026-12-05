@@ -92,6 +92,39 @@ const DEEP_DELIM: [bool; 256] = build_delim_table(false);
 /// advance followed container members (`"`, `{`, `[`, `}`, `]`, `,`).
 const SHALLOW_DELIM: [bool; 256] = build_delim_table(true);
 
+/// The position of the first byte of `bytes` that [`DEEP_DELIM`] holds, or
+/// the length of `bytes`. Pretty JSON inside a record is mostly indentation
+/// and numbers, so the search reads a word at a time: a word holds a
+/// delimiter only where one of its bytes is `"` or, masked by `0xD9`, is
+/// `0x59`, which `[`, `]`, `{` and `}` are (and `Y`, `_`, `y` and DEL, which
+/// the table then turns away).
+fn find_deep_delim(bytes: &[u8]) -> usize {
+    const LOW7: u64 = 0x7F7F_7F7F_7F7F_7F7F;
+    const BRACKET_MASK: u64 = 0xD9D9_D9D9_D9D9_D9D9;
+    const BRACKET: u64 = 0x5959_5959_5959_5959;
+    const QUOTE: u64 = 0x2222_2222_2222_2222;
+    // The high bit of each zero byte of `word`; no byte carries into the next.
+    let zero = |word: u64| !(((word & LOW7) + LOW7) | word | LOW7);
+    let mut words = bytes.chunks_exact(8);
+    let mut at = 0;
+    for chunk in &mut words {
+        if let Ok(word) = <[u8; 8]>::try_from(chunk) {
+            let word = u64::from_le_bytes(word);
+            if zero((word & BRACKET_MASK) ^ BRACKET) | zero(word ^ QUOTE) != 0 {
+                if let Some(hit) = chunk.iter().position(|&b| DEEP_DELIM[usize::from(b)]) {
+                    return at + hit;
+                }
+            }
+        }
+        at += 8;
+    }
+    let rest = words.remainder();
+    at + rest
+        .iter()
+        .position(|&b| DEEP_DELIM[usize::from(b)])
+        .unwrap_or(rest.len())
+}
+
 /// The depth of JSON text (§2.5), read without parsing it.
 pub(crate) fn text_depth(text: &str) -> usize {
     let bytes = text.as_bytes();
@@ -193,6 +226,37 @@ pub(crate) fn take_expression_past() -> bool {
     EXPRESSION_PAST.with(|past| past.replace(false))
 }
 
+fn expression_noted() -> bool {
+    EXPRESSION_PAST.with(Cell::get)
+}
+
+thread_local! {
+    static BALANCED: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
+}
+
+/// States that the next write of `len` bytes is one whole JSON value, a
+/// stored native record's text, that nests `depth` containers, so that
+/// [`Measure`] passes it through without reading it. The writer clears the
+/// statement with [`clear_balanced`] once the value is written.
+pub(crate) fn note_balanced(len: usize, depth: usize) {
+    BALANCED.with(|balanced| balanced.set(Some((len, depth))));
+}
+
+pub(crate) fn clear_balanced() {
+    BALANCED.with(|balanced| balanced.set(None));
+}
+
+/// The depth [`note_balanced`] stated for a write of `len` bytes.
+fn take_balanced(len: usize) -> Option<usize> {
+    BALANCED.with(|balanced| match balanced.get() {
+        Some((noted, depth)) if noted == len => {
+            balanced.set(None);
+            Some(depth)
+        }
+        _ => None,
+    })
+}
+
 thread_local! {
     static EXPRESSION_REFUSED: Cell<bool> = const { Cell::new(false) };
 }
@@ -290,10 +354,21 @@ const FOLLOWED: usize = 4;
 /// and a codec namespace.
 const KEYED: usize = 3;
 
+/// The bytes [`Measure`] holds before it reads them.
+const PENDING_BYTES: usize = 64 * 1024;
+
 /// A writer that passes a document's JSON through and finds the records
 /// past a bound in it.
+///
+/// A pretty JSON writer writes a few bytes at a time, so the measure reads
+/// what it passed through in batches. A batch is read before an expression
+/// noted past its bound is charged, so each record is charged as a read of
+/// each write would charge it, and a stored native record's text, which
+/// [`note_balanced`] states, passes through unread.
 pub(crate) struct Measure<W> {
     inner: W,
+    /// Bytes written through to `inner` and not yet read.
+    pending: Vec<u8>,
     scan: Scan,
     levels: Vec<Level>,
     /// The string being written is a key of the innermost level.
@@ -305,8 +380,10 @@ impl<W: Write> Measure<W> {
     /// Measures the JSON written through to `inner`.
     pub(crate) fn new(inner: W) -> Self {
         take_expression_past();
+        clear_balanced();
         Self {
             inner,
+            pending: Vec::with_capacity(PENDING_BYTES),
             scan: Scan::default(),
             levels: Vec::with_capacity(FOLLOWED),
             in_key: false,
@@ -316,6 +393,7 @@ impl<W: Write> Measure<W> {
 
     /// What the measure found.
     pub(crate) fn finish(mut self) -> Measured {
+        self.read_pending();
         if take_expression_past() {
             self.found
                 .outside
@@ -425,6 +503,17 @@ impl<W: Write> Measure<W> {
         }
     }
 
+    /// Reads the bytes written and not yet read.
+    fn read_pending(&mut self) {
+        if self.pending.is_empty() {
+            return;
+        }
+        let pending = std::mem::take(&mut self.pending);
+        self.scan_bytes(&pending);
+        self.pending = pending;
+        self.pending.clear();
+    }
+
     fn scan_bytes(&mut self, mut bytes: &[u8]) {
         while !bytes.is_empty() {
             if self.scan.string {
@@ -481,9 +570,7 @@ impl<W: Write> Measure<W> {
             if self.scan.depth > FOLLOWED {
                 let mut pos = 0;
                 while pos < bytes.len() {
-                    while pos < bytes.len() && !DEEP_DELIM[usize::from(bytes[pos])] {
-                        pos += 1;
-                    }
+                    pos += find_deep_delim(&bytes[pos..]);
                     if pos >= bytes.len() {
                         return;
                     }
@@ -588,8 +675,33 @@ impl<W: Write> Measure<W> {
 
 impl<W: Write> Write for Measure<W> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        // Each pending byte was written before the expression was noted, so
+        // it is read without the note, as a read of each write read it.
+        let noted = expression_noted();
+        if noted && !self.pending.is_empty() {
+            take_expression_past();
+            self.read_pending();
+            note_expression_past();
+        }
+        if let Some(depth) = take_balanced(buf.len()) {
+            self.read_pending();
+            if !self.scan.string && self.scan.depth >= FOLLOWED {
+                self.inner.write_all(buf)?;
+                if self.scan.depth + depth > MAX_DOCUMENT_DEPTH {
+                    self.mark(Bound::Document);
+                }
+                return Ok(buf.len());
+            }
+        }
         let written = self.inner.write(buf)?;
-        self.scan_bytes(&buf[..written]);
+        if noted {
+            self.scan_bytes(&buf[..written]);
+        } else {
+            self.pending.extend_from_slice(&buf[..written]);
+            if self.pending.len() >= PENDING_BYTES {
+                self.read_pending();
+            }
+        }
         Ok(written)
     }
 

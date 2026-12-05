@@ -731,7 +731,10 @@ impl Serialize for DigestNativeRecord<'_, '_> {
                 }
             }
             let mut state = serializer.serialize_struct("$serde_json::private::RawValue", 1)?;
-            state.serialize_field("$serde_json::private::RawValue", buf.as_str())?;
+            crate::bounds::note_balanced(buf.len(), self.record.depth());
+            let written = state.serialize_field("$serde_json::private::RawValue", buf.as_str());
+            crate::bounds::clear_balanced();
+            written?;
             state.end()
         })
     }
