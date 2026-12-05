@@ -556,9 +556,10 @@ fn canonical_native_root_and_transparent_wrappers_use_session_depth() {
             3 => canon.serialize_newtype_struct("Wrapped", &7).map(|_| ()),
             _ => unreachable!(),
         };
-        let super::CanonError::Resource(cadmpeg_core::CodecError::ResourceLimit(first)) =
-            result.err().unwrap()
-        else {
+        let super::CanonError::Resource(error) = result.err().unwrap() else {
+            panic!("frame admission must refuse");
+        };
+        let cadmpeg_core::CodecError::ResourceLimit(first) = *error else {
             panic!("frame admission must refuse");
         };
         assert_eq!(first.dimension, ResourceDimension::RecursionDepth);

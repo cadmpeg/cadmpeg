@@ -21,7 +21,6 @@
 
 use cadmpeg_core::serde_erase::json;
 use std::borrow::Cow;
-use std::collections::HashSet;
 use std::fmt::{Display, Write as _};
 use std::io::{self, Write};
 use std::ops::Range;
@@ -110,9 +109,8 @@ fn write_i64(out: &mut Vec<u8>, value: i64) {
 pub(super) struct Members {
     /// Where the object's `{` is.
     start: usize,
+    /// The members in key order.
     entries: Vec<(Cow<'static, str>, Member)>,
-    /// Populated only for objects with more than 24 keys to keep duplicate checks O(1).
-    seen: Option<HashSet<Cow<'static, str>>>,
     /// Whether the members arrived in strictly increasing key order.
     in_order: bool,
 }
@@ -120,10 +118,8 @@ pub(super) struct Members {
 impl Members {
     /// Close the object in `out`, rewriting its members in key order when they
     /// arrived in another order.
-    fn close(mut self, out: &mut Vec<u8>) {
+    fn close(self, out: &mut Vec<u8>) {
         if !self.in_order {
-            self.entries
-                .sort_unstable_by(|left, right| left.0.cmp(&right.0));
             let body = self.start + 1..out.len();
             reorder(
                 out,
@@ -142,9 +138,8 @@ impl Members {
     ) -> Result<(crate::ids::Identity, Box<str>), NativeConvertError> {
         let id_pos = self
             .entries
-            .iter()
-            .position(|(key, _)| key == "id")
-            .ok_or(NativeConvertError::MissingId)?;
+            .binary_search_by(|(key, _)| key.as_ref().cmp("id"))
+            .map_err(|_| NativeConvertError::MissingId)?;
         let member_range = self.entries[id_pos].1.text.clone();
         let member_value = self.entries[id_pos].1.value;
         let raw_id = &out[member_value..member_range.end];
@@ -163,16 +158,13 @@ impl Members {
                 json::from_slice::<String>(raw_id).map_err(|_| NativeConvertError::MissingId)?;
             crate::ids::Identity::new(id)?
         };
+        let (_, id_member) = self.entries.remove(id_pos);
         let already_canonical = self.start == 0
-            && id_pos == 0
-            && (self.in_order
-                || self.entries[1..]
-                    .windows(2)
-                    .all(|pair| pair[0].0 < pair[1].0));
+            && id_member.text.start == self.start + 1
+            && self
+                .entries
+                .is_sorted_by_key(|(_, member)| member.text.start);
         if !already_canonical {
-            let (_, id_member) = self.entries.swap_remove(id_pos);
-            self.entries
-                .sort_unstable_by(|left, right| left.0.cmp(&right.0));
             let body = self.start + 1..out.len();
             let order = std::iter::once(&id_member.text)
                 .chain(self.entries.iter().map(|(_, member)| &member.text));
@@ -276,7 +268,7 @@ pub(super) enum CanonError {
     NonFinite(Vec<Step>),
     /// Any other refusal.
     Json(serde_json::Error),
-    Resource(CodecError),
+    Resource(Box<CodecError>),
     Message(String),
 }
 
@@ -296,7 +288,7 @@ impl CanonError {
                 field: Self::field_path(&steps),
             },
             Self::Json(error) => super::NativeConvertError::Serde(error),
-            Self::Resource(error) => super::NativeConvertError::Resource(error),
+            Self::Resource(error) => super::NativeConvertError::Resource(*error),
             Self::Message(message) => super::NativeConvertError::ConversionMessage(message),
         }
     }
@@ -371,7 +363,7 @@ impl ser::Error for CanonError {
 
 impl From<CodecError> for CanonError {
     fn from(error: CodecError) -> Self {
-        Self::Resource(error)
+        Self::Resource(Box::new(error))
     }
 }
 
@@ -419,7 +411,6 @@ fn open_map<'a, 'o>(
         members: Members {
             start,
             entries: Vec::with_capacity(len.unwrap_or(0).min(32)),
-            seen: None,
             in_order: true,
         },
         key: None,
@@ -913,16 +904,14 @@ impl<'o> CanonMap<'_, 'o> {
     ) -> Result<(), Error> {
         let entries = &mut self.members.entries;
         let after_last = entries.last().is_none_or(|(last, _)| key > *last);
-        let duplicate = if let Some(seen) = &self.members.seen {
-            seen.contains(&key)
-        } else if self.members.in_order && after_last {
-            false
+        let position = if after_last {
+            entries.len()
         } else {
-            entries.iter().any(|(existing, _)| *existing == key)
+            match entries.binary_search_by(|(existing, _)| existing.cmp(&key)) {
+                Ok(_) => return Err(CanonError::Message(format!("duplicate key {key}"))),
+                Err(position) => position,
+            }
         };
-        if duplicate {
-            return Err(CanonError::Message(format!("duplicate key {key}")));
-        }
         let out = &mut *self.out;
         let separator = out.len();
         if !entries.is_empty() {
@@ -942,17 +931,7 @@ impl<'o> CanonMap<'_, 'o> {
                     text: text..out.len(),
                     value: value_start,
                 };
-                if let Some(seen) = &mut self.members.seen {
-                    seen.insert(key.clone());
-                } else if entries.len() >= 24 {
-                    let mut seen = HashSet::with_capacity(entries.len() + 8);
-                    for (existing, _) in entries.iter() {
-                        seen.insert(existing.clone());
-                    }
-                    seen.insert(key.clone());
-                    self.members.seen = Some(seen);
-                }
-                entries.push((key, member));
+                entries.insert(position, (key, member));
                 self.members.in_order &= after_last;
                 Ok(())
             }
