@@ -110,6 +110,7 @@ mod metadata;
 mod native;
 mod parasolid;
 mod pmi;
+mod pole_hull;
 mod records;
 mod resolved_features;
 mod rollback;
