@@ -42,17 +42,13 @@ Incoming references to one record:
 cadmpeg query graph doc.json geometry.faces FACE_ID --reverse --hops 1
 ```
 
-jq remains for predicates (`select(.kind == "extrude")`) and
+jq remains for predicates (`select(.definition.operation.kind == "extrude")`) and
 aggregates that `query` does not name. The recipes below are that
 fallback.
 
 ## Ground rules
 
-- Most CADIR fields are optional and serialize as absent, not as `[]` or
-  `{}`. Guard every access: `.geometry.faces[]?`, `(.outputs // [])`,
-  `(.name // "")`. An unguarded access fails loudly on the first record
-  that omits the field — or worse, `select` chains return nothing and
-  look like a real "no matches".
+- Optional members are absent when unset; every list, map, and set is written, also when empty. Guard optional members, for example `(.name // "")` or `(.ends.start // empty)`.
 - `|` binds looser than `,`. Inside `[…]` or `{…}`, parenthesize each
   step: `[(.faces|length), (.edges|length)]`. Without the parens the
   first result is piped onward and the error points somewhere useless.
@@ -111,12 +107,11 @@ every hop:
 ```jq
 . as $doc
 | INDEX($doc.model.product_definitions[]?; .id) as $definition
-| INDEX($doc.geometry.bodies[]?; .id) as $body
+| ($doc.geometry.regions | group_by(.body) | map({key: .[0].body, value: map(.id)}) | from_entries) as $regions
 | $doc.model.occurrences[]?
 | . as $o
 | ($definition[$o.prototype].bodies // [])[]
-| $body[.] // empty
-| [$o.id, .id, ((.regions // [])[0] // "absent")]
+| [$o.id, ., (($regions[.] // [])[0] // "absent")]
 | @tsv
 ```
 

@@ -222,7 +222,7 @@ fn every_specimen_decodes_to_a_checked_solid() {
         let result = decode(bytes);
         assert!(result.report().geometry_transferred(), "{name}");
         assert_eq!(primary_dialect(&result), "alibre:cfb-acis-binary", "{name}");
-        let report = cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).unwrap();
+        let report = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
         let errors: Vec<_> = report
             .findings
             .iter()

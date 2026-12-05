@@ -258,7 +258,7 @@ fn an_error_of_a_design_rule_writes_the_part_with_a_loss() {
         source_settings: std::collections::BTreeMap::default(),
         native_ref: None,
     });
-    let report = cadmpeg_ir::validate_neutral(&ir, Vec::new()).unwrap();
+    let report = cadmpeg_ir::validate_neutral(&ir).unwrap();
     assert!(
         report.findings.iter().any(|finding| {
             finding.severity >= cadmpeg_ir::report::Severity::Error
@@ -369,7 +369,7 @@ fn validation_errors_outside_the_geometry_and_history_arenas_and_without_a_recor
         name: "a".into(),
         values: Vec::new(),
     });
-    let mut validation = cadmpeg_ir::validate::validate_neutral(&ir, Vec::new()).unwrap();
+    let mut validation = cadmpeg_ir::validate::validate_neutral(&ir).unwrap();
     validation.findings.clear();
     for (entity, message) in [
         (Some(attribute), "attribute finding"),

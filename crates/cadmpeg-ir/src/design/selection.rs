@@ -30,8 +30,17 @@ use crate::structural_order::StructuralOrd;
 use crate::units::FinitePoint3;
 use crate::units::UnitVector3;
 
+mod sealed {
+    pub trait Order {}
+    pub trait Key {}
+}
+
+impl sealed::Order for Ordered {}
+impl sealed::Order for Unordered {}
+impl sealed::Key for Picked {}
+
 /// The order marker of a [`Members`] list.
-pub trait MemberOrder {
+pub trait MemberOrder: sealed::Order {
     /// Whether the list is sorted by its members' identity keys.
     const SORTED: bool;
 }
@@ -56,7 +65,7 @@ impl MemberOrder for Unordered {
 
 /// A member of a [`Members`] list, distinct from the list's other members by
 /// its identity key.
-pub trait Keyed {
+pub trait Keyed: sealed::Key {
     /// The identity key, in the order of §2.5.
     type Key<'a>: Ord
     where
@@ -76,6 +85,12 @@ pub trait Keyed {
 pub struct Members<T, O> {
     items: Vec<T>,
     order: PhantomData<O>,
+}
+
+impl<T: crate::one_zero::OneZero, O> crate::one_zero::OneZero for Members<T, O> {
+    fn one_zero(&mut self) {
+        crate::one_zero::OneZero::one_zero(&mut self.items);
+    }
 }
 
 impl<T, O> Default for Members<T, O> {
@@ -1026,6 +1041,8 @@ cadmpeg_core::named_optional_field!(deserialize_witness, Witness, "witness");
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(transparent)]
 pub struct NativeSelections(pub(crate) Vec<String>);
+
+one_zero_wrapper!(NativeSelections);
 
 impl TryFrom<Vec<String>> for NativeSelections {
     type Error = BodySelectionError;

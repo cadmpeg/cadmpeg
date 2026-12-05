@@ -6,8 +6,7 @@ use cadmpeg_ir::math::Point3;
 fn assert_square(bytes: &[u8]) {
     let decoded = decode(bytes.to_vec());
     let ir = decoded.ir();
-    let validation =
-        cadmpeg_ir::validate_neutral(ir, Vec::new()).expect("validate generated sheet");
+    let validation = cadmpeg_ir::validate_neutral(ir).expect("validate generated sheet");
     assert!(validation.is_ok(), "{:?}", validation.findings);
     assert_eq!(ir.geometry.faces.len(), 1);
     assert_eq!(ir.geometry.edges.len(), 4);

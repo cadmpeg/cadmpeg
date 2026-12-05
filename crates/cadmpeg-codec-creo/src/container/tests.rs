@@ -104,7 +104,7 @@ fn feature_geometry_table_aggregation_collects_one_table() {
 fn feature_affected_id_aggregation_collects_one_record() {
     let body = b"\xe0\x01geoms_affected\0\xf8\x01\x2a";
     let row = feature_row_for_aggregate(body);
-    let records = super::feature_affected_ids(&[], std::slice::from_ref(&row));
+    let records = super::feature_affected_ids(&[], std::slice::from_ref(&row), &[]);
     assert_eq!(records.len(), 1);
 }
 

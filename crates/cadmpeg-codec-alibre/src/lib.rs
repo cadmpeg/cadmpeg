@@ -12,7 +12,7 @@
 //! parameters. The crate is read-only.
 //!
 //! <!-- generated: capability alibre -->
-//! Support: L3 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#alibre-design-adprt)).
+//! Support: L3 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#alibre-design-ad_prt)).
 //! <!-- /generated: capability alibre -->
 
 mod autograph;

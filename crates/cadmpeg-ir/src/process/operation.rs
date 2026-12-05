@@ -32,6 +32,7 @@ use crate::ids::Identity;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Operation {
     /// The operation's identity.
     pub id: OperationId,
@@ -164,6 +165,7 @@ pub struct Operation {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum OperationKind {
     /// A machining operation.
     Machining {
@@ -193,6 +195,7 @@ pub enum OperationKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum Phase {
     /// Roughing.
     Rough,
@@ -211,6 +214,7 @@ pub enum Phase {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum OperationClass {
     /// A milling operation.
     Milling(MillingClass),
@@ -249,6 +253,7 @@ pub enum OperationClass {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum MillingClass {
     /// Plane milling.
     Plane,
@@ -264,6 +269,7 @@ pub enum MillingClass {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum DrillingClass {
     /// Drilling.
     Drilling,
@@ -289,6 +295,7 @@ pub enum DrillingClass {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum TurningClass {
     /// Facing.
     Facing,
@@ -308,6 +315,7 @@ pub enum TurningClass {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum ModifierKind {
     /// Adds leads in and out.
     LeadInOut,
@@ -345,6 +353,7 @@ pub enum ModifierKind {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum Tooling {
     /// A tool used with no stated preset.
     Tool(ToolId),
@@ -361,6 +370,7 @@ pub enum Tooling {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum ToolAxisControl {
     /// The tool axis stays parallel to the picked plane, so the rotary axis
     /// is the plane's normal.
@@ -393,6 +403,7 @@ pub enum ToolAxisControl {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct ProcessGeometry {
     /// What the geometry is for.
     pub role: GeometryRole,
@@ -425,6 +436,7 @@ pub struct ProcessGeometry {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum GeometryRole {
     /// The drive geometry: contours, pockets, faces, holes.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -455,6 +467,7 @@ pub enum GeometryRole {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum GeometryCombine {
     /// Replaces the group's geometry of the role.
     Replace,
@@ -471,6 +484,7 @@ pub enum GeometryCombine {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum GeometrySource {
     /// One selection per workpiece selected.
     Selection(Vec<WorkpieceSelection>),
@@ -490,6 +504,7 @@ pub enum GeometrySource {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct ProfileGeometry {
     /// An index into the setup's workpieces. `None` uses the definition's frame.
     #[serde(
@@ -508,6 +523,7 @@ pub struct ProfileGeometry {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct ProfileCurve {
     /// The curve. `None` where the decoder did not read its carrier.
     #[serde(

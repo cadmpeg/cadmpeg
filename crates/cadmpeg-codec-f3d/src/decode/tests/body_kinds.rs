@@ -20,7 +20,7 @@ use crate::F3dCodec;
 fn source_less_round_trip(ir: &CadIr) -> cadmpeg_ir::codec::DecodeResult {
     let mut rooted = ir.clone();
     cadmpeg_ir::examples::add_document_root(&mut rooted);
-    let checked = cadmpeg_ir::validate::validate_neutral(&rooted, Vec::new()).unwrap();
+    let checked = cadmpeg_ir::validate::validate_neutral(&rooted).unwrap();
     assert!(checked.is_ok(), "fixture findings: {:?}", checked.findings);
     let mut encoded = Vec::new();
     F3dCodec

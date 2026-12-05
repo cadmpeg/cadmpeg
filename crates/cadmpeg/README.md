@@ -163,8 +163,7 @@ error plus model uncertainty adds a `declared_measure` error and fails the
 check. An unresolved target or unavailable quantity produces a warning with
 its reason. STEP imports these declarations; CADIR preserves them.
 
-`--container-only` stops native decoding before geometry and records container
-depth. It is useful for container diagnostics. `convert` writes such a document
+`--container-only` stops native decoding before geometry and records a `scope` with `model`, `design`, and `process` false. It is useful for container diagnostics. `convert` writes such a document
 to every output: the writer writes what the document holds, the export report
 notes the depth the writer plans from, and a writer that has nothing to write
 charges its empty-output loss.
@@ -346,7 +345,7 @@ Native writers use retained source data where the format requires it, and report
 an edit they cannot write as `export:edit.dropped`. The [format support page][support] defines each reader and
 writer's current semantic coverage.
 
-File output is atomic. cadmpeg refuses to replace its input or an existing
+Each output file is atomic. A writer that stores one definition per file (SolidWorks) writes the root to `-o FILE` and other definitions to `<stem>-<n>.<extension>` beside it. It refuses standard output, and the set is not written as one transaction. cadmpeg refuses to replace its input or an existing
 output unless `--force` is present. An explicit `--to` format takes precedence
 over a conflicting output extension and emits a warning.
 
@@ -371,8 +370,7 @@ A CADIR read with losses places its report in `decode_report`. When a matching
 sidecar supplies an earlier decode report, `read_report` holds the current
 read's losses and `decode_report` holds the earlier decode. `sidecar_stale`
 holds the loss for an ignored sidecar. A `diff` report places these reports in
-`inputs`, in the order of its two arguments. A check report also includes the
-load losses in `check_report.losses`.
+`inputs`, in the order of its two arguments.
 
 `inspect`, `check`, `diff`, and `measure` produce no artifact beside the
 report, so they
@@ -438,9 +436,9 @@ still exits 0. `join` matches two arenas on required `--left-key` and
 `--right-key` paths (`matched` inner join, `unmatched` left anti-join, `all`
 grouped rights). `--right-file` joins two documents by key value only. `schema`
 with no file prints the IR's compile-time record type
-for a model arena — every field, whether it is required, and every variant of
-a tagged union — or, bare, every model arena and its element type (`sidecar`
-prints the decode-sidecar shape). `schema FILE ARENA` infers native (and
+for a neutral arena (`geometry`, `model`, `design`, or `process`) — every field, whether it is required, and every variant of
+a tagged union — or, bare, every neutral arena and its element type (`sidecar`
+prints the decode-sidecar shape). `schema file FILE ARENA` infers native (and
 other) arena fields from the records: each dotted path's presence, JSON type,
 an example, and a `relation` column (`id` for the record identity, `ref` /
 `refs` for fields whose values resolve to a record id in this document or
@@ -466,7 +464,7 @@ on a semantic refusal of the input. Exit 2 is operational on every command.
 - `0`: the requested operation completed; a verdict command had a positive
   verdict when it ran.
 - `1`: negative verdict. Verdict commands are `convert` (refused write),
-  `check` (failed check), `diff` (models differ), and `inspect cmp` (files
+  `check` (failed check), `diff` (models differ, or `insufficient_depth` for `--geometry` on a container-depth document), and `inspect cmp` (files
   differ). `inspect cmp` exits 1 if the files are not identical, including
   length-only (Unix cmp contract). `dump` and `measure` exit 1 on a semantic
   refusal of the input: `strict_decode_rejected` under `--no-salvage`, or

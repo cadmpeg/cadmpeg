@@ -69,7 +69,7 @@ planar and NURBS sheet and solid Breps, and triangle meshes. Model content
 the archive is not written with (features, parameters, sketches,
 configurations, attributes, appearances, procedural definitions, SubD) is left
 out and reported as `export:arena.omitted`; an archive that holds no object
-reports `export:output.empty`. Retained non-writer namespaces are refused.
+reports `export:output.empty`. Retained non-writer namespaces are omitted and named in `export:native.records-omitted`.
 Generated archives declare millimetre units. The CLI accepts the same archive-version choice:
 
 ```sh

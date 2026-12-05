@@ -14,7 +14,7 @@ use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsS
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
-use cadmpeg_ir::units::{FeatureCoordinateFrame, FinitePoint3, FiniteVector3};
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, RightHandedUnitCoordinateFrame};
 
 use crate::curves::DecodedCurve;
 use crate::settings::{MillimeterScale, Xform};
@@ -526,7 +526,7 @@ fn frame(value: &Xform) -> Option<FrameValue> {
     if m[12] != 0.0 || m[13] != 0.0 || m[14] != 0.0 || m[15] != 1.0 {
         return None;
     }
-    let frame = FeatureCoordinateFrame::new(
+    let frame = RightHandedUnitCoordinateFrame::new(
         Point3::new(m[3], m[7], m[11]),
         Vector3::new(m[0], m[4], m[8]),
         Vector3::new(m[1], m[5], m[9]),

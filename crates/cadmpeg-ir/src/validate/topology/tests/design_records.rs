@@ -68,7 +68,7 @@ fn missing(home: Home) -> Vec<String> {
         name: "Part Number".into(),
         values: vec![Some(AttributeValue::Parameter(parameter))],
     });
-    validate_neutral(&ir, Vec::new())
+    validate_neutral(&ir)
         .unwrap()
         .findings
         .into_iter()

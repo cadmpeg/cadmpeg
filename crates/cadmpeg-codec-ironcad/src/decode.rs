@@ -93,9 +93,10 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         }
         return Ok(Decoded {
             ir,
-            body: DecodeBody {
-                losses,
-                ..DecodeBody::new(DecodeTransfer::at(ctx.depth(), false))
+            body: {
+                let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), false));
+                body.losses = losses;
+                body
             },
             source_fidelity,
         });
@@ -288,9 +289,10 @@ fn transfer(
     }
     Ok(Decoded {
         ir,
-        body: DecodeBody {
-            losses,
-            ..DecodeBody::new(DecodeTransfer::at(ctx.depth(), geometry_transferred))
+        body: {
+            let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), geometry_transferred));
+            body.losses = losses;
+            body
         },
         source_fidelity,
     })
