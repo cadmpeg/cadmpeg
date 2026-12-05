@@ -472,7 +472,9 @@ fn the_stream_box_a_signature_binding_left_unbound_is_a_second_reading() {
 fn a_bound_stream_box_keeps_the_binding_beside_the_marker_box() {
     let box_id = stream_id(0);
     let sides = rectangle(&box_id);
-    let decoded = decode(vec![stream_sketch(&box_id, None, &[&sides])], &box_id);
+    let mut stream_read = stream_sketch(&box_id, None, &[&sides]);
+    stream_read.0.placement = SketchPlacement::Unresolved {};
+    let decoded = decode(vec![stream_read], &box_id);
     assert_eq!(bound_sketch(&decoded.features), Some(&box_id));
     assert_eq!(decoded.rebound.as_ref(), Some(&box_id));
     assert_no_marker_sketch(&decoded);
@@ -668,10 +670,9 @@ fn a_stream_sketch_with_more_loops_than_the_marker_records_keeps_the_binding() {
     let stream = stream_id(0);
     let sides = rectangle(&stream);
     let hole = circle(&stream, "hole", 5.0);
-    let decoded = decode(
-        vec![stream_sketch(&stream, Some(NAME), &[&sides, &[hole]])],
-        &stream,
-    );
+    let mut stream_read = stream_sketch(&stream, Some(NAME), &[&sides, &[hole]]);
+    stream_read.0.placement = SketchPlacement::Unresolved {};
+    let decoded = decode(vec![stream_read], &stream);
     assert_eq!(bound_sketch(&decoded.features), Some(&stream));
     assert_eq!(decoded.rebound.as_ref(), Some(&stream));
     assert!(marker_sketches(&decoded).is_empty());
@@ -693,7 +694,7 @@ fn a_marker_sketch_two_lanes_read_alike_is_retained_once() {
             (LANE, None, box_markers()),
             ("lane-b", None, box_markers_in("lane-b")),
         ],
-        true,
+        false,
         &SolidEdges::default(),
     );
     assert_eq!(bound_sketch(&decoded.features), Some(&stream));
@@ -1015,7 +1016,7 @@ fn a_marker_sketch_two_configurations_read_alike_keeps_both() {
             (LANE, Some("A"), box_markers()),
             ("lane-b", Some("B"), box_markers_in("lane-b")),
         ],
-        true,
+        false,
         &SolidEdges::default(),
     );
     let kept = marker_sketches(&decoded);
@@ -1035,8 +1036,10 @@ fn a_marker_sketch_two_configurations_read_alike_keeps_both() {
 fn a_free_point_beside_the_stream_box_keeps_the_marker_sketch() {
     let box_id = stream_id(0);
     let sides = rectangle(&box_id);
+    let mut stream_read = stream_sketch(&box_id, None, &[&sides]);
+    stream_read.0.placement = SketchPlacement::Unresolved {};
     let decoded = decode_markers(
-        vec![stream_sketch(&box_id, None, &[&sides])],
+        vec![stream_read],
         &box_id,
         box_markers_with(LANE, &[[0.1, 0.03]], &[]),
         true,
