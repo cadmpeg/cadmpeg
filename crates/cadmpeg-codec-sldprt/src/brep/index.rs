@@ -86,7 +86,7 @@ pub(super) struct CarrierIndex {
     /// Spline carriers whose pole and weight lanes do not pair, each a loss
     /// naming its attribute id and the pairing's own refusal.
     pub(super) lane_refusals: Vec<LossNote>,
-    /// The exact spines of the rolling balls built over these carriers.
+    /// The exact spines of the rolling-ball blends built over these carriers.
     pub(super) solved_spines: super::blend_fit::SolvedSpines,
 }
 
