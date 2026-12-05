@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use cadmpeg_core::convert::f64_from_index;
-use cadmpeg_core::decode::{DecodeContext, DecodeTrace};
+use cadmpeg_core::decode::{u64_from_index, DecodeContext, DecodeTrace};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis, WeightedPole3};
 use cadmpeg_ir::geometry::{
@@ -50,6 +50,8 @@ const SPINE_SAMPLES: usize = 64;
 const SPINE_SECTION_STEPS: usize = 40;
 /// Samples of the local window around the last inverted spine parameter.
 const LOCAL_SPINE_SAMPLES: usize = 16;
+/// Bytes of exact spine solves one body's carriers hold for later builds.
+const SOLVED_SPINE_BYTES: u64 = 16 * 1024 * 1024;
 
 /// The fitted cache of one blend.
 #[derive(Clone)]
@@ -223,8 +225,36 @@ impl ExactSpine {
 /// A blend side's foot starts from the spine parameter its last inversion
 /// left, so a spine over a blend side is shared only from blend sides that
 /// no solve has used yet, and a reuse leaves in them what the solve left.
+///
+/// The held solves stay within [`SOLVED_SPINE_BYTES`]; a solve past it is not
+/// held, and a later build solves that spine again.
 #[derive(Default)]
-pub(super) struct SolvedSpines(RefCell<HashMap<InputKey, SolvedSpine>>);
+pub(super) struct SolvedSpines {
+    spines: RefCell<HashMap<InputKey, SolvedSpine>>,
+    bytes: Cell<u64>,
+}
+
+impl SolvedSpines {
+    /// Hold `solved` under `key` when the held solves then stay within
+    /// [`SOLVED_SPINE_BYTES`].
+    fn insert(&self, key: InputKey, solved: SolvedSpine) {
+        let mut spines = self.spines.borrow_mut();
+        let held = spines
+            .get_key_value(&key)
+            .map_or(Some(0), |(key, solved)| solved.bytes(key));
+        let bytes = held.and_then(|held| {
+            self.bytes
+                .get()
+                .checked_sub(held)?
+                .checked_add(solved.bytes(&key)?)
+                .filter(|bytes| *bytes <= SOLVED_SPINE_BYTES)
+        });
+        if let Some(bytes) = bytes {
+            spines.insert(key, solved);
+            self.bytes.set(bytes);
+        }
+    }
+}
 
 /// One exact spine solve and what it left in the blend that ran it: the
 /// resource operations it recorded, the centre solves it spent, the side
@@ -236,6 +266,54 @@ struct SolvedSpine {
     center_solves: usize,
     foot_miss: Option<usize>,
     side_blends: Vec<BlendState>,
+}
+
+impl SolvedSpine {
+    /// The bytes an entry under `key` holds, counting each exact spine it
+    /// shares with a blend as its own.
+    fn bytes(&self, key: &InputKey) -> Option<u64> {
+        let mut bytes = u64_from_index(std::mem::size_of::<(InputKey, Self)>())
+            .checked_add(key.bytes())?
+            .checked_add(self.trace.retained_bytes_estimate())?
+            .checked_add(exact_spine_bytes(self.spine.as_deref())?)?
+            .checked_add(u64_from_index(
+                self.side_blends
+                    .capacity()
+                    .checked_mul(std::mem::size_of::<BlendState>())?,
+            ))?;
+        for state in &self.side_blends {
+            bytes = bytes.checked_add(u64_from_index(
+                state
+                    .exact_spines
+                    .capacity()
+                    .checked_mul(std::mem::size_of::<ExactSpineEntry>())?,
+            ))?;
+            for (_, spine) in &state.exact_spines {
+                bytes = bytes.checked_add(exact_spine_bytes(spine.as_deref())?)?;
+            }
+        }
+        Some(bytes)
+    }
+}
+
+/// The heap bytes of an exact spine behind its `Rc`.
+fn exact_spine_bytes(spine: Option<&ExactSpine>) -> Option<u64> {
+    let Some(spine) = spine else {
+        return Some(0);
+    };
+    let mut bytes = std::mem::size_of::<ExactSpine>().checked_add(
+        spine
+            .runs
+            .capacity()
+            .checked_mul(std::mem::size_of::<Vec<SpineNode>>())?,
+    )?;
+    for run in &spine.runs {
+        bytes = bytes.checked_add(
+            run.capacity()
+                .checked_mul(std::mem::size_of::<SpineNode>())?,
+        )?;
+    }
+    Some(u64_from_index(bytes))
 }
 
 /// What solves leave in a blend: everything [`BlendGeometry::write_key`]
@@ -1286,10 +1364,15 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         let Some(key) = self.spine_key(members) else {
             return self.solve_spine(nurbs, members).map(Rc::new);
         };
-        let reused = self.solved_spines.0.borrow().get(&key).and_then(|solved| {
-            self.take_over(solved, members)
-                .then(|| solved.spine.clone())
-        });
+        let reused = self
+            .solved_spines
+            .spines
+            .borrow()
+            .get(&key)
+            .and_then(|solved| {
+                self.take_over(solved, members)
+                    .then(|| solved.spine.clone())
+            });
         if let Some(spine) = reused {
             return spine;
         }
@@ -1308,7 +1391,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
                 .map(|blend| BlendState::of(blend))
                 .collect::<Option<Vec<_>>>();
             if let (Some(center_solves), Some(side_blends)) = (center_solves, side_blends) {
-                self.solved_spines.0.borrow_mut().insert(
+                self.solved_spines.insert(
                     key,
                     SolvedSpine {
                         spine: spine.clone(),
@@ -2388,10 +2471,17 @@ mod tests {
         };
         let shared = super::SolvedSpines::default();
         let solved = answer(&shared);
-        assert_eq!(shared.0.borrow().len(), 2, "{solved}");
+        assert_eq!(shared.spines.borrow().len(), 2, "{solved}");
         assert!(solved.starts_with("Some("), "{solved}");
         assert_eq!(answer(&shared), solved);
         assert_eq!(answer(&super::SolvedSpines::default()), solved);
+
+        let full = super::SolvedSpines::default();
+        full.bytes.set(super::SOLVED_SPINE_BYTES);
+        assert_eq!(answer(&full), solved);
+        assert!(full.spines.borrow().is_empty());
+        assert_eq!(full.bytes.get(), super::SOLVED_SPINE_BYTES);
+        assert_eq!(answer(&full), solved);
     }
 
     #[test]

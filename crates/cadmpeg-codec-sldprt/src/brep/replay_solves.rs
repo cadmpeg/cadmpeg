@@ -695,7 +695,7 @@ impl InputKey {
         Some(key)
     }
 
-    fn bytes(&self) -> u64 {
+    pub(super) fn bytes(&self) -> u64 {
         u64_from_index(self.0.capacity()) * u64_from_index(std::mem::size_of::<u64>())
     }
 
