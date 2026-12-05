@@ -490,6 +490,8 @@ pub(crate) enum SldprtLossCode {
     AssemblyEmbeddedDocumentsNotTransferred,
     /// An occurrence's exclusion from the bill of materials is not transferred.
     AssemblyBomExclusionNotTransferred,
+    /// A component mirror feature is stated without its operands.
+    AssemblyMirrorNotTyped,
     /// Design features whose operation the decoder typed in its own records
     /// state their family without operands.
     DesignFeatureUnresolved,
@@ -858,6 +860,7 @@ impl SldprtLossCode {
                 "assembly.embedded-documents-not-transferred"
             }
             Self::AssemblyBomExclusionNotTransferred => "assembly.bom-exclusion-not-transferred",
+            Self::AssemblyMirrorNotTyped => "assembly.mirror-not-typed",
             Self::DesignFeatureUnresolved => "design.feature-unresolved",
             Self::DesignNativeValueOmitted => "design.native-value-omitted",
             Self::DesignDatumUnresolved => "design.datum-unresolved",
@@ -1081,6 +1084,7 @@ impl SldprtLossCode {
             | Self::AssemblyMateFlipAssumed
             | Self::AssemblyVirtualComponentsNotTransferred
             | Self::AssemblyEmbeddedDocumentsNotTransferred
+            | Self::AssemblyMirrorNotTyped
             | Self::DesignFolderDropped
             | Self::DesignStateNameNative
             | Self::DesignParameterDisplayRounded
@@ -1212,7 +1216,8 @@ impl SldprtLossCode {
             | Self::AssemblyBomExclusionNotTransferred => {
                 LossTaxonomy::AssemblyPlacementsNotTransferred
             }
-            Self::DesignFeatureUnresolved
+            Self::AssemblyMirrorNotTyped
+            | Self::DesignFeatureUnresolved
             | Self::DesignDatumUnresolved
             | Self::DesignEquationUnread => LossTaxonomy::RecordNotTyped,
             Self::DesignFolderDropped => LossTaxonomy::MetadataNotTransferred,
@@ -1732,6 +1737,7 @@ mod tests {
                 "assembly.configurations-not-transferred",
                 "assembly.embedded-documents-not-transferred",
                 "assembly.bom-exclusion-not-transferred",
+                "assembly.mirror-not-typed",
                 "design.feature-unresolved",
                 "design.native-value-omitted",
                 "design.datum-unresolved",

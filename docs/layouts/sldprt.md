@@ -4748,6 +4748,24 @@ Unstated regions:
 - `8..20` (12 B): Twelve bytes.
 - `32..36` (4 B): Four bytes.
 
+## `component_mirror_plane`
+
+Spec §11.7 · layout: byte offsets · size: 153 B
+
+The form with the flag 1.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/assembly/mirror.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 24 | `point` | `f64[3]` | little | spec | a point (three f64) |
+| 24 | 24 | `normal` | `f64[3]` | little | spec | a unit normal (three f64) |
+| 48 | 1 | `flag` | `u8` | n/a | spec | a flag byte |
+| 49 | 72 | `rotation` | `f64[9]` | little | spec | three rows of a rotation (nine f64) |
+| 121 | 24 | `translation` | `f64[3]` | little | spec | a translation (three f64) |
+| 145 | 8 | `scale` | `f64` | little | spec | a frame, and f64 `1` |
+
 ## Not tabulated
 
 | Area | Spec | Reason |
