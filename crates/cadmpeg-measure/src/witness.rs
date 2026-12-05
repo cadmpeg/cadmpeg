@@ -180,7 +180,8 @@ impl<'ir> WitnessInput<'_, 'ir> {
         let checkpoint = self.eval.ctx.checkpoint();
         let index = self.eval.index;
         let (face_limit, edge_limit) = (self.pass.face_limit(), self.pass.edge_limit());
-        let Some(computed) = in_parallel(&jobs, |(key, edge, sides)| {
+        let workers = cadmpeg_core::parallelism();
+        let Some(computed) = in_parallel(workers, &jobs, |(key, edge, sides)| {
             let arena = DecodeArena::new();
             let ctx = checkpoint.resume(&arena);
             let pass = PassAllowance::with_limits(face_limit, face_limit, edge_limit);

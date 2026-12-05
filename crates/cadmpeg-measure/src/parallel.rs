@@ -6,15 +6,15 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 /// Items below this count run on the calling thread.
 const MIN_PARALLEL_ITEMS: usize = 16;
 
-/// `run` of every item on up to [`cadmpeg_core::parallelism`] scoped
-/// threads, in item order. `None` when there are too few items or workers
-/// to share, or when a call returns `None`; the other workers then stop
-/// taking items.
+/// `run` of every item on up to `workers` scoped threads, in item order.
+/// `None` when there are too few items or workers to share, or when a call
+/// returns `None`; the other workers then stop taking items.
 pub(crate) fn in_parallel<'i, I: Sync, T: Send>(
+    workers: usize,
     items: &'i [I],
     run: impl Fn(&'i I) -> Option<T> + Sync,
 ) -> Option<Vec<T>> {
-    let workers = cadmpeg_core::parallelism().min(items.len());
+    let workers = workers.min(items.len());
     if workers < 2 || items.len() < MIN_PARALLEL_ITEMS {
         return None;
     }

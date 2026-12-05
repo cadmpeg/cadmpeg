@@ -35,7 +35,7 @@ use cadmpeg_ir::topology::{Edge, Face, LoopBoundary};
 
 use super::{faces_by_inverted_boundary, Measurer};
 use crate::body::{closure, BodyInput};
-use crate::budget::PassAllowance;
+use crate::budget::{ItemBudget, ItemKind, PassAllowance};
 use crate::canonical::placement::Placement;
 use crate::context::{Eval, Work};
 use crate::edges::{measure_edge, EdgeGeometry};
@@ -243,17 +243,15 @@ impl<'ir> CombinedPass<'_, 'ir> {
         let placements = self.placements;
         let measure = |work: Work| {
             move |ctx: &DecodeContext<'_>,
-                  pass: &PassAllowance,
+                  slice: &ItemBudget<'_>,
                   &(edge_id, edge): &(&'ir str, &'ir Edge)| {
-                let slice = pass.edge_slice();
                 let eval = Eval {
                     ctx,
                     index,
-                    work: &slice,
+                    work: slice,
                 };
                 let placement = placement_in(placements, owners.edge_body(edge_id));
-                let geometry = measure_edge(&eval, owners, edge, &placement, work)?;
-                Ok((geometry, slice.exhausted()))
+                measure_edge(&eval, owners, edge, &placement, work)
             }
         };
         let needed: Vec<(&'ir str, &'ir Edge)> = scope
@@ -269,7 +267,8 @@ impl<'ir> CombinedPass<'_, 'ir> {
         let rows = measured_in_order(
             self.ctx,
             self.declared_pass,
-            self.declared_pass.edge_limit(),
+            ItemKind::Edge,
+            cadmpeg_core::parallelism(),
             &declared,
             measure(Work::Row),
         )?;
@@ -290,7 +289,8 @@ impl<'ir> CombinedPass<'_, 'ir> {
         let orientations = measured_in_order(
             self.ctx,
             self.orientation_pass,
-            self.orientation_pass.edge_limit(),
+            ItemKind::Edge,
+            cadmpeg_core::parallelism(),
             &oriented,
             measure(Work::Orientation),
         )?;
@@ -380,13 +380,12 @@ impl<'ir> CombinedPass<'_, 'ir> {
         let fidelity = self.measurer.input.fidelity;
         let geometry = &self.measurer.input.ir.geometry;
         let measure = |work: Work| {
-            move |ctx: &DecodeContext<'_>, pass: &PassAllowance, &face: &&'ir Face| {
+            move |ctx: &DecodeContext<'_>, slice: &ItemBudget<'_>, &face: &&'ir Face| {
                 let body = owners.face_body(face);
-                let slice = pass.face_slice();
                 let eval = Eval {
                     ctx,
                     index,
-                    work: &slice,
+                    work: slice,
                 };
                 let (fidelity, flux_body) = match work {
                     Work::Body => (fidelity, body),
@@ -401,8 +400,7 @@ impl<'ir> CombinedPass<'_, 'ir> {
                     placement: placement_in(placements, body),
                     flux_origin: flux_body.and_then(|body| flux_origins.get(body).copied()),
                 };
-                let result = input.measure(&eval, face)?;
-                Ok((result, slice.exhausted()))
+                input.measure(&eval, face)
             }
         };
         let declared: Vec<&'ir Face> = faces_by_inverted_boundary(owners, &scope.declared_faces)
@@ -412,7 +410,8 @@ impl<'ir> CombinedPass<'_, 'ir> {
         let rows = measured_in_order(
             self.ctx,
             self.declared_pass,
-            self.declared_pass.face_limit(),
+            ItemKind::Face,
+            cadmpeg_core::parallelism(),
             &declared,
             measure(Work::Body),
         )?;
@@ -436,7 +435,8 @@ impl<'ir> CombinedPass<'_, 'ir> {
         let orientations = measured_in_order(
             self.ctx,
             self.orientation_pass,
-            self.orientation_pass.face_limit(),
+            ItemKind::Face,
+            cadmpeg_core::parallelism(),
             &oriented,
             measure(Work::Orientation),
         )?;
@@ -574,35 +574,40 @@ struct Measured<T> {
     trace: DecodeTrace,
 }
 
-/// `measure` of every item in order, each under the slice of `limit` it
+/// `measure` of every item in order, each under the slice of `kind` it
 /// draws from `pass`, with whether that slice ran out.
 ///
-/// While the work committed before an item leaves at least `limit` in the
-/// pass, the item's slice is a full `limit` and its result does not depend
-/// on the items before it. Worker threads therefore measure the items under
-/// copies of the pass and stop once their total work leaves less than
-/// `limit`; the results commit in item order until the context refuses a
-/// trace, and the items after the committed ones are measured in order on
+/// While the work committed before an item leaves at least a full slice in
+/// the pass, the item's slice is full and its result does not depend on the
+/// items before it. Up to `workers` threads therefore measure the items
+/// under copies of the pass and stop once their total work leaves less than
+/// a full slice; the results commit in item order until the context refuses
+/// a trace, and the items after the committed ones are measured in order on
 /// this thread.
 fn measured_in_order<'i, I: Sync, T: Send>(
     ctx: &DecodeContext<'_>,
     pass: &PassAllowance,
-    limit: usize,
+    kind: ItemKind,
+    workers: usize,
     items: &'i [I],
-    measure: impl Fn(&DecodeContext<'_>, &PassAllowance, &'i I) -> Result<(T, bool), ResourceLimit>
-        + Sync,
+    measure: impl Fn(&DecodeContext<'_>, &ItemBudget<'_>, &'i I) -> Result<T, ResourceLimit> + Sync,
 ) -> Result<Vec<(T, bool)>, ResourceLimit> {
+    let in_slice = |ctx: &DecodeContext<'_>, pass: &PassAllowance, item: &'i I| {
+        let slice = pass.item_slice(kind);
+        let result = measure(ctx, &slice, item)?;
+        Ok((result, slice.exhausted()))
+    };
     let mut measured = Vec::with_capacity(items.len());
     let remaining = pass.remaining();
-    if let Some(spare) = remaining.checked_sub(limit) {
+    if let Some(spare) = remaining.checked_sub(pass.limit(kind)) {
         let checkpoint = ctx.checkpoint();
         let used = AtomicUsize::new(0);
         let (face_limit, edge_limit) = (pass.face_limit(), pass.edge_limit());
-        let parallel = in_parallel(items, |item| {
+        let parallel = in_parallel(workers, items, |item| {
             let arena = DecodeArena::new();
             let local_ctx = checkpoint.resume(&arena);
             let local_pass = PassAllowance::with_limits(remaining, face_limit, edge_limit);
-            let (result, slice_exhausted) = measure(&local_ctx, &local_pass, item).ok()?;
+            let (result, slice_exhausted) = in_slice(&local_ctx, &local_pass, item).ok()?;
             let item_used = local_pass.used();
             used.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |total| {
                 total.checked_add(item_used).filter(|total| *total <= spare)
@@ -619,13 +624,13 @@ fn measured_in_order<'i, I: Sync, T: Send>(
             if !ctx.accept_trace(&item.trace) {
                 break;
             }
-            // discarded-value: the workers used at most the pass's remaining work less `limit`.
+            // discarded-value: the workers left at least a full slice of the pass.
             let _ = pass.charge_committed(item.used);
             measured.push((item.result, item.slice_exhausted));
         }
     }
     for item in &items[measured.len()..] {
-        measured.push(measure(ctx, pass, item)?);
+        measured.push(in_slice(ctx, pass, item)?);
     }
     Ok(measured)
 }
@@ -676,18 +681,17 @@ impl<'ir> Measurer<'ir> {
         let measured_edges = measured_in_order(
             ctx,
             pass,
-            pass.edge_limit(),
+            ItemKind::Edge,
+            cadmpeg_core::parallelism(),
             &needed_edges,
-            |ctx, pass, &(edge_id, edge)| {
-                let slice = pass.edge_slice();
+            |ctx, slice, &(edge_id, edge)| {
                 let eval = Eval {
                     ctx,
                     index,
-                    work: &slice,
+                    work: slice,
                 };
                 let placement = placement_in(&placements, owners.edge_body(edge_id));
-                let geometry = measure_edge(&eval, owners, edge, &placement, Work::Orientation)?;
-                Ok((geometry, slice.exhausted()))
+                measure_edge(&eval, owners, edge, &placement, Work::Orientation)
             },
         )?;
         let mut edges: FastMap<&'ir str, EdgeGeometry<'ir>> =
@@ -732,15 +736,15 @@ impl<'ir> Measurer<'ir> {
         let measured_faces = measured_in_order(
             ctx,
             pass,
-            pass.face_limit(),
+            ItemKind::Face,
+            cadmpeg_core::parallelism(),
             &geometry.faces,
-            |ctx, pass, face| {
+            |ctx, slice, face| {
                 let body = owners.face_body(face);
-                let slice = pass.face_slice();
                 let eval = Eval {
                     ctx,
                     index,
-                    work: &slice,
+                    work: slice,
                 };
                 let input = FaceInput {
                     work: Work::Orientation,
@@ -751,8 +755,7 @@ impl<'ir> Measurer<'ir> {
                     placement: placement_in(&placements, body),
                     flux_origin: body.and_then(|body| flux_origins.get(body).copied()),
                 };
-                let result = input.measure(&eval, face)?;
-                Ok((result, slice.exhausted()))
+                input.measure(&eval, face)
             },
         )?;
         let mut faces: FastMap<&'ir str, FaceResult<'ir>> =
@@ -1010,7 +1013,7 @@ mod tests {
     use cadmpeg_ir::report::Severity;
     use cadmpeg_ir::topology::Sense;
 
-    use crate::budget::PassAllowance;
+    use crate::budget::{ItemBudget, ItemKind, PassAllowance};
     use crate::canonical::placement::Placement;
     use crate::context::{Eval, Work};
     use crate::edges::measure_edge;
@@ -1078,24 +1081,26 @@ mod tests {
         let limit = 128;
         let units: Vec<usize> = (0..40).map(|item| (item * 7919) % 150 + 1).collect();
         let measure = |_: &DecodeContext<'_>,
-                       pass: &PassAllowance,
+                       slice: &ItemBudget<'_>,
                        &units: &usize|
-         -> Result<(bool, bool), ResourceLimit> {
-            let slice = pass.edge_slice();
-            let charged = slice.charge(units).is_ok();
-            Ok((charged, slice.exhausted()))
-        };
+         -> Result<bool, ResourceLimit> { Ok(slice.charge(units).is_ok()) };
         let total: usize = units.iter().sum();
         let ctx = service_context();
         for allowance in 0..=total + 2 * limit {
             let in_order = PassAllowance::with_limits(allowance, limit, limit);
             let expected = units
                 .iter()
-                .map(|item| measure(&ctx, &in_order, item))
-                .collect::<Result<Vec<_>, _>>()
+                .map(|item| {
+                    let slice = in_order.edge_slice();
+                    let charged = measure(&ctx, &slice, item)?;
+                    Ok((charged, slice.exhausted()))
+                })
+                .collect::<Result<Vec<_>, ResourceLimit>>()
                 .expect("no refusal");
             let parallel = PassAllowance::with_limits(allowance, limit, limit);
-            let got = super::measured_in_order(&ctx, &parallel, limit, &units, measure)
+            // Several workers whatever `CADMPEG_THREADS` says, so that the
+            // parallel path runs.
+            let got = super::measured_in_order(&ctx, &parallel, ItemKind::Edge, 4, &units, measure)
                 .expect("no refusal");
             assert_eq!(expected, got, "{allowance}");
             assert_eq!(
