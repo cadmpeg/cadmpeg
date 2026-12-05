@@ -3098,17 +3098,6 @@ fn build_ir(
     } else {
         crate::design_v11::Projection::default()
     };
-    crate::resolved_features::projections::note_blend_edge_generators(
-        &ir.design.features,
-        &native.feature_input_lanes,
-        &native.feature_histories,
-        &crate::resolved_features::side_generators::SideGenerators::derive(
-            &read,
-            &native.feature_histories,
-            &native.feature_input_lanes,
-        ),
-        &mut pmi_losses,
-    );
     drop(stored_marks);
 
     if solid {

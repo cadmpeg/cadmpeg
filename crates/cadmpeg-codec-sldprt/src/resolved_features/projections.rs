@@ -813,7 +813,7 @@ pub(crate) fn note_blend_edge_generators(
                 (_, None) => vec!["terminal producer source is unresolved".into()],
             };
             for detail in details {
-                reasons.push(format!("selection {}: {detail}", selection.id));
+                reasons.push(detail);
             }
         }
         reasons
@@ -873,11 +873,12 @@ pub(crate) fn note_blend_edge_generators(
                     .as_ref()
                     .map(cadmpeg_ir::ids::Identity::as_str))
                 .unwrap_or(feature.id.as_str());
+            let name = name.chars().take(160).collect::<String>();
             losses.push(
                 crate::loss::SldprtLossCode::FeatureBlendEdgeGeneratorUnstated.note(format!(
                     "the edges of {name} are named by feature-local component paths; the sketch \
                      entities that generate some of them are not established: {}",
-                    reasons.join("; ")
+                    summarize_generator_reasons(&reasons)
                 )),
             );
         }
@@ -1294,3 +1295,21 @@ fn ordered_stations(radii: Vec<(usize, String, PositiveLength)>) -> Option<Vec<R
 
 #[cfg(test)]
 mod projections_tests;
+
+fn summarize_generator_reasons(reasons: &[String]) -> String {
+    let mut counts = std::collections::BTreeMap::new();
+    for reason in reasons {
+        *counts.entry(reason.as_str()).or_insert(0usize) += 1;
+    }
+    let mut items = counts
+        .iter()
+        .take(8)
+        .map(|(reason, count)| {
+            format!("{} ({count})", reason.chars().take(160).collect::<String>())
+        })
+        .collect::<Vec<_>>();
+    if counts.len() > 8 {
+        items.push(format!("{} more reason kinds", counts.len() - 8));
+    }
+    items.join("; ")
+}

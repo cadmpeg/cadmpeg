@@ -259,7 +259,7 @@ fn profile_sketches(read: &DesignRead) -> HashMap<&str, &SketchId> {
 /// The sketch entity that generates each side face the join settles, by the
 /// source identifier of the extruding feature and the face's local
 /// identifier.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct SideGenerators {
     by_face: HashMap<(u32, u32), Vec<SketchEntityId>>,
 }
@@ -411,6 +411,12 @@ impl SideGenerators {
             .collect()
     }
 
+    pub(crate) fn retain_stated(mut self, stated: impl Fn(&SketchEntityId) -> bool) -> Self {
+        self.by_face
+            .retain(|_, entities| matches!(entities.as_slice(), [one] if stated(one)));
+        self
+    }
+
     /// The one sketch entity that generates the side face with local
     /// identifier `face` of the feature with source identifier `source`.
     pub(crate) fn generator(&self, source: u32, face: u32) -> Option<&SketchEntityId> {
@@ -427,7 +433,10 @@ impl SideGenerators {
         source: u32,
     ) -> Vec<String> {
         let mut reasons = Vec::new();
-        if !selection.references.is_empty() || selection.components.len() != 4 {
+        if !selection.references.is_empty() {
+            reasons.push("component path carries edge references".into());
+        }
+        if selection.components.len() != 4 {
             reasons.push("component path does not have four face entries".into());
         }
         for (index, entry) in selection.components.iter().enumerate() {

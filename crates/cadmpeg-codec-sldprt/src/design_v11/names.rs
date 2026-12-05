@@ -17,8 +17,9 @@
 //! feature-scoped set that names no role; every other class is a role whose
 //! meaning is not established, `Other("sldprt:<class>")`. The producer id and
 //! time stamp are allocations and stay in the native name. The sketch-entity
-//! id also stays there: it is the face's local identifier, not the object
-//! index of a sketch segment. The name states a side face's generator where
+//! id supplies the side index when no sketch generator resolves. Class 83
+//! faces with equal local identifiers and different remaining fields assign
+//! each later triple an index outside the set of stored local identifiers. The name states a side face's generator where
 //! the profile's line records join the identifier to one line of the
 //! extruded polygon (`docs/formats/sldprt.md` §5), and none otherwise. A face whose producer is no
 //! feature of the document, one the state does not depend on, or one whose
@@ -251,7 +252,7 @@ impl<'a> Names<'a> {
             table.insert(
                 EntityRef::Face(face.clone()),
                 NameEntry {
-                    name: self.face(values, &depends),
+                    name: self.face_in(values, &depends, faces),
                     native: Some(native(values)),
                 },
             );
@@ -265,6 +266,15 @@ impl<'a> Names<'a> {
         &self,
         list: &[u32],
         depends: impl Fn(&FeatureId) -> bool,
+    ) -> Option<TopoName> {
+        self.face_in(list, depends, &self.faces)
+    }
+
+    fn face_in(
+        &self,
+        list: &[u32],
+        depends: impl Fn(&FeatureId) -> bool,
+        faces: &IdValues<'_>,
     ) -> Option<TopoName> {
         let &[code, producer, _, 0, ref fields @ ..] = list else {
             return None;
@@ -281,7 +291,41 @@ impl<'a> Names<'a> {
                 .map(Generator::SketchEntity),
             _ => None,
         };
-        Some(face_name(feature, code, fields, generator))
+        let mut name = face_name(feature, code, fields, generator);
+        if code == class::FROM_SKETCH_ENTITY_3INT && fields.len() == 3 {
+            let mut variants = faces
+                .values()
+                .copied()
+                .filter(|values| matches!(values, [83, owner, _, 0, _, _, _] if *owner == producer))
+                .map(|values| &values[4..])
+                .collect::<Vec<_>>();
+            variants.sort_unstable();
+            variants.dedup();
+            let mut used = faces
+                .values()
+                .filter_map(|values| match **values {
+                    [74 | 83, owner, _, 0, local, ..] if owner == producer => Some(local),
+                    _ => None,
+                })
+                .collect::<HashSet<_>>();
+            let mut next = 0u32;
+            for (at, values) in variants.iter().enumerate() {
+                if at == 0 || variants[at - 1][0] != values[0] {
+                    continue;
+                }
+                while used.contains(&next) {
+                    next = next.checked_add(1)?;
+                }
+                used.insert(next);
+                if *values == fields {
+                    if let TopoName::Generated { index, .. } = &mut name {
+                        *index = Some(next);
+                    }
+                    break;
+                }
+            }
+        }
+        Some(name)
     }
 }
 
@@ -369,4 +413,91 @@ fn faces_of<'t>(topology: &'t Topology, bodies: &[BodyId]) -> Vec<&'t FaceId> {
         .filter(|face| shells.contains(&face.shell))
         .map(|face| &face.id)
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolved_and_unresolved_sides_keep_their_name_fields() {
+        let feature = FeatureId::mint("synthetic:test:feature#boss").unwrap();
+        let entity = SketchEntityId::mint("synthetic:test:entity#line").unwrap();
+        let generator = Generator::SketchEntity(entity);
+        let resolved = face_name(&feature, 74, &[5], Some(generator.clone()));
+        let unresolved = face_name(&feature, 74, &[6], None);
+        assert!(
+            matches!(resolved, TopoName::Generated { generator: Some(ref value), index: None, .. } if value == &generator)
+        );
+        assert!(matches!(
+            unresolved,
+            TopoName::Generated {
+                generator: None,
+                index: Some(6),
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn three_integer_sides_with_equal_local_ids_have_distinct_indices() {
+        let feature = FeatureId::mint("synthetic:test:feature#boss").unwrap();
+        let a = [83, 45, 0, 0, 5, 0, 1];
+        let b = [83, 45, 0, 0, 5, 1, 1];
+        let c = [83, 45, 0, 0, 5, 1, 2];
+        let names = Names {
+            faces: HashMap::from([
+                ("a", a.as_slice()),
+                ("b", b.as_slice()),
+                ("c", c.as_slice()),
+            ]),
+            bodies: HashMap::new(),
+            producers: HashMap::from([(45, Producer::Feature(feature))]),
+            generators: HashMap::new(),
+        };
+        let first = names.face(&a, |_| true).unwrap();
+        let second = names.face(&b, |_| true).unwrap();
+        let third = names.face(&c, |_| true).unwrap();
+        assert_ne!(first, second);
+        assert_ne!(first, third);
+        assert_ne!(second, third);
+        assert!(matches!(first, TopoName::Generated { index: Some(5), .. }));
+        assert!(matches!(second, TopoName::Generated { index: Some(0), .. }));
+        let state_faces = names.faces.clone();
+        let mut names = names;
+        names.faces.clear();
+        assert_ne!(
+            names.face_in(&a, |_| true, &state_faces),
+            names.face_in(&b, |_| true, &state_faces)
+        );
+    }
+    #[test]
+    fn one_body_keeps_resolved_and_unresolved_side_names() {
+        let ir = cadmpeg_ir::examples::unit_cube().unwrap();
+        let feature = FeatureId::mint("synthetic:test:feature#boss").unwrap();
+        let entity = SketchEntityId::mint("synthetic:test:entity#line").unwrap();
+        let a = [74, 45, 0, 0, 5];
+        let b = [74, 45, 0, 0, 6];
+        let names = Names {
+            faces: HashMap::from([
+                (ir.geometry.faces[0].id.as_str(), a.as_slice()),
+                (ir.geometry.faces[1].id.as_str(), b.as_slice()),
+            ]),
+            bodies: HashMap::new(),
+            producers: HashMap::from([(45, Producer::Feature(feature))]),
+            generators: HashMap::from([((45, 5), entity.clone())]),
+        };
+        let table = names.entries(&ir.geometry, &[ir.geometry.bodies[0].id.clone()], |_| true);
+        assert_eq!(table.len(), 2);
+        assert!(table.values().any(|entry| matches!(&entry.name,
+            Some(TopoName::Generated { generator: Some(Generator::SketchEntity(value)), index: None, .. }) if value == &entity)));
+        assert!(table.values().any(|entry| matches!(
+            &entry.name,
+            Some(TopoName::Generated {
+                generator: None,
+                index: Some(6),
+                ..
+            })
+        )));
+    }
 }

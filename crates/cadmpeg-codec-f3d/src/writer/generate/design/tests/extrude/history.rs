@@ -1604,3 +1604,60 @@ fn a_history_true_write_keeps_a_name_carried_by_its_cap_group() {
         .iter()
         .any(|tag| { tag.token.as_str() == "1" && tag.design_references == [301] }));
 }
+
+#[test]
+fn a_history_true_write_keeps_sldprt_unresolved_side_names() {
+    use cadmpeg_ir::design::names::{GenerationRole, NameEntry, NameKind, TopoName};
+    use cadmpeg_ir::design::refs::EntityRef;
+
+    let (mut ir, _) = with_a_second_extrude(Boolean::NewBody);
+    let mut cube = cube_evaluation(&ir);
+    let id = cube.id.clone();
+    let delta = &mut cube.content.as_mut().expect("stored state").delta;
+    let faces = delta
+        .records
+        .faces
+        .iter()
+        .filter(|face| {
+            !face.id.as_str().ends_with("#bottom") && !face.id.as_str().ends_with("#top")
+        })
+        .map(|face| face.id.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(faces.len(), 4);
+    for (at, face) in faces.iter().enumerate() {
+        delta.names.insert(
+            EntityRef::Face(face.clone()),
+            Some(NameEntry {
+                name: Some(TopoName::Generated {
+                    kind: NameKind::Face,
+                    feature: FeatureId::mint(EXTRUDE).unwrap(),
+                    role: Some(GenerationRole::Side),
+                    generator: None,
+                    index: Some(u32::try_from(at).unwrap()),
+                }),
+                native: None,
+            }),
+        );
+    }
+    ir.design.evaluations.push(cube);
+    let (report, decoded, _) = write_bytes_as(&ir, MissingStateForm::HistoryTrue);
+    assert!(!decoded.design.evaluations.is_empty());
+    for face in faces {
+        assert!(
+            !report.losses.iter().any(|loss| {
+                loss.code == F3dLossCode::WriterDesignRecordOmitted.kind()
+                    && loss.message.contains(id.as_str())
+                    && loss.message.contains(face.as_str())
+            }),
+            "{:#?}",
+            report.losses
+        );
+    }
+    let native = f3d_native(&decoded);
+    for token in ["3", "4", "5", "6"] {
+        assert!(native
+            .persistent_subentity_tags
+            .iter()
+            .any(|tag| { tag.token.as_str() == token && tag.design_references == [301] }));
+    }
+}

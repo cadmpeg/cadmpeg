@@ -496,3 +496,29 @@ fn unresolved_path_reports_unknown_class_and_incomplete_path() {
         ["component path does not have four face entries"]
     );
 }
+
+#[test]
+fn unstated_generator_is_removed_before_path_reporting() {
+    let classes = SurfaceClasses::for_test(0x814e, 0x814b);
+    let generators = SideGenerators::default()
+        .with_face(45, 4, entity("four"))
+        .retain_stated(|_| false);
+    let edge = path([(0x814e, 4), (0x814b, 0), (0x814b, 1), (0x814b, 0)]);
+    assert_eq!(
+        generators.unresolved_components(&edge, &classes, 45),
+        ["component 0: side face 4 has no unique sketch generator"]
+    );
+    assert!(generators.into_stated(|_| true).is_empty());
+}
+
+#[test]
+fn four_face_entries_with_references_report_references() {
+    let classes = SurfaceClasses::for_test(0x814e, 0x814b);
+    let generators = SideGenerators::default().with_face(45, 4, entity("four"));
+    let mut edge = path([(0x814e, 4), (0x814b, 0), (0x814b, 1), (0x814b, 0)]);
+    edge.references.push(edge.components.clone());
+    assert_eq!(
+        generators.unresolved_components(&edge, &classes, 45),
+        ["component path carries edge references"]
+    );
+}
