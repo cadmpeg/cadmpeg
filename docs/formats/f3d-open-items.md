@@ -4340,3 +4340,15 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 **Conflict.** None.
 
 **Note.** The decoder names the feature with the kind spelling directly followed by the ordinal and charges `feature.construction-name-composed`.
+
+### DR-1196. Hole and Thread suppression flags that disagree
+
+**Question.** Which suppression state is live when a two-member reciprocal Hole tail and its Thread member disagree?
+
+**Known.** `f3d.md` §3.1 "A Hole scope can have a reciprocal tail" gives the two-member tail. Its first suppression flag is the Hole state and its second suppression flag is the Thread state. The 88-byte Thread companion tail stores its own suppression flag. The two Thread flags store the same value when both records are consistent. Two disagreements have no settled reading: a first flag `1` with a second flag `0`, which states a suppressed Hole with a live Thread on it, and a second Hole flag that differs from the suppression state of the Thread scope it names.
+
+**Need.** Save a Hole with a Thread, then suppress only the Hole, then suppress only the Thread, and compare both flags of the Hole tail and the Thread companion flag in each save.
+
+**Conflict.** None.
+
+**Note.** The decoder reads the Hole as suppressed for first flag `1` with second flag `0` and charges `feature.hole-suppression-conflict`. It reads a Thread scope that stores its own suppression state by that state and charges `feature.thread-suppression-conflict` when the Hole tail stores a different Thread flag. A Thread scope with no stored state takes the second Hole flag. A second flag whose Thread member names no decoded Thread scope is charged `feature.thread-suppression-unbound`.

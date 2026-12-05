@@ -318,5 +318,23 @@ fn reciprocal_hole_suppression_reaches_the_projected_feature() {
         } else {
             assert!(conflicts.is_empty());
         }
+
+        // The design holds no scope for Thread record 100, so its stored flag
+        // has no Thread feature to reach.
+        let unbound = losses
+            .iter()
+            .filter(|loss| loss.code == F3dLossCode::FeatureThreadSuppressionUnbound.kind())
+            .collect::<Vec<_>>();
+        if threaded {
+            let [loss] = unbound.as_slice() else {
+                panic!("one unbound Thread flag");
+            };
+            assert!(loss.message.contains(&format!(
+                "Thread suppression flag {second} at byte {} for record 100",
+                tail_at + 73 + 11,
+            )));
+        } else {
+            assert!(unbound.is_empty());
+        }
     }
 }

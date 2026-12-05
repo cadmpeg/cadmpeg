@@ -1036,6 +1036,7 @@ pub(crate) fn decode_parameter_scopes_for(
             &mut losses,
         );
         bind_axial_assembly_operand_targets(bytes, &records, &mut out[stream_scope_start..])?;
+        bind_reciprocal_hole_thread_suppression(bytes, &mut out[stream_scope_start..], &mut losses);
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));
     out.dedup_by(|a, b| a.id == b.id);
@@ -2837,11 +2838,68 @@ fn reciprocal_hole_suppression_loss(
     // A Thread stored with a live Hole is its own suppression state; a live
     // Thread under a suppressed Hole is the conflict.
     (if threaded { first == 1 && second == 0 } else { first != second }).then(|| {
+        let thread = if threaded {
+            " The Thread member keeps its own suppression state."
+        } else {
+            ""
+        };
         crate::loss::F3dLossCode::FeatureHoleSuppressionConflict.note(format!(
-            "Hole scope {} stores suppression flags {first} at byte {first_at} and {second} at byte {second_at}. Read the Hole as suppressed.",
+            "Hole scope {} stores suppression flags {first} at byte {first_at} and {second} at byte {second_at}. Read the Hole as suppressed.{thread}",
             scope.id,
         ))
     })
+}
+
+/// Gives each Thread member of a reciprocal Hole tail the Thread flag of that
+/// tail when the Thread scope stores no suppression of its own, and notes a
+/// Thread flag that disagrees with the Thread scope or names no Thread scope.
+fn bind_reciprocal_hole_thread_suppression(
+    bytes: &[u8],
+    scopes: &mut [DesignParameterScope],
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
+    let members = scopes
+        .iter()
+        .filter(|scope| scope.companion_suppressed.is_some())
+        .filter_map(|hole| {
+            let reference_at =
+                usize::try_from(hole.reciprocal_hole_thread_reference_offset()?).ok()?;
+            let thread = super::shared_frames::marked_record_reference(bytes, reference_at)?;
+            let [_, (flag_at, flag)] = reciprocal_hole_flags(bytes, hole)?;
+            Some((hole.id.clone(), thread, flag_at, flag == 1))
+        })
+        .collect::<Vec<_>>();
+    for (hole, thread, flag_at, suppressed) in members {
+        let mut bound = false;
+        for scope in scopes.iter_mut().filter(|scope| {
+            scope.kind() == scope::DesignFeatureKind::Thread && scope.record_index == thread
+        }) {
+            bound = true;
+            match scope.stored_suppression() {
+                None => {
+                    scope.companion_suppressed = Some(crate::records::identity::Located {
+                        value: suppressed,
+                        offset: flag_at,
+                    });
+                }
+                Some(own) if own != suppressed => losses.push(
+                    crate::loss::F3dLossCode::FeatureThreadSuppressionConflict.note(format!(
+                        "Thread scope {} stores suppression {} and Hole scope {hole} stores Thread suppression flag {} at byte {flag_at}. Read the Thread by its own state.",
+                        scope.id,
+                        u8::from(own),
+                        u8::from(suppressed),
+                    )),
+                ),
+                Some(_) => {}
+            }
+        }
+        if !bound {
+            losses.push(crate::loss::F3dLossCode::FeatureThreadSuppressionUnbound.note(format!(
+                "Hole scope {hole} stores Thread suppression flag {} at byte {flag_at} for record {thread}, which has no decoded Thread scope.",
+                u8::from(suppressed),
+            )));
+        }
+    }
 }
 
 fn exact_typed_canvas_scope_tail(tail: &[u8]) -> bool {
