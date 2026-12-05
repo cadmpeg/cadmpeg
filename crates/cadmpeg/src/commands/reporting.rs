@@ -647,6 +647,7 @@ mod tests {
             cadmpeg_registry::Format::Cadir,
             &crate::application::transcoder::ResolvedDestination::File(destination.clone()),
             &crate::application::document::LoadOrigin::Neutral,
+            None,
         )
         .unwrap();
         assert!(!destination.exists());
@@ -780,7 +781,6 @@ mod tests {
                 entity: Some("e1".into()),
                 related: Vec::new(),
             }],
-            losses: Vec::new(),
         };
         let mut out = Vec::new();
         super::print_check_report(&mut out, &report).unwrap();

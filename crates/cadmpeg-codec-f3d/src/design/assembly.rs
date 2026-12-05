@@ -2518,8 +2518,7 @@ mod tests {
             crate::test_support::loss_codes(&independent.losses),
             [crate::loss::F3dLossCode::AssemblyJointActivationAssumed.kind()]
         );
-        let validation =
-            cadmpeg_ir::validate_neutral(&cadmpeg_ir::CadIr::empty(), refused.losses).unwrap();
+        let validation = cadmpeg_ir::validate_neutral(&cadmpeg_ir::CadIr::empty()).unwrap();
         assert!(validation.is_ok(), "{validation:#?}");
 
         reference.id = "f3d:xref:reference#1".to_owned();

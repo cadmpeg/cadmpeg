@@ -584,15 +584,14 @@ fn a_part_cut_by_its_resource_ceiling_is_undecoded() {
     let arena = DecodeArena::new();
     let (ctx, root) =
         DecodeContext::from_root_bytes(SOURCE, &arena, &DecodePolicy::default()).expect("root");
-    let limit = cadmpeg_core::decode::ResourceLimit {
-        dimension: ResourceDimension::RetainedBytes,
-        reason: cadmpeg_core::decode::ResourceFailure::BudgetExceeded,
-        scope: LimitScope::Part,
-        limit: 1,
-        used: 1,
-        additional: 1,
-        operation: "a part's records",
-    };
+    let limit = cadmpeg_core::decode::ResourceLimit::budget_exceeded(
+        ResourceDimension::RetainedBytes,
+        1,
+        1,
+        1,
+        "a part's records",
+    )
+    .with_scope(LimitScope::Part);
     let given_up = ctx
         .give_up_part(
             Part::new("synthetic", "record", root, [ArenaClass::Model]),

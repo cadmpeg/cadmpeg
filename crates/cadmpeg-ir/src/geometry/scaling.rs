@@ -18,8 +18,8 @@ use super::{
     InlineCurve, InlineSurface, PlacedCurve, PlacedSurface, SolvedCurveGeometry,
     SolvedSurfaceGeometry,
 };
-use crate::features::geometry::FinitePoint3;
 use crate::scalar::{NonZeroLength, PositiveLength, PositiveReal};
+use crate::units::FinitePoint3;
 
 /// A unit scaling that a solved carrier refuses.
 #[derive(Debug, Clone, PartialEq)]

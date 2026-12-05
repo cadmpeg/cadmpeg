@@ -9,14 +9,14 @@ mod tests;
 use std::collections::HashMap;
 
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::units::Quantity;
-use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 
 use crate::design::dimensions::frame_readings;
 use crate::design::feature_project::axis_bindings::{AxisBinding, AxisBindings};
-use crate::design::features::Ordinals;
+use crate::design::feature_project::scope_order::ScopeOrder;
 use crate::ids::{self, native_stream};
 use crate::loss::F3dLossCode;
 use crate::records::dimensions::{
@@ -85,7 +85,7 @@ pub(crate) struct Inputs<'a> {
     pub(crate) parameters: &'a [DesignParameter],
     pub(crate) owners: &'a [DesignParameterOwner],
     pub(crate) scopes: &'a [DesignParameterScope],
-    pub(crate) ordinals: Ordinals<'a>,
+    pub(crate) ordinals: ScopeOrder<'a>,
     pub(crate) annotation_frames: &'a [DesignDimensionAnnotationFrame],
     pub(crate) presentation_frames: &'a [DesignDimensionPresentationFrame],
 }
@@ -182,10 +182,15 @@ pub(crate) fn read(
         let Some(stream) = native_stream(&scope.id) else {
             continue;
         };
-        if let Some(ordinal) = inputs.ordinals.get(&(stream, scope.record_index)) {
+        if let Some(ordinal) = inputs.ordinals.positions.get(&(stream, scope.record_index)) {
             let feature = ids::neutral_feature_id(scope);
             features.insert((stream, scope.record_index), feature.clone());
             feature_order.insert(feature, *ordinal);
+        }
+    }
+    for (&(stream, envelope), &origin) in &inputs.ordinals.datum_envelopes {
+        if let Some(feature) = features.get(&(stream, origin)).cloned() {
+            features.entry((stream, envelope)).or_insert(feature);
         }
     }
     let owners = inputs
