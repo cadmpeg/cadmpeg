@@ -103,7 +103,7 @@ Profiles and scoring rules live in [docs/format-support.md](docs/format-support.
 input file -> container decoder -> format decoder -> CADIR -> validator -> exporter -> output + reports
 ```
 
-- [CADIR version 11](docs/cad-ir.md) and [specification](docs/cadir-v11.md)
+- [CADIR version 12](docs/cad-ir.md) and [specification](docs/cadir-v12.md)
 - [Upgrading from CADIR 10](docs/upgrading-to-cadir-11.md)
 - [Architecture](docs/architecture.md)
 - [Format support](docs/format-support.md)

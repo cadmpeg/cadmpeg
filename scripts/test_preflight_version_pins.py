@@ -3,6 +3,7 @@
 """Tests for version pins outside generated goldens."""
 
 import importlib.util
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -20,9 +21,11 @@ class VersionPins(harness.FixtureCase):
         version = "crates/cadmpeg-ir/src/document.rs"
         golden = "crates/example/tests/golden/result.json"
         report = "scripts/report-input.json"
+        old_version = "11"
+        old_document = json.dumps({"ir_version": old_version}) + "\n"
         self.repo.commit({version: 'pub const IR_VERSION: &str = "11";\n',
-                          golden: '{"ir_version": "11"}\n',
-                          report: '{"ir_version": "11"}\n'})
+                          golden: old_document,
+                          report: old_document})
         self.repo.branch()
         head = self.repo.commit({version: 'pub const IR_VERSION: &str = "12";\n',
                                  golden: '{"ir_version": "12"}\n'})
