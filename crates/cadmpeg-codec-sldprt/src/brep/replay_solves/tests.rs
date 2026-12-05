@@ -81,12 +81,14 @@ fn chart_key_records_shared_support_state_independently_of_allocation() {
     let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
     let surface = SurfaceGeometry::Solved(plane());
     let spine = line();
+    let solved_spines = SolvedSpines::default();
     let blend = || {
         BlendGeometry::new(
             &ctx,
             &spine,
             [vec![Side::Surface(&surface)], vec![Side::Surface(&surface)]],
             1.0,
+            &solved_spines,
         )
         .unwrap()
     };
