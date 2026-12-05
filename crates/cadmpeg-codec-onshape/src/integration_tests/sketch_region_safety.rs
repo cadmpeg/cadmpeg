@@ -7,7 +7,7 @@ use crate::test_support::fixture;
 use crate::test_support::review::{decode, design_operation, edit, members, validate};
 
 /// The blend feature of the plate fixture as `kind`, with the edge ids `ids`.
-fn blend(kind: &str, ids: Value) -> Vec<u8> {
+fn blend(kind: &str, ids: &Value) -> Vec<u8> {
     edit(&fixture("plate-fillet"), |path, response| {
         if path.ends_with("features.json") {
             let feature = &mut response["features"][2];
@@ -24,19 +24,15 @@ fn blend(kind: &str, ids: Value) -> Vec<u8> {
     })
 }
 
-/// The design-layer losses that refuse the typed operation of `Corner round`
-/// for `reason`.
+/// Check the history loss that covers the design refusal.
 fn refusals(result: &cadmpeg_ir::codec::DecodeResult, reason: &str) -> usize {
-    let message = format!(
-        "{reason}; the design states the stored parameters that have a value; subject: Corner round"
-    );
+    let message = format!("{reason}; kept the final STEP geometry; subject: Corner round");
     result
         .report()
         .losses
         .iter()
         .filter(|loss| {
-            loss.code.to_string() == "onshape/history.design-operation-unresolved"
-                && loss.message == message
+            loss.code.to_string() == "onshape/history.not-supported" && loss.message == message
         })
         .count()
 }
@@ -55,11 +51,11 @@ fn absence_losses(result: &cadmpeg_ir::codec::DecodeResult) -> usize {
 
 #[test]
 fn fillet_edges_outside_the_rollback_state_refuse_the_typed_operation() {
-    let result = decode(&blend("fillet", json!(["upright", "unavailable-edge"])));
+    let result = decode(&blend("fillet", &json!(["upright", "unavailable-edge"])));
     assert_eq!(
         refusals(
             &result,
-            "fillet edges are absent at this feature's rollback index: unavailable-edge"
+            "deterministic edges id unavailable-edge is absent at this feature's rollback index"
         ),
         1,
         "{:?}",
@@ -72,11 +68,11 @@ fn fillet_edges_outside_the_rollback_state_refuse_the_typed_operation() {
 
 #[test]
 fn chamfer_edges_outside_the_rollback_state_refuse_the_typed_operation() {
-    let result = decode(&blend("chamfer", json!(["upright", "unavailable-edge"])));
+    let result = decode(&blend("chamfer", &json!(["upright", "unavailable-edge"])));
     assert_eq!(
         refusals(
             &result,
-            "chamfer edges are absent at this feature's rollback index: unavailable-edge"
+            "deterministic edges id unavailable-edge is absent at this feature's rollback index"
         ),
         1,
         "{:?}",
@@ -89,7 +85,7 @@ fn chamfer_edges_outside_the_rollback_state_refuse_the_typed_operation() {
 
 #[test]
 fn a_repeated_fillet_edge_refuses_the_typed_operation() {
-    let result = decode(&blend("fillet", json!(["upright", "upright"])));
+    let result = decode(&blend("fillet", &json!(["upright", "upright"])));
     assert_eq!(
         refusals(&result, "a deterministic selection repeats an id"),
         1,
