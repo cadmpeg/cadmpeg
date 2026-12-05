@@ -2362,7 +2362,13 @@ fn build_ir(
     )?;
     retention.give_up(history_given_up);
     let (mut lanes, exact_profiles, mark_owners, mark_spans, configuration_maps, walked_patterns) =
-        crate::resolved_features::assembly::lanes(ctx, scan, &mut annotations, &mut pmi_losses)?;
+        crate::resolved_features::assembly::lanes(
+            ctx,
+            scan,
+            &mut annotations,
+            &mut pmi_losses,
+            &mut histories,
+        )?;
     let stored_marks = if part && !geometry_only {
         crate::rollback::stored_marks(ctx, scan, &lanes, !solid)?
     } else {
