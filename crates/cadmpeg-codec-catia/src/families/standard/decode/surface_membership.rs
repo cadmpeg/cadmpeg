@@ -256,6 +256,9 @@ type HomogeneousPatch = Vec<Vec<[f64; 4]>>;
 /// Subdivisions examined before a bound that cannot separate the point
 /// defers to the witness search.
 const EXCLUSION_NODE_LIMIT: usize = 512;
+/// Bezier controls a surface may decompose into before its membership defers
+/// to the witness search, which allocates nothing per pole.
+const EXCLUSION_CONTROL_LIMIT: usize = 1 << 16;
 /// Subdivision depth at which a patch still within tolerance defers to the
 /// witness search.
 const EXCLUSION_MAX_DEPTH: u32 = 16;
@@ -393,6 +396,16 @@ fn homogeneous_patches(surface: &NurbsSurface) -> Option<Vec<HomogeneousPatch>> 
     }
     let u_degree = usize::try_from(surface.u_degree()).ok()?;
     let v_degree = usize::try_from(surface.v_degree()).ok()?;
+    let spans = |knots: &[f64]| knots.windows(2).filter(|pair| pair[0] < pair[1]).count();
+    let controls = spans(surface.u_knots())
+        .checked_mul(spans(surface.v_knots()))?
+        .checked_mul(u_degree.checked_add(1)?)?
+        .checked_mul(v_degree.checked_add(1)?)?;
+    if controls > EXCLUSION_CONTROL_LIMIT
+        || surface.u_count().checked_mul(surface.v_count())? > EXCLUSION_CONTROL_LIMIT
+    {
+        return None;
+    }
     let grid: Vec<Vec<[f64; 4]>> = match surface.pole_grid() {
         NurbsPoleGrid::Polynomial { rows } => rows
             .iter()
@@ -586,6 +599,37 @@ mod tests {
                 Point3::new(1.5, 0.5, 0.2)
             ));
         });
+    }
+
+    #[test]
+    fn oversized_surface_defers_to_the_witness_search() {
+        let side = 257_u16;
+        let knots: Vec<f64> = std::iter::once(0.0)
+            .chain((0..side).map(f64::from))
+            .chain(std::iter::once(f64::from(side - 1)))
+            .collect();
+        let surface = NurbsSurface::from_lanes(
+            NurbsSurfaceAxis::new(1, knots.clone(), false),
+            NurbsSurfaceAxis::new(1, knots, false),
+            NurbsSurfaceLanes::new(
+                (0..side)
+                    .map(|u| {
+                        (0..side)
+                            .map(|v| Point3::new(f64::from(u), f64::from(v), f64::from(u % 2)))
+                            .collect()
+                    })
+                    .collect(),
+                None,
+            ),
+            false,
+        )
+        .expect("large ridged sheet");
+        // Off the sheet, yet only a decomposition the size limit forbids
+        // could prove it.
+        assert!(!nurbs_surface_excludes_point(
+            &surface,
+            Point3::new(0.5, 0.5, 0.9)
+        ));
     }
 
     #[test]
