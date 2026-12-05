@@ -13,6 +13,7 @@ pub(super) fn records(
 ) {
     if data.pm_dc_sheet_metal_styles.is_empty()
         && data.pm_dc_sheet_metal_flanges.is_empty()
+        && data.pm_dc_sheet_metal_faces.is_empty()
         && data.pm_app_sheet_metal_unfold_rules.is_empty()
         && data.pm_app_sheet_metal_unfold_selections.is_empty()
     {
@@ -31,6 +32,13 @@ pub(super) fn records(
             .iter()
             .map(|r| (r.identity.segment_token.as_str(), r.identity.record_ordinal)),
         "Inventor sheet-metal flange",
+    );
+    unique(
+        findings,
+        data.pm_dc_sheet_metal_faces
+            .iter()
+            .map(|r| (r.identity.segment_token.as_str(), r.identity.record_ordinal)),
+        "Inventor sheet-metal face",
     );
     unique(
         findings,
@@ -80,7 +88,11 @@ pub(super) fn records(
             ));
         }
     }
-    for flange in &data.pm_dc_sheet_metal_flanges {
+    for flange in data
+        .pm_dc_sheet_metal_flanges
+        .iter()
+        .chain(&data.pm_dc_sheet_metal_faces)
+    {
         if !crate::feature::sheet_metal::flange::valid(flange, |ordinal| {
             raw.get(&(flange.identity.segment_token.as_str(), ordinal))
                 .copied()

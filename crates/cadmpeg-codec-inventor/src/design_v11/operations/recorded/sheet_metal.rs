@@ -24,17 +24,10 @@ pub(super) fn kind(
 ) -> Projected<sheet::SheetMetalKind> {
     Ok(match operation {
         Operation::Contour { .. } => contour(operation, sketches)?,
-        // The wall of an attached plate leaves out the edges it attaches to.
         Operation::Wall {
             profile,
             thickness,
             side,
-        }
-        | Operation::AttachedPlate {
-            profile,
-            thickness,
-            side,
-            ..
         } => sheet::SheetMetalKind::Wall {
             profile: selections::state_profile(Some(profile), sketches)?,
             thickness: Some(Dimension::Literal(*thickness)),
@@ -44,14 +37,58 @@ pub(super) fn kind(
             }),
             rule: None,
         },
-        Operation::Bend(_) => {
-            return Err(
-                "the attached bend stores plate, relief, and transition operands outside the v11 bend contract",
-            )
+        Operation::AttachedPlate {
+            profile,
+            thickness,
+            side,
+            attachment,
+        } => {
+            let profile = selections::state_profile(Some(profile), sketches)?;
+            if matches!(
+                attachment,
+                crate::feature::operation::operands::EdgeRead::Native(_)
+            ) {
+                return Ok(sheet::SheetMetalKind::Wall {
+                    profile,
+                    thickness: Some(Dimension::Literal(*thickness)),
+                    side: Some(match side {
+                        PlateSide::Forward => sheet::NormalSide::Along,
+                        PlateSide::Reverse => sheet::NormalSide::Against,
+                    }),
+                    rule: None,
+                });
+            }
+            if !matches!(
+                &profile.picks,
+                cadmpeg_ir::design::selection::Picks::Named(_)
+            ) {
+                return Err("the attached plate profile is unresolved");
+            }
+            sheet::SheetMetalKind::AttachedPlate {
+                profile,
+                thickness: Dimension::Literal(*thickness),
+                side: match side {
+                    PlateSide::Forward => sheet::NormalSide::Along,
+                    PlateSide::Reverse => sheet::NormalSide::Against,
+                },
+                attachment: attachment_edges(attachment)?,
+            }
         }
-        Operation::Corner { .. } => {
-            return Err("the unchanged corner effect has no v11 corner-break operation")
-        }
+        Operation::Bend(bend) => sheet::SheetMetalKind::AttachedBend {
+            plate: bend.plate.clone(),
+            attachment: attachment_edges(&bend.attachment)?,
+            inside_radius: Dimension::Literal(bend.inside_radius),
+            relief: sheet::AttachedRelief {
+                form: sheet::AttachedReliefForm::StyleDefault,
+                width: Dimension::Literal(bend.relief.width),
+                depth: Dimension::Literal(bend.relief.depth),
+                minimum_remnant: Dimension::Literal(bend.relief.minimum_remnant),
+                seam_gap: Dimension::Literal(bend.relief.seam_gap),
+            },
+            transition_form: sheet::TransitionForm::StyleDefault,
+            transition_radius: Dimension::Literal(bend.transition),
+        },
+        Operation::Corner { bend } => sheet::SheetMetalKind::UnchangedCorner { bend: bend.clone() },
         Operation::Unfold { stationary, bends } => sheet::SheetMetalKind::Unfold {
             fixed: Some(selections::native(stationary)?),
             bends: Some(sheet::BendSet::Selected(selections::native(bends)?)),
@@ -128,4 +165,47 @@ fn contour(operation: &Operation, sketches: SketchData<'_>) -> Projected<sheet::
         vertex_bends: Vec::new(),
         rule: None,
     })
+}
+
+fn attachment_edges(
+    value: &crate::feature::operation::operands::EdgeRead,
+) -> Projected<cadmpeg_ir::design::selection::OrderedSelection> {
+    use crate::feature::operation::operands::EdgeRead;
+    use cadmpeg_ir::design::selection::NativeOwner;
+    let (items, native) = match value {
+        EdgeRead::Historical { edges, native } => (
+            edges
+                .iter()
+                .map(|edge| {
+                    let key = serde_json::to_string(&edge.id)
+                        .map_err(|_| "the historical attachment key is invalid")?;
+                    selections::named(&key, None)
+                })
+                .collect::<Projected<Vec<_>>>()?,
+            native,
+        ),
+        EdgeRead::Generated { edges, native } => (
+            edges
+                .iter()
+                .map(|edge| {
+                    selections::named(
+                        edge.local_id.as_str(),
+                        Some(NativeOwner::Feature(edge.feature.clone())),
+                    )
+                })
+                .collect::<Projected<Vec<_>>>()?,
+            native,
+        ),
+        EdgeRead::Native(_) => return Err("the attachment edges are unresolved"),
+    };
+    if items.is_empty() {
+        return Err("the attachment edges are empty");
+    }
+    let mut selection = selections::selection(items)?;
+    selection.native = Some(
+        vec![native.clone()]
+            .try_into()
+            .map_err(|_| "the attachment source is blank")?,
+    );
+    Ok(selection)
 }
