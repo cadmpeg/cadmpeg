@@ -199,7 +199,7 @@ fn the_flags_and_the_normal_of_a_decal_state_its_frame_and_its_mirror() {
         assert_eq!(*frame.x_axis.as_raw(), Vector3::new(x, 0.0, 0.0));
         assert_eq!(*frame.z_axis.as_raw(), Vector3::new(0.0, 0.0, z));
         assert_eq!(z, -normal);
-        let set = flags[1..].iter().any(|&byte| byte == 1);
+        let set = flags[1..].contains(&1);
         assert_eq!(orientation_notes(&stated), 1 + usize::from(set));
         assert_eq!(
             *frame.y_axis.as_raw(),
