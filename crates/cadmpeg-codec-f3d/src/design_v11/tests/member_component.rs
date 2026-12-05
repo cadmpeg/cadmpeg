@@ -4,7 +4,7 @@ use super::*;
 #[test]
 fn a_member_design_without_a_scope_is_held_by_the_nearest_member_that_places_it() {
     const OUTER: &str = "outer.f3d@";
-    let definitions = [
+    let mut definitions = [
         definition(
             "f3d:xref:product-definition#outer.f3d",
             Storage::Embedded,
@@ -26,6 +26,18 @@ fn a_member_design_without_a_scope_is_held_by_the_nearest_member_that_places_it(
             &["f3d:deep.f3d@brep:entity#1"],
         ),
     ];
+    let mut occurrences = Vec::new();
+    for index in 0..definitions.len() - 1 {
+        let id =
+            cadmpeg_ir::ids::OccurrenceId::mint(format!("f3d:model:occurrence#member-{index}"))
+                .unwrap();
+        definitions[index].occurrences.push(id.clone());
+        occurrences.push(cadmpeg_ir::products::Occurrence::new(
+            id,
+            definitions[index + 1].id.clone(),
+            None,
+        ));
+    }
     let placers = crate::design_v11::Placers::new(&definitions);
     let scopes = BTreeMap::from([(String::new(), 0_u8), (OUTER.to_owned(), 0)]);
     assert_eq!(crate::design_v11::host(&scopes, &placers, OUTER), OUTER);
@@ -44,16 +56,25 @@ fn a_member_design_without_a_scope_is_held_by_the_nearest_member_that_places_it(
     );
 
     let scopes = BTreeMap::from([
-        (String::new(), (crate::tree::file_root_id(), ())),
+        (
+            String::new(),
+            (
+                crate::tree::file_root_id(),
+                crate::design_v11::timeline::Projected::default(),
+            ),
+        ),
         (
             OUTER.to_owned(),
             (
                 ProductDefinitionId::mint("f3d:xref:product-definition#outer.f3d").unwrap(),
-                (),
+                crate::design_v11::timeline::Projected::default(),
             ),
         ),
     ]);
-    let spans = crate::design_v11::span(&definitions, &placers, &scopes);
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    ir.model.product_definitions.extend(definitions);
+    ir.model.occurrences.extend(occurrences);
+    let spans = crate::design_v11::span(&mut ir, &scopes);
     assert!(spans[OUTER]
         .bodies
         .contains(&BodyId::mint("f3d:deep.f3d@brep:entity#1").unwrap()));
@@ -90,16 +111,23 @@ fn a_group_scope_excludes_unreachable_member_bodies() {
     };
     let mut projected = super::super::timeline::Projected::default();
     crate::test_support::with_decode_context(|ctx| {
-        super::super::sketch::hold(ctx, "member.f3d@", vec![feature], &mut projected)
+        super::super::sketch::hold(
+            ctx,
+            "member.f3d@",
+            vec![feature],
+            &[],
+            &Default::default(),
+            &mut projected,
+            &mut Vec::new(),
+        )
     })
     .unwrap();
     let scopes = BTreeMap::from([(
         "member.f3d@".to_owned(),
         (ProductDefinitionId::mint(member).unwrap(), projected),
     )]);
-    let placers = super::super::Placers::new(&ir.model.product_definitions);
     let mut losses = Vec::new();
-    let mut spans = super::super::span(&ir.model.product_definitions, &placers, &scopes);
+    let mut spans = super::super::span(&mut ir, &scopes);
     super::super::restrict_group_spans(&ir, &HashMap::new(), &scopes, &mut spans, &mut losses);
     assert_eq!(scopes.len(), 1);
     assert!(spans["member.f3d@"].bodies.is_empty());
@@ -122,13 +150,20 @@ fn a_group_scope_with_its_own_bodies_is_retained() {
     )];
     let mut projected = super::super::timeline::Projected::default();
     crate::test_support::with_decode_context(|ctx| {
-        super::super::sketch::hold(ctx, "", Vec::new(), &mut projected)
+        super::super::sketch::hold(
+            ctx,
+            "",
+            Vec::new(),
+            &[],
+            &Default::default(),
+            &mut projected,
+            &mut Vec::new(),
+        )
     })
     .unwrap();
     let scopes = BTreeMap::from([(String::new(), (root, projected))]);
-    let placers = super::super::Placers::new(&ir.model.product_definitions);
     let mut losses = Vec::new();
-    let mut spans = super::super::span(&ir.model.product_definitions, &placers, &scopes);
+    let mut spans = super::super::span(&mut ir, &scopes);
     super::super::restrict_group_spans(&ir, &HashMap::new(), &scopes, &mut spans, &mut losses);
     assert_eq!(scopes.len(), 1);
     assert!(losses.is_empty());
@@ -151,12 +186,19 @@ fn a_root_group_excludes_unplaced_member_bodies() {
     ];
     let mut projected = super::super::timeline::Projected::default();
     crate::test_support::with_decode_context(|ctx| {
-        super::super::sketch::hold(ctx, "", Vec::new(), &mut projected)
+        super::super::sketch::hold(
+            ctx,
+            "",
+            Vec::new(),
+            &[],
+            &Default::default(),
+            &mut projected,
+            &mut Vec::new(),
+        )
     })
     .unwrap();
     let scopes = BTreeMap::from([(String::new(), (root, projected))]);
-    let placers = super::super::Placers::new(&ir.model.product_definitions);
-    let mut spans = super::super::span(&ir.model.product_definitions, &placers, &scopes);
+    let mut spans = super::super::span(&mut ir, &scopes);
     let mut losses = Vec::new();
     super::super::restrict_group_spans(&ir, &HashMap::new(), &scopes, &mut spans, &mut losses);
     assert!(spans[""].bodies.is_empty());

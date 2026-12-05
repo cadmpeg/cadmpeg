@@ -312,7 +312,38 @@ jobs:
       - name: Match cargo's job count to the runner
         uses: ./.github/actions/cargo-job-count
 
+      - name: Fetch external Fusion history fixtures
+        continue-on-error: true
+        shell: bash
+        run: |
+          python3 - <<'PYTHON'
+          import hashlib
+          import os
+          from pathlib import Path
+          import subprocess
+          import tomllib
+
+          directory = Path(os.environ["RUNNER_TEMP"]) / "external-fixtures"
+          manifest = Path("crates/cadmpeg-codec-f3d/tests/golden/external-history-floors.toml")
+          for fixture in tomllib.loads(manifest.read_text())["fixture"]:
+              path = directory / fixture["name"]
+              try:
+                  directory.mkdir(parents=True, exist_ok=True)
+                  subprocess.run([
+                      "curl", "--fail", "--location", "--retry", "3",
+                      "--connect-timeout", "20", "--max-time", "180",
+                      fixture["url"], "--output", str(path),
+                  ], check=True)
+                  if hashlib.sha256(path.read_bytes()).hexdigest() != fixture["sha256"]:
+                      raise ValueError("SHA-256 mismatch")
+              except (OSError, subprocess.CalledProcessError, ValueError) as error:
+                  path.unlink(missing_ok=True)
+                  print(f"::warning::{fixture['name']}: {error}; external fixture skipped")
+          PYTHON
+
       - name: Unit and integration tests
+        env:
+          CADMPEG_EXTERNAL_FIXTURES: ${{ runner.temp }}/external-fixtures
         # Compile selected packages and their dependencies before running.
         # A separate `cargo build` step would repeat that compilation. The
         # memory line every 30 seconds stays in the log if the runner stops.

@@ -16375,6 +16375,17 @@ Parsed by:
 | 157 | 60 | `repeated_target` | `bytes[60]` | little | spec | A compact legacy external placement uses the 88-byte legacy target prefix. |
 | 217 | 1 | `identity_flag` | `u8` | little | spec | A compact legacy external placement uses the 88-byte legacy target prefix. |
 
+## `base_feature_typed_result_scope_tail`
+
+Spec §3.1 · layout: ordered slots (no stated byte offsets) · size: not stated
+
+The scope tail GUID starts 79 bytes before the reference count. The kind starts 63 bytes after the count.
+
+| # | Slot | Type | Endian | Src | Meaning |
+| -: | ---- | ---- | ------ | --- | ------- |
+| 0 | `guid_to_reference_count` | `bytes[79]` | little | spec | LP-UTF16 GUID and the bytes before the reference count. |
+| 1 | `reference_count_to_kind` | `bytes[63]` | little | spec | Reference count, one typed reference, and eight bytes. |
+
 ## Not tabulated
 
 | Area | Spec | Reason |

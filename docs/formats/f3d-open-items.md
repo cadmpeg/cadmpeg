@@ -2036,7 +2036,7 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Conflict.** None.
 
-**Note.** Result body links outside the scope's product definition remain native with `scope.output-owner-mismatch`. A body with changes after its last feature receives `feature.body-history-incomplete`; no feature states those changes. A last feature without a readable history state, a history without a state order, and a body whose slot is unread receive it too, and the note names an unread state. A body that no single decoded history holds receives no interval; it receives `feature.body-history-unread`, and the note states that changes after its last feature are not checked. When exactly one product definition lists the body, the note names it. Zero or several such definitions give `feature.body-history-owner-unresolved`, which states no owner or several owners. A tail made of geometry-unchanged transitions preserves the linked history. An interval to the bound head with unresolved body incidence or transition links receives the note.
+**Note.** Result body links outside the scope's product definition remain native with `scope.output-owner-mismatch`. A body with changes after its last feature receives `feature.body-history-incomplete`; no feature states those changes. A last feature without a readable history state, a history without a state order, and a body whose slot is unread receive it too, and the note names an unread state. A body that no single decoded history holds receives no interval; it receives `feature.body-history-unread`, and the note states that changes after its last feature are not checked. A last feature that places the final state does not cover an earlier interval between two states that features of the body place when an unplaced transition changes the body. That interval, from the earlier state to the changing state, receives `feature.body-history-incomplete` after the earlier feature. When exactly one product definition lists the body, the note names it. Zero or several such definitions give `feature.body-history-owner-unresolved`, which states no owner or several owners. A tail made of geometry-unchanged transitions preserves the linked history. An interval to the bound head with unresolved body incidence or transition links receives the note.
 
 ### DR-162. Component paths with two nested occurrence placements
 
@@ -4340,3 +4340,11 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 **Conflict.** None.
 
 **Note.** The decoder names the feature with the kind spelling directly followed by the ordinal and charges `feature.construction-name-composed`.
+
+### DR-1194. Straight edge parameter retention after vertex changes
+
+**Question.** Which writer operation retains a straight edge's stored parameters when an endpoint vertex moves along its carrier?
+
+**Known.** A straight edge stores ordered start and end vertex references, one explicit double parameter for each end, a curve reference, and a sense Boolean. A vertex stores a point reference. The straight carrier stores a base position and an unnormalized direction. The vertex projection bounds the neutral edge when its stored parameter disagrees and its point lies on the line within the tolerance in force.
+
+**Need.** Create a line-bounded body, split it, and move a split vertex along the same line. Save before and after each operation. Compare the edge parameters, vertex point references, point positions, and carrier directions across the state revisions.

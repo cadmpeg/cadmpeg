@@ -57279,3 +57279,24 @@ offset = 217
 type = "u8"
 source = "spec"
 anchor = "A compact legacy external placement uses the 88-byte legacy target prefix."
+
+[[record]]
+name = "base_feature_typed_result_scope_tail"
+kind = "slot"
+section = "3.1"
+anchor = "The ordinary result-body form also has an inline-typed spelling"
+note = "The scope tail GUID starts 79 bytes before the reference count. The kind starts 63 bytes after the count."
+
+[[record.field]]
+name = "guid_to_reference_count"
+type = "bytes[79]"
+source = "spec"
+note = "LP-UTF16 GUID and the bytes before the reference count."
+anchor = "The ordinary result-body form also has an inline-typed spelling"
+
+[[record.field]]
+name = "reference_count_to_kind"
+type = "bytes[63]"
+source = "spec"
+note = "Reference count, one typed reference, and eight bytes."
+anchor = "The ordinary result-body form also has an inline-typed spelling"

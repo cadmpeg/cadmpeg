@@ -31,6 +31,7 @@ pub(super) struct Target {
 /// The native records that the records of a stored state leave undecoded,
 /// and what their admission leaves unstated.
 pub(super) struct Source {
+    pub(super) projected_ends: usize,
     pub(super) unknowns: Vec<UnknownRecord>,
     pub(super) notes: Vec<Note>,
 }
@@ -73,6 +74,8 @@ pub(super) struct Stepper<'c> {
     names: &'c HashSet<&'c str>,
     /// The number of later targets that each wanted state is.
     uses: BTreeMap<Want, usize>,
+    revisions: BTreeMap<i64, HashMap<i64, i64>>,
+    revision_work: std::rc::Rc<cadmpeg_core::decode::WorkBudget>,
     head_records: Topology,
     empty: Topology,
     versions: Versions<'c>,
@@ -89,6 +92,10 @@ pub(super) struct Stepper<'c> {
 }
 
 impl Sink for Stepper<'_> {
+    fn revisions(&mut self, state: i64, revisions: HashMap<i64, i64>) {
+        self.revisions.insert(state, revisions);
+    }
+
     fn head(&mut self, records: Topology) {
         self.differs = super::ids(&records, None) != super::ids(self.current, Some(self.space));
         self.versions = Versions::new(&records, self.current);
@@ -128,6 +135,8 @@ impl<'c> Stepper<'c> {
             current,
             names,
             uses,
+            revisions: BTreeMap::new(),
+            revision_work: std::rc::Rc::new(cadmpeg_core::decode::WorkBudget::new(usize::MAX)),
             head_records: Topology::default(),
             empty: Topology::default(),
             versions: Versions::default(),
@@ -142,6 +151,13 @@ impl<'c> Stepper<'c> {
 
     /// Whether the record ids of the head differ from those of the
     /// history's space in the current geometry.
+    pub(super) fn set_revision_budget(
+        &mut self,
+        budget: std::rc::Rc<cadmpeg_core::decode::WorkBudget>,
+    ) {
+        self.revision_work = budget;
+    }
+
     pub(super) fn head_differs(&self) -> bool {
         self.differs
     }
@@ -174,14 +190,28 @@ impl<'c> Stepper<'c> {
                 },
             };
             let mut delta = StateDelta::default();
-            let stepped = step(
-                self.records(&self.previous.1),
-                self.records(&next),
-                &self.head_records,
-                self.current,
-                &self.versions,
-                &mut delta,
+            let revisions = RevisionDiff::between(
+                self.previous
+                    .0
+                    .as_ref()
+                    .and_then(|want| self.revisions.get(&want.state)),
+                target
+                    .as_ref()
+                    .and_then(|want| self.revisions.get(&want.state)),
+                self.head.and_then(|head| self.revisions.get(&head)),
+                &self.revision_work,
             );
+            let stepped = revisions.and_then(|revisions| {
+                step_with_revisions(
+                    self.records(&self.previous.1),
+                    self.records(&next),
+                    &self.head_records,
+                    self.current,
+                    &self.versions,
+                    &revisions,
+                    &mut delta,
+                )
+            });
             let change = match stepped {
                 Ok(()) => {
                     let source = match (&target, &next) {
@@ -199,6 +229,16 @@ impl<'c> Stepper<'c> {
                     self.pending.insert(want, Ok(*records));
                 }
             }
+            let head = self.head;
+            let previous = self.previous.0.as_ref().map(|want| want.state);
+            let uses = &self.uses;
+            self.revisions.retain(|state, _| {
+                Some(*state) == head
+                    || Some(*state) == previous
+                    || uses
+                        .iter()
+                        .any(|(want, count)| want.state == *state && *count > 0)
+            });
         }
     }
 
@@ -210,6 +250,7 @@ impl<'c> Stepper<'c> {
             }
         }
         Source {
+            projected_ends: state.projected_ends,
             unknowns: state.unknowns.clone(),
             notes: state.notes.clone(),
         }
@@ -285,7 +326,11 @@ fn version<'t, R: ArenaRecord + PartialEq>(
     positions: &HashMap<&str, (usize, usize)>,
     head: &[R],
     current: &'t [R],
+    revisions: &RevisionDiff,
 ) -> &'t R {
+    if RevisionDiff::contains(&revisions.historical, record.record_identity()) {
+        return record;
+    }
     match positions.get(record.record_identity()) {
         Some(&(held, found)) if head[held] == *record => &current[found],
         _ => record,
@@ -298,12 +343,13 @@ fn version<'t, R: ArenaRecord + PartialEq>(
 /// record that the blob's head holds as it is takes the current geometry's
 /// version. The error names a procedural construction of the change whose
 /// owner `after` does not state.
-pub(super) fn step(
+pub(super) fn step_with_revisions(
     before: &Topology,
     after: &Topology,
     head: &Topology,
     current: &Topology,
     versions: &Versions<'_>,
+    revisions: &RevisionDiff,
     delta: &mut StateDelta,
 ) -> Result<(), String> {
     macro_rules! diff {
@@ -315,10 +361,10 @@ pub(super) fn step(
             for record in &after.$field {
                 let id = record.record_identity();
                 kept.insert(id);
-                if earlier.get(id) == Some(&record) {
+                if earlier.get(id) == Some(&record) && !RevisionDiff::contains(&revisions.changed, id) {
                     continue;
                 }
-                let value = version(record, &versions.$field, &head.$field, &current.$field);
+                let value = version(record, &versions.$field, &head.$field, &current.$field, revisions);
                 delta.records.$field.push(value.clone());
             }
             for record in &before.$field {
@@ -329,7 +375,7 @@ pub(super) fn step(
         })*};
     }
     topology_arenas!(diff);
-    carry_owners(after, head, current, versions, delta)
+    carry_owners(after, head, current, versions, revisions, delta)
 }
 
 /// Adds to `delta` the owning surface or curve, from `after`, of each
@@ -340,6 +386,7 @@ fn carry_owners(
     head: &Topology,
     current: &Topology,
     versions: &Versions<'_>,
+    revisions: &RevisionDiff,
     delta: &mut StateDelta,
 ) -> Result<(), String> {
     let surfaces = owners_of(
@@ -360,7 +407,16 @@ fn carry_owners(
         ),
     })?
     .into_iter()
-    .map(|owner| version(owner, &versions.surfaces, &head.surfaces, &current.surfaces).clone())
+    .map(|owner| {
+        version(
+            owner,
+            &versions.surfaces,
+            &head.surfaces,
+            &current.surfaces,
+            revisions,
+        )
+        .clone()
+    })
     .collect::<Vec<_>>();
     let curves = owners_of(
         &delta.records.procedural_curves,
@@ -380,7 +436,16 @@ fn carry_owners(
         ),
     })?
     .into_iter()
-    .map(|owner| version(owner, &versions.curves, &head.curves, &current.curves).clone())
+    .map(|owner| {
+        version(
+            owner,
+            &versions.curves,
+            &head.curves,
+            &current.curves,
+            revisions,
+        )
+        .clone()
+    })
     .collect::<Vec<_>>();
     delta.records.surfaces.extend(surfaces);
     delta.records.curves.extend(curves);
@@ -439,4 +504,60 @@ fn owners_of<'t, P: ArenaRecord, R: ArenaRecord>(
         out.push(owner);
     }
     Ok(out)
+}
+
+#[derive(Default)]
+pub(super) struct RevisionDiff {
+    changed: HashSet<i64>,
+    historical: HashSet<i64>,
+}
+
+impl RevisionDiff {
+    pub(super) fn between(
+        before: Option<&HashMap<i64, i64>>,
+        after: Option<&HashMap<i64, i64>>,
+        head: Option<&HashMap<i64, i64>>,
+        budget: &cadmpeg_core::decode::WorkBudget,
+    ) -> Result<Self, String> {
+        let Some(after) = after else {
+            return Ok(Self::default());
+        };
+        if !budget.charge_by(after.len()) {
+            return Err("the state revision comparison work bound is reached".to_owned());
+        }
+        let mut diff = Self::default();
+        for (&slot, revision) in after {
+            if before.and_then(|table| table.get(&slot)) != Some(revision) {
+                diff.changed.insert(slot);
+            }
+            if head.and_then(|table| table.get(&slot)) != Some(revision) {
+                diff.historical.insert(slot);
+            }
+        }
+        Ok(diff)
+    }
+
+    fn contains(slots: &HashSet<i64>, id: &str) -> bool {
+        crate::history::body_closures::stable_ref(id).is_some_and(|slot| slots.contains(&slot))
+    }
+}
+
+#[cfg(test)]
+pub(super) fn step(
+    before: &Topology,
+    after: &Topology,
+    head: &Topology,
+    current: &Topology,
+    versions: &Versions<'_>,
+    delta: &mut StateDelta,
+) -> Result<(), String> {
+    step_with_revisions(
+        before,
+        after,
+        head,
+        current,
+        versions,
+        &RevisionDiff::default(),
+        delta,
+    )
 }

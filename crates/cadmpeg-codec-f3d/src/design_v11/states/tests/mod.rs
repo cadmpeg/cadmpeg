@@ -49,6 +49,7 @@ use super::{
 
 mod gaps_and_stops;
 mod native_carry;
+mod revision_changes;
 
 fn point(name: &str, x: f64) -> Point {
     Point::new(
@@ -244,7 +245,7 @@ fn project_without_blobs(design: &mut Design, tails: &Tails<'_>) -> Vec<LossNote
         fidelity: &fidelity,
     };
     let mut losses = Vec::new();
-    let carried = project(
+    let (carried, _) = project(
         &ctx,
         &mut design.ir,
         &sources,
@@ -526,6 +527,7 @@ fn walks(
                     .as_ref()
                     .map_err(Clone::clone)
                     .map(|records| StateRecords {
+                        projected_ends: records.projected_ends,
                         records: records.records.clone(),
                         unknowns: records.unknowns.clone(),
                         notes: records.notes.clone(),
@@ -553,6 +555,7 @@ fn want(state: i64, consumed: &[u64]) -> Want {
 
 fn records(records: Topology) -> StateRecords {
     StateRecords {
+        projected_ends: 0,
         records,
         unknowns: Vec::new(),
         notes: Vec::new(),
@@ -650,6 +653,7 @@ fn run_under(
     let mut stops = Vec::new();
     let mut marks = Marks::new();
     let mut reader = Reader {
+        projected_ends: 0,
         ctx: &ctx,
         ir: &design.ir,
         fidelity,
@@ -1457,6 +1461,7 @@ fn surface_state(bytes: Vec<u8>) -> (Design, Vec<Result<HistoryRead, String>>, U
         vec![(
             want(1, &[]),
             Ok(StateRecords {
+                projected_ends: 0,
                 records: Topology {
                     surfaces: vec![surface],
                     ..Topology::default()
@@ -1850,6 +1855,7 @@ fn an_admission_note_of_a_record_that_a_state_states_charges_a_loss_keyed_by_its
         curve: point(name, 0.0).id.as_str().to_owned(),
     };
     let state = StateRecords {
+        projected_ends: 0,
         notes: vec![note("own"), note("held")],
         ..records(points(vec![point("own", 1.0), point("held", 2.0)]))
     };
@@ -1945,4 +1951,23 @@ fn a_current_body_in_no_history_is_inherited_by_every_state_with_a_loss() {
         loss.message
     );
     assert!(inherited_bodies(&definition, &BTreeSet::new()).is_none());
+}
+
+/// A member scope reads the histories of the member's own document, not of
+/// the document whose xref table holds the member's `File` definition.
+#[test]
+fn a_member_scope_reads_the_histories_of_its_own_document() {
+    assert_eq!(super::history_prefix("f3d:model:component#root"), "");
+    assert_eq!(
+        super::history_prefix("f3d:xref:product-definition#part.f3d"),
+        "part.f3d@"
+    );
+    assert_eq!(
+        super::history_prefix("f3d:outer.f3d@xref:product-definition#inner.f3d"),
+        "inner.f3d@"
+    );
+    assert_eq!(
+        super::history_prefix("f3d:outer.f3d@model:component#part"),
+        "outer.f3d@"
+    );
 }

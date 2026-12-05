@@ -103,6 +103,7 @@ fn read_head(
         ctx,
         &blob(bytes),
         &super::HeadBodies {
+            prefix: "",
             current: &BTreeSet::new(),
             keys: &BTreeSet::new(),
         },
@@ -210,6 +211,7 @@ fn a_want_of_the_head_state_that_keeps_consumed_bodies_is_read() {
             ctx,
             &blob,
             &super::HeadBodies {
+                prefix: "",
                 current: &BTreeSet::new(),
                 keys: &BTreeSet::new(),
             },
