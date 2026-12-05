@@ -6,7 +6,7 @@ use crate::design_v11::body::tests::{
 };
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{
-    DesignFeatureKind, DesignScopePayload, DesignScopePayloadMut,
+    DesignFeatureKind, DesignParameterScope, DesignScopePayload, DesignScopePayloadMut,
 };
 use crate::records::feature::sheet_metal::DesignBaseFlangeOperation;
 use crate::records::sheet_metal_settings::DesignSheetMetalSettings;
@@ -21,8 +21,13 @@ const SETTINGS: u32 = 150;
 
 /// The settings record 150 of the scope, with rule record 160.
 fn settings(thickness: Option<f64>) -> DesignSheetMetalSettings {
+    settings_in(STREAM, thickness)
+}
+
+/// The settings record 150 of the scope in `stream`, with rule record 160.
+fn settings_in(stream: &str, thickness: Option<f64>) -> DesignSheetMetalSettings {
     let mut value = cadmpeg_core::json!({
-        "id": format!("{STREAM}:design-sheet-metal-settings#300"),
+        "id": format!("{stream}:design-sheet-metal-settings#300"),
         "record_index": SETTINGS,
         "byte_offset": 300,
         "paired_byte_offset": 400,
@@ -109,7 +114,16 @@ fn wall(document: &Document) -> (Stated, Vec<i64>) {
 }
 
 fn base_flange_document(read: bool) -> Document {
-    let mut scope = scope(DesignFeatureKind::BaseFlange);
+    base_flange_document_in(STREAM, read)
+}
+
+/// A base flange scope in `stream` whose stored thickness copy is 0.3 cm.
+fn base_flange_document_in(stream: &str, read: bool) -> Document {
+    let mut scope = DesignParameterScope::empty(
+        &format!("{stream}:design-parameter-scope#{SCOPE}"),
+        DesignFeatureKind::BaseFlange,
+        SCOPE,
+    );
     if read {
         let DesignScopePayloadMut::BaseFlange(slot) = scope.payload_mut() else {
             panic!("expected a base flange")
@@ -151,11 +165,12 @@ fn a_base_flange_states_its_profile_side_and_rule() {
 
 #[test]
 fn base_flange_rule_thickness_takes_precedence_over_the_scope_copy() {
-    for (thickness_cm, thickness_mm) in [(0.1, 1.0), (0.4, 4.0)] {
+    for (thickness_cm, thickness_mm) in [(0.1, 1.0), (0.3, 3.0), (0.4, 4.0)] {
         let mut document = base_flange_document(true);
         document.records.design_sheet_metal_settings = vec![settings(Some(thickness_cm))];
         let (stated, profile) = wall(&document);
         assert!(stated.complete());
+        assert!(stated.inexact().is_empty());
         assert_eq!(profile, [101]);
         assert!(matches!(&sheet(&stated).kind, SheetMetalKind::Wall {
             thickness: None,
@@ -172,6 +187,47 @@ fn base_flange_rule_thickness_takes_precedence_over_the_scope_copy() {
             assert_eq!(rules[0].thickness, length_mm(thickness_mm));
         });
     }
+}
+
+#[test]
+fn a_rule_thickness_that_no_length_represents_leaves_the_wall_its_own() {
+    let mut document = base_flange_document(true);
+    document.records.design_sheet_metal_settings = vec![settings(Some(1.0e308))];
+    let (stated, _) = wall(&document);
+    assert!(stated.noted(F3dLossCode::SheetThicknessUnruled));
+    assert!(stated.complete());
+    assert!(matches!(&sheet(&stated).kind, SheetMetalKind::Wall {
+        thickness,
+        rule: Some(rule),
+        ..
+    } if *thickness == length_mm(3.0) && *rule == rule_id()));
+    let definitions = BTreeMap::from([(String::new(), crate::tree::file_root_id())]);
+    crate::test_support::with_decode_context(|ctx| {
+        let mut losses = Vec::new();
+        let rules = rules(ctx, &document.records, &definitions, &mut losses).unwrap();
+        let [rule] = rules.as_slice() else {
+            panic!("expected one rule")
+        };
+        assert_eq!(rule.thickness, None);
+        assert!(matches!(losses.as_slice(), [loss]
+            if loss.code == F3dLossCode::SheetMetalRuleControlsNative.kind()
+                && loss.message.contains("its thickness")));
+    });
+}
+
+#[test]
+fn a_ruled_settings_record_without_a_resolved_rule_leaves_the_wall_its_own() {
+    const OTHER: &str = "f3d:Part@Design/BulkStream.dat";
+    let mut document = base_flange_document_in(OTHER, true);
+    document.records.design_sheet_metal_settings = vec![settings_in(OTHER, Some(0.2))];
+    let (stated, _) = wall(&document);
+    assert!(stated.noted(F3dLossCode::SheetThicknessUnruled));
+    assert!(stated.lost("the sheet-metal rule"));
+    assert!(!stated.lost("the thickness"));
+    assert!(
+        matches!(&sheet(&stated).kind, SheetMetalKind::Wall { thickness, rule: None, .. }
+        if *thickness == length_mm(3.0))
+    );
 }
 
 #[test]
