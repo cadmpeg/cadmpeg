@@ -12376,6 +12376,8 @@ Parsed by:
 
 Spec §Assembly operands · layout: byte offsets · size: 215 B
 
+Registered locator versions 4 and 5 share this exact null-construction matrix layout.
+
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/assembly.rs`
 
@@ -16374,6 +16376,142 @@ Parsed by:
 | 156 | 1 | `separator` | `u8` | little | spec | A compact legacy external placement uses the 88-byte legacy target prefix. · value `0` |
 | 157 | 60 | `repeated_target` | `bytes[60]` | little | spec | A compact legacy external placement uses the 88-byte legacy target prefix. |
 | 217 | 1 | `identity_flag` | `u8` | little | spec | A compact legacy external placement uses the 88-byte legacy target prefix. |
+
+## `assembly_ownerless_as_built_scope`
+
+Spec §Assembly operands · layout: byte offsets · size: 334 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/assembly.rs`
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/assembly_alignment.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 21 | 11 | `first_leading_reference` | `bytes[11]` | little | spec | An ownerless As-built scope |
+| 32 | 11 | `second_leading_reference` | `bytes[11]` | little | spec | An ownerless As-built scope |
+| 43 | 4 | `additional_owner_count` | `u32` | little | spec | An ownerless As-built scope |
+| 47 | 4 | `locator_count` | `u32` | little | spec | An ownerless As-built scope |
+| 51 | 11 | `first_locator_reference` | `bytes[11]` | little | spec | An ownerless As-built scope |
+| 62 | 11 | `second_locator_reference` | `bytes[11]` | little | spec | An ownerless As-built scope |
+| 73 | 11 | `joint_reference` | `bytes[11]` | little | spec | An ownerless As-built scope |
+| 163 | 4 | `reference_count` | `u32` | little | spec | An ownerless As-built scope |
+
+Unstated regions:
+
+- `0..21` (21 B): Fields outside the connector reference run.
+- `84..163` (79 B): Fields outside the connector reference run.
+- `167..334` (167 B): Reference members, family name and scope tail.
+
+## `joint_origin_direct_carrier_399`
+
+Spec §3.1 · layout: byte offsets · size: 399 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 48 | 1 | `prefix_marker` | `u8` | little | spec | A version-2 `JointOrigin` scope can store its solved frame |
+| 49 | 11 | `construction_reference` | `bytes[11]` | little | spec | A version-2 `JointOrigin` scope can store its solved frame |
+| 60 | 9 | `reference_suffix` | `bytes[9]` | little | spec | A version-2 `JointOrigin` scope can store its solved frame · value `[0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 69 | 128 | `matrix` | `f64[16]` | little | spec | A version-2 `JointOrigin` scope can store its solved frame |
+| 388 | 11 | `scope_backlink` | `bytes[11]` | little | spec | A version-2 `JointOrigin` scope can store its solved frame |
+
+Unstated regions:
+
+- `0..48` (48 B): Carrier fields outside the solved-frame prefix and backlink.
+- `197..388` (191 B): Carrier fields outside the solved-frame prefix and backlink.
+
+## `assembly_ownerless_as_built_scope_378`
+
+Spec §Assembly operands · layout: byte offsets · size: 378 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 43 | 4 | `additional_owner_count` | `u32` | little | spec | The ownerless As-built form has a counted limit-owner extension |
+| 47 | 22 | `additional_owners` | `bytes[22]` | little | spec | The ownerless As-built form has a counted limit-owner extension |
+| 69 | 4 | `locator_count` | `u32` | little | spec | The ownerless As-built form has a counted limit-owner extension |
+| 73 | 11 | `first_locator_reference` | `bytes[11]` | little | spec | The ownerless As-built form has a counted limit-owner extension |
+| 84 | 11 | `second_locator_reference` | `bytes[11]` | little | spec | The ownerless As-built form has a counted limit-owner extension |
+| 95 | 11 | `joint_reference` | `bytes[11]` | little | spec | The ownerless As-built form has a counted limit-owner extension |
+| 185 | 4 | `reference_count` | `u32` | little | spec | The ownerless As-built form has a counted limit-owner extension |
+| 189 | 77 | `reference_members` | `bytes[77]` | little | spec | The ownerless As-built form has a counted limit-owner extension |
+
+Unstated regions:
+
+- `0..43` (43 B): Fields outside the counted owner and connector runs.
+- `106..185` (79 B): Fields outside the counted owner and connector runs.
+- `266..378` (112 B): Scope state, family name and tail.
+
+## `assembly_placement_as_built_scope_382`
+
+Spec §Assembly operands · layout: byte offsets · size: 382 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 20 | 1 | `property_presence` | `u8` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 21 | 4 | `property_count` | `u32` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 47 | 4 | `additional_owner_count` | `u32` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 51 | 4 | `locator_count` | `u32` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 55 | 11 | `first_locator_reference` | `bytes[11]` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 66 | 11 | `second_locator_reference` | `bytes[11]` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 167 | 4 | `reference_count` | `u32` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 171 | 99 | `reference_members` | `bytes[99]` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+
+Unstated regions:
+
+- `0..20` (20 B): Fields outside the property and owner runs.
+- `25..47` (22 B): Fields outside the property and owner runs.
+- `77..167` (90 B): Fields outside the property and owner runs.
+- `270..382` (112 B): State, family name and scope tail.
+
+## `assembly_placement_as_built_scope_426`
+
+Spec §Assembly operands · layout: byte offsets · size: 426 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 20 | 1 | `property_presence` | `u8` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 21 | 4 | `property_count` | `u32` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 47 | 4 | `additional_owner_count` | `u32` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 51 | 22 | `additional_owners` | `bytes[22]` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 73 | 4 | `locator_count` | `u32` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 77 | 11 | `first_locator_reference` | `bytes[11]` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 88 | 11 | `second_locator_reference` | `bytes[11]` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 189 | 4 | `reference_count` | `u32` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 193 | 121 | `reference_members` | `bytes[121]` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+
+Unstated regions:
+
+- `0..20` (20 B): Fields outside the property and owner runs.
+- `25..47` (22 B): Fields outside the property and owner runs.
+- `99..189` (90 B): Fields outside the property and owner runs.
+- `314..426` (112 B): State, family name and scope tail.
+
+## `assembly_version_four_guid_scope`
+
+Spec §Assembly operands · layout: byte offsets · size: 810 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 54 | 128 | `first_transform` | `f64[16]` | little | spec | The expanded version-four scope with connector GUIDs spans 810 bytes. |
+| 182 | 76 | `first_connector_guid` | `bytes[76]` | little | spec | The expanded version-four scope with connector GUIDs spans 810 bytes. |
+| 276 | 128 | `second_transform` | `f64[16]` | little | spec | The expanded version-four scope with connector GUIDs spans 810 bytes. |
+| 404 | 76 | `second_connector_guid` | `bytes[76]` | little | spec | The expanded version-four scope with connector GUIDs spans 810 bytes. |
+| 484 | 11 | `angle_owner` | `bytes[11]` | little | spec | The expanded version-four scope with connector GUIDs spans 810 bytes. |
+| 495 | 11 | `z_owner` | `bytes[11]` | little | spec | The expanded version-four scope with connector GUIDs spans 810 bytes. |
+| 506 | 11 | `x_owner` | `bytes[11]` | little | spec | The expanded version-four scope with connector GUIDs spans 810 bytes. |
+| 517 | 11 | `y_owner` | `bytes[11]` | little | spec | The expanded version-four scope with connector GUIDs spans 810 bytes. |
+| 538 | 11 | `first_locator` | `bytes[11]` | little | spec | The expanded version-four scope with connector GUIDs spans 810 bytes. |
+| 549 | 11 | `second_locator` | `bytes[11]` | little | spec | The expanded version-four scope with connector GUIDs spans 810 bytes. |
+| 560 | 11 | `joint_reference` | `bytes[11]` | little | spec | The expanded version-four scope with connector GUIDs spans 810 bytes. |
+| 650 | 4 | `reference_count` | `u32` | little | spec | The expanded version-four scope with connector GUIDs spans 810 bytes. |
+
+Unstated regions:
+
+- `0..54` (54 B): Version-four prologue.
+- `258..276` (18 B): Connector separator.
+- `480..484` (4 B): Owner-run prefix.
+- `528..538` (10 B): Locator-run prefix.
+- `571..650` (79 B): Scope state before the reference table.
+- `654..810` (156 B): Four marked table references and version-four scope tail.
 
 ## Not tabulated
 

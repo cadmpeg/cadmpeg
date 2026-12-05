@@ -157,7 +157,8 @@ pub(super) struct MemberMetadata {
 
 pub(super) enum ClassifiedMember {
     Scanned {
-        checkpoint: DecodeCheckpoint,
+        asset: Option<String>,
+        checkpoint: Box<DecodeCheckpoint>,
         working_bytes: Option<u64>,
         metadata: Option<Box<MemberMetadata>>,
     },
@@ -167,7 +168,7 @@ pub(super) enum ClassifiedMember {
 impl ArchiveSession {
     pub(super) fn member_checkpoint(&self, path: &str) -> Result<&DecodeCheckpoint, CodecError> {
         match self.members.get(path) {
-            Some(ClassifiedMember::Scanned { checkpoint, .. }) => Ok(checkpoint),
+            Some(ClassifiedMember::Scanned { checkpoint, .. }) => Ok(checkpoint.as_ref()),
             Some(ClassifiedMember::Unreadable(message)) => Err(CodecError::malformed(
                 format_args!("f3z document member {path} could not be scanned: {message}"),
             )),
@@ -305,6 +306,7 @@ pub(super) fn classify_members<'a>(
                                 losses,
                                 member_scan.declared_working_bytes(),
                                 metadata,
+                                member_scan.design_asset_guid().map(str::to_owned),
                             )
                         }))
                     })
@@ -354,7 +356,7 @@ pub(super) fn classify_members<'a>(
                     return Ok(());
                 }
             };
-            let (member_layers, mut member_losses, working_bytes, metadata) = classified?;
+            let (member_layers, mut member_losses, working_bytes, metadata, asset) = classified?;
             if let Some(metadata) = &metadata {
                 let facts = u64_from_index(metadata.references.len() + 1);
                 ctx.charge_entities(facts, "cache F3Z member metadata")?;
@@ -374,7 +376,8 @@ pub(super) fn classify_members<'a>(
             members.insert(
                 member_path.to_owned(),
                 ClassifiedMember::Scanned {
-                    checkpoint,
+                    asset,
+                    checkpoint: Box::new(checkpoint),
                     working_bytes,
                     metadata,
                 },

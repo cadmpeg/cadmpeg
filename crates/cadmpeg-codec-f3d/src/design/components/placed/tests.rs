@@ -267,3 +267,39 @@ fn a_paste_of_a_local_component_places_its_copy() {
         )]
     );
 }
+
+#[test]
+fn undecoded_derived_prefix_retains_ordered_relation_members() {
+    let mut scope = DesignParameterScope::empty(
+        "f3d:Design/BulkStream.dat:design-parameter-scope#30",
+        DesignFeatureKind::DerivedInstance,
+        30,
+    );
+    scope
+        .try_edit(|draft| {
+            draft.reference_members = crate::records::identity::ReferenceRun::from_columns(
+                vec![20, 21],
+                vec![
+                    draft.reference_count_offset + 5,
+                    draft.reference_count_offset + 16,
+                ],
+                "reference_members",
+            )
+            .unwrap();
+            draft.layout_fixture_references();
+            draft.paired_byte_offset += 32;
+            draft.frame_length += 32;
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    let mut scopes = [scope];
+    let losses = placed(&mut scopes, &LocalOccurrencePaths::default(), &[]);
+    let stored = scopes[0].placed_occurrences.as_ref().unwrap();
+    assert!(stored.occurrences.is_empty());
+    assert_eq!(stored.unjoined, [20, 21]);
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        F3dLossCode::FeatureDerivedInstanceComponentInsertAssumed.kind()
+    );
+}

@@ -736,12 +736,18 @@ impl<'a> Site<'_, 'a> {
                 seen.insert(ordinal);
                 ordinal
             };
-            let member = self
-                .inputs
-                .places
-                .reach(&connector.operand)
-                .filter(|(_, below)| below.is_empty())
-                .and_then(|(occurrence, _)| self.inputs.places.path(&occurrence, self.owner));
+            let member = if matches!(connector.operand.container, OperandContainer::Root)
+                && connector.operand.object == "00000000-0000-0000-0000-000000000000"
+                && connector.operand.subelements.is_empty()
+            {
+                Some(OccurrencePath(Vec::new()))
+            } else {
+                self.inputs
+                    .places
+                    .reach(&connector.operand)
+                    .filter(|(_, below)| below.is_empty())
+                    .and_then(|(occurrence, _)| self.inputs.places.path(&occurrence, self.owner))
+            };
             let named = match &member {
                 Some(path) => steps(path),
                 None => {
@@ -763,8 +769,13 @@ impl<'a> Site<'_, 'a> {
                 members.insert(member);
             }
         }
-        if members.len() < 2 {
-            return Err("fewer than two of its members resolve to occurrences");
+        if members.len() == 1 {
+            return Err(
+                "only one distinct rigid-group member resolves; remaining locators stay native",
+            );
+        }
+        if members.is_empty() {
+            return Err("no rigid-group members resolve; locators stay native");
         }
         for (index, locator) in additional.iter().enumerate() {
             let ordinal = index + 2;

@@ -42944,6 +42944,8 @@ section = "Assembly operands"
 anchor = "This null-construction matrix locator spans 215 bytes."
 size = 215
 
+note = "Registered locator versions 4 and 5 share this exact null-construction matrix layout."
+
 [[record.gap]]
 offset = 0
 size = 56
@@ -57279,3 +57281,508 @@ offset = 217
 type = "u8"
 source = "spec"
 anchor = "A compact legacy external placement uses the 88-byte legacy target prefix."
+
+
+[[record]]
+name = "assembly_ownerless_as_built_scope"
+kind = "byte"
+section = "Assembly operands"
+anchor = "An ownerless As-built scope"
+size = 334
+parsed_by = ["crates/cadmpeg-codec-f3d/src/design/assembly.rs", "crates/cadmpeg-codec-f3d/src/design/decode/scopes/assembly_alignment.rs"]
+
+[[record.gap]]
+offset = 0
+size = 21
+note = "Fields outside the connector reference run."
+
+[[record.field]]
+name = "first_leading_reference"
+offset = 21
+type = "bytes[11]"
+source = "spec"
+anchor = "An ownerless As-built scope"
+
+[[record.field]]
+name = "second_leading_reference"
+offset = 32
+type = "bytes[11]"
+source = "spec"
+anchor = "An ownerless As-built scope"
+
+[[record.field]]
+name = "additional_owner_count"
+offset = 43
+type = "u32"
+source = "spec"
+anchor = "An ownerless As-built scope"
+
+[[record.field]]
+name = "locator_count"
+offset = 47
+type = "u32"
+source = "spec"
+anchor = "An ownerless As-built scope"
+
+[[record.field]]
+name = "first_locator_reference"
+offset = 51
+type = "bytes[11]"
+source = "spec"
+anchor = "An ownerless As-built scope"
+
+[[record.field]]
+name = "second_locator_reference"
+offset = 62
+type = "bytes[11]"
+source = "spec"
+anchor = "An ownerless As-built scope"
+
+[[record.field]]
+name = "joint_reference"
+offset = 73
+type = "bytes[11]"
+source = "spec"
+anchor = "An ownerless As-built scope"
+
+[[record.gap]]
+offset = 84
+size = 79
+note = "Fields outside the connector reference run."
+
+[[record.field]]
+name = "reference_count"
+offset = 163
+type = "u32"
+source = "spec"
+anchor = "An ownerless As-built scope"
+
+[[record.gap]]
+offset = 167
+size = 167
+note = "Reference members, family name and scope tail."
+
+[[record]]
+name = "joint_origin_direct_carrier_399"
+kind = "byte"
+section = "3.1"
+anchor = "A version-2 `JointOrigin` scope can store its solved frame"
+size = 399
+
+[[record.gap]]
+offset = 0
+size = 48
+note = "Carrier fields outside the solved-frame prefix and backlink."
+
+[[record.field]]
+name = "prefix_marker"
+offset = 48
+type = "u8"
+source = "spec"
+anchor = "A version-2 `JointOrigin` scope can store its solved frame"
+
+[[record.field]]
+name = "construction_reference"
+offset = 49
+type = "bytes[11]"
+source = "spec"
+anchor = "A version-2 `JointOrigin` scope can store its solved frame"
+
+[[record.field]]
+name = "reference_suffix"
+offset = 60
+type = "bytes[9]"
+source = "spec"
+anchor = "A version-2 `JointOrigin` scope can store its solved frame"
+value = [0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+[[record.field]]
+name = "matrix"
+offset = 69
+type = "f64[16]"
+source = "spec"
+anchor = "A version-2 `JointOrigin` scope can store its solved frame"
+
+[[record.gap]]
+offset = 197
+size = 191
+note = "Carrier fields outside the solved-frame prefix and backlink."
+
+[[record.field]]
+name = "scope_backlink"
+offset = 388
+type = "bytes[11]"
+source = "spec"
+anchor = "A version-2 `JointOrigin` scope can store its solved frame"
+
+[[record]]
+name = "assembly_ownerless_as_built_scope_378"
+kind = "byte"
+section = "Assembly operands"
+anchor = "The ownerless As-built form has a counted limit-owner extension"
+size = 378
+
+[[record.gap]]
+offset = 0
+size = 43
+note = "Fields outside the counted owner and connector runs."
+
+[[record.field]]
+name = "additional_owner_count"
+offset = 43
+type = "u32"
+source = "spec"
+anchor = "The ownerless As-built form has a counted limit-owner extension"
+
+[[record.field]]
+name = "additional_owners"
+offset = 47
+type = "bytes[22]"
+source = "spec"
+anchor = "The ownerless As-built form has a counted limit-owner extension"
+
+[[record.field]]
+name = "locator_count"
+offset = 69
+type = "u32"
+source = "spec"
+anchor = "The ownerless As-built form has a counted limit-owner extension"
+
+[[record.field]]
+name = "first_locator_reference"
+offset = 73
+type = "bytes[11]"
+source = "spec"
+anchor = "The ownerless As-built form has a counted limit-owner extension"
+
+[[record.field]]
+name = "second_locator_reference"
+offset = 84
+type = "bytes[11]"
+source = "spec"
+anchor = "The ownerless As-built form has a counted limit-owner extension"
+
+[[record.field]]
+name = "joint_reference"
+offset = 95
+type = "bytes[11]"
+source = "spec"
+anchor = "The ownerless As-built form has a counted limit-owner extension"
+
+[[record.gap]]
+offset = 106
+size = 79
+note = "Fields outside the counted owner and connector runs."
+
+[[record.field]]
+name = "reference_count"
+offset = 185
+type = "u32"
+source = "spec"
+anchor = "The ownerless As-built form has a counted limit-owner extension"
+
+[[record.field]]
+name = "reference_members"
+offset = 189
+type = "bytes[77]"
+source = "spec"
+anchor = "The ownerless As-built form has a counted limit-owner extension"
+
+[[record.gap]]
+offset = 266
+size = 112
+note = "Scope state, family name and tail."
+
+[[record]]
+name = "assembly_placement_as_built_scope_382"
+kind = "byte"
+section = "Assembly operands"
+anchor = "A placement-ordered wide As-built scope with a present empty property block"
+size = 382
+
+[[record.gap]]
+offset = 0
+size = 20
+note = "Fields outside the property and owner runs."
+
+[[record.field]]
+name = "property_presence"
+offset = 20
+type = "u8"
+source = "spec"
+anchor = "A placement-ordered wide As-built scope with a present empty property block"
+
+[[record.field]]
+name = "property_count"
+offset = 21
+type = "u32"
+source = "spec"
+anchor = "A placement-ordered wide As-built scope with a present empty property block"
+
+[[record.gap]]
+offset = 25
+size = 22
+note = "Fields outside the property and owner runs."
+
+[[record.field]]
+name = "additional_owner_count"
+offset = 47
+type = "u32"
+source = "spec"
+anchor = "A placement-ordered wide As-built scope with a present empty property block"
+
+[[record.field]]
+name = "locator_count"
+offset = 51
+type = "u32"
+source = "spec"
+anchor = "A placement-ordered wide As-built scope with a present empty property block"
+
+[[record.field]]
+name = "first_locator_reference"
+offset = 55
+type = "bytes[11]"
+source = "spec"
+anchor = "A placement-ordered wide As-built scope with a present empty property block"
+
+[[record.field]]
+name = "second_locator_reference"
+offset = 66
+type = "bytes[11]"
+source = "spec"
+anchor = "A placement-ordered wide As-built scope with a present empty property block"
+
+[[record.gap]]
+offset = 77
+size = 90
+note = "Fields outside the property and owner runs."
+
+[[record.field]]
+name = "reference_count"
+offset = 167
+type = "u32"
+source = "spec"
+anchor = "A placement-ordered wide As-built scope with a present empty property block"
+
+[[record.field]]
+name = "reference_members"
+offset = 171
+type = "bytes[99]"
+source = "spec"
+anchor = "A placement-ordered wide As-built scope with a present empty property block"
+
+[[record.gap]]
+offset = 270
+size = 112
+note = "State, family name and scope tail."
+
+[[record]]
+name = "assembly_placement_as_built_scope_426"
+kind = "byte"
+section = "Assembly operands"
+anchor = "A placement-ordered wide As-built scope with a present empty property block"
+size = 426
+
+[[record.gap]]
+offset = 0
+size = 20
+note = "Fields outside the property and owner runs."
+
+[[record.field]]
+name = "property_presence"
+offset = 20
+type = "u8"
+source = "spec"
+anchor = "A placement-ordered wide As-built scope with a present empty property block"
+
+[[record.field]]
+name = "property_count"
+offset = 21
+type = "u32"
+source = "spec"
+anchor = "A placement-ordered wide As-built scope with a present empty property block"
+
+[[record.gap]]
+offset = 25
+size = 22
+note = "Fields outside the property and owner runs."
+
+[[record.field]]
+name = "additional_owner_count"
+offset = 47
+type = "u32"
+source = "spec"
+anchor = "A placement-ordered wide As-built scope with a present empty property block"
+
+[[record.field]]
+name = "additional_owners"
+offset = 51
+type = "bytes[22]"
+source = "spec"
+anchor = "A placement-ordered wide As-built scope with a present empty property block"
+
+[[record.field]]
+name = "locator_count"
+offset = 73
+type = "u32"
+source = "spec"
+anchor = "A placement-ordered wide As-built scope with a present empty property block"
+
+[[record.field]]
+name = "first_locator_reference"
+offset = 77
+type = "bytes[11]"
+source = "spec"
+anchor = "A placement-ordered wide As-built scope with a present empty property block"
+
+[[record.field]]
+name = "second_locator_reference"
+offset = 88
+type = "bytes[11]"
+source = "spec"
+anchor = "A placement-ordered wide As-built scope with a present empty property block"
+
+[[record.gap]]
+offset = 99
+size = 90
+note = "Fields outside the property and owner runs."
+
+[[record.field]]
+name = "reference_count"
+offset = 189
+type = "u32"
+source = "spec"
+anchor = "A placement-ordered wide As-built scope with a present empty property block"
+
+[[record.field]]
+name = "reference_members"
+offset = 193
+type = "bytes[121]"
+source = "spec"
+anchor = "A placement-ordered wide As-built scope with a present empty property block"
+
+[[record.gap]]
+offset = 314
+size = 112
+note = "State, family name and scope tail."
+
+[[record]]
+name = "assembly_version_four_guid_scope"
+kind = "byte"
+section = "Assembly operands"
+anchor = "The expanded version-four scope with connector GUIDs spans 810 bytes."
+size = 810
+
+[[record.field]]
+name = "reference_count"
+offset = 650
+type = "u32"
+source = "spec"
+anchor = "The expanded version-four scope with connector GUIDs spans 810 bytes."
+
+[[record.field]]
+name = "first_connector_guid"
+offset = 182
+type = "bytes[76]"
+source = "spec"
+anchor = "The expanded version-four scope with connector GUIDs spans 810 bytes."
+
+[[record.field]]
+name = "second_connector_guid"
+offset = 404
+type = "bytes[76]"
+source = "spec"
+anchor = "The expanded version-four scope with connector GUIDs spans 810 bytes."
+
+[[record.field]]
+name = "first_transform"
+offset = 54
+type = "f64[16]"
+source = "spec"
+anchor = "The expanded version-four scope with connector GUIDs spans 810 bytes."
+
+[[record.field]]
+name = "second_transform"
+offset = 276
+type = "f64[16]"
+source = "spec"
+anchor = "The expanded version-four scope with connector GUIDs spans 810 bytes."
+
+[[record.field]]
+name = "angle_owner"
+offset = 484
+type = "bytes[11]"
+source = "spec"
+anchor = "The expanded version-four scope with connector GUIDs spans 810 bytes."
+
+[[record.field]]
+name = "z_owner"
+offset = 495
+type = "bytes[11]"
+source = "spec"
+anchor = "The expanded version-four scope with connector GUIDs spans 810 bytes."
+
+[[record.field]]
+name = "x_owner"
+offset = 506
+type = "bytes[11]"
+source = "spec"
+anchor = "The expanded version-four scope with connector GUIDs spans 810 bytes."
+
+[[record.field]]
+name = "y_owner"
+offset = 517
+type = "bytes[11]"
+source = "spec"
+anchor = "The expanded version-four scope with connector GUIDs spans 810 bytes."
+
+[[record.field]]
+name = "first_locator"
+offset = 538
+type = "bytes[11]"
+source = "spec"
+anchor = "The expanded version-four scope with connector GUIDs spans 810 bytes."
+
+[[record.field]]
+name = "second_locator"
+offset = 549
+type = "bytes[11]"
+source = "spec"
+anchor = "The expanded version-four scope with connector GUIDs spans 810 bytes."
+
+[[record.field]]
+name = "joint_reference"
+offset = 560
+type = "bytes[11]"
+source = "spec"
+anchor = "The expanded version-four scope with connector GUIDs spans 810 bytes."
+
+[[record.gap]]
+offset = 0
+size = 54
+note = "Version-four prologue."
+
+[[record.gap]]
+offset = 258
+size = 18
+note = "Connector separator."
+
+[[record.gap]]
+offset = 480
+size = 4
+note = "Owner-run prefix."
+
+[[record.gap]]
+offset = 528
+size = 10
+note = "Locator-run prefix."
+
+[[record.gap]]
+offset = 571
+size = 79
+note = "Scope state before the reference table."
+
+[[record.gap]]
+offset = 654
+size = 156
+note = "Four marked table references and version-four scope tail."

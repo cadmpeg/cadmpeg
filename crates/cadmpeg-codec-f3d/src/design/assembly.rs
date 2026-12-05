@@ -159,6 +159,26 @@ impl AssemblyScopeGeneration {
                     layout.first_reference + layout.stride,
                 ]),
             }
+        } else if let Some(count) = ownerless_as_built_owner_count(scope) {
+            use crate::layout::assembly_ownerless_as_built_scope as layout;
+            Self {
+                operand_frame: None,
+                alignment: AssemblyAlignmentLanes::Fixed(Some((count, 0, 0))),
+                locator_offsets: Some([
+                    layout::FIRST_LOCATOR_REFERENCE + 11 * count,
+                    layout::SECOND_LOCATOR_REFERENCE + 11 * count,
+                ]),
+            }
+        } else if let Some((count, shift)) = wide_placement_as_built_layout(scope) {
+            use crate::layout::assembly_as_built_scope_378 as layout;
+            Self {
+                operand_frame: None,
+                alignment: AssemblyAlignmentLanes::Fixed(Some((4 + count, 0, 4))),
+                locator_offsets: Some([
+                    layout::FIRST_LOCATOR_REFERENCE + 11 * count + shift,
+                    layout::SECOND_LOCATOR_REFERENCE + 11 * count + shift,
+                ]),
+            }
         } else if let Some(shift) = compact_placement_as_built_prefix_shift(scope) {
             use crate::layout::assembly_as_built_scope_378 as layout;
             Self {
@@ -637,7 +657,7 @@ impl RigidGroupLocatorLayout {
                 null_identity::DISCRIMINATOR,
                 null_identity::ZERO_TAIL,
             ),
-            (5, wide_null::LEN) if assemble => (
+            (4 | 5, wide_null::LEN) if assemble => (
                 false,
                 None,
                 wide_null::IDENTITY_FLAG,
@@ -715,9 +735,10 @@ pub(crate) fn rigid_as_built_scope(scope: &DesignParameterScope) -> bool {
 /// `OffsetX`, `OffsetY`, `OffsetZ`, and `AngleZ` in local order.
 pub(crate) fn placement_ordered_as_built_scope(scope: &DesignParameterScope) -> bool {
     !rigid_as_built_scope(scope)
+        && !ownerless_as_built_scope(scope)
         && scope.kind() == crate::records::feature::scope::DesignFeatureKind::AsBuilt
         && (compact_placement_as_built_scope(scope)
-            || wide_as_built_additional_owner_count(scope.frame_length()).is_some())
+            || wide_placement_as_built_layout(scope).is_some())
 }
 
 pub(crate) fn compact_placement_as_built_scope(scope: &DesignParameterScope) -> bool {
@@ -782,7 +803,7 @@ pub(crate) fn as_built_additional_owner_count(scope: &DesignParameterScope) -> O
     if compact_placement_as_built_scope(scope) {
         return Some(0);
     }
-    wide_as_built_additional_owner_count(scope.frame_length())
+    wide_placement_as_built_layout(scope).map(|(count, _)| count)
 }
 
 pub(crate) fn placement_ordered_references_hold(
@@ -799,7 +820,9 @@ pub(crate) fn placement_ordered_references_hold(
     };
     let table = scope.reference_members();
     let compact_shift = compact_placement_as_built_prefix_shift(scope);
-    let shift = compact_shift.unwrap_or_default();
+    let shift = compact_shift
+        .or_else(|| wide_placement_as_built_layout(scope).map(|(_, shift)| shift))
+        .unwrap_or_default();
     usize::try_from(run.count.value) == Ok(count)
         && run.count.offset
             == scope.byte_offset() + u64_from_index(layout::ADDITIONAL_OWNER_COUNT + shift)
@@ -845,17 +868,59 @@ pub(crate) fn placement_ordered_references_hold(
             == 1
 }
 
-fn wide_as_built_additional_owner_count(frame_length: u64) -> Option<usize> {
-    match frame_length {
-        378 => Some(0),
-        422 => Some(2),
-        444 => Some(3),
-        _ => None,
+pub(crate) fn wide_placement_as_built_layout(
+    scope: &DesignParameterScope,
+) -> Option<(usize, usize)> {
+    use crate::layout::assembly_as_built_scope_378 as layout;
+    if scope.kind() != crate::records::feature::scope::DesignFeatureKind::AsBuilt {
+        return None;
     }
+    let (count, shift) = match scope.canonical_name_frame_length()? {
+        378 => (0, 0),
+        382 => (0, 4),
+        422 => (2, 0),
+        426 => (2, 4),
+        444 => (3, 0),
+        448 => (3, 4),
+        _ => return None,
+    };
+    (scope.reference_members().len() == 9 + count
+        && scope
+            .reference_count_offset()
+            .checked_sub(scope.byte_offset())
+            == Some(u64_from_index(layout::REFERENCE_COUNT + 11 * count + shift)))
+    .then_some((count, shift))
+}
+
+pub(crate) fn ownerless_as_built_owner_count(scope: &DesignParameterScope) -> Option<usize> {
+    use crate::layout::assembly_ownerless_as_built_scope as layout;
+    if scope.kind() != crate::records::feature::scope::DesignFeatureKind::AsBuilt {
+        return None;
+    }
+    let extra = scope
+        .canonical_name_frame_length()?
+        .checked_sub(cadmpeg_core::decode::u64_from_index(layout::LEN))?;
+    if extra % 22 != 0 {
+        return None;
+    }
+    let count = usize::try_from(extra / 22).ok()?;
+    (scope.reference_members().len() == 5 + count
+        && scope
+            .reference_count_offset()
+            .checked_sub(scope.byte_offset())
+            == Some(cadmpeg_core::decode::u64_from_index(
+                layout::REFERENCE_COUNT + 11 * count,
+            )))
+    .then_some(count)
+}
+
+pub(crate) fn ownerless_as_built_scope(scope: &DesignParameterScope) -> bool {
+    ownerless_as_built_owner_count(scope).is_some()
 }
 
 pub(crate) fn wide_as_built_scope(scope: &DesignParameterScope) -> bool {
     rigid_as_built_scope(scope)
+        || ownerless_as_built_scope(scope)
         || (placement_ordered_as_built_scope(scope) && !compact_placement_as_built_scope(scope))
 }
 
@@ -1940,7 +2005,12 @@ mod tests {
         assert_eq!(layout.transform, Some(58));
         assert!(layout.null_construction);
         assert!(super::RigidGroupLocatorLayout::admit_assemble(registered, 214).is_none());
-        assert!(super::RigidGroupLocatorLayout::admit_assemble(Some((guid, 4)), 215).is_none());
+        assert_eq!(
+            super::RigidGroupLocatorLayout::admit_assemble(Some((guid, 4)), 215)
+                .unwrap()
+                .offsets(),
+            layout.offsets()
+        );
     }
 
     #[test]

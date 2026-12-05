@@ -86,7 +86,11 @@ fn placement_ordered_owner_run(
         return false;
     };
     let compact_shift = compact_placement_as_built_prefix_shift(scope);
-    let shift = compact_shift.unwrap_or_default();
+    let shift = compact_shift
+        .or_else(|| {
+            crate::design::assembly::wide_placement_as_built_layout(scope).map(|(_, shift)| shift)
+        })
+        .unwrap_or_default();
     let stored = View::u32_le_at(bytes, start + as_built::ADDITIONAL_OWNER_COUNT + shift);
     let additional_owners = lanes.get(4..).unwrap_or_default();
     let table = scope.reference_members();
@@ -167,6 +171,88 @@ fn legacy_assembly_alignment(
     let Some(stream) = native_stream(&scope.id) else {
         return Ok(None);
     };
+    if scope.kind() == scope::DesignFeatureKind::AsBuilt
+        && matches!(
+            scope.canonical_name_frame_length(),
+            Some(378 | 382 | 422 | 426 | 444 | 448)
+        )
+        && !crate::design::assembly::wide_as_built_scope(scope)
+    {
+        return Ok(None);
+    }
+    if let Some(count) = crate::design::assembly::ownerless_as_built_owner_count(scope) {
+        use crate::layout::assembly_ownerless_as_built_scope as layout;
+        let Some(start) = usize::try_from(scope.byte_offset()).ok() else {
+            return Ok(None);
+        };
+        if !stream_types
+            .get(&u64::from(scope.record_index))
+            .is_some_and(|(guid, version)| {
+                *version == 1 && guid.eq_ignore_ascii_case(AS_BUILT_SCOPE_TYPE_GUID)
+            })
+            || bytes.get(start + 11..start + layout::FIRST_LEADING_REFERENCE) != Some(&[0; 10])
+            || [
+                layout::FIRST_LEADING_REFERENCE,
+                layout::SECOND_LEADING_REFERENCE,
+            ]
+            .into_iter()
+            .any(|offset| {
+                super::shared_frames::marked_record_reference(bytes, start + offset)
+                    .is_none_or(|target| target == 0)
+            })
+            || View::u32_le_at(bytes, start + layout::ADDITIONAL_OWNER_COUNT)
+                .and_then(|v| usize::try_from(v).ok())
+                != Some(count)
+            || super::shared_frames::marked_record_reference(
+                bytes,
+                start + layout::JOINT_REFERENCE + 11 * count,
+            ) != scope.record_index.checked_sub(1)
+        {
+            return Ok(None);
+        }
+        for ordinal in 0..count {
+            let Some(index) = super::shared_frames::marked_record_reference(
+                bytes,
+                start + layout::ADDITIONAL_OWNER_COUNT + 4 + 11 * ordinal,
+            ) else {
+                return Ok(None);
+            };
+            if scope
+                .reference_members()
+                .values()
+                .filter(|value| **value == index)
+                .count()
+                != 1
+                || !parameter_owners.iter().any(|owner| {
+                    native_stream(owner.id()) == Some(stream)
+                        && owner.scope_record_index() == scope.record_index
+                        && usize::try_from(owner.local_ordinal()).ok() == Some(ordinal)
+                        && owner.record_index() == index
+                })
+            {
+                return Ok(None);
+            }
+        }
+    }
+    if let Some((count, shift)) = crate::design::assembly::wide_placement_as_built_layout(scope) {
+        use crate::layout::assembly_as_built_scope_381_403_prefix as property;
+        use crate::layout::assembly_ownerless_as_built_scope as prefix;
+        let Some(start) = usize::try_from(scope.byte_offset()).ok() else {
+            return Ok(None);
+        };
+        if (shift != 0
+            && (bytes.get(start + property::PROPERTY_PRESENCE).copied()
+                != Some(property::PROPERTY_PRESENCE_VALUE)
+                || View::u32_le_at(bytes, start + property::PROPERTY_COUNT)
+                    != Some(property::PROPERTY_COUNT_VALUE)))
+            || super::shared_frames::marked_record_reference(
+                bytes,
+                start + prefix::JOINT_REFERENCE + 11 * count + shift,
+            ) != scope.record_index.checked_sub(1)
+        {
+            return Ok(None);
+        }
+    }
     let matching = |owner: &&DesignParameterOwner| {
         native_stream(owner.id()) == Some(stream)
             && owner.scope_record_index() == scope.record_index
@@ -305,7 +391,8 @@ fn legacy_assembly_alignment(
                     [0.0, 0.0, axial_offset.evaluated_value().get()],
                 ),
                 // A rigid as-built joint has no alignment owners.
-                [] if crate::design::assembly::rigid_as_built_scope(scope) =>
+                [] if crate::design::assembly::rigid_as_built_scope(scope)
+                    || crate::design::assembly::ownerless_as_built_scope(scope) =>
                 {
                     (0.0, [0.0; 3])
                 }
@@ -525,12 +612,13 @@ fn legacy_assembly_alignment(
                 Some(0) => Some(assembly::DesignJointFrameSense::Aligned),
                 _ => None,
             });
-        let additional_owner_run = if crate::design::assembly::placement_ordered_as_built_scope(scope) {
+        let additional_owner_run = if crate::design::assembly::placement_ordered_as_built_scope(scope)
+            || crate::design::assembly::ownerless_as_built_owner_count(scope).is_some_and(|count| count != 0) {
             let start = usize::try_from(scope.byte_offset()).ok()?;
-            let shift = compact_placement_as_built_prefix_shift(scope).unwrap_or_default();
+            let shift = compact_placement_as_built_prefix_shift(scope).or_else(|| crate::design::assembly::wide_placement_as_built_layout(scope).map(|(_, shift)| shift)).unwrap_or_default();
             let count_at = start + as_built::ADDITIONAL_OWNER_COUNT + shift;
             let count = View::u32_le_at(bytes, count_at)?;
-            let references = lanes.iter().skip(4).enumerate().map(|(ordinal, _)| {
+            let references = (0..usize::try_from(count).ok()?).map(|ordinal| {
                 let at = start + as_built::ADDITIONAL_OWNER_REFERENCES + shift + 11 * ordinal;
                 Some(crate::records::identity::Located {
                     value: super::shared_frames::marked_record_reference(bytes, at)?,
