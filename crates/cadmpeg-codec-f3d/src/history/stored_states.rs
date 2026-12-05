@@ -106,27 +106,33 @@ pub(crate) struct StateRecords {
     pub(crate) notes: Vec<Note>,
 }
 
-/// The states of one history that a timeline's states use.
+/// The head of one history that a timeline's states use.
 pub(crate) struct Read {
     /// The state id of the head.
     pub(crate) head: i64,
-    /// The records of the head that the current bodies reach.
-    pub(crate) head_records: Topology,
     /// The body of the head that each key of the read's consumed keys
     /// selects.
     pub(crate) head_consumed: BTreeMap<u64, BodyId>,
     /// The bodies of the head that are not current, that no consumed key
     /// selects, and that are no sketch region.
     pub(crate) head_unnamed: BTreeSet<BodyId>,
-    /// Each state of the wanted states, newest first, with its records, or
-    /// why they are not read.
-    pub(crate) states: Vec<(Want, Result<StateRecords, String>)>,
+}
+
+/// What takes the records of the head of a history and of its wanted
+/// states as the walk reads them.
+pub(crate) trait Sink {
+    /// Takes the records of the head that the current bodies reach.
+    fn head(&mut self, records: Topology);
+    /// Takes the wanted state `want`, or why it is not read.
+    fn state(&mut self, want: &Want, records: Result<StateRecords, String>);
 }
 
 /// The states `wanted` of the history of `blob`, whose head holds the
-/// `current` bodies and the consumed bodies that `keys` select. The outer
-/// error is a decode ceiling. The inner error says why the history gives no
+/// `current` bodies and the consumed bodies that `keys` select. The head
+/// and then each wanted state, newest first, go to `sink`. The outer error
+/// is a decode ceiling. The inner error says why the history gives no
 /// states. The decoded states charge `budget`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn read(
     ctx: &DecodeContext<'_>,
     blob: &Blob<'_>,
@@ -135,6 +141,7 @@ pub(crate) fn read(
     wanted: &BTreeSet<Want>,
     tolerances: &Tolerances,
     budget: &Budget,
+    sink: &mut dyn Sink,
 ) -> Result<Result<Read, String>, CodecError> {
     let Some(header) = cadmpeg_asm::asm_header::parse(blob.bytes) else {
         return Ok(Err("the blob has no ASM header".to_owned()));
@@ -173,7 +180,6 @@ pub(crate) fn read(
         budget,
     };
     let mut head = None::<Result<(i64, Head), String>>;
-    let mut read = Vec::new();
     let mut stopped = None::<String>;
     let mut failure = None::<CodecError>;
     let mut undone = None::<usize>;
@@ -194,7 +200,12 @@ pub(crate) fn read(
                 match task(ctx, "its head", |ctx| {
                     decoder.head(ctx, versions, current, keys)
                 }) {
-                    Ok(found) => head = Some(found.map(|found| (state_id, found))),
+                    Ok(found) => {
+                        head = Some(found.map(|(found, records)| {
+                            sink.head(records);
+                            (state_id, found)
+                        }));
+                    }
                     Err(error) => {
                         failure = Some(error);
                         return;
@@ -206,13 +217,13 @@ pub(crate) fn read(
             };
             for want in wanted.iter().filter(|want| want.state == state_id) {
                 if let Some(reason) = &stopped {
-                    read.push((want.clone(), Err(reason.clone())));
+                    sink.state(want, Err(reason.clone()));
                     continue;
                 }
                 if let Some((slot, by)) = ambiguous.first() {
                     let reason = format!("slot {slot} is updated twice by state {by}");
                     stopped = Some(format!("a later state is not read ({reason})"));
-                    read.push((want.clone(), Err(reason)));
+                    sink.state(want, Err(reason));
                     continue;
                 }
                 match task(ctx, "its record table", |ctx| {
@@ -222,7 +233,7 @@ pub(crate) fn read(
                         if let Err(reason) = &records {
                             stopped = Some(format!("a later state is not read ({reason})"));
                         }
-                        read.push((want.clone(), records));
+                        sink.state(want, records);
                     }
                     Err(error) => {
                         failure = Some(error);
@@ -241,10 +252,8 @@ pub(crate) fn read(
     match head {
         Some(Ok((head, found))) => Ok(Ok(Read {
             head,
-            head_records: found.records,
             head_consumed: found.consumed,
             head_unnamed: found.unnamed,
-            states: read,
         })),
         Some(Err(reason)) => Ok(Err(reason)),
         None => Ok(Err("the history stores no state".to_owned())),
@@ -259,8 +268,6 @@ struct Head {
     /// Its bodies that are not current, that no consumed key selects, and
     /// that are no sketch region.
     unnamed: BTreeSet<BodyId>,
-    /// The records its current bodies reach.
-    records: Topology,
 }
 
 /// What decodes the record table of one state of a history.
@@ -274,14 +281,15 @@ struct StateDecoder<'a> {
 }
 
 impl StateDecoder<'_> {
-    /// The head, or why it is not read.
+    /// The head and the records its current bodies reach, or why it is not
+    /// read.
     fn head(
         &self,
         ctx: &DecodeContext<'_>,
         versions: &super::binding::FastMap<i64, i64>,
         current: &BTreeSet<BodyId>,
         consumed: &BTreeSet<u64>,
-    ) -> Result<Result<Head, String>, CodecError> {
+    ) -> Result<Result<(Head, Topology), String>, CodecError> {
         let brep = match self.brep(ctx, versions)? {
             Ok(brep) => brep,
             Err(reason) => return Ok(Err(format!("its head is not read ({reason})"))),
@@ -318,11 +326,15 @@ impl StateDecoder<'_> {
             .collect();
         Ok(self
             .records(ctx, brep, current.iter().cloned().collect())?
-            .map(|records| Head {
-                bodies,
-                consumed: keyed,
-                unnamed,
-                records: records.records,
+            .map(|records| {
+                (
+                    Head {
+                        bodies,
+                        consumed: keyed,
+                        unnamed,
+                    },
+                    records.records,
+                )
             }))
     }
 
