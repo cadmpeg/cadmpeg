@@ -294,21 +294,24 @@ impl StateDecoder<'_> {
             Ok(brep) => brep,
             Err(reason) => return Ok(Err(format!("its head is not read ({reason})"))),
         };
-        let bodies = brep
-            .asm
-            .bodies
-            .iter()
-            .map(|body| body.id.clone())
-            .collect::<BTreeSet<_>>();
+        let mut graph = BTreeMap::new();
+        for body in &brep.asm.bodies {
+            graph.insert(self.qualified(&body.id)?, body.id.clone());
+        }
+        let bodies = graph.keys().cloned().collect::<BTreeSet<_>>();
         if let Some(body) = current.iter().find(|body| !bodies.contains(*body)) {
             return Ok(Err(format!("its head holds no body {body}")));
         }
-        let regions = brep.sketch_region_bodies();
+        let regions = brep
+            .sketch_region_bodies()
+            .iter()
+            .map(|body| self.qualified(body))
+            .collect::<Result<BTreeSet<_>, _>>()?;
         let mut keyed = BTreeMap::new();
         for key in consumed {
             match crate::brep::resolve_body_selector(brep.asm.body_native_keys.iter(), *key) {
                 Ok(Some(body)) => {
-                    keyed.insert(*key, body.clone());
+                    keyed.insert(*key, self.qualified(body)?);
                 }
                 Ok(None) => {}
                 Err(error) => {
@@ -324,18 +327,20 @@ impl StateDecoder<'_> {
             })
             .cloned()
             .collect();
-        Ok(self
-            .records(ctx, brep, current.iter().cloned().collect())?
-            .map(|records| {
-                (
-                    Head {
-                        bodies,
-                        consumed: keyed,
-                        unnamed,
-                    },
-                    records.records,
-                )
-            }))
+        let kept = current
+            .iter()
+            .filter_map(|body| graph.get(body).cloned())
+            .collect();
+        Ok(self.records(ctx, brep, kept)?.map(|records| {
+            (
+                Head {
+                    bodies,
+                    consumed: keyed,
+                    unnamed,
+                },
+                records.records,
+            )
+        }))
     }
 
     /// The records of one state that is not the head: those its `current`
@@ -359,23 +364,29 @@ impl StateDecoder<'_> {
             .iter()
             .filter_map(|key| head.consumed.get(key))
             .collect::<BTreeSet<_>>();
-        let kept = brep
-            .asm
-            .bodies
-            .iter()
-            .map(|body| &body.id)
-            .filter(|body| {
-                current.contains(*body)
-                    || kept_consumed.contains(body)
-                    || !(head.bodies.contains(*body) || regions.contains(*body))
-            })
-            .cloned()
-            .collect();
+        let mut kept = Vec::new();
+        for body in &brep.asm.bodies {
+            let id = self.qualified(&body.id)?;
+            if current.contains(&id)
+                || kept_consumed.contains(&id)
+                || !(head.bodies.contains(&id) || regions.contains(&body.id))
+            {
+                kept.push(body.id.clone());
+            }
+        }
         self.records(ctx, brep, kept)
     }
 
-    /// The B-rep graph of the record table `versions` maps to, with the ids
-    /// of the model blob.
+    /// The id that the body `body` of a decoded graph takes in the model
+    /// blob.
+    fn qualified(&self, body: &BodyId) -> Result<BodyId, CodecError> {
+        match self.blob.namespace {
+            Some(namespace) => Brep::qualified_body(crate::ids::ID_FORMAT, namespace, body),
+            None => Ok(body.clone()),
+        }
+    }
+
+    /// The B-rep graph of the record table `versions` maps to.
     fn brep(
         &self,
         ctx: &DecodeContext<'_>,
@@ -388,7 +399,7 @@ impl StateDecoder<'_> {
         else {
             return Ok(Err("its record table is incomplete".to_owned()));
         };
-        let mut brep = match crate::brep::decode_state(
+        let brep = match crate::brep::decode_state(
             ctx,
             &table,
             self.blob.bytes,
@@ -399,15 +410,12 @@ impl StateDecoder<'_> {
             Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
             Err(error) => return Ok(Err(format!("its record table does not decode: {error}"))),
         };
-        if let Some(namespace) = self.blob.namespace {
-            brep.qualify_ids(ctx, crate::ids::ID_FORMAT, namespace)?;
-        }
         Ok(Ok(brep))
     }
 
-    /// The topology records of `brep` that the bodies `kept` reach, as the
-    /// model geometry admits them, and the native records they leave
-    /// undecoded.
+    /// The topology records of `brep` that its bodies `kept` reach, with the
+    /// ids of the model blob, as the model geometry admits them, and the
+    /// native records they leave undecoded.
     fn records(
         &self,
         ctx: &DecodeContext<'_>,
@@ -415,6 +423,9 @@ impl StateDecoder<'_> {
         kept: Vec<BodyId>,
     ) -> Result<Result<StateRecords, String>, CodecError> {
         brep.retain_bodies(ctx, kept)?;
+        if let Some(namespace) = self.blob.namespace {
+            brep.qualify_ids(ctx, crate::ids::ID_FORMAT, namespace)?;
+        }
         let mut scratch = CadIr::empty();
         scratch.tolerances = *self.tolerances;
         let remainder = cadmpeg_asm::brep::transfer::transfer_into_ir(
