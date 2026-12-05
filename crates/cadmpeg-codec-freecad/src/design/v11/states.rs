@@ -22,9 +22,10 @@
 //! Each stays in its object's native record, whose shape payload holds the
 //! parsed B-rep.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::serde_erase::ErasedSerialize;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_ir::design::container::{Container, OrderedKind};
@@ -34,15 +35,56 @@ use cadmpeg_ir::design::ids::EvaluationId;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position, RecordRef};
 use cadmpeg_ir::document::{CadIr, Topology};
-use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
+use cadmpeg_ir::geometry::pcurve::Pcurve;
+use cadmpeg_ir::geometry::{
+    Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, SolvedCurveGeometry,
+    SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+};
+use cadmpeg_ir::ids::{
+    BodyId, ProceduralCurveId, ProceduralSurfaceId, ProductDefinitionId, ShellId,
+};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
-use serde_json::{Map, Value};
+use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
+use cadmpeg_ir::schema::ArenaRecord;
+use cadmpeg_ir::subd::SubdSurface;
+use cadmpeg_ir::topology::{
+    Body, Coedge, Edge, Face, Loop, Point, Region, RegionUnstated, Shell, Vertex,
+};
+use serde::Serialize;
 
 use super::Source;
 use crate::design::IntermediatePayload;
 use crate::loss::FreecadLossCode;
 use crate::native::{id_key, payload_of, ObjectRecord, PropertyRecord};
+
+mod key;
+
+use key::Key;
+
+/// Expand `$callback` with the arenas of a `Topology` in wire order, each
+/// with its record type and its `RecordRef` variant.
+macro_rules! with_arenas {
+    ($callback:ident) => {
+        $callback! {
+            bodies: Body => Body,
+            regions: Region => Region,
+            shells: Shell => Shell,
+            faces: Face => Face,
+            loops: Loop => Loop,
+            coedges: Coedge => Coedge,
+            edges: Edge => Edge,
+            vertices: Vertex => Vertex,
+            points: Point => Point,
+            surfaces: Surface => Surface,
+            curves: Curve => Curve,
+            subds: SubdSurface => Subd,
+            pcurves: Pcurve => Pcurve,
+            procedural_surfaces: ProceduralSurface => ProceduralSurface,
+            procedural_curves: ProceduralCurve => ProceduralCurve
+        }
+    };
+}
 
 /// Where a shape the document keeps beside its current model is stated.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -236,8 +278,8 @@ pub(crate) fn state(
     let mut drained = drain(&mut ir.geometry, &moving);
 
     let mut evaluations = Vec::new();
-    // Each record a state holds, by its id in the payload, and its id in
-    // the state.
+    // Each body a state holds, by its id in the payload, and its id in the
+    // state.
     let mut moved = HashMap::<String, String>::new();
     // The payloads whose shapes are states.
     let mut payload_states = HashSet::<String>::new();
@@ -260,7 +302,7 @@ pub(crate) fn state(
                     ir,
                     ir.design.scopes[0].current[body.current].at.clone(),
                     bodies,
-                )?))
+                )))
             };
             let mut base = if matches!(current.at, Position::After(Member::Feature(_))) {
                 None
@@ -285,7 +327,7 @@ pub(crate) fn state(
                     || (StateBase::Empty, Resolved::default()),
                     |base| (base.reference, base.resolved),
                 );
-                let snapshot = snapshot(&topology, resolved)?;
+                let snapshot = snapshot(ctx, topology, resolved)?;
                 let of = Evaluated::State(Position::After(Member::Feature(feature.clone())));
                 let id = evaluation_id(key)?;
                 moved.extend(snapshot.renamed);
@@ -324,7 +366,10 @@ pub(crate) fn state(
             }
             ctx.charge_entities(1, "state a FreeCAD tool body")?;
             let of = Evaluated::Tool(feature.clone());
-            moved.extend(record_ids(&topology).into_iter().map(|id| (id.clone(), id)));
+            moved.extend(topology.bodies.iter().map(|body| {
+                let id = body.id.as_str().to_owned();
+                (id.clone(), id)
+            }));
             payload_states.insert(key.clone());
             evaluations.push(Evaluation {
                 id: evaluation_id(key)?,
@@ -442,7 +487,7 @@ fn evaluation_id(payload: &str) -> Result<EvaluationId, CodecError> {
 fn drain(geometry: &mut Topology, keys: &HashSet<&str>) -> HashMap<String, Topology> {
     let mut out = HashMap::<String, Topology>::new();
     macro_rules! split {
-        ($($arena:ident),*) => {$(
+        ($($arena:ident: $ty:ty => $variant:ident),*) => {$(
             for record in std::mem::take(&mut geometry.$arena) {
                 match payload_of(record.id.as_str(), |key| keys.contains(key)) {
                     Some(key) => {
@@ -454,23 +499,7 @@ fn drain(geometry: &mut Topology, keys: &HashSet<&str>) -> HashMap<String, Topol
             }
         )*};
     }
-    split!(
-        bodies,
-        regions,
-        shells,
-        faces,
-        loops,
-        coedges,
-        edges,
-        vertices,
-        points,
-        surfaces,
-        curves,
-        subds,
-        pcurves,
-        procedural_surfaces,
-        procedural_curves
-    );
+    with_arenas!(split);
     out
 }
 
@@ -478,94 +507,195 @@ fn drain(geometry: &mut Topology, keys: &HashSet<&str>) -> HashMap<String, Topol
 pub(crate) fn record_ids(topology: &Topology) -> Vec<String> {
     let mut ids = Vec::new();
     macro_rules! collect {
-        ($($arena:ident),*) => {$(
+        ($($arena:ident: $ty:ty => $variant:ident),*) => {$(
             ids.extend(topology.$arena.iter().map(|record| record.id.as_str().to_owned()));
         )*};
     }
-    collect!(
-        bodies,
-        regions,
-        shells,
-        faces,
-        loops,
-        coedges,
-        edges,
-        vertices,
-        points,
-        surfaces,
-        curves,
-        subds,
-        pcurves,
-        procedural_surfaces,
-        procedural_curves
-    );
+    with_arenas!(collect);
     ids
 }
 
-/// The arenas of a `Topology`, by their wire names, with the `RecordRef` kind
-/// of each.
-const ARENAS: [(&str, &str); 15] = [
-    ("bodies", "body"),
-    ("regions", "region"),
-    ("shells", "shell"),
-    ("faces", "face"),
-    ("loops", "loop"),
-    ("coedges", "coedge"),
-    ("edges", "edge"),
-    ("vertices", "vertex"),
-    ("points", "point"),
-    ("surfaces", "surface"),
-    ("curves", "curve"),
-    ("subds", "subd"),
-    ("pcurves", "pcurve"),
-    ("procedural_surfaces", "procedural_surface"),
-    ("procedural_curves", "procedural_curve"),
-];
-/// The arenas whose records match by content alone once the ids they hold
-/// are mapped (§5.4, Full snapshots).
-const CARRIERS: [&str; 9] = [
-    "points",
-    "pcurves",
-    "curves",
-    "surfaces",
-    "procedural_curves",
-    "procedural_surfaces",
-    "subds",
-    "vertices",
-    "edges",
-];
-/// The construction arenas, each with the field that names the carrier a
-/// construction produces.
-const PRODUCERS: [(&str, &str); 2] = [
-    ("procedural_surfaces", "surface"),
-    ("procedural_curves", "curve"),
-];
-/// The arenas whose records refer to one another and match together.
-const COUPLED: [&str; 3] = ["loops", "coedges", "faces"];
-/// The carrier arenas whose records name one another: a procedural carrier
-/// its construction, and a construction the carriers it is built from.
-const CARRIER_LINKS: [&str; 4] = [
-    "surfaces",
-    "curves",
-    "procedural_surfaces",
-    "procedural_curves",
-];
+/// A record of an arena of a `Topology`.
+trait Record: Clone + Serialize + RewriteIdentities + ArenaRecord + Share {
+    /// The reference to the record.
+    fn reference(&self) -> RecordRef;
+}
 
-/// Every string `value` holds.
-fn strings(value: &Value, out: &mut Vec<String>) {
-    match value {
-        Value::String(text) => out.push(text.clone()),
-        Value::Array(items) => items.iter().for_each(|item| strings(item, out)),
-        Value::Object(fields) => fields.values().for_each(|field| strings(field, out)),
-        _ => {}
+macro_rules! records {
+    ($($arena:ident: $ty:ty => $variant:ident),*) => {$(
+        impl Record for $ty {
+            fn reference(&self) -> RecordRef {
+                RecordRef::$variant(self.id.clone())
+            }
+        }
+    )*};
+}
+with_arenas!(records);
+
+/// Equality of two records on the wire but for `source_object` (§5.4, Full
+/// snapshots).
+trait Share {
+    /// Whether `self` equals `base` on the wire but for `source_object`.
+    /// Where it does, `self` takes `base`'s `source_object`. `owners` holds
+    /// the carriers of the constructions of the new state and of the base.
+    fn share(&mut self, base: &Self, owners: &[Owners; 2]) -> bool;
+}
+
+macro_rules! share_equal {
+    ($($ty:ty),*) => {$(
+        impl Share for $ty {
+            fn share(&mut self, base: &Self, _: &[Owners; 2]) -> bool {
+                self == base
+            }
+        }
+    )*};
+}
+share_equal!(Body, Region, Shell, Face, Loop, Coedge, Edge, Vertex, Pcurve);
+
+macro_rules! share_but_source_object {
+    ($($ty:ty),*) => {$(
+        impl Share for $ty {
+            fn share(&mut self, base: &Self, _: &[Owners; 2]) -> bool {
+                let own = std::mem::replace(&mut self.source_object, base.source_object.clone());
+                let shared = self == base;
+                if !shared {
+                    self.source_object = own;
+                }
+                shared
+            }
+        }
+    )*};
+}
+share_but_source_object!(Point, SubdSurface);
+
+impl Share for Surface {
+    fn share(&mut self, base: &Self, _: &[Owners; 2]) -> bool {
+        let Self {
+            id,
+            geometry,
+            source_object: _,
+        } = self;
+        let shared = *id == base.id && shown(geometry) == shown(&base.geometry);
+        if shared {
+            self.source_object.clone_from(&base.source_object);
+        }
+        shared
     }
 }
 
-/// A state's records by arena and id, each without its `id` field, and the
-/// order of its bodies.
+impl Share for Curve {
+    fn share(&mut self, base: &Self, _: &[Owners; 2]) -> bool {
+        let Self {
+            id,
+            geometry,
+            parameter_range,
+            source_object: _,
+        } = self;
+        let shared = *id == base.id
+            && *parameter_range == base.parameter_range
+            && shown_curve(geometry) == shown_curve(&base.geometry);
+        if shared {
+            self.source_object.clone_from(&base.source_object);
+        }
+        shared
+    }
+}
+
+impl Share for ProceduralSurface {
+    fn share(&mut self, base: &Self, [new, old]: &[Owners; 2]) -> bool {
+        self == base && new.surfaces.get(self.id.as_str()) == old.surfaces.get(base.id.as_str())
+    }
+}
+
+impl Share for ProceduralCurve {
+    fn share(&mut self, base: &Self, [new, old]: &[Owners; 2]) -> bool {
+        self == base && new.curves.get(self.id.as_str()) == old.curves.get(base.id.as_str())
+    }
+}
+
+/// The geometry a surface's wire value states: its solved geometry, or its
+/// cache where it is procedural and holds one; else its construction.
+fn shown(geometry: &SurfaceGeometry) -> Result<&SolvedSurfaceGeometry, &SurfaceGeometry> {
+    geometry.solved().ok_or(geometry)
+}
+
+/// The geometry a curve's wire value states, as [`shown`] for a surface.
+fn shown_curve(geometry: &CurveGeometry) -> Result<&SolvedCurveGeometry, &CurveGeometry> {
+    geometry.solved().ok_or(geometry)
+}
+
+/// A shown geometry as a key states it.
+struct Shown<'a, S, G>(Result<&'a S, &'a G>);
+
+impl<S: Serialize, G: Serialize> Serialize for Shown<'_, S, G> {
+    fn serialize<W: serde::Serializer>(&self, serializer: W) -> Result<W::Ok, W::Error> {
+        match self.0 {
+            Ok(solved) => serializer.serialize_newtype_variant("Shown", 0, "solved", solved),
+            Err(geometry) => serializer.serialize_newtype_variant("Shown", 1, "full", geometry),
+        }
+    }
+}
+
+/// The carrier that produces each procedural construction, by construction:
+/// the carrier whose geometry names it.
+#[derive(Default)]
+struct Owners {
+    surfaces: HashMap<String, String>,
+    curves: HashMap<String, String>,
+}
+
+impl Owners {
+    /// The owners of the constructions of `topology`, with ids under
+    /// `rename`.
+    fn of(topology: &Topology, rename: &dyn Fn(&str) -> String) -> Self {
+        Self {
+            surfaces: topology
+                .surfaces
+                .iter()
+                .filter_map(|carrier| {
+                    let construction = carrier.geometry.procedural_construction()?;
+                    Some((rename(construction.as_str()), rename(carrier.id.as_str())))
+                })
+                .collect(),
+            curves: topology
+                .curves
+                .iter()
+                .filter_map(|carrier| {
+                    let construction = carrier.geometry.procedural_construction()?;
+                    Some((rename(construction.as_str()), rename(carrier.id.as_str())))
+                })
+                .collect(),
+        }
+    }
+}
+
+/// The record of `records`, sorted by id, whose id is `id`.
+fn find<'t, T: ArenaRecord>(records: &'t [T], id: &str) -> Option<(usize, &'t T)> {
+    records
+        .binary_search_by(|record| record.record_identity().cmp(id))
+        .ok()
+        .map(|index| (index, &records[index]))
+}
+
+fn sort<T: ArenaRecord>(records: &mut [T]) {
+    records.sort_unstable_by(|a, b| a.record_identity().cmp(b.record_identity()));
+}
+
+/// The plain shells of `region`, without its mark's list.
+fn shells(region: &Region) -> impl Iterator<Item = &ShellId> {
+    let marked = match &region.unstated {
+        Some(RegionUnstated::Exterior { voids }) => voids.len(),
+        Some(RegionUnstated::Unclassified { shells }) => shells.len(),
+        Some(RegionUnstated::Voids) | None => 0,
+    };
+    let count = region.stated_shells().count() - marked;
+    region.stated_shells().take(count)
+}
+
+/// A state's records, each arena sorted by id, and the order of its bodies.
 #[derive(Default)]
 struct Resolved {
-    arenas: BTreeMap<&'static str, BTreeMap<String, Value>>,
+    records: Topology,
     bodies: Vec<String>,
 }
 
@@ -578,16 +708,16 @@ struct Base {
 impl Base {
     /// The extent of the current state at `at`: its bodies and the records
     /// of the payloads that hold them.
-    fn current(ir: &CadIr, at: Position, bodies: &[BodyId]) -> Result<Self, CodecError> {
+    fn current(ir: &CadIr, at: Position, bodies: &[BodyId]) -> Self {
         let keys = bodies
             .iter()
             .filter_map(|body| id_key(body.as_str()).rsplit_once(':'))
             .map(|(key, _)| key)
             .collect::<HashSet<_>>();
-        let mut topology = Topology::default();
+        let mut records = Topology::default();
         macro_rules! select {
-            ($($arena:ident),*) => {$(
-                topology.$arena = ir
+            ($($arena:ident: $ty:ty => $variant:ident),*) => {$(
+                records.$arena = ir
                     .geometry
                     .$arena
                     .iter()
@@ -596,203 +726,535 @@ impl Base {
                     .collect();
             )*};
         }
-        select!(
-            bodies,
-            regions,
-            shells,
-            faces,
-            loops,
-            coedges,
-            edges,
-            vertices,
-            points,
-            surfaces,
-            curves,
-            subds,
-            pcurves,
-            procedural_surfaces,
-            procedural_curves
-        );
-        let mut resolved = Resolved::default();
-        for (arena, records) in arenas(&topology)? {
-            resolved
-                .arenas
-                .insert(arena, records.into_iter().collect::<BTreeMap<_, _>>());
-        }
-        resolved.bodies = bodies.iter().map(|body| body.as_str().to_owned()).collect();
-        Ok(Self {
+        with_arenas!(select);
+        records.finalize();
+        Self {
             reference: StateBase::Current(at),
-            resolved,
-        })
+            resolved: Resolved {
+                records,
+                bodies: bodies.iter().map(|body| body.as_str().to_owned()).collect(),
+            },
+        }
     }
 }
 
-/// The records of one arena, each as its id and its wire value without the
-/// `id` field.
-type Records = Vec<(String, Value)>;
+/// A state as a delta on its base.
+struct Snapshot {
+    records: Topology,
+    removed: Vec<RecordRef>,
+    /// Each body's id in the payload and in the state, in body order.
+    renamed: Vec<(String, String)>,
+    resolved: Resolved,
+}
 
-/// The records of `topology` by arena, each as its id and its wire value
-/// without the `id` field.
-fn arenas(topology: &Topology) -> Result<Vec<(&'static str, Records)>, CodecError> {
-    let Value::Object(mut wire) =
-        cadmpeg_core::serde_erase::to_json_value(topology).map_err(CodecError::malformed)?
-    else {
-        return Err(CodecError::malformed("topology is not a JSON object"));
-    };
-    let mut out = Vec::new();
-    for (arena, _) in ARENAS {
-        let Some(Value::Array(records)) = wire.remove(arena) else {
+/// The state whose stored shape is `topology`, as a delta on `base` (`None`
+/// is `Empty`), with ids minted by the full-snapshot procedure (§5.4): a
+/// body keeps its base body's id by position, and so do the regions of that
+/// body and the shells of those regions; every other record that equals a
+/// base record but for `source_object` once the ids it holds are mapped,
+/// a carrier with the constructions that produce it, keeps the base record's
+/// id and `source_object` and is shared; every other record is new and keeps
+/// the key of the shape that holds it.
+fn snapshot(
+    ctx: &DecodeContext<'_>,
+    mut topology: Topology,
+    base: Resolved,
+) -> Result<Snapshot, CodecError> {
+    topology.finalize();
+    let map = matches(&topology, &base)?;
+    let in_state = |id: &str| map.get(id).cloned().unwrap_or_else(|| id.to_owned());
+    let owners = [
+        Owners::of(&topology, &in_state),
+        Owners::of(&base.records, &str::to_owned),
+    ];
+    let renamed = topology
+        .bodies
+        .iter()
+        .map(|body| (body.id.as_str().to_owned(), in_state(body.id.as_str())))
+        .collect::<Vec<_>>();
+
+    // The state: every record under its id in the state; a record equal to
+    // the base's record of that id but for `source_object` is shared and
+    // keeps the base's `source_object`, every other is in the delta. What
+    // remains of the base is removed.
+    let mut identities = IdentityMap::new(|id: &str| Ok(in_state(id)));
+    let mut state = Topology::default();
+    let mut stated = Topology::default();
+    let mut removed = Vec::new();
+    let base = base.records;
+    macro_rules! restate_arenas {
+        ($($arena:ident: $ty:ty => $variant:ident),*) => {$(
+            (state.$arena, stated.$arena) = restate(
+                ctx,
+                topology.$arena,
+                &base.$arena,
+                &mut identities,
+                &owners,
+                &mut removed,
+            )?;
+        )*};
+    }
+    with_arenas!(restate_arenas);
+    identities.finish()?;
+    close(ctx, &state, &mut stated)?;
+    let bodies = renamed.iter().map(|(_, id)| id.clone()).collect();
+    Ok(Snapshot {
+        records: stated,
+        removed,
+        renamed,
+        resolved: Resolved {
+            records: state,
+            bodies,
+        },
+    })
+}
+
+/// The records of one arena of a state and of its delta, each sorted by id:
+/// each of `rows` with its ids mapped by `identities`, shared where it
+/// equals the record of `base` of its id. The records of `base` no row
+/// shares or replaces go to `removed`.
+fn restate<T: Record>(
+    ctx: &DecodeContext<'_>,
+    rows: Vec<T>,
+    base: &[T],
+    identities: &mut IdentityMap<'_>,
+    owners: &[Owners; 2],
+    removed: &mut Vec<RecordRef>,
+) -> Result<(Vec<T>, Vec<T>), CodecError> {
+    let mut kept = vec![false; base.len()];
+    let mut state = Vec::with_capacity(rows.len());
+    let mut stated = Vec::new();
+    for row in rows {
+        let mut row = row.rewrite_identities(ctx, identities)?;
+        let shared = find(base, row.record_identity()).is_some_and(|(index, base)| {
+            kept[index] = true;
+            row.share(base, owners)
+        });
+        if !shared {
+            stated.push(row.clone());
+        }
+        state.push(row);
+    }
+    removed.extend(
+        base.iter()
+            .zip(kept)
+            .filter(|(_, kept)| !kept)
+            .map(|(record, _)| record.reference()),
+    );
+    sort(&mut state);
+    sort(&mut stated);
+    Ok((state, stated))
+}
+
+/// Add to the delta `stated` every carrier of `state` that a carrier of it
+/// names on the wire: a procedural construction's basis and carrier, and a
+/// procedural carrier's construction where the carrier holds no cache. A
+/// carrier of the delta whose construction stays out of it states its cache.
+fn close(
+    ctx: &DecodeContext<'_>,
+    state: &Topology,
+    stated: &mut Topology,
+) -> Result<(), CodecError> {
+    let owners = Owners::of(state, &str::to_owned);
+    let mut held = HashSet::<String>::new();
+    let mut pending = Vec::new();
+    macro_rules! name_all {
+        ($($arena:ident),*) => {$(
+            for record in &stated.$arena {
+                held.insert(record.id.as_str().to_owned());
+                named(ctx, record, &owners, &mut pending)?;
+            }
+        )*};
+    }
+    name_all!(surfaces, curves, procedural_surfaces, procedural_curves);
+    while let Some(target) = pending.pop() {
+        if held.contains(&target) {
+            continue;
+        }
+        macro_rules! restate_named {
+            ($($arena:ident),*) => {$(
+                if let Some((_, record)) = find(&state.$arena, &target) {
+                    held.insert(target.clone());
+                    named(ctx, record, &owners, &mut pending)?;
+                    stated.$arena.push(record.clone());
+                }
+            )*};
+        }
+        restate_named!(surfaces, curves, procedural_surfaces, procedural_curves);
+    }
+    sort(&mut stated.surfaces);
+    sort(&mut stated.curves);
+    sort(&mut stated.procedural_surfaces);
+    sort(&mut stated.procedural_curves);
+    let surfaces = stated
+        .procedural_surfaces
+        .iter()
+        .map(|construction| construction.id.as_str())
+        .collect::<HashSet<_>>();
+    for carrier in &mut stated.surfaces {
+        if let SurfaceGeometry::Procedural {
+            construction,
+            cache: Some(cache),
+        } = &carrier.geometry
+        {
+            if !surfaces.contains(construction.as_str()) {
+                carrier.geometry = SurfaceGeometry::Solved(cache.clone());
+            }
+        }
+    }
+    let curves = stated
+        .procedural_curves
+        .iter()
+        .map(|construction| construction.id.as_str())
+        .collect::<HashSet<_>>();
+    for carrier in &mut stated.curves {
+        if let CurveGeometry::Procedural {
+            construction,
+            cache: Some(cache),
+        } = &carrier.geometry
+        {
+            if !curves.contains(construction.as_str()) {
+                carrier.geometry = CurveGeometry::Solved(cache.clone());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Push to `names` every id `record` names on the wire.
+fn named<T: Carrier>(
+    ctx: &DecodeContext<'_>,
+    record: &T,
+    owners: &Owners,
+    names: &mut Vec<String>,
+) -> Result<(), CodecError> {
+    let hidden = record.hidden();
+    record.visit_identity_references(ctx, &mut |id| {
+        if Some(id) != hidden {
+            names.push(id.to_owned());
+        }
+        Ok(())
+    })?;
+    names.extend(record.owner(owners).map(str::to_owned));
+    Ok(())
+}
+
+/// A record that full-snapshot matching pairs by content (§5.4).
+trait Carrier: Record + Sized {
+    /// Append to `key` what matching compares of the record of `side`: its
+    /// wire value but its id and `source_object`, and the constructions that
+    /// produce it.
+    fn content(&self, _side: &Side<'_>, key: &mut Key<'_>) -> Result<(), CodecError> {
+        key.value(self, &["id", "source_object"])
+    }
+
+    /// The construction the record's wire value does not name.
+    fn hidden(&self) -> Option<&str> {
+        None
+    }
+
+    /// The carrier the record names as the construction that produces it.
+    fn owner<'o>(&self, _owners: &'o Owners) -> Option<&'o str> {
+        None
+    }
+}
+
+impl Carrier for Point {}
+impl Carrier for Pcurve {}
+impl Carrier for SubdSurface {}
+impl Carrier for Vertex {}
+impl Carrier for Edge {}
+
+impl Carrier for Surface {
+    fn content(&self, side: &Side<'_>, key: &mut Key<'_>) -> Result<(), CodecError> {
+        key.value(&Shown(shown(&self.geometry)), &[])?;
+        match side.surface_producers.get(self.id.as_str()) {
+            Some(construction) => {
+                key.tag(b'(');
+                key.value(*construction, &["id"])?;
+                key.tag(b')');
+            }
+            None => key.tag(b'n'),
+        }
+        Ok(())
+    }
+
+    fn hidden(&self) -> Option<&str> {
+        self.geometry.solved_cache()?;
+        self.geometry
+            .procedural_construction()
+            .map(ProceduralSurfaceId::as_str)
+    }
+}
+
+impl Carrier for Curve {
+    fn content(&self, side: &Side<'_>, key: &mut Key<'_>) -> Result<(), CodecError> {
+        key.value(
+            &(Shown(shown_curve(&self.geometry)), &self.parameter_range),
+            &[],
+        )?;
+        match side.curve_producers.get(self.id.as_str()) {
+            Some(construction) => {
+                key.tag(b'(');
+                key.value(*construction, &["id"])?;
+                key.tag(b')');
+            }
+            None => key.tag(b'n'),
+        }
+        Ok(())
+    }
+
+    fn hidden(&self) -> Option<&str> {
+        self.geometry.solved_cache()?;
+        self.geometry
+            .procedural_construction()
+            .map(ProceduralCurveId::as_str)
+    }
+}
+
+impl Carrier for ProceduralSurface {
+    fn content(&self, side: &Side<'_>, key: &mut Key<'_>) -> Result<(), CodecError> {
+        match side.surface_owners.get(self.id.as_str()) {
+            Some(owner) => key.string(owner),
+            None => key.tag(b'n'),
+        }
+        key.value(self, &["id"])
+    }
+
+    fn owner<'o>(&self, owners: &'o Owners) -> Option<&'o str> {
+        owners.surfaces.get(self.id.as_str()).map(String::as_str)
+    }
+}
+
+impl Carrier for ProceduralCurve {
+    fn content(&self, side: &Side<'_>, key: &mut Key<'_>) -> Result<(), CodecError> {
+        match side.curve_owners.get(self.id.as_str()) {
+            Some(owner) => key.string(owner),
+            None => key.tag(b'n'),
+        }
+        key.value(self, &["id"])
+    }
+
+    fn owner<'o>(&self, owners: &'o Owners) -> Option<&'o str> {
+        owners.curves.get(self.id.as_str()).map(String::as_str)
+    }
+}
+
+/// The records of one side of a match, with the carrier of each
+/// construction and the construction of each carrier.
+struct Side<'a> {
+    records: &'a Topology,
+    surface_owners: HashMap<&'a str, &'a str>,
+    curve_owners: HashMap<&'a str, &'a str>,
+    surface_producers: HashMap<&'a str, &'a ProceduralSurface>,
+    curve_producers: HashMap<&'a str, &'a ProceduralCurve>,
+}
+
+impl<'a> Side<'a> {
+    fn of(records: &'a Topology) -> Self {
+        let surface_owners = records
+            .surfaces
+            .iter()
+            .filter_map(|carrier| {
+                Some((
+                    carrier.geometry.procedural_construction()?.as_str(),
+                    carrier.id.as_str(),
+                ))
+            })
+            .collect::<HashMap<_, _>>();
+        let curve_owners = records
+            .curves
+            .iter()
+            .filter_map(|carrier| {
+                Some((
+                    carrier.geometry.procedural_construction()?.as_str(),
+                    carrier.id.as_str(),
+                ))
+            })
+            .collect::<HashMap<_, _>>();
+        let surface_producers = records
+            .procedural_surfaces
+            .iter()
+            .filter_map(|construction| {
+                Some((*surface_owners.get(construction.id.as_str())?, construction))
+            })
+            .collect();
+        let curve_producers = records
+            .procedural_curves
+            .iter()
+            .filter_map(|construction| {
+                Some((*curve_owners.get(construction.id.as_str())?, construction))
+            })
+            .collect();
+        Self {
+            records,
+            surface_owners,
+            curve_owners,
+            surface_producers,
+            curve_producers,
+        }
+    }
+}
+
+/// The unused base records of one carrier arena by content, each in id order.
+type ByContent<'a> = HashMap<Vec<u8>, VecDeque<&'a str>>;
+
+fn by_content<'a, T: Carrier>(
+    rows: &'a [T],
+    side: &Side<'_>,
+    used: &HashSet<String>,
+) -> Result<ByContent<'a>, CodecError> {
+    let unmapped = HashMap::new();
+    let mut by_content = ByContent::new();
+    for row in rows {
+        let id = row.record_identity();
+        if used.contains(id) {
+            continue;
+        }
+        let mut key = Key::new(&unmapped, None);
+        row.content(side, &mut key)?;
+        by_content.entry(key.finish().0).or_default().push_back(id);
+    }
+    Ok(by_content)
+}
+
+/// Pair each unpaired row of `rows` with the first unused base record of
+/// `by_content` whose content its own equals under `map`; whether any pairs.
+fn pair_by_content<T: Carrier>(
+    rows: &[T],
+    side: &Side<'_>,
+    by_content: &mut ByContent<'_>,
+    map: &mut HashMap<String, String>,
+    used: &mut HashSet<String>,
+) -> Result<bool, CodecError> {
+    let mut matched = false;
+    for row in rows {
+        let id = row.record_identity();
+        if map.contains_key(id) {
+            continue;
+        }
+        let mut key = Key::new(map, None);
+        row.content(side, &mut key)?;
+        let Some(old) = by_content.get_mut(&key.finish().0).and_then(|candidates| {
+            while candidates
+                .front()
+                .is_some_and(|candidate| used.contains(*candidate))
+            {
+                candidates.pop_front();
+            }
+            candidates.front().copied()
+        }) else {
             continue;
         };
-        let mut rows = Vec::with_capacity(records.len());
-        for record in records {
-            let Value::Object(mut fields) = record else {
-                return Err(CodecError::malformed(
-                    "topology record is not a JSON object",
-                ));
-            };
-            let Some(Value::String(id)) = fields.remove("id") else {
-                return Err(CodecError::malformed("topology record has no id"));
-            };
-            rows.push((id, Value::Object(fields)));
+        if used.insert(old.to_owned()) {
+            map.insert(id.to_owned(), old.to_owned());
         }
-        out.push((arena, rows));
+        matched = true;
     }
-    Ok(out)
+    Ok(matched)
 }
 
-/// Whether records `a` and `b` are equal in every field but
-/// `source_object`, which names the object whose stored shape holds the
-/// record (§5.4, Full snapshots).
-fn equal_but_source_object(a: &Value, b: &Value) -> bool {
-    match (a, b) {
-        (Value::Object(a), Value::Object(b)) => {
-            let compared = |fields: &Map<String, Value>| {
-                fields.len() - usize::from(fields.contains_key("source_object"))
-            };
-            compared(a) == compared(b)
-                && a.iter()
-                    .filter(|(name, _)| name.as_str() != "source_object")
-                    .all(|(name, field)| b.get(name) == Some(field))
-        }
-        _ => a == b,
-    }
-}
+/// Each record of `topology` that full-snapshot matching pairs with a record
+/// of `base`, by its id in the payload, with the base record's id (§5.4).
+fn matches(topology: &Topology, base: &Resolved) -> Result<HashMap<String, String>, CodecError> {
+    let mut map = HashMap::<String, String>::new();
+    let mut used = HashSet::<String>::new();
+    let pair =
+        |map: &mut HashMap<String, String>, used: &mut HashSet<String>, new: &str, old: &str| {
+            if used.insert(old.to_owned()) {
+                map.insert(new.to_owned(), old.to_owned());
+            }
+        };
 
-/// What carrier matching compares of `value` under `map`: its compared
-/// fields, and those of each construction in `producers` but the field that
-/// names the carrier it produces.
-fn content(
-    value: &Value,
-    producers: Option<&Vec<(&str, &Value)>>,
-    map: &HashMap<String, String>,
-) -> String {
-    let none = HashSet::new();
-    let mut constructions = producers
-        .into_iter()
-        .flatten()
-        .map(|&(link, construction)| {
-            let mut key = String::new();
-            write_key(
-                construction,
-                &["source_object", link],
-                map,
-                &none,
-                &mut Vec::new(),
-                &mut key,
+    // Bodies, their regions, and those regions' shells, by position.
+    for (body, base_body) in topology
+        .bodies
+        .iter()
+        .map(|body| body.id.as_str())
+        .zip(&base.bodies)
+    {
+        pair(&mut map, &mut used, body, base_body);
+        let regions = topology
+            .regions
+            .iter()
+            .filter(|region| region.body.as_str() == body);
+        let base_regions = base
+            .records
+            .regions
+            .iter()
+            .filter(|region| region.body.as_str() == base_body.as_str());
+        for (region, base_region) in regions.zip(base_regions) {
+            pair(
+                &mut map,
+                &mut used,
+                region.id.as_str(),
+                base_region.id.as_str(),
             );
-            key
-        })
-        .collect::<Vec<_>>();
-    constructions.sort_unstable();
-    let mut key = String::new();
-    write_key(
-        value,
-        &["source_object"],
-        map,
-        &none,
-        &mut Vec::new(),
-        &mut key,
+            for (shell, base_shell) in shells(region).zip(shells(base_region)) {
+                pair(&mut map, &mut used, shell.as_str(), base_shell.as_str());
+            }
+        }
+    }
+
+    // Carriers, vertices, and edges, by content, until no further match. A
+    // carrier's content holds the constructions that produce it.
+    let new = Side::of(topology);
+    let old = Side::of(&base.records);
+    macro_rules! carriers {
+        ($($arena:ident),*) => {
+            let mut by_content = ($(by_content(&old.records.$arena, &old, &used)?,)*);
+            loop {
+                let mut matched = false;
+                let ($($arena,)*) = &mut by_content;
+                $(
+                    if !$arena.is_empty() {
+                        matched |= pair_by_content(&new.records.$arena, &new, $arena, &mut map, &mut used)?;
+                    }
+                )*
+                if !matched {
+                    break;
+                }
+            }
+        };
+    }
+    carriers!(
+        points,
+        pcurves,
+        curves,
+        surfaces,
+        procedural_curves,
+        procedural_surfaces,
+        subds,
+        vertices,
+        edges
     );
-    key.push('[');
-    key.extend(constructions);
-    key.push(']');
-    key
+
+    // Loops, coedges, and faces together.
+    for (new, old) in couple(&coupled(topology), &coupled(&base.records), &map, &used)? {
+        pair(&mut map, &mut used, new, old);
+    }
+    Ok(map)
 }
 
-/// Write to `out` a key of `value` without its top-level fields `skip`, with
-/// every string that `map` maps replaced by its image and every string in
-/// `open` replaced by a placeholder, and push the replaced strings of `open`
-/// to `held` in the order the value holds them. Two values have equal keys
-/// exactly when they are equal after these replacements.
-fn write_key<'v>(
-    value: &'v Value,
-    skip: &[&str],
-    map: &HashMap<String, String>,
-    open: &HashSet<&str>,
-    held: &mut Vec<&'v str>,
-    out: &mut String,
-) {
-    let text = |text: &str, out: &mut String| {
-        out.push('"');
-        for part in text.split_inclusive(['"', '\\']) {
-            match part.strip_suffix(['"', '\\']) {
-                Some(head) => {
-                    out.push_str(head);
-                    out.push('\\');
-                    out.push_str(&part[head.len()..]);
-                }
-                None => out.push_str(part),
-            }
-        }
-        out.push('"');
-    };
-    match value {
-        Value::Null => out.push('n'),
-        Value::Bool(true) => out.push('t'),
-        Value::Bool(false) => out.push('f'),
-        Value::Number(number) => {
-            out.push('d');
-            out.push_str(&number.to_string());
-            out.push(';');
-        }
-        Value::String(string) if open.contains(string.as_str()) => {
-            held.push(string);
-            out.push('#');
-        }
-        Value::String(string) => text(map.get(string).unwrap_or(string), out),
-        Value::Array(items) => {
-            out.push('[');
-            for item in items {
-                write_key(item, &[], map, open, held, out);
-            }
-            out.push(']');
-        }
-        Value::Object(fields) => {
-            out.push('{');
-            for (name, field) in fields {
-                if !skip.contains(&name.as_str()) {
-                    text(name, out);
-                    write_key(field, &[], map, open, held, out);
-                }
-            }
-            out.push('}');
-        }
-    }
-}
+/// The records of one coupled arena, each as its id and its wire value.
+type Rows<'a> = (&'static str, Vec<(&'a str, &'a dyn ErasedSerialize)>);
 
-/// Replace every string of `value` that `map` maps by its image.
-fn remap(value: &mut Value, map: &HashMap<String, String>) {
-    match value {
-        Value::String(text) => {
-            if let Some(image) = map.get(text.as_str()) {
-                text.clone_from(image);
-            }
-        }
-        Value::Array(items) => items.iter_mut().for_each(|item| remap(item, map)),
-        Value::Object(fields) => fields.values_mut().for_each(|field| remap(field, map)),
-        _ => {}
+/// The loops, coedges, and faces of `records`.
+fn coupled(records: &Topology) -> [Rows<'_>; 3] {
+    fn rows<T: ArenaRecord + Serialize>(records: &[T]) -> Vec<(&str, &dyn ErasedSerialize)> {
+        records
+            .iter()
+            .map(|record| {
+                let value: &dyn ErasedSerialize = record;
+                (record.record_identity(), value)
+            })
+            .collect()
     }
+    [
+        ("loops", rows(&records.loops)),
+        ("coedges", rows(&records.coedges)),
+        ("faces", rows(&records.faces)),
+    ]
 }
 
 /// The pairs of a new and a base loop, coedge, or face that full-snapshot
@@ -807,76 +1269,44 @@ fn remap(value: &mut Value, map: &HashMap<String, String>) {
 /// `used` nor an earlier new record holds; then every pair whose references do
 /// not map through the chosen pairs leaves, until none does.
 fn couple<'a>(
-    records: &'a BTreeMap<&'static str, Records>,
-    base: &'a Resolved,
+    records: &[Rows<'a>],
+    base: &[Rows<'a>],
     map: &HashMap<String, String>,
     used: &HashSet<String>,
-) -> Vec<(&'a str, &'a str)> {
-    struct Node<'a> {
-        id: &'a str,
-        new: bool,
-        held: Vec<&'a str>,
-    }
+) -> Result<Vec<(&'a str, &'a str)>, CodecError> {
     let unmapped = HashMap::new();
-    let sides = |arena: &str| {
-        let base = base
-            .arenas
-            .get(arena)
-            .into_iter()
-            .flatten()
-            .map(|(id, value)| (id, value, false));
-        let new = records
-            .get(arena)
-            .into_iter()
-            .flatten()
-            .map(|(id, value)| (id, value, true));
-        base.chain(new)
-    };
-    let open = COUPLED
-        .iter()
-        .flat_map(|arena| sides(arena).map(|(id, _, _)| id.as_str()))
-        .collect::<HashSet<_>>();
-    let mut nodes = Vec::new();
-    let mut colors = Vec::new();
-    let mut labels = HashMap::<(&str, String), usize>::new();
-    for arena in COUPLED {
-        for (id, value, new) in sides(arena) {
-            let mut held = Vec::new();
-            let mut shape = String::new();
-            let map = if new { map } else { &unmapped };
-            write_key(value, &["source_object"], map, &open, &mut held, &mut shape);
-            let fresh = labels.len();
-            colors.push(*labels.entry((arena, shape)).or_insert(fresh));
-            nodes.push(Node {
-                id: id.as_str(),
-                new,
-                held,
-            });
-        }
+    let mut nodes = Vec::<(&str, &str, &dyn ErasedSerialize, bool)>::new();
+    for ((arena, base), (_, new)) in base.iter().zip(records) {
+        nodes.extend(base.iter().map(|&(id, value)| (*arena, id, value, false)));
+        nodes.extend(new.iter().map(|&(id, value)| (*arena, id, value, true)));
     }
-    // A reference to no record of its side resolves to that side's sink,
-    // which is in no class with any record.
-    let sinks = [nodes.len(), nodes.len() + 1];
-    colors.extend([labels.len(), labels.len() + 1]);
     let place = nodes
         .iter()
         .enumerate()
-        .map(|(index, node)| ((node.new, node.id), index))
+        .map(|(index, &(_, id, _, new))| ((new, id), index))
         .collect::<HashMap<_, _>>();
-    let mut successors = nodes
-        .iter()
-        .map(|node| {
-            node.held
-                .iter()
-                .map(|id| {
-                    place
-                        .get(&(node.new, *id))
-                        .copied()
-                        .unwrap_or(sinks[usize::from(node.new)])
-                })
-                .collect::<Vec<_>>()
-        })
-        .collect::<Vec<_>>();
+    // A reference to no record of its side resolves to that side's sink,
+    // which is in no class with any record.
+    let sinks = [nodes.len(), nodes.len() + 1];
+    let mut colors = Vec::with_capacity(nodes.len() + 2);
+    let mut successors = Vec::with_capacity(nodes.len() + 2);
+    let mut labels = HashMap::<(&str, Vec<u8>), usize>::new();
+    for &(arena, _, value, new) in &nodes {
+        let open = |id: &str| {
+            place.get(&(new, id)).copied().or_else(|| {
+                place
+                    .contains_key(&(!new, id))
+                    .then_some(sinks[usize::from(new)])
+            })
+        };
+        let mut key = Key::new(if new { map } else { &unmapped }, Some(&open));
+        key.value(value, &["id", "source_object"])?;
+        let (shape, held) = key.finish();
+        let fresh = labels.len();
+        colors.push(*labels.entry((arena, shape)).or_insert(fresh));
+        successors.push(held);
+    }
+    colors.extend([labels.len(), labels.len() + 1]);
     successors.extend([Vec::new(), Vec::new()]);
 
     let mut count = labels.len() + 2;
@@ -898,14 +1328,14 @@ fn couple<'a>(
         count = signatures.len();
     }
 
-    let mut classes = HashMap::<usize, std::collections::VecDeque<usize>>::new();
-    for index in (0..nodes.len()).filter(|&index| !nodes[index].new) {
+    let mut classes = HashMap::<usize, VecDeque<usize>>::new();
+    for index in (0..nodes.len()).filter(|&index| !nodes[index].3) {
         classes.entry(colors[index]).or_default().push_back(index);
     }
     let mut order = (0..nodes.len())
-        .filter(|&index| nodes[index].new)
+        .filter(|&index| nodes[index].3)
         .collect::<Vec<_>>();
-    order.sort_unstable_by_key(|&index| nodes[index].id);
+    order.sort_unstable_by_key(|&index| nodes[index].1);
     let mut chosen = HashMap::<usize, usize>::new();
     for new in order {
         let Some(class) = classes.get_mut(&colors[new]) else {
@@ -913,7 +1343,7 @@ fn couple<'a>(
         };
         while class
             .front()
-            .is_some_and(|&old| used.contains(nodes[old].id))
+            .is_some_and(|&old| used.contains(nodes[old].1))
         {
             class.pop_front();
         }
@@ -943,245 +1373,10 @@ fn couple<'a>(
     }
     let mut pairs = chosen
         .into_iter()
-        .map(|(new, old)| (nodes[new].id, nodes[old].id))
+        .map(|(new, old)| (nodes[new].1, nodes[old].1))
         .collect::<Vec<_>>();
     pairs.sort_unstable();
-    pairs
-}
-
-/// A state as a delta on its base.
-struct Snapshot {
-    records: Topology,
-    removed: Vec<RecordRef>,
-    /// Each record's id in the payload and in the state.
-    renamed: Vec<(String, String)>,
-    resolved: Resolved,
-}
-
-/// The state whose stored shape is `topology`, as a delta on `base` (`None`
-/// is `Empty`), with ids minted by the full-snapshot procedure (§5.4): a
-/// body keeps its base body's id by position, and so do the regions of that
-/// body and the shells of those regions; every other record that equals a
-/// base record but for `source_object` once the ids it holds are mapped,
-/// a carrier with the constructions that produce it, keeps the base record's
-/// id and `source_object` and is shared; every other record is new and keeps
-/// the key of the shape that holds it.
-fn snapshot(topology: &Topology, mut base: Resolved) -> Result<Snapshot, CodecError> {
-    let mut records = arenas(topology)?
-        .into_iter()
-        .collect::<BTreeMap<&'static str, Records>>();
-    let map = matches(&records, &base);
-
-    // The state: every record under its id in the state; a record equal to
-    // the base's record of that id but for `source_object` is shared and
-    // keeps the base's, every other is in the delta. What remains of the
-    // base is removed.
-    let mut resolved = Resolved::default();
-    let mut stated = BTreeMap::<&'static str, BTreeMap<String, Value>>::new();
-    let mut renamed = Vec::new();
-    let mut removed = Vec::new();
-    for (arena, kind) in ARENAS {
-        let rows = records.remove(arena).unwrap_or_default();
-        let mut base_records = base.arenas.remove(arena).unwrap_or_default();
-        let in_state = |id: &String| map.get(id).cloned().unwrap_or_else(|| id.clone());
-        if arena == "bodies" {
-            resolved.bodies = rows.iter().map(|(id, _)| in_state(id)).collect();
-        }
-        let stated = stated.entry(arena).or_default();
-        let mut state = BTreeMap::new();
-        for (id, mut value) in rows {
-            let id_in_state = in_state(&id);
-            remap(&mut value, &map);
-            match base_records
-                .remove(&id_in_state)
-                .filter(|base_value| equal_but_source_object(base_value, &value))
-            {
-                Some(base_value) => value = base_value,
-                None => {
-                    stated.insert(id_in_state.clone(), value.clone());
-                }
-            }
-            renamed.push((id, id_in_state.clone()));
-            state.insert(id_in_state, value);
-        }
-        for id in base_records.into_keys() {
-            removed.push(
-                cadmpeg_core::serde_erase::from_json_value::<RecordRef>(&cadmpeg_core::json!({
-                    "kind": kind,
-                    "value": id,
-                }))
-                .map_err(CodecError::malformed)?,
-            );
-        }
-        resolved.arenas.insert(arena, state);
-    }
-    // A topology holds every carrier a carrier of it names: a procedural
-    // construction's basis and a procedural carrier's construction. A
-    // shared carrier that a stated one names is restated as the base
-    // holds it.
-    let mut pending = CARRIER_LINKS
-        .iter()
-        .flat_map(|arena| stated[arena].keys().map(move |id| (*arena, id.clone())))
-        .collect::<Vec<_>>();
-    while let Some((arena, id)) = pending.pop() {
-        let mut named = Vec::new();
-        strings(&stated[arena][&id], &mut named);
-        for target in named {
-            for linked in CARRIER_LINKS {
-                if stated[linked].contains_key(&target) {
-                    continue;
-                }
-                if let Some(value) = resolved.arenas[linked].get(&target) {
-                    stated
-                        .entry(linked)
-                        .or_default()
-                        .insert(target.clone(), value.clone());
-                    pending.push((linked, target.clone()));
-                }
-            }
-        }
-    }
-    let mut delta = Map::new();
-    for (arena, _) in ARENAS {
-        let records = stated
-            .remove(arena)
-            .unwrap_or_default()
-            .into_iter()
-            .map(|(id, mut record)| {
-                if let Value::Object(fields) = &mut record {
-                    fields.insert("id".to_owned(), Value::String(id));
-                }
-                record
-            })
-            .collect();
-        delta.insert(arena.to_owned(), Value::Array(records));
-    }
-    Ok(Snapshot {
-        records: cadmpeg_core::serde_erase::from_json_value(&Value::Object(delta))
-            .map_err(CodecError::malformed)?,
-        removed,
-        renamed,
-        resolved,
-    })
-}
-
-/// Each record of `records` that full-snapshot matching pairs with a record
-/// of `base`, by its id in the payload, with the base record's id (§5.4).
-fn matches(records: &BTreeMap<&'static str, Records>, base: &Resolved) -> HashMap<String, String> {
-    let rows = |arena: &str| records.get(arena).map_or(&[][..], Vec::as_slice);
-    let base_rows = |arena: &str| base.arenas.get(arena);
-    let mut map = HashMap::<String, String>::new();
-    let mut used = HashSet::<String>::new();
-    let pair =
-        |map: &mut HashMap<String, String>, used: &mut HashSet<String>, new: &str, old: &str| {
-            if used.insert(old.to_owned()) {
-                map.insert(new.to_owned(), old.to_owned());
-            }
-        };
-
-    // Bodies, their regions, and those regions' shells, by position.
-    let field = |value: &Value, name: &str| value.get(name).cloned();
-    for (body, base_body) in rows("bodies")
-        .iter()
-        .map(|(id, _)| id)
-        .zip(base.bodies.iter())
-    {
-        pair(&mut map, &mut used, body, base_body);
-        let regions = rows("regions")
-            .iter()
-            .filter(|(_, value)| field(value, "body") == Some(Value::String(body.clone())))
-            .collect::<Vec<_>>();
-        let base_regions = base_rows("regions")
-            .into_iter()
-            .flatten()
-            .filter(|(_, value)| field(value, "body") == Some(Value::String(base_body.clone())))
-            .collect::<Vec<_>>();
-        for ((region, value), (base_region, base_value)) in regions.iter().zip(&base_regions) {
-            pair(&mut map, &mut used, region, base_region);
-            let shells = |value: &Value| -> Vec<String> {
-                value
-                    .get("shells")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|shell| shell.as_str().map(str::to_owned))
-                    .collect()
-            };
-            for (shell, base_shell) in shells(value).iter().zip(shells(base_value)) {
-                pair(&mut map, &mut used, shell, &base_shell);
-            }
-        }
-    }
-
-    // Carriers, vertices, and edges, by content, until no further match. A
-    // carrier's content holds the constructions that produce it.
-    let mut producers = HashMap::<&str, Vec<(&str, &Value)>>::new();
-    let mut base_producers = HashMap::<&str, Vec<(&str, &Value)>>::new();
-    for (arena, link) in PRODUCERS {
-        for (_, value) in rows(arena) {
-            if let Some(carrier) = value.get(link).and_then(Value::as_str) {
-                producers.entry(carrier).or_default().push((link, value));
-            }
-        }
-        for value in base_rows(arena).into_iter().flat_map(BTreeMap::values) {
-            if let Some(carrier) = value.get(link).and_then(Value::as_str) {
-                base_producers
-                    .entry(carrier)
-                    .or_default()
-                    .push((link, value));
-            }
-        }
-    }
-    let unmapped = HashMap::new();
-    // The unused base carriers of each arena by content, in id order.
-    let mut by_content = CARRIERS.map(|arena| {
-        let mut by_content = HashMap::<String, std::collections::VecDeque<&String>>::new();
-        for (id, value) in base_rows(arena).into_iter().flatten() {
-            if !used.contains(id) {
-                by_content
-                    .entry(content(value, base_producers.get(id.as_str()), &unmapped))
-                    .or_default()
-                    .push_back(id);
-            }
-        }
-        by_content
-    });
-    loop {
-        let mut matched = false;
-        for (arena, by_content) in CARRIERS.iter().zip(&mut by_content) {
-            if by_content.is_empty() {
-                continue;
-            }
-            for (id, value) in rows(arena) {
-                if map.contains_key(id) {
-                    continue;
-                }
-                let content = content(value, producers.get(id.as_str()), &map);
-                let Some(old) = by_content.get_mut(&content).and_then(|candidates| {
-                    while candidates
-                        .front()
-                        .is_some_and(|candidate| used.contains(*candidate))
-                    {
-                        candidates.pop_front();
-                    }
-                    candidates.front().copied()
-                }) else {
-                    continue;
-                };
-                pair(&mut map, &mut used, id, old);
-                matched = true;
-            }
-        }
-        if !matched {
-            break;
-        }
-    }
-
-    // Loops, coedges, and faces together.
-    for (new, old) in couple(records, base, &map, &used) {
-        pair(&mut map, &mut used, new, old);
-    }
-    map
+    Ok(pairs)
 }
 
 /// Restate the model-class and design records that name a record the pass
