@@ -11,7 +11,7 @@ use cadmpeg_ir::codec::DecodeOptions;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::report::{
-    decode::{TransferLedger, TransferOutcome},
+    decode::{TransferLedger, TransferOutcome, TransferRecord},
     loss::LossNote,
     Severity,
 };
@@ -277,6 +277,35 @@ fn record_retained_transfer(
             note: Some(note.to_owned()),
         },
     );
+}
+
+/// The first ledger entry whose target names no record of the IGES native
+/// namespace, which holds every directory record and given-up part.
+fn unresolved_transfer_target<'a>(
+    ledger: &'a TransferLedger,
+    ir: &CadIr,
+) -> Option<&'a TransferRecord> {
+    let mut unresolved = ledger
+        .entries
+        .iter()
+        .filter_map(TransferRecord::target)
+        .collect::<std::collections::HashSet<_>>();
+    let records = ir
+        .native
+        .namespace("iges")
+        .into_iter()
+        .flat_map(|namespace| namespace.arenas().values().flatten());
+    for record in records {
+        if unresolved.is_empty() {
+            return None;
+        }
+        unresolved.remove(record.id());
+    }
+    ledger.entries.iter().find(|entry| {
+        entry
+            .target()
+            .is_some_and(|target| unresolved.contains(target))
+    })
 }
 
 fn annotate_representation(
@@ -904,18 +933,16 @@ fn decode_with_limits(
             "quarantined parameter data given up; its part keeps the cards",
         );
     }
-    let verification_index = cadmpeg_ir::index::ModelIndex::build(&ir);
-    transfer_ledger
-        .verify(&verification_index)
-        .map_err(|message| {
-            CodecError::malformed(format_args!(
-                "IGES transfer ledger is inconsistent: {message}"
-            ))
-        })?;
+    if let Some(entry) = unresolved_transfer_target(&transfer_ledger, &ir) {
+        return Err(CodecError::malformed(format_args!(
+            "IGES transfer ledger is inconsistent: transfer source {:?} targets unresolved identity {:?}",
+            entry.source,
+            entry.target().unwrap_or_default()
+        )));
+    }
     let mut notes = directory::summary_notes(&parse.directory);
     notes.extend(parameter::summary_notes(&parse.parameters));
     notes.extend(graph::summary_notes(&parse.references));
-    drop(verification_index);
     let mut body = DecodeBody::new(if ctx.container_only() {
         cadmpeg_ir::report::decode::DecodeTransfer::ContainerOnly {}
     } else {
