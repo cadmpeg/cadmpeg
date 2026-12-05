@@ -1115,9 +1115,10 @@ fn basis(knots: &[f64], degree: usize, count: usize, t: f64) -> Option<(usize, V
         .rev()
         .find(|index| knots[*index] <= t && knots[*index] < knots[*index + 1])
         .unwrap_or(degree);
-    let mut buffer = vec![0.0; 3 * (degree + 1)];
-    let (values, sides) = buffer.split_at_mut(degree + 1);
-    let (left, right) = sides.split_at_mut(degree + 1);
+    let order = knots.get(..=degree)?.len();
+    let mut buffer: Vec<f64> = std::iter::repeat_n(0.0, 3 * order).collect();
+    let (values, sides) = buffer.split_at_mut(order);
+    let (left, right) = sides.split_at_mut(order);
     values[0] = 1.0;
     for level in 1..=degree {
         left[level] = t - knots[span + 1 - level];
@@ -1135,7 +1136,7 @@ fn basis(knots: &[f64], degree: usize, count: usize, t: f64) -> Option<(usize, V
         }
         values[level] = saved;
     }
-    buffer.truncate(degree + 1);
+    buffer.truncate(order);
     Some((span, buffer))
 }
 
