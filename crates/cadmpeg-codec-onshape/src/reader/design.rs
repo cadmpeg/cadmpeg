@@ -159,6 +159,7 @@ impl<'a> Source<'a> {
                     "extrude"
                         | "revolve"
                         | "sweep"
+                        | "loft"
                         | "fillet"
                         | "chamfer"
                         | "shell"

@@ -41,6 +41,7 @@ use crate::reader::topology::InputState;
 
 mod dressup;
 pub(in crate::reader::design) mod picks;
+mod planes;
 
 use picks::{pick, selection};
 
@@ -195,6 +196,9 @@ pub(super) fn project(
                 .map_err(|reason| unresolved(source, Refusal::new(Cause::Parameters, reason)))?;
         }
         let typed = match kind {
+            Some("cPlane") if source.tag("cplaneType") != Some("OFFSET") => {
+                Some(planes::project(source, context))
+            }
             Some("extrude") => Some(extrude(source, context)),
             Some("revolve") => Some(revolve(source, context)),
             Some("fillet") => Some(dressup::fillet(source, context)),
@@ -205,6 +209,7 @@ pub(super) fn project(
             }
             Some("hole") => Some(dressup::hole(source, context)),
             Some("sweep") => Some(sweep(source, context)),
+            Some("loft") => Some(loft(source, context)),
             Some("shell") => Some(dressup::shell(source, context)),
             Some("booleanBodies") => Some(combine(source, context)),
             Some("importDerived") => Some(linked(source)),
@@ -293,7 +298,11 @@ fn unresolved(source: &Source<'_>, refusal: Refusal) -> Fallback {
 
 fn refused(source: &Source<'_>, family: Option<OperationFamily>, refusal: Refusal) -> Fallback {
     let operation = family_operation(source, family);
-    let code = if matches!(operation, FeatureOperation::Unresolved { .. }) {
+    let code = if source.kind() == Some("cPlane") {
+        OnshapeLossCode::PlaneNotSupported
+    } else if source.kind() == Some("loft") {
+        OnshapeLossCode::LoftNotSupported
+    } else if matches!(operation, FeatureOperation::Unresolved { .. }) {
         OnshapeLossCode::DesignOperationUnresolved
     } else {
         OnshapeLossCode::DesignOperationNative
@@ -1139,5 +1148,195 @@ fn linked(source: &Source<'_>) -> Reading<FeatureOperation> {
         })),
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
+    })
+}
+
+fn loft(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {
+    use cadmpeg_ir::design::ops::swept::{Loft, LoftShape, Section, SectionForm};
+    let (body, array, entities) = match source.tag("bodyType") {
+        Some("SOLID") => (
+            BodyForm::Solid,
+            "sheetProfilesArray",
+            "sheetProfileEntities",
+        ),
+        Some("SURFACE") => (BodyForm::Sheet, "wireProfilesArray", "wireProfileEntities"),
+        _ => return Err(Refusal::form("bodyType: thin loft walls are unresolved")),
+    };
+    for key in ["startCondition", "endCondition"] {
+        if source
+            .tag(key)
+            .is_some_and(|value| !matches!(value, "DEFAULT" | "NORMAL_TO_PROFILE"))
+        {
+            return Err(Refusal::form(format!(
+                "{key}: derivative direction and magnitude are unresolved"
+            )));
+        }
+    }
+    for key in ["addSections", "matchConnections", "trimProfiles"] {
+        if source.flag(key)? {
+            return Err(Refusal::form(format!(
+                "{key}: loft construction inputs are unresolved"
+            )));
+        }
+    }
+    let items = crate::reader::rows(features::parameter(source.record, array)?, "items")?;
+    if items.len() < 2 {
+        return Err(Refusal::form(format!(
+            "{array}: at least two profile sections are required"
+        )));
+    }
+    let mut sections = Vec::new();
+    for (index, item) in items.iter().enumerate() {
+        let mut record = source.record.clone();
+        record["featureId"] = Value::from(format!("{}:loft-section-{index}", source.id));
+        record["parameters"] = item
+            .get("parameters")
+            .cloned()
+            .ok_or("loft section parameters are missing")?;
+        let profile =
+            features::profile(&record, entities, context.topology).map_err(|refusal| {
+                Refusal::form(format!("{array}[{index}].{entities}: {}", refusal.reason))
+            })?;
+        sections.push(Section {
+            form: SectionForm::Profile(picks::profile(&profile, context)?),
+            flip: None,
+            seam: None,
+            condition: if index == 0 {
+                loft_condition(source, "startCondition", "startMagnitude")?
+            } else if index + 1 == items.len() {
+                loft_condition(source, "endCondition", "endMagnitude")?
+            } else {
+                None
+            },
+            trim_support: None,
+            spine_point: None,
+        });
+    }
+    let mut guides = Vec::new();
+    if source.flag("addGuides")? {
+        if !source.peek_flag("trimGuidesByProfiles")? {
+            return Err(Refusal::form(
+                "trimGuidesByProfiles: untrimmed guides are unresolved",
+            ));
+        }
+        for (index, item) in
+            crate::reader::rows(features::parameter(source.record, "guidesArray")?, "items")?
+                .iter()
+                .enumerate()
+        {
+            let mut record = source.record.clone();
+            record["featureId"] = Value::from(format!("{}:loft-guide-{index}", source.id));
+            record["parameters"] = item
+                .get("parameters")
+                .cloned()
+                .ok_or("guidesArray item parameters are missing")?;
+            if features::value(&record, "guideDerivativeType")
+                .is_some_and(|value| value != "DEFAULT")
+            {
+                return Err(Refusal::form(format!(
+                    "guidesArray[{index}].guideDerivativeType: guide continuity is unresolved"
+                )));
+            }
+            let profile = features::profile(&record, "guideEntities", context.topology)?;
+            if !matches!(profile, crate::reader::selection::Profile::Entities(_)) {
+                return Err(Refusal::form(format!(
+                    "guidesArray[{index}].guideEntities: an ordered sketch curve path is required"
+                )));
+            }
+            guides.push(cadmpeg_ir::design::ops::swept::Guide {
+                path: picks::profile(&profile, context)?,
+                tangency: None,
+                influence: None,
+            });
+        }
+        source
+            .usage
+            .account(&["guidesArray", "trimGuidesByProfiles"]);
+    }
+    let boolean = if body == BodyForm::Sheet {
+        match source.tag("surfaceOperationType") {
+            Some("NEW") => Boolean::NewBody,
+            Some("ADD") => Boolean::Apply {
+                op: BooleanOp::Join,
+                targets: Some(targets(
+                    source,
+                    "defaultSurfaceScope",
+                    "booleanSurfaceScope",
+                )?),
+            },
+            _ => {
+                return Err(Refusal::form(
+                    "surfaceOperationType: unsupported surface Boolean",
+                ))
+            }
+        }
+    } else {
+        boolean(source)?
+    };
+    source
+        .usage
+        .account(&[array, "bodyType", "startCondition", "endCondition"]);
+    Ok(FeatureOperation::Loft(Box::new(Loft {
+        start: None,
+        sections,
+        end: None,
+        cross: Vec::new(),
+        spine: None,
+        guides,
+        correspondence: None,
+        shape: LoftShape {
+            style: None,
+            max_degree: None,
+            rebuild: None,
+            ruled: None,
+            closed: Some(Dimension::Literal(source.flag("makePeriodic")?)),
+            relimit: Some(Dimension::Literal(
+                if features::parameter(source.record, "trimEnds").is_ok() {
+                    source.flag("trimEnds")?
+                } else {
+                    true
+                },
+            )),
+            merge_tangent_faces: None,
+            smoothing: None,
+            section_law: None,
+        },
+        output: SolidOutput {
+            body: Some(body),
+            boolean: Some(boolean),
+        },
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+    })))
+}
+
+fn loft_condition(
+    source: &Source<'_>,
+    key: &'static str,
+    magnitude: &'static str,
+) -> Reading<Option<cadmpeg_ir::design::options::SectionCondition>> {
+    use cadmpeg_ir::design::options::SectionCondition;
+    use cadmpeg_ir::scalar::PositiveReal;
+    Ok(match source.tag(key) {
+        Some("DEFAULT") => Some(SectionCondition::Default),
+        Some("NORMAL_TO_PROFILE") => {
+            let value = features::parameter(source.record, magnitude)?;
+            let weight = crate::reader::expression::stored(
+                value,
+                crate::reader::expression::Dimension::Scalar,
+            )
+            .and_then(PositiveReal::new)
+            .ok_or_else(|| {
+                Refusal::form(format!(
+                    "{magnitude}: a positive scalar magnitude is required"
+                ))
+            })?;
+            source.usage.account(&[magnitude]);
+            Some(SectionCondition::NormalToProfile {
+                angle: None,
+                weight: Some(Dimension::Literal(weight)),
+            })
+        }
+        _ => None,
     })
 }
