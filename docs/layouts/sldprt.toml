@@ -16670,3 +16670,124 @@ type = "bytes[14]"
 source = "spec"
 anchor = "which end with fourteen zero bytes after the version"
 value = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+[[record]]
+name = "draft_addressed_face_reference"
+kind = "byte"
+section = "2"
+anchor = "An addressed neutral-plane Draft uses a 128-byte face-reference prefix"
+size = 128
+endianness = "little"
+
+[[record.field]]
+name = "common_prefix"
+offset = 0
+type = "bytes[63]"
+source = "spec"
+anchor = "Bytes +0 through +62 match the plane-reference prefix"
+
+[[record.field]]
+name = "zero"
+offset = 63
+type = "bytes[20]"
+source = "spec"
+anchor = "An addressed neutral-plane Draft uses a 128-byte face-reference prefix"
+
+[[record.field]]
+name = "address"
+offset = 83
+type = "u32"
+source = "spec"
+anchor = "An addressed neutral-plane Draft uses a 128-byte face-reference prefix"
+
+[[record.field]]
+name = "zero_tail"
+offset = 87
+type = "u8"
+source = "spec"
+anchor = "An addressed neutral-plane Draft uses a 128-byte face-reference prefix"
+
+[[record.field]]
+name = "instance_token"
+offset = 88
+type = "u16"
+source = "spec"
+anchor = "An addressed neutral-plane Draft uses a 128-byte face-reference prefix"
+
+[[record.field]]
+name = "selection_header"
+offset = 90
+type = "bytes[20]"
+source = "spec"
+anchor = "The fields at +88 through +127 match the plane-reference fields at +72 through +111"
+
+[[record.field]]
+name = "component_marker"
+offset = 110
+type = "bytes[16]"
+source = "spec"
+anchor = "An addressed neutral-plane Draft uses a 128-byte face-reference prefix"
+
+[[record.field]]
+name = "marker_tail"
+offset = 126
+type = "u16"
+source = "spec"
+anchor = "The fields at +88 through +127 match the plane-reference fields at +72 through +111"
+
+[[record]]
+name = "draft_addressed_normal_frame"
+kind = "byte"
+section = "2"
+anchor = "An addressed neutral-plane Draft uses a 128-byte face-reference prefix"
+size = 128
+endianness = "little"
+
+[[record.field]]
+name = "common_prefix"
+offset = 0
+type = "bytes[24]"
+source = "spec"
+anchor = "Its fields through +23 match the 120-byte declared neutral frame"
+
+[[record.field]]
+name = "zero"
+offset = 24
+type = "u32"
+source = "spec"
+anchor = "An addressed neutral-plane Draft uses a 128-byte face-reference prefix"
+
+[[record.field]]
+name = "sentinel"
+offset = 28
+type = "u32"
+source = "spec"
+anchor = "An addressed neutral-plane Draft uses a 128-byte face-reference prefix"
+
+[[record.field]]
+name = "bounds"
+offset = 32
+type = "f64[4]"
+source = "spec"
+anchor = "An addressed neutral-plane Draft uses a 128-byte face-reference prefix"
+
+[[record.field]]
+name = "origin"
+offset = 64
+type = "f64[3]"
+source = "spec"
+anchor = "An addressed neutral-plane Draft uses a 128-byte face-reference prefix"
+
+[[record.field]]
+name = "normal"
+offset = 88
+type = "f64[3]"
+source = "spec"
+anchor = "An addressed neutral-plane Draft uses a 128-byte face-reference prefix"
+
+[[record.field]]
+name = "zero_tail"
+offset = 112
+type = "bytes[16]"
+source = "spec"
+anchor = "An addressed neutral-plane Draft uses a 128-byte face-reference prefix"
