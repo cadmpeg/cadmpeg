@@ -410,6 +410,15 @@ face incidence and native orientation remain in the native shape record, with
 A face with no boundary wire on a plane, cylinder, or cone states no boundary; its neutral face is
 partial (CADIR §5.6), with `fcstd/topology.face-boundary-unstated`.
 
+A vertex occurrence has the identity of its vertex TShape and composed location chain within
+its body root. A direct compound child can name the same occurrence as an edge endpoint.
+CADIR decision: edge endpoint incidence takes precedence over an additional free-vertex use
+of that occurrence. The additional use remains in the native shape record, with
+`fcstd/topology.free-vertex-incidence-retained`. A shell or region that contains only that
+additional use supplies no neutral container. Vertex and point geometry remain present.
+Different vertex TShapes or different location identities remain distinct, including vertices
+with equal coordinates or equal placement matrices.
+
 An edge endpoint accessor visits the edge's direct child uses in serialized order. Its endpoint
 incidence has exactly one `Forward` vertex use and exactly one `Reversed` vertex use: `Forward`
 supplies the start vertex and `Reversed` supplies the end vertex. A closed or degenerated edge
