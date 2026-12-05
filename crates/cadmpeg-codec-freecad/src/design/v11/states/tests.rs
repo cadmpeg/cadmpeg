@@ -10,7 +10,7 @@ use cadmpeg_ir::design::refs::{Evaluated, Member, Position, RecordRef};
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::{CadIr, Codec, DecodeOptions};
 
-use super::{snapshot, Base, Resolved};
+use super::{snapshot, Resolved};
 use crate::FcstdCodec;
 
 fn topology(value: &serde_json::Value) -> Topology {
@@ -41,17 +41,18 @@ fn state(key: &str, points: &[(&str, f64)]) -> Topology {
 
 #[test]
 fn a_state_keeps_its_base_body_by_position_and_shares_equal_records() {
-    let first = snapshot(&state("Pad:Shape:A.brp", &[("1", 0.0), ("2", 1.0)]), None).unwrap();
+    let first = snapshot(
+        &state("Pad:Shape:A.brp", &[("1", 0.0), ("2", 1.0)]),
+        Resolved::default(),
+    )
+    .unwrap();
     assert_eq!(first.records.bodies.len(), 1);
     assert_eq!(first.records.points.len(), 2);
     assert!(first.removed.is_empty());
-    let base = Base {
-        reference: StateBase::Empty,
-        resolved: first.resolved,
-    };
+    let base = first.resolved;
     let second = snapshot(
         &state("Pocket:Shape:B.brp", &[("1", 1.0), ("2", 2.0)]),
-        Some(&base),
+        base,
     )
     .unwrap();
     // The body, its region, and its shell keep the base's ids and equal its
@@ -93,12 +94,9 @@ fn a_record_that_differs_only_in_its_source_object_is_shared() {
         topology = json::from_value(wire).unwrap();
         topology
     };
-    let first = snapshot(&with_source("Pad:Shape:A.brp", "Pad"), None).unwrap();
-    let base = Base {
-        reference: StateBase::Empty,
-        resolved: first.resolved,
-    };
-    let second = snapshot(&with_source("Pocket:Shape:B.brp", "Pocket"), Some(&base)).unwrap();
+    let first = snapshot(&with_source("Pad:Shape:A.brp", "Pad"), Resolved::default()).unwrap();
+    let base = first.resolved;
+    let second = snapshot(&with_source("Pocket:Shape:B.brp", "Pocket"), base).unwrap();
     assert!(
         second.records.points.is_empty(),
         "{:?}",
@@ -139,16 +137,16 @@ fn cylinder(key: &str, subset: bool) -> Topology {
 /// produce it, so a shared carrier keeps its construction in the state.
 #[test]
 fn a_carrier_is_shared_with_the_constructions_that_produce_it() {
-    let first = snapshot(&cylinder("Pad:Shape:A.brp", true), None).unwrap();
-    let base = Base {
-        reference: StateBase::Empty,
-        resolved: first.resolved,
+    let base = || {
+        snapshot(&cylinder("Pad:Shape:A.brp", true), Resolved::default())
+            .unwrap()
+            .resolved
     };
-    let bounded = snapshot(&cylinder("Mirrored:Shape:B.brp", true), Some(&base)).unwrap();
+    let bounded = snapshot(&cylinder("Mirrored:Shape:B.brp", true), base()).unwrap();
     assert!(bounded.records.surfaces.is_empty());
     assert!(bounded.records.procedural_surfaces.is_empty());
     assert!(bounded.removed.is_empty());
-    let plain = snapshot(&cylinder("Mirrored:Shape:B.brp", false), Some(&base)).unwrap();
+    let plain = snapshot(&cylinder("Mirrored:Shape:B.brp", false), base()).unwrap();
     let construction = "fcstd:model:surface#Pad:Shape:A.brp:1:construction";
     assert!(plain.removed.iter().any(|removed| matches!(
         removed,
@@ -163,14 +161,92 @@ fn a_carrier_is_shared_with_the_constructions_that_produce_it() {
 
 #[test]
 fn an_empty_base_shares_nothing() {
-    let empty = Base {
-        reference: StateBase::Empty,
-        resolved: Resolved::default(),
-    };
-    let state = snapshot(&state("Pad:Shape:A.brp", &[("1", 0.0)]), Some(&empty)).unwrap();
+    let empty = Resolved::default();
+    let state = snapshot(&state("Pad:Shape:A.brp", &[("1", 0.0)]), empty).unwrap();
     assert_eq!(state.records.bodies.len(), 1);
     assert_eq!(state.records.points.len(), 1);
     assert!(state.renamed.iter().all(|(old, new)| old == new));
+}
+
+/// Two faces, each with one loop of one coedge on one shared edge, keyed
+/// `prefix`; the coedges' radial ring is `radial`, by coedge index.
+fn faces(
+    prefix: &str,
+    surfaces: [&str; 2],
+    radial: [usize; 2],
+) -> Vec<(&'static str, Vec<(String, serde_json::Value)>)> {
+    let id = |kind: &str, index: usize| format!("{prefix}:{kind}{index}");
+    let row = |kind: &str, index: usize, value: serde_json::Value| (id(kind, index), value);
+    vec![
+        (
+            "faces",
+            (0..2)
+                .map(|index| row("face", index, cadmpeg_core::json!({"surface": surfaces[index], "loops": [id("loop", index)]})))
+                .collect(),
+        ),
+        (
+            "loops",
+            (0..2)
+                .map(|index| row("loop", index, cadmpeg_core::json!({"face": id("face", index), "coedges": [id("coedge", index)]})))
+                .collect(),
+        ),
+        (
+            "coedges",
+            (0..2)
+                .map(|index| row("coedge", index, cadmpeg_core::json!({"owner_loop": id("loop", index), "edge": "edge", "radial_next": id("coedge", radial[index])})))
+                .collect(),
+        ),
+    ]
+}
+
+fn couple(
+    new: Vec<(&'static str, Vec<(String, serde_json::Value)>)>,
+    base: Vec<(&'static str, Vec<(String, serde_json::Value)>)>,
+) -> Vec<(String, String)> {
+    let records = new.into_iter().collect();
+    let mut resolved = Resolved::default();
+    for (arena, rows) in base {
+        resolved.arenas.insert(arena, rows.into_iter().collect());
+    }
+    let map = [("S0", "s0"), ("S1", "s1")]
+        .into_iter()
+        .map(|(new, old)| (new.to_owned(), old.to_owned()))
+        .collect();
+    super::couple(&records, &resolved, &map, &std::collections::HashSet::new())
+        .into_iter()
+        .map(|(new, old)| (new.to_owned(), old.to_owned()))
+        .collect()
+}
+
+/// Loops and coedges of equal shape pair by the records they name: each
+/// new record pairs with the base record whose references pair with its own.
+#[test]
+fn coupled_records_pair_through_the_records_they_name() {
+    let pairs = couple(
+        faces("new", ["S1", "S0"], [1, 0]),
+        faces("base", ["s0", "s1"], [1, 0]),
+    );
+    let expected = [
+        ("coedge0", "coedge1"),
+        ("coedge1", "coedge0"),
+        ("face0", "face1"),
+        ("face1", "face0"),
+        ("loop0", "loop1"),
+        ("loop1", "loop0"),
+    ]
+    .map(|(new, old)| (format!("new:{new}"), format!("base:{old}")));
+    assert_eq!(pairs, expected);
+}
+
+/// A coedge whose radial ring differs pairs with nothing, and neither do the
+/// records connected with it through references.
+#[test]
+fn a_changed_reference_leaves_every_connected_record_unpaired() {
+    let pairs = couple(
+        faces("new", ["S0", "S1"], [1, 1]),
+        faces("base", ["s0", "s1"], [1, 0]),
+    );
+    assert_eq!(pairs, Vec::new());
 }
 
 fn decode(name: &str) -> CadIr {
