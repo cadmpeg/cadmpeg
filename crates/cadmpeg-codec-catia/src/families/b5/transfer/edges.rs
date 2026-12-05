@@ -332,6 +332,10 @@ pub(super) fn emit_edges(
 ) -> Result<HashMap<u32, EdgeId>, cadmpeg_core::CodecError> {
     let mut edge_id_map = HashMap::new();
     let edge_ids = std::mem::take(&mut plan.edge_ids);
+    // This loop only appends curves and edges, so one index admits every
+    // procedural curve without rescanning the curve arena.
+    let mut procedural_admission =
+        cadmpeg_ir::document::procedural::ProceduralAdmission::new(&ir.geometry);
     for edge_id in edge_ids {
         let index = cadmpeg_core::decode::index_from_u32(edge_id);
         let id = crate::resource::compose_index_id(
@@ -426,7 +430,7 @@ pub(super) fn emit_edges(
 
             let owner = curve_id.clone();
             admission.charge()?;
-            let _attached = ir.geometry.add_procedural_curve(&owner, procedural);
+            let _attached = procedural_admission.add_curve(&mut ir.geometry, &owner, procedural)?;
         }
         annotations.exactness(&id, Exactness::ByteExact);
         for field in ["ends.start", "ends.end"] {
