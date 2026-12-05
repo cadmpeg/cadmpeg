@@ -14,7 +14,7 @@ use cadmpeg_ir::design::ops::sheet_metal::SheetMetal;
 use cadmpeg_ir::design::ops::{body as body_ops, swept as new};
 use cadmpeg_ir::design::options::{BooleanOp, SymmetricMeasure};
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::units::FeatureDirection3;
+use cadmpeg_ir::units::NonzeroVector3;
 use cadmpeg_ir::units::UnitVector3;
 
 use crate::feature::maps::ProfileRead;
@@ -391,7 +391,7 @@ fn extrude(
 ) -> Projected<(FeatureOperation, Vec<String>)> {
     let mut reasons = Vec::new();
     let travel = Some(new::ExtrudeDirection::Along {
-        direction: Box::new(swept::direction(FeatureDirection3::from(direction))?),
+        direction: Box::new(swept::direction(NonzeroVector3::from(direction))?),
         lengths_along_normal: None,
     });
     let origin = Some(match origin {

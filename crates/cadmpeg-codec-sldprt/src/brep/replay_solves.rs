@@ -7,19 +7,40 @@ use std::collections::HashMap;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, DecodeTrace};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::nurbs::{
-    NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface, WeightedPole3,
+    NurbsCurve, NurbsError, NurbsPoleGrid, NurbsPoles3, NurbsSurface, WeightedPole3,
 };
+use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
-use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::scalar::NonZeroReal;
 use cadmpeg_ir::units::OrthonormalFrame3;
+use cadmpeg_ir::units::{FinitePoint2, FinitePoint3};
 
 use super::blend_fit::{self, BlendFit, FitFailure, KeyAliases, Side};
-use super::blend_surface::{self, BlendInputs, SolvedBlend};
+use super::blend_surface::{self, BlendCache, BlendInputs, SolvedBlend};
 use super::chart_refine::{self, RefinedChart, Support};
+use super::graph::{
+    self, IntersectionPcurve, IntersectionPcurveInputs, IntersectionPcurveSinks,
+    NurbsPcurveFailure, NurbsPcurveResolution,
+};
 use super::spline::nurbs_surface_bytes;
+use super::sweep::SweepKind;
+use super::{fit, sp_curve};
+
+/// An intersection pcurve as its derivation leaves it: whether a NURBS solve
+/// stopped at its work cap, and the lane refusals it noted.
+#[derive(Clone)]
+struct DerivedIntersectionPcurve {
+    pcurve: Option<IntersectionPcurve>,
+    capped: bool,
+    refusals: Vec<String>,
+}
+
+/// The range of an edge on a chart, whether it reverses, and its larger
+/// vertex distance from the chart.
+type ChartEdgeRange = ([f64; 2], bool, f64);
 
 const CACHE_BYTES: u64 = 16 * 1024 * 1024;
 const CACHE_ENTRIES: usize = 4096;
@@ -30,6 +51,11 @@ pub(crate) struct ReplaySolves {
     sections: RefCell<Memo<Option<SolvedBlend>>>,
     rolling: RefCell<Memo<Result<BlendFit, FitFailure>>>,
     charts: RefCell<Memo<Option<RefinedChart>>>,
+    covers: RefCell<Memo<Option<bool>>>,
+    chart_ranges: RefCell<Memo<Option<ChartEdgeRange>>>,
+    edge_pcurves: RefCell<Memo<Result<NurbsPcurveResolution, NurbsError>>>,
+    intersection_pcurves: RefCell<Memo<DerivedIntersectionPcurve>>,
+    surface_curves: RefCell<Memo<Option<NurbsCurve>>>,
     bytes: Cell<u64>,
     entries: Cell<usize>,
 }
@@ -132,6 +158,262 @@ impl ReplaySolves {
         })
     }
 
+    pub(super) fn covers(
+        solves: Option<&Self>,
+        ctx: &DecodeContext<'_>,
+        cache: &BlendCache,
+        spine: &CurveGeometry,
+        points: &[Point3],
+        allowed: f64,
+    ) -> Result<Option<bool>, CodecError> {
+        let run = || blend_surface::covers(ctx, cache, spine, points, allowed);
+        let Some(solves) = solves else {
+            return run();
+        };
+        let key = (|| {
+            let mut key = InputKey::default();
+            key.curve(spine)?;
+            key.nurbs_surface(&cache.surface)?;
+            key.numbers(&[cache.fit_tolerance, allowed])?;
+            key.points(points)?;
+            Some(key)
+        })();
+        solves.solve(ctx, &solves.covers, key, run, |_| Some(0))
+    }
+
+    pub(super) fn chart_edge_range(
+        solves: Option<&Self>,
+        ctx: &DecodeContext<'_>,
+        chart: &CurveGeometry,
+        endpoints: [Point3; 2],
+        allowance: f64,
+    ) -> Result<Option<ChartEdgeRange>, CodecError> {
+        let run = || graph::chart_edge_range(ctx, chart, endpoints, allowance);
+        let Some(solves) = solves else {
+            return run();
+        };
+        let key = (|| {
+            let mut key = InputKey::default();
+            key.curve(chart)?;
+            key.points(&endpoints)?;
+            key.numbers(&[allowance])?;
+            Some(key)
+        })();
+        solves.solve(ctx, &solves.chart_ranges, key, run, |_| Some(0))
+    }
+
+    /// The pcurve of an edge on a NURBS face, or the carrier error that
+    /// stops it.
+    pub(super) fn edge_pcurve(
+        solves: Option<&Self>,
+        ctx: &DecodeContext<'_>,
+        surface: &NurbsSurface,
+        curve: &NurbsCurve,
+        range: [f64; 2],
+    ) -> Result<Result<NurbsPcurveResolution, NurbsError>, CodecError> {
+        let run = || match graph::derive_nurbs_edge_pcurve(ctx, surface, curve, range) {
+            Ok(resolution) => Ok(Ok(resolution)),
+            Err(NurbsPcurveFailure::Carrier(error)) => Ok(Err(error)),
+            Err(NurbsPcurveFailure::Resource(error)) => Err(error),
+        };
+        let Some(solves) = solves else {
+            return run();
+        };
+        let key = (|| {
+            let mut key = InputKey::default();
+            key.nurbs_surface(surface)?;
+            key.nurbs_curve(curve)?;
+            key.numbers(&range)?;
+            Some(key)
+        })();
+        solves.solve(
+            ctx,
+            &solves.edge_pcurves,
+            key,
+            run,
+            |resolution| match resolution {
+                Ok(
+                    NurbsPcurveResolution::Exact(geometry)
+                    | NurbsPcurveResolution::Cache { geometry, .. },
+                ) => pcurve_bytes(geometry),
+                _ => Some(0),
+            },
+        )
+    }
+
+    /// The pcurve of an intersection edge on one of its supports, with the
+    /// work cap and lane refusals its derivation reports into `sinks`.
+    pub(super) fn intersection_support_pcurve(
+        solves: Option<&Self>,
+        ctx: &DecodeContext<'_>,
+        inputs: IntersectionPcurveInputs<'_>,
+        sinks: &mut IntersectionPcurveSinks<'_>,
+    ) -> Result<Option<IntersectionPcurve>, CodecError> {
+        let Some(solves) = solves else {
+            return graph::intersection_support_pcurve(ctx, inputs, sinks);
+        };
+        let run = || {
+            let mut refusal = crate::lane_refusal::LaneRefusals::new();
+            let mut capped = false;
+            let pcurve = graph::intersection_support_pcurve(
+                ctx,
+                inputs,
+                &mut IntersectionPcurveSinks {
+                    refusal: &mut refusal,
+                    solver_capped: &mut capped,
+                },
+            )?;
+            Ok(DerivedIntersectionPcurve {
+                pcurve,
+                capped,
+                refusals: refusal.take_records(),
+            })
+        };
+        let key = (|| {
+            let IntersectionPcurveInputs {
+                support_data,
+                chart,
+                surface_attr,
+                surface,
+                edge_endpoints,
+            } = inputs;
+            let mut key = InputKey::default();
+            key.nurbs_curve(chart)?;
+            key.surface_geometry(surface)?;
+            key.add([u64::from(surface_attr)].into_iter())?;
+            let super::intersection::IntersectionSupportData {
+                supports,
+                fit_tolerance_mm,
+                support_uv,
+            } = support_data;
+            key.add(supports.map(u64::from).into_iter())?;
+            match *fit_tolerance_mm {
+                Some(tolerance) => {
+                    key.add([1].into_iter())?;
+                    key.numbers(&[tolerance])?;
+                }
+                None => key.add([0].into_iter())?,
+            }
+            match support_uv {
+                Some(sides) => {
+                    key.add([1].into_iter())?;
+                    for side in sides {
+                        key.parameters(side)?;
+                    }
+                }
+                None => key.add([0].into_iter())?,
+            }
+            key.points(&edge_endpoints)?;
+            Some(key)
+        })();
+        let derived = solves.solve(ctx, &solves.intersection_pcurves, key, run, |derived| {
+            let refusals = derived.refusals.iter().map(String::len).sum::<usize>();
+            let pcurve = derived
+                .pcurve
+                .as_ref()
+                .map_or(Some(0), |(geometry, _, _)| pcurve_bytes(geometry))?;
+            pcurve.checked_add(u64_from_index(refusals))
+        })?;
+        *sinks.solver_capped |= derived.capped;
+        sinks.refusal.extend(derived.refusals);
+        Ok(derived.pcurve)
+    }
+
+    /// The cubic B-curve fitted to `pcurve` on `support` over `range`, split
+    /// at `breaks`.
+    pub(super) fn fit_surface_curve(
+        solves: Option<&Self>,
+        ctx: &DecodeContext<'_>,
+        support: sp_curve::Support<'_>,
+        pcurve: &PcurveGeometry,
+        range: [f64; 2],
+        breaks: &[f64],
+    ) -> Result<Option<NurbsCurve>, CodecError> {
+        let run = || {
+            fit::fit_curve(
+                |t| support.point(ctx, pcurve, t),
+                range,
+                breaks,
+                |low, high| support.resolves(ctx, pcurve, low, high),
+            )
+        };
+        let Some(solves) = solves else {
+            return run();
+        };
+        let key = (|| {
+            let mut key = InputKey::default();
+            match support {
+                sp_curve::Support::Surface(surface) => {
+                    key.add([2].into_iter())?;
+                    key.surface_geometry(surface)?;
+                }
+                sp_curve::Support::Sweep(sp_curve::SweepSupport { profile, kind }) => {
+                    key.add([0].into_iter())?;
+                    key.curve(profile)?;
+                    match kind {
+                        SweepKind::Swept { direction } => {
+                            key.add([0].into_iter())?;
+                            key.numbers(&<[f64; 3]>::from(*direction.as_raw()))?;
+                        }
+                        SweepKind::Spun {
+                            base,
+                            axis,
+                            profile_bounds,
+                        } => {
+                            key.add([1].into_iter())?;
+                            key.numbers(&<[f64; 3]>::from(*base))?;
+                            key.numbers(&<[f64; 3]>::from(*axis.as_raw()))?;
+                            for bound in profile_bounds {
+                                match bound {
+                                    Some(bound) => {
+                                        key.add([1].into_iter())?;
+                                        key.numbers(&[*bound])?;
+                                    }
+                                    None => key.add([0].into_iter())?,
+                                }
+                            }
+                        }
+                    }
+                }
+                sp_curve::Support::Offset(sp_curve::OffsetSupport { base, distance }) => {
+                    key.add([1].into_iter())?;
+                    key.surface_geometry(base)?;
+                    key.numbers(&[*distance])?;
+                }
+            }
+            let PcurveGeometry::Nurbs { nurbs } = pcurve else {
+                return None;
+            };
+            key.add([u64::from(nurbs.degree()), u64::from(nurbs.periodic())].into_iter())?;
+            key.list(nurbs.knots().as_slice())?;
+            key.parameters(
+                &nurbs
+                    .control_points()
+                    .into_iter()
+                    .map(FinitePoint2::get)
+                    .collect::<Vec<_>>(),
+            )?;
+            match nurbs.weights() {
+                Some(weights) => {
+                    key.add([1].into_iter())?;
+                    key.list(
+                        &weights
+                            .into_iter()
+                            .map(NonZeroReal::get)
+                            .collect::<Vec<_>>(),
+                    )?;
+                }
+                None => key.add([0].into_iter())?,
+            }
+            key.numbers(&range)?;
+            key.list(breaks)?;
+            Some(key)
+        })();
+        solves.solve(ctx, &solves.surface_curves, key, run, |curve| {
+            curve_bytes(curve.as_ref())
+        })
+    }
+
     fn solve<T: Clone>(
         &self,
         ctx: &DecodeContext<'_>,
@@ -184,6 +466,29 @@ fn surface_bytes(surface: Option<&NurbsSurface>) -> Option<u64> {
         .len()
         .checked_add(surface.v_knots().len())?;
     nurbs_surface_bytes(surface.u_count(), surface.v_count(), knots)
+}
+
+/// The heap a NURBS pcurve holds: its knots and, at most, as many
+/// homogeneous poles.
+fn pcurve_bytes(geometry: &PcurveGeometry) -> Option<u64> {
+    match geometry {
+        PcurveGeometry::Nurbs { nurbs } => std::mem::size_of_val(nurbs.knots().as_slice())
+            .checked_mul(4)
+            .map(u64_from_index),
+        _ => Some(0),
+    }
+}
+
+fn curve_bytes(curve: Option<&NurbsCurve>) -> Option<u64> {
+    let Some(curve) = curve else {
+        return Some(0);
+    };
+    let poles = curve
+        .pole_count()
+        .checked_mul(std::mem::size_of::<WeightedPole3<FinitePoint3>>())?;
+    poles
+        .checked_add(std::mem::size_of_val(curve.knots().as_slice()))
+        .map(u64_from_index)
 }
 
 fn chart_bytes(chart: Option<&RefinedChart>) -> Option<u64> {
@@ -242,6 +547,14 @@ impl InputKey {
     fn list(&mut self, values: &[f64]) -> Option<()> {
         self.add([u64_from_index(values.len())].into_iter())?;
         self.numbers(values)
+    }
+
+    fn parameters(&mut self, points: &[Point2]) -> Option<()> {
+        self.add([u64_from_index(points.len())].into_iter())?;
+        for point in points {
+            self.numbers(&[point.u, point.v])?;
+        }
+        Some(())
     }
 
     pub(super) fn points(&mut self, points: &[Point3]) -> Option<()> {

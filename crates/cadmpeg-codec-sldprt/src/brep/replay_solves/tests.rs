@@ -138,3 +138,69 @@ fn a_reused_fit_replays_admission_and_reruns_at_the_original_refusal() {
     assert_eq!(limit.operation, "geometric operation");
     assert_eq!(calls.get(), 2);
 }
+
+#[test]
+fn a_reused_cover_check_answers_for_its_own_allowance() {
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let axis =
+        || cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 10.0, 10.0], false);
+    let corner = |x, y| Point3::new(x, y, 0.0);
+    let surface = NurbsSurface::new(
+        axis(),
+        axis(),
+        NurbsPoleGrid::Polynomial {
+            rows: vec![
+                vec![corner(0.0, 0.0), corner(0.0, 10.0)],
+                vec![corner(10.0, 0.0), corner(10.0, 10.0)],
+            ],
+        },
+        false,
+    )
+    .unwrap();
+    let cache = BlendCache {
+        surface,
+        fit_tolerance: 0.0,
+    };
+    let spine = line();
+    let points = [Point3::new(2.0, 5.0, 0.5), Point3::new(8.0, 5.0, 0.5)];
+    let replay = ReplaySolves::default();
+    let covers = |allowed| {
+        ReplaySolves::covers(Some(&replay), &ctx, &cache, &spine, &points, allowed).unwrap()
+    };
+    assert_eq!(covers(1.0), Some(true));
+    assert_eq!(covers(0.1), Some(false));
+    assert_eq!(covers(1.0), Some(true));
+    assert_eq!(covers(0.1), Some(false));
+}
+
+#[test]
+fn a_reused_surface_curve_fit_answers_for_its_own_range() {
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let surface = SurfaceGeometry::Solved(plane());
+    let support = sp_curve::Support::Surface(&surface);
+    let pcurve = PcurveGeometry::Nurbs {
+        nurbs: cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![Point2::new(0.0, 0.0), Point2::new(10.0, 0.0)],
+            None,
+            false,
+        )
+        .unwrap(),
+    };
+    let breaks = [0.0, 0.0, 1.0, 1.0];
+    let replay = ReplaySolves::default();
+    let fit = |solves, range| {
+        ReplaySolves::fit_surface_curve(solves, &ctx, support, &pcurve, range, &breaks)
+            .unwrap()
+            .unwrap()
+    };
+    let whole = fit(Some(&replay), [0.0, 1.0]);
+    let half = fit(Some(&replay), [0.0, 0.5]);
+    assert_ne!(whole, half);
+    assert_eq!(fit(Some(&replay), [0.0, 1.0]), whole);
+    assert_eq!(fit(Some(&replay), [0.0, 0.5]), half);
+    assert_eq!(fit(None, [0.0, 0.5]), half);
+}

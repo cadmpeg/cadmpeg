@@ -273,8 +273,8 @@ class CommittedCase(unittest.TestCase):
             for line in text.splitlines():
                 if "Support: " in line:
                     headlines.append(line.split("Support: ", 1)[1].split(" (", 1)[0])
-                elif line.startswith("- **") and " — L" in line:
-                    headlines.append(line.split(" — ", 1)[1].split(" (", 1)[0])
+                elif line.startswith("- **") and "**: L" in line:
+                    headlines.append(line.split("**: ", 1)[1].split(" (", 1)[0])
                 elif line.startswith("**Ladder: "):
                     headlines.append(line.removeprefix("**Ladder: ").removesuffix(".**"))
                 elif rel == renderer.LADDER_REL and line.startswith("| "):

@@ -2,8 +2,6 @@
 //! Writes deep topology, NURBS, and format-variant container seeds for
 //! SolidWorks, CATIA, Creo, and NX. Existing F3D seeds remain unchanged.
 
-
-
 use std::fs;
 
 use cadmpeg_fuzz::seed_paths::seed_dir;
@@ -867,7 +865,9 @@ mod nx {
 
     fn bspline_partition_stream() -> Result<Vec<u8>, CodecError> {
         let mut s = Vec::new();
-        s.extend_from_slice(b"PS\x00\x00\x00\x1b: TRANSMIT FILE (partition)\x00\x00\x00\x0fSCH_TEST_1_9999\x00");
+        s.extend_from_slice(
+            b"PS\x00\x00\x00\x1b: TRANSMIT FILE (partition)\x00\x00\x00\x0fSCH_TEST_1_9999\x00",
+        );
         let mut surface = record(124, 23)?;
         put_ref(&mut surface, 2, 10);
         surface[18] = b'+';

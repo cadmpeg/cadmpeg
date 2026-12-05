@@ -172,6 +172,7 @@ pub enum EditError {
 
 /// What drives a parameter that [`Editor::set_dimension`] refuses.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum ParameterDrivers {
     /// Geometry determines the value: a reference dimension.
     Geometry,
@@ -184,6 +185,7 @@ pub enum ParameterDrivers {
 /// A literal value for [`Editor::set_dimension`]: a number in its authored
 /// unit, a Boolean, or a text. An integer is a whole number with no unit.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum Literal {
     /// A number in its authored unit; an empty unit is dimensionless.
     Number {
