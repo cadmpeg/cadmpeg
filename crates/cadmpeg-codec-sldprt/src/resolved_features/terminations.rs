@@ -1933,7 +1933,11 @@ fn compact_extrusion_end_spec_directions(
     offset: usize,
     code: u32,
 ) -> Option<EndSpecDirections> {
-    let header = compact_end_spec_identity_at(payload, offset)
+    let identity = compact_end_spec_identity_at(payload, offset)
+        || (code == 2
+            && payload.get(offset..offset + 2) == Some(&[3, 0])
+            && compact_extrusion_traversal_tail_at(payload, offset));
+    let header = identity
         && payload.get(offset + 2..offset + 4) == Some(&[0, 0])
         && View::u32_le_at(payload, offset + 8).is_some_and(|word| word <= 1)
         && View::u32_le_at(payload, offset + 12).is_some_and(|flag| flag <= 1)

@@ -579,6 +579,7 @@ pub(crate) enum SldprtLossCode {
     DesignExtrudeThroughNextUnmapped,
     /// Operands that a feature's record states and the operation leaves
     /// unstated.
+    DesignExtrudeTerminationUnread,
     DesignOperandUnread,
     /// Operands that a feature picks by a native name alone.
     DesignOperandNative,
@@ -887,6 +888,7 @@ impl SldprtLossCode {
             Self::DesignExtrudeDraftSenseUnread => "design.extrude-draft-sense-unread",
             Self::DesignExtrudeOffsetSenseUnread => "design.extrude-offset-sense-unread",
             Self::DesignExtrudeThroughNextUnmapped => "design.extrude-through-next-unmapped",
+            Self::DesignExtrudeTerminationUnread => "design.extrude-termination-unread",
             Self::DesignOperandUnread => "design.operand-unread",
             Self::DesignOperandNative => "design.operand-native",
             Self::DesignExtrudeSketchEmpty => "design.extrude-sketch-empty",
@@ -1105,6 +1107,7 @@ impl SldprtLossCode {
             | Self::DesignExtrudeDraftSenseUnread
             | Self::DesignExtrudeOffsetSenseUnread
             | Self::DesignExtrudeThroughNextUnmapped
+            | Self::DesignExtrudeTerminationUnread
             | Self::DesignOperandUnread
             | Self::DesignOperandNative
             | Self::DesignFeatureUnresolved
@@ -1239,6 +1242,7 @@ impl SldprtLossCode {
             | Self::DesignExtrudeDraftSenseUnread
             | Self::DesignExtrudeOffsetSenseUnread
             | Self::DesignExtrudeThroughNextUnmapped
+            | Self::DesignExtrudeTerminationUnread
             | Self::DesignOperandUnread
             | Self::DesignOperandNative
             | Self::DesignExtrudeSketchEmpty
@@ -1759,6 +1763,7 @@ mod tests {
                 "design.extrude-draft-sense-unread",
                 "design.extrude-offset-sense-unread",
                 "design.extrude-through-next-unmapped",
+                "design.extrude-termination-unread",
                 "design.operand-unread",
                 "design.operand-native",
                 "design.extrude-sketch-empty",
