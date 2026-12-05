@@ -28,28 +28,17 @@ impl Reader<'_> {
         edges: impl IntoIterator<Item = &'e Stored<'e>>,
         text: &str,
     ) -> Option<Selection<O>> {
-        let picks = edges.into_iter().map(|edge| {
-            let [first, second, ends @ ..] = edge.hops else {
-                return self.native(edge);
-            };
-            let names = |lists: &[&Vec<u32>]| {
-                let names = lists.iter().map(|list| self.name(list));
-                names.collect::<Option<BTreeSet<_>>>()
-            };
-            let ends = ends.iter().collect::<Vec<_>>();
-            match (names(&[first, second]), names(&ends)) {
-                (Some(faces), Some(end_names)) if ends.len() == 2 => {
-                    let mut picked = pick(PickTarget::Entity(TopoName::Bounded {
-                        faces,
-                        ends: end_names,
-                        index: None,
-                    }));
-                    picked.native = Some(native(&edge.hops.concat()));
-                    Some(picked)
-                }
-                _ => self.native(edge),
-            }
-        });
+        let picks =
+            edges.into_iter().map(
+                |edge| match bounded_edge(edge.hops, |list| self.name(list)) {
+                    Some(name) => {
+                        let mut picked = pick(PickTarget::Entity(name));
+                        picked.native = Some(native(&edge.hops.concat()));
+                        Some(picked)
+                    }
+                    None => self.native(edge),
+                },
+            );
         let picks = named(picks)?;
         Some(Selection {
             native: vec![text.to_owned()].try_into().ok(),
@@ -271,4 +260,78 @@ pub(super) fn named<O: MemberOrder>(
         }
     }
     Some(Picks::Named(Members::new(distinct).ok()?))
+}
+
+fn bounded_edge(
+    hops: &[Vec<u32>],
+    mut name: impl FnMut(&[u32]) -> Option<TopoName>,
+) -> Option<TopoName> {
+    let [first, second, ends @ ..] = hops else {
+        return None;
+    };
+    if !matches!(ends.len(), 0 | 2) {
+        return None;
+    }
+    let faces = [first, second]
+        .into_iter()
+        .map(|list| name(list))
+        .collect::<Option<BTreeSet<_>>>()?;
+    let ends = ends
+        .iter()
+        .map(|list| name(list))
+        .collect::<Option<BTreeSet<_>>>()?;
+    Some(TopoName::Bounded {
+        faces,
+        ends,
+        index: None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cadmpeg_ir::design::ids::FeatureId;
+    use cadmpeg_ir::design::names::NameKind;
+
+    fn name(list: &[u32]) -> Option<TopoName> {
+        let [producer] = list else {
+            return None;
+        };
+        Some(TopoName::Generated {
+            kind: NameKind::Face,
+            feature: FeatureId::mint(format!("sldprt:model:feature#{producer}")).unwrap(),
+            role: None,
+            generator: None,
+            index: None,
+        })
+    }
+
+    #[test]
+    fn edge_with_two_face_hops_keeps_bounding_faces() {
+        let hops = vec![vec![1], vec![2]];
+        let expected = TopoName::Bounded {
+            faces: [name(&[1]).unwrap(), name(&[2]).unwrap()].into(),
+            ends: BTreeSet::new(),
+            index: None,
+        };
+        assert_eq!(bounded_edge(&hops, name), Some(expected));
+    }
+
+    #[test]
+    fn edge_with_four_face_hops_keeps_end_faces() {
+        let hops = vec![vec![1], vec![2], vec![3], vec![4]];
+        let expected = TopoName::Bounded {
+            faces: [name(&[1]).unwrap(), name(&[2]).unwrap()].into(),
+            ends: [name(&[3]).unwrap(), name(&[4]).unwrap()].into(),
+            index: None,
+        };
+        assert_eq!(bounded_edge(&hops, name), Some(expected));
+    }
+
+    #[test]
+    fn incomplete_edge_hops_require_native_selection() {
+        assert_eq!(bounded_edge(&[vec![1]], name), None);
+        assert_eq!(bounded_edge(&[vec![1], vec![2], vec![3]], name), None);
+        assert_eq!(bounded_edge(&[vec![1], vec![]], name), None);
+    }
 }

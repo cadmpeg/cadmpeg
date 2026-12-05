@@ -1540,3 +1540,11 @@ The other axis-parallel support frames include the frames of those families whos
 **Known.** The retained source image, decoded again, isolates each changed record by its id. The patch writes each edit into the record of its feature and refuses the document as a whole. The refusal names a record for some edits and names no record for others. When both paths refuse, the writer writes the stored part and charges one `export:edit.dropped` loss per arena, which names each record that the document adds, removes or edits.
 
 **Need.** For each edit kind that the patch refuses, a write of the decoded source with that edit only and every other edit restored to its stored state, which shows whether the patch writes the other edits. A refusal that names the record which causes it lets the writer restore that record and write the rest.
+
+### EV-238. Geometry of generated edge identities
+
+**Question.** How does a generated edge identity select its source curve when its hops do not supply the bounding surface identities?
+
+**Known.** A `moEdgeRef_c` record has a 38-byte header with a u32 hop count at +8. Each hop is an object pointer to an identity representation. A `moSimpleEdgeIdRep_c` identity writes a u32 after its `moFR_c` producer reference. Surface identities supply feature, class, and class fields for bounding-face names. A native edge path retains the producer reference and local identifiers when the decoder cannot read these face names.
+
+**Need.** Save a part with a fillet and a chamfer on an edge from an earlier feature. Change only the selected edge, then compare the edge identity, producer reference, source curve, and adjacent face identities.
