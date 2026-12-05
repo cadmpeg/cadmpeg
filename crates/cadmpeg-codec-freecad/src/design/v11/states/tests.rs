@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Body states as evaluations, with full-snapshot ids (§5.4).
 
-use cadmpeg_core::serde_erase::json;
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_core::serde_erase::{json, ErasedSerialize};
 use std::io::Cursor;
 
 use cadmpeg_ir::design::evaluation::StateBase;
@@ -10,18 +11,43 @@ use cadmpeg_ir::design::refs::{Evaluated, Member, Position, RecordRef};
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::{CadIr, Codec, DecodeOptions};
 
-use super::{snapshot, Resolved};
+use super::{Resolved, Rows, Snapshot};
 use crate::FcstdCodec;
+
+const ARENAS: [&str; 15] = [
+    "bodies",
+    "regions",
+    "shells",
+    "faces",
+    "loops",
+    "coedges",
+    "edges",
+    "vertices",
+    "points",
+    "surfaces",
+    "curves",
+    "subds",
+    "pcurves",
+    "procedural_surfaces",
+    "procedural_curves",
+];
 
 fn topology(value: &serde_json::Value) -> Topology {
     let mut wire = serde_json::Map::new();
-    for (arena, _) in super::ARENAS {
+    for arena in ARENAS {
         wire.insert(arena.to_owned(), serde_json::Value::Array(Vec::new()));
     }
     for (arena, records) in value.as_object().unwrap() {
         wire.insert(arena.clone(), records.clone());
     }
     json::from_value(serde_json::Value::Object(wire)).unwrap()
+}
+
+fn snapshot(topology: Topology, base: Resolved) -> Snapshot {
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    super::snapshot(&ctx, topology, base).unwrap()
 }
 
 /// A body of one region and one shell, and the points `points`, all keyed by
@@ -42,19 +68,14 @@ fn state(key: &str, points: &[(&str, f64)]) -> Topology {
 #[test]
 fn a_state_keeps_its_base_body_by_position_and_shares_equal_records() {
     let first = snapshot(
-        &state("Pad:Shape:A.brp", &[("1", 0.0), ("2", 1.0)]),
+        state("Pad:Shape:A.brp", &[("1", 0.0), ("2", 1.0)]),
         Resolved::default(),
-    )
-    .unwrap();
+    );
     assert_eq!(first.records.bodies.len(), 1);
     assert_eq!(first.records.points.len(), 2);
     assert!(first.removed.is_empty());
     let base = first.resolved;
-    let second = snapshot(
-        &state("Pocket:Shape:B.brp", &[("1", 1.0), ("2", 2.0)]),
-        base,
-    )
-    .unwrap();
+    let second = snapshot(state("Pocket:Shape:B.brp", &[("1", 1.0), ("2", 2.0)]), base);
     // The body, its region, and its shell keep the base's ids and equal its
     // records, so they are shared; the point at x = 1 equals the base's
     // second point and is shared under its id.
@@ -65,14 +86,27 @@ fn a_state_keeps_its_base_body_by_position_and_shares_equal_records() {
         panic!("{:?}", second.records.points)
     };
     assert_eq!(new.id.as_str(), "fcstd:model:point#Pocket:Shape:B.brp:2");
-    assert!(second.renamed.contains(&(
-        "fcstd:model:point#Pocket:Shape:B.brp:1".to_owned(),
-        "fcstd:model:point#Pad:Shape:A.brp:2".to_owned()
-    )));
-    assert!(second.renamed.contains(&(
-        "fcstd:model:body#Pocket:Shape:B.brp:1".to_owned(),
-        "fcstd:model:body#Pad:Shape:A.brp:1".to_owned()
-    )));
+    let points = second
+        .resolved
+        .records
+        .points
+        .iter()
+        .map(|point| point.id.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        points,
+        [
+            "fcstd:model:point#Pad:Shape:A.brp:2",
+            "fcstd:model:point#Pocket:Shape:B.brp:2"
+        ]
+    );
+    assert_eq!(
+        second.renamed,
+        [(
+            "fcstd:model:body#Pocket:Shape:B.brp:1".to_owned(),
+            "fcstd:model:body#Pad:Shape:A.brp:1".to_owned()
+        )]
+    );
     let [RecordRef::Point(removed)] = second.removed.as_slice() else {
         panic!("{:?}", second.removed)
     };
@@ -94,18 +128,21 @@ fn a_record_that_differs_only_in_its_source_object_is_shared() {
         topology = json::from_value(wire).unwrap();
         topology
     };
-    let first = snapshot(&with_source("Pad:Shape:A.brp", "Pad"), Resolved::default()).unwrap();
+    let first = snapshot(with_source("Pad:Shape:A.brp", "Pad"), Resolved::default());
     let base = first.resolved;
-    let second = snapshot(&with_source("Pocket:Shape:B.brp", "Pocket"), base).unwrap();
+    let second = snapshot(with_source("Pocket:Shape:B.brp", "Pocket"), base);
     assert!(
         second.records.points.is_empty(),
         "{:?}",
         second.records.points
     );
     assert!(second.removed.is_empty());
-    let kept = &second.resolved.arenas["points"]["fcstd:model:point#Pad:Shape:A.brp:1"];
+    let [kept] = second.resolved.records.points.as_slice() else {
+        panic!("{:?}", second.resolved.records.points)
+    };
+    assert_eq!(kept.id.as_str(), "fcstd:model:point#Pad:Shape:A.brp:1");
     assert_eq!(
-        kept["source_object"]["object_id"],
+        json::to_value(&kept.source_object).unwrap()["object_id"],
         "fcstd:native:object#Pad"
     );
 }
@@ -137,32 +174,32 @@ fn cylinder(key: &str, subset: bool) -> Topology {
 /// produce it, so a shared carrier keeps its construction in the state.
 #[test]
 fn a_carrier_is_shared_with_the_constructions_that_produce_it() {
-    let base = || {
-        snapshot(&cylinder("Pad:Shape:A.brp", true), Resolved::default())
-            .unwrap()
-            .resolved
-    };
-    let bounded = snapshot(&cylinder("Mirrored:Shape:B.brp", true), base()).unwrap();
+    let base = || snapshot(cylinder("Pad:Shape:A.brp", true), Resolved::default()).resolved;
+    let bounded = snapshot(cylinder("Mirrored:Shape:B.brp", true), base());
     assert!(bounded.records.surfaces.is_empty());
     assert!(bounded.records.procedural_surfaces.is_empty());
     assert!(bounded.removed.is_empty());
-    let plain = snapshot(&cylinder("Mirrored:Shape:B.brp", false), base()).unwrap();
+    let plain = snapshot(cylinder("Mirrored:Shape:B.brp", false), base());
     let construction = "fcstd:model:surface#Pad:Shape:A.brp:1:construction";
     assert!(plain.removed.iter().any(|removed| matches!(
         removed,
         RecordRef::ProceduralSurface(id) if id.as_str() == construction
     )));
-    assert!(
-        !plain.resolved.arenas["surfaces"].contains_key("fcstd:model:surface#Pad:Shape:A.brp:1")
-    );
-    assert!(plain.resolved.arenas["surfaces"]
-        .contains_key("fcstd:model:surface#Pad:Shape:A.brp:1:basis"));
+    let surfaces = plain
+        .resolved
+        .records
+        .surfaces
+        .iter()
+        .map(|surface| surface.id.as_str())
+        .collect::<Vec<_>>();
+    assert!(!surfaces.contains(&"fcstd:model:surface#Pad:Shape:A.brp:1"));
+    assert!(surfaces.contains(&"fcstd:model:surface#Pad:Shape:A.brp:1:basis"));
 }
 
 #[test]
 fn an_empty_base_shares_nothing() {
     let empty = Resolved::default();
-    let state = snapshot(&state("Pad:Shape:A.brp", &[("1", 0.0)]), empty).unwrap();
+    let state = snapshot(state("Pad:Shape:A.brp", &[("1", 0.0)]), empty);
     assert_eq!(state.records.bodies.len(), 1);
     assert_eq!(state.records.points.len(), 1);
     assert!(state.renamed.iter().all(|(old, new)| old == new));
@@ -199,23 +236,40 @@ fn faces(
     ]
 }
 
+fn rows<'a>(arenas: &'a [(&'static str, Vec<(String, serde_json::Value)>)]) -> Vec<Rows<'a>> {
+    arenas
+        .iter()
+        .map(|(arena, rows)| {
+            let rows = rows
+                .iter()
+                .map(|(id, value)| {
+                    let value: &dyn ErasedSerialize = value;
+                    (id.as_str(), value)
+                })
+                .collect();
+            (*arena, rows)
+        })
+        .collect()
+}
+
 fn couple(
-    new: Vec<(&'static str, Vec<(String, serde_json::Value)>)>,
-    base: Vec<(&'static str, Vec<(String, serde_json::Value)>)>,
+    new: &[(&'static str, Vec<(String, serde_json::Value)>)],
+    base: &[(&'static str, Vec<(String, serde_json::Value)>)],
 ) -> Vec<(String, String)> {
-    let records = new.into_iter().collect();
-    let mut resolved = Resolved::default();
-    for (arena, rows) in base {
-        resolved.arenas.insert(arena, rows.into_iter().collect());
-    }
     let map = [("S0", "s0"), ("S1", "s1")]
         .into_iter()
         .map(|(new, old)| (new.to_owned(), old.to_owned()))
         .collect();
-    super::couple(&records, &resolved, &map, &std::collections::HashSet::new())
-        .into_iter()
-        .map(|(new, old)| (new.to_owned(), old.to_owned()))
-        .collect()
+    super::couple(
+        &rows(new),
+        &rows(base),
+        &map,
+        &std::collections::HashSet::new(),
+    )
+    .unwrap()
+    .into_iter()
+    .map(|(new, old)| (new.to_owned(), old.to_owned()))
+    .collect()
 }
 
 /// Loops and coedges of equal shape pair by the records they name: each
@@ -223,8 +277,8 @@ fn couple(
 #[test]
 fn coupled_records_pair_through_the_records_they_name() {
     let pairs = couple(
-        faces("new", ["S1", "S0"], [1, 0]),
-        faces("base", ["s0", "s1"], [1, 0]),
+        &faces("new", ["S1", "S0"], [1, 0]),
+        &faces("base", ["s0", "s1"], [1, 0]),
     );
     let expected = [
         ("coedge0", "coedge1"),
@@ -243,8 +297,8 @@ fn coupled_records_pair_through_the_records_they_name() {
 #[test]
 fn a_changed_reference_leaves_every_connected_record_unpaired() {
     let pairs = couple(
-        faces("new", ["S0", "S1"], [1, 1]),
-        faces("base", ["s0", "s1"], [1, 0]),
+        &faces("new", ["S0", "S1"], [1, 1]),
+        &faces("base", ["s0", "s1"], [1, 0]),
     );
     assert_eq!(pairs, Vec::new());
 }
