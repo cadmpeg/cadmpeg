@@ -8,6 +8,9 @@ use super::*;
 use crate::brep::blend_fit::BlendGeometry;
 use cadmpeg_ir::geometry::SurfaceGeometry;
 
+/// Agreement of an inverted curve parameter with its specified value.
+const PARAMETER_TOLERANCE: f64 = 1.0e-10;
+
 fn plane() -> SolvedSurfaceGeometry {
     SolvedSurfaceGeometry::Plane(
         PlaneSurface::try_new(
@@ -191,7 +194,7 @@ fn repeated_curve_inversions_share_a_result_across_equal_carriers() {
     let super::super::graph::InverseResolution::Unique(parameter) = expected else {
         panic!("the line has one parameter at its midpoint");
     };
-    assert!((parameter - 0.5).abs() < 1.0e-10);
+    assert!((parameter - 0.5).abs() < PARAMETER_TOLERANCE);
     for _ in 0..100 {
         assert_eq!(
             ReplaySolves::curve_parameter(Some(&replay), &ctx, &curve.clone(), target).unwrap(),
