@@ -92,7 +92,7 @@ fn wrap(c: &str) -> Option<usize> {
     Some(match c {
         "moDerivedSurfIdRep_c" => 1,
         "moLPatternSurfIdRep_c" | "moCirPatternSurfIdRep_c" | "moCirPatternSurfIdRep2_c" => 2,
-        "moMirPatternSurfIdRep_c" | "moIndirectSurfIdRep_c" => 0,
+        "moMirPatternSurfIdRep_c" | "moIndirectSurfIdRep_c" | "moShellSurfIdRep_c" => 0,
         _ => return None,
     })
 }
