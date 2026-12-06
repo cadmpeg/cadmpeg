@@ -246,7 +246,6 @@ fn add_face(ir: &mut CadIr, name: &str, geometry: SurfaceGeometry, corners: [Poi
         id: surface_id.clone(),
         geometry,
         source_object: None,
-        native_ref: None,
     });
 
     let coedge_ids = (0..4)
@@ -262,15 +261,13 @@ fn add_face(ir: &mut CadIr, name: &str, geometry: SurfaceGeometry, corners: [Poi
             .expect("identity grammar");
         ir.geometry.points.push(Point::new(
             point_id.clone(),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(corner)
-                .expect("a finite position is a point"),
+            cadmpeg_ir::units::FinitePoint3::new(corner).expect("a finite position is a point"),
             None,
         ));
         ir.geometry.vertices.push(Vertex {
             id: vertex_id,
             point: point_id,
             tolerance: None,
-            native_ref: None,
         });
     }
     for (index, origin) in corners.iter().copied().enumerate() {
@@ -287,7 +284,6 @@ fn add_face(ir: &mut CadIr, name: &str, geometry: SurfaceGeometry, corners: [Poi
                 cadmpeg_ir::geometry::analytic::LineCurve::try_new(origin, direction).unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.edges.push(Edge {
             id: edge_id.clone(),
@@ -299,7 +295,6 @@ fn add_face(ir: &mut CadIr, name: &str, geometry: SurfaceGeometry, corners: [Poi
                     .expect("identity grammar"),
             )),
             tolerance: None,
-            native_ref: None,
         });
         ir.geometry.coedges.push(Coedge {
             id: coedge_ids[index].clone(),
@@ -309,7 +304,6 @@ fn add_face(ir: &mut CadIr, name: &str, geometry: SurfaceGeometry, corners: [Poi
             sense: Sense::Forward,
             pcurves: Vec::new(),
             use_curve: None,
-            native_ref: None,
         });
     }
     ir.geometry.loops.push(Loop {
@@ -318,7 +312,6 @@ fn add_face(ir: &mut CadIr, name: &str, geometry: SurfaceGeometry, corners: [Poi
         boundary: cadmpeg_ir::topology::LoopBoundary::Ring(
             cadmpeg_ir::topology::LoopRing::new(coedge_ids, Vec::new()).expect("valid loop ring"),
         ),
-        native_ref: None,
     });
     ir.geometry.faces.push(Face {
         id: face_id.clone(),
@@ -329,7 +322,6 @@ fn add_face(ir: &mut CadIr, name: &str, geometry: SurfaceGeometry, corners: [Poi
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     });
     face_id
 }
@@ -419,7 +411,7 @@ fn flat_test_nurbs_surface() -> NurbsSurface {
         .try_map_control_points(|_, point| {
             let mut point = point.get();
             point.z = 0.0;
-            cadmpeg_ir::features::geometry::FinitePoint3::new(point).ok_or_else(|| {
+            cadmpeg_ir::units::FinitePoint3::new(point).ok_or_else(|| {
                 cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
                     "control_points contains a non-finite point".into(),
                 )
@@ -484,7 +476,6 @@ fn add_cylindrical_patch_face(ir: &mut CadIr, name: &str, min_z: f64, max_z: f64
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
 
     let vertex_ids = corners
@@ -497,15 +488,13 @@ fn add_cylindrical_patch_face(ir: &mut CadIr, name: &str, min_z: f64, max_z: f64
                 .expect("identity grammar");
             ir.geometry.points.push(Point::new(
                 point_id.clone(),
-                cadmpeg_ir::features::geometry::FinitePoint3::new(*point)
-                    .expect("a finite position is a point"),
+                cadmpeg_ir::units::FinitePoint3::new(*point).expect("a finite position is a point"),
                 None,
             ));
             ir.geometry.vertices.push(Vertex {
                 id: vertex_id.clone(),
                 point: point_id,
                 tolerance: None,
-                native_ref: None,
             });
             vertex_id
         })
@@ -561,7 +550,6 @@ fn add_cylindrical_patch_face(ir: &mut CadIr, name: &str, min_z: f64, max_z: f64
             id: curve_id.clone(),
             geometry,
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.edges.push(Edge {
             id: edge_id.clone(),
@@ -571,7 +559,6 @@ fn add_cylindrical_patch_face(ir: &mut CadIr, name: &str, min_z: f64, max_z: f64
                 vertex_ids[next].clone(),
             )),
             tolerance: None,
-            native_ref: None,
         });
         ir.geometry.coedges.push(Coedge {
             id: coedge_ids[index].clone(),
@@ -581,7 +568,6 @@ fn add_cylindrical_patch_face(ir: &mut CadIr, name: &str, min_z: f64, max_z: f64
             sense: Sense::Forward,
             pcurves: Vec::new(),
             use_curve: None,
-            native_ref: None,
         });
     }
     ir.geometry.loops.push(Loop {
@@ -590,7 +576,6 @@ fn add_cylindrical_patch_face(ir: &mut CadIr, name: &str, min_z: f64, max_z: f64
         boundary: cadmpeg_ir::topology::LoopBoundary::Ring(
             cadmpeg_ir::topology::LoopRing::new(coedge_ids, Vec::new()).expect("valid loop ring"),
         ),
-        native_ref: None,
     });
     ir.geometry.faces.push(Face {
         id: face_id.clone(),
@@ -601,7 +586,6 @@ fn add_cylindrical_patch_face(ir: &mut CadIr, name: &str, min_z: f64, max_z: f64
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     });
     face_id
 }
@@ -615,7 +599,6 @@ fn model_with_body() -> CadIr {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     }];
     ir.geometry.regions = vec![Region::new(
@@ -1558,7 +1541,7 @@ fn coincident_nurbs_and_analytic_supports_do_not_fall_through_to_analytic_fit() 
 fn circular_hole_excludes_crossing_triangles_but_allows_boundary_chords() {
     let trim = PlanarTrim {
         frame: PlaneFrame::new(
-            cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
@@ -1603,7 +1586,7 @@ fn circular_hole_excludes_crossing_triangles_but_allows_boundary_chords() {
 fn polygonal_planar_hole_excludes_inner_face_mesh() {
     let trim = PlanarTrim {
         frame: PlaneFrame::new(
-            cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )

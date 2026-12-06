@@ -43,6 +43,23 @@ fn parameter(key: &str, name: &str, unit: &str, expression: &str) -> serde_json:
 }
 
 fn projected(records: &[serde_json::Value]) -> Vec<DesignParameter> {
+    read(records).stated
+}
+
+#[test]
+fn expression_keeps_its_table_marker() {
+    let parameters = projected(&[parameter("1", "p1", "millimeter", "2")]);
+    assert_eq!(
+        parameters[0]
+            .native_options
+            .get("nx:expression-table-marker"),
+        Some(&NativeOption::Text(Dimension::Literal(
+            cadmpeg_core::nonblank_literal!("hostglobalvariables")
+        )))
+    );
+}
+
+fn read(records: &[serde_json::Value]) -> Parameters {
     let mut ir = CadIr::empty();
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let policy = cadmpeg_core::decode::DecodePolicy::default();
@@ -54,14 +71,13 @@ fn projected(records: &[serde_json::Value]) -> Vec<DesignParameter> {
         .unwrap();
     let definition = ProductDefinitionId::mint("nx:document:product-definition#root").unwrap();
     let mut losses = Vec::new();
-    project(&mut ir, &definition, &mut losses).unwrap();
+    let parameters = state(&ir, &[], &definition, &mut losses).unwrap();
     assert!(losses.is_empty());
-    ir.design.parameters
+    parameters
 }
 
-fn positions(ir: &CadIr) -> Vec<(&str, Option<u32>)> {
-    ir.design
-        .parameters
+fn positions(parameters: &[DesignParameter]) -> Vec<(&str, Option<u32>)> {
+    parameters
         .iter()
         .map(|parameter| {
             (
@@ -93,14 +109,15 @@ fn an_expression_is_placed_by_the_record_order_of_its_table() {
             .namespace_mut(cadmpeg_ir::codec_id!("nx"))
             .set_arena(&ctx, "expressions", &records)
             .unwrap();
-        project(&mut ir, &definition, &mut Vec::new()).unwrap();
-        ir
+        state(&ir, &[], &definition, &mut Vec::new())
+            .unwrap()
+            .stated
     };
-    let ir = install(&[("a", "b + 1", TABLE, 10), ("b", "2", TABLE, 20)]);
-    assert_eq!(positions(&ir), [("a", Some(0)), ("b", Some(1))]);
+    let parameters = install(&[("a", "b + 1", TABLE, 10), ("b", "2", TABLE, 20)]);
+    assert_eq!(positions(&parameters), [("a", Some(0)), ("b", Some(1))]);
     let other = "nx:om-entry-0:feature#equations-1";
-    let ir = install(&[("a", "b + 1", TABLE, 10), ("b", "2", other, 20)]);
-    assert_eq!(positions(&ir), [("a", None), ("b", None)]);
+    let parameters = install(&[("a", "b + 1", TABLE, 10), ("b", "2", other, 20)]);
+    assert_eq!(positions(&parameters), [("a", None), ("b", None)]);
 }
 
 fn definition_json(parameter: &DesignParameter) -> serde_json::Value {
@@ -138,7 +155,10 @@ fn a_literal_is_in_the_declared_unit_and_states_its_value() {
         projected[0].name.as_ref().map(NonBlankString::as_str),
         Some("p1")
     );
-    assert_eq!(projected[0].kind, ValueKind::Quantity(Quantity::LENGTH));
+    assert_eq!(
+        projected[0].kind,
+        Some(ValueKind::Quantity(Quantity::LENGTH))
+    );
     assert_eq!(projected[0].unit, unit_of(UnitSymbol::Mm));
     assert_eq!(definition_json(&projected[0]), neutral("10[mm]", &[]));
     assert_eq!(definition_json(&projected[1]), neutral("-30[deg]", &[]));
@@ -147,7 +167,10 @@ fn a_literal_is_in_the_declared_unit_and_states_its_value() {
         projected[0].value,
         Some(ParameterValue::Number(FiniteReal::new(10.0).unwrap()))
     );
-    assert_eq!(projected[1].kind, ValueKind::Quantity(Quantity::ANGLE));
+    assert_eq!(
+        projected[1].kind,
+        Some(ValueKind::Quantity(Quantity::ANGLE))
+    );
     assert_eq!(
         projected[1].value,
         Some(ParameterValue::Number(
@@ -159,7 +182,10 @@ fn a_literal_is_in_the_declared_unit_and_states_its_value() {
         Some(ParameterValue::Number(FiniteReal::new(63.5).unwrap()))
     );
     assert_eq!(
-        projected[0].native_ref.as_deref(),
+        projected[0]
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
         Some("nx:om-entry-0:expression#1")
     );
 }
@@ -289,7 +315,9 @@ fn an_untranslated_construct_keeps_the_source_text() {
     );
     assert_eq!(
         projected[2].kind,
-        ValueKind::Native(NonBlankString::new("nx:C".to_owned()).unwrap())
+        Some(ValueKind::Native(
+            NonBlankString::new("nx:C".to_owned()).unwrap()
+        ))
     );
     assert_eq!(projected[2].unit, None);
     assert!(matches!(
@@ -313,5 +341,114 @@ fn a_name_repeated_in_one_table_resolves_no_reference() {
     assert_eq!(
         definition_json(&projected[2]),
         source(&json!([{"kind": "text", "value": "p1"}]))
+    );
+}
+
+/// A name repeated in one table is the expression of the formula's own unit.
+#[test]
+fn a_name_repeated_in_one_table_resolves_within_the_declared_unit() {
+    let read = read(&[
+        parameter("angle", "p1", "degree", "30"),
+        parameter("length", "p1", "millimeter", "5"),
+        parameter("formula", "p2", "millimeter", "p1"),
+    ]);
+    let formula = read
+        .stated
+        .iter()
+        .find(|parameter| {
+            parameter
+                .name
+                .as_ref()
+                .is_some_and(|name| name.as_str() == "p2")
+        })
+        .unwrap();
+    assert_eq!(definition_json(formula), neutral("$0", &["length"]));
+    assert_eq!(read.unread, Vec::<ParameterId>::new());
+}
+
+#[test]
+fn an_unread_unit_or_name_is_unread() {
+    let read = read(&[
+        parameter("a", "p1", "millimeter", "5"),
+        parameter("b", "p2", "millimeter", "p1 + 1"),
+        parameter("c", "p3", "custom/unit", "4"),
+        parameter("d", "p4", "millimeter", "p9 + 1"),
+        parameter("e", "p5", "millimeter", "1"),
+        parameter("f", "p5", "millimeter", "2"),
+        parameter("g", "p6", "millimeter", "p5"),
+        parameter("h", "p7", "millimeter", "width + 1"),
+        parameter("i", "p8", "millimeter", "sin ( p1 ) + pi()"),
+        parameter("j", "p10", "millimeter", "p1 ? 1"),
+    ]);
+    let keys = read
+        .unread
+        .iter()
+        .map(ParameterId::as_str)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        keys,
+        [
+            "nx:om-entry-0:parameter#c",
+            "nx:om-entry-0:parameter#d",
+            "nx:om-entry-0:parameter#g",
+            "nx:om-entry-0:parameter#h",
+            "nx:om-entry-0:parameter#j",
+        ]
+    );
+}
+
+#[test]
+fn a_declaration_cache_is_used_in_the_declared_unit() {
+    let mut ir = CadIr::empty();
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let policy = cadmpeg_core::decode::DecodePolicy::default();
+    let (ctx, _) =
+        cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("nx"));
+    let mut expression = parameter("1", "p1", "inch", "1 / 2");
+    expression["declaration"] = json!("nx:om:declaration#1");
+    namespace
+        .set_arena(&ctx, "expressions", &[expression])
+        .unwrap();
+    namespace
+        .set_arena(
+            &ctx,
+            "expression_declarations",
+            &[json!({
+                "id": "nx:om:declaration#1", "object_id": 1, "record": "record",
+                "name": "p1", "parameter_index": 1, "cached_value": 0.5,
+                "source_entry": "om", "source_offset": 0
+            })],
+        )
+        .unwrap();
+    let scope = ProductDefinitionId::mint("nx:document:product-definition#root").unwrap();
+    let parameters = state(&ir, &[], &scope, &mut Vec::new()).unwrap();
+    assert_eq!(
+        parameters.stated[0].value,
+        Some(ParameterValue::Number(FiniteReal::new(12.7).unwrap()))
+    );
+    let mut first = parameter("1", "p1", "inch", "1 / 2");
+    let mut second = parameter("2", "p2", "inch", "1 / 2");
+    first["declaration"] = json!("nx:om:declaration#1");
+    second["declaration"] = json!("nx:om:declaration#1");
+    ir.native
+        .namespace_mut(cadmpeg_ir::codec_id!("nx"))
+        .set_arena(&ctx, "expressions", &[first, second])
+        .unwrap();
+    let parameters = state(&ir, &[], &scope, &mut Vec::new()).unwrap();
+    assert!(parameters
+        .stated
+        .iter()
+        .all(|parameter| parameter.value.is_none()));
+}
+
+#[test]
+fn an_unindexed_cache_is_used_without_a_declaration() {
+    let mut expression = parameter("1", "p1", "millimeter", "11 / 2");
+    expression["cached_value"] = json!(5.5);
+    let parameters = projected(&[expression]);
+    assert_eq!(
+        parameters[0].value,
+        Some(ParameterValue::Number(FiniteReal::new(5.5).unwrap()))
     );
 }

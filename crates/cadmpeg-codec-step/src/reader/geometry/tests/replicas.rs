@@ -205,8 +205,7 @@ fn near_parallel_omitted_reference_uses_a_stable_projected_axis() {
     let dot = axis.x * ref_direction.x + axis.y * ref_direction.y + axis.z * ref_direction.z;
     assert!(ref_direction.y > 0.999_999_999);
     assert!(dot.abs() < 1.0e-12);
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 
@@ -336,7 +335,7 @@ fn trimmed_curve_replica_keeps_parent_parameterization_for_both_selectors() {
             &CurveId::mint("step:data:curve#9").expect("identity grammar"),
             0.0
         )
-        .map(cadmpeg_ir::features::geometry::FinitePoint3::get),
+        .map(cadmpeg_ir::units::FinitePoint3::get),
         Ok(Point3::new(6.0, 0.0, 0.0))
     );
     assert_eq!(
@@ -346,7 +345,7 @@ fn trimmed_curve_replica_keeps_parent_parameterization_for_both_selectors() {
             &CurveId::mint("step:data:curve#9").expect("identity grammar"),
             2.0
         )
-        .map(cadmpeg_ir::features::geometry::FinitePoint3::get),
+        .map(cadmpeg_ir::units::FinitePoint3::get),
         Ok(Point3::new(12.0, 0.0, 0.0))
     );
 
@@ -419,13 +418,11 @@ fn transformed_curves_and_surfaces_round_trip_through_step_replicas() {
         id: CurveId::mint("test:model:curve#transformed-curve").expect("identity grammar"),
         geometry: CurveGeometry::Solved(curve_geometry.clone()),
         source_object: None,
-        native_ref: None,
     });
     source.geometry.surfaces.push(Surface {
         id: SurfaceId::mint("test:model:surface#transformed-surface").expect("identity grammar"),
         geometry: SurfaceGeometry::Solved(surface_geometry.clone()),
         source_object: None,
-        native_ref: None,
     });
 
     let mut output = Vec::new();
@@ -525,7 +522,7 @@ fn surface_replica_dependencies_resolve_before_trimmed_surfaces() {
             0.0,
             0.0
         )
-        .map(cadmpeg_ir::features::geometry::FinitePoint3::get),
+        .map(cadmpeg_ir::units::FinitePoint3::get),
         Ok(Point3::new(0.0, 0.0, 0.0))
     );
     assert_eq!(
@@ -536,7 +533,7 @@ fn surface_replica_dependencies_resolve_before_trimmed_surfaces() {
             1.0,
             1.0
         )
-        .map(cadmpeg_ir::features::geometry::FinitePoint3::get),
+        .map(cadmpeg_ir::units::FinitePoint3::get),
         Ok(Point3::new(4.0, 4.0, 0.0))
     );
 
@@ -887,7 +884,7 @@ fn replicas_retain_bounded_parent_relations() {
             &CurveId::mint("step:data:curve#9").expect("identity grammar"),
             0.0
         )
-        .map(cadmpeg_ir::features::geometry::FinitePoint3::get),
+        .map(cadmpeg_ir::units::FinitePoint3::get),
         Ok(Point3::new(3.0, 0.0, 0.0))
     );
     assert_eq!(
@@ -898,7 +895,7 @@ fn replicas_retain_bounded_parent_relations() {
             0.0,
             0.0
         )
-        .map(cadmpeg_ir::features::geometry::FinitePoint3::get),
+        .map(cadmpeg_ir::units::FinitePoint3::get),
         Ok(Point3::new(3.0, 9.0, 0.0))
     );
 
@@ -1025,14 +1022,26 @@ fn a_curve_replica_chain_past_the_document_depth_is_given_up_at_decode() {
     assert!(unreadable[0].message.contains("step:data:curve#9"));
     assert!(unreadable[0]
         .message
-        .contains("dropped=[step:construction:curve_replica#9, step:data:curve#9]"));
+        .contains("dropped=[]; marked=[step:data:curve#9]"));
     assert!(unreadable[0].message.contains("geometry.curves"));
-    assert!(!decoded
+    let given_up = decoded
         .ir()
         .geometry
         .curves
         .iter()
-        .any(|curve| curve.id.as_str() == "step:data:curve#9"));
+        .find(|curve| curve.id.as_str() == "step:data:curve#9")
+        .expect("the stand-in");
+    assert_eq!(
+        given_up
+            .geometry
+            .procedural_construction()
+            .map(cadmpeg_ir::ids::ProceduralCurveId::as_str),
+        Some("step:construction:curve_replica#9")
+    );
+    assert!(matches!(
+        given_up.geometry.solved(),
+        Some(SolvedCurveGeometry::Unknown { .. })
+    ));
     assert_eq!(document_depth(decoded.ir()), MAX_DOCUMENT_DEPTH);
     assert!(decoded.ir().geometry.curves.iter().any(|curve| {
         curve.id.as_str() == "step:data:curve#10"
@@ -1080,14 +1089,26 @@ fn a_surface_replica_chain_past_the_document_depth_is_given_up_at_decode() {
     assert!(unreadable[0].message.contains("step:data:surface#8"));
     assert!(unreadable[0]
         .message
-        .contains("dropped=[step:construction:surface_replica#8, step:data:surface#8]"));
+        .contains("dropped=[]; marked=[step:data:surface#8]"));
     assert!(unreadable[0].message.contains("geometry.surfaces"));
-    assert!(!decoded
+    let given_up = decoded
         .ir()
         .geometry
         .surfaces
         .iter()
-        .any(|surface| surface.id.as_str() == "step:data:surface#8"));
+        .find(|surface| surface.id.as_str() == "step:data:surface#8")
+        .expect("the stand-in");
+    assert_eq!(
+        given_up
+            .geometry
+            .procedural_construction()
+            .map(cadmpeg_ir::ids::ProceduralSurfaceId::as_str),
+        Some("step:construction:surface_replica#8")
+    );
+    assert!(matches!(
+        given_up.geometry.solved(),
+        Some(SolvedSurfaceGeometry::Unknown { .. })
+    ));
     assert_eq!(document_depth(decoded.ir()), MAX_DOCUMENT_DEPTH);
     assert!(decoded.ir().geometry.surfaces.iter().any(|surface| {
         surface.id.as_str() == "step:data:surface#9"
@@ -1225,7 +1246,7 @@ fn two_dimensional_replicas_do_not_create_three_dimensional_fallbacks() {
             .message
             .contains("CURVE_REPLICA #71 has invalid")
             || loss.message.contains("CURVE_REPLICA #74 has invalid")));
-        let check = cadmpeg_ir::validate_neutral(decoded.ir(), Vec::new()).unwrap();
+        let check = cadmpeg_ir::validate_neutral(decoded.ir()).unwrap();
         assert!(
             check
                 .findings

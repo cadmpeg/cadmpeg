@@ -15,6 +15,7 @@ use super::pcurves::{
     completion_transfer_budget_limit, transfer_budget_exhausted, EndpointWitnesses,
     IntersectionEntityStarts, IntersectionIncidenceIndex, MAX_EXACT_BOUNDARY_TRANSFER_SAMPLES,
 };
+use super::procedural_owners::{index_curve_owners, index_surface_owners};
 use super::report::{build_geometry_report, CompletionBudgetStatus};
 use super::support_uv::{
     assign_ext11_support_uv_with_index,
@@ -33,6 +34,7 @@ use crate::framing::node_kind::NodeKind;
 use crate::geometry::SurfaceRefusal;
 use crate::grouping::group_pairs;
 use crate::loss::NxLossCode;
+use crate::native::operation::History;
 use crate::parasolid::StreamKind;
 use crate::topology::{Graph, Node};
 use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, WorkBudget};
@@ -41,7 +43,6 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw, BlendSupport};
 use cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext;
 use cadmpeg_ir::geometry::pcurve::Pcurve;
@@ -57,6 +58,7 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{Body, BodyKind, Point, Region, Shell, Vertex};
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{AnnotationBuilder, Exactness, SourceObjectAssociation};
@@ -465,6 +467,7 @@ type GeometryDecode = (
     DecodeBody,
     cadmpeg_ir::Annotations,
     Vec<UnknownRecord>,
+    History,
     Vec<GivenUpPart>,
 );
 
@@ -746,7 +749,6 @@ pub(super) fn try_decode_geometry(
                 id: vid.clone(),
                 point: pid.clone(),
                 tolerance: None,
-                native_ref: None,
             });
             points_by_xmt.insert(node.xmt(), pid);
             counts.points += 1;
@@ -793,7 +795,6 @@ pub(super) fn try_decode_geometry(
                 id: id.clone(),
                 geometry,
                 source_object: None,
-                native_ref: None,
             });
             surfaces_by_xmt.insert(node.xmt(), id);
         }
@@ -813,7 +814,6 @@ pub(super) fn try_decode_geometry(
                 id: id.clone(),
                 geometry: surf.geometry,
                 source_object: None,
-                native_ref: None,
             });
             if let Some(node) = graph.at_pos(surf.pos) {
                 surfaces_by_xmt.insert(node.xmt(), id);
@@ -868,7 +868,6 @@ pub(super) fn try_decode_geometry(
                             })?,
                             instance_path: Vec::new(),
                         }),
-                        native_ref: None,
                     });
                     (surface_id, None)
                 };
@@ -880,15 +879,11 @@ pub(super) fn try_decode_geometry(
             );
             annotations.derived(&procedural_id, "definition")?;
             let admitted_payload =
-                cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::legacy(
+                cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::neutral(
                     support,
                     offset.state.distance(),
-                    None,
-                    None,
-                    true,
-                    cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
-                    None,
-                );
+                )
+                .with_linear_support_extension(true);
             let mut definition = ProceduralSurfaceDefinition::Offset(admitted_payload);
             if let Some(tolerance) = cache_fit_tolerance {
                 let cache = cadmpeg_ir::geometry::legacy_cache::LegacyCache::try_new(tolerance)
@@ -940,7 +935,6 @@ pub(super) fn try_decode_geometry(
                     })?,
                     instance_path: Vec::new(),
                 }),
-                native_ref: None,
             });
             annotations.note(
                 &procedural_id,
@@ -966,7 +960,7 @@ pub(super) fn try_decode_geometry(
                                 ),
                             },
                             BlendCrossSection::Circular,
-                            cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                            None,
                         )
                         .map_err(cadmpeg_core::CodecError::malformed)?,
                     ),
@@ -1013,7 +1007,6 @@ pub(super) fn try_decode_geometry(
                     cache: None,
                 },
                 source_object: None,
-                native_ref: None,
             });
             let procedural_index = ir.geometry.procedural_surfaces.len();
             let attached = procedural_admission.add_surface(
@@ -1029,7 +1022,7 @@ pub(super) fn try_decode_geometry(
                                 signed_radius: cadmpeg_ir::scalar::Length::ZERO,
                             },
                             BlendCrossSection::Circular,
-                            cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                            None,
                         )
                         .map_err(cadmpeg_core::CodecError::malformed)?,
                     ),
@@ -1095,7 +1088,6 @@ pub(super) fn try_decode_geometry(
                 id: id.clone(),
                 geometry,
                 source_object: None,
-                native_ref: None,
             });
             curves_by_xmt.insert(node.xmt(), id);
         }
@@ -1116,7 +1108,6 @@ pub(super) fn try_decode_geometry(
                 id: id.clone(),
                 geometry: crv.geometry,
                 source_object: None,
-                native_ref: None,
             });
             if let Some(node) = graph.at_pos(crv.pos) {
                 curves_by_xmt.insert(node.xmt(), id);
@@ -1138,7 +1129,6 @@ pub(super) fn try_decode_geometry(
                 id: id.clone(),
                 geometry: pcurve.geometry,
                 metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::default(),
-                native_ref: None,
             });
             if let Some(node) = graph.at_pos(pcurve.pos) {
                 pcurves_by_xmt.insert(node.xmt(), id);
@@ -1341,7 +1331,6 @@ pub(super) fn try_decode_geometry(
                     })?,
                     instance_path: Vec::new(),
                 }),
-                native_ref: None,
             });
             annotations.note(
                 &procedural_id,
@@ -1393,13 +1382,12 @@ pub(super) fn try_decode_geometry(
                         .map(|uv| (uv, parameters.as_slice())),
                 )?;
                 ProceduralCurveDefinition::Intersection {
-                    context: IntcurveSupportContext::try_new(
+                    context: IntcurveSupportContext::without_discontinuities(
                         [first, second],
                         charted.samples.parameter_range(),
-                        [Vec::new(), Vec::new(), Vec::new()],
                     )
                     .map_err(cadmpeg_core::CodecError::malformed)?,
-                    discontinuity_flag: false,
+                    asm: None,
                     cache: None,
                 }
             } else if let Some(construction) = uncharted {
@@ -1511,7 +1499,6 @@ pub(super) fn try_decode_geometry(
                         cache: None,
                     },
                     source_object: None,
-                    native_ref: None,
                 });
                 let _attached = procedural_admission.add_surface(
                     &mut ir.geometry,
@@ -1855,7 +1842,7 @@ pub(super) fn try_decode_geometry(
     }
     let resolution_losses = state_held_body_tolerances(&mut ir, &stored_resolutions);
     classify_body_kinds(&mut ir)?;
-    given_up.extend(crate::native::attach_annotations(
+    let (history, refused) = crate::native::attach_annotations(
         ctx,
         &mut ir,
         &model,
@@ -1863,7 +1850,8 @@ pub(super) fn try_decode_geometry(
         &mut annotations,
         &mut unknowns,
         &mut native_losses,
-    )?);
+    )?;
+    given_up.extend(refused);
     for (si, unknown_index) in stream_unknowns {
         retain_unknown_stream_data(ctx, &scan.streams[si], &mut unknowns[unknown_index])?;
     }
@@ -1879,8 +1867,7 @@ pub(super) fn try_decode_geometry(
         .pcurves
         .retain(|pcurve| referenced_pcurves.contains(&pcurve.id));
     retain_live_unknown_links(&ir, &mut unknowns, &mut annotations)?;
-    let mut annotations = annotations.build();
-    retain_live_annotations(&ir, &unknowns, &mut annotations);
+    let annotations = annotations.build();
     let completion_budget = CompletionBudgetStatus {
         pcurves: crate::decode::report::PcurveCompletionStatus {
             exact_boundary_exhausted: transfer_budget_exhausted(&exact_transfer_budget),
@@ -1912,7 +1899,7 @@ pub(super) fn try_decode_geometry(
         },
         &ir,
         &model,
-    )?;
+    );
     let stated_faces: BTreeSet<&str> = ir
         .geometry
         .faces
@@ -1936,7 +1923,7 @@ pub(super) fn try_decode_geometry(
         report.losses.extend(losses);
     }
     report_untransferred_streams(scan, &mut report, crate::native::TypedNative::Available);
-    Ok(Ok((ir, report, annotations, unknowns, given_up)))
+    Ok(Ok((ir, report, annotations, unknowns, history, given_up)))
 }
 
 fn extend_endpoint_witnesses(target: &mut EndpointWitnesses, source: EndpointWitnesses) {
@@ -1971,10 +1958,12 @@ fn prune_unreferenced_unknown_carriers(ir: &mut CadIr) {
             used_curves.insert(curve.clone());
         }
     }
+    let surface_owners = index_surface_owners(&ir.geometry.surfaces);
+    let curve_owners = index_curve_owners(&ir.geometry.curves);
     loop {
         let previous = (used_surfaces.len(), used_curves.len());
         for procedural in &ir.geometry.procedural_surfaces {
-            let Some(owner) = ir.geometry.procedural_surface_owner(&procedural.id) else {
+            let Some(owner) = surface_owners.owner(&procedural.id) else {
                 continue;
             };
             if !used_surfaces.contains(owner) {
@@ -2003,7 +1992,7 @@ fn prune_unreferenced_unknown_carriers(ir: &mut CadIr) {
             }
         }
         for procedural in &ir.geometry.procedural_curves {
-            let Some(owner) = ir.geometry.procedural_curve_owner(&procedural.id) else {
+            let Some(owner) = curve_owners.owner(&procedural.id) else {
                 continue;
             };
             if !used_curves.contains(owner) {
@@ -2017,7 +2006,7 @@ fn prune_unreferenced_unknown_carriers(ir: &mut CadIr) {
                         }
                     }
                 }
-                ProceduralCurveDefinition::SurfaceCurve { family } => {
+                ProceduralCurveDefinition::SurfaceCurve { family, .. } => {
                     for side in family.context().sides() {
                         if let Some(surface) = &side.surface {
                             used_surfaces.insert(surface.clone());
@@ -2045,7 +2034,9 @@ fn prune_unreferenced_unknown_carriers(ir: &mut CadIr) {
     });
 }
 
-fn retain_live_annotations(
+/// Drops the annotations of the records the decoder read and neither `ir` nor
+/// `unknowns` states.
+pub(super) fn retain_live_annotations(
     ir: &CadIr,
     unknowns: &[UnknownRecord],
     annotations: &mut cadmpeg_ir::Annotations,
@@ -2483,11 +2474,13 @@ fn prune_inactive_geometry(ir: &mut CadIr) {
         }
     }
 
+    let surface_owners = index_surface_owners(&ir.geometry.surfaces);
+    let curve_owners = index_curve_owners(&ir.geometry.curves);
     loop {
         let old_surface_count = surfaces.len();
         let old_curve_count = curves.len();
         for procedural in &ir.geometry.procedural_surfaces {
-            let Some(owner) = ir.geometry.procedural_surface_owner(&procedural.id) else {
+            let Some(owner) = surface_owners.owner(&procedural.id) else {
                 continue;
             };
             if !surfaces.contains(owner) {
@@ -2516,7 +2509,7 @@ fn prune_inactive_geometry(ir: &mut CadIr) {
             }
         }
         for procedural in &ir.geometry.procedural_curves {
-            let Some(owner) = ir.geometry.procedural_curve_owner(&procedural.id) else {
+            let Some(owner) = curve_owners.owner(&procedural.id) else {
                 continue;
             };
             if !curves.contains(owner) {
@@ -2530,7 +2523,7 @@ fn prune_inactive_geometry(ir: &mut CadIr) {
                         }
                     }
                 }
-                ProceduralCurveDefinition::SurfaceCurve { family } => {
+                ProceduralCurveDefinition::SurfaceCurve { family, .. } => {
                     for side in family.context().sides() {
                         if let Some(surface) = &side.surface {
                             surfaces.insert(surface.clone());
@@ -2604,13 +2597,11 @@ fn finalize_point_topology(
         derived.id_from_display(&cadmpeg_ir::identity_component!("point-region"), 0)?;
     let shell_id: ShellId =
         derived.id_from_display(&cadmpeg_ir::identity_component!("point-shell"), 0)?;
-    let stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
     for key in [
         cadmpeg_ir::annotations::AnnotationKey::from(&body_id),
         cadmpeg_ir::annotations::AnnotationKey::from(&region_id),
         cadmpeg_ir::annotations::AnnotationKey::from(&shell_id),
     ] {
-        annotations.note(&key, &stream, 0, Some("derived_point_topology"));
         annotations.exactness(&key, Exactness::Inferred);
     }
 
@@ -2619,13 +2610,11 @@ fn finalize_point_topology(
     for (index, point) in ir.geometry.points.iter().enumerate() {
         let vertex_id: VertexId =
             derived.id_from_display(&cadmpeg_ir::identity_component!("point-vertex"), index)?;
-        annotations.note(&vertex_id, &stream, 0, Some("derived_point_topology"));
         annotations.exactness(&vertex_id, Exactness::Inferred);
         ir.geometry.vertices.push(Vertex {
             id: vertex_id.clone(),
             point: point.id.clone(),
             tolerance: None,
-            native_ref: None,
         });
         free_vertices.push(vertex_id);
     }
@@ -2654,7 +2643,6 @@ fn finalize_point_topology(
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
     Ok(())

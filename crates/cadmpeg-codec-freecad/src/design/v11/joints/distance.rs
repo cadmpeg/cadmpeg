@@ -10,11 +10,11 @@ use cadmpeg_ir::design::construction::{
     kinds, AxisValue, Construction, ConstructionKind, FrameAxis, FrameValue, PlaneValue,
 };
 use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ops::shared::{
     Alignment, JointConnector, JointKind, JointMotion, JointOffset,
 };
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
@@ -484,7 +484,7 @@ impl<'a> Shapes<'a> {
                 .collect(),
             linked,
             shape_properties,
-            topology: crate::design::index_occurrences(topology),
+            topology: crate::design::resolve::index_occurrences(topology),
             faces: geometry
                 .faces
                 .iter()

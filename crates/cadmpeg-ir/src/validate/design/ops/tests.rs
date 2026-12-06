@@ -13,6 +13,8 @@ use crate::design::container::Container;
 use crate::design::dimension::Dimension;
 use crate::design::evaluation::EvaluationStatus;
 use crate::design::feature::{FeatureOperation, OperationFamily};
+use crate::design::ids::{FeatureId, ParameterId};
+use crate::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use crate::design::names::{InstanceIndex, NameKind, TopoName};
 use crate::design::ops::assembly::{
     AssemblyContext, ComponentInstance, ComponentPattern, ContextEffect, MirrorComponents,
@@ -57,13 +59,11 @@ use crate::design::selection::{
 };
 use crate::design::units::ValueKind;
 use crate::document::CadIr;
-use crate::features::{FeatureId, ParameterId};
 use crate::ids::OccurrenceId;
 use crate::math::Point2;
 use crate::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
 use crate::report::Severity;
 use crate::scalar::{Angle, Fraction, Length, NonZeroReal, PositiveLength};
-use crate::sketches::{SketchConstraintId, SketchEntityId, SketchId};
 use crate::transform::Transform;
 use crate::units::{FinitePoint2, UnitVector3};
 
@@ -112,7 +112,7 @@ fn unread<O: MemberOrder>() -> Selection<O> {
 fn entity(kind: NameKind, index: u32) -> Picked {
     pick(PickTarget::Entity(TopoName::Generated {
         kind,
-        feature: feature("extrude"),
+        feature: feature("base"),
         role: None,
         generator: None,
         index: Some(index),
@@ -228,19 +228,6 @@ fn an_unread_profile_and_an_unresolved_operation_are_not_checked() {
 }
 
 // ----------------------------------------------------------------- shared option types
-
-#[test]
-fn a_native_key_is_in_one_map() {
-    let option = NativeOption::Bool(Dimension::Literal(true));
-    let key = crate::codec_name!("sldprt:flag");
-    assert_finding(
-        &extruding(|e| {
-            e.native_options.insert(key.clone(), option.clone());
-            e.source_settings.insert(key.clone(), option.clone());
-        }),
-        "in both native_options and source_settings",
-    );
-}
 
 #[test]
 fn a_profile_holds_a_pick_of_what_profiles_are_made_of() {
@@ -1270,6 +1257,13 @@ fn a_sketch_is_owned_by_the_feature_that_holds_it() {
     assert_finding(&ir, "is no feature of the design");
     let mut ir = sketched();
     ir.design.sketches[0].owner = feature("fillet");
+    assert_no_finding_containing(&ir, "neither holds it as its operation nor names it");
+    let holder = ir
+        .design
+        .features
+        .iter_mut()
+        .find(|f| f.id == feature("fillet"));
+    holder.unwrap().definition.operation = fillet(Vec::new(), Vec::new());
     assert_finding(&ir, "neither holds it as its operation nor names it");
     assert_finding(&ir, "which is no sketch it owns");
 }
@@ -1632,11 +1626,15 @@ fn an_index_has_the_followed_and_composite_coordinates() {
 mod assembly_rules;
 mod bounds;
 mod chain_links;
+mod drivers;
 mod forms;
 mod generators;
+mod options;
+mod own_sketches;
 mod partly_read;
 mod pattern_coordinates;
 mod run_ranges;
+mod sketch_curves;
 mod sketch_names;
 mod spine_limits;
 mod split_tools;

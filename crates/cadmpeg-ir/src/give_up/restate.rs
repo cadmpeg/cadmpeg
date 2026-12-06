@@ -306,7 +306,7 @@ fn released<T: serde::Serialize + serde::de::DeserializeOwned>(
 }
 
 /// Whether `value` holds a string of `gone`, as a value or as a key.
-pub(crate) fn names(value: &Value, gone: &BTreeSet<String>) -> bool {
+pub(super) fn names(value: &Value, gone: &BTreeSet<String>) -> bool {
     match value {
         Value::String(text) => gone.contains(text.as_str()),
         Value::Array(items) => items.iter().any(|item| names(item, gone)),
@@ -345,18 +345,20 @@ pub(crate) struct Restate<'a> {
 }
 
 impl<'a> Restate<'a> {
-    /// The rewrite of the records of the codec that minted `holder`.
+    /// The rewrite of the records of the codec that minted `holder`, a record
+    /// of the `process` home where `process`.
     pub(crate) fn new(
         schema: &'a Schema,
         gone: &'a BTreeSet<String>,
         holder: &str,
+        process: bool,
     ) -> Option<Self> {
         let codec = holder.split(':').next().unwrap_or_default();
         Some(Self {
             schema,
             gone,
             past_the_bound: false,
-            dialect: ExpressionDialect::of_codec(codec).and_then(|dialect| {
+            dialect: ExpressionDialect::of_codec(codec, process).and_then(|dialect| {
                 cadmpeg_core::serde_erase::serialize_to_json_value(&|adapter| {
                     serde::Serialize::serialize(&dialect, adapter)
                 })

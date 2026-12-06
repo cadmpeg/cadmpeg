@@ -4,7 +4,8 @@
     "fragment": false,
     "scope": {
       "model": true,
-      "design": true
+      "design": true,
+      "process": false
     },
     "source": {
       "identity": {
@@ -415,11 +416,10 @@
             "kind": "offset",
             "support": "f3d:brep:procedural_surface#9:support",
             "distance": -12.5,
-            "u_sense": 3,
-            "v_sense": -4,
-            "linear_support_extension": false,
-            "extension": {
+            "asm": {
               "kind": "legacy",
+              "u_sense": 3,
+              "v_sense": -4,
               "flags": {
                 "kind": "enabled",
                 "secondary": false,
@@ -453,7 +453,6 @@
       ],
       "occurrences": [],
       "drawings": [],
-      "semantic_annotations": [],
       "tessellations": [],
       "appearances": [],
       "appearance_bindings": [],
@@ -483,10 +482,25 @@
       "parameters": [],
       "spreadsheets": [],
       "sheet_metal_rules": [],
+      "programs": [],
       "configurations": [],
       "arrangements": [],
+      "publications": [],
       "evaluations": [],
       "names": []
+    },
+    "process": {
+      "setups": [],
+      "operations": [],
+      "features": [],
+      "groups": [],
+      "tools": [],
+      "presets": [],
+      "machines": [],
+      "programs": [],
+      "parameters": [],
+      "toolpaths": [],
+      "states": []
     },
     "native": {
       "f3d": {
@@ -549,6 +563,7 @@
         "design_loft_legacy_body_carriers": [],
         "design_material_assignments": [],
         "design_mesh_features": [],
+        "design_new_components": [],
         "design_parameter_companions": [],
         "design_parameter_owners": [],
         "design_parameter_scopes": [],
@@ -735,7 +750,7 @@
       }
     },
     "transfer": {
-      "kind": "full",
+      "kind": "design",
       "geometry_transferred": true
     },
     "coverage": {},

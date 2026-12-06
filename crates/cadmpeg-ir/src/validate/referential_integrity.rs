@@ -10,36 +10,6 @@ use crate::report::{
 };
 use crate::schema::{ArenaRecord, EntitySchema};
 
-/// Whether a reference of the visited id type can name a record of an arena
-/// the CADIR wire omits.
-fn targets_omitted_arena() -> bool {
-    use crate::features::{ConfigurationId, FeatureId, ParameterId};
-    use crate::ids::{FeatureInputTopologyId, FeatureResultTopologyId, HistoryBodyId};
-    use crate::products::JointId;
-    use crate::sketches::{
-        SketchConstraintId, SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId,
-    };
-    use crate::spreadsheets::SpreadsheetId;
-    use std::any::type_name;
-    let omitted = [
-        type_name::<FeatureId>(),
-        type_name::<FeatureInputTopologyId>(),
-        type_name::<FeatureResultTopologyId>(),
-        type_name::<ConfigurationId>(),
-        type_name::<ParameterId>(),
-        type_name::<SketchId>(),
-        type_name::<SketchEntityId>(),
-        type_name::<SketchConstraintId>(),
-        type_name::<SpatialSketchId>(),
-        type_name::<SpatialSketchEntityId>(),
-        type_name::<SpreadsheetId>(),
-        type_name::<JointId>(),
-        type_name::<HistoryBodyId>(),
-    ];
-    crate::schema::rewrite::typed::visited_id_type()
-        .is_some_and(|id_type| omitted.contains(&id_type))
-}
-
 /// The identities of the records of the `design` home.
 fn design_identities(ir: &CadIr) -> std::collections::HashSet<&str> {
     macro_rules! collect {
@@ -88,10 +58,7 @@ impl OwnerFindings {
 }
 
 /// Checks that every typed reference of a `geometry` or `model` record
-/// resolves. On a document read from CADIR JSON, which holds no record of the
-/// arenas the wire omits, a reference of an id type of those arenas resolves
-/// against the `design` records that restate them, and one that resolves
-/// nowhere is a Warning: the omitted arena may hold its target.
+/// resolves.
 pub(super) fn check_typed_references(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &CadIr,
@@ -189,30 +156,25 @@ pub(super) fn check_typed_references_with(
             }
         }
     }
-    let not_read = (!ir.model.omitted_arenas_held()).then(|| {
-        let arenas = crate::document::ArenaName::WIRE_OMITTED
-            .iter()
-            .map(|arena| arena.as_str())
-            .collect::<Vec<_>>()
-            .join(", ");
-        arenas
-    });
+    for (definition, body) in ir.stored_listed_bodies() {
+        if !index.contains(body.as_str()) {
+            resolved
+                .entry(definition.as_str().to_owned())
+                .or_default()
+                .insert(body.as_str().to_owned());
+        }
+    }
     let mut owned = OwnerFindings::default();
     macro_rules! check_arenas {
         ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
             $(for entity in &ir.$home.$field {
                 let owner = entity.identity();
                 let walk = entity.visit_references(ctx, &mut |target| {
-                    if targets_omitted_arena() && design.contains(target) { return Ok(()); }
+                    if design.contains(target) { return Ok(()); }
                     if resolved.get(owner).is_some_and(|ids| ids.contains(target)) { return Ok(()); }
                     if index.contains(target) { return Ok(()); }
                     if owned.names(findings, owner, target) { return Ok(()); }
-                    match &not_read {
-                        Some(omitted) if targets_omitted_arena() => {
-                                record_finding(findings, Check::ReferentialIntegrity, Severity::Warning, Some(owner), crate::rule!("referential_integrity.unresolved-typed-reference-document-read-cadir", "unresolved typed reference {target}; the document was read from CADIR, which does not carry the arenas {omitted}, and one of them may hold it"));
-                        }
-                        _ => record_finding(findings, Check::ReferentialIntegrity, Severity::Error, Some(owner), crate::rule!("referential_integrity.unresolved-typed-reference", "unresolved typed reference {target}")),
-                    }
+                    record_finding(findings, Check::ReferentialIntegrity, Severity::Error, Some(owner), crate::rule!("referential_integrity.unresolved-typed-reference", "unresolved typed reference {target}"));
                     Ok(())
                 });
                 match walk {
@@ -292,7 +254,6 @@ mod tests {
     use crate::math::Point3;
     use crate::report::{check::Check, Severity};
     use crate::tessellation::{Tessellation, TessellationMesh, TessellationTextureAssignment};
-    use cadmpeg_core::serde_erase::json;
 
     #[test]
     fn model_target_is_checked_against_its_named_state() {
@@ -447,23 +408,14 @@ mod tests {
         findings
     }
 
-    /// A document read from CADIR JSON, which holds no record of the arenas
-    /// the wire omits.
-    fn read_from_cadir() -> crate::CadIr {
-        let ir =
-            crate::CadIr::from_json(&crate::CadIr::empty().to_canonical_json().unwrap()).unwrap();
-        assert!(!ir.model.omitted_arenas_held());
-        ir
-    }
-
     #[test]
     fn a_dangling_geometry_reference_of_a_cadir_read_document_is_an_error() {
-        let mut ir = read_from_cadir();
+        let mut ir =
+            crate::CadIr::from_json(&crate::CadIr::empty().to_canonical_json().unwrap()).unwrap();
         ir.geometry.vertices.push(crate::topology::Vertex {
             id: "test:model:vertex#owner".try_into().unwrap(),
             point: "test:model:point#missing".try_into().unwrap(),
             tolerance: None,
-            native_ref: None,
         });
         let findings = unresolved(&ir);
         assert_eq!(findings.len(), 1, "{findings:?}");
@@ -475,32 +427,6 @@ mod tests {
     }
 
     #[test]
-    fn a_reference_into_an_omitted_arena_of_a_cadir_read_document_is_a_warning() {
-        let mut ir = read_from_cadir();
-        let mut definition: crate::products::ProductDefinition =
-            json::from_value(cadmpeg_core::json!({
-                "id": "test:model:product#owner", "bom_properties": {},
-                "storage": {"kind": "embedded"}, "bodies": [], "occurrences": [],
-                "instance_bodies": []
-            }))
-            .unwrap();
-        definition.sketches = vec!["test:model:sketch#omitted".try_into().unwrap()];
-        ir.model.product_definitions.push(definition.clone());
-        let findings = unresolved(&ir);
-        assert_eq!(findings.len(), 1, "{findings:?}");
-        assert_eq!(findings[0].severity, Severity::Warning);
-        assert!(findings[0]
-            .message
-            .starts_with("unresolved typed reference test:model:sketch#omitted; "));
-
-        let mut held = crate::CadIr::empty();
-        held.model.product_definitions.push(definition);
-        let findings = unresolved(&held);
-        assert_eq!(findings.len(), 1, "{findings:?}");
-        assert_eq!(findings[0].severity, Severity::Error);
-    }
-
-    #[test]
     fn typed_reference_validation_propagates_depth_refusal() {
         use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
         use cadmpeg_core::CodecError;
@@ -509,7 +435,6 @@ mod tests {
             id: "test:model:vertex#owner".try_into().unwrap(),
             point: "test:model:point#missing".try_into().unwrap(),
             tolerance: None,
-            native_ref: None,
         });
         let identities = crate::index::identities::BorrowedIdentities::<()>::new();
         let arena = DecodeArena::new();
@@ -538,8 +463,6 @@ mod tests {
         ir.model
             .product_definitions
             .push(crate::products::ProductDefinition {
-                sketches: Vec::default(),
-
                 id: owner.try_into().unwrap(),
                 kind: Some(crate::products::ProductDefinitionKind::Part),
                 source_name: Some("test:model:name#plain".into()),
@@ -548,13 +471,18 @@ mod tests {
                 part_number: None,
                 title: None,
                 bom_properties: std::collections::BTreeMap::new(),
+                generated_from: None,
                 bodies: vec![target.try_into().unwrap(), target.try_into().unwrap()],
                 native_ref: None,
                 storage: crate::products::Storage::Embedded,
                 occurrences: Vec::new(),
                 instance_bodies: Vec::new(),
+                representations: None,
+                default_representation: None,
                 units: None,
+                general_tolerance: None,
                 unstated: None,
+                active: None,
             });
         let identities = crate::index::identities::BorrowedIdentities::<()>::new();
         let arena = DecodeArena::new();

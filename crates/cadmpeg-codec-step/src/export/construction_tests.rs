@@ -31,7 +31,6 @@ fn a_writable_surface_construction_preserves_faces_without_a_solved_cache() {
             )),
             parameter_range: None,
             source_object: None,
-            native_ref: None,
         });
         let owner = ir.geometry.surfaces[0].id.clone();
         ir.geometry
@@ -52,7 +51,7 @@ fn a_writable_surface_construction_preserves_faces_without_a_solved_cache() {
         };
         *cache = opaque_cache.then_some(SolvedSurfaceGeometry::Unknown { record: None });
         cadmpeg_ir::examples::add_document_root(&mut ir);
-        let checked = cadmpeg_ir::validate_neutral(&ir, Vec::new()).unwrap();
+        let checked = cadmpeg_ir::validate_neutral(&ir).unwrap();
         assert!(checked.is_ok(), "{:?}", checked.findings);
         let mut bytes = Vec::new();
         let report = super::write_step(
@@ -74,7 +73,7 @@ fn a_writable_surface_construction_preserves_faces_without_a_solved_cache() {
             .unwrap();
         assert_eq!(decoded.ir().geometry.faces.len(), 6);
         assert_eq!(decoded.ir().geometry.bodies.len(), 1);
-        let checked = cadmpeg_ir::validate_neutral(decoded.ir(), Vec::new()).unwrap();
+        let checked = cadmpeg_ir::validate_neutral(decoded.ir()).unwrap();
         assert!(checked.is_ok(), "{:?}", checked.findings);
     }
 }

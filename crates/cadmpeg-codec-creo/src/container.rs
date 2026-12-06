@@ -102,6 +102,8 @@ const VISIBGEOM: &str = "VisibGeom";
 /// systems, so this selector, rather than another unit-name string, is
 /// authoritative.
 const PRINCIPAL_UNIT_ID: &[u8] = b"_principal_sys_units_id\0";
+/// Relative agreement of transverse bounds in ordered sweep caps.
+const EPS_SWEEP_CAP_BOUNDS: f64 = 1.0e-9;
 
 /// The persistence layout families ([spec §1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/creo_prt.md#1-container)). Dispatched structurally, not per-file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -409,6 +411,8 @@ pub(crate) struct FramingScan<'a> {
     pub(crate) family_table: Option<FamilyTableRecord>,
     /// Complete legacy ASCII family-table root and ordered rows, when joined.
     pub(crate) legacy_family_table: Option<crate::legacy_family::FamilyTable>,
+    /// The model's general tolerance record, or why it does not read.
+    pub(crate) general_tolerance: Option<Result<crate::general_tolerance::Record, &'static str>>,
     /// Declared `Geomlists.n_bodies` cardinality, when present.
     pub(crate) declared_body_count: Option<u32>,
     /// `Geomlists.first_quilt_ptr`: zero denotes the single-quilt form;
@@ -493,6 +497,8 @@ pub(crate) struct SurfaceScan {
     pub(crate) nonvisible_prototype_field_refusals: Vec<String>,
     /// Complete analytic carriers from legacy visible surface prototypes.
     pub(crate) legacy_carriers: Vec<crate::legacy_geometry::LegacySurfaceCarrier>,
+    /// The pcurve `v` sign of each face of `legacy_carriers`.
+    pub(crate) legacy_pcurve_v_signs: crate::legacy_geometry::LegacyPcurveVSigns,
 }
 
 impl SurfaceScan {
@@ -512,6 +518,8 @@ pub(crate) struct PlaneScan {
     pub(crate) cross_section_local_systems: Vec<PlaneLocalSystem>,
     /// Plane-specific standard and compact positional envelopes.
     pub(crate) envelopes: Vec<PlaneEnvelopeRecord>,
+    /// Plane envelopes retained in the nonvisible surface namespace.
+    pub(crate) nonvisible_envelopes: Vec<PlaneEnvelopeRecord>,
     /// Plane envelopes from the DEPDB cross-section namespace.
     pub(crate) cross_section_envelopes: Vec<PlaneEnvelopeRecord>,
     /// Axis-aligned placed planes derived from unambiguous outline corners.
@@ -1849,11 +1857,13 @@ fn plane_envelopes_for_section_rows<'a, 'data: 'a>(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     frames: &[PlaneLocalSystem],
     offset_row: bool,
+    include: impl Fn(&SurfaceRow) -> bool,
 ) -> Result<Vec<PlaneEnvelopeRecord>, CodecError> {
     let mut envelopes = Vec::new();
     for (section, rows) in sections.zip(section_rows) {
         let base = section.section.offset();
-        let mut records = surface::plane_envelopes_for_rows(ctx, section.region, rows, losses)?;
+        let mut records =
+            surface::plane_envelopes_for_rows(ctx, section.region, rows, losses, &include)?;
         surface::reconcile_plane_envelope_literals(
             &mut records,
             frames,
@@ -2533,9 +2543,13 @@ fn feature_geometry_tables(
     Ok(tables)
 }
 
-fn feature_affected_ids(rows: &[FeatureRow], depdb_rows: &[FeatureRow]) -> Vec<FeatureAffectedIds> {
-    let mut records = feature::rows::affected_ids(rows);
-    let depdb_records = feature::rows::affected_ids(depdb_rows);
+fn feature_affected_ids(
+    rows: &[FeatureRow],
+    depdb_rows: &[FeatureRow],
+    entity_tables: &[FeatureEntityTable],
+) -> Vec<FeatureAffectedIds> {
+    let mut records = feature::rows::affected_ids(rows, entity_tables);
+    let depdb_records = feature::rows::affected_ids(depdb_rows, entity_tables);
     records.extend(depdb_records);
     records.as_mut_slice().sort_by_key(|left| left.offset);
     records
@@ -2920,6 +2934,15 @@ pub(crate) fn scan_bytes<'a>(
     let family_table = family_table(&data, sections);
     let legacy_family_table =
         legacy_ascii.and_then(|framing| crate::legacy_family::parse(&framing.persistence));
+    let general_tolerance = match legacy_ascii {
+        Some(framing) => crate::general_tolerance::from_text(&framing.persistence),
+        None => crate::general_tolerance::from_binary(
+            sections
+                .iter()
+                .filter(|section| section.section.name() == "BasicData")
+                .map(|section| section.region),
+        ),
+    };
     let nonvisible_geometry_sections = nonvisible_geometry_sections(sections);
     let loop_array_sections = loop_array_sections(
         &model_geometry_sections,
@@ -3005,6 +3028,7 @@ pub(crate) fn scan_bytes<'a>(
         &mut local_work_cap_losses,
         &plane_local_systems,
         true,
+        |_| true,
     )?;
     let cross_section_plane_envelopes = plane_envelopes_for_section_rows(
         ctx,
@@ -3013,6 +3037,7 @@ pub(crate) fn scan_bytes<'a>(
         &mut local_work_cap_losses,
         &cross_section_plane_local_systems,
         false,
+        |_| true,
     )?;
     let outline_planes = surface::placed_outline_planes(&plane_envelopes, &plane_local_systems);
     let positional_frame_planes =
@@ -3159,12 +3184,119 @@ pub(crate) fn scan_bytes<'a>(
     let feature_geometry_tables = feature_geometry_tables(&feature_rows, &depdb_recipe_rows)?;
     let feature_loop_history_entries =
         feature::rows::loop_history_entries(&feature_rows, &feature_geometry_tables)?;
-    let feature_affected_ids = feature_affected_ids(&feature_rows, &depdb_recipe_rows);
+    let feature_entity_tables = feature_entity_tables(sections, &feature_ids, &surface_rows)?;
+    let feature_affected_ids =
+        feature_affected_ids(&feature_rows, &depdb_recipe_rows, &feature_entity_tables);
     let feature_replay_affected_ids = feature::rows::replay_affected_ids(&feature_rows)?;
     let surface_merge_replay_affected_ids =
         feature::rows::surface_merge_replay_affected_ids(&feature_rows, &feature_affected_ids)?;
     let feature_loop_restore_directions = feature::rows::loop_restore_directions(&feature_rows);
-    let feature_entity_tables = feature_entity_tables(sections, &feature_ids, &surface_rows)?;
+    let cap_ids = feature_entity_tables
+        .iter()
+        .filter(|table| {
+            table.ordered_extrusion_caps().is_some()
+                && (table.entries[2..]
+                    .iter()
+                    .filter(|side| side.source_entity_id().is_none())
+                    .all(|side| {
+                        surface::unique_surface_row(&surface_rows, side.entity_id).is_some_and(
+                            |row| {
+                                row.feature_id == table.feature_id
+                                    && (row.kind == surface::SurfaceKind::Cylinder
+                                        || (table.table_class_id == 29
+                                            && matches!(
+                                                row.kind,
+                                                surface::SurfaceKind::Extrusion(_)
+                                            )))
+                            },
+                        )
+                    })
+                    || (table.table_class_id == 29
+                        && table.entries[2..].iter().any(|side| {
+                            side.source_entity_id().is_some()
+                                && surface::unique_surface_row(&surface_rows, side.entity_id)
+                                    .is_some_and(|row| {
+                                        row.feature_id == table.feature_id
+                                            && row.kind == surface::SurfaceKind::Plane
+                                    })
+                        })))
+        })
+        .flat_map(|table| {
+            table.entries[..2]
+                .iter()
+                .map(move |entry| (table.feature_id, entry.entity_id))
+        })
+        .collect::<BTreeSet<_>>();
+    let mut nonvisible_plane_envelopes = plane_envelopes_for_section_rows(
+        ctx,
+        nonvisible_geometry_sections.iter(),
+        &nonvisible_rows_per_section,
+        &mut local_work_cap_losses,
+        &[],
+        true,
+        |row| cap_ids.contains(&(row.feature_id, row.id)),
+    )?;
+    // Linked sides are needed only when the two admitted cap boxes differ.
+    // Avoid probing unrelated side envelopes and reporting their parse losses.
+    let mut cap_envelopes = BTreeMap::new();
+    for record in plane_envelopes.iter().chain(&nonvisible_plane_envelopes) {
+        cap_envelopes
+            .entry(record.surface_id)
+            .and_modify(|value| *value = None)
+            .or_insert(Some(record));
+    }
+    let side_ids = feature_entity_tables
+        .iter()
+        .filter_map(|table| {
+            let (start, end) = table.ordered_extrusion_caps()?;
+            let a = cap_envelopes.get(&start.entity_id)?.as_ref()?;
+            let b = cap_envelopes.get(&end.entity_id)?.as_ref()?;
+            let surface::PlaneEnvelope::Standard {
+                corners_3d: first, ..
+            } = &a.envelope
+            else {
+                return None;
+            };
+            let surface::PlaneEnvelope::Standard {
+                corners_3d: second, ..
+            } = &b.envelope
+            else {
+                return None;
+            };
+            let mut axes = (0..3).filter(|&i| a.corner_coordinate_equal[i] == Some(true));
+            let axis = axes.next()?;
+            if axes.next().is_some() || b.corner_coordinate_equal[axis] != Some(true) {
+                return None;
+            }
+            let differs = (0..3).filter(|&i| i != axis).any(|i| {
+                (0..2).any(|corner| match (first[corner][i], second[corner][i]) {
+                    (Some(left), Some(right)) => {
+                        (left - right).abs()
+                            > EPS_SWEEP_CAP_BOUNDS * left.abs().max(right.abs()).max(1.0)
+                    }
+                    _ => false,
+                })
+            });
+            differs.then_some(table)
+        })
+        .flat_map(|table| {
+            table.entries[2..]
+                .iter()
+                .filter(|entry| entry.source_entity_id().is_some())
+                .map(move |entry| (table.feature_id, entry.entity_id))
+        })
+        .collect::<BTreeSet<_>>();
+    if !side_ids.is_empty() {
+        nonvisible_plane_envelopes.extend(plane_envelopes_for_section_rows(
+            ctx,
+            nonvisible_geometry_sections.iter(),
+            &nonvisible_rows_per_section,
+            &mut local_work_cap_losses,
+            &[],
+            true,
+            |row| side_ids.contains(&(row.feature_id, row.id)),
+        )?);
+    }
     let (feature_definitions, raw_replay_definitions) = feature_definitions_and_replays(sections)?;
     let feature_definitions =
         feature::definitions::bind_definition_owners(feature_definitions, &feature_geometry_tables);
@@ -3273,6 +3405,7 @@ pub(crate) fn scan_bytes<'a>(
             principal_unit,
             family_table,
             legacy_family_table,
+            general_tolerance,
             declared_body_count,
             first_quilt_ptr,
         },
@@ -3299,6 +3432,9 @@ pub(crate) fn scan_bytes<'a>(
             nonvisible_prototype_records: nonvisible_surface_prototype_records,
             prototype_field_refusals: prototype_refusals.take_records(),
             nonvisible_prototype_field_refusals: nonvisible_prototype_refusals.take_records(),
+            legacy_pcurve_v_signs: crate::legacy_geometry::LegacyPcurveVSigns::new(
+                &legacy_geometry.carriers,
+            ),
             legacy_carriers: legacy_geometry.carriers,
         },
         planes: PlaneScan {
@@ -3306,6 +3442,7 @@ pub(crate) fn scan_bytes<'a>(
             local_systems: plane_local_systems,
             cross_section_local_systems: cross_section_plane_local_systems,
             envelopes: plane_envelopes,
+            nonvisible_envelopes: nonvisible_plane_envelopes,
             cross_section_envelopes: cross_section_plane_envelopes,
             outlines: outline_planes,
             positional_frames: positional_frame_planes,

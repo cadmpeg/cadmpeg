@@ -6,13 +6,14 @@ use crate::records::{
     FeatureInputClass, FeatureInputLane, FeatureInputName, FeatureInputRelationFamily,
     FeatureInputScalar, FeatureInputScalarRole,
 };
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ScalarUnit {
     Native,
     Length,
     Angle,
+    Count,
 }
 
 /// A lane's scalars by owner. A scalar naming a feature belongs to it; an
@@ -117,7 +118,22 @@ pub(crate) fn enrich_parameters<'a>(
     mut observed: impl FnMut(&str, &str),
 ) {
     let mut candidates = BTreeMap::<(usize, usize, String), Vec<(f64, ScalarUnit)>>::new();
+    let mut unread = HashSet::<(usize, usize, String)>::new();
     for lane in lanes {
+        let short_classes =
+            super::scalars::short_header_witnesses(&lane.native_payload, &lane.names);
+        let self_contained = crate::archive::resolved_count(&lane.native_payload).is_none();
+        let has_unread = lane.scalars.iter().any(|scalar| scalar.value.is_none());
+        let stated = if has_unread {
+            super::parameter_classes::stated_parameters(lane, None)
+        } else {
+            HashMap::new()
+        };
+        let prior_stated = if !has_unread && self_contained && !short_classes.is_empty() {
+            super::parameter_classes::stated_parameters(lane, None)
+        } else {
+            HashMap::new()
+        };
         let names_by_id = lane
             .names
             .iter()
@@ -208,22 +224,61 @@ pub(crate) fn enrich_parameters<'a>(
                     driving
                 };
                 if let [scalar] = candidates_for_name.as_slice() {
+                    let count = match stated.get(scalar.id.as_str()) {
+                        Some(super::parameter_classes::Statement::Parameter(
+                            super::parameter_classes::StatedParameter::Count(value),
+                        )) => Some(*value),
+                        _ => None,
+                    };
+                    let Some(value) = scalar
+                        .value
+                        .map(cadmpeg_ir::scalar::FiniteReal::get)
+                        .or_else(|| count.map(f64::from))
+                    else {
+                        unread.insert((history_index, feature_index, name.to_owned()));
+                        continue;
+                    };
                     let value_only = names_by_id.get(scalar.name.as_str()).is_some_and(|name| {
                         value_only_scalar_offset(&lane.native_payload, name)
                             == usize::try_from(scalar.offset).ok()
                     });
-                    let unit = scalar_units
-                        .get(scalar.id.as_str())
-                        .copied()
-                        .or_else(|| scalar_unit_from_feature_parameter(feature, name))
-                        .unwrap_or(ScalarUnit::Native);
-                    if value_only {
+                    let unit = if count.is_some() {
+                        ScalarUnit::Count
+                    } else {
+                        scalar_units
+                            .get(scalar.id.as_str())
+                            .copied()
+                            .or_else(|| scalar_unit_from_feature_parameter(feature, name))
+                            .unwrap_or(ScalarUnit::Native)
+                    };
+                    if value_only && count.is_none() {
+                        let previously_recovered = self_contained
+                            && matches!(
+                                stated
+                                    .get(scalar.id.as_str())
+                                    .or_else(|| prior_stated.get(scalar.id.as_str())),
+                                Some(super::parameter_classes::Statement::Parameter(
+                                    super::parameter_classes::StatedParameter::Length(_)
+                                        | super::parameter_classes::StatedParameter::Angle(_)
+                                        | super::parameter_classes::StatedParameter::Scaler(_)
+                                ))
+                            );
+                        if names_by_id.get(scalar.name.as_str()).is_some_and(|name| {
+                            super::scalars::dimension_class_token(&lane.native_payload, name)
+                                .is_some_and(|token| short_classes.contains(&token))
+                        }) && usize::try_from(scalar.offset).ok().is_some_and(|offset| {
+                            super::parameter_classes::count_cell(&lane.native_payload, offset)
+                                .is_some_and(|cell| offset.checked_add(4) == Some(cell))
+                        }) && !previously_recovered
+                        {
+                            unread.insert((history_index, feature_index, name.to_owned()));
+                        }
                         continue;
                     }
                     candidates
                         .entry((history_index, feature_index, name.to_owned()))
                         .or_default()
-                        .push((scalar.value.get(), unit));
+                        .push((value, unit));
                 }
             }
         }
@@ -248,7 +303,7 @@ pub(crate) fn enrich_parameters<'a>(
         {
             continue;
         }
-        if unit == ScalarUnit::Native
+        if matches!(unit, ScalarUnit::Native | ScalarUnit::Count)
             && feature
                 .parameters
                 .get(name.as_str())
@@ -259,6 +314,7 @@ pub(crate) fn enrich_parameters<'a>(
             continue;
         }
         let expression = match unit {
+            ScalarUnit::Count => Some(format!("{first:.0}")),
             ScalarUnit::Native => crate::history::parameters::format_native_scalar(
                 feature,
                 &name,
@@ -297,6 +353,17 @@ pub(crate) fn enrich_parameters<'a>(
         } else {
             feature.parameters.entry(name).or_insert(expression);
         }
+    }
+    // Keep the named cell in the parameter roster, without fabricating a
+    // numeric expression, so later parameters retain their identities.
+    for (history, feature, name) in unread {
+        let Some(name) = cadmpeg_core::text::NonBlankString::new(name) else {
+            continue;
+        };
+        histories[history].features[feature]
+            .parameters
+            .entry(name)
+            .or_default();
     }
 }
 
@@ -361,10 +428,10 @@ fn native_scalar_matches_discrete_parameter(
     value: f64,
 ) -> bool {
     match crate::history::parameters::parse_native_parameter_literal(feature, name, expression) {
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Integer(expected)) => {
+        Some(crate::design_read::parameters::ParameterValue::Integer(expected)) => {
             crate::history::parameters::eval::exact_integer_f64(expected) == Some(value)
         }
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Boolean(expected)) => {
+        Some(crate::design_read::parameters::ParameterValue::Boolean(expected)) => {
             value == if expected { 1.0 } else { 0.0 }
         }
         _ => true,

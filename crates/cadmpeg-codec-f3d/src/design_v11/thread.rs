@@ -1,157 +1,210 @@
 // SPDX-License-Identifier: Apache-2.0
+//! Threads in the v11 design layer (§6.4).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeSet;
 
-use cadmpeg_core::{decode::DecodeContext, text::NonBlankString, CodecError};
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::ops::dressup::{StandardSize, Thread, ThreadLength, ThreadSpec};
-use cadmpeg_ir::design::options::{Hand, NativeOption};
-use cadmpeg_ir::design::selection::{Anchor, Picks, SetSelection};
-use cadmpeg_ir::features::selections::{FaceSelection, NativeSelections};
-use cadmpeg_ir::features::{CosmeticThreadExtent, FeatureOperation as LegacyOperation};
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::ops::dressup::{
+    Bore, Hole, HoleShape, StandardSize, Thread, ThreadLength, ThreadSpec,
+};
+use cadmpeg_ir::design::options::{Hand, NativeOption, NativeOptions};
+use cadmpeg_ir::design::units::Quantity;
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::CadIr;
 
+use super::body::{Source, MM_PER_CM};
+use super::read::Read;
+use crate::ids::native_stream;
+use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::thread::DesignThreadConstruction;
+use crate::records::feature::thread::{DesignThreadConstruction, DesignThreadForm};
+use crate::records::topology::extrude_selection::DesignOperandRole;
 
-const MILLIMETRES_PER_CENTIMETRE: f64 = 10.0;
+/// A thread of the faces of its groups. A thread that names a hole is the
+/// hole's (`of_hole`).
+pub(super) fn thread(
+    stored: &DesignThreadConstruction,
+    source: &mut Source<'_>,
+) -> Option<FeatureOperation> {
+    if stored.form.hole_reference().is_some() {
+        return None;
+    }
+    detail(stored, source.scope, source);
+    let face = source.listed(
+        stored.face_group_record_indices.iter().copied(),
+        "the threaded face",
+    );
+    let length = length_owner(source.scope, source.read).and_then(|record| {
+        source.scalar(record, Quantity::LENGTH, |value| {
+            PositiveLength::new(value * MM_PER_CM)
+        })
+    });
+    let length = extent(stored, source.scope, source.read, length);
+    if length.is_none() {
+        source.unstated("the length");
+    }
+    Some(FeatureOperation::Thread(Box::new(Thread {
+        face,
+        start: None,
+        spec: spec(stored, length),
+        native_options: options(stored),
+        source_settings: NativeOptions::new(),
+    })))
+}
 
-mod hole;
+/// State on `hole` the one thread of the stream that names it. The bore of a
+/// hole without a stored diameter is assumed to be the minor diameter of its
+/// thread.
+pub(super) fn of_hole(hole: &mut Hole, source: &mut Source<'_>) {
+    let threads = source.read.threads(source.scope);
+    let [(scope, stored)] = threads else {
+        if !threads.is_empty() {
+            source.unstated("the thread");
+        }
+        return;
+    };
+    detail(stored, scope, source);
+    let length = length_owner(scope, source.read)
+        .and_then(|record| source.read.scalar_owner(scope, record))
+        .and_then(|owner| PositiveLength::new(owner.evaluated_value().get() * MM_PER_CM))
+        .map(Dimension::Literal);
+    let thread = spec(stored, extent(stored, scope, source.read, length));
+    if let HoleShape::Bore(Bore { diameter, .. }) = &mut hole.shape {
+        if diameter.is_none() && thread.minor_diameter.is_some() {
+            diameter.clone_from(&thread.minor_diameter);
+            source.assume(
+                F3dLossCode::HoleThreadMinorDiameterAssumed,
+                "the minor diameter of its thread is read as its bore, because its stored HoleDiameter is absent",
+            );
+        }
+    }
+    hole.standard = None;
+    hole.thread = Some(thread);
+    hole.native_options.extend(options(stored));
+}
 
-pub(super) fn project(
-    ctx: &DecodeContext<'_>,
-    ir: &mut CadIr,
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<(), CodecError> {
-    let legacy = ir
-        .model
-        .features
+/// Note what the operation does not state of the thread of `scope`.
+fn detail(
+    stored: &DesignThreadConstruction,
+    scope: &DesignParameterScope,
+    source: &mut Source<'_>,
+) {
+    let starts_off = matches!(stored.form, DesignThreadForm::CompactExtended(_))
+        && source
+            .read
+            .local_owner(scope, 0)
+            .is_some_and(|owner| owner.evaluated_value().get() > 0.0);
+    if starts_off {
+        source.unstated("the start of the thread");
+    }
+    let mut text = format!(
+        "its thread {} retains its flank angle of {} degrees in its native construction; its groove profile table is unresolved",
+        scope.id,
+        stored.angle.degrees(),
+    );
+    if stored.external().is_none() {
+        text.push_str("; its side is unread");
+    }
+    let hand = stored
+        .extended
+        .as_ref()
+        .and_then(|extended| extended.right_handed);
+    if hand.is_none() {
+        text.push_str("; its hand is unread");
+    }
+    source.assume(F3dLossCode::ThreadDetailNative, text);
+}
+
+/// Report each thread that names a hole whose feature does not state it.
+pub(super) fn unowned(
+    features: &[Feature],
+    scopes: &[DesignParameterScope],
+    losses: &mut Vec<LossNote>,
+) {
+    let mut named = scopes
+        .iter()
+        .filter_map(|scope| {
+            let hole = scope.thread_construction()?.form.hole_reference()?;
+            Some(((native_stream(&scope.id)?, hole.value.get()), scope))
+        })
+        .collect::<Vec<_>>();
+    if named.is_empty() {
+        return;
+    }
+    let tapped = features
         .iter()
         .filter(|feature| {
-            matches!(
-                feature.evaluation.definition().operation(),
-                LegacyOperation::CosmeticThread { .. }
-            )
+            matches!(&feature.definition.operation, FeatureOperation::Hole(hole) if hole.thread.is_some())
         })
-        .map(|feature| (&feature.id, feature))
-        .collect::<HashMap<_, _>>();
-    if legacy.is_empty() {
-        return Ok(());
-    }
-    let Some(namespace) = ir.native.namespace("f3d") else {
-        return Ok(());
-    };
-    let scopes =
-        namespace.arena_as_for_decode::<DesignParameterScope>(ctx, "design_parameter_scopes")?;
-    let scopes = scopes
+        .filter_map(|feature| feature.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str))
+        .collect::<BTreeSet<_>>();
+    let tapped = scopes
         .iter()
-        .map(|scope| (scope.id.as_str(), scope))
-        .collect::<HashMap<_, _>>();
-    let mut owner_counts = HashMap::<_, usize>::new();
-    for source in legacy.values() {
-        let Some(scope) = source.native_ref.as_deref().and_then(|id| scopes.get(id)) else {
-            continue;
-        };
-        let Some(owner) = scope
-            .thread_construction()
-            .and_then(|construction| construction.form.hole_reference())
-        else {
-            continue;
-        };
-        *owner_counts
-            .entry((crate::ids::native_stream(&scope.id), owner.value.get()))
-            .or_default() += 1;
+        .filter(|scope| tapped.contains(scope.id.as_str()))
+        .filter_map(|scope| Some((native_stream(&scope.id)?, scope.record_index)))
+        .collect::<BTreeSet<_>>();
+    named.retain(|(hole, _)| !tapped.contains(hole));
+    losses.extend(named.into_iter().map(|(_, thread)| {
+        F3dLossCode::ThreadHoleNative.note(format!(
+            "Thread {} retains its specification natively because its owning Hole has no admitted v11 construction.",
+            thread.id
+        ))
+    }));
+}
+
+/// The owner record of the length of the thread of `scope`, its second scalar.
+fn length_owner(scope: &DesignParameterScope, read: &Read<'_>) -> Option<u32> {
+    Some(read.local_owner(scope, 1)?.record_index())
+}
+
+/// The length of the thread of `scope`: the stored choice of the full length,
+/// else `length`, else the full length of a thread whose references are its
+/// face groups alone.
+fn extent(
+    stored: &DesignThreadConstruction,
+    scope: &DesignParameterScope,
+    read: &Read<'_>,
+    length: Option<Dimension<PositiveLength>>,
+) -> Option<ThreadLength> {
+    let full = stored
+        .extended
+        .as_ref()
+        .and_then(|extended| extended.full_length);
+    if full == Some(true) {
+        return Some(ThreadLength::Full);
     }
-    for legacy in legacy.values() {
-        let Some(scope) = legacy.native_ref.as_deref().and_then(|id| scopes.get(id)) else {
-            continue;
-        };
-        let Some(construction) = scope.thread_construction() else {
-            continue;
-        };
-        let LegacyOperation::CosmeticThread { face, extent, .. } =
-            legacy.evaluation.definition().operation()
-        else {
-            continue;
-        };
-        if let Some(owner) = construction.form.hole_reference() {
-            let unique = owner_counts
-                .get(&(crate::ids::native_stream(&scope.id), owner.value.get()))
-                == Some(&1);
-            let owner = scopes.values().find(|candidate| {
-                unique
-                    && candidate.record_index == owner.value.get()
-                    && crate::ids::native_stream(&candidate.id)
-                        == crate::ids::native_stream(&scope.id)
-            });
-            let owner = owner.and_then(|owner| {
-                ir.model
-                    .features
+    let faces = || {
+        let groups = read.groups(scope);
+        stored
+            .face_group_record_indices
+            .iter()
+            .map(|record| {
+                let group = groups.iter().find(|group| {
+                    group.record_index == *record && group.role() == DesignOperandRole::ROLE_0X10
+                })?;
+                match group.members() {
+                    [member] => Some([*record, member.value]),
+                    _ => None,
+                }
+            })
+            .collect::<Option<Vec<_>>>()
+            .is_some_and(|pairs| {
+                pairs
                     .iter()
-                    .find(|feature| feature.native_ref.as_deref() == Some(owner.id.as_str()))
-            });
-            let resolved = owner.and_then(|owner| {
-                let target = ir
-                    .design
-                    .features
-                    .iter_mut()
-                    .find(|feature| feature.id == owner.id)?;
-                let operation = hole::operation(
-                    owner,
-                    spec(construction, extent.as_ref()),
-                    options(construction),
-                    losses,
-                )?;
-                target.definition.operation = operation;
-                Some(())
-            });
-            if resolved.is_none() {
-                losses.push(crate::loss::F3dLossCode::ThreadHoleNative.note(format!(
-                    "Thread {} retains its specification natively because its owning Hole has no admitted v11 construction.", scope.id
-                )));
-            }
-            continue;
-        }
-        let Some(feature) = ir
-            .design
-            .features
-            .iter_mut()
-            .find(|feature| feature.id == legacy.id)
-        else {
-            continue;
-        };
-        let Some(face) = selection(face) else {
-            continue;
-        };
-        feature.definition.operation = FeatureOperation::Thread(Box::new(Thread {
-            face,
-            start: None,
-            spec: spec(construction, extent.as_ref()),
-            native_options: options(construction),
-            source_settings: BTreeMap::new(),
-        }));
-    }
-    Ok(())
-}
-
-fn selection(face: &FaceSelection) -> Option<SetSelection> {
-    let native = match face {
-        FaceSelection::Native(native) | FaceSelection::Resolved { native, .. } => native.clone(),
-        FaceSelection::Historical { native, .. }
-        | FaceSelection::HistoricalPartial { native, .. } => native.as_str().to_owned(),
-        _ => return None,
+                    .flatten()
+                    .eq(scope.reference_members().values())
+            })
     };
-    Some(SetSelection {
-        at: Anchor::Input,
-        picks: Picks::Unread,
-        native: Some(NativeSelections::try_from(vec![native]).ok()?),
-    })
+    match length {
+        Some(length) => Some(ThreadLength::Blind(length)),
+        None => faces().then_some(ThreadLength::Full),
+    }
 }
 
-fn options(construction: &DesignThreadConstruction) -> cadmpeg_ir::design::options::NativeOptions {
-    construction
+fn options(stored: &DesignThreadConstruction) -> NativeOptions {
+    stored
         .external()
         .into_iter()
         .map(|external| {
@@ -163,34 +216,26 @@ fn options(construction: &DesignThreadConstruction) -> cadmpeg_ir::design::optio
         .collect()
 }
 
-fn spec(
-    construction: &DesignThreadConstruction,
-    extent: Option<&CosmeticThreadExtent>,
-) -> ThreadSpec {
-    let length = extent.map(|extent| match extent {
-        CosmeticThreadExtent::Through {} => ThreadLength::Full,
-        CosmeticThreadExtent::Blind { length } => ThreadLength::Blind(Dimension::Literal(*length)),
-    });
-    let millimetres =
-        |value| PositiveLength::new(value * MILLIMETRES_PER_CENTIMETRE).map(Dimension::Literal);
+fn spec(stored: &DesignThreadConstruction, length: Option<ThreadLength>) -> ThreadSpec {
+    let millimetres = |value| PositiveLength::new(value * MM_PER_CM).map(Dimension::Literal);
     ThreadSpec {
         standard: Some(StandardSize {
-            standard: construction.profile.clone(),
+            standard: stored.profile.clone(),
             kind: None,
-            size: Some(Dimension::Literal(construction.designation.clone())),
-            class: construction.class().and_then(NonBlankString::new),
+            size: Some(Dimension::Literal(stored.designation.clone())),
+            class: stored.class().and_then(NonBlankString::new),
         }),
-        major_diameter: millimetres(construction.diameters.major()),
-        minor_diameter: millimetres(construction.diameters.minor()),
-        pitch_diameter: millimetres(construction.diameters.pitch()),
-        pitch: millimetres(construction.pitch.get()),
-        hand: construction
+        major_diameter: millimetres(stored.diameters.major()),
+        minor_diameter: millimetres(stored.diameters.minor()),
+        pitch_diameter: millimetres(stored.diameters.pitch()),
+        pitch: millimetres(stored.pitch.get()),
+        hand: stored
             .extended
             .as_ref()
             .and_then(|extended| extended.right_handed)
             .map(|right| if right { Hand::Right } else { Hand::Left }),
         length,
-        modeled: Some(Dimension::Literal(construction.modeled)),
+        modeled: Some(Dimension::Literal(stored.modeled)),
     }
 }
 

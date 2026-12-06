@@ -201,6 +201,36 @@ fn without_cleared_values(design: &mut Value, replayed: &Value) {
     }
 }
 
+/// The features that own a parameter whose value differs between `stored` and
+/// `replayed`, by their place.
+fn resized(stored: &Value, replayed: &Value) -> Vec<String> {
+    let parameters = [stored, replayed].map(|design| design["parameters"].as_array());
+    let [stored, replayed] = parameters.map(|records| records.into_iter().flatten());
+    let changed = stored
+        .zip(replayed)
+        .filter(|(stored, replayed)| stored.get("value") != replayed.get("value"));
+    changed
+        .filter_map(|(_, replayed)| {
+            let owner = replayed.pointer("/owner/value")?.as_str()?;
+            Some(owner.strip_prefix("features#")?.to_owned())
+        })
+        .collect()
+}
+
+/// Removes from `design` the distance of each offset plane of `features`: a
+/// plane states its dimension's length with the sign of its side.
+fn without_offsets(design: &mut Value, features: &[String]) {
+    for place in features {
+        let pointer = format!("/features/{place}/definition/operation/value/element/value/inputs");
+        let inputs = design.pointer_mut(&pointer).and_then(Value::as_array_mut);
+        for input in inputs.into_iter().flatten() {
+            if let Some(input) = input.as_object_mut() {
+                input.remove("value");
+            }
+        }
+    }
+}
+
 /// What a written part reads back as.
 pub(crate) struct Expected {
     stored: Value,
@@ -210,7 +240,9 @@ pub(crate) struct Expected {
     edits: Vec<(&'static str, usize, &'static str)>,
     /// What the decode derives again from the edits: the start of each such
     /// path, and the field it holds.
-    derived: Vec<(String, &'static str)>,
+    derived: Vec<(String, String)>,
+    /// The features that own a parameter whose value the edits change.
+    resized: Vec<String>,
     /// Whether nothing but the written edits differs.
     strict: bool,
 }
@@ -219,8 +251,16 @@ impl Expected {
     /// `stored` with `edits` written, which make it `replayed`.
     pub(super) fn new(stored: &Value, replayed: &Value, edits: &[Edit], strict: bool) -> Self {
         let (mut stored, places) = canonical(stored);
-        let (replayed, _) = canonical(replayed);
-        let derived = rederived(&stored, &replayed, edits, &places);
+        let (mut replayed, _) = canonical(replayed);
+        let mut derived = rederived(edits, &places);
+        let resized = resized(&stored, &replayed);
+        derived.extend(
+            resized
+                .iter()
+                .flat_map(|place| held_by_solid(&stored, place)),
+        );
+        without_offsets(&mut stored, &resized);
+        without_offsets(&mut replayed, &resized);
         without_cleared_values(&mut stored, &replayed);
         let edits = edits
             .iter()
@@ -250,6 +290,7 @@ impl Expected {
             replayed,
             edits,
             derived,
+            resized,
             strict,
         }
     }
@@ -257,6 +298,7 @@ impl Expected {
     /// Why `design`, the design of the written part, is not the expected one.
     pub(crate) fn unmet(&self, design: &Design) -> Result<Vec<String>, CodecError> {
         let (mut read, _) = canonical(&json(design)?);
+        without_offsets(&mut read, &self.resized);
         without_cleared_values(&mut read, &self.replayed);
         let mut found = if self.strict {
             residue(READ_BACK, &read, &self.stored, &self.replayed)
@@ -292,43 +334,70 @@ impl Expected {
 /// What the decode derives again from `edits`: the start of each such path,
 /// and the field it holds. The write keeps the stored solid and curves, which
 /// an edited value can contradict.
-fn rederived(
-    stored: &Value,
-    replayed: &Value,
-    edits: &[Edit],
-    places: &HashMap<String, usize>,
-) -> Vec<(String, &'static str)> {
-    const OPERATION: &str = ".definition.operation";
+fn rederived(edits: &[Edit], places: &HashMap<String, usize>) -> Vec<(String, String)> {
+    /// What a feature states of its operation.
+    const OPERATION: [&str; 2] = [".definition.operation", ".unstated"];
+    let configurations = || "design.configurations[".to_owned();
     let mut derived = Vec::new();
     for edit in edits {
         match edit {
-            Edit::ExtrudeReversed(id) => derived.extend(
-                places
-                    .get(id.as_str())
-                    .map(|place| (format!("design.features[features#{place}]"), OPERATION)),
-            ),
+            Edit::ExtrudeReversed(id) => {
+                if let Some(place) = places.get(id.as_str()) {
+                    let feature = format!("design.features[features#{place}]");
+                    derived.extend(OPERATION.map(|field| (feature.clone(), field.to_owned())));
+                    derived.push((
+                        configurations(),
+                        format!("{}.", overridden(&place.to_string())),
+                    ));
+                }
+            }
             // Whether a body is there to join.
-            Edit::Suppressed(_) => derived.push(("design.features[".to_owned(), ".output.boolean")),
+            Edit::Suppressed(_) => {
+                let boolean = || ".output.boolean".to_owned();
+                derived.extend([
+                    ("design.features[".to_owned(), boolean()),
+                    (configurations(), boolean()),
+                ]);
+            }
             // What a dimension of the stored curves measures.
             Edit::Parameter(_)
             | Edit::ConfigurationValue(..)
             | Edit::EntityGeometry(_)
             | Edit::SpatialEntityGeometry(_) => derived.extend([
-                ("design.parameters[".to_owned(), ".display"),
-                ("design.sketch_constraints[".to_owned(), ""),
+                ("design.parameters[".to_owned(), ".display".to_owned()),
+                ("design.sketch_constraints[".to_owned(), String::new()),
             ]),
             Edit::FeatureName(_) | Edit::ConfigurationName(_) | Edit::ActiveConfiguration(_) => {}
         }
     }
-    let parameters = [stored, replayed].map(|design| design["parameters"].as_array());
-    let [stored, replayed] = parameters.map(|records| records.into_iter().flatten());
-    for (stored, replayed) in stored.zip(replayed) {
-        let owner = replayed.pointer("/owner/value").and_then(Value::as_str);
-        if let Some(owner) = owner.filter(|_| stored.get("value") != replayed.get("value")) {
-            derived.push((format!("design.features[{owner}]"), OPERATION));
-        }
-    }
     derived
+}
+
+/// The start of each path to what the stored solid settles of the resized
+/// feature at `place` of `stored`: its direction or axis, the span of a
+/// revolve, and whether an operand of it stays unread.
+fn held_by_solid(stored: &Value, place: &str) -> Vec<(String, String)> {
+    let feature = format!("design.features[features#{place}]");
+    let operation = format!("{feature}.definition.operation.value");
+    let kind = stored.pointer(&format!("/features/{place}/definition/operation/kind"));
+    let span = kind.and_then(Value::as_str) == Some("revolve");
+    let mut held = vec![(format!("{feature}.unstated"), String::new())];
+    let overridden = overridden(place);
+    let fields = [".direction", ".axis"].into_iter();
+    for field in fields.chain(span.then_some(".span")) {
+        held.push((format!("{operation}{field}"), String::new()));
+        held.push((
+            "design.configurations[".to_owned(),
+            format!("{overridden}.value{field}"),
+        ));
+    }
+    held
+}
+
+/// The field of a configuration that holds the operation it states of the
+/// feature at `place`.
+fn overridden(place: &str) -> String {
+    format!(".overrides.features.features#{place}.definition.operation")
 }
 
 /// `design` in the arenas a written part is compared in, with the place each

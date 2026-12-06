@@ -21,7 +21,6 @@ fn whole_patch_sheet() -> CadIr {
         id: SurfaceId::mint(id("surface")).unwrap(),
         geometry: SurfaceGeometry::Solved(crate::test_support::curve_bounded::unit_square_patch()),
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.faces.push(Face {
         id: FaceId::mint(id("face")).unwrap(),
@@ -32,7 +31,6 @@ fn whole_patch_sheet() -> CadIr {
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     });
     ir.geometry.shells.push(Shell::new(
         ShellId::mint(id("shell")).unwrap(),
@@ -50,7 +48,6 @@ fn whole_patch_sheet() -> CadIr {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
     ir.finalize();
@@ -323,13 +320,14 @@ fn profile_on(target: cadmpeg_ir::pmi::PmiTarget) -> cadmpeg_ir::pmi::PmiAnnotat
         GeometricToleranceKind, PmiAnnotation, PmiDefinition, PmiMagnitude, PmiQuantity, PmiValue,
     };
     PmiAnnotation {
+        unstated: None,
         id: PmiId::mint("test:surface-set:pmi#profile").unwrap(),
         name: Some("profile".into()),
         visible: None,
         targets: vec![target.into()],
         definition: PmiDefinition::GeometricTolerance {
             tolerance: GeometricToleranceKind::SurfaceProfile,
-            magnitude: PmiMagnitude::new(PmiValue::new(0.5, PmiQuantity::Length).unwrap()).unwrap(),
+            magnitude: PmiMagnitude::new(PmiValue::new(0.5, PmiQuantity::Length).unwrap()),
             defined_unit: None,
             defined_area_unit: None,
             defined_area_second_unit: None,
@@ -337,6 +335,7 @@ fn profile_on(target: cadmpeg_ir::pmi::PmiTarget) -> cadmpeg_ir::pmi::PmiAnnotat
             modifiers: Vec::new(),
             displacement: None,
             maximum_upper: None,
+            composite_of: None,
             zones: Vec::new(),
         },
         native_ref: None,
@@ -546,7 +545,6 @@ fn a_named_or_pcurve_bearing_curve_bounded_face_keeps_the_sheet_a_shell() {
             .unwrap(),
         },
         metadata: PcurveMetadata::default(),
-        native_ref: None,
     });
     let [coedge] = with_pcurve.geometry.coedges.as_mut_slice() else {
         panic!("one coedge: {:#?}", with_pcurve.geometry.coedges);
@@ -564,10 +562,10 @@ fn a_named_or_pcurve_bearing_curve_bounded_face_keeps_the_sheet_a_shell() {
 /// The disc of `ap242_geometric_set.p21`, its loop split into two
 /// half-circle edges on the one boundary circle.
 fn disc_split_into_two_edges() -> CadIr {
-    use cadmpeg_ir::features::geometry::FinitePoint3;
     use cadmpeg_ir::ids::{CoedgeId, EdgeId, PointId, VertexId};
     use cadmpeg_ir::math::Point3;
     use cadmpeg_ir::topology::{EdgeCarrier, EdgeEnds, Point, Vertex};
+    use cadmpeg_ir::units::FinitePoint3;
     let source = StepCodec::default()
         .decode(
             &mut Cursor::new(include_bytes!(
@@ -609,7 +607,6 @@ fn disc_split_into_two_edges() -> CadIr {
         id: middle.clone(),
         point,
         tolerance: None,
-        native_ref: None,
     });
     let half = std::f64::consts::PI;
     geometry.edges[edge_index].carrier =
@@ -839,7 +836,6 @@ fn implicit_outer_composite_sheet(support: cadmpeg_ir::geometry::SolvedSurfaceGe
             self_intersect: None,
         }),
         source_object: None,
-        native_ref: None,
     });
     for coedge in &mut ir.geometry.coedges {
         coedge.pcurves.clear();

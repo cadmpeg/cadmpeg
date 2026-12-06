@@ -1,24 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Select graph rows in source order through admitted identity indexes.
+//! Select graph rows in source order by whether their identities are kept.
 
 use cadmpeg_ir::attributes::AttributeTarget;
-use std::collections::HashSet;
 
-pub(super) fn select_rows<T>(
-    rows: Vec<T>,
-    reachable: &HashSet<String>,
-    owner: impl Fn(&T) -> &str,
-) -> Vec<T> {
-    let mut retained = Vec::new();
-    for row in rows {
-        if reachable.contains(owner(&row)) {
-            retained.push(row);
-        }
-    }
-    retained
+/// Whether `keep` keeps the owner of each of `rows`, in order.
+pub(super) fn row_mask<T>(rows: &[T], keep: impl Fn(&T) -> bool) -> Vec<bool> {
+    rows.iter().map(keep).collect()
 }
 
-fn target_selected(target: &AttributeTarget, reachable: &HashSet<String>) -> bool {
+fn target_selected(target: &AttributeTarget, keep: &impl Fn(&str) -> bool) -> bool {
     let id = match target {
         AttributeTarget::Document => return true,
         AttributeTarget::Body(id) => id.as_str(),
@@ -40,25 +30,28 @@ fn target_selected(target: &AttributeTarget, reachable: &HashSet<String>) -> boo
         AttributeTarget::Tessellation(id) => id.as_str(),
         AttributeTarget::Record { id, .. } => id.as_str(),
         AttributeTarget::Pmi(id) => id.as_str(),
-        AttributeTarget::SemanticAnnotation(id) => id.as_str(),
         AttributeTarget::Drawing(id) => id.as_str(),
         AttributeTarget::Configuration(id) => id.as_str(),
     };
-    reachable.contains(id)
+    keep(id)
 }
 
-pub(super) fn select_links<T>(
-    rows: Vec<T>,
-    reachable: &HashSet<String>,
+/// Whether `keep` keeps the target of each of `rows`, in order. A link to
+/// the document is kept.
+pub(super) fn link_mask<T>(
+    rows: &[T],
+    keep: &impl Fn(&str) -> bool,
     target: impl Fn(&T) -> &AttributeTarget,
-) -> Vec<T> {
-    let mut retained = Vec::new();
-    for row in rows {
-        if target_selected(target(&row), reachable) {
-            retained.push(row);
-        }
-    }
-    retained
+) -> Vec<bool> {
+    rows.iter()
+        .map(|row| target_selected(target(row), keep))
+        .collect()
+}
+
+/// Keeps the rows of `rows` that `mask` marks, in order.
+pub(super) fn retain_masked<T>(rows: &mut Vec<T>, mask: Vec<bool>) {
+    let mut mask = mask.into_iter();
+    rows.retain(|_| mask.next().unwrap_or(false));
 }
 
 #[cfg(test)]

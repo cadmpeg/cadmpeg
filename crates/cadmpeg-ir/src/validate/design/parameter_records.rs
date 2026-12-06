@@ -138,6 +138,12 @@ fn owner_key(owner: &ParameterOwner) -> (&'static str, &str) {
     }
 }
 
+fn may_be_in(index: &DesignRecords<'_>, member: MemberKey<'_>, scope: &str) -> bool {
+    index
+        .scope_of(member)
+        .map_or_else(|| index.members_unstated(), |its_scope| its_scope == scope)
+}
+
 /// A parameter's owner is a feature or an ordered container of its scope, or
 /// a model attribute one of whose values names the parameter.
 fn check_owner(
@@ -160,7 +166,7 @@ fn check_owner(
                         "parameter's owner {feature} is no feature of the design"
                     ),
                 );
-            } else if index.scope_of(MemberKey::Feature(feature)) != Some(scope) {
+            } else if !may_be_in(index, MemberKey::Feature(feature), scope) {
                 super::error(
                     findings,
                     id,
@@ -191,7 +197,7 @@ fn check_owner(
                     ),
                 ),
                 Some(Container::Ordered { .. } | Container::Unstated { .. })
-                    if index.scope_of(MemberKey::Container(container)) != Some(scope) =>
+                    if !may_be_in(index, MemberKey::Container(container), scope) =>
                 {
                     super::error(
                         findings,
@@ -231,14 +237,18 @@ fn check_owner(
     }
 }
 
-pub(super) fn follows_kind(kind: &ValueKind, value: &ParameterValue) -> bool {
+/// Whether the variant of a design or process parameter's value follows the
+/// parameter's kind. A value of no stated kind is a `Number`.
+pub(super) fn follows_kind(kind: Option<&ValueKind>, value: &ParameterValue) -> bool {
     matches!(
         (kind, value),
-        (ValueKind::Quantity(_), ParameterValue::Number(_))
-            | (ValueKind::Integer, ParameterValue::Integer(_))
-            | (ValueKind::Boolean, ParameterValue::Boolean(_))
-            | (ValueKind::Text, ParameterValue::Text(_))
-            | (ValueKind::Native(_), _)
+        (
+            None | Some(ValueKind::Quantity(_)),
+            ParameterValue::Number(_)
+        ) | (Some(ValueKind::Integer), ParameterValue::Integer(_))
+            | (Some(ValueKind::Boolean), ParameterValue::Boolean(_))
+            | (Some(ValueKind::Text), ParameterValue::Text(_))
+            | (Some(ValueKind::Native(_)), _)
     )
 }
 
@@ -247,7 +257,7 @@ pub(super) fn follows_kind(kind: &ValueKind, value: &ParameterValue) -> bool {
 fn check_kind(parameter: &DesignParameter, findings: &mut Vec<Finding>) {
     let id = parameter.id.as_str();
     if let Some(value) = &parameter.value {
-        if !follows_kind(&parameter.kind, value) {
+        if !follows_kind(parameter.kind.as_ref(), value) {
             super::error(
                 findings,
                 id,
@@ -262,7 +272,7 @@ fn check_kind(parameter: &DesignParameter, findings: &mut Vec<Finding>) {
     let Some(unit) = &parameter.unit else {
         return;
     };
-    let ValueKind::Quantity(kind) = parameter.kind else {
+    let Some(ValueKind::Quantity(kind)) = parameter.kind else {
         super::error(
             findings,
             id,

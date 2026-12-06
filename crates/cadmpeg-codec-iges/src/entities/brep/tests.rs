@@ -63,7 +63,6 @@ fn source_edge_selection_matches_the_edge_occurrence_endpoints() {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.edges.extend([
         Edge {
@@ -78,7 +77,6 @@ fn source_edge_selection_matches_the_edge_occurrence_endpoints() {
                 VertexId::mint("test:model:vertex#wrong-end").expect("identity grammar"),
             )),
             tolerance: None,
-            native_ref: None,
         },
         Edge {
             id: EdgeId::mint("test:model:edge#matching-occurrence").expect("identity grammar"),
@@ -92,7 +90,6 @@ fn source_edge_selection_matches_the_edge_occurrence_endpoints() {
                 VertexId::mint("test:model:vertex#matching-end").expect("identity grammar"),
             )),
             tolerance: None,
-            native_ref: None,
         },
     ]);
 
@@ -131,7 +128,6 @@ fn source_edge_selection_rejects_multiple_matching_occurrences() {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.edges.extend([
         Edge {
@@ -146,7 +142,6 @@ fn source_edge_selection_rejects_multiple_matching_occurrences() {
                 VertexId::mint("test:model:vertex#first-end").expect("identity grammar"),
             )),
             tolerance: None,
-            native_ref: None,
         },
         Edge {
             id: EdgeId::mint("test:model:edge#second-occurrence").expect("identity grammar"),
@@ -160,7 +155,6 @@ fn source_edge_selection_rejects_multiple_matching_occurrences() {
                 VertexId::mint("test:model:vertex#second-end").expect("identity grammar"),
             )),
             tolerance: None,
-            native_ref: None,
         },
     ]);
 
@@ -208,8 +202,8 @@ fn decode_brackets_explicit_edge_vertex_agreement_at_the_global_resolution() {
             !decoded,
             "{end_x}"
         );
-        let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-            .expect("validate the neutral model");
+        let validation =
+            cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
         assert!(validation.is_ok(), "{:#?}", validation.findings);
     }
 }
@@ -255,8 +249,7 @@ fn decode_builds_a_vertex_only_pole_loop() {
         "{:#?}",
         result.report().losses
     );
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -338,8 +331,7 @@ fn decode_builds_a_solid_with_an_oriented_void_shell() {
         "{:#?}",
         result.report().losses
     );
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -473,8 +465,7 @@ fn decode_builds_a_connected_manifold_tetrahedron() {
         "{:#?}",
         result.report().losses
     );
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -620,8 +611,7 @@ fn decode_builds_shared_explicit_open_shell_topology() {
         "{:#?}",
         result.report().losses
     );
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -664,8 +654,7 @@ fn decode_preserves_a_three_use_non_manifold_radial_ring() {
         "{:#?}",
         result.report().losses
     );
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -815,7 +804,6 @@ fn test_coedge(id: &str, sense: Sense) -> Coedge {
         sense,
         pcurves: Vec::new(),
         use_curve: None,
-        native_ref: None,
     }
 }
 
@@ -993,8 +981,7 @@ fn decode_runs_the_loops_of_reversed_void_faces_backward() {
     assert_eq!(void_faces.len(), 4);
     assert!(void_faces.iter().all(|face| face.sense == Sense::Reversed));
     assert_outer_loops_counterclockwise_about_oriented_normal(ir);
-    let validation =
-        cadmpeg_ir::validate_neutral(ir, Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(ir).expect("validate the neutral model");
     assert!(validation.is_ok());
 }
 
@@ -1133,8 +1120,7 @@ fn reversed_face_use_lists_parameter_curves_in_traversal_order() {
         previous.distance(position(&edge.ends.as_ref().unwrap().start)) <= EPS_EDGE_ENDPOINT_MATCH,
         "the chain ends at the coedge's end"
     );
-    let validation =
-        cadmpeg_ir::validate_neutral(ir, Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(ir).expect("validate the neutral model");
     assert!(validation.is_ok());
 }
 

@@ -9,7 +9,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 // Named presentation layers and their model-item membership.
 
 use crate::ids::{
-    BodyId, CurveId, EdgeId, FaceId, LayerId, OccurrenceId, PmiId, PointCloudId, PointId,
+    BodyId, CurveId, EdgeId, FaceId, Identity, LayerId, OccurrenceId, PmiId, PointCloudId, PointId,
     ProductDefinitionId, SurfaceId, VertexId,
 };
 
@@ -134,7 +134,7 @@ pub struct PresentationLayer {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_native_ref"
     )]
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
 }
 
 impl PresentationLayer {
@@ -237,7 +237,7 @@ mod tests {
         });
 
         crate::examples::add_document_root(&mut ir);
-        assert!(validate_neutral(&ir, Vec::new())
+        assert!(validate_neutral(&ir)
             .expect("validate the neutral model")
             .is_ok());
     }
@@ -259,7 +259,7 @@ mod tests {
         });
 
         crate::examples::add_document_root(&mut ir);
-        assert!(validate_neutral(&ir, Vec::new())
+        assert!(validate_neutral(&ir)
             .expect("validate the neutral model")
             .is_ok());
     }
@@ -280,7 +280,7 @@ mod tests {
             native_ref: None,
         });
 
-        assert!(validate_neutral(&ir, Vec::new())
+        assert!(validate_neutral(&ir)
             .expect("validate the neutral model")
             .findings
             .iter()
@@ -337,7 +337,7 @@ mod tests {
     #[test]
     fn a_layer_parent_resolves() {
         let unresolved = |ir: &CadIr| {
-            validate_neutral(ir, Vec::new())
+            validate_neutral(ir)
                 .expect("validate the neutral model")
                 .findings
                 .iter()
@@ -355,7 +355,7 @@ mod tests {
     #[test]
     fn layer_parents_form_no_cycle() {
         let on_cycle = |ir: &CadIr| {
-            let mut layers: Vec<String> = validate_neutral(ir, Vec::new())
+            let mut layers: Vec<String> = validate_neutral(ir)
                 .expect("validate the neutral model")
                 .findings
                 .into_iter()
@@ -406,7 +406,7 @@ mod tests {
 }
 
 // Each optional key below names itself in whatever it refuses.
-cadmpeg_core::named_optional_field!(deserialize_native_ref, String, "native_ref");
+cadmpeg_core::named_optional_field!(deserialize_native_ref, Identity, "native_ref");
 cadmpeg_core::named_optional_field!(deserialize_visible, bool, "visible");
 cadmpeg_core::named_optional_field!(deserialize_description, String, "description");
 

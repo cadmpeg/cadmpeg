@@ -13,6 +13,8 @@ use cadmpeg_ir::design::edit::Literal;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, ExpressionToken};
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::ids::ParameterId;
+use cadmpeg_ir::design::ops::dressup::{FilletSet, FilletSize};
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, SpatialCurve};
 use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
 use cadmpeg_ir::design::parameter::{
@@ -20,18 +22,18 @@ use cadmpeg_ir::design::parameter::{
 };
 use cadmpeg_ir::design::units::{Unit, UnitFactor, UnitSymbol};
 use cadmpeg_ir::document::Design;
-use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::export::{ExportReport, WritePath};
 use cadmpeg_ir::report::strictness::Strictness;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::Unstated;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::{CadIr, SourceFidelity};
 use serde_json::Value;
 
 use crate::test_support::cadir::round_trip;
 use crate::test_support::container::{make_block, native_envelope_fixture, sldprt_with_body};
+use crate::test_support::history::resolved_feature_classes_with_ids;
 use crate::test_support::is_edit_dropped;
 use crate::test_support::nist::{ftc_06, ftc_08};
 use crate::test_support::parasolid::triangle_body;
@@ -464,12 +466,29 @@ fn a_feature_rename_rewrites_the_references_to_its_parameters() {
     assert_eq!(equations.parameters["Result"], "D1@Profile + D1@Sketch2");
 }
 
-/// An edit of a driver changes the value of the parameter it drives.
+/// An edit of a driver changes the value of the parameter it drives, where the
+/// folder of the driver is known by its token and where only its class says so.
 #[test]
 fn a_driver_edit_changes_the_driven_value() {
-    let source = part(
-        r#"<Keywords><Feature Name="Equations" Type="EquationDriven" id="7"><Dimension Name="Width">4mm</Dimension></Feature><Extrusion Name="Boss" Type="BossExtrude" id="8" Operation="Join" EndCondition="Blind"><Dimension Name="Depth" Value="8mm">Width * 2</Dimension></Extrusion></Keywords>"#,
-    );
+    let by_token = r#"<Keywords><Feature Name="Equations" Type="EquationDriven" id="7"><Dimension Name="Width">4mm</Dimension></Feature><Extrusion Name="Boss" Type="BossExtrude" id="8" Operation="Join" EndCondition="Blind"><Dimension Name="Depth" Value="8mm">Width * 2</Dimension></Extrusion></Keywords>"#;
+    let by_class = r#"<Keywords><Feature Name="Ecuaciones" Type="Ecuaciones" id="102"><Dimension Name="Width">4mm</Dimension></Feature><Extrusion Name="Boss" Type="BossExtrude" id="8" Operation="Join" EndCondition="Blind"><Dimension Name="Depth" Value="8mm">Width * 2</Dimension></Extrusion></Keywords>"#;
+    let mut folder = sldprt_with_body(&triangle_body());
+    for (section, payload) in [
+        ("swXmlContents/KeyWords", by_class.as_bytes().to_vec()),
+        (
+            "Contents/Config-0-ResolvedFeatures",
+            resolved_feature_classes_with_ids(&[("moEqnFolder_c", "Ecuaciones", 102)]),
+        ),
+    ] {
+        folder.extend(make_block(0x42, section, &payload));
+    }
+    for source in [part(by_token), decode(native_envelope_fixture(&folder))] {
+        edits_its_driver(&source);
+    }
+}
+
+/// Edits the `Width` of `source`, and checks that `Depth` is its double.
+fn edits_its_driver(source: &DecodeResult) {
     let mut ir = source.ir().clone();
     let width = ir
         .design
@@ -494,6 +513,68 @@ fn a_driver_edit_changes_the_driven_value() {
     let record = &native.feature_histories[0].features[1];
     assert_eq!(record.parameters["Depth"], "Width * 2");
     assert_eq!(record.dimension_properties["Depth"]["Value"], "12mm");
+}
+
+/// A size whose edit makes it an expression stays the size of its feature.
+#[test]
+fn a_size_edited_to_an_expression_stays_the_operand_of_its_feature() {
+    let source = part(
+        r#"<Keywords><Extrusion Name="Boss" Type="BossExtrude" id="7" EndCondition="Blind"><Dimension Name="Depth">8mm</Dimension></Extrusion><Fillet Name="Round" Type="Fillet" id="8"><Dimension Name="D1">2mm</Dimension></Fillet></Keywords>"#,
+    );
+    let mut ir = source.ir().clone();
+    let depth = parameter(&ir, "Boss", "Depth").id.clone();
+    let radius = parameter(&ir, "Round", "D1").id.clone();
+    let edited = ir.design.parameters.iter_mut();
+    let edited = edited
+        .filter(|parameter| parameter.id == radius)
+        .collect::<Vec<_>>();
+    for parameter in edited {
+        parameter.definition = ParameterDefinition::Expression(Expression::Source {
+            dialect: ExpressionDialect::SolidWorks,
+            tokens: vec![
+                ExpressionToken::Reference(ParameterRef {
+                    through: None,
+                    target: RefTarget::Parameter(depth.clone()),
+                }),
+                ExpressionToken::Text(" / 4".to_owned()),
+            ],
+            unplaced: Vec::new(),
+        });
+    }
+    let (report, bytes) = write(&ir, source.source_fidelity());
+    assert_eq!(dropped(&report), Vec::<&str>::new());
+    let written = decode(bytes);
+    let radius = &parameter(written.ir(), "Round", "D1").id;
+    let FeatureOperation::Fillet(fillet) = &feature(written.ir(), "Round").definition.operation
+    else {
+        panic!("the feature stays a fillet");
+    };
+    assert!(matches!(&fillet.sets[..],
+        [FilletSet::Edges { section, .. }]
+            if section.size == Some(FilletSize::Radius(Dimension::Parameter(radius.clone())))));
+}
+
+/// A partial turn whose sense no record stores leaves the span of the revolve
+/// unread, which does not refuse the edit that makes it.
+#[test]
+fn a_full_revolve_made_partial_is_written() {
+    let source = part(
+        r#"<Keywords><Revolve Name="Turn" Type="Revolve" id="7"><Dimension Name="D1">360°</Dimension></Revolve></Keywords>"#,
+    );
+    let mut ir = source.ir().clone();
+    let angle = parameter(&ir, "Turn", "D1").id.clone();
+    set(&mut ir, &angle, 172.0, UnitSymbol::Deg);
+    let (report, bytes) = write(&ir, source.source_fidelity());
+    assert_eq!(dropped(&report), Vec::<&str>::new());
+    let written = decode(bytes);
+    let read = number(parameter(written.ir(), "Turn", "D1"));
+    assert!((read - 172f64.to_radians()).abs() < 1e-9, "{read}");
+    let turn = feature(written.ir(), "Turn");
+    let FeatureOperation::Revolve(revolve) = &turn.definition.operation else {
+        panic!("the feature stays a revolve");
+    };
+    assert_eq!(revolve.span, None);
+    assert_eq!(turn.unstated, Some(Unstated::Members));
 }
 
 /// A record that states its value in a unit takes the literal of the edit.

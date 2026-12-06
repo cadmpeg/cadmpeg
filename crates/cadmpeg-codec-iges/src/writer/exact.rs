@@ -190,7 +190,6 @@ fn plane_pcurve(
         id,
         geometry: PcurveGeometry::Nurbs { nurbs },
         metadata: PcurveMetadata::general(None, Some(range), None),
-        native_ref: None,
     })
 }
 
@@ -625,7 +624,6 @@ fn piece_pcurves(index: &TopologyIndex<'_>, piece: &Piece<'_>) -> Option<Vec<Pcu
                 nurbs: planar_lanes(nurbs)?,
             },
             metadata: PcurveMetadata::general(None, Some(range), None),
-            native_ref: None,
         })
     };
     let mut pcurves = vec![pcurve(
@@ -1010,10 +1008,8 @@ fn exchanged_pcurve(pcurve: &Pcurve) -> Option<Pcurve> {
             lifted
                 .try_map_control_points(|_, point| {
                     let point = point.get();
-                    cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
-                        point.y, point.x, 0.0,
-                    ))
-                    .ok_or(())
+                    cadmpeg_ir::units::FinitePoint3::new(Point3::new(point.y, point.x, 0.0))
+                        .ok_or(())
                 })
                 .ok()?;
             lifted

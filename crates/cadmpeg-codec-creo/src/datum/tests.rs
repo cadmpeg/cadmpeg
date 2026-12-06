@@ -5,6 +5,7 @@ use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_test_support::wire;
 
 use crate::test_support::build_prt;
+use crate::test_support::test_design as design;
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -585,15 +586,10 @@ fn decode_transfers_exact_datum_plane_carrier() {
     assert_eq!(records[0].fields().unwrap()["normal"][1], 1.0);
     assert_eq!(records[0].fields().unwrap()["plane_offset"], 0.0);
     assert_eq!(result.ir().geometry.surfaces.len(), 1);
-    assert_eq!(result.ir().model.features.len(), 1);
-    let feature = &result.ir().model.features[0];
+    assert_eq!(result.ir().design.features.len(), 1);
+    let feature = &result.ir().design.features[0];
     assert_eq!(feature.id.as_str(), "creo:model:feature#1");
-    assert!(matches!(
-        feature.evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::DatumPlane { .. }
-        )
-    ));
+    assert!(design::datum_plane(feature).is_some());
 }
 
 #[test]
@@ -621,36 +617,21 @@ fn decode_merges_datum_geometry_and_operation_history_by_feature_id() {
     let result = CreoCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
-    assert_eq!(result.ir().model.features.len(), 2);
-    let feature = result
-        .ir()
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.id.as_str() == "creo:model:feature#4")
-        .expect("datum feature");
-    assert_eq!(feature.id.as_str(), "creo:model:feature#4");
-    assert_eq!(feature.ordinal, 1);
-    assert_eq!(feature.name.as_deref(), Some("Datum Plane id 4"));
-    assert!(matches!(
-        feature.evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::DatumPlane { .. }
-        )
-    ));
+    assert_eq!(result.ir().design.features.len(), 2);
+    let feature = design::feature(result.ir(), 4);
     assert_eq!(
         result
             .ir()
-            .model
+            .design
             .features
             .iter()
-            .find(|feature| feature.id.as_str() == "creo:model:feature#3")
-            .expect("preceding round")
-            .ordinal,
-        0
+            .map(|feature| feature.id.as_str())
+            .collect::<Vec<_>>(),
+        ["creo:model:feature#3", "creo:model:feature#4"]
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    assert_eq!(feature.name.as_deref(), Some("Datum Plane id 4"));
+    assert!(design::datum_plane(feature).is_some());
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 
@@ -675,7 +656,7 @@ fn decode_withholds_competing_standalone_datum_planes() {
     let result = CreoCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
-    assert!(result.ir().model.features.is_empty());
+    assert!(result.ir().design.features.is_empty());
     assert_eq!(
         result
             .ir()
@@ -695,22 +676,9 @@ fn decode_retains_named_datum_plane_with_unresolved_placement() {
     let result = CreoCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
-    let feature = result
-        .ir()
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.id.as_str() == "creo:model:feature#4")
-        .expect("named datum feature");
+    let feature = design::feature(result.ir(), 4);
 
-    assert!(matches!(
-        feature.evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::Unresolved {
-                family: cadmpeg_ir::features::UnresolvedFamily::DatumPlane
-            }
-        )
-    ));
+    assert_eq!(design::datum_plane(feature), None);
 }
 
 #[test]

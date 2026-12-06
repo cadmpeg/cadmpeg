@@ -20,7 +20,7 @@ use crate::ids::ProductDefinitionId;
 
 use super::names::mentioned_features;
 use super::records::{entering_at, members, DesignRecords, MemberKey, PositionKey};
-use super::Held;
+use super::{Held, Holder};
 
 /// A state whose dependencies a rule reads.
 #[derive(Debug, Clone, Copy)]
@@ -55,6 +55,7 @@ pub(in crate::validate) struct DesignIndex<'a> {
     places: BTreeMap<MemberKey<'a>, (&'a Container, usize)>,
     pub(super) sketch_entities: BTreeMap<&'a str, &'a SketchEntity<Planar>>,
     pub(super) spatial_sketch_entities: BTreeMap<&'a str, &'a SketchEntity<Spatial>>,
+    pub(super) publications: BTreeSet<&'a str>,
     /// The features each feature's references name.
     dependencies: BTreeMap<&'a str, BTreeSet<&'a str>>,
     /// Memoized [`Self::state_features`] results, keyed by state.
@@ -87,6 +88,11 @@ impl<'a> DesignIndex<'a> {
                 .iter()
                 .map(|entity| (entity.id.as_str(), entity))
                 .collect(),
+            publications: design
+                .publications
+                .iter()
+                .map(|publication| publication.id.as_str())
+                .collect(),
             dependencies: BTreeMap::new(),
             state_cache: RefCell::new(HashMap::new()),
             current_cache: RefCell::new(HashMap::new()),
@@ -106,19 +112,26 @@ impl<'a> DesignIndex<'a> {
             for selection in &record.selections {
                 for pick in selection.picks() {
                     if let Some(target) = self.target_feature(&pick.target) {
-                        found.insert(target);
+                        if !self.names_own_sketch(record.holder, &pick.target) {
+                            found.insert(target);
+                        }
                     }
                     if let PickTarget::Entity(name) = &pick.target {
                         found.extend(
                             mentioned_features(name)
                                 .into_iter()
-                                .map(crate::features::FeatureId::as_str),
+                                .map(crate::design::ids::FeatureId::as_str),
                         );
                     }
                 }
             }
             self.dependencies.entry(feature).or_default().extend(found);
         }
+    }
+
+    /// Each set of features that depend on each other in a cycle.
+    pub(super) fn dependency_cycles(&self) -> Vec<Vec<&'a str>> {
+        crate::validate::cycles::cycles(&self.dependencies)
     }
 
     /// The container holding a member and the member's index.
@@ -129,10 +142,10 @@ impl<'a> DesignIndex<'a> {
     /// Whether the member's container is ordered, or does not state whether
     /// it is.
     pub(super) fn in_ordered(&self, key: MemberKey<'_>) -> bool {
-        matches!(
-            self.place(key),
-            Some((Container::Ordered { .. } | Container::Unstated { .. }, _))
-        )
+        match self.place(key) {
+            Some((container, _)) => !matches!(container, Container::Unordered { .. }),
+            None => self.records.members_unstated(),
+        }
     }
 
     /// The definition of the scope a member belongs to, through its
@@ -157,35 +170,67 @@ impl<'a> DesignIndex<'a> {
 
     /// The feature a pick target depends on.
     pub(super) fn target_feature(&self, target: &'a PickTarget) -> Option<&'a str> {
+        if let Some(sketch) = self.target_sketch(target) {
+            return self.sketch_owner(sketch);
+        }
         match target {
-            PickTarget::Sketch(sketch)
-            | PickTarget::SketchRegion { sketch, .. }
-            | PickTarget::SketchFrame { sketch, .. } => self.sketch_owner(sketch.as_str()),
-            PickTarget::SketchEntity(entity) => self
-                .sketch_entities
-                .get(entity.as_str())
-                .and_then(|entity| self.sketch_owner(entity.sketch.as_str())),
-            PickTarget::SpatialSketchEntity(entity) => self
-                .spatial_sketch_entities
-                .get(entity.as_str())
-                .and_then(|entity| self.spatial_sketch_owner(entity.sketch.as_str())),
             PickTarget::Datum { feature, .. }
             | PickTarget::Feature(feature)
             | PickTarget::FeatureResult(feature)
             | PickTarget::TemplateInput {
                 instance: feature, ..
+            }
+            | PickTarget::Native {
+                within: Some(NativeOwner::Feature(feature)),
             } => Some(feature.as_str()),
-            PickTarget::Native { within } => match within.as_ref()? {
-                NativeOwner::Sketch(sketch) => self.sketch_owner(sketch.as_str()),
-                NativeOwner::SpatialSketch(sketch) => self.spatial_sketch_owner(sketch.as_str()),
-                NativeOwner::Feature(feature) => Some(feature.as_str()),
-                NativeOwner::Container(_) => None,
-            },
-            PickTarget::Entity(_)
+            PickTarget::Sketch(_)
+            | PickTarget::SketchRegion { .. }
+            | PickTarget::SketchFrame { .. }
+            | PickTarget::SketchEntity(_)
+            | PickTarget::SpatialSketchEntity(_)
+            | PickTarget::Native { .. }
+            | PickTarget::Entity(_)
             | PickTarget::Principal { .. }
             | PickTarget::ContainerResult(_)
-            | PickTarget::Component => None,
+            | PickTarget::Component
+            | PickTarget::Publication(_) => None,
         }
+    }
+
+    /// The sketch, planar or spatial, that a pick target is or lies in.
+    fn target_sketch(&self, target: &'a PickTarget) -> Option<&'a str> {
+        match target {
+            PickTarget::Sketch(sketch)
+            | PickTarget::SketchRegion { sketch, .. }
+            | PickTarget::SketchFrame { sketch, .. }
+            | PickTarget::Native {
+                within: Some(NativeOwner::Sketch(sketch)),
+            } => Some(sketch.as_str()),
+            PickTarget::Native {
+                within: Some(NativeOwner::SpatialSketch(sketch)),
+            } => Some(sketch.as_str()),
+            PickTarget::SketchEntity(entity) => self
+                .sketch_entities
+                .get(entity.as_str())
+                .map(|entity| entity.sketch.as_str()),
+            PickTarget::SpatialSketchEntity(entity) => self
+                .spatial_sketch_entities
+                .get(entity.as_str())
+                .map(|entity| entity.sketch.as_str()),
+            _ => None,
+        }
+    }
+
+    /// Whether a feature, or a record it owns, picks a sketch that the feature
+    /// owns, or a part of one: a part of that feature's definition (§6.1),
+    /// which no state holds. A sketch whose own placement picks it is not.
+    pub(super) fn names_own_sketch(&self, holder: Holder<'_>, target: &'a PickTarget) -> bool {
+        let Some(sketch) = self.target_sketch(target) else {
+            return false;
+        };
+        sketch != holder.record()
+            && holder.feature().is_some()
+            && self.sketch_owner(sketch) == holder.feature()
     }
 
     fn sketch_owner(&self, sketch: &str) -> Option<&'a str> {
@@ -193,13 +238,12 @@ impl<'a> DesignIndex<'a> {
             .sketches
             .get(sketch)
             .map(|sketch| sketch.owner.as_str())
-    }
-
-    fn spatial_sketch_owner(&self, sketch: &str) -> Option<&'a str> {
-        self.records
-            .spatial_sketches
-            .get(sketch)
-            .map(|sketch| sketch.owner.as_str())
+            .or_else(|| {
+                self.records
+                    .spatial_sketches
+                    .get(sketch)
+                    .map(|sketch| sketch.owner.as_str())
+            })
     }
 
     /// The features a state depends on (§5.3), or `None` where a member the

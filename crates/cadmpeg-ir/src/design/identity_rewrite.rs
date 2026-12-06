@@ -113,15 +113,15 @@ rewrite_scalar!(super::parameter::Tolerance);
 rewrite_scalar!(super::units::Quantity);
 rewrite_scalar!(NativeName);
 rewrite_scalar!(NativeNameValue);
-rewrite_scalar!(NameKind);
+rewrite_enum!(NameKind, []; {Body, Surface, Face, Curve, Edge, Vertex});
 rewrite_scalar!(GenerationRole);
 rewrite_scalar!(InstanceIndex);
 rewrite_scalar!(Fragment);
 rewrite_scalar!(DatumPart);
-rewrite_scalar!(PrincipalEntity);
+rewrite_enum!(PrincipalEntity, []; {XyPlane, XzPlane, YzPlane, XAxis, YAxis, ZAxis, Origin, Frame});
 rewrite_scalar!(Continuity);
 rewrite_scalar!(InputRole);
-rewrite_scalar!(FrameAxis);
+rewrite_enum!(FrameAxis, []; {X, Y, Z});
 rewrite_scalar!(AxisValue);
 rewrite_scalar!(PlaneValue);
 rewrite_scalar!(FrameValue);
@@ -173,12 +173,12 @@ impl RewriteIdentities for ConfigurationRef {
 rewrite_record!(Selection<O>, [O: MemberOrder]; {at, picks}; literal {native});
 rewrite_enum!(Anchor, []; {Input, Pinned(value), Current, Native(value)});
 rewrite_enum!(Picks<O>, [O: MemberOrder]; {Unread, Named(value), Rule {terms, excluded, resolved}});
-rewrite_record!(Picked, []; {target, context, native, domain, witness, resolved});
+rewrite_record_identity!(Picked, []; {target, context, native, domain, witness, resolved});
 rewrite_enum!(PickTarget, []; {
     Entity(value), Native {within}, Sketch(value), SketchEntity(value), SpatialSketchEntity(value),
     SketchRegion {sketch, region}, SketchFrame {sketch, entity}, Datum {feature, part},
     Principal {entity, container}, Feature(value), FeatureResult(value), ContainerResult(value), TemplateInput {instance, input},
-    Component,
+    Component, Publication(value),
 });
 rewrite_enum!(NativeOwner, []; {Sketch(value), SpatialSketch(value), Feature(value), Container(value)});
 rewrite_enum!(PickContext, []; {Occurrence(value), Definition(value), InContext {assembly, own, target}});
@@ -196,19 +196,19 @@ rewrite_record!(BoundaryUse, []; {entity, fragment});
 rewrite_scalar!(Ordered);
 rewrite_scalar!(Unordered);
 
-rewrite_record!(Construction<kinds::Point>, []; {inputs, after, solution, mode, resolved, resolved_in});
-rewrite_record!(Construction<kinds::Direction>, []; {inputs, after, solution, mode, resolved, resolved_in});
-rewrite_record!(Construction<kinds::Axis>, []; {inputs, after, solution, mode, resolved, resolved_in});
-rewrite_record!(Construction<kinds::Plane>, []; {inputs, after, solution, mode, resolved, resolved_in});
-rewrite_record!(Construction<kinds::Frame>, []; {inputs, after, solution, mode, resolved, resolved_in});
-rewrite_record!(Construction<kinds::Curve>, []; {inputs, after, solution, mode, resolved, resolved_in});
+rewrite_record_identity!(Construction<kinds::Point>, []; {inputs, after, solution, mode, resolved, resolved_in});
+rewrite_record_identity!(Construction<kinds::Direction>, []; {inputs, after, solution, mode, resolved, resolved_in});
+rewrite_record_identity!(Construction<kinds::Axis>, []; {inputs, after, solution, mode, resolved, resolved_in});
+rewrite_record_identity!(Construction<kinds::Plane>, []; {inputs, after, solution, mode, resolved, resolved_in});
+rewrite_record_identity!(Construction<kinds::Frame>, []; {inputs, after, solution, mode, resolved, resolved_in});
+rewrite_record_identity!(Construction<kinds::Curve>, []; {inputs, after, solution, mode, resolved, resolved_in});
 rewrite_record!(ConstructionInput, []; {role, reference, value, reversed});
 rewrite_enum!(InputReference, []; {Picks(value), Built(value)});
 rewrite_enum!(AnyConstruction, []; {Point(value), Direction(value), Axis(value), Plane(value), Frame(value), Curve(value)});
 rewrite_enum!(ScalarDimension, []; {Length(value), Angle(value), Ratio(value), Uv {u, v}, Position {x, y, z}, Components {x, y, z}, PlaneEquation {a, b, c, d}, ParameterRatio(value)});
 rewrite_enum!(PostStep, []; {Flip(value), Translate {axis, distance}, Rotate {axis, angle}, AxisRotate {axis, angle}, Fixed(value)});
 rewrite_record!(SourceMode, []; {codec, method, native_options, source_settings});
-rewrite_enum!(NativeOption, []; {Bool(value), Integer(value), Real(value), Length(value), Angle(value), Text(value), Blank(value), Selection(value), OrderedSelection(value), Point(value), Vector(value), Frame(value), List(value)});
+rewrite_enum_identity!(NativeOption, []; {Bool(value), Integer(value), Real(value), Length(value), Angle(value), Text(value), Blank(value), Selection(value), OrderedSelection(value), Point(value), Vector(value), Frame(value), List(value)});
 rewrite_enum!(RefTarget, []; {
     Parameter(value),
     External {definition, name},
@@ -280,5 +280,235 @@ impl RewriteIdentities for Expression {
             }
         }
         Ok(self)
+    }
+}
+
+one_zero_record!(AxisValue; {origin, direction});
+one_zero_record!(PlaneValue; {origin, normal, x_axis});
+one_zero_record!(FrameValue; {origin, x_axis, y_axis, z_axis});
+one_zero_record!(Deviations; {lower, upper});
+
+one_zero_enum!(CurveValue; {
+    Segment {start, end},
+    Arc {center, normal, radius, start, end},
+    Circle {center, normal, radius},
+});
+one_zero_enum!(super::parameter::Tolerance; {
+    Deviations(value), Fit {fit, mate, deviations}, General, Basic, SingleLimit(value),
+});
+one_zero_enum!(super::parameter::FitDeviations; {Cell(value), Own(value), Unchecked(value)});
+one_zero_enum!(super::parameter::LimitSide; {Minimum, Maximum});
+one_zero_enum!(super::units::UnitSymbol; {Nm, Um, Mm, Cm, M, Km, In, Ft, Yd, Mi, Rad, Deg, Grad, Arcmin, Arcsec, Rev, S, Min, H, G, Kg, Lb});
+one_zero_record!(UnitSystem; {length, angle, mass, time});
+
+impl<T: crate::one_zero::OneZero, P: crate::one_zero::OneZero> crate::one_zero::OneZero
+    for Dimension<T, P>
+{
+    fn one_zero(&mut self) {
+        match self {
+            Self::Literal(value) => crate::one_zero::OneZero::one_zero(value),
+            Self::Parameter(value) | Self::Negated(value) => {
+                crate::one_zero::OneZero::one_zero(value);
+            }
+        }
+    }
+}
+
+one_zero_record!(super::expr::Measure; {kind, of, cached});
+one_zero_enum!(super::expr::MeasureKind; {Length, Area, Volume, Mass, Distance, Angle, Radius, Coordinate(value)});
+one_zero_enum!(super::expr::MeasureTarget; {Model, Selection(value)});
+
+impl<R: crate::one_zero::OneZero> crate::one_zero::OneZero for Neutral<R> {
+    fn one_zero(&mut self) {
+        let mut pending = vec![&mut self.0];
+        while let Some(node) = pending.pop() {
+            match &mut *node {
+                Node::Number { value, unit: _ } => crate::one_zero::OneZero::one_zero(value),
+                Node::Reference(reference) => crate::one_zero::OneZero::one_zero(reference),
+                Node::Measure(measure) => crate::one_zero::OneZero::one_zero(measure),
+                Node::Constant(_)
+                | Node::Boolean(_)
+                | Node::Text(_)
+                | Node::LawParameter
+                | Node::Bend(_)
+                | Node::Unary { .. }
+                | Node::Binary { .. }
+                | Node::Sum { .. }
+                | Node::Product { .. }
+                | Node::All(_)
+                | Node::Any(_)
+                | Node::Call { .. }
+                | Node::If { .. } => {}
+            }
+            pending.extend(node.operands_mut());
+        }
+    }
+}
+
+impl<R: crate::one_zero::OneZero> crate::one_zero::OneZero for ExpressionToken<R> {
+    fn one_zero(&mut self) {
+        match self {
+            Self::Text(value) => crate::one_zero::OneZero::one_zero(value),
+            Self::Reference(reference) => crate::one_zero::OneZero::one_zero(reference),
+        }
+    }
+}
+
+impl<R: crate::one_zero::OneZero> crate::one_zero::OneZero for Expression<R> {
+    fn one_zero(&mut self) {
+        match self {
+            Self::Neutral(neutral) => crate::one_zero::OneZero::one_zero(neutral),
+            Self::Source {
+                dialect,
+                tokens,
+                unplaced,
+            } => {
+                crate::one_zero::OneZero::one_zero(dialect);
+                crate::one_zero::OneZero::one_zero(tokens);
+                crate::one_zero::OneZero::one_zero(unplaced);
+            }
+        }
+    }
+}
+
+one_zero_wrapper!(super::names::Base64Bytes);
+one_zero_wrapper!(InstanceIndex);
+one_zero_record!(NativeName; {codec, value});
+one_zero_enum!(NativeNameValue; {Text(value), Integers(value), Bytes(value)});
+one_zero_record!(Fragment; {index, count});
+one_zero_enum!(DatumPart; {Principal(value), Point(value)});
+one_zero_enum!(Continuity; {G0, G1, G2, G3, Native(value)});
+impl crate::one_zero::OneZero for Ordered {
+    fn one_zero(&mut self) {}
+}
+impl crate::one_zero::OneZero for Unordered {
+    fn one_zero(&mut self) {}
+}
+
+one_zero_record!(super::names::NameEntry; {name, native});
+one_zero_enum!(GenerationRole; {Start, End, Side, Seam, Body, Hole(value), Other(value)});
+one_zero_enum!(ConfigurationRef; {Local(value), Named(value)});
+one_zero_record!(InputRole; {subject, relation});
+
+one_zero_record!(super::units::Quantity; {length, mass, angle, time});
+
+impl crate::one_zero::OneZero for Picked {
+    fn one_zero(&mut self) {
+        let mut pending = vec![self];
+        while let Some(pick) = pending.pop() {
+            let Self {
+                target,
+                context,
+                native,
+                domain,
+                witness,
+                resolved,
+            } = pick;
+            target.one_zero();
+            context.one_zero();
+            native.one_zero();
+            witness.one_zero();
+            resolved.one_zero();
+            if let Some(domain) = domain {
+                match domain {
+                    PickDomain::EdgeInterval { start, end } => {
+                        start.one_zero();
+                        end.one_zero();
+                    }
+                    PickDomain::Limits { start, end } => {
+                        pending.extend(start.iter_mut().map(Box::as_mut));
+                        pending.extend(end.iter_mut().map(Box::as_mut));
+                    }
+                    PickDomain::Fragment(value) => value.one_zero(),
+                    PickDomain::Containing(value) => value.one_zero(),
+                }
+            }
+        }
+    }
+}
+
+impl crate::one_zero::OneZero for NativeOption {
+    fn one_zero(&mut self) {
+        let mut pending = vec![self];
+        while let Some(option) = pending.pop() {
+            match option {
+                Self::Bool(value) => value.one_zero(),
+                Self::Integer(value) => value.one_zero(),
+                Self::Real(value) => value.one_zero(),
+                Self::Length(value) => value.one_zero(),
+                Self::Angle(value) => value.one_zero(),
+                Self::Text(value) => value.one_zero(),
+                Self::Blank(value) => value.one_zero(),
+                Self::Selection(value) => value.one_zero(),
+                Self::OrderedSelection(value) => value.one_zero(),
+                Self::Point(value) => value.one_zero(),
+                Self::Vector(value) => value.one_zero(),
+                Self::Frame(value) => value.one_zero(),
+                Self::List(values) => pending.extend(values.iter_mut()),
+            }
+        }
+    }
+}
+
+fn one_zero_construction_fields<'a, K>(
+    construction: &'a mut Construction<K>,
+    pending: &mut Vec<&'a mut AnyConstruction>,
+) where
+    K: super::construction::ConstructionKind,
+    K::Value: crate::one_zero::OneZero,
+{
+    use crate::one_zero::OneZero;
+    let Construction {
+        inputs,
+        after,
+        solution,
+        mode,
+        resolved,
+        resolved_in,
+    } = construction;
+    for input in inputs {
+        let ConstructionInput {
+            role,
+            reference,
+            value,
+            reversed,
+        } = input;
+        role.one_zero();
+        value.one_zero();
+        reversed.one_zero();
+        if let Some(reference) = reference {
+            match reference {
+                InputReference::Picks(selection) => selection.one_zero(),
+                InputReference::Built(nested) => pending.push(nested.as_mut()),
+            }
+        }
+    }
+    after.one_zero();
+    solution.one_zero();
+    mode.one_zero();
+    resolved.one_zero();
+    resolved_in.one_zero();
+}
+
+impl<K> crate::one_zero::OneZero for Construction<K>
+where
+    K: super::construction::ConstructionKind,
+    K::Value: crate::one_zero::OneZero,
+{
+    fn one_zero(&mut self) {
+        let mut pending = Vec::new();
+        one_zero_construction_fields(self, &mut pending);
+        while let Some(nested) = pending.pop() {
+            match nested {
+                AnyConstruction::Point(value) => one_zero_construction_fields(value, &mut pending),
+                AnyConstruction::Direction(value) => {
+                    one_zero_construction_fields(value, &mut pending);
+                }
+                AnyConstruction::Axis(value) => one_zero_construction_fields(value, &mut pending),
+                AnyConstruction::Plane(value) => one_zero_construction_fields(value, &mut pending),
+                AnyConstruction::Frame(value) => one_zero_construction_fields(value, &mut pending),
+                AnyConstruction::Curve(value) => one_zero_construction_fields(value, &mut pending),
+            }
+        }
     }
 }

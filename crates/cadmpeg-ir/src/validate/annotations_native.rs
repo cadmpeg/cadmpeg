@@ -22,36 +22,25 @@ enum AnnotatedEntity<'ir> {
 
 macro_rules! define_entity_projection {
     ($( $field:ident: $element:ty, $class:ident, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?; )*) => {
-        /// Adds each record of `ir` that `wanted` names: each record of an
-        /// arena the CADIR wire carries, and a record of an arena the wire
-        /// omits only where no written record has its id. A design record
-        /// shares the id of the model record it restates, and a design scope
-        /// the id of its definition, which the product definitions also hold.
+        /// Adds each record of `ir` that `wanted` names. A design scope
+        /// shares the id of its definition, so both are added.
         fn entity_projection<'ir>(
             ctx: &DecodeContext<'_>,
             ir: &'ir CadIr,
             wanted: &BorrowedIdentities<'_, bool>,
             add: &mut dyn FnMut(&'ir str, AnnotatedEntity<'ir>),
         ) -> Result<(), CodecError> {
-            let mut projected = BTreeSet::new();
-            for written in [true, false] {
-                $(if written
-                    != crate::document::ArenaName::WIRE_OMITTED
-                        .contains(&crate::document::arena_name!($field, $class, $home))
-                {
-                    for entity in &ir.$home.$field {
-                        let id = crate::schema::ArenaRecord::record_identity(entity);
-                        if wanted.contains(id) && (projected.insert(id) || written) {
-                            let value = match crate::schema::structural::project(ctx, entity, "annotated entity projection") {
-                                Ok(value) => value,
-                                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                                Err(_) => continue,
-                            };
-                            add(id, AnnotatedEntity::Projected(value));
-                        }
-                    }
-                })*
-            }
+            $(for entity in &ir.$home.$field {
+                let id = crate::schema::ArenaRecord::record_identity(entity);
+                if wanted.contains(id) {
+                    let value = match crate::schema::structural::project(ctx, entity, "annotated entity projection") {
+                        Ok(value) => value,
+                        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+                        Err(_) => continue,
+                    };
+                    add(id, AnnotatedEntity::Projected(value));
+                }
+            })*
             Ok(())
         }
     };
@@ -59,8 +48,8 @@ macro_rules! define_entity_projection {
 crate::document::classified_arena_registry!(define_entity_projection);
 
 /// The records that annotation keys name outside `all_ids`: the records of
-/// the design arenas, and the records of the deltas of the
-/// evaluations that have content, with the structural
+/// the design and process arenas, and the records of the deltas of the
+/// evaluations and process states that have content, with the structural
 /// JSON value of each delta record that an exactness key with field
 /// overrides names, or `None` where it could not be serialized.
 struct Unindexed<'ir> {
@@ -70,7 +59,7 @@ struct Unindexed<'ir> {
 }
 
 impl<'ir> Unindexed<'ir> {
-    /// Indexes the design records of `ir` where a key of
+    /// Indexes the design and process records of `ir` where a key of
     /// `annotations` names an entity outside `all_ids`, and the deltas of
     /// `ir` where a key names a delta record.
     fn of(
@@ -93,7 +82,7 @@ impl<'ir> Unindexed<'ir> {
         if keys().any(
             |key| matches!(key.target(), AnnotationTarget::Entity(id) if !all_ids.contains(id)),
         ) {
-            unindexed.records = crate::annotations::design_records(ir);
+            unindexed.records = crate::annotations::design_and_process_records(ir);
         }
         if !keys().any(|key| matches!(key.target(), AnnotationTarget::Delta { .. })) {
             return Ok(unindexed);
@@ -127,8 +116,8 @@ impl<'ir> Unindexed<'ir> {
         Ok(unindexed)
     }
 
-    /// Whether `key` names a top-level entity of `all_ids`, a design
-    /// record, or a record of a delta.
+    /// Whether `key` names a top-level entity of `all_ids`, a design or
+    /// process record, or a record of a delta.
     fn resolves(&self, key: &AnnotationKey, all_ids: &dyn IdentitySet) -> bool {
         match key.target() {
             AnnotationTarget::Entity(id) => all_ids.contains(id) || self.records.contains(id),
@@ -375,230 +364,11 @@ fn field_path_resolves(mut value: &serde_json::Value, path: &str) -> bool {
     true
 }
 
-/// Whether native link `target` resolves: `owns` holds it, or the document
-/// holds no native namespace of its format, so the link is provenance of a
-/// source whose native records the document does not carry.
-pub(super) fn native_link_resolves(ir: &CadIr, owns: impl Fn(&str) -> bool, target: &str) -> bool {
-    owns(target)
-        || target
-            .split_once(':')
-            .is_none_or(|(format, _)| ir.native.namespace(format).is_none())
-}
-
 pub(super) fn check_native_links(
     view: NativeView<'_>,
     all_ids: &crate::index::ModelIndex<'_>,
     findings: &mut Vec<Finding>,
 ) {
-    let ir = view.ir;
-    let resolves = |target: &str| {
-        native_link_resolves(ir, |target| all_ids.native_record_owns(target), target)
-    };
-    for feature in &ir.model.features {
-        if let Some(target) = &feature.native_ref {
-            if !resolves(target.as_str()) {
-                super::record_finding(
-                    findings,
-                    Check::NativeLinks,
-                    Severity::Error,
-                    Some(feature.id.as_str()),
-                    crate::rule!(
-                        "annotations_native.native-ref-does-not-resolve",
-                        "native_ref `{target}` does not resolve"
-                    ),
-                );
-            }
-        }
-        if let crate::features::FeatureDefinition::Operation(
-            crate::features::FeatureOperation::HelixNativeAxis {
-                axis_native_ref: target,
-                ..
-            },
-        ) = feature.evaluation.definition()
-        {
-            if !resolves(target.as_str()) {
-                super::record_finding(
-                    findings,
-                    Check::NativeLinks,
-                    Severity::Error,
-                    Some(feature.id.as_str()),
-                    crate::rule!(
-                        "annotations_native.helix-axis-native-ref-does-not",
-                        "helix axis native_ref `{target}` does not resolve"
-                    ),
-                );
-            }
-        }
-    }
-    for parameter in &ir.model.parameters {
-        if let Some(target) = &parameter.native_ref {
-            if !resolves(target.as_str()) {
-                super::record_finding(
-                    findings,
-                    Check::NativeLinks,
-                    Severity::Error,
-                    Some(parameter.id.as_str()),
-                    crate::rule!(
-                        "annotations_native.native-ref-does-not-resolve",
-                        "native_ref `{target}` does not resolve"
-                    ),
-                );
-            }
-        }
-        if let Some(semantic) = &parameter.pmi {
-            if !resolves(semantic.native_ref.as_str()) {
-                super::record_finding(
-                    findings,
-                    Check::NativeLinks,
-                    Severity::Error,
-                    Some(parameter.id.as_str()),
-                    crate::rule!(
-                        "annotations_native.pmi-native-ref-does-not-resolve",
-                        "PMI native_ref `{}` does not resolve",
-                        semantic.native_ref
-                    ),
-                );
-            }
-        }
-    }
-    for configuration in &ir.model.configurations {
-        if let Some(target) = &configuration.native_ref {
-            if !resolves(target.as_str()) {
-                super::record_finding(
-                    findings,
-                    Check::NativeLinks,
-                    Severity::Error,
-                    Some(configuration.id.as_str()),
-                    crate::rule!(
-                        "annotations_native.native-ref-does-not-resolve",
-                        "native_ref `{target}` does not resolve"
-                    ),
-                );
-            }
-        }
-    }
-    for sketch in &ir.model.sketches {
-        if let Some(target) = &sketch.native_ref {
-            if !resolves(target.as_str()) {
-                super::record_finding(
-                    findings,
-                    Check::NativeLinks,
-                    Severity::Error,
-                    Some(sketch.id.as_str()),
-                    crate::rule!(
-                        "annotations_native.native-ref-does-not-resolve",
-                        "native_ref `{target}` does not resolve"
-                    ),
-                );
-            }
-        }
-    }
-    for sketch in &ir.model.spatial_sketches {
-        if let Some(target) = &sketch.native_ref {
-            if !resolves(target.as_str()) {
-                super::record_finding(
-                    findings,
-                    Check::NativeLinks,
-                    Severity::Error,
-                    Some(sketch.id.as_str()),
-                    crate::rule!(
-                        "annotations_native.native-ref-does-not-resolve",
-                        "native_ref `{target}` does not resolve"
-                    ),
-                );
-            }
-        }
-    }
-    for constraint in &ir.model.sketch_constraints {
-        if let Some(target) = &constraint.native_ref {
-            if !resolves(target.as_str()) {
-                super::record_finding(
-                    findings,
-                    Check::NativeLinks,
-                    Severity::Error,
-                    Some(constraint.id.as_str()),
-                    crate::rule!(
-                        "annotations_native.native-ref-does-not-resolve",
-                        "native_ref `{target}` does not resolve"
-                    ),
-                );
-            }
-        }
-        if let crate::sketches::SketchConstraintDefinitionInput::Native { operands, .. } =
-            constraint.definition.kind()
-        {
-            for operand in operands {
-                if let Some(target) = &operand.native_ref {
-                    if !resolves(target.as_str()) {
-                        super::record_finding(
-                            findings,
-                            Check::NativeLinks,
-                            Severity::Error,
-                            Some(constraint.id.as_str()),
-                            crate::rule!(
-                                "annotations_native.operand-native-ref-does-not-resolve",
-                                "operand native_ref `{target}` does not resolve"
-                            ),
-                        );
-                    }
-                }
-            }
-        }
-    }
-    for constraint in &ir.model.spatial_sketch_constraints {
-        if let Some(target) = &constraint.native_ref {
-            if !resolves(target.as_str()) {
-                super::record_finding(
-                    findings,
-                    Check::NativeLinks,
-                    Severity::Error,
-                    Some(constraint.id.as_str()),
-                    crate::rule!(
-                        "annotations_native.native-ref-does-not-resolve",
-                        "native_ref `{target}` does not resolve"
-                    ),
-                );
-            }
-        }
-        if let crate::sketches::SpatialSketchConstraintDefinitionInput::Native {
-            operands, ..
-        } = constraint.definition.kind()
-        {
-            for operand in operands {
-                if let Some(target) = &operand.native_ref {
-                    if !resolves(target.as_str()) {
-                        super::record_finding(
-                            findings,
-                            Check::NativeLinks,
-                            Severity::Error,
-                            Some(constraint.id.as_str()),
-                            crate::rule!(
-                                "annotations_native.operand-native-ref-does-not-resolve",
-                                "operand native_ref `{target}` does not resolve"
-                            ),
-                        );
-                    }
-                }
-            }
-        }
-    }
-    for mesh in &ir.model.tessellations {
-        if let Some(target) = &mesh.native_ref {
-            if !resolves(target.as_str()) {
-                super::record_finding(
-                    findings,
-                    Check::NativeLinks,
-                    Severity::Error,
-                    Some(mesh.id.as_str()),
-                    crate::rule!(
-                        "annotations_native.native-ref-does-not-resolve",
-                        "native_ref `{target}` does not resolve"
-                    ),
-                );
-            }
-        }
-    }
-
     // `unknowns` has a shared identity-link contract. Other arenas own their
     // field shapes; only an array made entirely of strings follows the generic
     // identity-link convention.

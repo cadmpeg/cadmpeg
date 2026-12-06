@@ -10,6 +10,8 @@ use tempfile::tempdir;
 
 use crate::binary_support::cadmpeg;
 use crate::query_support::write;
+#[cfg(feature = "rhino")]
+use crate::support::minimal_rhino_archive;
 
 const CHECK_REPORT: &str = r#"{
   "ir_version": "11",
@@ -22,17 +24,16 @@ const CHECK_REPORT: &str = r#"{
     "findings": [
       {"check": "identity", "rule": "identity.duplicate-id", "severity": "error", "message": "duplicate id", "entity": "e1"},
       {"check": "tolerances", "rule": "tolerances.negative-radius", "severity": "warning", "message": "negative radius"}
-    ],
-    "losses": [
-      {
-        "code": {"kind": "namespaced", "value": {"namespace": "shared",
-                 "code": "topology_not_transferred", "kind": "topology_not_transferred"}},
-        "severity": "warning",
-        "message": "wire dropped"
-      }
     ]
   }
 }"#;
+
+fn loss_decode_report() -> serde_json::Value {
+    cadmpeg_core::json!({"losses": [{
+        "code": {"kind": "namespaced", "value": {"namespace": "shared", "code": "topology_not_transferred", "kind": "topology_not_transferred"}},
+        "severity": "warning", "message": "wire dropped"
+    }]})
+}
 
 const CADIR_DOC: &str = r#"{
   "ir_version": "11",
@@ -45,8 +46,8 @@ const SIDECAR: &str = r#"{
   "ir_version": "11",
   "ir_sha256": "abc123",
   "report": {
-    "format": "f3d",
-    "transfer": {"kind": "full", "geometry_transferred": true},
+    "identity": {"kind": "unclassified", "format": "f3d"},
+    "transfer": {"kind": "design", "geometry_transferred": true},
     "coverage": {"streams": 7, "segments": 3},
     "losses": [{"code": {"kind": "namespaced", "value": {"namespace": "shared",
                          "code": "metadata_not_transferred", "kind": "metadata_not_transferred"}},
@@ -186,23 +187,25 @@ fn summary_exposes_document_and_decode_dialect_identity() {
           "ir_version": "11",
           "ir_sha256": "abc123",
           "report": {
-            "format": "f3d",
-            "transfer": {"kind": "full", "geometry_transferred": true},
+            "identity": {
+              "kind": "classified",
+              "dialects": {
+                "primary": {
+                  "dialect": "f3d:archive-2",
+                  "declared": {"manifest_version": "2"},
+                  "admission": {"kind": "admitted"}
+                },
+                "extra": [{
+                  "dialect": "acis:sab-22300",
+                  "declared": {},
+                  "admission": {"kind": "unverified", "using": "sab-22200"},
+                  "instance": "member:model.sab"
+                }]
+              }
+            },
+            "transfer": {"kind": "design", "geometry_transferred": true},
             "coverage": {},
-            "losses": [],
-            "dialects": {
-              "primary": {
-                "dialect": "f3d:archive-2",
-                "declared": {"manifest_version": "2"},
-                "admission": {"kind": "admitted"}
-              },
-              "extra": [{
-                "dialect": "acis:sab-22300",
-                "declared": {},
-                "admission": {"kind": "unverified", "using": "sab-22200"},
-                "instance": "member:model.sab"
-              }]
-            }
+            "losses": []
           }
         }"#,
     );
@@ -221,6 +224,54 @@ fn summary_exposes_document_and_decode_dialect_identity() {
                     "decode_dialect_declared\t{\"manifest_version\":\"2\"}",
                 )),
         );
+}
+
+#[cfg(feature = "rhino")]
+#[test]
+fn summary_shows_the_identity_that_inspect_and_dump_write() {
+    let dir = tempdir().unwrap();
+    let input = minimal_rhino_archive(dir.path(), "empty.3dm", "50");
+    let inspect = dir.path().join("inspect.json");
+    let cadir = dir.path().join("empty.cadir.json");
+    let dump = dir.path().join("dump.json");
+    cadmpeg()
+        .arg("inspect")
+        .arg(&input)
+        .arg("--report")
+        .arg(&inspect)
+        .assert()
+        .success();
+    cadmpeg()
+        .arg("dump")
+        .arg(&input)
+        .arg("-o")
+        .arg(&cadir)
+        .arg("--report")
+        .arg(&dump)
+        .assert()
+        .success();
+    let sidecar = dir.path().join("empty.cadir.fidelity.json");
+
+    for (artifact, stage) in [
+        (&inspect, "inspect"),
+        (&dump, "decode"),
+        (&sidecar, "decode"),
+    ] {
+        let output = cadmpeg()
+            .args(["query", "summary", "--json"])
+            .arg(artifact)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let summary: serde_json::Value = json::from_slice(&output.stdout).unwrap();
+        let payload = &summary["payload"];
+        assert_eq!(payload[format!("{stage}_format")], "rhino", "{summary}");
+        assert_eq!(
+            payload[format!("{stage}_dialect")],
+            "rhino:archive-50",
+            "{summary}"
+        );
+    }
 }
 
 #[test]
@@ -247,20 +298,22 @@ fn summary_exposes_inspect_export_and_refusal_identity_without_positional_layers
             }
           },
           "summary": {
-            "format": "rhino",
+            "identity": {
+              "kind": "classified",
+              "dialects": {
+                "primary": {
+                  "dialect": "rhino:archive-80",
+                  "declared": {"archive_version": "80"},
+                  "admission": {"kind": "admitted"}
+                },
+                "extra": []
+              }
+            },
             "losses": [{
               "code": {"kind": "namespaced", "value": {"namespace": "rhino", "code": "source.dialect-unverified"}},
               "severity": "warning",
               "message": "archive word is residual"
-            }],
-            "dialects": {
-              "primary": {
-                "dialect": "rhino:archive-80",
-                "declared": {"archive_version": "80"},
-                "admission": {"kind": "admitted"}
-              },
-              "extra": []
-            }
+            }]
           },
           "decode_report": null,
           "check_report": null,
@@ -395,7 +448,9 @@ fn sidecar_summary_discloses_unchecked_fidelity() {
 #[test]
 fn findings_and_losses_project_tsv_with_a_header() {
     let dir = tempdir().unwrap();
-    let report = write(dir.path(), "report.json", CHECK_REPORT);
+    let mut wire: serde_json::Value = serde_json::from_str(CHECK_REPORT).unwrap();
+    wire["decode_report"] = loss_decode_report();
+    let report = write(dir.path(), "report.json", &wire.to_string());
 
     cadmpeg()
         .args(["query", "findings", report.to_str().unwrap()])
@@ -415,6 +470,35 @@ fn findings_and_losses_project_tsv_with_a_header() {
             "severity\tcode\tmessage\n\
              warning\tshared/topology_not_transferred\twire dropped\n",
         );
+}
+
+#[test]
+fn losses_include_decode_read_and_stale_with_a_check_report() {
+    let dir = tempdir().unwrap();
+    let mut wire: serde_json::Value = serde_json::from_str(CHECK_REPORT).unwrap();
+    let mut decode = loss_decode_report();
+    let mut read = loss_decode_report();
+    let mut stale = decode["losses"][0].clone();
+    decode["losses"][0]["message"] = "decode".into();
+    read["losses"][0]["message"] = "read".into();
+    stale["message"] = "stale".into();
+    wire["decode_report"] = decode;
+    wire["read_report"] = read;
+    wire["sidecar_stale"] = stale;
+    let report = write(dir.path(), "report.json", &wire.to_string());
+    let output = cadmpeg()
+        .args(["query", "losses", "--json", report.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let value: serde_json::Value = json::from_slice(&output.stdout).unwrap();
+    let messages: Vec<_> = value["payload"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["message"].as_str().unwrap())
+        .collect();
+    assert_eq!(messages, ["decode", "read", "stale"]);
 }
 
 #[test]
@@ -1672,10 +1756,8 @@ fn query_projects_export_identity_and_losses_from_a_generated_report() {
     let mut ir = unit_cube().unwrap();
     ir.geometry.points.push(cadmpeg_ir::topology::Point::new(
         "synthetic:cube:point#orphan".try_into().unwrap(),
-        cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
-            20.0, 30.0, 40.0,
-        ))
-        .unwrap(),
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(20.0, 30.0, 40.0))
+            .unwrap(),
         Some(SourceObjectAssociation {
             format: cadmpeg_ir::codec_id!("step"),
             object_id: cadmpeg_core::nonblank_literal!("orphan"),
@@ -1728,9 +1810,8 @@ fn query_projects_export_identity_and_losses_from_a_generated_report() {
             .unwrap(),
         export_loss_count
     );
-    // Keep the chosen check-stage losses and append the distinct export stage.
-    let check: serde_json::Value = serde_json::from_str(CHECK_REPORT).unwrap();
-    wire["check_report"]["losses"] = check["check_report"]["losses"].clone();
+    // Include decode and export losses in the projection.
+    wire["decode_report"] = loss_decode_report();
     fs::write(&report, json::to_vec(&wire).unwrap()).unwrap();
     let losses = cadmpeg()
         .args(["query", "losses", "--json", report.to_str().unwrap()])

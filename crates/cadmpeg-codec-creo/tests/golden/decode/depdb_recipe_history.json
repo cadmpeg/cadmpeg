@@ -30,7 +30,7 @@
             "operation": {
               "kind": "native",
               "value": {
-                "kind": "creo:tree_node",
+                "kind": "creo:solid_bodies",
                 "native_options": {},
                 "source_settings": {}
               }
@@ -44,7 +44,41 @@
             "operation": {
               "kind": "extrude",
               "value": {
-                "native_options": {},
+                "native_options": {
+                  "creo:parents": {
+                    "kind": "ordered_selection",
+                    "value": {
+                      "at": {
+                        "kind": "input"
+                      },
+                      "picks": {
+                        "kind": "named",
+                        "value": [
+                          {
+                            "target": {
+                              "kind": "feature",
+                              "value": "creo:model:feature#8051"
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  "creo:row_classes": {
+                    "kind": "integer",
+                    "value": {
+                      "kind": "literal",
+                      "value": 917
+                    }
+                  },
+                  "creo:schema_class": {
+                    "kind": "integer",
+                    "value": {
+                      "kind": "literal",
+                      "value": 917
+                    }
+                  }
+                },
                 "output": {
                   "boolean": {
                     "kind": "new_body"
@@ -58,15 +92,26 @@
                     "kind": "unread"
                   }
                 },
-                "source_settings": {}
+                "source_settings": {
+                  "creo:recipe": {
+                    "kind": "text",
+                    "value": {
+                      "kind": "literal",
+                      "value": "protextrude"
+                    }
+                  }
+                }
               }
             }
           },
-          "id": "creo:model:feature#8053"
+          "id": "creo:model:feature#8053",
+          "unstated": "members"
         }
       ],
       "names": [],
       "parameters": [],
+      "programs": [],
+      "publications": [],
       "scopes": [
         {
           "active_arrangements": [],
@@ -151,7 +196,6 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -204,9 +248,23 @@
         ]
       }
     },
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
     "scope": {
       "design": true,
-      "model": true
+      "model": true,
+      "process": false
     },
     "source": {
       "attributes": {
@@ -456,8 +514,6 @@
       "transferred_feature_extrusion_surface_count": 0,
       "transferred_feature_extrusion_vertex_orbit_curve_count": 0,
       "transferred_feature_relation_constraint_count": 0,
-      "transferred_feature_result_edge_count": 0,
-      "transferred_feature_result_topology_count": 0,
       "transferred_feature_revolution_brep_count": 0,
       "transferred_feature_revolution_surface_count": 0,
       "transferred_feature_revolution_vertex_orbit_curve_count": 0,
@@ -681,6 +737,30 @@
         },
         "message": "1 profile sweep history feature(s) retain incomplete required construction operands (extrude=1).",
         "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "feature.extrude-direction-unresolved",
+            "kind": "feature_history_retained",
+            "namespace": "creo"
+          }
+        },
+        "message": "Extrusion travel directions are unread; source feature records remain native: creo:model:feature#8053",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "feature.extrude-start-unresolved",
+            "kind": "feature_history_retained",
+            "namespace": "creo"
+          }
+        },
+        "message": "Extrusion start relative to the profile is unread; source feature records remain native: creo:model:feature#8053",
+        "severity": "warning"
       }
     ],
     "notes": [
@@ -691,7 +771,7 @@
     ],
     "transfer": {
       "geometry_transferred": false,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []
@@ -699,7 +779,14 @@
   },
   "source_fidelity": {
     "annotations": {
-      "exactness": {},
+      "exactness": {
+        "creo:model:feature#8053": {
+          "fields": {
+            "definition.operation.value.output.boolean": "inferred"
+          },
+          "kind": "fields"
+        }
+      },
       "provenance": {
         "creo:depdb:recipe_row#118": {
           "offset": 118,

@@ -7,20 +7,11 @@ use crate::appearance::{Appearance, AppearanceBinding};
 use crate::attributes::SourceAttribute;
 use crate::document::CadIr;
 use crate::drawings::Drawing;
-use crate::features::evaluation::{FeatureInputTopology, FeatureResultTopology};
-use crate::features::parameters::{DesignConfiguration, DesignParameter};
-use crate::features::Feature;
 use crate::geometry::{pcurve::Pcurve, Curve, ProceduralCurve, ProceduralSurface, Surface};
 use crate::native::{NativeConvertError, NativeRecord};
-use crate::products::{AssemblyJoint, Occurrence, ProductDefinition};
+use crate::products::{Occurrence, ProductDefinition};
 use crate::report::check::ValidationReport;
 use crate::schema::EntitySchema;
-use crate::semantic_annotations::SemanticAnnotation;
-use crate::sketches::{
-    Sketch, SketchConstraint, SketchEntity, SpatialSketch, SpatialSketchConstraint,
-    SpatialSketchEntity,
-};
-use crate::spreadsheets::Spreadsheet;
 use crate::subd::SubdSurface;
 use crate::tessellation::Tessellation;
 use crate::topology::{Body, Coedge, Edge, Face, Loop, Point, Region, Shell, Vertex};
@@ -102,8 +93,7 @@ impl AdmittedState {
             crate::document::arena_registry!(add_selected);
             Ok::<_, CodecError>(selected)
         })()?;
-        let mut closed = (matches!(scope, CandidateScope::Appended) || ir.native.0.is_empty())
-            && !ir.model.has_feature_regeneration_parents();
+        let mut closed = matches!(scope, CandidateScope::Appended) || ir.native.0.is_empty();
         macro_rules! check_selected {
             ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {$(
                 for entity in &ir.$home.$field[starts[<$ty as EntitySchema>::KIND.index()]..] {
@@ -178,9 +168,9 @@ impl AdmittedState {
         }
         crate::document::arena_registry!(take_appended);
         let result = if allowed.annotations() {
-            super::admit_with_annotations(ctx, &candidate, changes, allowed, Vec::new())
+            super::admit_with_annotations(ctx, &candidate, changes, allowed)
         } else {
-            super::admit(ctx, &candidate, allowed, Vec::new())
+            super::admit(ctx, &candidate, allowed)
         };
         // No fallible operation may precede restoration after the split.
         ir.geometry.append(candidate.geometry);

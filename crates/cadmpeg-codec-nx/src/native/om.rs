@@ -677,16 +677,34 @@ pub(crate) struct StatedExpression {
     pub(crate) text: String,
     /// Expression table that holds the record.
     pub(crate) table: String,
+    pub(crate) cached_value: Option<FiniteReal>,
 }
 
 /// The expression records of `namespace`, in arena order.
 pub(crate) fn stated_expressions(
     namespace: &cadmpeg_ir::native::NativeNamespace,
 ) -> Result<Vec<StatedExpression>, cadmpeg_ir::native::NativeConvertError> {
-    Ok(namespace
-        .arena_as::<ParameterFormula>("expressions")?
+    let declarations = namespace
+        .arena_as::<ExpressionDeclaration>("expression_declarations")?
+        .into_iter()
+        .map(|declaration| (declaration.id, declaration.cached_value))
+        .collect::<BTreeMap<_, _>>();
+    let expressions = namespace.arena_as::<ParameterFormula>("expressions")?;
+    let mut uses = BTreeMap::new();
+    for expression in &expressions {
+        if let Some(declaration) = &expression.declaration {
+            *uses.entry(declaration.clone()).or_insert(0_usize) += 1;
+        }
+    }
+    Ok(expressions
         .into_iter()
         .map(|expression| StatedExpression {
+            cached_value: expression
+                .declaration
+                .as_ref()
+                .filter(|id| uses.get(id.as_str()) == Some(&1))
+                .and_then(|id| declarations.get(id).copied().flatten())
+                .or(expression.cached_value),
             id: expression.id,
             owner_record: expression.owner.map(|owner| owner.record),
             name: expression.name.as_str().to_owned(),
@@ -697,17 +715,8 @@ pub(crate) fn stated_expressions(
         .collect())
 }
 
-pub(crate) fn canonical_expression_value(unit: &str, value: f64) -> Option<f64> {
-    match unit {
-        "millimeter" => Some(value),
-        "inch" => Some(value * INCH_TO_MILLIMETERS),
-        "degree" => Some(value.to_radians()),
-        _ => None,
-    }
-}
-
 /// Named parameter declaration in a bounded NX expression object record.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "ExpressionDeclarationWire")]
 pub(super) struct ExpressionDeclaration {
     /// Globally unique declaration identity.
@@ -721,6 +730,8 @@ pub(super) struct ExpressionDeclaration {
     /// Independently framed constant numeric expression in the declaration record.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) literal: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) cached_value: Option<FiniteReal>,
     /// Directory entry containing the declaration record.
     pub(super) source_entry: String,
     /// Absolute file offset of the declaration-name marker.
@@ -743,6 +754,8 @@ struct ExpressionDeclarationRef<'a> {
     qualifier: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     literal: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cached_value: Option<f64>,
     source_entry: &'a str,
     source_offset: u64,
 }
@@ -757,6 +770,7 @@ impl Serialize for ExpressionDeclaration {
             parameter_index: self.name.index(),
             qualifier: self.name.qualifier(),
             literal: self.literal.as_deref(),
+            cached_value: self.cached_value.map(FiniteReal::get),
             source_entry: &self.source_entry,
             source_offset: self.source_offset,
         }
@@ -790,6 +804,12 @@ struct ExpressionDeclarationWire {
         deserialize_with = "deserialize_literal"
     )]
     literal: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_cached_value"
+    )]
+    cached_value: Option<FiniteReal>,
     /// Directory entry containing the declaration record.
     source_entry: String,
     /// Absolute file offset of the declaration-name marker.
@@ -807,6 +827,7 @@ impl From<ExpressionDeclaration> for ExpressionDeclarationWire {
             object_id: value.object_id,
             record: value.record,
             literal: value.literal,
+            cached_value: value.cached_value,
             source_entry: value.source_entry,
             source_offset: value.source_offset,
         }
@@ -827,6 +848,7 @@ impl TryFrom<ExpressionDeclarationWire> for ExpressionDeclaration {
             object_id: wire.object_id,
             record: wire.record,
             literal: wire.literal,
+            cached_value: wire.cached_value,
             source_entry: wire.source_entry,
             source_offset: wire.source_offset,
         })
@@ -853,6 +875,8 @@ pub(super) struct ParameterFormula {
     /// Finite numeric value after context-free and dependency-graph evaluation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) value: Option<FiniteReal>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) cached_value: Option<FiniteReal>,
     /// Directory entry containing the OM section.
     pub(super) source_entry: String,
     /// Self-contained expression table selected by the nearest preceding table marker.
@@ -875,6 +899,8 @@ struct ExpressionRef<'a> {
     expression: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     value: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cached_value: Option<f64>,
     source_entry: &'a str,
     source_table: &'a str,
     source_offset: u64,
@@ -893,6 +919,7 @@ impl Serialize for ParameterFormula {
             unit: &self.unit,
             expression: &self.expression,
             value: self.value.map(FiniteReal::get),
+            cached_value: self.cached_value.map(FiniteReal::get),
             source_entry: &self.source_entry,
             source_table: self.source_table.as_str(),
             source_offset: self.source_offset,
@@ -939,6 +966,12 @@ struct ExpressionWire {
         deserialize_with = "deserialize_value"
     )]
     value: Option<f64>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_cached_value"
+    )]
+    cached_value: Option<FiniteReal>,
     /// Directory entry containing the OM section.
     source_entry: String,
     /// Self-contained expression table selected by the nearest preceding table marker.
@@ -965,6 +998,7 @@ impl From<ParameterFormula> for ExpressionWire {
             unit: value.unit,
             expression: value.expression,
             value: value.value.map(FiniteReal::get),
+            cached_value: value.cached_value,
             source_entry: value.source_entry,
             source_table: value.source_table.as_str().to_owned(),
             source_offset: value.source_offset,
@@ -995,30 +1029,13 @@ impl TryFrom<ExpressionWire> for ParameterFormula {
                 .value
                 .map(|value| FiniteReal::new(value).ok_or("expression value must be finite"))
                 .transpose()?,
+            cached_value: wire.cached_value,
             source_entry: wire.source_entry,
             source_table: cadmpeg_core::text::NonBlankString::new(wire.source_table)
                 .ok_or("source_table must not be empty")?,
             source_offset: wire.source_offset,
         })
     }
-}
-
-/// Iterate exact `p<decimal>[_qualifier]` references in formula occurrence order.
-pub(crate) fn expression_parameter_names(expression: &str) -> impl Iterator<Item = &str> + '_ {
-    let bytes = expression.as_bytes();
-    let mut at = 0usize;
-    std::iter::from_fn(move || {
-        while at < bytes.len() {
-            let Some(end) = expression_parameter_reference_end(bytes, at) else {
-                at += 1;
-                continue;
-            };
-            let name = &expression[at..end];
-            at = end;
-            return Some(name);
-        }
-        None
-    })
 }
 
 pub(crate) fn evaluate_parameterized_expression(
@@ -4944,6 +4961,7 @@ pub(super) fn expression_declarations(
                 record: format!("nx:om-record-directory-{section_ordinal}:entry#{record_ordinal}"),
                 name,
                 literal,
+                cached_value: declaration.cached_value,
                 source_entry: entry.name.clone(),
                 source_offset,
             });
@@ -4957,6 +4975,48 @@ pub(super) fn expressions(
     container: &Container,
     declarations: &[ExpressionDeclaration],
 ) -> Result<Vec<ParameterFormula>, CodecError> {
+    let mut unindexed = BTreeMap::<(String, String), Vec<(Option<String>, FiniteReal)>>::new();
+    for (entry, section) in container.om_sections()? {
+        if !section
+            .types
+            .iter()
+            .any(|kind| kind.name == "UGS::EXP_expression")
+        {
+            continue;
+        }
+        let Some((entry_offset, entry_len)) = entry.file_span() else {
+            continue;
+        };
+        let (Ok(entry_offset), Ok(entry_len)) =
+            (usize::try_from(entry_offset), usize::try_from(entry_len))
+        else {
+            continue;
+        };
+        let Some(section_end) = section.offset.checked_add(section.byte_len()) else {
+            continue;
+        };
+        if section_end > entry_len {
+            continue;
+        }
+        let Some(start) = entry_offset.checked_add(section.offset) else {
+            continue;
+        };
+        let Some(end) = entry_offset.checked_add(section_end) else {
+            continue;
+        };
+        let Some(bytes) = container.data.get(start..end) else {
+            continue;
+        };
+        let Some(directory_entry) = container.entries.get(entry.index()) else {
+            continue;
+        };
+        for value in crate::om::unindexed_expression_caches(bytes) {
+            unindexed
+                .entry((directory_entry.name.clone(), value.name.to_owned()))
+                .or_default()
+                .push((value.formula.map(str::to_owned), value.value));
+        }
+    }
     let mut declarations_by_name = BTreeMap::<(&str, &str), Vec<&ExpressionDeclaration>>::new();
     for declaration in declarations {
         declarations_by_name
@@ -5053,10 +5113,42 @@ pub(super) fn expressions(
                 },
                 expression: expression.expression.to_owned(),
                 value,
+                cached_value: None,
                 source_entry: entry.name.clone(),
                 source_table,
                 source_offset,
             });
+        }
+    }
+    let mut uses = BTreeMap::<(String, String), usize>::new();
+    for expression in &expressions {
+        *uses
+            .entry((
+                expression.source_entry.clone(),
+                expression.name.as_str().to_owned(),
+            ))
+            .or_default() += 1;
+    }
+    for expression in &mut expressions {
+        if expression.declaration.is_some() {
+            continue;
+        }
+        let key = (
+            expression.source_entry.clone(),
+            expression.name.as_str().to_owned(),
+        );
+        if let Some([(_, value)]) = unindexed
+            .get(&key)
+            .filter(|_| uses.get(&key) == Some(&1))
+            .filter(|values| match values.as_slice() {
+                [(formula, _)] => formula
+                    .as_ref()
+                    .is_none_or(|text| text == &expression.expression),
+                _ => false,
+            })
+            .map(Vec::as_slice)
+        {
+            expression.cached_value = Some(*value);
         }
     }
     evaluate_expression_graphs(&mut expressions);
@@ -5325,6 +5417,7 @@ cadmpeg_core::named_optional_field!(deserialize_qualifier, String, "qualifier");
 cadmpeg_core::named_optional_field!(deserialize_literal, String, "literal");
 cadmpeg_core::named_optional_field!(deserialize_declaration, String, "declaration");
 cadmpeg_core::named_optional_field!(deserialize_value, f64, "value");
+cadmpeg_core::named_optional_field!(deserialize_cached_value, FiniteReal, "cached_value");
 cadmpeg_core::named_optional_field!(
     deserialize_registry_storage_code,
     u32,

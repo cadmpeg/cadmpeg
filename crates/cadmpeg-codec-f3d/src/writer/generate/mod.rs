@@ -650,7 +650,7 @@ fn attempt(
 struct Attempted {
     coverage: ArenaDispositions,
     losses: Vec<LossNote>,
-    restated_parameters: Option<std::collections::BTreeSet<cadmpeg_ir::features::ParameterId>>,
+    restated_parameters: Option<std::collections::BTreeSet<cadmpeg_ir::design::ids::ParameterId>>,
 }
 
 /// The snapshot stream of a Base Feature design: the B-rep stream of
@@ -908,8 +908,7 @@ fn omit_geometry(coverage: &mut ArenaDispositions) {
 
 /// What [`write_new`] does with each model arena.
 /// `subds`, assets and tessellations are `Dropped`: the reduction removes
-/// them and charges a loss naming each. The writer reads no arena that the
-/// CADIR wire omits. Configurations use the native Design writer or the
+/// them and charges a loss naming each. Configurations use the native Design writer or the
 /// timeline's table writer, which reports each value it cannot carry, and
 /// [`Reduction::finish_configurations`] charges them where neither writes.
 /// Where the root definition's design scope is written (`neutral`), its
@@ -920,7 +919,7 @@ fn omit_geometry(coverage: &mut ArenaDispositions) {
 /// feature or sketch is read from, so those are `Omitted`: the omission
 /// names each one.
 fn coverage(write_design: bool, neutral: bool, appearances: ArenaDisposition) -> ArenaDispositions {
-    use ArenaDisposition::{Dropped, Ignored, Omitted, Reported, Written};
+    use ArenaDisposition::{Dropped, Omitted, Reported, Written};
     let configurations = if write_design { Reported } else { Dropped };
     ArenaDispositions {
         bodies: Written,
@@ -939,26 +938,11 @@ fn coverage(write_design: bool, neutral: bool, appearances: ArenaDisposition) ->
         procedural_surfaces: Written,
         procedural_curves: Written,
         assets: Dropped,
-        features: Ignored,
-        feature_input_topologies: Ignored,
-        feature_result_topologies: Ignored,
-        configurations: Ignored,
-        parameters: Ignored,
-        sketches: Ignored,
-        sketch_entities: Ignored,
-        sketch_constraints: Ignored,
-        spatial_sketches: Ignored,
-        spatial_sketch_entities: Ignored,
-        spatial_sketch_constraints: Ignored,
-        spreadsheets: Ignored,
         product_definitions: Omitted,
         occurrences: Omitted,
-        assembly_joints: Ignored,
         drawings: Omitted,
-        semantic_annotations: Omitted,
         tessellations: Dropped,
         point_clouds: Omitted,
-        history_bodies: Ignored,
         appearances,
         appearance_bindings: Omitted,
         attributes: Omitted,
@@ -994,5 +978,6 @@ fn coverage(write_design: bool, neutral: bool, appearances: ArenaDisposition) ->
                 ..DesignArenaDispositions::uniform(Omitted)
             }
         },
+        process: cadmpeg_ir::codec::write::ProcessArenaDispositions::uniform(Omitted),
     }
 }

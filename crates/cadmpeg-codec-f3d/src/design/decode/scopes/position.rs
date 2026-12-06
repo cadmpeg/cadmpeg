@@ -63,6 +63,7 @@ pub(in crate::design) fn decode(
         },
         matrix: None,
         path_index: None,
+        occurrence: None,
     };
     let retained_per_row = std::mem::size_of::<DesignCapturedPosition>()
         + 4 * std::mem::size_of::<(u32, Option<usize>)>();
@@ -186,6 +187,7 @@ fn read_row(view: &mut View<'_>) -> Option<DesignCapturedPosition> {
         target,
         matrix,
         path_index: None,
+        occurrence: None,
     })
 }
 

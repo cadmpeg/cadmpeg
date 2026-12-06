@@ -15,6 +15,7 @@ use crate::test_support::history::sldprt_with_nested_elliptical_sketch;
 use crate::test_support::history::sldprt_with_nested_nurbs_sketches;
 use crate::test_support::history::sldprt_with_nested_sketch_profile;
 use crate::test_support::history::sldprt_with_nested_sketch_profiles;
+use crate::test_support::native::sldprt_native;
 use crate::test_support::parasolid::nurbs_sketch_body;
 use crate::test_support::parasolid::parasolid_with_body;
 use crate::test_support::parasolid::triangle_body;
@@ -22,109 +23,107 @@ use crate::SldprtCodec;
 
 #[test]
 fn decode_projects_nested_feature_input_profile_as_a_sketch() {
-    use cadmpeg_ir::sketches::{
-        SketchConstraintDefinitionInput, SketchGeometryDefinition, SketchLocus,
+    use cadmpeg_ir::design::ops::sketch::{
+        DefiningRole, EntityDefinition, PlanarCurve, SketchPlane,
     };
+    use cadmpeg_ir::math::{Point3, Vector3};
 
     let source = sldprt_with_nested_sketch_profile(&triangle_body());
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-
-    assert_eq!(decoded.ir().model.sketches.len(), 1);
-    assert_eq!(decoded.ir().model.sketch_entities.len(), 3);
-    assert_eq!(decoded.ir().model.sketch_constraints.len(), 3);
-    let sketch = &decoded.ir().model.sketches[0];
-    assert_eq!(sketch.configuration.as_deref(), Some("0"));
-    let (origin, normal, _) = sketch
-        .resolved_placement()
-        .expect("resolved sketch placement");
-    assert_eq!(origin, cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0));
-    assert_eq!(normal, cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0));
-    assert_eq!(sketch.profiles.len(), 1);
-    assert_eq!(sketch.profiles[0].len(), 3);
-    assert!(decoded
-        .ir()
-        .model
+    let design = &decoded.ir().design;
+    let [sketch] = design.sketches.as_slice() else {
+        panic!("one sketch")
+    };
+    let SketchPlane::Placed(plane) = &sketch.plane else {
+        panic!("placed sketch")
+    };
+    let frame = plane.resolved.as_ref().expect("resolved sketch frame");
+    assert_eq!(frame.origin.get(), Point3::new(0.0, 0.0, 0.0));
+    assert_eq!(Vector3::from(frame.z_axis), Vector3::new(0.0, 0.0, 1.0));
+    let lines = design
         .sketch_entities
         .iter()
-        .all(|entity| matches!(
-            *entity.geometry.definition(),
-            SketchGeometryDefinition::Line { .. }
-        )));
-    assert!(decoded.ir().model.sketch_entities.iter().all(|entity| {
-        entity
-            .native_ref
-            .as_deref()
-            .is_some_and(|id| id.contains(":sldprt:brep:edge#"))
-            && entity.endpoint_refs.len() == 2
-            && entity
-                .endpoint_refs
-                .iter()
-                .all(|id| id.contains(":sldprt:brep:point#"))
-    }));
-    assert!(decoded
-        .ir()
-        .model
-        .sketch_constraints
-        .iter()
-        .all(|constraint| {
+        .filter(|entity| {
             matches!(
-                constraint.definition.kind(),
-                SketchConstraintDefinitionInput::CoincidentLoci { loci }
-                    if loci.len() == 2
-                        && loci.iter().all(|locus| matches!(
-                            locus,
-                            SketchLocus::Start(_) | SketchLocus::End(_)
-                        ))
+                entity.definition,
+                EntityDefinition::Free(PlanarCurve::Line { .. })
             )
-        }));
-    assert!(sketch.native_ref.as_deref().is_some_and(|native_ref| {
-        native_ref.starts_with("sldprt:feature-input:resolved-features#")
-    }));
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(lines.len(), 3);
+    assert!(lines.iter().all(|entity| matches!(
+        entity.native_options.get("sldprt:profile_edge"),
+        Some(cadmpeg_ir::design::options::NativeOption::Text(cadmpeg_ir::design::dimension::Dimension::Literal(id)))
+            if id.as_str().contains(":sldprt:brep:edge#")
+    )));
+    for line in lines {
+        for role in [DefiningRole::Start, DefiningRole::End] {
+            assert!(design.sketch_entities.iter().any(|entity| entity
+                .roles
+                .iter()
+                .any(|value| value.of == line.id && value.role == role)));
+        }
+    }
+    assert_eq!(
+        design
+            .sketch_entities
+            .iter()
+            .filter(|entity| matches!(
+                entity.definition,
+                EntityDefinition::Free(PlanarCurve::Point(_))
+            ) && entity.roles.len() == 2)
+            .count(),
+        3
+    );
+    assert!(sketch
+        .native_ref
+        .as_ref()
+        .map(cadmpeg_ir::ids::Identity::as_str)
+        .is_some_and(|native| native.starts_with("sldprt:feature-input:resolved-features#")));
     let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir(), Vec::new()).expect("validate the neutral model");
+        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:?}", validation.findings);
 }
 
 #[test]
 fn decode_binds_profile_stream_by_feature_object_interval() {
+    use cadmpeg_ir::design::feature::FeatureOperation;
     let mut source = sldprt_with_nested_sketch_profile(&triangle_body());
     source.extend(make_block(
         0x42,
         "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
-
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let sketch = decoded
-        .ir()
-        .model
-        .sketches
-        .iter()
-        .find(|sketch| sketch.name.as_deref() == Some("Sketch1"))
-        .expect("named feature-input sketch");
     let feature = decoded
         .ir()
-        .model
+        .design
         .features
         .iter()
         .find(|feature| feature.name.as_deref() == Some("Sketch1"))
         .expect("sketch history feature");
-    assert!(matches!(
-        feature.evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Sketch {
-            sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(id)),
-        }) if id == &sketch.id
-    ));
+    let FeatureOperation::Sketch(id) = &feature.definition.operation else {
+        panic!("bound sketch feature")
+    };
+    let sketch = decoded
+        .ir()
+        .design
+        .sketches
+        .iter()
+        .find(|sketch| &sketch.id == id)
+        .expect("feature-input sketch");
+    assert!(sketch.native_ref.is_some());
 }
 
 #[test]
 fn decode_binds_uniquely_enclosed_profile_stream_to_sweep() {
-    use cadmpeg_ir::features::profiles::PlanarProfileRef;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::ops::swept::SweepSection;
+    use cadmpeg_ir::design::selection::{PickTarget, Picks};
 
     let mut source = sldprt_with_nested_sketch_profile(&triangle_body());
     source.extend(make_block(
@@ -136,21 +135,28 @@ fn decode_binds_uniquely_enclosed_profile_stream_to_sweep() {
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let [sketch] = decoded.ir().model.sketches.as_slice() else {
-        panic!("one enclosed sweep profile stream");
+    let [sketch] = decoded.ir().design.sketches.as_slice() else {
+        panic!("one enclosed sweep profile stream")
     };
     let feature = decoded
         .ir()
-        .model
+        .design
         .features
         .iter()
         .find(|feature| feature.name.as_deref() == Some("Sketch1"))
         .expect("sweep history feature");
-    assert!(matches!(
-        feature.evaluation.definition(), FeatureDefinition::Operation(FeatureOperation::Sweep {
-            shape,
-            ..
-        }) if matches!((shape.referenced_profile(),), (Some(PlanarProfileRef::Sketch(id)),) if id == &sketch.id)));
+    let FeatureOperation::Sweep(sweep) = &feature.definition.operation else {
+        panic!("sweep")
+    };
+    let SweepSection::Profile(profile) = &sweep.section else {
+        panic!("sketch profile")
+    };
+    let Picks::Named(picks) = &profile.picks else {
+        panic!("named profile")
+    };
+    assert!(
+        matches!(picks.as_slice(), [pick] if matches!(&pick.target, PickTarget::Sketch(id) if id == &sketch.id))
+    );
 }
 
 fn sweep_with_enclosed_general_curve_profiles(count: usize, alternate: bool) -> Vec<u8> {
@@ -191,87 +197,156 @@ fn sweep_with_enclosed_general_curve_profiles(count: usize, alternate: bool) -> 
         0x42,
         "swXmlContents/KeyWords",
         if alternate {
-            br#"<Keywords><Configuration Name="Default"/><Configuration Name="Alternate"/><Sweep Name="Sweep" Type="Sweep" id="137"/></Keywords>"#
+            br#"<Keywords><Configuration Name="Default" SourceIndex="0"/><Configuration Name="Alternate" SourceIndex="1"/><Sweep Name="Sweep" Type="Sweep" id="137"/></Keywords>"#
         } else {
             br#"<Keywords><Sweep Name="Sweep" Type="Sweep" id="137"/></Keywords>"#
         },
     ));
+    if alternate {
+        source.extend(make_block(
+            0x43,
+            "Contents/SolidWorks",
+            br#"<swSolidWorks><swModel swConfigurationName="Default"/></swSolidWorks>"#,
+        ));
+    }
     source
 }
 
 #[test]
 fn decode_binds_owned_general_curve_wrapper_to_unique_enclosed_profile() {
-    use cadmpeg_ir::features::profiles::PlanarProfileRef;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::ops::swept::SweepSection;
+    use cadmpeg_ir::design::selection::{PickTarget, Picks};
     let source = sweep_with_enclosed_general_curve_profiles(1, false);
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let [sketch] = decoded.ir().model.sketches.as_slice() else {
+    let [sketch] = decoded.ir().design.sketches.as_slice() else {
         panic!("one enclosed profile")
     };
-    let sweep = decoded
+    let feature = decoded
         .ir()
-        .model
+        .design
         .features
         .iter()
         .find(|feature| feature.name.as_deref() == Some("Sweep"))
         .unwrap();
+    let FeatureOperation::Sweep(sweep) = &feature.definition.operation else {
+        panic!("sweep")
+    };
+    let SweepSection::Profile(profile) = &sweep.section else {
+        panic!("sketch profile")
+    };
+    let Picks::Named(picks) = &profile.picks else {
+        panic!("named profile")
+    };
     assert!(
-        matches!(sweep.evaluation.definition(), FeatureDefinition::Operation(FeatureOperation::Sweep { shape, path: None, .. }) if matches!(shape.referenced_profile(), Some(PlanarProfileRef::Sketch(id)) if id == &sketch.id))
+        matches!(picks.as_slice(), [pick] if matches!(&pick.target, PickTarget::Sketch(id) if id == &sketch.id))
     );
 }
 
 #[test]
 fn decode_preserves_general_curve_wrapper_when_enclosed_profiles_are_ambiguous() {
-    use cadmpeg_ir::features::profiles::PlanarProfileRef;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::names::NativeNameValue;
+    use cadmpeg_ir::design::ops::swept::SweepSection;
+    use cadmpeg_ir::design::selection::{PickTarget, Picks};
     let source = sweep_with_enclosed_general_curve_profiles(2, false);
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    assert_eq!(decoded.ir().model.sketches.len(), 2);
+    assert_eq!(decoded.ir().design.sketches.len(), 2);
     let sweep = decoded
         .ir()
-        .model
+        .design
         .features
         .iter()
         .find(|feature| feature.name.as_deref() == Some("Sweep"))
         .unwrap();
+    let FeatureOperation::Sweep(sweep) = &sweep.definition.operation else {
+        panic!("sweep")
+    };
+    let SweepSection::Profile(profile) = &sweep.section else {
+        panic!("profile")
+    };
+    let Picks::Named(picks) = &profile.picks else {
+        panic!("native profile")
+    };
     assert!(
-        matches!(sweep.evaluation.definition(), FeatureDefinition::Operation(FeatureOperation::Sweep { shape, path: None, .. }) if matches!(shape.referenced_profile(), Some(PlanarProfileRef::Native(native)) if native.starts_with("sldprt:feature-input:general-curve-ref:")))
+        matches!(picks.as_slice(), [pick] if matches!(pick.target, PickTarget::Native { .. })
+        && matches!(&pick.native.as_ref().unwrap().value, NativeNameValue::Text(value) if value.as_str().starts_with("sldprt:feature-input:general-curve-ref:")))
     );
+    assert!(matches!(sweep.path.picks, Picks::Unread));
 }
 
 #[test]
 fn decode_keeps_enclosed_sweep_profile_configuration_local() {
-    use cadmpeg_ir::features::profiles::PlanarProfileRef;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::ops::swept::SweepSection;
+    use cadmpeg_ir::design::selection::{PickTarget, Picks};
     let source = sweep_with_enclosed_general_curve_profiles(1, true);
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let sweep = decoded
-        .ir()
-        .model
+    let design = &decoded.ir().design;
+    let feature = design
         .features
         .iter()
         .find(|feature| feature.name.as_deref() == Some("Sweep"))
         .unwrap();
+    let FeatureOperation::Sweep(base) = &feature.definition.operation else {
+        panic!("sweep")
+    };
     assert!(
-        matches!(sweep.evaluation.definition(), FeatureDefinition::Operation(FeatureOperation::Sweep { shape, .. }) if shape.section_is_unresolved())
+        matches!(&base.section, SweepSection::Profile(profile)
+        if matches!(&profile.picks, Picks::Named(picks) if matches!(picks.as_slice(), [pick] if matches!(pick.target, PickTarget::Sketch(_))))),
+        "base={base:#?}; scopes={:#?}; sketches={:#?}",
+        design.scopes,
+        design.sketches
     );
+    let alternate = design
+        .configurations
+        .iter()
+        .find(|configuration| {
+            configuration
+                .name
+                .as_ref()
+                .is_some_and(|name| name == "Alternate")
+        })
+        .unwrap();
+    let alternate_definition = alternate
+        .overrides
+        .features
+        .get(&feature.id)
+        .and_then(|state| state.definition.as_ref())
+        .expect("alternate sweep definition");
     assert!(
-        matches!(&decoded.ir().model.configurations[0].feature_states[&sweep.id].definition, FeatureDefinition::Operation(FeatureOperation::Sweep { shape, .. }) if matches!(shape.referenced_profile(), Some(PlanarProfileRef::Sketch(_))))
+        matches!(&alternate_definition.operation, FeatureOperation::Sweep(sweep) if matches!(&sweep.section, SweepSection::Profile(profile) if matches!(profile.picks, Picks::Unread))),
+        "alternate: {alternate_definition:?}"
     );
-    assert!(
-        matches!(&decoded.ir().model.configurations[1].feature_states[&sweep.id].definition, FeatureDefinition::Operation(FeatureOperation::Sweep { shape, .. }) if shape.section_is_unresolved())
-    );
+    let native = sldprt_native(decoded.ir());
+    let lanes = &native.feature_input_lanes;
+    let lane = |index: &str| {
+        lanes
+            .iter()
+            .find(|lane| lane.configuration.as_deref() == Some(index))
+            .unwrap()
+    };
+    assert!(lane("0")
+        .classes
+        .iter()
+        .any(|class| class.name == "moGeneralCurveRef_w"));
+    assert!(!lane("1")
+        .classes
+        .iter()
+        .any(|class| class.name == "moGeneralCurveRef_w"));
 }
 
 #[test]
 fn decode_does_not_bind_ambiguous_enclosed_profile_streams_to_sweep() {
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::ops::swept::SweepSection;
+    use cadmpeg_ir::design::selection::Picks;
 
     let mut source = sldprt_with_nested_sketch_profiles(&triangle_body(), 2);
     source.extend(make_block(
@@ -279,151 +354,139 @@ fn decode_does_not_bind_ambiguous_enclosed_profile_streams_to_sweep() {
         "swXmlContents/KeyWords",
         br#"<Keywords><Sweep Name="Sketch1" Type="Sweep"/></Keywords>"#,
     ));
-
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
     let feature = decoded
         .ir()
-        .model
+        .design
         .features
         .iter()
         .find(|feature| feature.name.as_deref() == Some("Sketch1"))
         .expect("sweep history feature");
-    assert!(matches!(
-        feature.evaluation.definition(), FeatureDefinition::Operation(FeatureOperation::Sweep {
-            shape,
-            ..
-        }) if shape.section_is_unresolved()));
+    assert!(matches!(&feature.definition.operation,
+        FeatureOperation::Sweep(sweep) if matches!(&sweep.section, SweepSection::Profile(profile) if matches!(profile.picks, Picks::Unread))));
 }
 
 #[test]
 fn decode_binds_uniquely_enclosed_profile_stream_to_extrusion() {
-    use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::selection::{PickTarget, Picks};
 
     let mut source = sldprt_with_nested_sketch_profile(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords><Extrusion Name="Sketch1" Type="Boss-Extrude"><Dimension Name="D1">25</Dimension></Extrusion></Keywords>"#,
-    ));
-
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", br#"<Keywords><Extrusion Name="Sketch1" Type="Boss-Extrude"><Dimension Name="D1">25</Dimension></Extrusion></Keywords>"#));
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let [sketch] = decoded.ir().model.sketches.as_slice() else {
-        panic!("one enclosed extrusion profile stream");
+    let [sketch] = decoded.ir().design.sketches.as_slice() else {
+        panic!("one enclosed extrusion profile stream")
     };
     let feature = decoded
         .ir()
-        .model
+        .design
         .features
         .iter()
         .find(|feature| feature.name.as_deref() == Some("Sketch1"))
         .expect("extrusion history feature");
-    assert!(matches!(
-        feature.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Extrude {
-            profile: ProfileRef::Planar(PlanarProfileRef::Sketch(id)),
-            ..
-        }) if id == &sketch.id
-    ));
+    assert!(matches!(&feature.definition.operation,
+        FeatureOperation::Extrude(extrude) if matches!(&extrude.profile.picks, Picks::Named(picks)
+            if matches!(picks.as_slice(), [pick] if matches!(&pick.target, PickTarget::Sketch(id) if id == &sketch.id)))));
 }
 
 #[test]
 fn decode_binds_configuration_sketch_state_after_geometry_projection() {
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-
+    use cadmpeg_ir::design::feature::FeatureOperation;
     let mut source = sldprt_with_nested_sketch_profile(&triangle_body());
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", br#"<Keywords><Configuration Name="Default" SourceIndex="0"/><Sketch Name="Sketch1" Type="Sketch" id="0"/></Keywords>"#));
     source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords><Configuration Name="Default" id="0"/><Sketch Name="Sketch1" Type="Sketch" id="0"/></Keywords>"#,
+        0x43,
+        "Contents/SolidWorks",
+        br#"<swSolidWorks><swModel swConfigurationName="Default"/></swSolidWorks>"#,
     ));
-
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let feature = decoded
-        .ir()
-        .model
+    let design = &decoded.ir().design;
+    let feature = design
         .features
         .iter()
         .find(|feature| feature.name.as_deref() == Some("Sketch1"))
         .expect("projected sketch feature");
-    assert!(matches!(
-        &decoded.ir().model.configurations[0].feature_states[&feature.id].definition,
-        FeatureDefinition::Operation(FeatureOperation::Sketch {
-            sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(configuration_sketch)),
-            ..
-        }) if decoded.ir().model.sketches.iter().any(|sketch| &sketch.id == configuration_sketch)
-    ));
+    let configuration = design
+        .configurations
+        .iter()
+        .find(|config| config.name.as_ref().is_some_and(|name| name == "Default"))
+        .expect("active configuration");
+    let definition = configuration
+        .overrides
+        .features
+        .get(&feature.id)
+        .and_then(|state| state.definition.as_ref())
+        .unwrap_or(&feature.definition);
+    assert!(
+        matches!(&definition.operation, FeatureOperation::Sketch(id) if design.sketches.iter().any(|sketch| &sketch.id == id))
+    );
 }
 
 #[test]
 fn decode_does_not_bind_ambiguous_enclosed_profile_streams_to_extrusion() {
-    use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::selection::Picks;
 
     let mut source = sldprt_with_nested_sketch_profiles(&triangle_body(), 2);
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords><Extrusion Name="Sketch1" Type="Boss-Extrude"><Dimension Name="D1">25</Dimension></Extrusion></Keywords>"#,
-    ));
-
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", br#"<Keywords><Extrusion Name="Sketch1" Type="Boss-Extrude"><Dimension Name="D1">25</Dimension></Extrusion></Keywords>"#));
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
     let feature = decoded
         .ir()
-        .model
+        .design
         .features
         .iter()
         .find(|feature| feature.name.as_deref() == Some("Sketch1"))
         .expect("extrusion history feature");
-    assert!(matches!(
-        feature.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Extrude {
-            profile: ProfileRef::Planar(PlanarProfileRef::Unresolved(_)),
-            ..
-        })
-    ));
+    assert!(matches!(&feature.definition.operation,
+        FeatureOperation::Extrude(extrude) if matches!(extrude.profile.picks, Picks::Unread)));
 }
 
 #[test]
 fn decode_binds_unique_sketch_history_to_profile_consumers() {
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::selection::{PickTarget, Picks};
 
     let mut source = sldprt_with_nested_sketch_profile(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords><Sketch Name="Profile" Type="Sketch" id="21"/><Rib Name="Web" Type="Rib" id="22" Profile="21" Direction="0,1,0" BothSides="false" Operation="Join"><Dimension Name="Thickness">2mm</Dimension></Rib></Keywords>"#,
-    ));
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", br#"<Keywords><Sketch Name="Profile" Type="Sketch" id="21"/><Rib Name="Web" Type="Rib" id="22" Profile="21" Direction="0,1,0" BothSides="false" Operation="Join"><Dimension Name="Thickness">2mm</Dimension></Rib></Keywords>"#));
     let decoded = EditableDecodeResult::from(
         SldprtCodec
             .decode(&mut Cursor::new(source), &DecodeOptions::default())
             .unwrap(),
     );
-    let sketch_id = decoded.ir().model.sketches[0].id.clone();
-    assert!(decoded.ir().model.features.iter().any(|feature| matches!(
-        feature.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Sketch {
-            sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(value)),
-        }) if value == &sketch_id
-    )));
-    assert!(decoded.ir().model.features.iter().any(|feature| matches!(
-        feature.evaluation.definition(), FeatureDefinition::Operation(FeatureOperation::Rib {
-            construction: cadmpeg_ir::features::revolve::RibConstruction {
-                profile,
-                ..
-            },
-            ..
-        }) if matches!((profile.as_ref(),), (Some(cadmpeg_ir::features::profiles::PlanarProfileRef::Sketch(value)),) if value == &sketch_id))));
+    let design = &decoded.ir().design;
+    let sketch_feature = design
+        .features
+        .iter()
+        .find(|feature| feature.name.as_deref() == Some("Profile"))
+        .unwrap();
+    let FeatureOperation::Sketch(id) = &sketch_feature.definition.operation else {
+        panic!("bound profile")
+    };
+    let sketch = design
+        .sketches
+        .iter()
+        .find(|sketch| &sketch.id == id)
+        .unwrap();
+    let rib = design
+        .features
+        .iter()
+        .find(|feature| feature.name.as_deref() == Some("Web"))
+        .expect("rib");
+    assert!(
+        matches!(&rib.definition.operation, FeatureOperation::Rib(rib)
+        if matches!(&rib.profile.picks, Picks::Named(picks) if matches!(picks.as_slice(), [pick]
+            if matches!(&pick.target, PickTarget::Sketch(id) if id == &sketch.id))))
+    );
     let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir(), Vec::new()).expect("validate the neutral model");
+        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:?}", validation.findings);
     let mut written = Vec::new();
     crate::test_support::plan_inherited_write(
@@ -437,43 +500,36 @@ fn decode_binds_unique_sketch_history_to_profile_consumers() {
         .unwrap();
     assert!(round_trip
         .ir()
-        .model
+        .design
         .features
         .iter()
-        .any(|feature| matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(_))
-            })
-        )));
+        .any(|feature| matches!(&feature.definition.operation, FeatureOperation::Sketch(_))));
 }
 
 #[test]
 fn matching_numbered_sketch_alias_binds_the_base_geometry() {
     use std::collections::BTreeMap;
 
-    use cadmpeg_ir::features::extents::{ExtrudeExtent, ExtrudeSide, LinearTermination};
-    use cadmpeg_ir::features::operation_settings::BooleanOp;
-    use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureId, FeatureOperation};
+    use crate::design_read::nodes::{Node, Profile, Role};
+    use crate::design_read::sketches::Sketch;
+    use cadmpeg_ir::design::ids::FeatureId;
+    use cadmpeg_ir::design::ids::SketchId;
     use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::sketches::{Sketch, SketchId};
 
     let sketch_id = SketchId::mint("synthetic:test:id#sketch").unwrap();
     let sketch = Sketch {
         id: sketch_id.clone(),
         name: Some("Profile".into()),
         configuration: None,
-        visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        placement: crate::design_read::sketches::SketchPlacement::try_resolved(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::try_from(vec![vec![
-            cadmpeg_ir::sketches::SketchEntityUse {
-                entity: cadmpeg_ir::sketches::SketchEntityId::mint(
+        profiles: crate::design_read::sketches::SketchProfiles::try_from(vec![vec![
+            crate::design_read::sketches::SketchEntityUse {
+                entity: cadmpeg_ir::design::ids::SketchEntityId::mint(
                     "synthetic:test:id#sketch:entity",
                 )
                 .unwrap(),
@@ -483,69 +539,40 @@ fn matching_numbered_sketch_alias_binds_the_base_geometry() {
         .unwrap(),
         native_ref: None,
     };
-    let neutral =
-        |id: &str, name: &str, native_ref: &str, definition| cadmpeg_ir::features::Feature {
-            product_definition: None,
-            id: FeatureId::mint(id).expect("identity grammar"),
-            ordinal: 0,
-            name: Some(name.into()),
-            suppressed: Some(false),
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-            source_properties: BTreeMap::new(),
-            source_tag: Some("Sketch".into()),
-            source_text: None,
-            source_content: cadmpeg_ir::features::FeatureContent::default(),
-            evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-                definition,
-            ),
-            native_ref: Some(native_ref.into()),
-        };
+    let node = |id: &str, name: &str, native_ref: &str, role| Node {
+        id: FeatureId::mint(id).unwrap(),
+        name: Some(name.into()),
+        suppressed: false,
+        native_ref: native_ref.into(),
+        role,
+        component: None,
+        references: Vec::new(),
+        repeats: None,
+    };
     let mut features = vec![
-        neutral(
+        node(
             "synthetic:test:id#base",
             "Profile",
             "native-base",
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(None),
-            }),
+            Role::Sketch(None),
         ),
-        neutral(
+        node(
             "synthetic:test:id#alias",
             "Profile<3>",
             "native-alias",
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(None),
-            }),
+            Role::Sketch(None),
         ),
-        neutral(
+        node(
             "synthetic:test:id#different",
             "Profile<4>",
             "native-different",
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(None),
-            }),
+            Role::Sketch(None),
         ),
-        neutral(
+        node(
             "synthetic:test:id#consumer",
             "Boss",
             "native-consumer",
-            FeatureDefinition::Operation(FeatureOperation::Extrude {
-                profile: ProfileRef::Planar(PlanarProfileRef::Native("native-alias".into())),
-                direction: cadmpeg_ir::features::extents::ExtrudeDirection::ProfileNormal {},
-                start: cadmpeg_ir::features::extents::ExtrudeStart::ProfilePlane {},
-                extent: ExtrudeExtent::OneSided {
-                    side: ExtrudeSide {
-                        termination: LinearTermination::Unresolved {},
-                        draft: None,
-                    },
-                },
-                op: BooleanOp::Join,
-                solid: None,
-                face_maker: None,
-                inner_wire_taper: None,
-                length_along_profile_normal: None,
-                allow_multi_profile_faces: None,
-            }),
+            Role::Extrude(Profile::Record("native-alias".into())),
         ),
     ];
     let native = |id: &str, name: &str, depth: &str| crate::records::Feature {
@@ -579,91 +606,73 @@ fn matching_numbered_sketch_alias_binds_the_base_geometry() {
     };
 
     crate::history::bind::bind_unique_sketch_feature(&mut features, &[sketch], &[history]);
-
-    assert!(matches!(
-        features[1].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Sketch {
-            sketch: cadmpeg_ir::features::SketchFeatureBinding::Unresolved
-                | cadmpeg_ir::features::SketchFeatureBinding::Planar(None),
-            ..
-        })
-    ));
+    assert_eq!(features[0].sketch(), Some(&sketch_id));
+    assert_eq!(features[1].repeats.as_ref(), Some(&features[0].id));
+    assert_eq!(features[1].references, [features[0].id.clone()]);
+    assert!(features[2].repeats.is_none());
     assert_eq!(
-        features[1].dependencies.as_slice(),
-        vec![FeatureId::mint("synthetic:test:id#base").expect("identity grammar")]
-    );
-    assert!(matches!(
-        features[2].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Sketch {
-            sketch: cadmpeg_ir::features::SketchFeatureBinding::Unresolved
-                | cadmpeg_ir::features::SketchFeatureBinding::Planar(None),
-            ..
-        })
-    ));
-    assert!(matches!(
-        features[3].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Extrude { profile: ProfileRef::Planar(PlanarProfileRef::Sketch(id)), .. }) if id == &sketch_id
-    ));
-    assert_eq!(
-        features[3].dependencies.as_slice(),
-        vec![FeatureId::mint("synthetic:test:id#base").expect("identity grammar")]
+        features[3].role,
+        Role::Extrude(Profile::Record("native-alias".into()))
     );
 }
 
 #[test]
 fn decode_binds_multiple_sketch_history_nodes_by_exact_name() {
-    use cadmpeg_ir::features::profiles::{PathRef, PlanarProfileRef};
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::ops::swept::SweepSection;
+    use cadmpeg_ir::design::selection::{PickTarget, Picks};
     let mut source = sldprt_with_nested_nurbs_sketches(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords><Sketch Name="feature input spline sketch" Type="Sketch" id="21"/><Sketch Name="feature input rational spline sketch" Type="Sketch" id="22"/><Sweep Name="Pipe" Type="Sweep" id="23" Profile="21" Path="22" Operation="NewBody"/></Keywords>"#,
-    ));
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", br#"<Keywords><Sketch Name="feature input spline sketch" Type="Sketch" id="21"/><Sketch Name="feature input rational spline sketch" Type="Sketch" id="22"/><Sweep Name="Pipe" Type="Sweep" id="23" Profile="21" Path="22" Operation="NewBody"/></Keywords>"#));
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let bound = decoded
-        .ir()
-        .model
+    let design = &decoded.ir().design;
+    let bound = design
         .features
         .iter()
-        .filter_map(|feature| match feature.evaluation.definition() {
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch)),
-            }) => Some(sketch.clone()),
+        .filter_map(|feature| match &feature.definition.operation {
+            FeatureOperation::Sketch(sketch) => Some(sketch),
             _ => None,
         })
         .collect::<Vec<_>>();
     assert_eq!(bound.len(), 2);
-    let sweep = decoded
-        .ir()
-        .model
+    let sweep = design
         .features
         .iter()
-        .find_map(|feature| match feature.evaluation.definition() {
-            FeatureDefinition::Operation(FeatureOperation::Sweep {
-                shape,
-                path: Some(PathRef::Sketch(path)),
-                ..
-            }) => match (shape.referenced_profile(),) {
-                (Some(PlanarProfileRef::Sketch(profile)),) => Some((profile, path)),
-                _ => None,
-            },
-            _ => None,
-        })
-        .expect("bound sweep");
-    assert_ne!(sweep.0, sweep.1);
-    assert!(bound.contains(sweep.0) && bound.contains(sweep.1));
+        .find(|feature| feature.name.as_deref() == Some("Pipe"))
+        .unwrap();
+    let FeatureOperation::Sweep(sweep) = &sweep.definition.operation else {
+        panic!("sweep")
+    };
+    let SweepSection::Profile(section) = &sweep.section else {
+        panic!("profile")
+    };
+    let Picks::Named(profile) = &section.picks else {
+        panic!("named profile")
+    };
+    let Picks::Named(path) = &sweep.path.picks else {
+        panic!("named path")
+    };
+    let [profile] = profile.as_slice() else {
+        panic!("one profile")
+    };
+    let [path] = path.as_slice() else {
+        panic!("one path")
+    };
+    let (PickTarget::Sketch(profile), PickTarget::Sketch(path)) = (&profile.target, &path.target)
+    else {
+        panic!("sketches")
+    };
+    assert_ne!(profile, path);
+    assert!(bound.contains(&profile) && bound.contains(&path));
     let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir(), Vec::new()).expect("validate the neutral model");
+        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:?}", validation.findings);
 }
 
 #[test]
 fn decode_does_not_bind_duplicate_sketch_names_by_order() {
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+    use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 
     let mut source = sldprt_with_body(&triangle_body());
     let mut payload = resolved_features_payload(&[1, 1]);
@@ -687,20 +696,29 @@ fn decode_does_not_bind_duplicate_sketch_names_by_order() {
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    assert_eq!(decoded.ir().model.sketches.len(), 2);
-    assert!(decoded.ir().model.features.iter().all(|feature| matches!(
-        feature.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Sketch {
-            sketch: cadmpeg_ir::features::SketchFeatureBinding::Unresolved
-                | cadmpeg_ir::features::SketchFeatureBinding::Planar(None),
-            ..
+    assert_eq!(decoded.ir().design.sketches.len(), 2);
+    let features = decoded
+        .ir()
+        .design
+        .features
+        .iter()
+        .filter(|feature| {
+            feature.name.as_deref() == Some("Duplicate") && feature.native_ref.is_some()
         })
+        .collect::<Vec<_>>();
+    assert_eq!(features.len(), 2);
+    assert!(features.iter().all(|feature| matches!(
+        feature.definition.operation,
+        FeatureOperation::Unresolved {
+            family: OperationFamily::Sketch,
+            ..
+        }
     )));
 }
 
 #[test]
 fn decode_distinguishes_full_circle_sketch_geometry() {
-    use cadmpeg_ir::sketches::SketchGeometryDefinition;
+    use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
 
     let decoded = SldprtCodec
         .decode(
@@ -708,22 +726,21 @@ fn decode_distinguishes_full_circle_sketch_geometry() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    assert_eq!(decoded.ir().model.sketches[0].profiles[0].len(), 1);
-    assert!(matches!(
-        (decoded.ir().model.sketch_entities[0].geometry).definition(),
-        SketchGeometryDefinition::Circle {
-            center,
-            radius: actual_radius,
-        } if *center == cadmpeg_ir::math::Point2 { u: 0.0, v: 0.0 }
-            && actual_radius.get() == 1000.0
-    ));
+    assert!(decoded
+        .ir()
+        .design
+        .sketch_entities
+        .iter()
+        .any(|entity| matches!(
+            &entity.definition,
+            EntityDefinition::Free(PlanarCurve::Circle { center, radius })
+                if center.get() == cadmpeg_ir::math::Point2::new(0.0, 0.0) && radius.get() == 1000.0
+        )));
 }
 
 #[test]
 fn decode_projects_full_ellipse_sketch_geometry() {
-    use cadmpeg_ir::sketches::SketchGeometryDefinition;
-
-    const EPS_ELLIPSE_ANGLE: f64 = 1.0e-12;
+    use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
 
     let decoded = SldprtCodec
         .decode(
@@ -731,21 +748,24 @@ fn decode_projects_full_ellipse_sketch_geometry() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    assert!(matches!(
-        decoded.ir().model.sketch_entities[0].geometry.definition(),
-        SketchGeometryDefinition::Ellipse {
-            center,
-            major_angle: value,
-            radii,
-            bounds: None,
-        } if *center == cadmpeg_ir::math::Point2 { u: 0.0, v: 0.0 }
-            && ((value.get() - std::f64::consts::FRAC_PI_2).abs() < EPS_ELLIPSE_ANGLE) && radii.major().get() == 2000.0 && radii.minor().get() == 1000.0
-    ));
+    assert!(decoded
+        .ir()
+        .design
+        .sketch_entities
+        .iter()
+        .any(|entity| matches!(
+            &entity.definition,
+            EntityDefinition::Free(PlanarCurve::Ellipse { center, major, radii, range: None })
+                if center.get() == cadmpeg_ir::math::Point2::new(0.0, 0.0)
+                    && major.get()[0].abs() < 1.0e-12
+                    && (major.get()[1] - 1.0).abs() < 1.0e-12
+                    && radii[0].get() == 2000.0 && radii[1].get() == 1000.0
+        )));
 }
 
 #[test]
 fn decode_projects_non_rational_and_rational_nurbs_sketch_geometry() {
-    use cadmpeg_ir::sketches::SketchGeometryDefinition;
+    use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
 
     let decoded = SldprtCodec
         .decode(
@@ -755,11 +775,11 @@ fn decode_projects_non_rational_and_rational_nurbs_sketch_geometry() {
         .unwrap();
     let splines = decoded
         .ir()
-        .model
+        .design
         .sketch_entities
         .iter()
-        .filter_map(|entity| match entity.geometry.definition() {
-            SketchGeometryDefinition::Nurbs { curve } => Some(curve),
+        .filter_map(|entity| match &entity.definition {
+            EntityDefinition::Free(PlanarCurve::Nurbs(curve)) => Some(curve),
             _ => None,
         })
         .collect::<Vec<_>>();
@@ -774,140 +794,4 @@ fn decode_projects_non_rational_and_rational_nurbs_sketch_geometry() {
     assert!(splines
         .iter()
         .any(|curve| curve.pole_rows().weights() == Some(vec![1.0, 0.5, 1.0])));
-}
-
-/// A sketch feature bound to `sketch`, and an extrusion whose profile names it.
-fn bound_sketch_and_consumer(
-    sketch: &cadmpeg_ir::sketches::SketchId,
-) -> Vec<cadmpeg_ir::features::Feature> {
-    use std::collections::BTreeMap;
-
-    use cadmpeg_ir::features::extents::{ExtrudeExtent, ExtrudeSide, LinearTermination};
-    use cadmpeg_ir::features::operation_settings::BooleanOp;
-    use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureId, FeatureOperation};
-
-    let neutral = |id: &str, native_ref: &str, definition| cadmpeg_ir::features::Feature {
-        product_definition: None,
-        id: FeatureId::mint(id).expect("identity grammar"),
-        ordinal: 0,
-        name: None,
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            definition,
-        ),
-        native_ref: Some(native_ref.into()),
-    };
-    vec![
-        neutral(
-            "synthetic:test:id#sketch-feature",
-            "native-sketch",
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch.clone())),
-            }),
-        ),
-        neutral(
-            "synthetic:test:id#consumer",
-            "native-consumer",
-            FeatureDefinition::Operation(FeatureOperation::Extrude {
-                profile: ProfileRef::Planar(PlanarProfileRef::Feature(
-                    FeatureId::mint("synthetic:test:id#sketch-feature").expect("identity grammar"),
-                )),
-                direction: cadmpeg_ir::features::extents::ExtrudeDirection::ProfileNormal {},
-                start: cadmpeg_ir::features::extents::ExtrudeStart::ProfilePlane {},
-                extent: ExtrudeExtent::OneSided {
-                    side: ExtrudeSide {
-                        termination: LinearTermination::Unresolved {},
-                        draft: None,
-                    },
-                },
-                op: BooleanOp::Join,
-                solid: None,
-                face_maker: None,
-                inner_wire_taper: None,
-                length_along_profile_normal: None,
-                allow_multi_profile_faces: None,
-            }),
-        ),
-    ]
-}
-
-fn sketch_with_profiles(
-    id: &cadmpeg_ir::sketches::SketchId,
-    profiles: Vec<Vec<cadmpeg_ir::sketches::SketchEntityUse>>,
-) -> cadmpeg_ir::sketches::Sketch {
-    use cadmpeg_ir::math::{Point3, Vector3};
-
-    cadmpeg_ir::sketches::Sketch {
-        id: id.clone(),
-        name: Some("Profile".into()),
-        configuration: None,
-        visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::try_from(profiles).unwrap(),
-        native_ref: None,
-    }
-}
-
-#[test]
-fn feature_profile_takes_the_profiled_sketch_of_its_bound_sketch_feature() {
-    use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureId, FeatureOperation};
-    use cadmpeg_ir::sketches::{SketchEntityId, SketchEntityUse, SketchId};
-
-    let sketch_id = SketchId::mint("synthetic:test:id#sketch").unwrap();
-    let sketch = sketch_with_profiles(
-        &sketch_id,
-        vec![vec![SketchEntityUse {
-            entity: SketchEntityId::mint("synthetic:test:id#sketch:circle").unwrap(),
-            reversed: false,
-        }]],
-    );
-    let mut features = bound_sketch_and_consumer(&sketch_id);
-
-    crate::history::bind::bind_bound_sketch_profiles(&mut features, &[sketch]);
-
-    assert!(matches!(
-        features[1].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Extrude {
-            profile: ProfileRef::Planar(PlanarProfileRef::Sketch(id)),
-            ..
-        }) if id == &sketch_id
-    ));
-    assert_eq!(
-        features[1].dependencies.as_slice(),
-        vec![FeatureId::mint("synthetic:test:id#sketch-feature").expect("identity grammar")]
-    );
-}
-
-#[test]
-fn feature_profile_keeps_the_feature_when_the_bound_sketch_has_no_profile() {
-    use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-    use cadmpeg_ir::sketches::SketchId;
-
-    let sketch_id = SketchId::mint("synthetic:test:id#sketch").unwrap();
-    let open = sketch_with_profiles(&sketch_id, Vec::new());
-    let mut features = bound_sketch_and_consumer(&sketch_id);
-
-    crate::history::bind::bind_bound_sketch_profiles(&mut features, &[open]);
-
-    assert!(matches!(
-        features[1].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Extrude {
-            profile: ProfileRef::Planar(PlanarProfileRef::Feature(_)),
-            ..
-        })
-    ));
-    assert!(features[1].dependencies.as_slice().is_empty());
 }

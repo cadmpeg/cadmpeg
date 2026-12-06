@@ -2,19 +2,21 @@
 //! Component occurrences from the `NeuAsmSld` component table
 //! ([spec §9](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/creo_prt.md#9-assembly-component-table)).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::products::{
+    ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
+};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, GivenUpRecord, Part};
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
-use crate::assembly::{Member, MemberTable, MemberTableStop, RowFault};
+use crate::assembly::{Member, MemberKind, MemberTable, MemberTableStop, RowFault};
 use crate::container::ContainerScan;
 use crate::loss::CreoLossCode;
 
@@ -69,10 +71,18 @@ pub(super) fn transfer_assembly_members(
     let mut unresolved_placements = Vec::new();
     let mut unresolved_references = 0_usize;
     let mut transferred = 0_usize;
-    for (row, member) in table.members.iter().enumerate() {
+    let mut identifiers = BTreeSet::new();
+    for member in &table.members {
+        // The component identifier, with the row's offset where an earlier
+        // row stores the same one.
+        let key = if identifiers.insert(member.id) {
+            format!("member-{}", member.id)
+        } else {
+            format!("member-{}@{}", member.id, member.offset)
+        };
         let id = crate::identity::compose_checked::<OccurrenceId>(
             &crate::identity::MODEL_OCCURRENCE,
-            format_args!("member-{row}"),
+            &key,
         )?;
         let Some(transform) = member_transform(&member.frame) else {
             unresolved_placements.push(id);
@@ -87,18 +97,22 @@ pub(super) fn transfer_assembly_members(
             None => {
                 let definition = crate::identity::compose_checked::<ProductDefinitionId>(
                     &crate::identity::MODEL_PRODUCT_DEFINITION,
-                    format_args!("member-{row}"),
+                    &key,
                 )?;
                 ctx.charge_entities(1, "admit Creo assembly member definitions")?;
                 let mut external = ProductDefinition::new(
                     definition.clone(),
-                    Storage::External(
-                        document
-                            .as_ref()
-                            .map_or_else(ExternalDocument::default, ExternalDocument::path),
-                    ),
+                    Storage::External(ExternalDocument::default().with_object(&member.name)),
                 );
                 external.source_name = Some(member.name.clone());
+                external.kind = match member.kind {
+                    MemberKind::Assembly => Some(ProductDefinitionKind::Assembly),
+                    MemberKind::Part => Some(ProductDefinitionKind::Part),
+                    MemberKind::Other(_) => None,
+                };
+                if document.is_none() {
+                    external.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+                }
                 definitions.push(external);
                 if let Some(path) = &document {
                     external_documents.insert(path.clone(), definition.clone());
@@ -122,7 +136,6 @@ pub(super) fn transfer_assembly_members(
         ctx.charge_entities(1, "admit Creo assembly member occurrences")?;
         let mut occurrence = Occurrence::new(id.clone(), prototype, Some(transform));
         occurrence.name = Some(member.name.clone());
-        occurrence.native_ref = Some(member_record(member));
         source_carriers.admit_occurrence(ir, occurrence)?;
         owned.push(id);
         transferred += 1;
@@ -292,17 +305,10 @@ pub(super) fn give_up_unread_tables(
     Ok(given_up)
 }
 
-/// The native address of a component row.
-fn member_record(member: &Member) -> String {
-    format!("NeuAsmSld:members:{}", member.id)
-}
-
-/// The child model file a row names: the model name with the extension its
-/// type selects. A family name that differs from the model name names a
-/// family-table instance, which the row does not resolve to a file.
+/// Key the generic model by its type and name; family instances remain unresolved.
 fn member_document(member: &Member) -> Option<String> {
-    let extension = member.kind.extension()?;
-    (member.name == member.family_name).then(|| format!("{}.{extension}", member.name))
+    let kind = member.kind.extension()?;
+    (member.name == member.family_name).then(|| format!("{kind}:{}", member.name))
 }
 
 /// The placement whose columns are the child axes and origin.

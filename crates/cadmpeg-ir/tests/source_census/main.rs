@@ -34,36 +34,6 @@ const HAND_IMPL_NULL_REFUSALS: &[(&str, &str, &str, &str)] = &[
         "PolygonalSurfaceWire",
     ),
     (
-        "crates/cadmpeg-ir/src/features/sweeps.rs",
-        "SweepCircularRegion",
-        "wall_thickness",
-        "SweepCircularRegionWire",
-    ),
-    (
-        "crates/cadmpeg-ir/src/features/tree.rs",
-        "TreeChildren",
-        "active_child",
-        "TreeChildrenWire",
-    ),
-    (
-        "crates/cadmpeg-ir/src/features/holes.rs",
-        "HoleShape",
-        "exit_kind",
-        "HoleShapeWire",
-    ),
-    (
-        "crates/cadmpeg-ir/src/features/holes.rs",
-        "HoleShape",
-        "diameter",
-        "HoleShapeWire",
-    ),
-    (
-        "crates/cadmpeg-ir/src/features/replace_face.rs",
-        "ReplaceFaceOperands",
-        "tangent_chain",
-        "ReplaceFaceOperandsWire",
-    ),
-    (
         "crates/cadmpeg-ir/src/geometry/procedural_curves.rs",
         "ProceduralCurveDefinition",
         "cache",
@@ -90,6 +60,12 @@ const HAND_IMPL_NULL_REFUSALS: &[(&str, &str, &str, &str)] = &[
     (
         "crates/cadmpeg-ir/src/geometry/procedural_curves.rs",
         "ProceduralCurveDefinition",
+        "asm",
+        "ProceduralCurveDefinitionWire::Intersection",
+    ),
+    (
+        "crates/cadmpeg-ir/src/geometry/procedural_curves.rs",
+        "ProceduralCurveDefinition",
         "cache",
         "ProceduralCurveDefinitionWire::Intersection",
     ),
@@ -104,6 +80,12 @@ const HAND_IMPL_NULL_REFUSALS: &[(&str, &str, &str, &str)] = &[
         "ProceduralCurveDefinition",
         "cache",
         "ProceduralCurveDefinitionWire::TolerantIntersection",
+    ),
+    (
+        "crates/cadmpeg-ir/src/geometry/procedural_curves.rs",
+        "ProceduralCurveDefinition",
+        "fit_tolerance",
+        "ProceduralCurveDefinitionWire::SurfaceCurve",
     ),
     (
         "crates/cadmpeg-ir/src/geometry/procedural_curves.rs",
@@ -166,40 +148,10 @@ const HAND_IMPL_NULL_REFUSALS: &[(&str, &str, &str, &str)] = &[
         "CadIrReadWire",
     ),
     (
-        "crates/cadmpeg-ir/src/features.rs",
-        "Feature",
-        "name",
-        "FeatureReadWire",
-    ),
-    (
-        "crates/cadmpeg-ir/src/features.rs",
-        "Feature",
-        "suppressed",
-        "FeatureReadWire",
-    ),
-    (
-        "crates/cadmpeg-ir/src/features.rs",
-        "Feature",
-        "source_tag",
-        "FeatureReadWire",
-    ),
-    (
-        "crates/cadmpeg-ir/src/features.rs",
-        "Feature",
-        "source_text",
-        "FeatureReadWire",
-    ),
-    (
-        "crates/cadmpeg-ir/src/features.rs",
-        "Feature",
-        "native_ref",
-        "FeatureReadWire",
-    ),
-    (
-        "crates/cadmpeg-ir/src/features.rs",
-        "Feature",
-        "product_definition",
-        "FeatureReadWire",
+        "crates/cadmpeg-ir/src/provenance.rs",
+        "Provenance",
+        "offset",
+        "AnnotationProvenanceWire",
     ),
     (
         "crates/cadmpeg-ir/src/provenance.rs",
@@ -218,6 +170,18 @@ const HAND_IMPL_NULL_REFUSALS: &[(&str, &str, &str, &str)] = &[
         "FaceSidedness",
         "containment",
         "FaceSidednessWire",
+    ),
+    (
+        "crates/cadmpeg-ir/src/pmi.rs",
+        "TextStyle",
+        "font_family",
+        "TextStyleWire",
+    ),
+    (
+        "crates/cadmpeg-ir/src/pmi.rs",
+        "TextStyle",
+        "height",
+        "TextStyleWire",
     ),
 ];
 

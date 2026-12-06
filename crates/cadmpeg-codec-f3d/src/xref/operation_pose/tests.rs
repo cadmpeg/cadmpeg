@@ -239,9 +239,10 @@ fn model() -> (cadmpeg_ir::CadIr, BTreeMap<String, OperationPose>) {
             transform: Some(Transform::identity()),
             suppressed: None,
             visible: None,
+            representation: None,
             overrides: Vec::new(),
             name: None,
-            native_ref: Some(key.clone()),
+            native_ref: cadmpeg_ir::native::native_record_id(key.clone()),
         });
     }
     let body = frame(6, true);
@@ -605,7 +606,7 @@ fn operation_pose_conflict_preserves_an_independent_sibling_pose() {
     let mut sibling = ir.model.occurrences[0].clone();
     sibling.id = "f3d:model:occurrence#sibling".try_into().unwrap();
     let key = "f3d:xref:reference#1-occurrence-0".to_owned();
-    sibling.native_ref = Some(key.clone());
+    sibling.native_ref = cadmpeg_ir::native::native_record_id(key.clone());
     ir.model.occurrences.push(sibling);
     let pose = poses.values().next().unwrap().clone();
     poses.insert(key.clone(), pose);

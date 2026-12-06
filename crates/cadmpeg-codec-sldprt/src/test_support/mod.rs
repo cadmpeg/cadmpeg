@@ -120,7 +120,7 @@ pub(crate) fn plan_fixture_with_native_envelope(
     input: EncodeInput<'_>,
     request: TargetRequest<'_>,
 ) -> Result<cadmpeg_ir::codec::write::ExportPlan, EncodeError> {
-    let (ir, fidelity) = fixture_native_envelope_context(input).map_err(EncodeError::Backend)?;
+    let (ir, fidelity) = fixture_native_envelope_context(input).unwrap();
     SldprtCodec.plan(EncodeInput::new(&ir, Some(&fidelity)).with_target(request))
 }
 
@@ -308,7 +308,7 @@ pub(crate) fn write_in_native_envelope(
     let ctx = cadmpeg_core::decode::DecodeContext::new(
         &arena,
         &policy,
-        cadmpeg_core::decode::DecodeDepth::Full,
+        cadmpeg_core::decode::DecodeDepth::Design,
     );
     write_records(&ir, &fidelity, &records, &ctx, writer)
 }
@@ -382,7 +382,9 @@ pub(crate) mod appearance;
 pub(crate) mod cadir;
 pub(crate) mod carchive;
 pub(crate) mod container;
+pub(crate) mod datums;
 pub(crate) mod history;
+pub(crate) mod hops;
 pub(crate) mod ir;
 pub(crate) mod native;
 pub(crate) mod nist;

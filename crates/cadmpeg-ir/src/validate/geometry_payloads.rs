@@ -200,7 +200,7 @@ fn triangle_group_state_error(
 
 /// The first rule of part 10 that what a tessellation is breaks: a `Body`
 /// mesh names a body and faces of it; a `Display` or `Definition` mesh names a
-/// definition whose storage is not `External`; a `Pmi` mesh names a
+/// definition whose storage is not `External`; a `Presentation` mesh names a
 /// presentation annotation; an `Unresolved` mesh states no `state`.
 fn meshed_error(
     mesh: &crate::tessellation::Tessellation,
@@ -236,15 +236,12 @@ fn meshed_error(
                 Some(_) => None,
             }
         }
-        Meshed::Pmi { pmi: annotation } => match pmi.get(annotation.as_str()) {
-            None => Some("references a missing tessellation PMI annotation"),
+        Meshed::Presentation { presentation } => match pmi.get(presentation.as_str()) {
+            None => Some("references a missing presentation"),
             Some(found)
-                if !matches!(
-                    found.definition,
-                    crate::pmi::PmiDefinition::Presentation { .. }
-                ) =>
+                if !matches!(found.definition, crate::pmi::PmiDefinition::Presentation(_)) =>
             {
-                Some("references a tessellation PMI annotation that is not a presentation")
+                Some("references a PMI annotation that is not a presentation")
             }
             Some(_) => None,
         },

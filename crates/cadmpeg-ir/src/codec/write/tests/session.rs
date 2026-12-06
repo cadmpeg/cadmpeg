@@ -14,7 +14,7 @@ struct DroppedRefusal {
 impl EncoderBackend for DroppedRefusal {
     const FORMAT: FormatId = FormatId::new("cadir");
     const NAME: &'static str = "CADIR";
-    const REQUEST: DecodeDepth = DecodeDepth::Full;
+    const REQUEST: DecodeDepth = DecodeDepth::Design;
     const REUSES_SOURCE: bool = false;
     type Target = DialectFree;
     const TARGET: DialectFree = DialectFree;
@@ -91,7 +91,7 @@ fn geometry_output_reports_stale_current_state() {
     use crate::design::scope::DesignScope;
     use std::collections::{BTreeMap, BTreeSet};
 
-    let feature = crate::features::FeatureId::mint("test:design:feature#stale").unwrap();
+    let feature = crate::design::ids::FeatureId::mint("test:design:feature#stale").unwrap();
     let mut ir = unit_cube().unwrap();
     let body = ir.geometry.bodies[0].id.clone();
     ir.design.scopes.push(DesignScope {

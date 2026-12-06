@@ -114,8 +114,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                 // Past the projection, the decoder cannot tell a source defect
                 // from a form it does not decode.
                 cause = Cause::Undecoded;
-                let report =
-                    cadmpeg_ir::validate::validate_neutral_for_decode(ctx, &candidate, Vec::new())?;
+                let report = cadmpeg_ir::validate::validate_neutral_for_decode(ctx, &candidate)?;
                 candidate
                     .model
                     .product_definitions

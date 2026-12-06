@@ -8,22 +8,18 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{Construction, ConstructionInput, InputReference};
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
     DefiningRole, EntityDefinition, EntityForm, EntityRole, Planar, PlanarCurve, Sketch,
     SketchEntity, SketchPlane, SketchSolve,
 };
 use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
-use cadmpeg_ir::features::FeatureOperation as LegacyOperation;
 use cadmpeg_ir::math::{portable::Portable, Point2};
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::units::FinitePoint2;
 use cadmpeg_ir::CadIr;
 
-#[cfg(test)]
-use cadmpeg_ir::sketches::{SketchEntity as LegacyEntity, SketchGeometryDefinition as Geometry};
-
-#[cfg(test)]
-mod constraints;
+use crate::feature::node::NodeKind;
 
 /// Curve ends by sketch, endpoint record and placement.
 type EndpointRoles<'a> =
@@ -32,8 +28,13 @@ type EndpointRoles<'a> =
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
-    reads: &crate::sketch::read::SketchReads,
+    reads: super::Reads<'_>,
 ) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, CodecError> {
+    let super::Reads {
+        sketches: reads,
+        nodes,
+        ..
+    } = reads;
     let mut losses = Vec::new();
     let roles = endpoint_roles(&reads.entities);
     let stored_points = unique_index(reads.entities.iter().filter_map(|entity| {
@@ -48,13 +49,16 @@ pub(super) fn project(
         .map(|entity| entity.id.clone())
         .collect::<HashSet<_>>();
     let tolerance = ir.tolerances.linear.get();
-    for feature in &ir.model.features {
-        let (id, block) = match feature.evaluation.definition().operation() {
-            LegacyOperation::Sketch { sketch } => (sketch.id(), false),
-            LegacyOperation::SketchBlockDefinition { sketch } => (sketch.as_ref(), true),
-            _ => continue,
-        };
-        let Some(source) = id.and_then(|id| reads.sketches.iter().find(|item| &item.id == id))
+    for (source, partial) in reads
+        .sketches
+        .iter()
+        .map(|s| (s, false))
+        .chain(reads.partial_sketches.iter().map(|s| (s, true)))
+    {
+        let Some(node) = nodes
+            .nodes
+            .iter()
+            .find(|node| node.id == source.owner && node.kind == NodeKind::Sketch)
         else {
             continue;
         };
@@ -62,52 +66,67 @@ pub(super) fn project(
             .design
             .features
             .iter_mut()
-            .find(|item| item.id == feature.id)
+            .find(|item| item.id == source.owner)
         else {
             continue;
         };
         ctx.charge_entities(1, "project Inventor v11 sketch")?;
-        let (inputs, resolved) = match source.frame.clone() {
-            Some(frame) => (Vec::new(), Some(frame)),
-            None => (
-                vec![ConstructionInput {
+        let frame = source
+            .frame
+            .clone()
+            .filter(|frame| frame.is_orthonormal(&ir.tolerances));
+        if source.frame.is_some() && frame.is_none() {
+            losses.push(
+                crate::loss::InventorLossCode::FeatureDesignOperationNative.note(format!(
+                    "Feature {} has an incomplete operation: its sketch {}.",
+                    source.owner,
+                    super::AXES_REFUSED
+                )),
+            );
+        }
+        ir.design.sketches.push(Sketch {
+            id: source.id.clone(),
+            owner: source.owner.clone(),
+            name: source.name.clone(),
+            plane: SketchPlane::Placed(Box::new(Construction {
+                inputs: vec![ConstructionInput {
                     role: None,
                     reference: Some(InputReference::Picks(Selection {
-                        at: Anchor::Input,
+                        at: if node.placed {
+                            Anchor::Input
+                        } else {
+                            Anchor::Current
+                        },
                         picks: Picks::Unread,
                         native: None,
                     })),
                     value: None,
                     reversed: None,
                 }],
-                None,
-            ),
-        };
-        ir.design.sketches.push(Sketch {
-            id: source.id.clone(),
-            owner: feature.id.clone(),
-            name: source.name.clone(),
-            plane: if block {
-                SketchPlane::Block
-            } else {
-                SketchPlane::Placed(Box::new(Construction {
-                    inputs,
-                    after: Vec::new(),
-                    solution: None,
-                    mode: None,
-                    resolved,
-                    resolved_in: BTreeMap::default(),
-                }))
-            },
+                after: Vec::new(),
+                solution: None,
+                mode: None,
+                resolved: frame,
+                resolved_in: BTreeMap::default(),
+            })),
             solve: SketchSolve {
                 state: None,
                 status: EvaluationStatus::Current,
             },
             native_options: BTreeMap::default(),
             source_settings: BTreeMap::default(),
-            native_ref: source.native_ref.clone(),
+            native_ref: source.native_ref.clone().and_then(native_record_id),
         });
         target.definition.operation = FeatureOperation::Sketch(source.id.clone());
+        if partial {
+            target.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+            losses.push(
+                crate::loss::InventorLossCode::FeatureDesignOperationNative.note(format!(
+                    "Feature {} has sketch members that are not stated.",
+                    source.owner
+                )),
+            );
+        }
         for entity in reads
             .entities
             .iter()
@@ -150,7 +169,7 @@ pub(super) fn project(
                 native: None,
                 native_options: BTreeMap::default(),
                 source_settings: BTreeMap::default(),
-                native_ref: entity.native_ref.clone(),
+                native_ref: entity.native_ref.clone().and_then(native_record_id),
             });
         }
         for (&(native, _), candidates) in roles.get(&source.id).into_iter().flatten() {
@@ -180,7 +199,7 @@ pub(super) fn project(
                 native: None,
                 native_options: BTreeMap::default(),
                 source_settings: BTreeMap::default(),
-                native_ref: Some(native.to_owned()),
+                native_ref: native_record_id(native.to_owned()),
             });
         }
         for constraint in reads
