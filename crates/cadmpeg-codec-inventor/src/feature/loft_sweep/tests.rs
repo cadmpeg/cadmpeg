@@ -76,6 +76,37 @@ fn retained_features_report_unresolved_construction_controls_by_family() {
     .is_empty());
 }
 
+#[test]
+fn decoded_sweeps_report_native_paths_separately_from_native_controls() {
+    use crate::feature::maps::ProfileRead;
+    use crate::feature::operation::BodyBoolean;
+    use crate::feature::operation::{Operation, PathRead};
+    use cadmpeg_ir::design::ids::SketchEntityId;
+
+    let sweep = |path: PathRead| Operation::Sweep {
+        profile: ProfileRead::Native("test:pmdc:profile#section".to_owned()),
+        path,
+        op: BodyBoolean::NewBody,
+    };
+    let operations = [
+        sweep(PathRead::Native("test:pmdc:path#first".to_owned())),
+        sweep(PathRead::Native("test:pmdc:path#second".to_owned())),
+        sweep(PathRead::Curves {
+            curves: vec![SketchEntityId::mint("test:design:entity#curve").expect("entity")],
+        }),
+    ];
+    let losses = native_path_losses(&operations);
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        crate::loss::InventorLossCode::FeatureSweepPathNative.kind()
+    );
+    assert!(losses[0]
+        .message
+        .starts_with("Retained 2 native Inventor sweep path"));
+    assert!(native_path_losses(&operations[2..]).is_empty());
+}
+
 fn header(version: u8) -> Vec<u8> {
     let stamps: &[i32] = match version {
         15..=22 => &[],

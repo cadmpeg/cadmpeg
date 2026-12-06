@@ -224,6 +224,7 @@ pub(crate) enum Operation {
     Sweep {
         profile: ProfileRead,
         path: PathRead,
+        op: BodyBoolean,
     },
     Loft {
         sections: Vec<ProfileRead>,

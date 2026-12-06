@@ -76,6 +76,7 @@ fn loft_and_sweep_defaults_do_not_state_source_controls() {
         .source_settings
         .contains_key(&cadmpeg_ir::codec_name!("inventor:linearize")));
     let FeatureOperation::Sweep(sweep) = admit(&operation::Operation::Sweep {
+        op: crate::feature::operation::BodyBoolean::NewBody,
         profile: native_profile(PROFILE_NAME),
         path: operation::PathRead::Native("inventor:pmdc:path#synthetic".to_owned()),
     }) else {
