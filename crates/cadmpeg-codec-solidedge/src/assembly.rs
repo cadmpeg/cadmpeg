@@ -367,7 +367,18 @@ pub(crate) fn project<'a>(
     let Some(cluster) = Cluster::parse(cluster.window(), &map) else {
         return Ok(());
     };
-    let Some(listing) = listing(&cluster, &types) else {
+    let sites = cluster
+        .objects()
+        .filter(|object| types.class_name(object.form, object.flags) == Some(SITE_CLASS))
+        .count();
+    let listing = listing(&cluster, &types);
+    if sites > 0 && listing.as_ref().is_none_or(|listing| listing.declared == 0) {
+        losses.push(SolidEdgeLossCode::AssemblyOccurrenceUnread.note(format!(
+            "the cluster holds {sites} site object(s), but the references collection states no \
+             occurrences or does not read; no occurrences are transferred"
+        )));
+    }
+    let Some(listing) = listing else {
         return Ok(());
     };
     if listing.ids.len() < listing.declared {

@@ -409,3 +409,32 @@ fn a_path_count_past_the_stream_reads_no_path() {
     bytes[base + file_moniker_extension::PATH_BYTES..][..4].copy_from_slice(&count.to_le_bytes());
     assert!(super::unicode_path(&bytes, 0).is_none());
 }
+
+#[test]
+fn sites_without_declared_occurrences_charge_a_warning() {
+    let result = decode(assembly_document(&[], &[], &[site()]));
+    assert!(occurrences(&result).is_empty());
+    let losses: Vec<_> = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code.local_code() == "assembly.occurrence-unread")
+        .collect();
+    assert_eq!(losses.len(), 1);
+    assert_eq!(losses[0].severity, cadmpeg_ir::report::Severity::Warning);
+    assert!(losses[0].message.contains("1 site object(s)"));
+}
+
+#[test]
+fn each_unresolved_occurrence_charges_its_native_identifier() {
+    let result = decode(assembly_document(&[99, 100], &[], &[site()]));
+    assert!(occurrences(&result).is_empty());
+    assert_eq!(count(&result, "assembly.occurrence-unread"), 2);
+    for id in ["0x63", "0x64"] {
+        assert!(result.report().losses.iter().any(|loss| {
+            loss.code.local_code() == "assembly.occurrence-unread"
+                && loss.message.contains(id)
+                && loss.message.contains("the object is not in the cluster")
+        }));
+    }
+}
