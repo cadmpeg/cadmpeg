@@ -1565,6 +1565,7 @@ fn closed_edge_start(
     let [low, high] = carrier
         .parameter_range
         .map_or(domain, cadmpeg_ir::units::FiniteVector::get);
+    let [low, high] = [low.min(high), low.max(high)];
     if carrier.parameter_range.is_some() {
         let full = match geometry {
             SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_) => {
@@ -11861,3 +11862,6 @@ mod face_color_tests;
 
 #[cfg(test)]
 mod approximation_loss_tests;
+
+#[cfg(test)]
+mod ring_admission_tests;
