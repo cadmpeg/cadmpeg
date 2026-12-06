@@ -207,7 +207,7 @@ pub(super) fn decode(
 
 impl<'a> Reader<'a> {
     fn record(&self, id: u64) -> Option<&'a RawRecord> {
-        self.exchange.records().get(&id)
+        self.exchange.records().get(id)
     }
 
     /// Whether the record states every attribute of its type. One that does
@@ -1021,12 +1021,12 @@ struct Projection {
 impl Camera {
     fn read(exchange: &Exchange, image: u64) -> Option<Self> {
         let reference = |id: u64, entity: &str, index: usize| {
-            let record = exchange.records().get(&id)?;
+            let record = exchange.records().get(id)?;
             named_parameter(record, entity, index)?.reference()
         };
-        let simple = exchange.records().get(&image)?.simple_name().is_some();
+        let simple = exchange.records().get(image)?.simple_name().is_some();
         let (usage, image) = if simple {
-            let item = exchange.records().get(&image)?;
+            let item = exchange.records().get(image)?;
             let reference = |index| item.parameter(index)?.reference();
             (reference(1)?, reference(2)?)
         } else {
@@ -1047,7 +1047,7 @@ impl Camera {
                 projection: None,
             });
         }
-        let model_record = exchange.records().get(&model)?;
+        let model_record = exchange.records().get(model)?;
         let simple = model_record.simple_name();
         let own = |entity: &str, index: usize| match simple {
             Some(name) => model_record.parameter(index).filter(|_| name == entity),
@@ -1065,7 +1065,7 @@ impl Camera {
                 (parameter(0)?, parameter(1)?)
             }
         };
-        let volume = exchange.records().get(&volume.reference()?)?;
+        let volume = exchange.records().get(volume.reference()?)?;
         if volume.simple_name() != Some("VIEW_VOLUME") {
             return None;
         }
@@ -1118,7 +1118,7 @@ struct PlanarBox {
 
 impl PlanarBox {
     fn read(exchange: &Exchange, id: u64) -> Option<Self> {
-        let partial = exchange.records().get(&id)?.partial("PLANAR_BOX")?;
+        let partial = exchange.records().get(id)?.partial("PLANAR_BOX")?;
         match partial.parameters.as_slice() {
             [_, width, height, placement, ..] => Some(Self {
                 width: width.typed_number()?,
@@ -1138,7 +1138,7 @@ fn is_first_axis([along, off]: [f64; 2]) -> bool {
 
 /// An `AXIS2_PLACEMENT_2D` with its origin scaled by `unit`.
 fn placement2(exchange: &Exchange, id: u64, unit: f64) -> Option<Placement2> {
-    let partial = exchange.records().get(&id)?.partial("AXIS2_PLACEMENT_2D")?;
+    let partial = exchange.records().get(id)?.partial("AXIS2_PLACEMENT_2D")?;
     let origin = curves::point(exchange, partial.parameters.get(1)?.reference()?, unit)?;
     let x_axis = match partial.parameters.get(2) {
         Some(Value::Omitted) | None => [1.0, 0.0],

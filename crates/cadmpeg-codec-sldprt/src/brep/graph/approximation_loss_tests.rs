@@ -61,7 +61,7 @@ fn inverse_boundary_cache_reports_distance_and_exact_isocurve_has_no_loss() {
             .find(|surface| surface.id == surface_id)
             .unwrap()
             .geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface));
-        derive_nurbs_isoparametric_pcurves(&ctx, &mut out, &mut AnnotationBuilder::default())
+        derive_nurbs_isoparametric_pcurves(&ctx, None, &mut out, &mut AnnotationBuilder::default())
             .unwrap();
         out.losses.extend(out.approximations.take_notes());
         assert_eq!(out.pcurves.len(), 1);

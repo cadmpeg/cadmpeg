@@ -2,7 +2,7 @@
 //! The resolved state of each evaluation and each process state, visited in
 //! the order of its chain of bases, with the records its delta changes.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_core::CodecError;
@@ -48,19 +48,49 @@ impl<'a> StateView<'_, 'a> {
         self.state.topology()
     }
 
-    /// The records of the state connected through references, in the state
-    /// or from the base's records the delta replaces or removes, with a
-    /// record the delta states or removes, as a `Topology` of their own in id
-    /// order. Every other record of the state is the base's record, with the
-    /// same references to it and from it. Where the references of a record
-    /// cannot be read for another reason than a resource limit, every record
-    /// of the state.
-    pub(crate) fn region(&self, ctx: &DecodeContext<'_>) -> Result<Topology, ResourceLimit> {
-        match self.state.region_topology(ctx, self.applied) {
-            Ok(region) => Ok(region),
-            Err(CodecError::ResourceLimit(limit)) => Err(limit),
-            Err(_) => Ok(self.whole()),
-        }
+    /// The vertices whose comparisons of part 10 can differ from those of
+    /// the base: the vertices of each edge whose comparisons read a record
+    /// the delta states or removes, in the base or in the state. Every other
+    /// vertex is compared as in the base.
+    pub(crate) fn changed_vertices(
+        &self,
+        ctx: &DecodeContext<'_>,
+    ) -> Result<Option<BTreeSet<&'a str>>, ResourceLimit> {
+        readable(self.state.changed_vertices(ctx, self.applied))
+    }
+
+    /// The vertices of the state's edges at `vertex`.
+    pub(crate) fn adjacent_vertices(
+        &self,
+        ctx: &DecodeContext<'_>,
+        vertex: &str,
+    ) -> Result<Option<Vec<&'a str>>, ResourceLimit> {
+        readable(self.state.adjacent_vertices(ctx, vertex))
+    }
+
+    /// The records of the state that the comparisons ending at `vertices`
+    /// read, as a `Topology` of their own in id order.
+    pub(crate) fn compared(
+        &self,
+        ctx: &DecodeContext<'_>,
+        vertices: &BTreeSet<&str>,
+    ) -> Result<Option<Topology>, ResourceLimit> {
+        readable(self.state.compared_topology(ctx, vertices))
+    }
+
+    /// The number of vertices of the state.
+    pub(crate) fn vertex_count(&self) -> usize {
+        self.state.vertex_count()
+    }
+}
+
+/// `read`, or `None` where the references of a record cannot be read for
+/// another reason than a resource limit.
+fn readable<T>(read: Result<T, CodecError>) -> Result<Option<T>, ResourceLimit> {
+    match read {
+        Ok(read) => Ok(Some(read)),
+        Err(CodecError::ResourceLimit(limit)) => Err(limit),
+        Err(_) => Ok(None),
     }
 }
 

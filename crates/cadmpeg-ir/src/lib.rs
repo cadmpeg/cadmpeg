@@ -1,36 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Format-neutral CAD documents and the codec interfaces that produce them.
+//! Format-neutral CAD document model ([`CadIr`]), codec traits, validation,
+//! structural diffing, canonical JSON I/O, and fidelity/loss reporting.
 //!
-//! [`CadIr`] stores units, tolerances, and flat entity arenas connected by
-//! typed IDs. Its B-rep topology follows
-//! `body → region → shell → face → loop → coedge → edge → vertex`; topology
-//! references geometry carriers instead of nesting them. The document also
-//! carries design features, tessellation, appearance, source
-//! attributes, source-native namespaces, and uninterpreted [`UnknownRecord`]s.
+//! [`CadIr`] stores units (millimetres and radians), tolerances, and flat
+//! entity arenas connected by typed IDs. B-rep topology follows
+//! `body -> region -> shell -> face -> loop -> coedge -> edge -> vertex`, with
+//! geometry carriers referenced by ID. Additional arenas store product
+//! definitions and occurrences, design features (including assembly joints),
+//! tessellation, presentation, appearances, source attributes, native
+//! namespaces, and [`UnknownRecord`] payloads.
 //!
-//! Decode produces [`DecodeResult`] without embedding validation.
-//! Start a hand-built document with [`CadIr::empty`], populate its
-//! arenas, call [`CadIr::finalize`] to establish canonical identity order, then
-//! call [`validate_neutral()`]. Use [`CadIr::to_canonical_json`] (sorted view)
-//! to write the versioned JSON form and [`CadIr::read`] to read it, and
-//! [`diff()`] for identity-based structural comparison.
+//! Build documents from [`CadIr::empty`], call [`CadIr::finalize`] for
+//! canonical ID ordering, and validate with [`validate_neutral()`]. Serialize
+//! with [`CadIr::to_canonical_json`], deserialize with [`CadIr::read`], and
+//! compare structurally with [`diff()`].
 //!
-//! Format crates implement [`CodecBackend`]; callers use the sealed [`Codec`]
-//! entry points. Detection selects a codec from a byte prefix, inspection
-//! enumerates a container, and decoding returns a [`DecodeResult`].
+//! Codecs implement [`CodecBackend`]; callers use the sealed [`Codec`] trait
+//! for detection, container inspection, and decoding into [`DecodeResult`].
 //! [`DecodeFailure`] separates backend [`cadmpeg_core::CodecError`] values from
-//! strict-policy refusals that retain the completed report. A successful decode
-//! reports partial transfer through [`report::decode::DecodeReport`] and
-//! [`report::loss::LossNote`].
-//!
-//! [`Annotations`] records source locations and fidelity by globally unique
-//! entity ID. An omitted exactness entry means byte-exact; explicit entries
-//! distinguish derived, inferred, and unknown values. Native namespaces and
-//! unknown records retain source-specific data outside the neutral model.
-//!
-//! Product definitions and occurrences have neutral arenas.
-//! Product definitions and occurrence trees retain assembly identity and
-//! placement. A joint is a design feature.
+//! strict-policy refusals that keep the completed report. Partial transfer and
+//! diagnostics are reported via [`report::decode::DecodeReport`] and
+//! [`report::loss::LossNote`]. [`Annotations`] tracks per-entity provenance and
+//! exactness (omitted exactness implies byte-exact).
 
 extern crate self as cadmpeg_ir;
 

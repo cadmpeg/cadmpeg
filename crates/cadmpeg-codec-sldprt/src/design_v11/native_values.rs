@@ -18,13 +18,20 @@ use crate::classification::{classify, FeatureClass};
 use crate::loss::SldprtLossCode;
 use crate::records::FeatureHistory;
 
+/// Sketch block instances by native record id: those the design states, and
+/// those whose insertion, angle and scale are all stated.
+pub(super) struct BlockInstances<'a> {
+    pub(super) stated: HashSet<&'a str>,
+    pub(super) complete: HashSet<&'a str>,
+}
+
 pub(super) fn project(
     features: &mut [Feature],
     parameters: &[DesignParameter],
     histories: &[FeatureHistory],
+    parameter_histories: &[FeatureHistory],
     entries: &Entries<'_>,
-    stated_instances: &HashSet<&str>,
-    complete_instances: &HashSet<&str>,
+    instances: &BlockInstances<'_>,
     losses: &mut Vec<LossNote>,
 ) {
     let mut records = BTreeMap::new();
@@ -38,6 +45,17 @@ pub(super) fn project(
         .iter()
         .map(|parameter| (&parameter.id, parameter))
         .collect::<BTreeMap<_, _>>();
+    let mut parameter_records = BTreeMap::new();
+    for record in parameter_histories
+        .iter()
+        .flat_map(|history| &history.features)
+        .filter(|record| crate::history::classify::is_thin_revolve(record))
+    {
+        parameter_records
+            .entry(record.id.as_str())
+            .and_modify(|entry| *entry = None)
+            .or_insert(Some(record));
+    }
     let mut retained = Vec::new();
     for feature in features {
         let FeatureOperation::Native { native_options, .. } = &mut feature.definition.operation
@@ -51,7 +69,20 @@ pub(super) fn project(
         let Some(Some(record)) = record else {
             continue;
         };
-        for name in record.parameters.keys() {
+        if crate::history::classify::is_thin_revolve(record) {
+            losses.push(SldprtLossCode::FeatureThinRevolveRetained.note(format!(
+                "feature {}: unitless D3 and D4 displays use millimetres and their length \
+                 scalars use metres; the thin revolve keeps its native operation because wall \
+                 placement and end controls are unread \
+                 (sldprt-open-items.md EV-70).",
+                feature.id
+            )));
+        }
+        let values = parameter_records
+            .get(record.id.as_str())
+            .and_then(|record| *record)
+            .unwrap_or(record);
+        for name in values.parameters.keys() {
             let option = entries
                 .owned(&feature.id, name.as_str())
                 .and_then(|id| parameters.get(id).copied())
@@ -70,12 +101,12 @@ pub(super) fn project(
         let missing = match classify(record) {
             Some(FeatureClass::SketchBlockDefinition) => Some("the block definition operands"),
             Some(FeatureClass::SketchBlockInstance)
-                if complete_instances.contains(record.id.as_str()) =>
+                if instances.complete.contains(record.id.as_str()) =>
             {
                 None
             }
             Some(FeatureClass::SketchBlockInstance)
-                if stated_instances.contains(record.id.as_str()) =>
+                if instances.stated.contains(record.id.as_str()) =>
             {
                 Some("the full instance placement")
             }

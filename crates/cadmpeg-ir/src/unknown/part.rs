@@ -963,7 +963,7 @@ impl GivenUpPart {
     /// # Errors
     ///
     /// A resource refusal for the stub's text, or [`CodecError::Malformed`]
-    /// when the stub's id is already present.
+    /// when a stub or a retained record already holds the stub's id.
     pub fn commit(
         self,
         ctx: &DecodeContext<'_>,
@@ -979,13 +979,13 @@ impl GivenUpPart {
         } = self;
         let codec = crate::native::namespace_codec(codec)?;
         let record = NativeRecord::from(&stub);
-        let taken = ir.native.0.values().any(|namespace| {
-            namespace
-                .arenas()
-                .values()
-                .flatten()
-                .any(|existing| existing.id() == record.id())
-        });
+        let taken = ir
+            .native
+            .0
+            .values()
+            .filter_map(|namespace| namespace.arenas().get("unknowns"))
+            .flatten()
+            .any(|existing| existing.id() == record.id());
         if taken || fidelity.retained_record(stub.id.as_str()).is_some() {
             return Err(CodecError::malformed(format_args!(
                 "given-up part {} is already present",

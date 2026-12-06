@@ -7,7 +7,8 @@
 //! the images it restores, and overwrites shared nodes with their older
 //! images.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::pmark_state::PmarkState;
 use super::section::{MapEntry, SectionKind};
@@ -546,6 +547,7 @@ impl<'r> MainLine<'r> {
                 end,
                 declarations,
             },
+            encodings: RefCell::default(),
         })
     }
 }
@@ -797,6 +799,10 @@ pub struct Replay<'a, 'r> {
     state: State<'r>,
     applied: usize,
     frame: Frame<'r>,
+    /// The partition encoding of each delta image the last transmit wrote,
+    /// by the image's offset in the Deltas stream. Successive states hold
+    /// mostly the same images.
+    encodings: RefCell<HashMap<usize, Option<Vec<u8>>>>,
 }
 
 /// The partition bytes a written state reuses.
@@ -854,6 +860,19 @@ impl<'r> Replay<'_, 'r> {
     /// field lists, or when the written stream does not frame back to the
     /// state's node types and indices.
     pub fn transmit(&self) -> Result<Vec<u8>, TransmitError> {
+        let written = self.write()?;
+        written.records()?;
+        Ok(written.bytes)
+    }
+
+    /// The state at [`Replay::mark`] written as [`Replay::transmit`] writes
+    /// it, before the check that it frames back to the state.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TransmitError`] when two nodes of one type have different
+    /// field lists, or when a node has no bytes to write.
+    pub fn write(&self) -> Result<Written, TransmitError> {
         let mut partition = Vec::new();
         let mut images = Vec::new();
         for node in self.state.nodes() {
@@ -897,27 +916,60 @@ impl<'r> Replay<'_, 'r> {
                 node.encoding(),
             )?;
         }
+        let mut previous = self.encodings.take();
+        let mut encodings = HashMap::with_capacity(images.len());
         for node in images {
+            let offset = node.range().start;
+            let encoding = previous
+                .remove(&offset)
+                .unwrap_or_else(|| node.primary_encoding());
             write(
                 node.kind(),
                 node.index(),
                 node.plan(),
                 node.declaration(),
-                node.primary_encoding().as_deref(),
+                encoding.as_deref(),
             )?;
+            encodings.insert(offset, encoding);
         }
+        self.encodings.replace(encodings);
         out.extend_from_slice(self.frame.end);
-        let framed = PrimaryRecords::read(&out)
+        Ok(Written {
+            bytes: out,
+            expected,
+        })
+    }
+}
+
+/// A state written as a partition transmit, with the node indices and types
+/// in the order the state wrote them.
+#[derive(Debug, Clone)]
+pub struct Written {
+    bytes: Vec<u8>,
+    expected: Vec<(u32, u16)>,
+}
+
+impl Written {
+    /// The node sequence of the written transmit, which reaches its
+    /// terminator and holds the state's node indices and types in written
+    /// order.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TransmitError::Reframe`] when the transmit does not frame
+    /// back to the state's node types and indices.
+    pub fn records(&self) -> Result<PrimaryRecords<'_>, TransmitError> {
+        PrimaryRecords::read(&self.bytes)
             .ok()
             .flatten()
             .filter(PrimaryRecords::is_terminated)
-            .is_some_and(|records| {
+            .filter(|records| {
                 records
                     .nodes()
                     .map(|node| (node.index(), node.kind()))
-                    .eq(expected.iter().copied())
-            });
-        framed.then_some(out).ok_or(TransmitError::Reframe)
+                    .eq(self.expected.iter().copied())
+            })
+            .ok_or(TransmitError::Reframe)
     }
 }
 
