@@ -2885,6 +2885,38 @@ reference to one item is one set member. Item order does not select a value.
 A validation point belongs to the property; it is also model geometry only
 when another geometric record references it.
 
+A material property is a `PROPERTY_DEFINITION` named `material property`
+whose definition is a product definition or a `PRODUCT_DEFINITION_SHAPE`.
+Its description names the quantity: `material name` or `density of part`. A
+`PROPERTY_DEFINITION_REPRESENTATION` links it to a representation with one
+item. For `material name` the item is a `DESCRIPTIVE_REPRESENTATION_ITEM`;
+its description, the text that ISO 10303-41 gives such an item, is the name
+of the part's material. For `density of part` the item is a
+`MEASURE_REPRESENTATION_ITEM` whose value is the density of the part in its
+unit. The property name `material property` and the quantity descriptions
+are case-insensitive; material names compare exactly.
+
+The decoder reads a material property of a product definition whose shape the
+product structure reads, or of such a shape. It reads a density whose unit is
+a `DERIVED_UNIT` of two elements: a mass unit at exponent `1` and a length
+unit at exponent `-3`. The mass unit is an `SI_UNIT` gram with any prefix, or
+a `CONVERSION_BASED_UNIT` that is a `MASS_UNIT` and converts to one; the length unit is an `SI_UNIT` metre with
+any prefix, or a `CONVERSION_BASED_UNIT` of one. The material name becomes a
+physical material, and the mass properties of the product definition carry
+the density and refer to the material. Properties of one quantity on one
+product definition read once when they state the same name, or densities of
+which every two lie within a relative difference of `1e-12`. The decoder reports each property
+that it does not read with `material.property-unread` and its reason: a
+description that names neither quantity, a definition that is not a read
+product definition or shape, no single linked representation, a
+representation whose item set is not one item record, an item of another
+type, an empty description of a name item, a density without a number and
+unit, a density unit of another form, or a density that is not positive. The
+properties read beside unread properties of their quantity on the same
+product definition are named in one more `material.property-unread`. Properties of one
+quantity on one product definition that state different values are not read,
+and one `material.property-unread` names them.
+
 ISO 10303-47 §6.2 defines the first compartment of a tolerance frame with one
 specific characteristic entity: `ANGULARITY_TOLERANCE`,
 `CIRCULAR_RUNOUT_TOLERANCE`, `COAXIALITY_TOLERANCE`,

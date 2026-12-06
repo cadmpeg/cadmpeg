@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Geometric validation-property decoding into declared measures.
+//! Geometric validation-property decoding into declared measures, and the
+//! material properties of parts.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -45,14 +46,21 @@ pub(super) fn decode(
     ir: &mut CadIr,
     ctx: &DecodeContext<'_>,
 ) -> Result<StageOutcome<()>, CodecError> {
-    if !exchange.has_entity("PROPERTY_DEFINITION")
-        || !exchange.has_entity("PROPERTY_DEFINITION_REPRESENTATION")
-    {
+    if !exchange.has_entity("PROPERTY_DEFINITION") {
         return Ok(StageOutcome {
             value: (),
             claims: HashSet::new(),
             notes: Vec::new(),
             losses: Vec::new(),
+        });
+    }
+    if !exchange.has_entity("PROPERTY_DEFINITION_REPRESENTATION") {
+        let (claims, losses) = materials::decode(exchange, definitions_by_shape, ir, ctx)?;
+        return Ok(StageOutcome {
+            value: (),
+            claims,
+            notes: Vec::new(),
+            losses,
         });
     }
     let mut losses = Vec::new();
@@ -242,6 +250,10 @@ pub(super) fn decode(
     ir.model.attributes.retain(|attribute| {
         !matches!(&attribute.target.entity, AttributeTarget::Point(point) if removed_points.contains(point.as_str()))
     });
+    let (material_claims, mut material_losses) =
+        materials::decode(exchange, definitions_by_shape, ir, ctx)?;
+    typed.extend(material_claims);
+    losses.append(&mut material_losses);
     Ok(StageOutcome {
         value: (),
         claims: typed,
@@ -616,6 +628,8 @@ fn collect_validation_references(
     }
     Ok(())
 }
+
+mod materials;
 
 #[cfg(test)]
 mod tests;
