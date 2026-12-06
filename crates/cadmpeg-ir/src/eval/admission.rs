@@ -4,8 +4,7 @@
 use std::cell::Cell;
 
 use cadmpeg_core::decode::{
-    u64_from_index, DecodeContext, DepthGuard, ResourceDimension, ResourceFailure, ResourceLimit,
-    WorkBudget,
+    u64_from_index, DecodeContext, DepthGuard, ResourceDimension, ResourceLimit, WorkBudget,
 };
 
 use super::EvaluationFailure;
@@ -346,17 +345,13 @@ impl<'ctx, 'arena> EvaluationAdmission<'ctx, 'arena> {
                 .map(|guard| EvaluationDepthGuard::Decode { _guard: guard }),
             None => {
                 if depth.get() >= INDEPENDENT_EVALUATION_DEPTH {
-                    return Err(ResourceLimit {
-                        scope: cadmpeg_core::decode::LimitScope::for_dimension(
-                            ResourceDimension::RecursionDepth,
-                        ),
-                        dimension: ResourceDimension::RecursionDepth,
-                        reason: ResourceFailure::BudgetExceeded,
-                        limit: u64_from_index(INDEPENDENT_EVALUATION_DEPTH),
-                        used: u64_from_index(depth.get()),
-                        additional: 1,
-                        operation: "independent geometry evaluation nesting",
-                    });
+                    return Err(ResourceLimit::budget_exceeded(
+                        ResourceDimension::RecursionDepth,
+                        u64_from_index(INDEPENDENT_EVALUATION_DEPTH),
+                        u64_from_index(depth.get()),
+                        1,
+                        "independent geometry evaluation nesting",
+                    ));
                 }
                 depth.set(depth.get() + 1);
                 Ok(EvaluationDepthGuard::Standard { depth })

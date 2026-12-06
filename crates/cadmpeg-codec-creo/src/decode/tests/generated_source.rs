@@ -1242,7 +1242,7 @@ fn counterbore_bore_patches_inherit_the_unique_larger_cylinder_frame() {
         Some(HolePlacement::Axis {
             origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
                 .expect("finite point fixture"),
-            axis: cadmpeg_ir::units::FeatureDirection3::new(Vector3::new(0.0, 0.0, 1.0))
+            axis: cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(0.0, 0.0, 1.0))
                 .expect("valid direction fixture"),
         })
     );
@@ -1315,7 +1315,7 @@ fn counterbore_step_support_supplies_only_its_unoriented_normal_axis() {
         Some(HolePlacement::Axis {
             origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(2.0, 3.0, 4.0))
                 .expect("finite point fixture"),
-            axis: cadmpeg_ir::units::FeatureDirection3::new(Vector3::new(0.0, -1.0, 0.0))
+            axis: cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(0.0, -1.0, 0.0))
                 .expect("valid direction fixture"),
         })
     );
@@ -1351,7 +1351,7 @@ fn simple_drilled_axis_accepts_only_coaxial_dimension_matched_carriers() {
         Some(HolePlacement::Axis {
             origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(2.0, -3.0, 4.0))
                 .expect("finite point fixture"),
-            axis: cadmpeg_ir::units::FeatureDirection3::new(Vector3::new(1.0, 0.0, 0.0))
+            axis: cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(1.0, 0.0, 0.0))
                 .expect("valid direction fixture"),
         })
     );

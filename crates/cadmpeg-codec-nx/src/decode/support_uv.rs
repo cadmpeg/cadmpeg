@@ -29,6 +29,7 @@ use super::pcurves::{
     pcurve_surface_endpoints_with_index_and_budget,
     surface_parameters_for_fit_with_index_and_budget, EndpointWitnesses,
 };
+use super::procedural_owners::index_curve_owners;
 use super::MISSING_TOLERANCE;
 use crate::framing::node_kind::NodeKind;
 use crate::intersection::{SupportUv, SupportUvLane};
@@ -491,11 +492,12 @@ pub(super) fn validated_support_uv_endpoint_witnesses(
         procedural_by_id.insert(&procedural.id, procedural);
     }
     let mut witnesses: EndpointWitnesses = BTreeMap::new();
+    let curve_owners = index_curve_owners(&ir.geometry.curves);
     for (procedural_id, samples, _, _) in pending {
         let Some(procedural) = procedural_by_id.get(procedural_id).copied() else {
             continue;
         };
-        let Some(owner) = ir.geometry.procedural_curve_owner(&procedural.id) else {
+        let Some(owner) = curve_owners.owner(&procedural.id) else {
             continue;
         };
         let ProceduralCurveDefinition::Intersection { context, .. } = procedural.definition()
@@ -925,6 +927,7 @@ pub(super) fn invalidate_inconsistent_support_uv_with_validated_lanes_and_status
     }
     let (invalid, endpoint_witnesses, lane_geometry_exhausted) = {
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+        let curve_owners = index_curve_owners(&index.ir().geometry.curves);
         let mut invalid = Vec::new();
         let mut endpoint_witnesses: EndpointWitnesses = BTreeMap::new();
         let mut lane_geometry_exhausted = false;
@@ -936,7 +939,7 @@ pub(super) fn invalidate_inconsistent_support_uv_with_validated_lanes_and_status
             else {
                 continue;
             };
-            let Some(owner) = index.ir().geometry.procedural_curve_owner(&procedural.id) else {
+            let Some(owner) = curve_owners.owner(&procedural.id) else {
                 continue;
             };
             let ProceduralCurveDefinition::Intersection { context, .. } = procedural.definition()
@@ -1139,6 +1142,7 @@ fn complete_support_uv_wave(
         let mut replacements = Vec::new();
         let mut blend_parameter_grids = BTreeMap::<SurfaceId, Option<Vec<(Point2, Point3)>>>::new();
         let model_index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+        let curve_owners = index_curve_owners(&model_index.ir().geometry.curves);
         for (procedural_id, samples, fit_tolerance, serialized) in pending {
             let points = &samples.points();
             let parameters = &samples.parameters();
@@ -1147,11 +1151,7 @@ fn complete_support_uv_wave(
             else {
                 continue;
             };
-            let Some(owner) = model_index
-                .ir()
-                .geometry
-                .procedural_curve_owner(&procedural.id)
-            else {
+            let Some(owner) = curve_owners.owner(&procedural.id) else {
                 continue;
             };
             let ProceduralCurveDefinition::Intersection { context, .. } = procedural.definition()
@@ -1767,6 +1767,7 @@ fn complete_coupled_support_uv(
     let mut replacements = Vec::new();
     let mut blend_parameter_grids = BTreeMap::<&str, Option<Vec<(Point2, Point3)>>>::new();
     let model_index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+    let curve_owners = index_curve_owners(&model_index.ir().geometry.curves);
     for (procedural_id, samples, fit_tolerance, serialized) in pending {
         let points = &samples.points();
         let parameters = &samples.parameters();
@@ -1775,11 +1776,7 @@ fn complete_coupled_support_uv(
         else {
             continue;
         };
-        let Some(owner) = model_index
-            .ir()
-            .geometry
-            .procedural_curve_owner(&procedural.id)
-        else {
+        let Some(owner) = curve_owners.owner(&procedural.id) else {
             continue;
         };
         let ProceduralCurveDefinition::Intersection { context, .. } = procedural.definition()
@@ -2325,6 +2322,7 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
         .min()
         .unwrap_or(0);
     let multiple_sources = sources.len() > 1;
+    let curve_owners = index_curve_owners(&ir.geometry.curves);
     for (index, procedural) in ir
         .geometry
         .procedural_curves
@@ -2347,7 +2345,7 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
         else {
             continue;
         };
-        let Some(owner) = ir.geometry.procedural_curve_owner(&procedural.id) else {
+        let Some(owner) = curve_owners.owner(&procedural.id) else {
             continue;
         };
         for side in context.sides() {

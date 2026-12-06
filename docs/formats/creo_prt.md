@@ -5185,6 +5185,10 @@ as twelve slots.
 When four slots precede `18 e5`, the token expands to `[0, 0, 1, 0, 0]`. This
 rank-two form completes the zero local-y triple and supplies the local-z unit
 direction.
+The section-location frame also admits a compact identity rotation with a
+zero origin. Its axes are the model X, Y, and Z axes. This interpretation
+belongs to the section-location field; it does not select an interpretation
+of a placement record or another frame owner.
 The four consecutive triples are the local x axis, local y axis, local z axis,
 and origin. A frame belongs to the record that encloses it. The
 `place_rec_ptr` placement record opens with its own `local_sys` field. The
@@ -5235,6 +5239,28 @@ entity. Both cap identifiers must be materialized by the table and resolve to
 unique same-feature plane rows. Parallel placed cap equations define a blind
 extent: their absolute normal separation is the length, and their ordered
 signed separation is the direction.
+For a NURBS side-carrier span without a resolved section frame, a unique
+class-`29` table can also identify the end-cap plane when the start and end
+caps each have one same-feature plane row, including a nonvisible row. The
+table must name a source-linked side; an unlinked class-`200` side must name
+one same-feature extrusion row. The end cap selects which end of the carrier
+span is the end of travel. Conflicting cap and carrier evidence leaves this
+carrier inference unresolved.
+An ordered class-`29` sweep table or four-entry class-`79` circular cut table
+can retain either cap in the nonvisible surface namespace. Its first two
+entries are source-less class-`204` and class-`203` plane uses, followed by
+class-`200` side uses including at least one source-linked use. In a class-`79`
+table the sole unlinked side is an owned cylinder; an unlinked class-`29`
+side is an owned cylinder or extrusion. Unique same-feature cap rows with
+complete standard envelopes, one common held axis, and matching transverse
+corners define the ordered direction and distance. When these retained cap
+uses are present, an unlinked visible cylinder alone does not establish the
+original sweep extent.
+When a class-`29` table has one linked side and one unlinked cylinder, the
+start envelope may also be paired with a trimmed end envelope. The end-plane
+frame and cylinder axis must agree with the start cap normal; the cylinder
+starts on that cap, fits its circular bounds, and ends no farther than the
+end plane. The ordered cap stations then determine the sweep distance.
 Once an admitted recipe establishes linear extrusion, missing placement,
 ordered cap equations, or the rectilinear section-flag witness leave its
 direction and extent unresolved. A history feature identified only by
@@ -5580,12 +5606,18 @@ containment.
 regeneration-parent table. Its compact integers are modeling feature
 identifiers. Both `parent_table` and `strong_parents` contribute dependency
 edges; neither establishes feature-tree containment.
+An unlabelled two-parent datum replay is admitted only when a named
+two-parent prototype in the same stream establishes its preceding structural
+prefix. Both prototype and replay must name the datum in a unique owned
+single-entry class-zero table. The replay's complete array and terminator must
+identify one unambiguous pair of distinct parent features.
 
 A generated sketch-plane datum is identified by its unique `DatumIds` entry.
 Its section plane is the parent datum other than the `gsec3d` orientation
 reference in the unique `Parents` row containing that orientation-reference
-feature. The `DatumIds` table owner and `Parents` row owner occupy independent
-feature namespaces and need not be equal.
+feature. Its owning feature has a unique single-entry class-29 or class-64
+table naming that non-surface datum as a class-zero entity.
+An unrelated feature's parent row does not select the section plane.
 
 `dtm_id_tab [f1|f2] f8 <count> f7 <class> fb e2` is followed by exactly
 `count` named `dtm_id` compact integers. These identifiers occupy the outer

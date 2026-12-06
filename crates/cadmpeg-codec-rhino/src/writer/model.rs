@@ -385,6 +385,15 @@ fn positions<'a>(
     Ok(positions)
 }
 
+/// The position of the first record with each identifier.
+fn first_positions<'a>(ids: impl Iterator<Item = &'a str>) -> BTreeMap<&'a str, usize> {
+    let mut positions = BTreeMap::new();
+    for (position, id) in ids.enumerate() {
+        positions.entry(id).or_insert(position);
+    }
+    positions
+}
+
 fn resolve(positions: &BTreeMap<&str, usize>, id: &str) -> Result<usize, CodecError> {
     positions
         .get(id)
@@ -538,13 +547,18 @@ impl<'a> WritableModel<'a> {
         let face_positions = positions(geometry.faces.iter().map(|face| face.id.as_str()))?;
         let surface_positions =
             positions(geometry.surfaces.iter().map(|surface| surface.id.as_str()))?;
+        let point_positions =
+            first_positions(geometry.points.iter().map(|point| point.id.as_str()));
+        let curve_positions =
+            first_positions(geometry.curves.iter().map(|curve| curve.id.as_str()));
+        let pcurve_positions =
+            first_positions(geometry.pcurves.iter().map(|pcurve| pcurve.id.as_str()));
         let vertices = ordered_vertices
             .into_iter()
             .map(|vertex| {
-                let point = geometry
-                    .points
-                    .iter()
-                    .find(|point| point.id == vertex.point)
+                let point = point_positions
+                    .get(vertex.point.as_str())
+                    .map(|position| &geometry.points[*position])
                     .ok_or_else(|| {
                         CodecError::malformed(format_args!(
                             "point {} is missing",
@@ -567,10 +581,9 @@ impl<'a> WritableModel<'a> {
                     edge.id.as_str()
                 ))
             })?;
-            let curve = geometry
-                .curves
-                .iter()
-                .find(|curve| curve.id == *curve_id)
+            let curve = curve_positions
+                .get(curve_id.as_str())
+                .map(|position| &geometry.curves[*position])
                 .ok_or_else(|| {
                     CodecError::malformed(format_args!("curve {} is missing", curve_id.as_str()))
                 })?;
@@ -809,6 +822,10 @@ impl<'a> WritableModel<'a> {
             ));
         }
         let mut used_pcurves = BTreeSet::new();
+        let edge_samples = edges
+            .iter()
+            .map(|_| std::cell::OnceCell::new())
+            .collect::<Vec<_>>();
         let coedges = ordered_coedges
             .into_iter()
             .map(|coedge| {
@@ -840,10 +857,9 @@ impl<'a> WritableModel<'a> {
                                 id.as_str()
                             )));
                         }
-                        let pcurve = geometry
-                            .pcurves
-                            .iter()
-                            .find(|pcurve| pcurve.id == *id)
+                        let pcurve = pcurve_positions
+                            .get(id.as_str())
+                            .map(|position| &geometry.pcurves[*position])
                             .ok_or_else(|| {
                                 CodecError::malformed(format_args!(
                                     "pcurve {} is missing",
@@ -943,7 +959,7 @@ impl<'a> WritableModel<'a> {
                             (edges[edge].start, edges[edge].end)
                         };
                         if let Some(finding) = validate_nurbs_trim(
-                            ctx, surface, face_tolerance, &edges[edge],
+                            ctx, surface, face_tolerance, &edges[edge], &edge_samples[edge],
                             [vertices[from].point, vertices[to].point], &pcurve,
                         )? {
                             findings.push(record_invalid(EntityKind::Pcurve, finding));

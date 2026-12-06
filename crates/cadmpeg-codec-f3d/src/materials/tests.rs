@@ -1688,18 +1688,17 @@ fn protein_revision_suffix_distinguishes_visual_record_identity() {
 /// `build_container_report` and `build_geometry_report` state before appearance
 /// decoding runs.
 fn appearance_loss_report() -> cadmpeg_ir::codec::DecodeBody {
-    cadmpeg_ir::codec::DecodeBody {
-        transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(
-            cadmpeg_core::decode::DecodeDepth::Design,
-            false,
-        ),
-        coverage: cadmpeg_ir::report::decode::Coverage::default(),
-        losses: vec![F3dLossCode::MaterialNotTransferred.note(
+    {
+        let mut body =
+            cadmpeg_ir::codec::DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
+                cadmpeg_core::decode::DecodeDepth::Design,
+                false,
+            ));
+        body.losses = vec![F3dLossCode::MaterialNotTransferred.note(
             "Materials/appearances (.protein assets, ACT/design assignments) were not \
              transferred.",
-        )],
-        notes: Vec::new(),
-        transfer_ledger: cadmpeg_ir::report::decode::TransferLedger::default(),
+        )];
+        body
     }
 }
 

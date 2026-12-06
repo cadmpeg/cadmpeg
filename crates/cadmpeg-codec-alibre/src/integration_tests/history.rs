@@ -9,18 +9,22 @@ use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::ParameterId;
+use cadmpeg_ir::design::names::TopoName;
 use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::ops::dressup::{FilletSet, FilletSize, HoleShape};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{PlanarCurve, SketchPlane};
 use cadmpeg_ir::design::ops::swept::SectionForm;
 use cadmpeg_ir::design::parameter::ParameterValue;
+use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::report::Severity;
 
-use super::{decode, BOX, BOX_HOLE, CONE, CYLINDER, CYLINDER_FILLET, LOFT, SMP_BOX};
+use super::{decode, BOX, BOX_HEIGHT, BOX_HOLE, CONE, CYLINDER, CYLINDER_FILLET, LOFT, SMP_BOX};
 use crate::loss::AlibreLossCode;
 
 const TOLERANCE_MM: f64 = 1.0e-9;
@@ -91,7 +95,7 @@ fn blind_end(ir: &CadIr, span: Option<&Span<cadmpeg_ir::scalar::Length>>) -> f64
     parameter(ir, id)
 }
 
-fn operation<'a>(ir: &'a CadIr, name: &str) -> &'a FeatureOperation {
+pub(super) fn operation<'a>(ir: &'a CadIr, name: &str) -> &'a FeatureOperation {
     &timeline(ir)
         .into_iter()
         .find(|feature| feature.name.as_deref() == Some(name))
@@ -268,15 +272,42 @@ fn fillet_history_adds_a_constant_radius() {
         panic!("radius");
     };
     close(amount(ir, &dimension_length(radius)), 2.0);
-    assert!(matches!(edges.picks, Picks::Unread));
+    // The edge the fillet rounds is gone from the finished body, so the
+    // selection names it by the two faces beside it, and each of those
+    // faces is a face of the body in the name table.
+    let Picks::Named(members) = &edges.picks else {
+        panic!("named edges");
+    };
+    let [edge] = members.as_slice() else {
+        panic!("one edge");
+    };
+    let PickTarget::Entity(TopoName::Bounded { faces, ends, .. }) = &edge.target else {
+        panic!("an edge named by its faces");
+    };
+    assert_eq!(faces.len(), 2);
+    assert!(ends.is_empty());
+    assert!(edge.resolved.is_none());
     assert!(edges.native.is_some());
-    let kinds: Vec<_> = result
+    for face in faces {
+        assert!(face_of_name(ir, face).is_some());
+    }
+    assert!(!result
         .report()
         .losses
         .iter()
-        .map(|l| l.code.clone())
-        .collect();
-    assert!(kinds.contains(&AlibreLossCode::HistoryEdgeSelectionUnresolved.kind()));
+        .any(|loss| loss.code == AlibreLossCode::HistoryEdgeSelectionUnresolved.kind()));
+}
+
+/// The face of the body that the name table gives `name` to.
+pub(super) fn face_of_name<'a>(ir: &'a CadIr, name: &TopoName) -> Option<&'a FaceId> {
+    ir.design
+        .names
+        .entries()
+        .iter()
+        .find_map(|(entity, entry)| match (entity, &entry.name) {
+            (EntityRef::Face(face), Some(entry)) if entry == name => Some(face),
+            _ => None,
+        })
 }
 
 fn dimension_length(dimension: &Dimension<cadmpeg_ir::scalar::PositiveLength>) -> Dimension<f64> {
@@ -392,7 +423,7 @@ fn loft_history_joins_a_square_and_a_circle_on_an_offset_plane() {
     assert_eq!(sections, [first.as_str(), second.as_str()]);
 }
 
-fn has_loss(result: &cadmpeg_ir::codec::DecodeResult, code: AlibreLossCode) -> bool {
+pub(super) fn has_loss(result: &cadmpeg_ir::codec::DecodeResult, code: AlibreLossCode) -> bool {
     result
         .report()
         .losses
@@ -401,16 +432,92 @@ fn has_loss(result: &cadmpeg_ir::codec::DecodeResult, code: AlibreLossCode) -> b
 }
 
 #[test]
-fn a_sketch_on_a_face_charges_the_unresolved_face_selection() {
+fn a_sketch_on_a_face_resolves_the_face_of_the_body() {
     let result = decode(BOX_HOLE);
-    assert!(has_loss(
+    let ir = result.ir();
+    assert!(!has_loss(
         &result,
         AlibreLossCode::HistoryFaceSelectionUnresolved
     ));
+    let FeatureOperation::Sketch(id) = operation(ir, "HS") else {
+        panic!("sketch feature");
+    };
+    let sketch = ir.design.sketches.iter().find(|s| &s.id == id).unwrap();
+    let SketchPlane::Placed(plane) = &sketch.plane else {
+        panic!("placed sketch");
+    };
+    let [input] = plane.inputs.as_slice() else {
+        panic!("one input");
+    };
+    let Some(InputReference::Picks(selection)) = &input.reference else {
+        panic!("picks");
+    };
+    let Picks::Named(members) = &selection.picks else {
+        panic!("a named face");
+    };
+    let [pick] = members.as_slice() else {
+        panic!("one face");
+    };
+    let PickTarget::Entity(name) = &pick.target else {
+        panic!("a named face");
+    };
+    let face = face_of_name(ir, name).expect("the name table names the face");
+    // The face is the top face of the box, in the plane of the sketch.
+    let face = ir.geometry.faces.iter().find(|f| &f.id == face).unwrap();
+    let surface = ir
+        .geometry
+        .surfaces
+        .iter()
+        .find(|s| s.id == face.surface)
+        .unwrap();
+    let Some(SolvedSurfaceGeometry::Plane(plane)) = surface.geometry.solved() else {
+        panic!("a planar face");
+    };
+    close(plane.origin().get().z, BOX_HEIGHT);
+    close(plane.frame().axis().as_raw().z.abs(), 1.0);
     // The box has no sketch on a face.
     assert!(!has_loss(
         &decode(BOX),
         AlibreLossCode::HistoryFaceSelectionUnresolved
+    ));
+}
+
+/// `bytes` with the one occurrence of `from` replaced by `to`, of the same
+/// length.
+fn with_text_replaced(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
+    assert_eq!(from.len(), to.len());
+    let at = bytes
+        .windows(from.len())
+        .position(|window| window == from)
+        .unwrap();
+    let mut patched = bytes.to_vec();
+    patched[at..at + to.len()].copy_from_slice(to);
+    patched
+}
+
+#[test]
+fn a_signature_that_names_no_face_keeps_the_face_loss() {
+    let result = decode(&with_text_replaced(BOX_HOLE, b"#0[#5]", b"#0[#9]"));
+    assert!(has_loss(
+        &result,
+        AlibreLossCode::HistoryFaceSelectionUnresolved
+    ));
+    let FeatureOperation::Hole(hole) = operation(result.ir(), "H1") else {
+        panic!("hole");
+    };
+    assert!(matches!(hole.start.as_ref().unwrap().picks, Picks::Unread));
+}
+
+#[test]
+fn a_signature_whose_edge_has_one_face_keeps_the_edge_loss() {
+    let result = decode(&with_text_replaced(
+        CYLINDER_FILLET,
+        b"#0[{513,0,0[#0][#2]}]",
+        b"#0[{513,0,0[#0][#0]}]",
+    ));
+    assert!(has_loss(
+        &result,
+        AlibreLossCode::HistoryEdgeSelectionUnresolved
     ));
 }
 
@@ -673,6 +780,7 @@ mod synthetic {
                     },
                 ),
             ],
+            indexed: std::collections::BTreeMap::new(),
             losses: Vec::new(),
         }
     }
@@ -823,7 +931,7 @@ mod synthetic {
             &cadmpeg_ir::identity_namespace!("alibre", "model", "product-definition"),
             cadmpeg_ir::identity_key!("root"),
         );
-        crate::design::project(&ctx, &mut ir, history, &definition, &mut losses).unwrap();
+        crate::design::project(&ctx, &mut ir, history, None, &definition, &mut losses).unwrap();
         (ir, losses)
     }
 

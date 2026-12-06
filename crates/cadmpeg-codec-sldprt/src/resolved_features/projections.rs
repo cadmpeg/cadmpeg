@@ -1,6 +1,6 @@
 //! Parameter scalar and compact selection projection.
 
-use super::parameters::value_only_scalar_offset;
+use super::parameters::{thin_revolve_scalar_unit, value_only_scalar_offset, ScalarUnit};
 use super::relation_geometry::{
     owned_relation_parameters, relation_display_scalar_for_parameter, LaneIds,
     RELATION_DISPLAY_SCALAR_ID_PROPERTY, RELATION_PARAMETER_ID_PROPERTY,
@@ -205,6 +205,11 @@ pub(crate) fn bind_parameter_scalars<'a>(
     }
     let native_features = crate::records::HistoryFeatures::new(histories);
     for lane in lanes {
+        let stated = if lane.scalars.iter().any(|scalar| scalar.value.is_none()) {
+            super::parameter_classes::stated_parameters(lane, None)
+        } else {
+            HashMap::new()
+        };
         let mut length_scalars = HashSet::new();
         let mut angle_scalars = HashSet::new();
         let mut detached_scalars = HashSet::new();
@@ -251,6 +256,24 @@ pub(crate) fn bind_parameter_scalars<'a>(
                 if owner != Some(native_feature.id.as_str()) || parameter.native_ref.is_some() {
                     continue;
                 }
+                let thin_unit = thin_revolve_scalar_unit(native_feature, &parameter.name);
+                let thin_value_only = |scalar: &crate::records::FeatureInputScalar| {
+                    thin_unit.is_some()
+                        && names_by_id.get(scalar.name.as_str()).is_some_and(|name| {
+                            value_only_scalar_offset(&lane.native_payload, name)
+                                == usize::try_from(scalar.offset).ok()
+                        })
+                        && match scalar.archive_class {
+                            None => true,
+                            Some(crate::records::ArchiveParameterClass::Length) => {
+                                thin_unit == Some(ScalarUnit::Length)
+                            }
+                            Some(crate::records::ArchiveParameterClass::Angle) => {
+                                thin_unit == Some(ScalarUnit::Angle)
+                            }
+                            _ => false,
+                        }
+                };
                 let mut scalars = Vec::new();
                 for scalar in &lane.scalars {
                     let owned = match scalar.feature_ref.as_deref() {
@@ -265,8 +288,9 @@ pub(crate) fn bind_parameter_scalars<'a>(
                     }
                     let name_matches = names_by_id.get(scalar.name.as_str()).is_some_and(|name| {
                         name.value == parameter.name
-                            && value_only_scalar_offset(&lane.native_payload, name)
+                            && (value_only_scalar_offset(&lane.native_payload, name)
                                 != usize::try_from(scalar.offset).ok()
+                                || thin_value_only(scalar))
                     });
                     if name_matches {
                         scalars.push(scalar);
@@ -290,39 +314,63 @@ pub(crate) fn bind_parameter_scalars<'a>(
                 }
                 let mut compatible = Vec::new();
                 for scalar in candidates {
-                    let matches_value = match parameter.value.as_ref() {
-                        Some(crate::design_read::parameters::ParameterValue::Integer(expected)) => {
-                            let Some(expected) =
-                                crate::history::parameters::eval::exact_integer_f64(*expected)
-                            else {
-                                continue;
-                            };
-                            if length_scalars.contains(scalar.id.as_str())
-                                || angle_scalars.contains(scalar.id.as_str())
-                            {
-                                same_dimension_length(scalar.value.get() * 1000.0, expected)
-                            } else {
-                                scalar.value.get() == expected
+                    let Some(value) = scalar.value else {
+                        if parameter.value.is_none() {
+                            compatible.push(scalar);
+                            continue;
+                        }
+                        if let (
+                            Some(crate::design_read::parameters::ParameterValue::Integer(expected)),
+                            Some(super::parameter_classes::Statement::Parameter(
+                                super::parameter_classes::StatedParameter::Count(actual),
+                            )),
+                        ) = (parameter.value.as_ref(), stated.get(scalar.id.as_str()))
+                        {
+                            if *expected == i64::from(*actual) {
+                                compatible.push(scalar);
                             }
                         }
-                        Some(crate::design_read::parameters::ParameterValue::Boolean(expected)) => {
-                            let expected = if *expected { 1.0 } else { 0.0 };
-                            if length_scalars.contains(scalar.id.as_str())
-                                || angle_scalars.contains(scalar.id.as_str())
-                            {
-                                same_dimension_length(scalar.value.get() * 1000.0, expected)
-                            } else {
-                                scalar.value.get() == expected
-                            }
-                        }
-                        _ => true,
+                        continue;
                     };
+                    let matches_value = thin_value_only(scalar)
+                        || match parameter.value.as_ref() {
+                            Some(crate::design_read::parameters::ParameterValue::Integer(
+                                expected,
+                            )) => {
+                                let Some(expected) =
+                                    crate::history::parameters::eval::exact_integer_f64(*expected)
+                                else {
+                                    continue;
+                                };
+                                if length_scalars.contains(scalar.id.as_str())
+                                    || angle_scalars.contains(scalar.id.as_str())
+                                {
+                                    same_dimension_length(value.get() * 1000.0, expected)
+                                } else {
+                                    value.get() == expected
+                                }
+                            }
+                            Some(crate::design_read::parameters::ParameterValue::Boolean(
+                                expected,
+                            )) => {
+                                let expected = if *expected { 1.0 } else { 0.0 };
+                                if length_scalars.contains(scalar.id.as_str())
+                                    || angle_scalars.contains(scalar.id.as_str())
+                                {
+                                    same_dimension_length(value.get() * 1000.0, expected)
+                                } else {
+                                    value.get() == expected
+                                }
+                            }
+                            _ => true,
+                        };
                     if matches_value {
                         compatible.push(scalar);
                     }
                 }
                 if let [scalar] = compatible.as_slice() {
                     parameter.native_ref = Some(scalar.id.clone());
+                    let Some(value) = scalar.value else { continue };
                     let scalar_is_detached = detached_scalars.contains(scalar.id.as_str());
                     let scalar_is_untyped_real = matches!(
                         parameter.value,
@@ -330,41 +378,45 @@ pub(crate) fn bind_parameter_scalars<'a>(
                     ) && !scalar_is_detached;
                     if scalar_is_detached && length_scalars.contains(scalar.id.as_str()) {
                         parameter.expression = crate::history::literals::format_length_mm(
-                            cadmpeg_ir::scalar::Length::new(scalar.value.get() * 1000.0)
-                                .ok_or_else(|| {
+                            cadmpeg_ir::scalar::Length::new(value.get() * 1000.0).ok_or_else(
+                                || {
                                     cadmpeg_core::CodecError::Malformed(
                                         "SolidWorks projected length must be finite".into(),
                                     )
-                                })?,
+                                },
+                            )?,
                         );
                     } else if scalar_is_detached && angle_scalars.contains(scalar.id.as_str()) {
                         parameter.expression = crate::history::literals::format_angle_rad(
-                            cadmpeg_ir::scalar::Angle::from_assigned_real(scalar.value),
+                            cadmpeg_ir::scalar::Angle::from_assigned_real(value),
                         );
                     }
                     let exact = scalar.archive_class;
                     let evaluated = if exact == Some(crate::records::ArchiveParameterClass::Length)
+                        || (thin_value_only(scalar) && thin_unit == Some(ScalarUnit::Length))
                         || (length_scalars.contains(scalar.id.as_str()) && !scalar_is_untyped_real)
                     {
                         Some(crate::design_read::parameters::ParameterValue::Length(
-                            cadmpeg_ir::scalar::Length::new(scalar.value.get() * 1000.0)
-                                .ok_or_else(|| {
+                            cadmpeg_ir::scalar::Length::new(value.get() * 1000.0).ok_or_else(
+                                || {
                                     cadmpeg_core::CodecError::Malformed(
                                         "SolidWorks projected length must be finite".into(),
                                     )
-                                })?,
+                                },
+                            )?,
                         ))
                     } else if exact == Some(crate::records::ArchiveParameterClass::Angle)
+                        || (thin_value_only(scalar) && thin_unit == Some(ScalarUnit::Angle))
                         || (angle_scalars.contains(scalar.id.as_str()) && !scalar_is_untyped_real)
                     {
                         Some(crate::design_read::parameters::ParameterValue::Angle(
-                            cadmpeg_ir::scalar::Angle::from_assigned_real(scalar.value),
+                            cadmpeg_ir::scalar::Angle::from_assigned_real(value),
                         ))
                     } else {
                         match parameter.value.as_ref() {
                             Some(crate::design_read::parameters::ParameterValue::Length(_)) => {
                                 Some(crate::design_read::parameters::ParameterValue::Length(
-                                    cadmpeg_ir::scalar::Length::new(scalar.value.get() * 1000.0)
+                                    cadmpeg_ir::scalar::Length::new(value.get() * 1000.0)
                                         .ok_or_else(|| {
                                             cadmpeg_core::CodecError::Malformed(
                                                 "SolidWorks projected length must be finite".into(),
@@ -374,12 +426,12 @@ pub(crate) fn bind_parameter_scalars<'a>(
                             }
                             Some(crate::design_read::parameters::ParameterValue::Angle(_)) => {
                                 Some(crate::design_read::parameters::ParameterValue::Angle(
-                                    cadmpeg_ir::scalar::Angle::from_assigned_real(scalar.value),
+                                    cadmpeg_ir::scalar::Angle::from_assigned_real(value),
                                 ))
                             }
-                            Some(crate::design_read::parameters::ParameterValue::Real(_)) => Some(
-                                crate::design_read::parameters::ParameterValue::Real(scalar.value),
-                            ),
+                            Some(crate::design_read::parameters::ParameterValue::Real(_)) => {
+                                Some(crate::design_read::parameters::ParameterValue::Real(value))
+                            }
                             _ => None,
                         }
                     };
@@ -472,8 +524,9 @@ pub(crate) fn synthesize_display_relation_parameters<'a>(
             else {
                 continue;
             };
-            let Some((value, display, expression)) =
-                relation_display_parameter_value(relation.family, scalar.value.get())
+            let Some((value, display, expression)) = scalar
+                .value
+                .and_then(|value| relation_display_parameter_value(relation.family, value.get()))
             else {
                 continue;
             };
@@ -607,8 +660,8 @@ fn owned_driving_scalars<'a>(
                 (scalar.role == FeatureInputScalarRole::Driving
                     && scalar.feature_ref.as_deref() == Some(relation.feature_ref.as_str())
                     && scalar.parent == lane.id
-                    && scalar.value.get() >= 0.0)
-                    .then_some(RelationDriver { relation, scalar })
+                    && scalar.value.is_some_and(|value| value.get() >= 0.0))
+                .then_some(RelationDriver { relation, scalar })
             })();
             drivers
                 .entry(parameter.clone())
@@ -665,10 +718,17 @@ pub(crate) fn type_display_relation_parameters(
                 .get(&parameter.id)
                 .copied()
                 .flatten()
-                .filter(|driver| parameter.value != Some(ParameterValue::Real(driver.scalar.value)))
+                .filter(|driver| {
+                    driver
+                        .scalar
+                        .value
+                        .is_some_and(|value| parameter.value != Some(ParameterValue::Real(value)))
+                })
             {
-                if let Some((value, display, expression)) =
-                    relation_display_parameter_value(family, driver.scalar.value.get())
+                if let Some((value, display, expression)) = driver
+                    .scalar
+                    .value
+                    .and_then(|value| relation_display_parameter_value(family, value.get()))
                 {
                     parameter.value = Some(value);
                     parameter.expression = expression;

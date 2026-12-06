@@ -2,14 +2,15 @@
 //! Rewrite the identities owned by these fields.
 
 use super::{
-    DirectionAboveEpsilon, FeatureCoordinateFrame, FeatureImageBounds, FeatureUnitPlaneFrame,
-    FinitePoint2, NonzeroPoint2, OrthonormalFrame3, UnitVector2, UnitVector3,
+    DirectionAboveEpsilon, FinitePoint2, NondegenerateImageBounds, NonzeroPoint2,
+    OrthonormalFrame3, PerpendicularUnitPlaneFrame, RightHandedUnitCoordinateFrame, UnitVector2,
+    UnitVector3,
 };
 
 rewrite_scalar!(DirectionAboveEpsilon);
-rewrite_scalar!(FeatureCoordinateFrame);
-rewrite_scalar!(FeatureImageBounds);
-rewrite_scalar!(FeatureUnitPlaneFrame);
+rewrite_scalar!(RightHandedUnitCoordinateFrame);
+rewrite_scalar!(NondegenerateImageBounds);
+rewrite_scalar!(PerpendicularUnitPlaneFrame);
 rewrite_scalar!(FinitePoint2);
 rewrite_scalar!(NonzeroPoint2);
 rewrite_scalar!(OrthonormalFrame3);
@@ -69,7 +70,7 @@ one_zero_tuple!(
     UnitVector2,
     UnitVector3,
     DirectionAboveEpsilon,
-    FeatureImageBounds
+    NondegenerateImageBounds
 );
 
 impl<const N: usize> crate::one_zero::OneZero for super::FiniteVector<N> {
@@ -85,6 +86,6 @@ impl<const N: usize> crate::one_zero::OneZero for super::NonzeroVector<N> {
 }
 
 one_zero_record!(OrthonormalFrame3; {axis, reference});
-one_zero_record!(FeatureUnitPlaneFrame; {origin, u_axis, v_axis});
-one_zero_record!(FeatureCoordinateFrame; {plane, z_axis});
+one_zero_record!(PerpendicularUnitPlaneFrame; {origin, u_axis, v_axis});
+one_zero_record!(RightHandedUnitCoordinateFrame; {plane, z_axis});
 one_zero_record!(super::Tolerances; {linear, angular});

@@ -306,7 +306,7 @@ fn released<T: serde::Serialize + serde::de::DeserializeOwned>(
 }
 
 /// Whether `value` holds a string of `gone`, as a value or as a key.
-pub(crate) fn names(value: &Value, gone: &BTreeSet<String>) -> bool {
+pub(super) fn names(value: &Value, gone: &BTreeSet<String>) -> bool {
     match value {
         Value::String(text) => gone.contains(text.as_str()),
         Value::Array(items) => items.iter().any(|item| names(item, gone)),

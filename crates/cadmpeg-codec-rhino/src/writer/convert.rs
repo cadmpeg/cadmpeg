@@ -1361,7 +1361,7 @@ fn trim_cuts(
                     .map(|parameter| distance(*parameter))
                     .collect::<Result<Vec<_>, _>>()?;
                 let Some((parameter, distance)) =
-                    super::refine_closest(&samples, &distances, distance)?
+                    super::refine_closest(&samples, &distances, f64::NEG_INFINITY, distance)?
                 else {
                     return Ok(None);
                 };

@@ -5,7 +5,7 @@ use super::super::uniqueness::exactly_one;
 use crate::container::ContainerScan;
 use crate::decode::analytic::equations::PlaneEquation;
 use crate::decode::analytic::planes::{canonical_plane, placed_planes, reconciled_model_plane};
-use crate::decode::operation::ExtrudeExtent;
+use crate::decode::operation::{ExtrudeExtent, SweepTravel};
 use crate::surface::SurfaceParameterRecord;
 use crate::vecmath::dot;
 use crate::vecmath::unit_length;
@@ -316,7 +316,519 @@ pub(in super::super) fn generated_cap_plane_extent(
     ir: &CadIr,
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
     feature_id: u32,
-) -> Result<Option<(ExtrudeExtent, [f64; 3])>, CodecError> {
+) -> Result<Option<SweepTravel>, CodecError> {
+    let mut plane_error = None;
+    let retained_caps = (|| {
+        let table = exactly_one(scan.features.entity_tables.iter().filter(|table| {
+            table.feature_id == feature_id && table.ordered_extrusion_caps().is_some()
+        }))?;
+        let (start, end) = table.ordered_extrusion_caps()?;
+        let unsupported_side = table.entries[2..]
+            .iter()
+            .filter(|side| side.source_entity_id().is_none())
+            .any(|side| {
+                !crate::surface::unique_surface_row(&scan.surfaces.rows, side.entity_id)
+                    .is_some_and(|row| {
+                        row.feature_id == feature_id
+                            && (row.kind == crate::surface::SurfaceKind::Cylinder
+                                || (table.table_class_id == 29
+                                    && matches!(
+                                        row.kind,
+                                        crate::surface::SurfaceKind::Extrusion(_)
+                                    )))
+                    })
+            });
+        let cap = |id| {
+            let row = exactly_one(
+                scan.surfaces
+                    .rows
+                    .iter()
+                    .chain(&scan.surfaces.nonvisible_rows)
+                    .filter(|row| row.id == id),
+            )?;
+            (row.feature_id == feature_id && row.kind == crate::surface::SurfaceKind::Plane)
+                .then_some(())?;
+            let envelope = exactly_one(
+                scan.planes
+                    .envelopes
+                    .iter()
+                    .chain(&scan.planes.nonvisible_envelopes)
+                    .filter(|envelope| envelope.surface_id == id),
+            )?;
+            let crate::surface::PlaneEnvelope::Standard { corners_3d, .. } = &envelope.envelope
+            else {
+                return None;
+            };
+            let mut axes =
+                (0..3).filter(|&axis| envelope.corner_coordinate_equal[axis] == Some(true));
+            let axis = axes.next()?;
+            (axes.next().is_none()
+                && (0..3)
+                    .filter(|&other| other != axis)
+                    .all(|other| envelope.corner_coordinate_equal[other] == Some(false)))
+            .then_some(())?;
+            let corners = [
+                [corners_3d[0][0]?, corners_3d[0][1]?, corners_3d[0][2]?],
+                [corners_3d[1][0]?, corners_3d[1][1]?, corners_3d[1][2]?],
+            ];
+            Some((axis, corners))
+        };
+        let (axis, first) = cap(start.entity_id)?;
+        let Some((other_axis, second)) = cap(end.entity_id) else {
+            (!unsupported_side).then_some(())?;
+            // A trimmed end envelope can collapse to an edge. In this table
+            // form the stored end-plane frame and the owned cylinder must
+            // independently agree with the complete start cap.
+            (table.table_class_id == 29).then_some(())?;
+            let [linked, side] = &table.entries[2..] else {
+                return None;
+            };
+            (linked.source_entity_id().is_some() && side.source_entity_id().is_none())
+                .then_some(())?;
+            let side_row = crate::surface::unique_surface_row(&scan.surfaces.rows, side.entity_id)?;
+            (side_row.feature_id == feature_id
+                && side_row.kind == crate::surface::SurfaceKind::Cylinder)
+                .then_some(())?;
+            let end_row = exactly_one(
+                scan.surfaces
+                    .rows
+                    .iter()
+                    .chain(&scan.surfaces.nonvisible_rows)
+                    .filter(|row| row.id == end.entity_id),
+            )?;
+            (end_row.feature_id == feature_id
+                && end_row.kind == crate::surface::SurfaceKind::Plane
+                && crate::surface::unique_surface_row(&scan.surfaces.rows, end.entity_id)
+                    == Some(end_row))
+            .then_some(())?;
+            let envelope = exactly_one(
+                scan.planes
+                    .envelopes
+                    .iter()
+                    .chain(&scan.planes.nonvisible_envelopes)
+                    .filter(|record| record.surface_id == end.entity_id),
+            )?;
+            let crate::surface::PlaneEnvelope::Standard { corners_3d, .. } = &envelope.envelope
+            else {
+                return None;
+            };
+            let end_corners = [
+                [corners_3d[0][0]?, corners_3d[0][1]?, corners_3d[0][2]?],
+                [corners_3d[1][0]?, corners_3d[1][1]?, corners_3d[1][2]?],
+            ];
+            let local_planes = match placed_planes(scan) {
+                Ok(planes) => planes,
+                Err(error) => {
+                    plane_error = Some(error);
+                    return None;
+                }
+            };
+            let end_plane =
+                reconciled_model_plane(&local_planes, ir, source_carriers, end.entity_id)?;
+            let mut normal = [0.0; 3];
+            normal[axis] = 1.0;
+            ((dot(end_plane.normal, normal).abs() - 1.0).abs() <= EPS_AXIS_ALIGNMENT)
+                .then_some(())?;
+            let start_station = first[0][axis];
+            let end_station = dot(end_plane.origin, normal);
+            let scale = start_station.abs().max(end_station.abs()).max(1.0);
+            let tolerance = EPS_GEOMETRY_AGREEMENT * scale;
+            end_corners
+                .iter()
+                .all(|corner| (corner[axis] - end_station).abs() <= tolerance)
+                .then_some(())?;
+            let ids = BTreeSet::from([side.entity_id]);
+            let records = unique_available_positional_cylinder_frame_records(
+                &ids,
+                &scan.surfaces.parameters,
+            )?;
+            let [(surface_id, frame)] = records.as_slice() else {
+                return None;
+            };
+            cylinder_frame_agrees_with_model(ir, *surface_id, frame, source_carriers)
+                .then_some(())?;
+            let direction = unit_length(*frame.frame().orthonormal_frame().axis());
+            let distance = end_station - start_station;
+            let length = frame.length()?.get();
+            let radius = frame.radius().get();
+            for coordinate in (0..3).filter(|&coordinate| coordinate != axis) {
+                let center = (first[0][coordinate] + first[1][coordinate]) * 0.5;
+                let half_span = (first[1][coordinate] - first[0][coordinate]).abs() * 0.5;
+                ((frame.frame().origin()[coordinate] - center).abs() <= tolerance
+                    && (half_span - radius).abs() <= tolerance)
+                    .then_some(())?;
+            }
+            ((frame.frame().origin()[axis] - start_station).abs() <= tolerance
+                && (dot(direction, normal) - distance.signum()).abs() <= EPS_AXIS_ALIGNMENT
+                && length <= distance.abs() + tolerance)
+                .then_some(())?;
+            return ordered_parallel_cap_extent(
+                PlaneEquation {
+                    origin: first[0],
+                    normal,
+                },
+                end_plane,
+            )
+            .map(|(extent, direction)| (Some(extent), direction));
+        };
+        (axis == other_axis).then_some(())?;
+        let bounds_match = (0..3)
+            .filter(|&coordinate| coordinate != axis)
+            .all(|coordinate| {
+                (0..2).all(|corner| {
+                    let left = first[corner][coordinate];
+                    let right = second[corner][coordinate];
+                    (left - right).abs()
+                        <= EPS_GEOMETRY_AGREEMENT * left.abs().max(right.abs()).max(1.0)
+                })
+            });
+        if !bounds_match {
+            let mut matching_sides = table.entries[2..]
+                .iter()
+                .filter(|side| side.source_entity_id().is_some())
+                .filter(|side| {
+                    let Some(row) = exactly_one(
+                        scan.surfaces
+                            .nonvisible_rows
+                            .iter()
+                            .filter(|row| row.id == side.entity_id),
+                    ) else {
+                        return false;
+                    };
+                    if row.feature_id != feature_id
+                        || row.kind != crate::surface::SurfaceKind::Plane
+                    {
+                        return false;
+                    }
+                    let Some(envelope) = exactly_one(
+                        scan.planes
+                            .nonvisible_envelopes
+                            .iter()
+                            .filter(|e| e.surface_id == side.entity_id),
+                    ) else {
+                        return false;
+                    };
+                    let crate::surface::PlaneEnvelope::Standard { corners_3d, .. } =
+                        &envelope.envelope
+                    else {
+                        return false;
+                    };
+                    if envelope.corner_coordinate_equal[axis] != Some(false)
+                        || !(0..3)
+                            .any(|i| i != axis && envelope.corner_coordinate_equal[i] == Some(true))
+                    {
+                        return false;
+                    }
+                    let Some(a) = corners_3d[0][axis] else {
+                        return false;
+                    };
+                    let Some(b) = corners_3d[1][axis] else {
+                        return false;
+                    };
+                    let start = first[0][axis];
+                    let end = second[0][axis];
+                    let tolerance = EPS_GEOMETRY_AGREEMENT * start.abs().max(end.abs()).max(1.0);
+                    if !(((a - start).abs() <= tolerance && (b - end).abs() <= tolerance)
+                        || ((b - start).abs() <= tolerance && (a - end).abs() <= tolerance))
+                    {
+                        return false;
+                    }
+                    corners_3d.iter().all(|corner| {
+                        (0..3).filter(|&i| i != axis).all(|i| {
+                            let Some(value) = corner[i] else {
+                                return false;
+                            };
+                            [first, second].iter().all(|cap| {
+                                let lo = cap[0][i].min(cap[1][i]);
+                                let hi = cap[0][i].max(cap[1][i]);
+                                let tolerance =
+                                    EPS_GEOMETRY_AGREEMENT * lo.abs().max(hi.abs()).max(1.0);
+                                value >= lo - tolerance && value <= hi + tolerance
+                            })
+                        })
+                    })
+                });
+            let first_side = matching_sides.next();
+            let second_side = matching_sides.next();
+            if first_side.is_some() && second_side.is_some() {
+                let distance = second[0][axis] - first[0][axis];
+                (distance.abs() > EPS_SIGNED_LENGTH).then_some(())?;
+                let mut direction = [0.0; 3];
+                direction[axis] = distance.signum();
+                return Some((None, direction));
+            }
+            if first_side.is_none() {
+                (table.table_class_id == 29).then_some(())?;
+                let matching_cylinders = table.entries[2..]
+                    .iter()
+                    .filter(|side| side.source_entity_id().is_some())
+                    .filter_map(|side| {
+                        let row = crate::surface::unique_surface_row(
+                            &scan.surfaces.rows,
+                            side.entity_id,
+                        )?;
+                        (row.feature_id == feature_id
+                            && row.kind == crate::surface::SurfaceKind::Cylinder)
+                            .then_some(())?;
+                        let parameter = exactly_one(
+                            scan.surfaces
+                                .parameters
+                                .iter()
+                                .filter(|p| p.surface_id == side.entity_id),
+                        )?;
+                        let frame = parameter.positional_cylinder_frame()?;
+                        cylinder_frame_agrees_with_model(
+                            ir,
+                            side.entity_id,
+                            &frame,
+                            source_carriers,
+                        )
+                        .then_some(())?;
+                        let direction = unit_length(*frame.frame().orthonormal_frame().axis());
+                        let distance = second[0][axis] - first[0][axis];
+                        let start = first[0][axis];
+                        let end = second[0][axis];
+                        let tolerance =
+                            EPS_GEOMETRY_AGREEMENT * start.abs().max(end.abs()).max(1.0);
+                        let origin = frame.frame().origin();
+                        let length = frame.length()?.get();
+                        ((distance.abs() > EPS_SIGNED_LENGTH)
+                            && (direction[axis] - distance.signum()).abs() <= EPS_AXIS_ALIGNMENT
+                            && (origin[axis] - start).abs() <= tolerance
+                            && (origin[axis] + direction[axis] * length - end).abs() <= tolerance
+                            && (0..3).filter(|&i| i != axis).all(|i| {
+                                let lo = first[0][i]
+                                    .min(first[1][i])
+                                    .min(second[0][i])
+                                    .min(second[1][i]);
+                                let hi = first[0][i]
+                                    .max(first[1][i])
+                                    .max(second[0][i])
+                                    .max(second[1][i]);
+                                origin[i] >= lo - tolerance && origin[i] <= hi + tolerance
+                            }))
+                        .then_some(direction)
+                    });
+                if let Some(direction) = exactly_one(matching_cylinders) {
+                    return Some((None, direction));
+                }
+                if let [linked, unlinked] = &table.entries[2..] {
+                    if linked.source_entity_id().is_some() && unlinked.source_entity_id().is_none()
+                    {
+                        let candidate = (|| {
+                            let row = crate::surface::unique_surface_row(
+                                &scan.surfaces.rows,
+                                unlinked.entity_id,
+                            )?;
+                            (row.feature_id == feature_id
+                                && row.kind == crate::surface::SurfaceKind::Cylinder)
+                                .then_some(())?;
+                            let parameter = exactly_one(
+                                scan.surfaces
+                                    .parameters
+                                    .iter()
+                                    .filter(|p| p.surface_id == unlinked.entity_id),
+                            )?;
+                            let frame = parameter.positional_cylinder_frame()?;
+                            cylinder_frame_agrees_with_model(
+                                ir,
+                                unlinked.entity_id,
+                                &frame,
+                                source_carriers,
+                            )
+                            .then_some(())?;
+                            let direction = unit_length(*frame.frame().orthonormal_frame().axis());
+                            let start = first[0][axis];
+                            let end = second[0][axis];
+                            let distance = end - start;
+                            let tolerance =
+                                EPS_GEOMETRY_AGREEMENT * start.abs().max(end.abs()).max(1.0);
+                            let origin = frame.frame().origin();
+                            let length = frame.length()?.get();
+                            let radius = frame.radius().get();
+                            ((distance.abs() > EPS_SIGNED_LENGTH)
+                                && (direction[axis] - distance.signum()).abs()
+                                    <= EPS_AXIS_ALIGNMENT
+                                && (origin[axis] - start).abs() <= tolerance
+                                && length <= distance.abs() + tolerance
+                                && (0..3).filter(|&i| i != axis).all(|i| {
+                                    let lo = first[0][i].min(first[1][i]);
+                                    let hi = first[0][i].max(first[1][i]);
+                                    origin[i] - radius >= lo - tolerance
+                                        && origin[i] + radius <= hi + tolerance
+                                }))
+                            .then_some(direction)
+                        })();
+                        if let Some(direction) = candidate {
+                            return Some((None, direction));
+                        }
+                    }
+                }
+                let mut side_spans = Vec::new();
+                for side in table.entries[2..]
+                    .iter()
+                    .filter(|side| side.source_entity_id().is_some())
+                {
+                    let Some(row) = exactly_one(
+                        scan.surfaces
+                            .rows
+                            .iter()
+                            .chain(&scan.surfaces.nonvisible_rows)
+                            .filter(|row| row.id == side.entity_id),
+                    ) else {
+                        continue;
+                    };
+                    if row.feature_id != feature_id
+                        || row.kind != crate::surface::SurfaceKind::Plane
+                    {
+                        continue;
+                    }
+                    let Some(envelope) = exactly_one(
+                        scan.planes
+                            .envelopes
+                            .iter()
+                            .chain(&scan.planes.nonvisible_envelopes)
+                            .filter(|e| e.surface_id == side.entity_id),
+                    ) else {
+                        continue;
+                    };
+                    let crate::surface::PlaneEnvelope::Standard { corners_3d, .. } =
+                        &envelope.envelope
+                    else {
+                        continue;
+                    };
+                    if envelope.corner_coordinate_equal[axis] != Some(false) {
+                        continue;
+                    }
+                    let mut normals = (0..3).filter(|&i| {
+                        i != axis && envelope.corner_coordinate_equal[i] == Some(true)
+                    });
+                    let Some(normal) = normals.next() else {
+                        continue;
+                    };
+                    if normals.next().is_some() {
+                        continue;
+                    }
+                    let Some(a) = corners_3d[0][axis] else {
+                        continue;
+                    };
+                    let Some(b) = corners_3d[1][axis] else {
+                        continue;
+                    };
+                    let inside = corners_3d.iter().all(|corner| {
+                        (0..3).all(|i| {
+                            let Some(value) = corner[i] else {
+                                return false;
+                            };
+                            let lo = first[0][i]
+                                .min(first[1][i])
+                                .min(second[0][i])
+                                .min(second[1][i]);
+                            let hi = first[0][i]
+                                .max(first[1][i])
+                                .max(second[0][i])
+                                .max(second[1][i]);
+                            let tolerance =
+                                EPS_GEOMETRY_AGREEMENT * lo.abs().max(hi.abs()).max(1.0);
+                            value >= lo - tolerance && value <= hi + tolerance
+                        })
+                    });
+                    if inside {
+                        side_spans.push((normal, corners_3d[0][normal]?, a.min(b), a.max(b)));
+                    }
+                }
+                let agrees = side_spans.iter().enumerate().any(|(i, a)| {
+                    side_spans[i + 1..].iter().any(|b| {
+                        let distinct = a.0 != b.0
+                            || (a.1 - b.1).abs()
+                                > EPS_GEOMETRY_AGREEMENT * a.1.abs().max(b.1.abs()).max(1.0);
+                        distinct && a.3.min(b.3) - a.2.max(b.2) > EPS_SIGNED_LENGTH
+                    })
+                });
+                agrees.then_some(())?;
+                let distance = second[0][axis] - first[0][axis];
+                (distance.abs() > EPS_SIGNED_LENGTH).then_some(())?;
+                let mut direction = [0.0; 3];
+                direction[axis] = distance.signum();
+                return Some((None, direction));
+            }
+        }
+        if unsupported_side {
+            (table.table_class_id == 29).then_some(())?;
+            let supported = table.entries[2..]
+                .iter()
+                .filter(|side| side.source_entity_id().is_some())
+                .any(|side| {
+                    let Some(row) =
+                        crate::surface::unique_surface_row(&scan.surfaces.rows, side.entity_id)
+                    else {
+                        return false;
+                    };
+                    if row.feature_id != feature_id
+                        || row.kind != crate::surface::SurfaceKind::Plane
+                    {
+                        return false;
+                    }
+                    let Some(envelope) = exactly_one(
+                        scan.planes
+                            .envelopes
+                            .iter()
+                            .filter(|e| e.surface_id == side.entity_id),
+                    ) else {
+                        return false;
+                    };
+                    let crate::surface::PlaneEnvelope::Standard { corners_3d, .. } =
+                        &envelope.envelope
+                    else {
+                        return false;
+                    };
+                    let equal = &envelope.corner_coordinate_equal;
+                    if equal[axis] != Some(false)
+                        || !(0..3).any(|i| i != axis && equal[i] == Some(true))
+                    {
+                        return false;
+                    }
+                    corners_3d.iter().all(|corner| {
+                        (0..3).all(|i| {
+                            let Some(value) = corner[i] else {
+                                return false;
+                            };
+                            let lo = first[0][i]
+                                .min(first[1][i])
+                                .min(second[0][i])
+                                .min(second[1][i]);
+                            let hi = first[0][i]
+                                .max(first[1][i])
+                                .max(second[0][i])
+                                .max(second[1][i]);
+                            let tolerance =
+                                EPS_GEOMETRY_AGREEMENT * lo.abs().max(hi.abs()).max(1.0);
+                            value >= lo - tolerance && value <= hi + tolerance
+                        })
+                    })
+                });
+            supported.then_some(())?;
+        }
+        let mut normal = [0.0; 3];
+        normal[axis] = 1.0;
+        ordered_parallel_cap_extent(
+            PlaneEquation {
+                origin: first[0],
+                normal,
+            },
+            PlaneEquation {
+                origin: second[0],
+                normal,
+            },
+        )
+        .map(|(extent, direction)| (Some(extent), direction))
+    })();
+    if let Some(error) = plane_error {
+        return Err(error);
+    }
+    if matches!(retained_caps, Some((Some(_), _))) {
+        return Ok(retained_caps);
+    }
     let Some((start_id, end_id)) = (|| {
         let table = exactly_one(
             scan.features
@@ -341,7 +853,7 @@ pub(in super::super) fn generated_cap_plane_extent(
         .then_some(())?;
         Some((start_id?, end_id?))
     })() else {
-        return Ok(None);
+        return Ok(retained_caps);
     };
     let local_planes = placed_planes(scan)?;
     let plane = |surface_id: u32| {
@@ -350,9 +862,19 @@ pub(in super::super) fn generated_cap_plane_extent(
             .then_some(())?;
         reconciled_model_plane(&local_planes, ir, source_carriers, surface_id)
     };
-    Ok(plane(start_id)
+    let legacy = plane(start_id)
         .zip(plane(end_id))
-        .and_then(|(start, end)| ordered_parallel_cap_extent(start, end)))
+        .and_then(|(start, end)| ordered_parallel_cap_extent(start, end))
+        .map(|(extent, direction)| (Some(extent), direction));
+    Ok(match (retained_caps, legacy) {
+        (Some((None, retained)), Some((Some(extent), direction)))
+            if dot(retained, direction) >= 1.0 - EPS_AXIS_ALIGNMENT =>
+        {
+            Some((Some(extent), direction))
+        }
+        (Some(retained), _) => Some(retained),
+        (None, legacy) => legacy,
+    })
 }
 
 pub(in super::super) fn unique_available_positional_cylinder_frame_records(

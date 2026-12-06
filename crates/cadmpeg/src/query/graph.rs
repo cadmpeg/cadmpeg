@@ -41,8 +41,7 @@ pub(crate) struct GraphArgs {
     /// Comma-separated dotted field paths to follow. Omit to follow every
     /// string that equals another record's `id` in this document. Each path
     /// must match an extracted edge field exactly (`links`, `native_ref`,
-    /// `definition.parameters.segment_0_object`). Array members use the
-    /// array's path (`links`), not `links.0`. An array of objects uses the
+    /// `prototype`). Array members use the array's path (`links`), not `links.0`. An array of objects uses the
     /// nested field path without indices (`pcurves.pcurve`).
     #[arg(long, value_delimiter = ',', value_name = "PATH")]
     follow: Option<Vec<String>>,

@@ -1,83 +1,62 @@
 # jq recipes for CADIR documents
 
-Reach for `cadmpeg query` first: `summary` names the artifact kind,
-`counts` lists the arenas this document actually has, and
-`item FILE ARENA [ID...]` fetches records (`--fields a,b.c` projects TSV
-with empty cells for absent values). Walk identity references with
-`query graph FILE ARENA [ID...]` (`--hops`, `--follow`, `--reverse`).
-Join two arenas with `query join FILE LEFT RIGHT --left-key PATH
---right-key PATH`. Discover those paths with `query schema file FILE ARENA`
-(`relation=ref|refs` marks graph `--follow` fields and join keys). jq is
-for field predicates and aggregation after those nouns. These
-recipes exist because every mistake below has been made repeatedly; copy
-the shapes instead of re-deriving them.
+Use `cadmpeg query` first:
 
-## Prefer graph and join
+- `query summary FILE`: identifies the artifact kind.
+- `query counts FILE`: lists present arenas.
+- `query item FILE ARENA [ID...] [--fields a,b.c]`: fetches records or projects TSV columns.
+- `query schema file FILE ARENA`: prints inferred paths (`relation=ref|refs` marks `--follow` paths and join keys).
+- `query graph FILE ARENA [ID...] [--hops N] [--follow PATH,...] [--reverse]`: traverses ID references.
+- `query join FILE LEFT RIGHT --left-key PATH --right-key PATH`: joins two arenas.
 
-Occurrence `prototype` to its product definition, after `query schema file
-FILE ARENA` shows `prototype` as `ref`:
+Use `jq` for arbitrary field predicates (`select(...)`) and custom aggregations.
+
+## Common `cadmpeg query` commands
+
+Join occurrence `prototype` to its product definition:
 
 ```sh
 cadmpeg query join doc.json model.occurrences model.product_definitions \
   --left-key prototype --right-key id
 ```
 
-Walk a feature's component, after schema shows `component` as `ref`:
+Follow a feature's `component` reference:
 
 ```sh
 cadmpeg query graph doc.json design.features ID \
   --follow component --hops 1
 ```
 
-Walk BREP children, which name their parents (`region.body`, `shell.region`,
-`face.shell`):
+Walk B-rep children (`region.body`, `shell.region`, `face.shell`) in reverse:
 
 ```sh
 cadmpeg query graph doc.json geometry.bodies BODY_ID --reverse --hops 3
 ```
 
-Incoming references to one record:
+Find incoming references to a face:
 
 ```sh
 cadmpeg query graph doc.json geometry.faces FACE_ID --reverse --hops 1
 ```
 
-jq remains for predicates (`select(.kind == "extrude")`) and
-aggregates that `query` does not name. The recipes below are that
-fallback.
+## jq ground rules
 
-## Ground rules
+- Optional fields are omitted when unset; lists, maps, and sets are always present (even when empty). Guard optional fields with `(.name // "")` or `(.ends.start // empty)`.
+- `|` binds looser than `,`. Parenthesize piped expressions inside arrays or objects: `[(.faces | length), (.edges | length)]`.
+- Bind the root document early (`. as $doc`); inside `select(...)` or nested streams, `.` changes scope.
+- Put multi-line programs in a file and run `jq -f prog.jq doc.json` to avoid shell quoting bugs.
+- `jq` math builtins take 0 arguments or `f(a; b)` form, e.g. `(map(. * .) | add) | sqrt` and `atan2(y; x)`. Use `python3` for heavier numeric analysis.
 
-- Most CADIR fields are optional and serialize as absent, not as `[]` or
-  `{}`. Guard every access: `.geometry.faces[]?`, `(.outputs // [])`,
-  `(.name // "")`. An unguarded access fails loudly on the first record
-  that omits the field — or worse, `select` chains return nothing and
-  look like a real "no matches".
-- `|` binds looser than `,`. Inside `[…]` or `{…}`, parenthesize each
-  step: `[(.faces|length), (.edges|length)]`. Without the parens the
-  first result is piped onward and the error points somewhere useless.
-- Bind the document root before any nested pipeline: `. as $doc`. After
-  `select(…) as $x` the context is the matched element, so a bare
-  `.model` is `null` from there on.
-- Put any program longer than one line in a file and run
-  `jq -f prog.jq doc.json`. Inlining a quoted program inside a
-  shell-in-shell string manufactures syntax errors that point at the
-  wrong column.
-- jq math builtins are 0-arity filters or `f(a; b)` forms:
-  `(map(.*.) | add) | sqrt`, `atan2(y; x)`. For real numeric work use
-  `python3`; it is installed, `ruby` is not.
+## Recipe: annotate one arena with another (`INDEX` join)
 
-## Recipe: annotate one arena with another (INDEX join)
-
-Faces carry a `surface` id; surfaces live in their own arena. Build the
-lookup once, then annotate:
+Join faces to their surface carriers:
 
 ```sh
 jq -f face-surfaces.jq doc.json
 ```
 
 ```jq
-# face-surfaces.jq — face id, surface id, surface kind
+# face-surfaces.jq: face id, surface id, surface kind
 . as $doc
 | INDEX($doc.geometry.surfaces[]?; .id) as $surface
 | $doc.geometry.faces[]?
@@ -85,8 +64,7 @@ jq -f face-surfaces.jq doc.json
 | @tsv
 ```
 
-`INDEX(stream; key_expr)` builds `{key: record}` in one pass. The
-`// "absent"` keeps a dangling reference visible instead of exploding.
+`INDEX(stream; key_expr)` builds `{key: record}` in one pass; `// "absent"` keeps dangling IDs visible.
 
 ## Recipe: group children under a parent
 
@@ -100,33 +78,24 @@ Count faces per shell without a quadratic scan:
 | .[] | [.shell, .faces] | @tsv
 ```
 
-`group_by` sorts by the key first; equal keys are adjacent, so each
-group is complete.
+## Recipe: three-way join across an ID chain
 
-## Recipe: three-way join through an id chain
-
-Occurrence → its prototype's bodies → their regions, tolerating gaps at
-every hop:
+Walk occurrences -> prototype bodies -> regions while tolerating gaps:
 
 ```jq
 . as $doc
 | INDEX($doc.model.product_definitions[]?; .id) as $definition
-| INDEX($doc.geometry.bodies[]?; .id) as $body
+| ($doc.geometry.regions | group_by(.body) | map({key: .[0].body, value: map(.id)}) | from_entries) as $regions
 | $doc.model.occurrences[]?
 | . as $o
 | ($definition[$o.prototype].bodies // [])[]
-| $body[.] // empty
-| [$o.id, .id, ((.regions // [])[0] // "absent")]
+| [$o.id, ., (($regions[.] // [])[0] // "absent")]
 | @tsv
 ```
 
-Every `// empty` and `// "absent"` is deliberate: an id that resolves
-nowhere is data (a gap to report), not a crash.
+## Recipe: join native and neutral arenas
 
-## Recipe: same join across native and model namespaces
-
-Native records reference model entities by full id string. The pattern
-is identical — index the model arena, walk the native one:
+Index a neutral arena and walk a native namespace:
 
 ```jq
 . as $doc
@@ -136,6 +105,4 @@ is identical — index the model arena, walk the native one:
 | @tsv
 ```
 
-Substitute the codec, arena, and reference field for the document at
-hand — read one record first with `cadmpeg query item` to see the real
-field names instead of guessing them.
+Inspect one record with `cadmpeg query item` first to confirm the exact codec, arena, and reference field names.
