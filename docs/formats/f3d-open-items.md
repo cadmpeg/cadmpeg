@@ -401,9 +401,9 @@ The class-290 primary paired with class-261 uses the same six-byte fields on its
 
 ### DR-1242. Class tail of an indexed sketch-text record
 
-**Question.** What selects whether an indexed `textex_tag` record closes with the fixed suffix or with the legacy class tail?
+**Question.** What selects whether an indexed `textex_tag` frame-text record closes with the fixed suffix or with the legacy class tail?
 
-**Known.** `f3d.md` §3.1 "The indexed Design form of `textex_tag`" gives both closings. In one sketch, a frame text whose frame starts at the sketch origin closes with the fixed suffix, and a frame text whose frame starts at `(0, 5)` cm closes with the class tail, whose transform has that translation and no rotation. The decoder frames the record by its end: it reads the fixed suffix when the suffix closes the record, and the class tail otherwise.
+**Known.** `f3d.md` §3.1 "The indexed Design form of `textex_tag`" gives both closings. In one sketch, a frame text whose frame starts at the sketch origin closes with the fixed suffix, and a frame text whose frame starts at `(0, 5)` cm closes with the class tail, whose transform has that translation and no rotation. The decoder frames the record by its end: it reads the fixed suffix when the suffix closes the record, and the class tail of frame text otherwise. Path text closes with the fixed suffix.
 
 **Need.** Saves of one indexed text at the origin and away from it, each unrotated and rotated, would show whether the closing follows the placement or another setting.
 

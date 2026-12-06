@@ -1461,11 +1461,13 @@ fn indexed_sketch_text_record_with_class_tail(
     for value in matrix.into_iter().flatten() {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
-    bytes.extend_from_slice(&[0, 0, 0, 0, 1]);
-    bytes.extend_from_slice(&[0; 14]);
-    bytes.extend_from_slice(&1.0f32.to_le_bytes());
-    bytes.extend_from_slice(&1.0f32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 3]);
+    bytes.extend_from_slice(&0u32.to_le_bytes());
+    bytes.push(1);
+    for value in [0.0f32, 0.0, 0.0, 1.0, 1.0] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    bytes.extend_from_slice(&0u32.to_le_bytes());
+    bytes.push(0);
     push_reference(&mut bytes, 227);
     bytes.extend_from_slice(&[0; 6]);
     bytes
@@ -1527,11 +1529,13 @@ fn indexed_frame_text_with_a_mirrored_transform_has_no_placement() {
 }
 
 #[test]
-fn indexed_path_text_reads_a_legacy_class_tail_without_a_transform() {
-    let bytes = indexed_sketch_text_record_with_class_tail(1, None);
-    let text = decode_sketch_text_at(&bytes, 3).expect("indexed path text with a class tail");
-    assert!(text.placement().is_none());
-    assert_eq!(text.owner_reference, 227);
+fn indexed_path_text_keeps_the_fixed_suffix_rule() {
+    // A path text is read through the fixed suffix alone: a negative scale
+    // refuses the record.
+    let mut bytes = indexed_sketch_text_record(1);
+    let scale_at = bytes.len() - 11 - 5 - 8;
+    bytes[scale_at..scale_at + 4].copy_from_slice(&(-1.0f32).to_le_bytes());
+    assert!(decode_sketch_text_at(&bytes, 3).is_none());
 }
 
 #[test]
@@ -1544,6 +1548,10 @@ fn an_indexed_class_tail_is_refused_with_a_misplaced_or_non_rigid_transform() {
     assert!(
         decode_sketch_text_at(&indexed_sketch_text_record_with_class_tail(0, None), 3).is_none()
     );
+    let mut flagged = indexed_sketch_text_record_with_class_tail(0, Some(TRANSLATED_FRAME));
+    let flag_at = flagged.len() - 11 - 30 - 128 - 1;
+    flagged[flag_at] = 1;
+    assert!(decode_sketch_text_at(&flagged, 3).is_none());
     let mut scaled = TRANSLATED_FRAME;
     scaled[0] = 2.0;
     assert!(decode_sketch_text_at(

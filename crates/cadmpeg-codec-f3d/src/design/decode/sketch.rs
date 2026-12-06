@@ -3203,9 +3203,6 @@ fn decode_indexed_sketch_text_head(
     .transpose()
 }
 
-/// Read the alignment fields, text content, and class tail under one pair of
-/// slot forms, requiring the walk to end exactly on the owning-sketch
-/// reference.
 /// Read the `textex_tag` class tail at `cursor`: the text-type enum, the flag
 /// byte that repeats it, the placement transform of frame text, the trailing
 /// run, and the owning-sketch reference, which ends the record. Returns the
@@ -3242,6 +3239,9 @@ fn textex_class_tail(
     Some((placement, mirrored, reference_index(&owner)?))
 }
 
+/// Read the alignment fields, text content, and class tail under one pair of
+/// slot forms, requiring the walk to end exactly on the owning-sketch
+/// reference.
 fn decode_sketch_text_tail(
     payload: &[u8],
     mut cursor: usize,
@@ -3267,11 +3267,6 @@ fn decode_sketch_text_tail(
         let vertical_neutral = payload.get(cursor + 4)? == &0;
         let font_weight = View::i32_le_at(payload, cursor.checked_add(5)?)?;
         cursor = cursor.checked_add(9)?;
-        // The class tail opens with the text-type enum, which gates the placement
-        // transform: frame text stores a 4x4 transform, path text stores none. One
-        // flag byte follows the enum and repeats it, so a slot form that has
-        // desynchronized fails here instead of framing a transform out of whatever
-        // bytes the walk landed on.
         let (placement, mirrored, owner) = textex_class_tail(payload, cursor)?;
         Some(Ok(SketchTextTail {
             layout: SketchTextLayout::TextexTag {
@@ -3438,9 +3433,10 @@ fn decode_txt_tag_sketch_text_tail(
 /// Read the indexed `textex_tag` tail. The member and alignment fields match
 /// the common text body. The indexed class then writes a text-type u32, the
 /// frame (`0`) or path (`1`) discriminator of the legacy class tail, and closes
-/// the record with the fixed suffix of [`indexed_text_suffix`] or with the
-/// rest of the legacy class tail ([`textex_class_tail`]). A record that closes
-/// with the fixed suffix carries no neutral anchor or rotation.
+/// the record with the fixed suffix of [`indexed_text_suffix`]. Frame text can
+/// instead close with the rest of the legacy class tail ([`textex_class_tail`]).
+/// A record that closes with the fixed suffix carries no neutral anchor or
+/// rotation.
 fn decode_indexed_sketch_text_tail(
     payload: &[u8],
     mut cursor: usize,
@@ -3468,9 +3464,10 @@ fn decode_indexed_sketch_text_tail(
         let suffix = matches!(text_type, 0 | 1)
             .then(|| indexed_text_suffix(payload, cursor.checked_add(4)?))
             .flatten();
-        let (placement, mirrored, owner) = match suffix {
-            Some(owner) => (None, false, owner),
-            None => textex_class_tail(payload, cursor)?,
+        let (placement, mirrored, owner) = match (suffix, text_type) {
+            (Some(owner), _) => (None, false, owner),
+            (None, 0) => textex_class_tail(payload, cursor)?,
+            (None, _) => return None,
         };
         Some(Ok(SketchTextTail {
             layout: SketchTextLayout::TextexTag {
