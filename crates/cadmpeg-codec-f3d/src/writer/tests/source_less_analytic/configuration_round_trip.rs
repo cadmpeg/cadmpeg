@@ -181,8 +181,7 @@ fn every_table_shape_is_written_as_stated_with_no_charge() {
                     .unwrap();
             });
         }
-        let mut read = ir.clone();
-        read.model.drop_omitted_arenas();
+        let read = ir.clone();
         let fidelity = Some(decoded.source_fidelity());
         let preserved = if shape.moved {
             "synthesized"

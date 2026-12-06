@@ -44,7 +44,8 @@ fn definition(
         std::collections::HashMap::from([(("segment", 7), &seventh), (("segment", 3), &third)]);
     let parameters = std::collections::HashMap::from([(
         "inventor:pmdc:parameter#segment-4".to_owned(),
-        cadmpeg_ir::features::ParameterId::mint("inventor:test:parameter#1").expect("parameter id"),
+        cadmpeg_ir::design::ids::ParameterId::mint("inventor:test:parameter#1")
+            .expect("parameter id"),
     )]);
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())

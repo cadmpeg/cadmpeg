@@ -3,7 +3,6 @@
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::ids::PmiId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::pmi::{
@@ -11,6 +10,7 @@ use cadmpeg_ir::pmi::{
     TextAnchor, TextStyle, VerticalAnchor,
 };
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal, PositiveLength};
+use cadmpeg_ir::units::FinitePoint3;
 
 use super::{AnnotationKind, AnnotationRecord, TextDotRecord};
 use crate::history::v11::options::Options;

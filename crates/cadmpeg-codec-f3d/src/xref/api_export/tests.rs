@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::test_support::manifest_fixture::api_reference_extension;
+use crate::test_support::manifest_fixture::{
+    api_indirect_reference_extension, api_reference_extension,
+};
 
 #[test]
 fn manifest_reference_roles_select_named_document_identity() {
@@ -240,5 +242,98 @@ fn a_six_property_reference_requires_its_classification() {
     crate::test_support::with_decode_context(|ctx| {
         assert!(parse(ctx, View::over_retained(&bytes)).is_err());
         assert!(parse(ctx, View::over_retained(&unclassified)).is_err());
+    });
+}
+
+#[test]
+fn an_indirect_link_reference_stores_no_linked_asset() {
+    for classified in [false, true] {
+        let bytes = api_indirect_reference_extension(
+            &[(
+                "11111111-2222-4333-8444-555555555555",
+                "Target",
+                "target.f3d",
+            )],
+            classified,
+        );
+        crate::test_support::with_decode_context(|ctx| {
+            let table = parse(ctx, View::over_retained(&bytes)).unwrap();
+            assert_eq!(table.references.len(), 1);
+            let identity = &table.documents["target.f3d"];
+            assert_eq!(
+                identity.document_id.as_ref().unwrap().as_str(),
+                "urn:adsk.wipprod:dm.lineage:Target"
+            );
+            assert_eq!(
+                identity.version.as_ref().unwrap().as_str(),
+                "urn:adsk.wipprod:fs.file:vf.Target?version=7"
+            );
+            assert!(table.identity_losses.is_empty());
+        });
+    }
+}
+
+#[test]
+fn an_indirect_link_reference_requires_boolean_link_flags() {
+    let mut bytes = api_indirect_reference_extension(
+        &[(
+            "11111111-2222-4333-8444-555555555555",
+            "Target",
+            "target.f3d",
+        )],
+        true,
+    );
+    replace_property(&mut bytes, "CreateCloudLink", "maybe");
+    crate::test_support::with_decode_context(|ctx| {
+        assert!(parse(ctx, View::over_retained(&bytes)).is_err());
+    });
+}
+
+#[test]
+fn indirect_and_direct_references_share_one_run() {
+    let mut bytes = api_reference_extension(&[(
+        "11111111-2222-4333-8444-555555555555",
+        "Direct",
+        "direct.f3d",
+    )]);
+    let indirect = api_indirect_reference_extension(
+        &[(
+            "66666666-7777-4888-8999-aaaaaaaaaaaa",
+            "Indirect",
+            "indirect.f3d",
+        )],
+        true,
+    );
+    bytes[5..9].copy_from_slice(&2u32.to_le_bytes());
+    bytes.extend_from_slice(&indirect[9..]);
+    crate::test_support::with_decode_context(|ctx| {
+        let table = parse(ctx, View::over_retained(&bytes)).unwrap();
+        assert_eq!(table.references.len(), 2);
+        assert!(table.documents.contains_key("direct.f3d"));
+        assert!(table.documents.contains_key("indirect.f3d"));
+    });
+}
+
+#[test]
+fn a_reference_prefix_form_outside_one_and_two_is_refused() {
+    let mut bytes = api_indirect_reference_extension(
+        &[(
+            "11111111-2222-4333-8444-555555555555",
+            "Target",
+            "target.f3d",
+        )],
+        false,
+    );
+    let prefix: Vec<u8> = [1u32, 4, 1, 0, 6]
+        .iter()
+        .flat_map(|value| value.to_le_bytes())
+        .collect();
+    let at = bytes
+        .windows(prefix.len())
+        .position(|window| window == prefix)
+        .unwrap();
+    bytes[at..at + 4].copy_from_slice(&3u32.to_le_bytes());
+    crate::test_support::with_decode_context(|ctx| {
+        assert!(parse(ctx, View::over_retained(&bytes)).is_err());
     });
 }

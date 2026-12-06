@@ -17,8 +17,8 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::container::Folder;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition};
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::refs::Member;
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::native::native_record_id;
 
 use crate::classification::TreeNodeRole;
@@ -34,6 +34,8 @@ pub(super) struct Timeline {
     pub(super) features: Vec<Feature>,
     /// The folders over runs of the members.
     pub(super) folders: Vec<Folder>,
+    /// Feature folders without a readable run of timeline members.
+    pub(super) unplaced_folders: Vec<(String, String)>,
     /// The feature each member node's native record became.
     pub(super) features_by_record: HashMap<String, FeatureId>,
     /// The native records of the equations folders, whose dimensions are the
@@ -64,7 +66,10 @@ enum Step<'a> {
     /// Emit a node after the nodes under it.
     Emit(&'a records::Feature, bool),
     /// Close the folder whose first member is at `first`.
-    CloseFolder { first: usize, name: &'a str },
+    CloseFolder {
+        first: usize,
+        feature: &'a records::Feature,
+    },
 }
 
 struct NativeTree<'a> {
@@ -146,7 +151,7 @@ pub(super) fn timeline(histories: &[FeatureHistory]) -> Result<Timeline, CodecEr
                         Some(TreeNodeRole::FeatureFolder) => {
                             stack.push(Step::CloseFolder {
                                 first: timeline.features.len(),
-                                name: &feature.name,
+                                feature,
                             });
                         }
                         Some(TreeNodeRole::ModelOrigin) => {
@@ -194,20 +199,23 @@ pub(super) fn timeline(histories: &[FeatureHistory]) -> Result<Timeline, CodecEr
                         native_ref: native_record_id(feature.id.clone()),
                     });
                 }
-                Step::CloseFolder { first, name } => {
-                    let Some(last) = timeline.features.len().checked_sub(1) else {
-                        continue;
-                    };
-                    if last < first {
+                Step::CloseFolder { first, feature } => {
+                    if first == timeline.features.len() {
+                        if !feature.name.ends_with("___EndTag___") {
+                            timeline
+                                .unplaced_folders
+                                .push((feature.id.clone(), feature.name.clone()));
+                        }
                         continue;
                     }
+                    let last = timeline.features.len() - 1;
                     let index = |at: usize| {
                         u32::try_from(at).map_err(|_| {
                             CodecError::malformed("SLDPRT timeline member index exceeds u32")
                         })
                     };
                     timeline.folders.push(Folder {
-                        name: (!name.is_empty()).then(|| name.to_owned()),
+                        name: (!feature.name.is_empty()).then(|| feature.name.clone()),
                         first: index(first)?,
                         last: index(last)?,
                     });
