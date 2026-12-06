@@ -2,6 +2,7 @@
 //! Freeform decode route composing a5a8 and consolidated NURBS record carriers.
 
 pub(in crate::families) mod owner_pcurves;
+pub(in crate::families) mod standard_carriers;
 pub(in crate::families) mod weighted_edges;
 mod weighted_plane;
 
@@ -40,6 +41,8 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 mod owned_patch;
 mod parameter_cache;
 mod rolling_ball_patch;
+#[cfg(test)]
+mod standard_carriers_tests;
 
 use crate::assemble::{
     annotate, insert_unresolved_carrier_loss, link_payload_carriers, neutral_model_is_admissible,
@@ -563,6 +566,7 @@ pub(super) fn try_decode_freeform_surfaces(
             && b2_line_profile_count == 0
             && resolved_consolidated_revolution_count == 0
             && !planar_two_edge_candidate
+            && !owned_patch::has_sheet_group_root(&scan.data, &consolidated_records)
         {
             return None;
         }
@@ -701,8 +705,11 @@ pub(super) fn try_decode_freeform_surfaces(
             &mut admission,
         )));
         let body_selection = admitted!(container::body_selection::read(ctx, scan, &sources));
-        let owned_patch_loss = if topology_transferred {
-            None
+        let owned_patch_outcome = if topology_transferred {
+            owned_patch::OwnedPatchOutcome {
+                loss: None,
+                complete_exact: false,
+            }
         } else {
             admitted!(owned_patch::append(
                 &mut ir,
@@ -718,6 +725,39 @@ pub(super) fn try_decode_freeform_surfaces(
                 &mut admission,
             ))
         };
+        let owned_patch_loss = owned_patch_outcome.loss;
+        let owned_patch_complete =
+            owned_patch_outcome.complete_exact && census_face_object_ids.is_empty();
+        if owned_patch_complete {
+            let referenced_surfaces = ir
+                .geometry
+                .faces
+                .iter()
+                .map(|face| face.surface.clone())
+                .collect::<std::collections::BTreeSet<_>>();
+            ir.geometry.surfaces.retain(|surface| {
+                if referenced_surfaces.contains(&surface.id) {
+                    true
+                } else {
+                    annotations.remove_entity(surface.id.as_str());
+                    false
+                }
+            });
+            let referenced_curves = ir
+                .geometry
+                .edges
+                .iter()
+                .filter_map(|edge| edge.carrier.curve().cloned())
+                .collect::<std::collections::BTreeSet<_>>();
+            ir.geometry.curves.retain(|curve| {
+                if referenced_curves.contains(&curve.id) {
+                    true
+                } else {
+                    annotations.remove_entity(curve.id.as_str());
+                    false
+                }
+            });
+        }
         if planar_two_edge_candidate {
             if let Err(error) = append_planar_two_edge_pool(
                 &mut ir,
@@ -730,23 +770,26 @@ pub(super) fn try_decode_freeform_surfaces(
                 return Some(Err(error));
             }
         }
-        let line_profiles = admitted!(consolidated_line_profiles(
-            &scan.data,
-            &consolidated_records
-        ));
         let mut standalone_wires = Vec::new();
-        for profile in &line_profiles {
-            let id = profile.curve.id.clone();
-            standalone_wires.push((id, profile.range, profile.pos));
+        if !owned_patch_complete {
+            let line_profiles = admitted!(consolidated_line_profiles(
+                &scan.data,
+                &consolidated_records
+            ));
+            for profile in &line_profiles {
+                let id = profile.curve.id.clone();
+                standalone_wires.push((id, profile.range, profile.pos));
+            }
+            if let Err(error) = append_consolidated_line_profiles(
+                &mut ir,
+                &mut annotations,
+                line_profiles,
+                &mut admission,
+            ) {
+                return Some(Err(error));
+            }
         }
-        if let Err(error) = append_consolidated_line_profiles(
-            &mut ir,
-            &mut annotations,
-            line_profiles,
-            &mut admission,
-        ) {
-            return Some(Err(error));
-        }
+        if !owned_patch_complete {
         for curve in b2_nurbs_curves {
             let id = admitted!(crate::resource::compose_index_id(
                 &cadmpeg_ir::identity_namespace!("catia", "b2", "nurbs-curve"),
@@ -842,6 +885,7 @@ pub(super) fn try_decode_freeform_surfaces(
             });
             standalone_wires.push((id, parameter_range, circle.pos));
         }
+        }
         let wire_topology_transferred = if !topology_transferred
             && ir.geometry.surfaces.is_empty()
             && standalone_wires.len() == ir.geometry.curves.len()
@@ -871,7 +915,7 @@ pub(super) fn try_decode_freeform_surfaces(
         };
         let mut losses = Vec::new();
         let mut given_up = Vec::new();
-        if !wire_topology_transferred {
+        if !wire_topology_transferred && !owned_patch_complete {
             if topology_transferred {
                 losses.push((CatiaLossCode::TopologyB5GaugeSubstituted).note(format!(
                 "B5 topology was transferred. Its carrier-relative face-sense choices \
@@ -1535,7 +1579,7 @@ fn consolidated_line_profiles(
             cadmpeg_ir::geometry::analytic::LineCurve::new(line.origin, line.direction.into());
         profiles.push(ConsolidatedLineProfile {
             curve: Curve {
-                parameter_range: None,
+                parameter_range: Some(line.range),
                 id,
                 geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(payload)),
                 source_object: Some(cgm_source_key(
@@ -2384,6 +2428,59 @@ pub(super) fn append_freeform_surface_pools(
 
 type ConsolidatedCarrierKey = (usize, Option<u64>);
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct RevolutionChart {
+    pub(super) v0: f64,
+    pub(super) v1: f64,
+    pub(super) span: f64,
+    pub(super) segments: usize,
+}
+
+impl RevolutionChart {
+    pub(super) fn map_v(self, v: f64) -> f64 {
+        let v_span = self.v1 - self.v0;
+        if !v.is_finite() || v_span <= 0.0 || self.segments == 0 {
+            return v;
+        }
+        let seg_count_f = match self.segments {
+            1 => 1.0,
+            2 => 2.0,
+            3 => 3.0,
+            _ => 4.0,
+        };
+        let seg_v = v_span / seg_count_f;
+        let seg_angle = self.span / seg_count_f;
+        let half = 0.5 * seg_angle;
+        let tan_quarter = (0.5 * half).tan();
+        if !tan_quarter.is_finite() || tan_quarter.abs() <= f64::EPSILON {
+            return v;
+        }
+        let mut seg_f = match self.segments {
+            1 => 0.0,
+            2 => 1.0,
+            3 => 2.0,
+            _ => 3.0,
+        };
+        for candidate in 0..self.segments {
+            let cand_f = match candidate {
+                0 => 0.0,
+                1 => 1.0,
+                2 => 2.0,
+                _ => 3.0,
+            };
+            if v < self.v0 + (cand_f + 1.0) * seg_v {
+                seg_f = cand_f;
+                break;
+            }
+        }
+        let seg_start = self.v0 + seg_f * seg_v;
+        let frac = (v - seg_start) / seg_v;
+        let delta = (frac - 0.5) * seg_angle;
+        let warped_frac = 0.5 * (1.0 + (0.5 * delta).tan() / tan_quarter);
+        seg_start + warped_frac * seg_v
+    }
+}
+
 enum ConsolidatedCarrierChart<'a> {
     Identity,
     Cylinder {
@@ -2398,6 +2495,7 @@ enum ConsolidatedCarrierChart<'a> {
     Torus {
         torus: &'a crate::families::b2::records::B2Torus,
     },
+    Revolution(RevolutionChart),
     /// Plane isometry carrying a stored chart onto a target plane's chart.
     Rigid {
         /// Row-major linear part.
@@ -2427,7 +2525,7 @@ struct ConsolidatedStandardFaceBinding {
 }
 
 impl ConsolidatedCarrierChart<'_> {
-    fn point(&self, [u, v]: [f64; 2]) -> [f64; 2] {
+    pub(super) fn point(&self, [u, v]: [f64; 2]) -> [f64; 2] {
         match self {
             Self::Identity => [u, v],
             Self::Cylinder { radius } => [u / radius, v],
@@ -2437,6 +2535,7 @@ impl ConsolidatedCarrierChart<'_> {
                 (v - cone.slant_range.lower()) * cone.half_angle.get().cos(),
             ],
             Self::Torus { torus } => [u / torus.major_scale.get(), v / torus.minor_scale.get()],
+            Self::Revolution(rev) => [u, rev.map_v(v)],
             Self::Rigid { linear, offset } => [
                 linear[0][0] * u + linear[0][1] * v + offset[0],
                 linear[1][0] * u + linear[1][1] * v + offset[1],
@@ -2446,7 +2545,7 @@ impl ConsolidatedCarrierChart<'_> {
 
     fn derivative(&self, [u, v]: [f64; 2]) -> [f64; 2] {
         match self {
-            Self::Identity => [u, v],
+            Self::Identity | Self::Revolution(_) => [u, v],
             Self::Cylinder { radius } => [u / radius, v],
             Self::Sphere { radius } => [u / radius, v / radius],
             Self::Cone { cone } => [
