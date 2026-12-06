@@ -3,7 +3,7 @@
 
 use std::io::Cursor;
 
-use cadmpeg_core::decode::{DecodeDepth, ResourceDimension, ResourceFailure, ResourceLimit};
+use cadmpeg_core::decode::{DecodeDepth, ResourceDimension, ResourceLimit};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{Codec, DecodeFailure, DecodeOptions};
 use cadmpeg_test_support::EditableDecodeResult;
@@ -36,15 +36,13 @@ fn design_intent_dropped(loss: &cadmpeg_ir::report::loss::LossNote) -> bool {
 }
 
 fn recursion_refusal() -> CodecError {
-    CodecError::ResourceLimit(ResourceLimit {
-        scope: cadmpeg_core::decode::LimitScope::for_dimension(ResourceDimension::RecursionDepth),
-        dimension: ResourceDimension::RecursionDepth,
-        reason: ResourceFailure::BudgetExceeded,
-        limit: 1,
-        used: 1,
-        additional: 1,
-        operation: "injected design-intent recursion",
-    })
+    CodecError::ResourceLimit(ResourceLimit::budget_exceeded(
+        ResourceDimension::RecursionDepth,
+        1,
+        1,
+        1,
+        "injected design-intent recursion",
+    ))
 }
 
 #[test]
@@ -66,8 +64,8 @@ fn a_design_intent_failure_keeps_geometry_and_reports_one_error_loss() {
         full.ir().model.appearances
     );
     assert!(f3d_native(contained.ir()).asm_histories.is_empty());
-    assert!(contained.ir().model.features.is_empty());
-    assert!(contained.ir().model.sketches.is_empty());
+    assert!(contained.ir().design.features.is_empty());
+    assert!(contained.ir().design.sketches.is_empty());
     let undecoded = contained
         .report()
         .losses
@@ -164,7 +162,7 @@ fn moved_first_point(result: &EditableDecodeResult) -> cadmpeg_ir::document::Cad
     let mut edited = result.ir().clone();
     let moved = edited.geometry.points[0].position().get();
     edited.geometry.points[0].set_position(
-        cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             moved.x + 1.0,
             moved.y,
             moved.z,
@@ -321,16 +319,16 @@ fn an_unread_configuration_keeps_timeline_sketches_and_geometry() {
     let source =
         include_bytes!("../../tests/golden/fixtures/design_sketch_constraints.f3d").to_vec();
     let full = decode(source.clone());
-    assert!(!full.ir().model.features.is_empty());
-    assert!(!full.ir().model.sketches.is_empty());
+    assert!(!full.ir().design.features.is_empty());
+    assert!(!full.ir().design.sketches.is_empty());
     let mut zip = zip::ZipWriter::new_append(Cursor::new(source)).unwrap();
     let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
     zip.start_file("FusionAssetName[Active]/DesignConfigurationTable.BlobParts/DesignConfigurationTable.unread.dsgcfg", stored).unwrap();
     zip.write_all(b"[").unwrap();
     let source = zip.finish().unwrap().into_inner();
     let recovered = decode(source.clone());
-    assert_eq!(recovered.ir().model.features, full.ir().model.features);
-    assert_eq!(recovered.ir().model.sketches, full.ir().model.sketches);
+    assert_eq!(recovered.ir().design.features, full.ir().design.features);
+    assert_eq!(recovered.ir().design.sketches, full.ir().design.sketches);
     assert_eq!(recovered.ir().geometry, full.ir().geometry);
     assert!(f3d_native(recovered.ir()).design_intent_failures.is_empty());
     assert_eq!(
@@ -398,8 +396,8 @@ fn an_unread_primary_header_keeps_the_other_design_stream() {
     let source = SKETCH_CONSTRAINTS.to_vec();
     let full = decode(source);
     let recovered = decode(with_unread_primary_header());
-    assert_eq!(recovered.ir().model.features, full.ir().model.features);
-    assert_eq!(recovered.ir().model.sketches, full.ir().model.sketches);
+    assert_eq!(recovered.ir().design.features, full.ir().design.features);
+    assert_eq!(recovered.ir().design.sketches, full.ir().design.sketches);
     assert_eq!(recovered.ir().geometry, full.ir().geometry);
     assert!(f3d_native(recovered.ir()).design_intent_failures.is_empty());
     assert_eq!(

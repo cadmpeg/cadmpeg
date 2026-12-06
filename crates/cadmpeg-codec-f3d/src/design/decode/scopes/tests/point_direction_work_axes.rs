@@ -12,7 +12,6 @@ use crate::test_support::indexed_header;
 use cadmpeg_ir::design::construction::InputReference;
 use cadmpeg_ir::design::names::{Base64Bytes, NativeNameValue};
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
-use cadmpeg_ir::features::FeatureOperation;
 
 const CARRIER: u32 = 40;
 const FIRST_INPUT: u32 = 41;
@@ -144,21 +143,35 @@ fn carrier_types(version: u32) -> HashMap<u64, (&'static str, u32)> {
 
 struct ReadAxis {
     evidence: DesignWorkAxisConstruction,
+    stated: crate::design::datum::axis::Axis,
     ir: cadmpeg_ir::CadIr,
     losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     fidelity: cadmpeg_ir::SourceFidelity,
 }
 
+/// The work axis that the design states: none where the scope stores neither
+/// a line nor a reference.
+struct StatedAxis<'a>(&'a crate::design::datum::axis::Axis);
+
+impl<'a> StatedAxis<'a> {
+    fn origin(&self) -> Option<&'a cadmpeg_ir::units::FinitePoint3> {
+        self.0.line.as_ref().map(|line| &line.origin)
+    }
+    fn direction(&self) -> Option<cadmpeg_ir::math::Vector3> {
+        self.0.line.as_ref().map(|line| *line.direction.as_raw())
+    }
+    fn geometry(&self) -> Option<&'a cadmpeg_ir::design::construction::AxisValue> {
+        self.0.line.as_ref()
+    }
+    fn inputs(&self) -> &'a [cadmpeg_ir::design::construction::ConstructionInput] {
+        &self.0.inputs
+    }
+}
+
 impl ReadAxis {
-    fn axis(&self) -> Option<&cadmpeg_ir::features::datums::DatumAxis> {
-        match self.ir.model.features[0]
-            .evaluation
-            .definition()
-            .operation()
-        {
-            FeatureOperation::DatumAxis { axis } => Some(axis),
-            _ => None,
-        }
+    fn axis(&self) -> Option<StatedAxis<'_>> {
+        (self.stated.line.is_some() || !self.stated.inputs.is_empty())
+            .then_some(StatedAxis(&self.stated))
     }
     fn has_loss(&self, code: F3dLossCode) -> bool {
         self.losses.iter().any(|loss| loss.code == code.kind())
@@ -200,32 +213,22 @@ fn read(bytes: &[u8], types: &HashMap<u64, (&str, u32)>) -> ReadAxis {
     {
         *slot = Some(evidence.clone());
     }
-    let scopes = std::slice::from_ref(&scope);
-    let timelines = crate::design::test_support::synthetic_feature_timelines(scopes);
-    let projected = crate::design::feature_project::project_parameter_design_with_edge_identities(
-        &ctx,
-        &crate::design::feature_project::ProjectInputs {
-            scopes,
-            timelines: &timelines,
-            ..Default::default()
-        },
-    )
-    .unwrap();
     let mut ir = cadmpeg_ir::CadIr::empty();
-    ir.model.features = projected.features;
     let mut native = crate::native::F3dNative::default();
+    let mut fidelity = cadmpeg_ir::SourceFidelity::for_root(source);
+    let mut losses = Vec::new();
+    let stated = crate::design::datum::axis::read(&ctx, &scope, &mut losses).unwrap();
     native.design_parameter_scopes.push(scope);
     native
         .store(&ctx, ir.native.namespace_mut(cadmpeg_ir::codec_id!("f3d")))
         .unwrap();
-    let mut fidelity = cadmpeg_ir::SourceFidelity::for_root(source);
-    let mut losses = projected.projection_losses;
     for part in parts {
         losses.push(part.commit(&ctx, &mut ir, &mut fidelity).unwrap());
     }
     ctx.finish_session().unwrap();
     ReadAxis {
         evidence,
+        stated,
         ir,
         losses,
         fidelity,
@@ -275,7 +278,7 @@ fn work_axis_nonzero_leading_block_keeps_the_old_line_with_a_layout_assumption()
         let result = read(&bytes, &carrier_types(1));
         let axis = result.axis().unwrap();
         assert!((axis.origin().unwrap().get().z - 20.0).abs() < 1.0e-12);
-        assert!((axis.direction().unwrap().get().z - 1.0).abs() < 1.0e-12);
+        assert!((axis.direction().unwrap().z - 1.0).abs() < 1.0e-12);
         assert_eq!(
             result.evidence.candidates[0].prefix.leading_block,
             ReadField::Value(leading)
@@ -326,7 +329,7 @@ fn point_direction_carrier_projects_a_datum_axis() {
     let mut bytes = Vec::new();
     Carrier::new(unassigned_rule_values(), 16).write(&mut bytes);
     let read = read(&bytes, &carrier_types(1));
-    let direction = read.axis().unwrap().direction().unwrap().get();
+    let direction = read.axis().unwrap().direction().unwrap();
     for (actual, expected) in [direction.x, direction.y, direction.z]
         .into_iter()
         .zip([0.6, 0.0, 0.8])
@@ -363,7 +366,7 @@ fn nonzero_parameter_version_four_retains_every_source_value_and_projects_the_st
     let read = read(&bytes, &carrier_types(4));
     let axis = read.axis().unwrap();
     assert!((axis.origin().unwrap().get().z - 20.0).abs() < 1.0e-12);
-    assert!((axis.direction().unwrap().get().z - 1.0).abs() < 1.0e-12);
+    assert!((axis.direction().unwrap().z - 1.0).abs() < 1.0e-12);
     assert!(read.has_loss(F3dLossCode::FeatureWorkAxisNonzeroParametersSolvedAssumed));
     assert!(read.has_loss(F3dLossCode::FeatureWorkAxisRuleUnassigned));
     assert!(
@@ -418,7 +421,7 @@ fn qualified_axis_input_keeps_the_solved_axis_and_is_named_by_its_stored_referen
         types.insert(u64::from(SECOND_INPUT), (POINT_DATA_TYPE_GUID, 1));
         let read = read(&bytes, &types);
         let axis = read.axis().expect("solved axis with qualified input");
-        let direction = axis.direction().unwrap().get();
+        let direction = axis.direction().unwrap();
         for (actual, expected) in [direction.x, direction.y, direction.z]
             .into_iter()
             .zip([0.0, -1.0, 0.0])
@@ -509,15 +512,6 @@ fn point_direction_work_axis_requires_the_registered_carrier_type() {
     ] {
         let read = read(&bytes, &types);
         assert!(read.axis().is_none());
-        assert!(matches!(
-            read.ir.model.features[0]
-                .evaluation
-                .definition()
-                .operation(),
-            FeatureOperation::Unresolved {
-                family: cadmpeg_ir::features::UnresolvedFamily::DatumAxis
-            }
-        ));
     }
 }
 

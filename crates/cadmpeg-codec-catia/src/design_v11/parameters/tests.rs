@@ -9,9 +9,9 @@ use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{
     self, AddOp, Expression, ExpressionDialect, ExpressionToken, Neutral, Node,
 };
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
-use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_test_support::EditableDecodeResult;
 
@@ -91,7 +91,13 @@ fn a_literal_parameter_holds_its_stored_value() {
     else {
         panic!("one record of the parameter");
     };
-    assert_eq!(thickness.native_ref.as_deref(), Some(stored.id.as_str()));
+    assert_eq!(
+        thickness
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
+        Some(stored.id.as_str())
+    );
 }
 
 /// A user parameter takes its rank in the stored order of the user

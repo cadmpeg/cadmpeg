@@ -6,17 +6,16 @@
 
 use std::io::Cursor;
 
-use cadmpeg_ir::features::extents::{ExtrudeDirection, ExtrudeStart};
-use cadmpeg_ir::features::selections::FaceSelection;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::{Codec, DecodeOptions};
+use serde_json::Value;
 
 use crate::loss::F3dLossCode;
+use crate::test_support::design_facts::{pick_records, picks, rows, scalar, wire};
 use crate::F3dCodec;
 
-/// The direction and start of the second Extrude. The decode charges no
-/// assumed start-offset direction.
-fn tool_extrude(bytes: &[u8]) -> (ExtrudeDirection, ExtrudeStart) {
+/// The document, and the second Extrude. The decode charges no assumed
+/// start-offset direction.
+fn tool_extrude(bytes: &[u8]) -> (Value, Value) {
     let result = F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode the corpus file");
@@ -29,41 +28,69 @@ fn tool_extrude(bytes: &[u8]) -> (ExtrudeDirection, ExtrudeStart) {
         "{:#?}",
         result.report().losses
     );
-    let mut extrudes = result.ir().model.features.iter().filter_map(|feature| {
-        match feature.evaluation.definition() {
-            FeatureDefinition::Operation(FeatureOperation::Extrude {
-                direction, start, ..
-            }) => Some((direction.clone(), start.clone())),
-            _ => None,
-        }
-    });
+    let ir = wire(result.ir());
+    let mut extrudes = rows(&ir["design"]["features"])
+        .iter()
+        .map(|feature| &feature["definition"]["operation"])
+        .filter(|operation| operation["kind"] == "extrude");
     extrudes.next().expect("the plate Extrude");
-    let tool = extrudes.next().expect("the tool Extrude");
+    let tool = extrudes.next().expect("the tool Extrude")["value"].clone();
     assert!(extrudes.next().is_none());
-    tool
+    (ir, tool)
+}
+
+/// The direction of `extrude` relative to its profile normal.
+fn sense(extrude: &Value) -> f64 {
+    let direction = &extrude["direction"];
+    assert_eq!(direction["kind"], "profile_normal", "{extrude}");
+    match direction["reversed"]["value"].as_bool() {
+        Some(true) => -1.0,
+        Some(false) => 1.0,
+        None => panic!("direction {direction}"),
+    }
 }
 
 fn assert_from_face(bytes: &[u8], expected: f64) {
-    let (direction, start) = tool_extrude(bytes);
-    assert_eq!(direction, ExtrudeDirection::ProfileNormal {});
-    let ExtrudeStart::FromFace {
-        face: FaceSelection::Historical { faces, .. },
-        offset: Some(offset),
-    } = start
-    else {
-        panic!("a selected-face start with one historical face: {start:?}");
+    let (ir, extrude) = tool_extrude(bytes);
+    assert_eq!(sense(&extrude), 1.0);
+    let origin = &extrude["origin"];
+    assert_eq!(origin["kind"], "faces", "{extrude}");
+    let faces = &origin["value"]["faces"];
+    assert_eq!(faces["at"]["kind"], "input");
+    assert_eq!(picks(faces).len(), 1, "{extrude}");
+    let selections = pick_records(faces);
+    let [records] = selections.as_slice() else {
+        panic!("one face selection");
     };
-    assert_eq!(faces.as_slice().len(), 1);
-    assert_eq!(offset.get(), expected);
+    let [record] = records.as_slice() else {
+        panic!("one face record");
+    };
+    let groups = rows(&ir["native"]["f3d"]["design_construction_operand_groups"])
+        .iter()
+        .filter(|group| {
+            rows(&group["members"])
+                .iter()
+                .any(|member| member.as_u64() == Some(*record))
+        })
+        .collect::<Vec<_>>();
+    let [group] = groups.as_slice() else {
+        panic!("one selected-face group: {groups:?}");
+    };
+    let selected = &group["selected"];
+    assert_eq!(selected["entity"], "face");
+    assert!(selected["state_id"].is_i64());
+    assert_eq!(rows(&selected["slots"]).len(), 1);
+    assert_eq!(selected["slots"], selected["member_slots"]);
+    assert_eq!(scalar(&ir, &origin["value"]["offset"]), expected);
 }
 
-fn assert_offset_profile_plane(bytes: &[u8], direction: &ExtrudeDirection, expected: f64) {
-    let (decoded, start) = tool_extrude(bytes);
-    assert_eq!(&decoded, direction);
-    let ExtrudeStart::OffsetProfilePlane { offset } = start else {
-        panic!("an offset profile-plane start: {start:?}");
-    };
-    assert_eq!(offset.get(), expected);
+/// The start of the Extrude lies `expected` along the profile normal.
+fn assert_offset_profile_plane(bytes: &[u8], direction: f64, expected: f64) {
+    let (ir, extrude) = tool_extrude(bytes);
+    assert_eq!(sense(&extrude), direction);
+    let origin = &extrude["origin"];
+    assert_eq!(origin["kind"], "offset", "{extrude}");
+    assert_eq!(direction * scalar(&ir, &origin["value"]), expected);
 }
 
 #[test]
@@ -90,17 +117,17 @@ fn a_start_offset_from_a_face_whose_outward_normal_follows_the_travel_keeps_its_
 fn a_profile_plane_start_offset_runs_along_the_profile_normal() {
     assert_offset_profile_plane(
         include_bytes!("../../../../corpus/f3d/extrude_offset_start_plus5.f3d"),
-        &ExtrudeDirection::ProfileNormal {},
+        1.0,
         5.0,
     );
     assert_offset_profile_plane(
         include_bytes!("../../../../corpus/f3d/extrude_offset_start_plus5_reversed.f3d"),
-        &ExtrudeDirection::ReversedProfileNormal {},
+        -1.0,
         5.0,
     );
     assert_offset_profile_plane(
         include_bytes!("../../../../corpus/f3d/extrude_offset_start_minus5.f3d"),
-        &ExtrudeDirection::ProfileNormal {},
+        1.0,
         -5.0,
     );
 }

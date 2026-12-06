@@ -8,6 +8,8 @@ use std::collections::{BTreeMap, HashSet};
 
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::sketch::{
     DistanceAxis, Operand, Planar, PlanarCurve, RadialMeasure,
@@ -17,15 +19,13 @@ use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::regions::ArrangedEntity;
 use cadmpeg_ir::design::selection::{Anchor, Members, OrderedSelection, PickTarget, Picked, Picks};
 use cadmpeg_ir::design::units::Quantity;
-use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
-use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::Angle;
-use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
 use crate::design::PmDcUnitDimension;
 use crate::loss::InventorLossCode;
@@ -34,14 +34,12 @@ use crate::loss::InventorLossCode;
 ///
 /// `planar` is the typed curve. A record that stays native has `native_kind`
 /// and no planar curve. `ends` are the start and end of a bounded curve, in
-/// sketch millimetres. `ellipse_angle` is the stored major-axis angle; the
-/// planar curve carries the axis direction.
+/// sketch millimetres.
 #[derive(Clone)]
 pub(crate) struct ReadCurve {
     pub(crate) planar: Option<PlanarCurve>,
     pub(crate) native_kind: Option<cadmpeg_core::text::NonBlankString>,
     pub(crate) ends: Option<[[f64; 2]; 2]>,
-    pub(crate) ellipse_angle: Option<Angle>,
 }
 
 impl ReadCurve {
@@ -51,17 +49,6 @@ impl ReadCurve {
             planar: Some(planar),
             native_kind: None,
             ends,
-            ellipse_angle: None,
-        }
-    }
-
-    pub(crate) fn ellipse(planar: PlanarCurve, angle: Angle) -> Self {
-        let ends = planar_ends(&planar);
-        Self {
-            planar: Some(planar),
-            native_kind: None,
-            ends,
-            ellipse_angle: Some(angle),
         }
     }
 
@@ -70,7 +57,6 @@ impl ReadCurve {
             planar: None,
             native_kind: Some(kind),
             ends: None,
-            ellipse_angle: None,
         }
     }
 }
@@ -155,6 +141,7 @@ pub(crate) struct ReadConstraint {
 /// The curves, sketches, and constraints read from one inventory.
 pub(crate) struct SketchReads {
     pub(crate) sketches: Vec<ReadSketch>,
+    pub(crate) partial_sketches: Vec<ReadSketch>,
     pub(crate) entities: Vec<ReadEntity>,
     pub(crate) constraints: Vec<ReadConstraint>,
 }
@@ -162,6 +149,7 @@ pub(crate) struct SketchReads {
 impl SketchReads {
     pub(crate) const EMPTY: Self = Self {
         sketches: Vec::new(),
+        partial_sketches: Vec::new(),
         entities: Vec::new(),
         constraints: Vec::new(),
     };
@@ -401,7 +389,7 @@ pub(crate) fn design_constraint(
             active: None,
             native_options,
             source_settings: BTreeMap::new(),
-            native_ref: Some(pending.native_ref.clone()),
+            native_ref: native_record_id(pending.native_ref.clone()),
         },
         loss: constraint_loss(&pending.decision, &pending.id, kinds),
     }

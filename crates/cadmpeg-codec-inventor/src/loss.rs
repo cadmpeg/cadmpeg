@@ -42,6 +42,10 @@ pub(crate) enum InventorLossCode {
     RseSegmentPairUntyped,
     /// Typed feature records could not be parsed exactly.
     FeatureRecordMalformed,
+    /// A feature's output bodies or result-topology members are not stated.
+    FeatureOutputNotStated,
+    /// A non-part document has design records without a design projection.
+    DesignRecordsNotStated,
     /// A decoded operation has operands outside the v11 operation contract.
     FeatureDesignOperationNative,
     /// A sketch relation retains operands whose v11 relation is unresolved.
@@ -135,6 +139,8 @@ pub(crate) enum InventorLossCode {
     FeatureExtrusionTargetFaceNative,
     /// Rectangular patterns retain construction operands outside the fixed-spacing feature form.
     FeatureRectangularPatternOperandsNative,
+    /// A rectangular pattern with the Adjust or Optimized option is read as translated copies of its seeds.
+    FeatureRectangularPatternComputationAssumed,
     /// Thread annotations retain class, handedness, termination, and unresolved sizing operands natively.
     FeatureThreadDefinitionPartial,
     /// Thicken selections, construction controls, or thickness side remain native.
@@ -366,6 +372,8 @@ impl InventorLossCode {
             Self::TopologyFaceBoundaryUnstated => "topology.face-boundary-unstated",
             Self::RseSegmentPairUntyped => "rse.segment-pair-untyped",
             Self::FeatureDesignOperationNative => "feature.design-operation-native",
+            Self::FeatureOutputNotStated => "feature.output-not-stated",
+            Self::DesignRecordsNotStated => "design.records-not-stated",
             Self::SketchDesignConstraintNative => "sketch.design-constraint-native",
             Self::FeatureRecordMalformed => "feature.record-malformed",
             Self::FeatureLabelUnusable => "feature.label-unusable",
@@ -391,6 +399,9 @@ impl InventorLossCode {
             Self::FeatureLabelNameReplaced => "feature.label-name-replaced",
             Self::FeatureRectangularPatternOperandsNative => {
                 "feature.rectangular-pattern-operands-native"
+            }
+            Self::FeatureRectangularPatternComputationAssumed => {
+                "feature.rectangular-pattern-computation-assumed"
             }
             Self::FeatureExtrusionOperandsNative => "feature.extrusion-operands-native",
             Self::FeatureExtrusionProfileNative => "feature.extrusion-profile-native",
@@ -599,11 +610,13 @@ impl InventorLossCode {
             | Self::FeatureSurfaceExtrusionSolidBoundAssumed
             | Self::FeatureExtrusionTargetFaceNative
             | Self::FeatureRectangularPatternOperandsNative
+            | Self::FeatureRectangularPatternComputationAssumed
             | Self::FeatureThreadDefinitionPartial
             | Self::FeatureThickenOperandsNative
             | Self::FeatureThickenConstructionNative
             | Self::FeatureStitchControlsNative
             | Self::FeatureDesignOperationNative
+            | Self::FeatureOutputNotStated
             | Self::SketchDesignConstraintNative
             | Self::FeatureShellDefinitionPartial
             | Self::FeatureSheetMetalAttachmentControlsNative
@@ -698,7 +711,8 @@ impl InventorLossCode {
             | Self::ParameterExpressionBounded
             | Self::ParameterExpressionNative
             | Self::ParameterUnitLayoutAssumed
-            | Self::ParameterScopeUnresolved => LossTaxonomy::ParametricRecordOmitted,
+            | Self::ParameterScopeUnresolved
+            | Self::DesignRecordsNotStated => LossTaxonomy::ParametricRecordOmitted,
             Self::MetadataPropertyUnmapped
             | Self::FeatureLabelUnusable
             | Self::FeatureLabelNameReplaced => LossTaxonomy::MetadataNotTransferred,
@@ -769,6 +783,8 @@ mod tests {
                 "topology.face-boundary-unstated",
                 "rse.segment-pair-untyped",
                 "feature.record-malformed",
+                "feature.output-not-stated",
+                "design.records-not-stated",
                 "feature.design-operation-native",
                 "sketch.design-constraint-native",
                 "feature.label-unusable",
@@ -812,6 +828,7 @@ mod tests {
                 "feature.surface-extrusion-solid-bound-assumed",
                 "feature.extrusion-target-face-native",
                 "feature.rectangular-pattern-operands-native",
+                "feature.rectangular-pattern-computation-assumed",
                 "feature.thread-definition-partial",
                 "feature.thicken-operands-native",
                 "feature.thicken-construction-native",

@@ -927,12 +927,10 @@ fn retained_pmi_is_idempotent_and_carries_source_provenance() {
         assert_eq!(ir, before);
     });
     let annotations = annotations.build();
-    assert_eq!(annotations.provenance.len(), ir.model.pmi.len());
-    assert!(ir
-        .model
-        .pmi
-        .iter()
-        .all(|p| annotations.provenance.contains_key(p.id.as_str())));
+    assert!(ir.model.pmi.iter().all(|p| {
+        !annotations.provenance.contains_key(p.id.as_str())
+            && annotations.exactness()[p.id.as_str()].entity() == Exactness::Derived
+    }));
 }
 
 #[test]
@@ -1467,10 +1465,8 @@ fn another_model_arena_reports_a_generated_tolerance_id_collision() {
     let mut ir = CadIr::empty();
     ir.geometry.points.push(cadmpeg_ir::topology::Point::new(
         cadmpeg_ir::ids::PointId::mint(id.as_str().to_owned()).expect("fixture identity"),
-        cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
-            1.0, 2.0, 3.0,
-        ))
-        .expect("finite point"),
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0))
+            .expect("finite point"),
         None,
     ));
     let before = ir.clone();

@@ -1,11 +1,8 @@
 # cadmpeg-ir
 
-`cadmpeg-ir` defines the format-neutral document exchanged by cadmpeg codecs.
-It provides the `CadIr` data model, codec interfaces, validation, structural
-diffing, JSON serialization, and explicit representations of source fidelity
-and decode loss.
+Format-neutral CAD document model (`CadIr`), codec traits, validation, structural diffing, canonical JSON serialization, and source-fidelity/loss reporting for cadmpeg.
 
-Schema detail lives in [CAD IR version 11][ir-spec].
+Wire schema details live in [CADIR version 11][ir-spec].
 
 ## Install
 
@@ -13,81 +10,54 @@ Schema detail lives in [CAD IR version 11][ir-spec].
 cargo add cadmpeg-ir
 ```
 
-## Model
+## Document model
 
-The topology graph follows
-`body → region → shell → face → loop → coedge → edge → vertex`. Faces reference
-surface carriers, edges reference curve carriers, coedges may reference
-parameter-space curves, and vertices reference points. IDs are unique within
-each resolved state and among records outside topology. Arena order is canonical
-after `CadIr::finalize`; every
-arena is sorted lexicographically by entity ID.
+`CadIr` stores units, tolerances, and flat entity arenas linked by typed IDs. B-rep topology follows `body -> region -> shell -> face -> loop -> coedge -> edge -> vertex`. Faces reference surface carriers, edges reference curve carriers, coedges reference parameter-space curves, and vertices reference points.
 
-Coordinates and linear quantities use millimeters. Angular quantities use
-radians. Call `validate_neutral` after construction or transformation.
-Constructors leave document invariants unchecked.
-
-## Construct and consume a document
-
-Create and validate an empty current-version document:
+Linear quantities use millimetres; angular quantities use radians. `CadIr::finalize` sorts every arena lexicographically by entity ID into canonical order. Constructors leave invariants unchecked; call `validate_neutral` after building or mutating a document.
 
 ```rust
 use cadmpeg_ir::{validate_neutral, CadIr};
 
 let mut ir = CadIr::empty();
-// Populate ir.geometry and ir.model arenas and use typed IDs to connect entities.
+// Populate ir.geometry and ir.model arenas using typed IDs.
 ir.finalize();
-let report = validate_neutral(&ir, Vec::new())?;
+let report = validate_neutral(&ir).expect("validation runs");
 assert!(report.is_ok());
 assert_eq!(ir.ir_version(), cadmpeg_ir::IR_VERSION);
 ```
 
-`CadIr::to_canonical_json` emits canonical JSON. Read every CADIR document with
-`CadIr::read`: it accepts exactly `ir_version: "11"`, repairs what it can, and
-reports each repair and loss. `diff` compares tolerances, up axis, scope, source
-metadata, and arenas, and matches records by ID.
+- **JSON I/O:** `CadIr::to_canonical_json` writes deterministic versioned JSON; `CadIr::read` parses `ir_version: "11"` documents, applies defined repairs, and returns a loss report.
+- **Structural diff:** `diff` compares units, tolerances, up axis, scope, source metadata, and arena records matched by ID.
 
-Format crates implement `CodecBackend`. Callers use the sealed, object-safe
-`Codec` trait that every backend gets. A consumer can select a
-codec by detection confidence, inspect a container without decoding geometry,
-then decode the selected source:
+## Codec interface and fidelity
+
+Format crates implement `CodecBackend`; library callers consume the sealed, object-safe `Codec` trait for detection, container inspection, and decoding:
 
 ```rust
+use cadmpeg_core::{
+    decode::{DecodeContext, View},
+    CodecError,
+};
 use cadmpeg_ir::{Codec, Confidence};
-
-use cadmpeg_core::{CodecError, decode::{DecodeContext, View}};
 
 fn accepts(codec: &dyn Codec, ctx: &DecodeContext<'_>, prefix: View<'_>) -> Result<bool, CodecError> {
     Ok(codec.detect(ctx, prefix)? >= Confidence::Medium)
 }
 ```
 
-`DecodeResult` contains the finalized document, a `DecodeReport`, and a
-`SourceFidelity` sidecar for provenance, conversion exactness, and retained
-native records. `CodecError` covers wrong format, malformed container,
-unsupported capability, and I/O failure. `LossNote` records transferred
-information that was approximated or omitted. Source fidelity retains
-uninterpreted source records.
+`DecodeResult` returns the finalized `CadIr`, a `DecodeReport` (`LossNote` entries for approximations, omissions, and diagnostics), and a `SourceFidelity` sidecar carrying provenance, exactness annotations, and retained native records. In `Annotations`, omitted exactness entries indicate `ByteExact`; explicit entries mark `Derived`, `Inferred`, or `Unknown`.
 
-Entity and field fidelity belongs in sidecar `Annotations`. Missing exactness
-entries mean byte-exact. Other entries distinguish deterministic derivation,
-inference, and unknown origin. Provenance entries identify source streams and
-byte offsets.
+## Versioning
 
-## Versions
-
-The wire version (`ir_version`) and the crate version move independently. A
-crate release that adds to the wire inside one `ir_version` raises the crate's
-minor version. The wire types are exhaustive: match them with a wildcard arm and
-build them with a constructor where one exists, or expect to update on such a
-release. Items hidden from the API documentation are not covered by a version.
-Use all `cadmpeg-*` crates of one release together.
+`IR_VERSION` (wire version) and the crate version evolve independently. Releases that add wire fields or variants within one `IR_VERSION` bump the crate minor version. Wire types, report types, and arena-listing types (`EntityKind`, `ArenaName::ALL`, `ArenaDispositions`, `DesignArenaDispositions`, `ProcessArenaDispositions`) are exhaustive: match with a wildcard arm and construct via builders or helpers. Items marked `#[doc(hidden)]` carry no stability guarantee. Pin all `cadmpeg-*` crates to the same release version.
 
 ## Documentation
 
 - [API documentation][docs]
-- [CAD IR version 11][ir-spec]
-- [Architecture and crate map][architecture]
+- [CADIR version 11 overview][ir-spec]
+- [CADIR v11 specification][v11-spec]
+- [Architecture][architecture]
 - [Clean-room and legal policy][legal]
 - [Repository][repo]
 
@@ -98,3 +68,4 @@ Requires Rust 1.88 or later. Licensed under Apache-2.0.
 [ir-spec]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/cad-ir.md
 [legal]: https://github.com/cadmpeg/cadmpeg/blob/main/LEGAL.md
 [repo]: https://github.com/cadmpeg/cadmpeg
+[v11-spec]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/cadir-v11.md

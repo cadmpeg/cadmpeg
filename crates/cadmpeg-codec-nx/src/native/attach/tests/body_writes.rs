@@ -26,7 +26,7 @@ fn body_write(group: u8, image: u8) -> Vec<u8> {
     ]
 }
 
-fn native_body_write(id: &str) -> crate::native::features::FeatureOperationBodyWrite {
+pub(super) fn native_body_write(id: &str) -> crate::native::features::FeatureOperationBodyWrite {
     crate::native::features::FeatureOperationBodyWrite {
         id: id.into(),
         operation_label: Some("operation".into()),
@@ -450,6 +450,10 @@ fn result_topology_accepts_either_partition_witness_and_rejects_disagreement() {
 
 #[test]
 fn repeated_body_identity_builds_output_lineage() {
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::options::NativeOption;
+    use cadmpeg_ir::design::selection::{PickTarget, Picks};
+
     let payload = composed_feature_history_payload(
         &[
             (&[0xff; 4], "BLOCK", body_write(0x31, 0x41)),
@@ -461,28 +465,68 @@ fn repeated_body_identity_builds_output_lineage() {
     let result = NxCodec
         .decode(&mut Cursor::new(file), &DecodeOptions::default())
         .expect("body-write fixture");
-    let features = &result.ir().model.features;
-    let [block, extrude] = features.as_slice() else {
-        panic!("two modeling operations");
+
+    let features = &result.ir().design.features;
+    let block = features
+        .iter()
+        .find(|feature| feature.name.as_deref() == Some("BLOCK"))
+        .unwrap();
+    let extrude = features
+        .iter()
+        .find(|feature| feature.name.as_deref() == Some("EXTRUDE"))
+        .unwrap();
+    let FeatureOperation::Primitive(primitive) = &block.definition.operation else {
+        panic!("block operation");
+    };
+    let NativeOption::OrderedSelection(parents) = &primitive.native_options["nx:parents"] else {
+        panic!("body writer dependency");
+    };
+    let Picks::Named(picks) = &parents.picks else {
+        panic!("named dependency");
     };
     assert_eq!(
-        block.dependencies.as_slice(),
-        std::slice::from_ref(&extrude.id)
+        picks.as_slice()[0].target,
+        PickTarget::Feature(extrude.id.clone())
     );
-    assert_eq!(block.source_properties["body_write.0.body_identity"], "17");
+    let namespace = result.ir().native.namespace("nx").unwrap();
+    let writes = namespace
+        .arena_as::<crate::native::features::FeatureOperationBodyWrite>(
+            "feature_operation_body_writes",
+        )
+        .unwrap();
+    assert_eq!(writes.len(), 2);
     assert_eq!(
-        block.source_properties["body_write.0.endpoint_class_index"],
-        "16"
+        writes[0].frame.body_identity(),
+        writes[1].frame.body_identity()
     );
-    assert_eq!(
-        extrude.source_properties["body_write.0.body_identity"],
-        "17"
-    );
-
-    let results = &result.ir().model.feature_result_topologies;
-    assert_eq!(results.len(), 2);
-    assert_eq!(results[0].bodies(), results[1].bodies());
-    assert_ne!(results[0].native_ref, results[1].native_ref);
+    assert_ne!(writes[0].operation_label, writes[1].operation_label);
+    for feature in [block, extrude] {
+        let label = namespace.arenas()["feature_operation_labels"]
+            .iter()
+            .find(|label| {
+                Some(label.id())
+                    == feature
+                        .native_ref
+                        .as_ref()
+                        .map(cadmpeg_ir::ids::Identity::as_str)
+            })
+            .unwrap();
+        let expected = writes
+            .iter()
+            .find(|write| write.operation_label.as_deref() == Some(label.id()))
+            .unwrap();
+        let entry = namespace.arenas()["feature_operation_body_writes"]
+            .iter()
+            .find(|entry| entry.id() == expected.id)
+            .unwrap();
+        assert_eq!(
+            entry.field("body_identity").unwrap().as_u64(),
+            Some(u64::from(expected.frame.body_identity()))
+        );
+    }
+    let (ir, _report, fidelity) = result.into_parts();
+    let validation = cadmpeg_ir::validate_neutral_with_source_fidelity(&ir, &fidelity).unwrap();
+    assert!(validation.is_ok(), "{validation:#?}");
 }
 
 #[test]

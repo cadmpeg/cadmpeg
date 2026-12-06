@@ -85,6 +85,7 @@ pub(super) fn project(
                 },
                 connectors: [first_connector, second_connector],
                 sense: None,
+                refused: false,
             })
         };
         if let Some(joint) = coupling() {

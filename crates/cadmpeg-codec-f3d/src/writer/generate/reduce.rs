@@ -30,13 +30,12 @@ use cadmpeg_ir::codec::write::{
     NativeDispositions,
 };
 use cadmpeg_ir::design::container::{Container, Rollback};
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::curve_point_solved;
 use cadmpeg_ir::eval::EvaluationFailure;
-use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
@@ -50,6 +49,7 @@ use cadmpeg_ir::topology::{
     Vertex,
 };
 use cadmpeg_ir::units::binding_allowance;
+use cadmpeg_ir::units::FinitePoint3;
 use serde_json::Value;
 
 use crate::loss::F3dLossCode;
@@ -121,6 +121,7 @@ const DESIGN_ARENAS_WITHOUT_FORM: &[&str] = &[
     "design_loft_legacy_body_carriers",
     "design_material_assignments",
     "design_mesh_features",
+    "design_new_components",
     "design_placement_constructions",
     "design_profile_curve_selections",
     "design_sheet_metal_settings",
