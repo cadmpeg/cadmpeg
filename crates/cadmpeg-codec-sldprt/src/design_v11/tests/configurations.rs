@@ -28,6 +28,8 @@ use crate::test_support::history::{
     resolved_feature_classes_with_ids, resolved_features_payload_with_names_relation_and_scalar,
 };
 
+const EPS_VALUE: f64 = 1.0e-9;
+
 /// A `Contents/SolidWorks` block whose active configuration is `active`.
 fn active_configuration(active: &str) -> Vec<u8> {
     make_block(
@@ -198,7 +200,7 @@ fn a_dimension_another_configuration_stores_apart_is_an_override_of_it() {
     else {
         panic!("a literal: {literal:#?}");
     };
-    assert!((value.get() - 50.0).abs() < 1e-9);
+    assert!((value.get() - 50.0).abs() < EPS_VALUE);
     assert_eq!(
         *unit,
         Unit(vec![UnitFactor {
@@ -209,7 +211,7 @@ fn a_dimension_another_configuration_stores_apart_is_an_override_of_it() {
     let Some(ParameterValue::Number(cached)) = &literal.value else {
         panic!("a number: {literal:#?}");
     };
-    assert!((cached.get() - 50.0).abs() < 1e-9);
+    assert!((cached.get() - 50.0).abs() < EPS_VALUE);
 
     assert!(!overrides.contains_key(&doubled.id));
     assert_eq!(

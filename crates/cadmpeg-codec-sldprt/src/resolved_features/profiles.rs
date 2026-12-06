@@ -120,19 +120,21 @@ impl NodePositions {
     }
 }
 
-/// The sketch profile bodies of each lane whose archive walk read the whole
-/// stream (§2.3), by lane id.
+/// The profile bodies and proved feature inputs of each lane (§2.3).
 #[derive(Debug, Clone, Default)]
-pub(crate) struct ExactProfiles(HashMap<String, Vec<crate::carchive::SketchProfile>>);
+pub(crate) struct ExactProfiles {
+    bodies: HashMap<String, Vec<crate::carchive::SketchProfile>>,
+    pub(crate) inputs: HashMap<String, Vec<(String, String)>>,
+}
 
 impl ExactProfiles {
     /// Keep the profile bodies of the lane `lane`.
     pub(crate) fn insert(&mut self, lane: &str, profiles: Vec<crate::carchive::SketchProfile>) {
-        self.0.insert(lane.to_owned(), profiles);
+        self.bodies.insert(lane.to_owned(), profiles);
     }
 
     fn of(&self, lane: &str) -> Option<&[crate::carchive::SketchProfile]> {
-        self.0.get(lane).map(Vec::as_slice)
+        self.bodies.get(lane).map(Vec::as_slice)
     }
 }
 

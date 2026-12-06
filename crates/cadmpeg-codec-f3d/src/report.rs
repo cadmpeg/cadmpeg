@@ -21,6 +21,25 @@ pub(crate) enum ReportScope {
     ArchiveMember(DialectLayers),
 }
 
+/// Record source body counts independently of geometry transfer.
+pub(crate) fn record_body_inventory(
+    report: &mut DecodeBody,
+    mesh: Option<usize>,
+    brep: Option<usize>,
+) {
+    use cadmpeg_ir::report::decode::CoverageKey;
+    if let Some(count) = mesh {
+        report
+            .coverage
+            .record(CoverageKey::new("f3d/source.mesh-bodies"), count);
+    }
+    if let Some(count) = brep {
+        report
+            .coverage
+            .record(CoverageKey::new("f3d/source.brep-bodies"), count);
+    }
+}
+
 /// Build a decode body from route-owned losses. Identity is authored once, on
 /// the document, by [`classify_document`].
 pub(crate) fn build_decode_report(
@@ -214,6 +233,30 @@ mod tests {
     use super::{build_decode_report, classify_document, ReportScope};
     use crate::test_support::zip_fixture::synthetic_f3d;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn body_inventory_keeps_unknown_distinct_from_empty() {
+        use cadmpeg_ir::report::decode::{Coverage, CoverageKey};
+
+        let mut report = cadmpeg_ir::codec::DecodeBody::new(
+            cadmpeg_ir::report::decode::DecodeTransfer::Geometry {
+                geometry_transferred: false,
+            },
+        );
+        super::record_body_inventory(&mut report, Some(2), None);
+        let expected: Coverage = [(CoverageKey::new("f3d/source.mesh-bodies"), 2)]
+            .into_iter()
+            .collect();
+        assert_eq!(report.coverage, expected);
+        super::record_body_inventory(&mut report, None, Some(0));
+        let expected: Coverage = [
+            (CoverageKey::new("f3d/source.mesh-bodies"), 2),
+            (CoverageKey::new("f3d/source.brep-bodies"), 0),
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(report.coverage, expected);
+    }
 
     #[test]
     fn decode_report_includes_a_kernel_identity_collision_loss() {
