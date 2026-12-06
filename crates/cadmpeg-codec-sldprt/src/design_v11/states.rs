@@ -542,19 +542,20 @@ macro_rules! topology_arenas {
                 geometry: Topology,
                 bodies: &[BodyId],
             ) -> Result<GraphState, CodecError> {
-                // Each id's first record, and its ordinal among those.
+                // Each id's first record, with its position among all records.
                 let mut slots = HashMap::<&str, (EntityKind, usize, usize)>::with_capacity(topology_len(&geometry));
                 let mut unique = true;
+                let mut ordinal = 0;
                 $(for (at, record) in geometry.$field.iter().enumerate() {
-                    let ordinal = slots.len();
                     match slots.entry(record.identity()) {
                         Entry::Occupied(_) => unique = false,
                         Entry::Vacant(slot) => {
                             slot.insert((kind_of(&geometry.$field), at, ordinal));
                         }
                     }
+                    ordinal += 1;
                 })*
-                let mut same = vec![false; slots.len()];
+                let mut same = vec![false; ordinal];
                 let previous = self.records.take().filter(|_| unique);
                 if let Some(previous) = &previous {
                     $(for record in &previous.$field {
@@ -574,10 +575,10 @@ macro_rules! topology_arenas {
                     self.referrers.clear();
                 }
                 let mut changed = previous.is_some().then(HashSet::new);
-                $(for (at, record) in geometry.$field.iter().enumerate() {
+                let mut ordinal = 0;
+                $(for record in &geometry.$field {
                     let id = record.identity();
-                    let first = slots.get(id).filter(|slot| slot.0 == kind_of(&geometry.$field) && slot.1 == at);
-                    if first.is_some_and(|slot| !same[slot.2]) {
+                    if !same[ordinal] && slots.get(id).is_some_and(|slot| slot.2 == ordinal) {
                         let mut targets = Vec::new();
                         record.visit_references(ctx, &mut |target| {
                             targets.push(target.to_owned());
@@ -591,6 +592,7 @@ macro_rules! topology_arenas {
                             changed.insert(id.to_owned());
                         }
                     }
+                    ordinal += 1;
                 })*
                 let held = closure(
                     bodies.iter().filter_map(|body| slots.get_key_value(body.as_str()).map(|(id, _)| *id)),
