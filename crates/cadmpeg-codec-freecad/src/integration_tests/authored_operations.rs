@@ -19,9 +19,7 @@ fn shape_occurrences(
         .unwrap();
     // The payloads of the current model: the records of every other payload
     // left the geometry for a state or the native record (§5.4).
-    let mut payloads = namespace
-        .arena_as::<crate::brep::ShapePayloadRecord>("shape_payloads")
-        .unwrap();
+    let mut payloads = crate::test_support::shape_payloads(decoded.ir());
     payloads.retain(|payload| {
         let key = crate::native::id_key(&payload.id);
         decoded.ir().geometry.bodies.iter().any(|body| {

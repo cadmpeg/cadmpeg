@@ -19,8 +19,8 @@
 //! copy, the shape of a pattern's stage or of a member the design states no
 //! feature for, a suppressed member's copy of the state before it, and the
 //! material a dress-up or a pattern adds or removes (§5.4, Rule N case (b)).
-//! Each stays in its object's native record, whose shape payload holds the
-//! parsed B-rep.
+//! Each stays in its shape property's native record and the side entry
+//! that property names, whose entry record holds the B-rep bytes.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
@@ -346,7 +346,7 @@ pub(crate) fn state(
                             ..StateDelta::default()
                         },
                     }),
-                    native_ref: native_record_id(payload.payload.id.clone()),
+                    native_ref: native_record_id(payload.payload.property.clone()),
                 });
                 base = Some(Base {
                     reference: StateBase::Evaluation(id),
@@ -384,7 +384,7 @@ pub(crate) fn state(
                         ..StateDelta::default()
                     },
                 }),
-                native_ref: native_record_id(payload.payload.id.clone()),
+                native_ref: native_record_id(payload.payload.property.clone()),
             });
         }
     }

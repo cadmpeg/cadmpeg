@@ -740,7 +740,7 @@ definition come only from the `Shape` property of its object. Other shape payloa
 the `Label` of its object, the name the user sees, and a feature whose object stores no `Label`
 states no name; the object's `name` attribute is its identity. A datum (`PartDesign::Plane`,
 `Line`, `Point`, or `CoordinateSystem`) is a feature: a container that lists it holds it as a
-member, and its `Shape` is its display shape, kept in its shape payload record. When `Shape` holds a
+member, and its `Shape` is its display shape, kept in its side entry. When `Shape` holds a
 non-null shape whose root location is a rigid transform, that transform is the restored
 `Placement` of the object
 and replaces the persisted `Placement` value. Otherwise the persisted `Placement` value applies. The
@@ -1101,8 +1101,8 @@ holds the body's current state. The `AddSubShape` of `Pad`, `Pocket`, `Revolutio
 `Hole`, and every `Additive` and `Subtractive` feature holds the feature's tool body, an
 evaluation of its own; a document that names the tool shape by the feature's effect stores it as
 `AddShape` or `SubShape`. Every other intermediate shape (a sketch's or a datum's shape, a binder's
-copy, a suppressed member's shape, a dress-up's or a pattern's `AddSubShape`) stays in its shape
-payload record. A persistent element name binds a record of the current geometry only. A
+copy, a suppressed member's shape, a dress-up's or a pattern's `AddSubShape`) stays in the side
+entry of its shape property. A persistent element name binds a record of the current geometry only. A
 selection of an intermediate shape's sub-element keeps its source property. A free feature
 outside a body retains the GUI visibility of its own `Shape`.
 
@@ -1941,7 +1941,10 @@ values, a zero quaternion, or a non-finite quaternion norm are malformed.
 
 The native namespace holds one carrier-census record per exact-shape payload. Census records
 identify text versus binary framing, the declared topology version, recursive carrier-family
-counts, all eight topology families, and polygon and triangulation counts.
+counts, all eight topology families, and polygon and triangulation counts. The native namespace
+keeps no parsed copy of an exact-shape payload: the `entries` record of its side entry holds the
+payload bytes, and a reader parses them from there. The `native_ref` of an evaluation that a shape
+payload holds names the exact-shape property that references the side entry.
 
 Sketch point, line, circle, circular-arc, ellipse, and elliptical-arc carriers transfer only when
 all family-required numeric fields are present and finite. Ellipse orientation may be carried as a

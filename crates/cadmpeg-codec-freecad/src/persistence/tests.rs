@@ -430,9 +430,7 @@ fn recovers_objects_dynamic_properties_links_and_side_entries() {
         .expect("shape");
     assert_eq!(shape.family, crate::native::PropertyFamily::Geometry);
     assert_eq!(shape.side_entries(), vec!["Shape.brp"]);
-    let shape_payloads = namespace
-        .arena_as::<crate::brep::ShapePayloadRecord>("shape_payloads")
-        .expect("shape payloads");
+    let shape_payloads = crate::test_support::shape_payloads(result.ir());
     assert_eq!(shape_payloads.len(), 1);
     assert_eq!(shape_payloads[0].payload.topology_version(), Some(1));
     assert!(result.report().geometry_transferred());

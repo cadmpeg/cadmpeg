@@ -854,13 +854,6 @@ fn appearance_checks(
         .flatten()
         .map(|record| record.fields().map(|fields| (record.id(), fields)))
         .collect::<Result<Vec<_>, _>>()?;
-    let payloads = namespace
-        .arenas()
-        .get("shape_payloads")
-        .into_iter()
-        .flatten()
-        .map(|record| record.fields().map(|fields| (record.id(), fields)))
-        .collect::<Result<Vec<_>, _>>()?;
     let mut assignments = BTreeSet::new();
     for binding in &ir.model.appearance_bindings {
         if !ir
@@ -882,20 +875,20 @@ fn appearance_checks(
         let Some(owner) = binding.source_entity_id.as_deref() else {
             return Ok(false);
         };
-        let owned = payloads.iter().any(|(payload_id, payload)| {
-            properties.iter().any(|(property_id, property)| {
-                property.get("owner").and_then(Value::as_str) == Some(owner)
-                    && property.get("name").and_then(Value::as_str) == Some("Shape")
-                    && Some(*property_id) == payload.get("property").and_then(Value::as_str)
-            }) && {
-                let key = payload_id
-                    .split_once('#')
-                    .map_or(*payload_id, |(_, key)| key);
-                let target_key = target.split_once('#').map_or(target, |(_, key)| key);
-                target_key
-                    .strip_prefix(key)
-                    .is_some_and(|suffix| suffix.starts_with(':'))
-            }
+        // A shape payload's key extends its property's key, and the key of
+        // each record of the payload extends the payload's key.
+        let owned = properties.iter().any(|(property_id, property)| {
+            property.get("owner").and_then(Value::as_str) == Some(owner)
+                && property.get("name").and_then(Value::as_str) == Some("Shape")
+                && {
+                    let key = property_id
+                        .split_once('#')
+                        .map_or(*property_id, |(_, key)| key);
+                    let target_key = target.split_once('#').map_or(target, |(_, key)| key);
+                    target_key
+                        .strip_prefix(key)
+                        .is_some_and(|suffix| suffix.starts_with(':'))
+                }
         });
         if !owned || !assignments.insert((owner, kind, target)) {
             return Ok(false);

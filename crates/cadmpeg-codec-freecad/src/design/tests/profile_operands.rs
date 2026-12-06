@@ -117,9 +117,7 @@ fn profile_features_require_emitted_wire_outputs_and_preceding_dependencies() {
     let native = ir.native.namespace("fcstd").unwrap();
     let objects = native.arena_as::<ObjectRecord>("objects").unwrap();
     let properties = native.arena_as::<PropertyRecord>("properties").unwrap();
-    let payloads = native
-        .arena_as::<crate::brep::ShapePayloadRecord>("shape_payloads")
-        .unwrap();
+    let payloads = crate::test_support::shape_payloads(ir);
     let mut properties_by_owner = HashMap::new();
     for property in &properties {
         properties_by_owner
