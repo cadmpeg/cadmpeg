@@ -117,7 +117,7 @@ fn parameter_nesting_follows_the_session_depth() {
         with_policy_context(source.as_bytes(), &depth_policy(1024), |source, ctx| {
             let (exchange, _) =
                 crate::parse::parse(source, ctx).expect("the session admits 300 levels");
-            assert!(exchange.records().contains_key(&1));
+            assert!(exchange.records().contains_key(1));
         });
         with_policy_context(source.as_bytes(), &depth_policy(200), |source, ctx| {
             let (exchange, _) =
@@ -619,8 +619,8 @@ fn reference_expansion_limit_omits_the_record_and_its_dependents() {
         format!("instance #1 omitted: {REFERENCE_BOUND}; exact source retained").as_str()
     ));
     assert_eq!(given_up_with(&exchange, &source, "#1=ITEM((@10,"), ["#3"]);
-    assert!(exchange.records().contains_key(&2));
-    assert!(!exchange.records().contains_key(&3));
+    assert!(exchange.records().contains_key(2));
+    assert!(!exchange.records().contains_key(3));
 }
 
 #[test]
@@ -635,8 +635,8 @@ fn reference_to_a_bounded_anchor_omits_the_record() {
     assert!(bounded_messages(&exchange)
         .contains(format!("anchor <a5> omitted: {ANCHOR_BOUND}; exact source retained").as_str()));
     assert_eq!(given_up_with(&exchange, &source, "<a5>="), ["#1"]);
-    assert!(!exchange.records().contains_key(&1));
-    assert!(exchange.records().contains_key(&2));
+    assert!(!exchange.records().contains_key(1));
+    assert!(exchange.records().contains_key(2));
 }
 
 #[test]
@@ -656,7 +656,7 @@ fn anchor_naming_a_bounded_instance_is_omitted_not_refused() {
         .iter()
         .any(|span| &source[span.clone()] == "<b>=#1;"));
     assert!(exchange.anchors().iter().all(|anchor| anchor.name != "b"));
-    assert!(exchange.records().contains_key(&2));
+    assert!(exchange.records().contains_key(2));
 }
 
 const LARGE_STRING_OCTETS: usize = 32_000;

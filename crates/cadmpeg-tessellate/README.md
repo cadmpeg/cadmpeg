@@ -2,7 +2,7 @@
 
 Display tessellation for B-rep faces in a [`cadmpeg-ir`][ir] model.
 
-`Tessellator` triangulates one face at a time in its surface parameter plane. Face loops build from coedge pcurves when they lie on their edges, falling back to inverted 3D edge samples. Adjacent faces share edge samples so face meshes meet cleanly along shared edges. The trimmed domain refines until chordal deviation and normal-angle bounds hold.
+`Tessellator` triangulates each face in its surface parameter plane, and `Tessellator::faces` meshes several faces on worker threads. Face loops build from coedge pcurves when they lie on their edges, falling back to inverted 3D edge samples. Adjacent faces share edge samples so face meshes meet cleanly along shared edges. The trimmed domain refines until chordal deviation and normal-angle bounds hold.
 
 Each `FaceMesh` also returns directed parameter-space coedge traces (`CoedgeTrace`, usable as derived pcurves) and the maximum boundary-to-surface deviation.
 
