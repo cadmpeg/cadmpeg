@@ -21,6 +21,7 @@ use super::{
     noted, objects, part_with_history, timeline_feature, typed_timeline, typed_timeline_with,
 };
 use crate::loss::SldprtLossCode;
+use crate::resolved_features::lofts::LoftOperands;
 use crate::resolved_features::sweeps::SweepOperands;
 use crate::resolved_features::terminations::CombineSelection;
 
@@ -1191,4 +1192,251 @@ fn a_configuration_sketch_without_its_lane_link_is_named() {
     )
     .expect("missing lane link is named");
     assert!(note.message.contains(sketch.as_str()) && note.message.contains("Config-unknown"));
+}
+
+/// The loft `Loft1` of a part whose sketch `Sketch1` and extrusion `Boss`
+/// precede it, with the operands that `stored` gives from the records of
+/// the sketch and the extrusion.
+fn loft_of(
+    stored: impl FnOnce(&str, &str) -> LoftOperands,
+    check: impl FnOnce(
+        &cadmpeg_ir::design::ops::swept::Loft,
+        &cadmpeg_ir::design::feature::Feature,
+        &super::super::typed::Typed<'_>,
+    ),
+) {
+    let ir = part_with_history(
+        br#"<Keywords Name="Block">
+        <Feature Name="Front" id="2"/><Feature Name="Top" id="3"/><Feature Name="Right" id="4"/>
+        <Sketch Name="Origin" Type="OriginProfileFeature" id="106"/>
+        <Sketch Name="Sketch1" Type="ProfileFeature" id="8">
+            <Dimension Name="D1">50</Dimension><Dimension Name="D2">30</Dimension>
+            <Dimension Name="D3">&lt;MOD-DIAM&gt;10</Dimension>
+        </Sketch>
+        <Extrusion Name="Boss" Type="BossExtrude" id="7"><Dimension Name="D1">10</Dimension></Extrusion>
+        <Feature Name="Loft1" id="9"/>
+        </Keywords>"#,
+        &[
+            ("moRefPlane_c", "Front", 2),
+            ("moRefPlane_c", "Top", 3),
+            ("moRefPlane_c", "Right", 4),
+            ("moOriginProfileFeature_c", "Origin", 106),
+            ("moProfileFeature_c", "Sketch1", 8),
+            ("moExtrusion_c", "Boss", 7),
+            ("moBlend_c", "Loft1", 9),
+        ],
+    );
+    let (ir, read) = super::state_zero::read_fixture_for(ir);
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let record = |name: &str| {
+        native.feature_histories[0]
+            .features
+            .iter()
+            .find(|record| record.name == name)
+            .unwrap()
+            .id
+            .clone()
+    };
+    let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+    let operands = stored(&record("Sketch1"), &record("Boss"));
+    objects.lofts.insert(record("Loft1"), operands);
+    let (timeline, _, typed) = super::typed_timeline_with_read(&ir, &native, None, objects, &read);
+    let feature = timeline_feature(&timeline, "Loft1");
+    let Operation::Loft(loft) = &feature.definition.operation else {
+        panic!("loft")
+    };
+    check(loft, feature, &typed);
+}
+
+fn sketch_sections(loft: &cadmpeg_ir::design::ops::swept::Loft) -> usize {
+    loft.sections
+        .iter()
+        .filter(|section| {
+            matches!(&section.form,
+                cadmpeg_ir::design::ops::swept::SectionForm::Profile(profile)
+                    if matches!(&profile.picks, Picks::Named(picks)
+                        if matches!(picks.as_slice(), [pick] if matches!(pick.target, PickTarget::Sketch(_)))))
+        })
+        .count()
+}
+
+#[test]
+fn a_loft_picks_the_sketches_its_lanes_name_and_counts_its_guides() {
+    loft_of(
+        |sketch, _| LoftOperands {
+            sections: Ok(vec![Ok(sketch.to_owned()), Ok(sketch.to_owned())]),
+            guides: Ok(2),
+        },
+        |loft, feature, typed| {
+            assert_eq!(loft.sections.len(), 2);
+            assert_eq!(sketch_sections(loft), 2);
+            assert_eq!(loft.guides.len(), 2);
+            assert!(loft.guides.iter().all(|guide| is_unread(&guide.path)));
+            let message = unread(feature, typed);
+            assert!(message.contains("the guide curves of a loft"));
+            assert!(!message.contains("the sections of a loft"));
+            for code in [
+                SldprtLossCode::FeatureLoftSectionsUnresolved,
+                SldprtLossCode::FeatureLoftSectionOrderAssumed,
+                SldprtLossCode::FeatureLoftGuidesUnresolved,
+            ] {
+                assert!(noted(&typed.operations, code).is_none());
+            }
+        },
+    );
+}
+
+#[test]
+fn a_loft_of_three_sections_states_their_assumed_order() {
+    loft_of(
+        |sketch, _| LoftOperands {
+            sections: Ok(vec![Ok(sketch.to_owned()); 3]),
+            guides: Ok(0),
+        },
+        |loft, feature, typed| {
+            assert_eq!(sketch_sections(loft), 3);
+            assert!(loft.guides.is_empty());
+            let note = noted(
+                &typed.operations,
+                SldprtLossCode::FeatureLoftSectionOrderAssumed,
+            )
+            .expect("the order is named");
+            assert_eq!(
+                note.message,
+                format!("{} takes its 3 sections in stored order.", feature.id)
+            );
+        },
+    );
+}
+
+#[test]
+fn a_loft_whose_section_records_do_not_read_keeps_two_unread_sections_and_no_guides() {
+    loft_of(
+        |_, _| LoftOperands {
+            sections: Err("its section records are unreadable".into()),
+            guides: Err("its section records are unreadable"),
+        },
+        |loft, feature, typed| {
+            assert_eq!(loft.sections.len(), 2);
+            assert_eq!(sketch_sections(loft), 0);
+            assert!(loft.guides.is_empty());
+            assert!(unread(feature, typed).contains("the sections of a loft"));
+            let sections = noted(
+                &typed.operations,
+                SldprtLossCode::FeatureLoftSectionsUnresolved,
+            )
+            .expect("the sections are named");
+            assert_eq!(
+                sections.message,
+                format!(
+                    "{} keeps no sections: its section records are unreadable.",
+                    feature.id
+                )
+            );
+            let guides = noted(
+                &typed.operations,
+                SldprtLossCode::FeatureLoftGuidesUnresolved,
+            )
+            .expect("the guides are named");
+            assert_eq!(
+                guides.message,
+                format!(
+                    "{} keeps no guide curves: its section records are unreadable.",
+                    feature.id
+                )
+            );
+        },
+    );
+}
+
+/// The stored record of a failing second section, from the record of the
+/// extrusion, and the reason the loss states.
+type FailedSection = fn(&str) -> (Result<String, String>, String);
+
+#[test]
+fn a_section_that_names_no_sketch_stays_unread_beside_the_others() {
+    let failed: [FailedSection; 2] = [
+        |boss| {
+            (
+                Ok(boss.to_owned()),
+                format!("section 2: section record {boss} names no sketch of the design"),
+            )
+        },
+        |_| {
+            (
+                Err("section 20 names no sketch".to_owned()),
+                "section 2: section 20 names no sketch".to_owned(),
+            )
+        },
+    ];
+    for failed in failed {
+        let expected = std::cell::RefCell::new(String::new());
+        loft_of(
+            |sketch, boss| {
+                let (record, reason) = failed(boss);
+                *expected.borrow_mut() = reason;
+                LoftOperands {
+                    sections: Ok(vec![Ok(sketch.to_owned()), record]),
+                    guides: Ok(1),
+                }
+            },
+            |loft, feature, typed| {
+                assert_eq!(loft.sections.len(), 2);
+                assert_eq!(sketch_sections(loft), 1);
+                assert_eq!(loft.guides.len(), 1);
+                let message = unread(feature, typed);
+                assert!(message.contains("the sections of a loft"));
+                assert!(message.contains("the guide curves of a loft"));
+                let note = noted(
+                    &typed.operations,
+                    SldprtLossCode::FeatureLoftSectionsUnresolved,
+                )
+                .expect("the section is named");
+                assert_eq!(
+                    note.message,
+                    format!(
+                        "{} keeps 1 of its 2 sections unread: {}.",
+                        feature.id,
+                        expected.borrow()
+                    )
+                );
+                assert!(noted(
+                    &typed.operations,
+                    SldprtLossCode::FeatureLoftGuidesUnresolved
+                )
+                .is_none());
+            },
+        );
+    }
+}
+
+#[test]
+fn a_loft_with_unreadable_guides_keeps_its_sections() {
+    loft_of(
+        |sketch, _| LoftOperands {
+            sections: Ok(vec![Ok(sketch.to_owned()), Ok(sketch.to_owned())]),
+            guides: Err("its guide-curve records are unreadable"),
+        },
+        |loft, feature, typed| {
+            assert_eq!(sketch_sections(loft), 2);
+            assert!(loft.guides.is_empty());
+            let note = noted(
+                &typed.operations,
+                SldprtLossCode::FeatureLoftGuidesUnresolved,
+            )
+            .expect("the guides are named");
+            assert_eq!(
+                note.message,
+                format!(
+                    "{} keeps no guide curves: its guide-curve records are unreadable.",
+                    feature.id
+                )
+            );
+        },
+    );
 }

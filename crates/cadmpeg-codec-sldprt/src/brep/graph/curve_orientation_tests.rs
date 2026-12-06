@@ -10,6 +10,10 @@ use crate::test_support::parasolid::{
     circle_carrier, line_carrier, linear_nurbs_curve_carrier_through, triangle_body,
 };
 
+const EPS_ANGLE_E12: f64 = 1.0e-12;
+const EPS_ANGLE_E9: f64 = 1.0e-9;
+const EPS_SAME_POINT: f64 = 1.0e-9;
+
 /// Decode the triangle with its first edge, from (0, 0, 0) to (1, 0, 0), on
 /// the compact curve `carrier` with attribute 70, carrying `marker`.
 fn decode_marked_edge(mut carrier: Vec<u8>, marker: u8) -> (String, String, Sense) {
@@ -89,7 +93,7 @@ fn against_marker_trims_a_circle_edge_through_its_short_arc() {
     let (start, end, sense) = decode_marked_circle_edge(0x2b);
     assert_eq!(sense, Sense::Reversed);
     let sweep = circle_sweep_degrees(&start, &end);
-    assert!((sweep - SHORT_ARC_DEGREES).abs() < 1.0e-9, "{sweep}");
+    assert!((sweep - SHORT_ARC_DEGREES).abs() < EPS_ANGLE_E9, "{sweep}");
 }
 
 #[test]
@@ -98,7 +102,7 @@ fn along_marker_trims_a_circle_edge_through_its_long_arc() {
     assert_eq!(sense, Sense::Forward);
     let sweep = circle_sweep_degrees(&start, &end);
     assert!(
-        (sweep - (360.0 - SHORT_ARC_DEGREES)).abs() < 1.0e-9,
+        (sweep - (360.0 - SHORT_ARC_DEGREES)).abs() < EPS_ANGLE_E9,
         "{sweep}"
     );
 }
@@ -242,6 +246,7 @@ fn a_periodic_spline_leaves_the_vertex_order_to_the_marker() {
     assert_eq!(
         super::vertex_parameter_reversal(
             &cadmpeg_core::decode::test_support::service_decode_context(),
+            None,
             &carrier,
             Some([Point3::new(0.5, 0.0, 0.0), Point3::new(0.0, 0.5, 0.0)]),
         )
@@ -333,8 +338,8 @@ fn a_compact_circle_edge_takes_its_range_from_its_vertices_and_marker() {
     let (range, reversed) =
         super::conic_edge_range(&circle, false, [seam, seam], bound, true).expect("closed range");
     assert!(!reversed);
-    assert!((range[0] - 3.0 * FRAC_PI_2).abs() < 1e-12);
-    assert!((range[1] - range[0] - TAU).abs() < 1e-12);
+    assert!((range[0] - 3.0 * FRAC_PI_2).abs() < EPS_ANGLE_E12);
+    assert!((range[1] - range[0] - TAU).abs() < EPS_ANGLE_E12);
     // The marker selects the direction of a closed edge.
     let (_, reversed) =
         super::conic_edge_range(&circle, true, [seam, seam], bound, true).expect("closed range");
@@ -360,8 +365,8 @@ fn a_tolerant_vertex_bounds_a_conic_within_its_tolerance() {
     let (range, reversed) =
         super::conic_edge_range(&circle, false, endpoints, [exact, 0.0035], false).unwrap();
     assert!(!reversed);
-    assert!(range[0].abs() < 1e-12);
-    assert!((range[1] - std::f64::consts::FRAC_PI_2).abs() < 1e-12);
+    assert!(range[0].abs() < EPS_ANGLE_E12);
+    assert!((range[1] - std::f64::consts::FRAC_PI_2).abs() < EPS_ANGLE_E12);
 }
 
 #[test]
@@ -415,12 +420,12 @@ fn a_carrier_angle_is_the_parametric_angle_in_a_whole_turn() {
     ));
     // (2 cos t, sin t) at t = π/4; its polar angle is atan(1/2).
     let point = Point3::new(2.0_f64.sqrt(), 0.5_f64.sqrt(), 0.0);
-    let angle = super::carrier_angle(&ellipse, point, 1e-12).expect("on the ellipse");
-    assert!((angle - FRAC_PI_4).abs() < 1e-12);
+    let angle = super::carrier_angle(&ellipse, point, EPS_ANGLE_E12).expect("on the ellipse");
+    assert!((angle - FRAC_PI_4).abs() < EPS_ANGLE_E12);
     // Below the reference direction the angle is in [π, 2π).
-    let below = super::carrier_angle(&unit_circle(), Point3::new(0.0, -1.0, 0.0), 1e-12)
+    let below = super::carrier_angle(&unit_circle(), Point3::new(0.0, -1.0, 0.0), EPS_ANGLE_E12)
         .expect("on the circle");
-    assert!((below - 3.0 * std::f64::consts::FRAC_PI_2).abs() < 1e-12);
+    assert!((below - 3.0 * std::f64::consts::FRAC_PI_2).abs() < EPS_ANGLE_E12);
     // The centre has no angle.
     assert_eq!(
         super::carrier_angle(&unit_circle(), Point3::new(0.0, 0.0, 0.0), f64::INFINITY),
@@ -507,8 +512,8 @@ fn a_full_turn_edge_range_starts_at_its_vertex() {
         .param_range()
         .expect("the edge keeps its range")
         .get();
-    assert!((start - 3.0 * std::f64::consts::FRAC_PI_2).abs() < 1.0e-12);
-    assert!((end - start - std::f64::consts::TAU).abs() < 1.0e-12);
+    assert!((start - 3.0 * std::f64::consts::FRAC_PI_2).abs() < EPS_ANGLE_E12);
+    assert!((end - start - std::f64::consts::TAU).abs() < EPS_ANGLE_E12);
     let derived = |annotations: cadmpeg_ir::AnnotationBuilder| {
         annotations
             .build()
@@ -529,7 +534,7 @@ fn a_full_turn_edge_range_starts_at_its_vertex() {
     super::phase_full_turn_edge_ranges(&mut brep, &mut cadmpeg_ir::AnnotationBuilder::new())
         .expect("phase");
     let [moved, _] = brep.edges[0].param_range().expect("range").get();
-    assert!((moved - start).abs() < 1.0e-12);
+    assert!((moved - start).abs() < EPS_ANGLE_E12);
 }
 
 /// A surface-intersection chart through `poles` in millimetres at the given
@@ -675,7 +680,9 @@ fn a_closed_ring_edge_bounds_a_blend_over_its_whole_domain_from_its_seam() {
     let (vertices, points) = ring_edge_boundary(Some([0.0, 40.0]), Some(seam));
     assert_eq!(vertices, [seam]);
     let far_side = Point3::new(10.0, 10.0, 0.0);
-    assert!(points.iter().any(|point| point.distance(far_side) < 1.0e-9));
+    assert!(points
+        .iter()
+        .any(|point| point.distance(far_side) < EPS_SAME_POINT));
     assert!(points.len() > 1);
 }
 
