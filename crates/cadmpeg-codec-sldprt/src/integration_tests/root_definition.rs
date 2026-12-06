@@ -160,3 +160,100 @@ fn part_decode_keeps_its_root_and_design_scope() {
     let with_history = decode(&sldprt_with_body_and_history(&triangle_body()));
     assert_eq!(with_history.ir().design.scopes.len(), 1);
 }
+
+fn partitioned_part(other_index: &str) -> Vec<u8> {
+    let mut source = crate::test_support::container::sldprt_with_colliding_sites();
+    source.extend(make_block(
+        0x42,
+        "swXmlContents/KeyWords",
+        format!(
+            r#"<Keywords><Configuration Name="Default" SourceIndex="0"/>
+            <Configuration Name="Other" {other_index}/>
+            <Extrusion Name="Boss" Type="BossExtrude" id="7"/></Keywords>"#
+        )
+        .as_bytes(),
+    ));
+    source.extend(make_block(
+        0x43,
+        "Contents/SolidWorks",
+        br#"<swSolidWorks><swModel swConfigurationName="Default"/></swSolidWorks>"#,
+    ));
+    crate::test_support::container::native_envelope_fixture(&source)
+}
+
+#[test]
+fn unresolved_partition_bodies_keep_a_root_owner_and_native_configuration() {
+    use crate::loss::SldprtLossCode;
+
+    let decoded = decode(&partitioned_part(""));
+    assert_root(&decoded, PART_ROOT);
+    let ir = decoded.ir();
+    assert_eq!(ir.geometry.bodies.len(), 2);
+    let [scope] = ir.design.scopes.as_slice() else {
+        panic!("one design scope")
+    };
+    assert_eq!(scope.current[0].bodies.len(), 1);
+    assert_eq!(scope.unproduced.len(), 1);
+    assert!(!scope.unproduced.contains(&scope.current[0].bodies[0]));
+    let root = ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|root| root.is_root())
+        .unwrap();
+    assert_eq!(root.bodies.len(), 2);
+    assert!(scope
+        .unproduced
+        .iter()
+        .all(|body| root.bodies.contains(body)));
+    let native = crate::test_support::native::sldprt_native(ir);
+    let other = native
+        .feature_histories
+        .iter()
+        .flat_map(|history| &history.configurations)
+        .find(|configuration| configuration.name == "Other")
+        .unwrap();
+    assert_eq!(other.partition_index(), None);
+    assert!(decoded.report().losses.iter().any(|loss| loss.code
+        == SldprtLossCode::DesignConfigurationBodyUnplaced.kind()
+        && scope
+            .unproduced
+            .iter()
+            .all(|body| loss.message.contains(body.as_str()))));
+}
+
+#[test]
+fn resolved_partition_bodies_stay_in_their_configuration_evaluation() {
+    use crate::loss::SldprtLossCode;
+
+    let decoded = decode(&partitioned_part(r#"SourceIndex="1""#));
+    assert_root(&decoded, PART_ROOT);
+    let ir = decoded.ir();
+    assert_eq!(ir.geometry.bodies.len(), 1);
+    assert!(ir.design.scopes[0].unproduced.is_empty());
+    assert!(ir.design.evaluations.iter().any(|evaluation| evaluation
+        .content
+        .as_ref()
+        .is_some_and(|content| content.delta.records.bodies.len() == 1)));
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .all(|loss| loss.code != SldprtLossCode::DesignConfigurationBodyUnplaced.kind()));
+}
+
+#[test]
+fn geometry_depth_keeps_unresolved_partition_body_owners() {
+    let options = DecodeOptions {
+        depth: cadmpeg_core::decode::DecodeDepth::Geometry,
+        ..DecodeOptions::default()
+    };
+    let decoded = EditableDecodeResult::from(
+        SldprtCodec
+            .decode(&mut std::io::Cursor::new(partitioned_part("")), &options)
+            .unwrap(),
+    );
+    assert_root(&decoded, PART_ROOT);
+    assert_eq!(decoded.ir().geometry.bodies.len(), 2);
+    assert_eq!(decoded.ir().model.product_definitions[0].bodies.len(), 2);
+}
