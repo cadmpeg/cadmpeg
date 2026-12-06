@@ -223,3 +223,6 @@ impl<'ir> Carrier<'ir> {
         Ok(Some(carrier))
     }
 }
+
+#[cfg(test)]
+mod tests;
