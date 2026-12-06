@@ -492,6 +492,10 @@ pub(crate) enum SldprtLossCode {
     AssemblyEmbeddedDocumentsNotTransferred,
     /// An occurrence's exclusion from the bill of materials is not transferred.
     AssemblyBomExclusionNotTransferred,
+    /// A linked assembly keeps its document identity only in native records.
+    AssemblyDocumentLinkNative,
+    /// A linked assembly's document identity is not read.
+    AssemblyDocumentLinkUnread,
     /// Design features whose operation the decoder typed in its own records
     /// state their family without operands.
     DesignFeatureUnresolved,
@@ -864,6 +868,8 @@ impl SldprtLossCode {
                 "assembly.embedded-documents-not-transferred"
             }
             Self::AssemblyBomExclusionNotTransferred => "assembly.bom-exclusion-not-transferred",
+            Self::AssemblyDocumentLinkNative => "assembly.document-link-native",
+            Self::AssemblyDocumentLinkUnread => "assembly.document-link-unread",
             Self::DesignFeatureUnresolved => "design.feature-unresolved",
             Self::DesignNativeValueOmitted => "design.native-value-omitted",
             Self::DesignDatumUnresolved => "design.datum-unresolved",
@@ -1089,6 +1095,7 @@ impl SldprtLossCode {
             | Self::AssemblyMateFlipAssumed
             | Self::AssemblyVirtualComponentsNotTransferred
             | Self::AssemblyEmbeddedDocumentsNotTransferred
+            | Self::AssemblyDocumentLinkUnread
             | Self::DesignFolderDropped
             | Self::DesignStateNameNative
             | Self::DesignParameterDisplayRounded
@@ -1137,6 +1144,7 @@ impl SldprtLossCode {
             Self::AssemblyComponentsExternal
             | Self::AssemblySuppressedComponentsOmitted
             | Self::AssemblyConfigurationsNotTransferred
+            | Self::AssemblyDocumentLinkNative
             | Self::AssemblyBomExclusionNotTransferred
             | Self::SketchSecondReading
             | Self::SketchDimensionRepeated
@@ -1208,9 +1216,9 @@ impl SldprtLossCode {
             Self::MetadataMassPropertiesNotCompared => LossTaxonomy::AttributesNotTransferred,
             Self::AssemblyComponentsExternal
             | Self::AssemblyVirtualComponentsNotTransferred
-            | Self::AssemblyEmbeddedDocumentsNotTransferred => {
-                LossTaxonomy::AssemblyComponentsExternal
-            }
+            | Self::AssemblyEmbeddedDocumentsNotTransferred
+            | Self::AssemblyDocumentLinkNative
+            | Self::AssemblyDocumentLinkUnread => LossTaxonomy::AssemblyComponentsExternal,
             Self::AssemblyStructureNotTransferred
             | Self::AssemblyMatesNotTransferred
             | Self::AssemblyMateUnread
@@ -1744,6 +1752,8 @@ mod tests {
                 "assembly.configurations-not-transferred",
                 "assembly.embedded-documents-not-transferred",
                 "assembly.bom-exclusion-not-transferred",
+                "assembly.document-link-native",
+                "assembly.document-link-unread",
                 "design.feature-unresolved",
                 "design.native-value-omitted",
                 "design.datum-unresolved",
