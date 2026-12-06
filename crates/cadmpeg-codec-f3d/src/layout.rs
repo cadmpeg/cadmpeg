@@ -5127,6 +5127,22 @@ pub(crate) mod current_extrude_shape_target_extent_prefix {
     pub(crate) const FIRST_SIDE_EXTENT: usize = 5;
 }
 
+/// Byte offsets for the `current_extrude_wall_block` record.
+///
+/// Spec §3.1. Record length 9 B.
+///
+/// ```text
+/// Offsets are relative to the u32 measurement word of a current reference-aware Extrude. The first side's nullable wall slot follows at offset 9, then the second side's u32 wall location and nullable wall slot.
+/// ```
+pub(crate) mod current_extrude_wall_block {
+    /// Offset of `measurement` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const MEASUREMENT: usize = 0;
+    /// Offset of `thin` (`u8`). Spec §3.1.
+    pub(crate) const THIN: usize = 4;
+    /// Offset of `first_location` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const FIRST_LOCATION: usize = 5;
+}
+
 /// Byte offsets for the `sketch_extrude_boolean_scope_frame` record.
 ///
 /// Spec §Records of a design with several sketch-driven Extrudes. Record length 371 B.

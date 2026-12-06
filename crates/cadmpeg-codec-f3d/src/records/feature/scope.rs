@@ -28,6 +28,7 @@ use super::direct_face::{
 use super::emboss::DesignEmbossConstruction;
 use super::extrude::{
     DesignExtrudeExtent, DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeStart,
+    DesignExtrudeWalls,
 };
 use super::fixed_parameters::{
     DesignFixedChamferParameters, DesignFixedExtrudeParameters, DesignFixedFilletParameters,
@@ -301,6 +302,11 @@ cadmpeg_core::named_optional_field!(
     deserialize_extrude_prologue,
     DesignExtrudePrologue,
     "extrude_prologue"
+);
+cadmpeg_core::named_optional_field!(
+    deserialize_extrude_walls,
+    DesignExtrudeWalls,
+    "extrude_walls"
 );
 cadmpeg_core::named_optional_field!(
     deserialize_fixed_chamfer_parameters,
@@ -2125,6 +2131,13 @@ pub(crate) struct DesignExtrudeScope {
         deserialize_with = "deserialize_extrude_prologue"
     )]
     pub(crate) extrude_prologue: Option<DesignExtrudePrologue>,
+    /// Thin-wall block of a current reference-aware Extrude.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_extrude_walls"
+    )]
+    pub(crate) extrude_walls: Option<DesignExtrudeWalls>,
     /// Exact fixed scalar lanes carried by an Extrude scope.
     #[serde(
         default,

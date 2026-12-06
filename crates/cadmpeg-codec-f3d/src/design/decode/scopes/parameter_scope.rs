@@ -39,6 +39,7 @@ use super::direct_face::move_transform_prefix_losses;
 use super::direct_face::move_transform_references_loss;
 use super::draft::exact_draft_operation_with_owners;
 use super::emboss::exact_emboss_construction;
+use super::extrude::walls::exact_extrude_walls;
 use super::extrude::{exact_extrude_prologue, exact_typed_extrude_prologue};
 use super::fillet_set::fillet_set_list;
 use super::fixed_parameters::exact_fixed_chamfer_parameters;
@@ -2538,6 +2539,12 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
         } else {
             None
         };
+        let extrude_walls = extrude_prologue
+            .as_ref()
+            .filter(|_| !typed_references)
+            .and_then(|prologue| {
+                exact_extrude_walls(bytes, prologue, *reference_count_at, reference_members)
+            });
         let coil_discriminators = if family == Some(DesignFeatureFamily::Coil) {
             exact_coil_discriminators(bytes, start, paired_at, &kind, reference_members)
         } else {
@@ -2681,6 +2688,7 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
             {
                 let construction = Some(scope::DesignExtrudeScope {
                     extrude_prologue: Some(prologue),
+                    extrude_walls,
                     ..scope::DesignExtrudeScope::default()
                 });
                 if let scope::DesignScopePayloadMut::Extrude(slot) = scope.payload_mut() {
