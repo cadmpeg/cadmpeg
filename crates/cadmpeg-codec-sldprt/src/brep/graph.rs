@@ -6335,7 +6335,8 @@ fn derive_cylindrical_pcurves(
     Ok(())
 }
 
-enum InverseResolution<T> {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum InverseResolution<T> {
     NoMatch,
     Unique(T),
     Ambiguous,
@@ -6546,6 +6547,20 @@ fn unique_inverse_parameter(
 }
 
 fn nurbs_parameter_at_point(
+    ctx: &DecodeContext<'_>,
+    nurbs: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
+    target: cadmpeg_ir::math::Point3,
+) -> Result<InverseResolution<f64>, cadmpeg_core::CodecError> {
+    let key = super::inverse_cache::key(&(
+        nurbs,
+        [target.x.to_bits(), target.y.to_bits(), target.z.to_bits()],
+    ));
+    super::inverse_cache::curve(key, || {
+        nurbs_parameter_at_point_uncached(ctx, nurbs, target)
+    })
+}
+
+fn nurbs_parameter_at_point_uncached(
     ctx: &DecodeContext<'_>,
     nurbs: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
     target: cadmpeg_ir::math::Point3,
