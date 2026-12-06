@@ -16670,3 +16670,204 @@ type = "bytes[14]"
 source = "spec"
 anchor = "which end with fourteen zero bytes after the version"
 value = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+[[record]]
+name = "split_surface_prefix"
+kind = "byte"
+section = "Split surface-reference prefix"
+anchor = "`moSplit_c` shares"
+size = 64
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/split.rs"
+note = "Offsets start at the common tail marker. The wide prefix inserts four zero bytes before the count."
+
+[[record.gap]]
+offset = 0
+size = 60
+note = "Common feature-block tail fields."
+
+[[record.field]]
+name = "count"
+offset = 60
+type = "u16"
+source = "spec"
+anchor = "word-60 position"
+
+[[record.field]]
+name = "first_reference_token"
+offset = 62
+type = "u16"
+source = "derived"
+anchor = "first reference"
+note = "The first reference follows the u16 count."
+
+[[record]]
+name = "split_surface_wide_prefix"
+kind = "byte"
+section = "Split surface-reference prefix"
+anchor = "`moSplit_c` shares"
+size = 68
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/split.rs"
+note = "Offsets start at the common tail marker."
+
+[[record.gap]]
+offset = 0
+size = 60
+note = "Common feature-block tail fields."
+
+[[record.field]]
+name = "padding"
+offset = 60
+type = "u32"
+source = "spec"
+anchor = "four zero bytes before the count"
+value = 0
+
+[[record.field]]
+name = "count"
+offset = 64
+type = "u16"
+source = "derived"
+anchor = "four zero bytes before the count"
+note = "The narrow count position plus the four-byte zero word."
+
+[[record.field]]
+name = "first_reference_token"
+offset = 66
+type = "u16"
+source = "derived"
+anchor = "first reference"
+note = "The first reference follows the u16 count."
+
+[[record]]
+name = "split_first_surface_identity_short"
+kind = "byte"
+section = "Split surface-reference prefix"
+anchor = "The short first surface identity"
+size = 26
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/split.rs"
+note = "The body after the outer surface-identity class tag or declaration. The moFR class tag repeats and the producer pointer is short."
+
+[[record.field]]
+name = "word"
+offset = 0
+type = "u16"
+source = "derived"
+anchor = "one u16 word"
+note = "Fields follow in the stated order. u16 fields occupy two bytes and u32 fields occupy four bytes."
+
+[[record.field]]
+name = "fr_class_token"
+offset = 2
+type = "u16"
+source = "derived"
+anchor = "a repeated `moFR_c` class token"
+note = "Fields follow in the stated order. u16 fields occupy two bytes and u32 fields occupy four bytes."
+
+[[record.field]]
+name = "producer_token"
+offset = 4
+type = "u16"
+source = "derived"
+anchor = "a short producer reference"
+note = "Fields follow in the stated order. u16 fields occupy two bytes and u32 fields occupy four bytes."
+
+[[record.field]]
+name = "feature_id"
+offset = 6
+type = "u32"
+source = "derived"
+anchor = "a u32 feature identifier"
+note = "Fields follow in the stated order. u16 fields occupy two bytes and u32 fields occupy four bytes."
+
+[[record.field]]
+name = "stamp"
+offset = 10
+type = "u32"
+source = "derived"
+anchor = "a u32 stamp"
+note = "Fields follow in the stated order. u16 fields occupy two bytes and u32 fields occupy four bytes."
+
+[[record.field]]
+name = "own_word_0"
+offset = 14
+type = "u32"
+source = "derived"
+anchor = "three u32 identity words"
+note = "Fields follow in the stated order. u16 fields occupy two bytes and u32 fields occupy four bytes."
+
+[[record.field]]
+name = "own_word_1"
+offset = 18
+type = "u32"
+source = "derived"
+anchor = "three u32 identity words"
+note = "Fields follow in the stated order. u16 fields occupy two bytes and u32 fields occupy four bytes."
+
+[[record.field]]
+name = "own_word_2"
+offset = 22
+type = "u32"
+source = "derived"
+anchor = "three u32 identity words"
+note = "Fields follow in the stated order. u16 fields occupy two bytes and u32 fields occupy four bytes."
+
+[[record]]
+name = "split_first_simple_surface_identity_short"
+kind = "byte"
+section = "Split surface-reference prefix"
+anchor = "`moSimpleSurfIdRep_c` has the same leading word"
+size = 18
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/split.rs"
+note = "The short moFR and producer-reference form, with one own identity word."
+
+[[record.field]]
+name = "word"
+offset = 0
+type = "u16"
+source = "derived"
+anchor = "same leading word and `moFR_c` fields"
+note = "The shared short frame precedes the one identity word."
+
+[[record.field]]
+name = "fr_class_token"
+offset = 2
+type = "u16"
+source = "derived"
+anchor = "same leading word and `moFR_c` fields"
+note = "The shared short frame precedes the one identity word."
+
+[[record.field]]
+name = "producer_token"
+offset = 4
+type = "u16"
+source = "derived"
+anchor = "same leading word and `moFR_c` fields"
+note = "The shared short frame precedes the one identity word."
+
+[[record.field]]
+name = "feature_id"
+offset = 6
+type = "u32"
+source = "derived"
+anchor = "same leading word and `moFR_c` fields"
+note = "The shared short frame precedes the one identity word."
+
+[[record.field]]
+name = "stamp"
+offset = 10
+type = "u32"
+source = "derived"
+anchor = "same leading word and `moFR_c` fields"
+note = "The shared short frame precedes the one identity word."
+
+[[record.field]]
+name = "own_word_0"
+offset = 14
+type = "u32"
+source = "derived"
+anchor = "same leading word and `moFR_c` fields"
+note = "The shared short frame precedes the one identity word."

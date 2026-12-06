@@ -4748,6 +4748,81 @@ Unstated regions:
 - `8..20` (12 B): Twelve bytes.
 - `32..36` (4 B): Four bytes.
 
+## `split_surface_prefix`
+
+Spec §Split surface-reference prefix · layout: byte offsets · size: 64 B
+
+Offsets start at the common tail marker. The wide prefix inserts four zero bytes before the count.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/split.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 60 | 2 | `count` | `u16` | little | spec | word-60 position |
+| 62 | 2 | `first_reference_token` | `u16` | little | derived | The first reference follows the u16 count. |
+
+Unstated regions:
+
+- `0..60` (60 B): Common feature-block tail fields.
+
+## `split_surface_wide_prefix`
+
+Spec §Split surface-reference prefix · layout: byte offsets · size: 68 B
+
+Offsets start at the common tail marker.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/split.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 60 | 4 | `padding` | `u32` | little | spec | four zero bytes before the count · value `0` |
+| 64 | 2 | `count` | `u16` | little | derived | The narrow count position plus the four-byte zero word. |
+| 66 | 2 | `first_reference_token` | `u16` | little | derived | The first reference follows the u16 count. |
+
+Unstated regions:
+
+- `0..60` (60 B): Common feature-block tail fields.
+
+## `split_first_surface_identity_short`
+
+Spec §Split surface-reference prefix · layout: byte offsets · size: 26 B
+
+The body after the outer surface-identity class tag or declaration. The moFR class tag repeats and the producer pointer is short.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/split.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `word` | `u16` | little | derived | Fields follow in the stated order. u16 fields occupy two bytes and u32 fields occupy four bytes. |
+| 2 | 2 | `fr_class_token` | `u16` | little | derived | Fields follow in the stated order. u16 fields occupy two bytes and u32 fields occupy four bytes. |
+| 4 | 2 | `producer_token` | `u16` | little | derived | Fields follow in the stated order. u16 fields occupy two bytes and u32 fields occupy four bytes. |
+| 6 | 4 | `feature_id` | `u32` | little | derived | Fields follow in the stated order. u16 fields occupy two bytes and u32 fields occupy four bytes. |
+| 10 | 4 | `stamp` | `u32` | little | derived | Fields follow in the stated order. u16 fields occupy two bytes and u32 fields occupy four bytes. |
+| 14 | 4 | `own_word_0` | `u32` | little | derived | Fields follow in the stated order. u16 fields occupy two bytes and u32 fields occupy four bytes. |
+| 18 | 4 | `own_word_1` | `u32` | little | derived | Fields follow in the stated order. u16 fields occupy two bytes and u32 fields occupy four bytes. |
+| 22 | 4 | `own_word_2` | `u32` | little | derived | Fields follow in the stated order. u16 fields occupy two bytes and u32 fields occupy four bytes. |
+
+## `split_first_simple_surface_identity_short`
+
+Spec §Split surface-reference prefix · layout: byte offsets · size: 18 B
+
+The short moFR and producer-reference form, with one own identity word.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/split.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `word` | `u16` | little | derived | The shared short frame precedes the one identity word. |
+| 2 | 2 | `fr_class_token` | `u16` | little | derived | The shared short frame precedes the one identity word. |
+| 4 | 2 | `producer_token` | `u16` | little | derived | The shared short frame precedes the one identity word. |
+| 6 | 4 | `feature_id` | `u32` | little | derived | The shared short frame precedes the one identity word. |
+| 10 | 4 | `stamp` | `u32` | little | derived | The shared short frame precedes the one identity word. |
+| 14 | 4 | `own_word_0` | `u32` | little | derived | The shared short frame precedes the one identity word. |
+
 ## Not tabulated
 
 | Area | Spec | Reason |
