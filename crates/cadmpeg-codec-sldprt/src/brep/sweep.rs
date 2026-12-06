@@ -638,6 +638,12 @@ mod tests {
     use cadmpeg_ir::math::Vector3;
     use cadmpeg_ir::units::SumSquaresUnitVector3;
 
+    const EPS_VALUE: f64 = 1.0e-12;
+    const EPS_COORD: f64 = 1.0e-12;
+    const EPS_RADIUS: f64 = 1.0e-12;
+    const EPS_ANGLE: f64 = 1.0e-12;
+    const EPS_SAME_POINT: f64 = 1.0e-12;
+
     fn header(tt: u8, attr: u16, profile: u16) -> Vec<u8> {
         let mut bytes = vec![0x00, tt];
         bytes.extend_from_slice(&attr.to_be_bytes());
@@ -787,14 +793,14 @@ mod tests {
             let point = eval_curve(&curve, parameter);
             let center_y = -2.0;
             let ellipse = ((point.x - 3.0) / 5.0).powi(2) + ((point.y - center_y) / 2.0).powi(2);
-            assert!((ellipse - 1.0).abs() < 1.0e-12, "ellipse value {ellipse}");
-            assert!((point.z - 7.0).abs() < 1.0e-12);
+            assert!((ellipse - 1.0).abs() < EPS_VALUE, "ellipse value {ellipse}");
+            assert!((point.z - 7.0).abs() < EPS_COORD);
         }
         assert_eq!(eval_curve(&curve, 0.0), Point3::new(8.0, -2.0, 7.0));
         let quarter = eval_curve(&curve, FRAC_PI_2);
-        assert!((quarter.x - 3.0).abs() < 1.0e-12);
-        assert!(quarter.y.abs() < 1.0e-12);
-        assert!((quarter.z - 7.0).abs() < 1.0e-12);
+        assert!((quarter.x - 3.0).abs() < EPS_COORD);
+        assert!(quarter.y.abs() < EPS_COORD);
+        assert!((quarter.z - 7.0).abs() < EPS_COORD);
     }
 
     #[test]
@@ -819,8 +825,8 @@ mod tests {
         for parameter in [0.0, 0.7, FRAC_PI_2, 3.4, 5.9] {
             let point = eval_curve(&curve, parameter);
             let radius = ((point.x + 1.0).powi(2) + (point.z - 3.0).powi(2)).sqrt();
-            assert!((radius - 6.0).abs() < 1.0e-12, "radius {radius}");
-            assert!((point.y - 2.0).abs() < 1.0e-12);
+            assert!((radius - 6.0).abs() < EPS_RADIUS, "radius {radius}");
+            assert!((point.y - 2.0).abs() < EPS_COORD);
         }
     }
 
@@ -924,13 +930,13 @@ mod tests {
         for &(u, v) in &[(0.25, 0.3), (0.5, 2.0), (0.9, 5.5)] {
             let p = eval_surface(&surface, u, v);
             let r = (p.x * p.x + p.y * p.y).sqrt();
-            assert!((r - 2.0).abs() < 1.0e-12, "radius {r} at ({u}, {v})");
-            assert!((p.z - u).abs() < 1.0e-12, "height {} at ({u}, {v})", p.z);
+            assert!((r - 2.0).abs() < EPS_RADIUS, "radius {r} at ({u}, {v})");
+            assert!((p.z - u).abs() < EPS_COORD, "height {} at ({u}, {v})", p.z);
             // Angle follows A × x_hat, in the direction of revolution.
             let angle = p.y.atan2(p.x).rem_euclid(2.0 * std::f64::consts::PI);
             let want = expected_angle(v);
             assert!(
-                (angle - want).abs() < 1.0e-12,
+                (angle - want).abs() < EPS_ANGLE,
                 "angle {angle} at ({u}, {v})"
             );
         }
@@ -957,9 +963,9 @@ mod tests {
         )
         .expect("swept surface");
         let p = eval_surface(&surface, 0.5, 1.5);
-        assert!((p.x - 0.5).abs() < 1.0e-12);
-        assert!((p.y - 1.5).abs() < 1.0e-12);
-        assert!(p.z.abs() < 1.0e-12);
+        assert!((p.x - 0.5).abs() < EPS_COORD);
+        assert!((p.y - 1.5).abs() < EPS_COORD);
+        assert!(p.z.abs() < EPS_COORD);
     }
 
     #[test]
@@ -1118,7 +1124,7 @@ mod tests {
         let SweepKind::Spun { base, axis, .. } = &carriers[&12].kind else {
             panic!("expected spun kind");
         };
-        assert!((base.x - 1.0).abs() < 1.0e-12);
+        assert!((base.x - 1.0).abs() < EPS_COORD);
         assert_eq!(*axis.as_raw(), Vector3::new(0.0, -1.0, 0.0));
     }
 
@@ -1265,7 +1271,7 @@ mod tests {
             ((low + high) * 0.5, Point3::new(-2.0, 0.0, 0.0)),
             (high, Point3::new(0.0, 0.0, 7.0)),
         ] {
-            assert!(eval_curve(&curve, parameter).distance(expected) < 1.0e-12);
+            assert!(eval_curve(&curve, parameter).distance(expected) < EPS_SAME_POINT);
         }
         for range in [
             [high, low],
@@ -1309,7 +1315,7 @@ mod tests {
                 .endpoints(),
             [0.0, end]
         );
-        assert!(eval_curve(&curve, end).distance(eval_curve(&curve, 0.0)) < 1.0e-12);
+        assert!(eval_curve(&curve, end).distance(eval_curve(&curve, 0.0)) < EPS_SAME_POINT);
         assert!(refusal.take_records().is_empty());
     }
 
@@ -1348,7 +1354,7 @@ mod tests {
         assert!(surface.u_periodic());
         for v in [-1.0, 4.0] {
             let point = eval_surface(&surface, 0.0, v);
-            assert!(point.distance(Point3::new(7.0, 0.0, 3.0 + v)) < 1.0e-12);
+            assert!(point.distance(Point3::new(7.0, 0.0, 3.0 + v)) < EPS_SAME_POINT);
         }
     }
 

@@ -3,6 +3,8 @@
 use super::{lane_with_position_reference, native_history};
 use crate::resolved_features::holes::feature_object_byte_ranges;
 
+const EPS_MARKER_FRAME: f64 = 1.0e-8;
+
 #[test]
 fn feature_object_ranges_preserve_named_object_bounds() {
     let histories = [native_history()];
@@ -571,7 +573,7 @@ fn table_top_frame_reads_marker_pairs_by_the_same_decision() {
     ));
     let stored = quantize(Point2::new(2.0, 3.0), 1.0e-8);
     assert_eq!(
-        feature_sketch_marker_transform(sketch, 1.0e-8, &features)
+        feature_sketch_marker_transform(sketch, EPS_MARKER_FRAME, &features)
             .and_then(|transform| transform.apply(stored)),
         stored.cells()
     );

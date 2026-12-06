@@ -23,6 +23,9 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
 use std::collections::{BTreeMap, HashMap};
 
+const EPS_RADIUS: f64 = 1.0e-9;
+const EPS_ANGLE: f64 = 1.0e-9;
+
 #[test]
 fn declared_entity_handle_precedes_generic_operand_resolution() {
     let kind = FeatureInputOperandKind::Native(NativeOperandTag::try_from(0x81d5).unwrap());
@@ -1345,9 +1348,9 @@ fn transformed_dimensioned_arc_swaps_endpoint_identity_with_minor_geometry() {
     else {
         panic!("dimensioned carrier should remain an arc");
     };
-    assert!((radius.get() - arc.radius).abs() < 1.0e-9);
+    assert!((radius.get() - arc.radius).abs() < EPS_RADIUS);
     let sweep = (end_angle.get() - start_angle.get()).rem_euclid(std::f64::consts::TAU);
-    assert!(sweep <= std::f64::consts::PI + 1.0e-9);
+    assert!(sweep <= std::f64::consts::PI + EPS_ANGLE);
 }
 
 #[test]

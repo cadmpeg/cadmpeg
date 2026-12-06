@@ -9898,6 +9898,11 @@ fn emit_curve(
 
 #[cfg(test)]
 mod tests {
+
+    const EPS_PARAMETER_E12: f64 = 1.0e-12;
+    const EPS_PARAMETER_E10: f64 = 1.0e-10;
+    const EPS_PARAMETER_E8: f64 = 1.0e-8;
+
     #[test]
     fn incomplete_brep_marker_decodes_empty() {
         let arena = cadmpeg_core::decode::DecodeArena::new();
@@ -10196,12 +10201,15 @@ mod tests {
         .expect("the arc's ends are its vertices");
         let tau = std::f64::consts::TAU;
         assert!(!reversed);
-        assert!((range[0] - (tau - 1.471_127_674_303_733_8)).abs() < 1e-12);
-        assert!((range[1] - tau).abs() < 1e-12);
+        assert!((range[0] - (tau - 1.471_127_674_303_733_8)).abs() < EPS_PARAMETER_E12);
+        assert!((range[1] - tau).abs() < EPS_PARAMETER_E12);
 
         assert_eq!(super::periodic_phase([0.5, 1.0]), [0.5, 1.0]);
         let [start, end] = super::periodic_phase([7.0, 8.0]);
-        assert!((start - (7.0 - tau)).abs() < 1e-12 && (end - (8.0 - tau)).abs() < 1e-12);
+        assert!(
+            (start - (7.0 - tau)).abs() < EPS_PARAMETER_E12
+                && (end - (8.0 - tau)).abs() < EPS_PARAMETER_E12
+        );
         // A start a hair below zero lands on zero, never on `τ`.
         assert_eq!(super::periodic_phase([-1e-17, 1.0])[0], 0.0);
     }
@@ -10470,8 +10478,8 @@ mod tests {
                 .iter()
                 .zip([(3.0, 1.0), (3.2, 2.0), (3.4, 3.0)])
         {
-            assert!((point.u - expected.0).abs() < 1.0e-12);
-            assert!((point.v - expected.1).abs() < 1.0e-12);
+            assert!((point.u - expected.0).abs() < EPS_PARAMETER_E12);
+            assert!((point.v - expected.1).abs() < EPS_PARAMETER_E12);
         }
         assert_eq!(source, super::IntersectionPcurveSource::AnalyticInverse);
 
@@ -10538,8 +10546,8 @@ mod tests {
             panic!("expected solved UV NURBS");
         };
         for (point, expected) in nurbs.control_points().iter().zip(expected) {
-            assert!((point.u - expected.0).abs() < 1.0e-12);
-            assert!((point.v - expected.1).abs() < 1.0e-12);
+            assert!((point.u - expected.0).abs() < EPS_PARAMETER_E12);
+            assert!((point.v - expected.1).abs() < EPS_PARAMETER_E12);
         }
     }
 
@@ -10598,8 +10606,8 @@ mod tests {
             panic!("expected solved UV NURBS");
         };
         for (point, expected) in nurbs.control_points().iter().zip(expected) {
-            assert!((point.u - expected.0).abs() < 1.0e-10);
-            assert!((point.v - expected.1).abs() < 1.0e-10);
+            assert!((point.u - expected.0).abs() < EPS_PARAMETER_E10);
+            assert!((point.v - expected.1).abs() < EPS_PARAMETER_E10);
         }
         assert_eq!(source, super::IntersectionPcurveSource::NurbsInverse);
     }
@@ -11248,10 +11256,10 @@ mod tests {
         };
         let origin = line_pcurve.origin().as_raw();
         let direction = line_pcurve.direction().as_raw();
-        assert!(origin.u.abs() < 1.0e-12);
-        assert!((origin.v - 0.5).abs() < 1.0e-12);
-        assert!((direction.u - 2.0 / 3.0).abs() < 1.0e-12);
-        assert!(direction.v.abs() < 1.0e-12);
+        assert!(origin.u.abs() < EPS_PARAMETER_E12);
+        assert!((origin.v - 0.5).abs() < EPS_PARAMETER_E12);
+        assert!((direction.u - 2.0 / 3.0).abs() < EPS_PARAMETER_E12);
+        assert!(direction.v.abs() < EPS_PARAMETER_E12);
     }
 
     #[test]
@@ -11302,10 +11310,10 @@ mod tests {
         };
         let origin = line_pcurve.origin().as_raw();
         let direction = line_pcurve.direction().as_raw();
-        assert!(origin.u.abs() < 1.0e-12);
-        assert!((origin.v - 0.15).abs() < 1.0e-12);
-        assert!((direction.u - 1.0).abs() < 1.0e-12);
-        assert!(direction.v.abs() < 1.0e-12);
+        assert!(origin.u.abs() < EPS_PARAMETER_E12);
+        assert!((origin.v - 0.15).abs() < EPS_PARAMETER_E12);
+        assert!((direction.u - 1.0).abs() < EPS_PARAMETER_E12);
+        assert!(direction.v.abs() < EPS_PARAMETER_E12);
     }
 
     #[test]
@@ -11351,10 +11359,10 @@ mod tests {
         };
         let origin = line_pcurve.origin().as_raw();
         let direction = line_pcurve.direction().as_raw();
-        assert!((origin.u - 0.5).abs() < 1e-12);
-        assert!(origin.v.abs() < 1e-12);
-        assert!(direction.u.abs() < 1e-12);
-        assert!((direction.v - 1.0).abs() < 1e-12);
+        assert!((origin.u - 0.5).abs() < EPS_PARAMETER_E12);
+        assert!(origin.v.abs() < EPS_PARAMETER_E12);
+        assert!(direction.u.abs() < EPS_PARAMETER_E12);
+        assert!((direction.v - 1.0).abs() < EPS_PARAMETER_E12);
         let clamped = super::clamp_nurbs_curve_to_domain(&curve, [0.0, 1.0])
             .expect("the clamped lanes are a curve")
             .expect("clamped segment");
@@ -11626,10 +11634,10 @@ mod tests {
         };
         let origin = line_pcurve.origin().as_raw();
         let direction = line_pcurve.direction().as_raw();
-        assert!((origin.u - 0.5).abs() < 1.0e-8);
-        assert!(origin.v.abs() < 1.0e-12);
-        assert!(direction.u.abs() < 1.0e-12);
-        assert!((direction.v - 1.0).abs() < 1.0e-12);
+        assert!((origin.u - 0.5).abs() < EPS_PARAMETER_E8);
+        assert!(origin.v.abs() < EPS_PARAMETER_E12);
+        assert!(direction.u.abs() < EPS_PARAMETER_E12);
+        assert!((direction.v - 1.0).abs() < EPS_PARAMETER_E12);
     }
 
     #[test]

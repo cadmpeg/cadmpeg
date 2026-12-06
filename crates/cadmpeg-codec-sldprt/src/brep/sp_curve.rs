@@ -537,6 +537,9 @@ pub(super) fn crosses_one_knot_line(
 
 #[cfg(test)]
 mod tests {
+
+    const EPS_SAME_POINT: f64 = 1.0e-12;
+
     mod wide_references;
 
     use super::{crosses_one_knot_line, point_at};
@@ -592,7 +595,7 @@ mod tests {
             let expected = on_surface(uv.u, uv.v);
             let point = point_at(&ctx, &surface, &pcurve, t).unwrap().unwrap();
             assert!(
-                point.distance(expected) < 1e-12,
+                point.distance(expected) < EPS_SAME_POINT,
                 "{t}: {point:?} {expected:?}"
             );
         }
@@ -627,7 +630,7 @@ mod tests {
                 .unwrap()
                 .unwrap();
             assert!(
-                point.distance(Point3::new(4.0, 4.0, distance)) < 1e-12,
+                point.distance(Point3::new(4.0, 4.0, distance)) < EPS_SAME_POINT,
                 "{distance}: {point:?}"
             );
         }
