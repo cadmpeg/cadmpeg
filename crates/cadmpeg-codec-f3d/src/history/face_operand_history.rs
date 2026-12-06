@@ -791,5 +791,16 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
         operand.resolved_face_slots = vec![face];
     }
 
+    if extrude_face_role
+        == Some(crate::records::topology::extrude_selection::DesignExtrudeFaceRole::Start)
+    {
+        if let Some(face) = crate::design::face_resolve::extrude_start_prefix_face(operand)
+            .filter(|face| withdrawals.admits(operand, &[*face], topology, topology_queries))
+        {
+            operand.resolved_face_slots = vec![face];
+            operand.resolved_active_face = None;
+        }
+    }
+
     Ok(())
 }
