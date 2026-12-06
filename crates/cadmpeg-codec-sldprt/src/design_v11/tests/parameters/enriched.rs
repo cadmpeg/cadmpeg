@@ -11,6 +11,8 @@ use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use crate::test_support::cadir::round_trip;
 use crate::test_support::pmi::pmi_semantic_payload;
 
+const EPS_VALUE: f64 = 1.0e-9;
+
 /// A sketch whose history names no dimension, and a PMI dimension record
 /// that states `D1@Sketch1` as 25 mm.
 fn sketch_with_pmi_dimension() -> CadIr {
@@ -63,7 +65,7 @@ fn a_dimension_only_a_pmi_record_states_is_a_parameter_of_its_feature() {
     let Some(ParameterValue::Number(value)) = &parameter.value else {
         panic!("a length value: {parameter:#?}");
     };
-    assert!((value.get() - 25.0).abs() < 1e-9, "{parameter:#?}");
+    assert!((value.get() - 25.0).abs() < EPS_VALUE, "{parameter:#?}");
     let ParameterDefinition::Expression(expression) = &parameter.definition else {
         panic!("an expression: {parameter:#?}");
     };
@@ -75,7 +77,10 @@ fn a_dimension_only_a_pmi_record_states_is_a_parameter_of_its_feature() {
     };
     let (quantity, scale) = crate::design_v11::parameters::canonical(factor.symbol).unwrap();
     assert_eq!(quantity, Quantity::LENGTH);
-    assert!((value.get() * scale - 25.0).abs() < 1e-9, "{expression:#?}");
+    assert!(
+        (value.get() * scale - 25.0).abs() < EPS_VALUE,
+        "{expression:#?}"
+    );
     assert_no_design_findings(&ir);
 
     let read = round_trip(&ir);
@@ -188,5 +193,5 @@ fn a_feature_only_the_reading_holds_leaves_each_parameter_its_own_record_text() 
     let Some(ParameterValue::Number(value)) = parameter_named(&ir, "D1").value else {
         panic!("a number");
     };
-    assert!((value.get() - 12.5).abs() < 1e-9, "{value:?}");
+    assert!((value.get() - 12.5).abs() < EPS_VALUE, "{value:?}");
 }

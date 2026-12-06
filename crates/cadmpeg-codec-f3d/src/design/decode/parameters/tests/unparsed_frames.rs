@@ -120,6 +120,52 @@ fn decode_reports_typed_parameter_frames_that_match_no_grammar() {
 }
 
 #[test]
+fn decode_reports_the_third_and_fourth_compact_owned_trailer_flags() {
+    let stream = "FusionAssetName[Active]/Design1/BulkStream.dat";
+    let expression = "2 mm";
+    let fixture = |owner, trailer: [u8; 5]| {
+        let mut bytes = super::compact_owned_parameter_record(
+            owner,
+            2,
+            expression,
+            "Linear Dimension-2",
+            Some("mm"),
+            "d2",
+            0.2,
+        );
+        let at = 41 + 4 + 2 * expression.encode_utf16().count();
+        bytes[at..at + 5].copy_from_slice(&trailer);
+        bytes
+    };
+    let mut bulk = fixture(31, [0, 0, 1, 0, 0]);
+    bulk.extend_from_slice(&fixture(34, [0, 0, 0, 1, 0]));
+    bulk.extend_from_slice(&fixture(37, [0; 5]));
+    bulk.extend_from_slice(&fixture(40, [0, 0, 0, 0, 1]));
+    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    write_synthetic_manifests(&mut zip, stored);
+    zip.start_file(stream, stored).unwrap();
+    zip.write_all(&bulk).unwrap();
+    let archive = zip.finish().unwrap().into_inner();
+    let decoded = with_scan(&archive, decode_parameters).unwrap();
+    let owners: Vec<_> = decoded
+        .parameters
+        .iter()
+        .map(crate::records::parameters::DesignParameter::owner_record_index)
+        .collect();
+    assert_eq!(owners, [Some(31), Some(34), Some(37)]);
+    let [flagged] = decoded.trailer_flags.as_slice() else {
+        panic!("one compact trailer flag report");
+    };
+    assert_eq!(flagged.stream, stream);
+    assert_eq!(flagged.count, 2);
+    let [unparsed] = decoded.unparsed.as_slice() else {
+        panic!("one stream with an unparsed compact parameter frame");
+    };
+    assert_eq!(unparsed.frames.len(), 1);
+}
+
+#[test]
 fn decode_reports_untyped_parameter_frames_that_match_no_grammar() {
     let stream = "FusionAssetName[Active]/Design1/BulkStream.dat";
     let mut bulk = parameter_record(
