@@ -495,11 +495,6 @@ impl NativeRecord {
         &self.json
     }
 
-    /// Deepest container nesting of the text, the record object included.
-    pub(crate) fn depth(&self) -> usize {
-        self.depth
-    }
-
     /// Parse the codec-owned fields, excluding `id`.
     ///
     /// Each call builds a new [`Value`] tree from the stored text. Read one

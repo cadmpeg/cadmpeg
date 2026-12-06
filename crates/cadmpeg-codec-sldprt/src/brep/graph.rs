@@ -5005,6 +5005,7 @@ fn decode_graph_inner(
                                     [first, second],
                                     blend.signed_radius,
                                     &vertices,
+                                    &carriers.solved_spines,
                                 )? {
                                     Ok(fit) => Some(blend_surface::BlendCache {
                                         surface: fit.surface,
@@ -5035,7 +5036,8 @@ fn decode_graph_inner(
                                 Some(mut cache) => {
                                     let branch = blend.signed_radius.abs()
                                         * BLEND_VERTEX_MISS_RADIUS_FRACTION;
-                                    match blend_surface::vertex_miss(
+                                    match ReplaySolves::vertex_miss(
+                                        solves,
                                         ctx,
                                         &cache,
                                         &spine.carrier().geometry,
@@ -5076,10 +5078,12 @@ fn decode_graph_inner(
                             if ReplaySolves::covers(solves, ctx, cache, spine, &boundary, allowed)?
                                 == Some(false)
                             {
-                                let vertex = blend_surface::vertex_miss(ctx, cache, spine, &vertices)?
-                                    .unwrap_or(0.0);
-                                let edge = blend_surface::vertex_miss(ctx, cache, spine, &boundary)?
-                                    .unwrap_or(0.0);
+                                let vertex =
+                                    ReplaySolves::vertex_miss(solves, ctx, cache, spine, &vertices)?
+                                        .unwrap_or(0.0);
+                                let edge =
+                                    ReplaySolves::vertex_miss(solves, ctx, cache, spine, &boundary)?
+                                        .unwrap_or(0.0);
                                 let (miss, at) = if vertex >= edge {
                                     (vertex, "a face vertex")
                                 } else {

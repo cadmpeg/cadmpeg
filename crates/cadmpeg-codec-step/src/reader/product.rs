@@ -173,6 +173,12 @@ pub(super) fn decode(
 
     let mut definition_prototypes = BTreeMap::<u64, ProductDefinitionId>::new();
     let mut product_definition_ids_by_source = BTreeMap::<u64, Vec<ProductDefinitionId>>::new();
+    let committed_bodies = ir
+        .geometry
+        .bodies
+        .iter()
+        .map(|body| body.id.clone())
+        .collect::<HashSet<BodyId>>();
 
     for (step_id, record) in exchange.entities("PRODUCT") {
         let Some(parameters) = record
@@ -261,21 +267,11 @@ pub(super) fn decode(
                 .unwrap_or_default();
             let missing = bodies
                 .iter()
-                .filter(|body| {
-                    !ir.geometry
-                        .bodies
-                        .iter()
-                        .any(|candidate| candidate.id == **body)
-                })
+                .filter(|body| !committed_bodies.contains(*body))
                 .map(cadmpeg_ir::ids::BodyId::as_str)
                 .collect::<Vec<_>>()
                 .join(", ");
-            bodies.retain(|body| {
-                ir.geometry
-                    .bodies
-                    .iter()
-                    .any(|candidate| candidate.id == *body)
-            });
+            bodies.retain(|body| committed_bodies.contains(body));
             bodies.sort_by(Ord::cmp);
             bodies.dedup();
             let owner = definition.map_or_else(
