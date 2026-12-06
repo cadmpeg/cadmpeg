@@ -130,10 +130,10 @@ The descriptor names include `MAIN`, `MainDataStream`, `Header`, `SceneGraph`, `
 
 A parallel representation of faces/edges/vertices indexed by the same topological tags as the BREP spine.
 
-- **Vertex roster:** trailing run of 7-byte records `54 <tag_u24le> 00 00 00`, with unique, strictly increasing tags. Roster row `i` names counted vertex-coordinate row `i`; edge endpoint identities use these tags directly.
-- **Freeform surface cores:** `<tag_u24le> 00 00 00 <10×f32le> <sign_i8>` (47 bytes), `sign ∈ {+1=0x01, −1=0xff}` (per-face orientation). The ten f32 are `f[0:3]` AABB center, `f[3:6]` AABB half-extents, `f[6:9]` bounding-sphere center, `f[9]` bounding-sphere radius of the **trimmed** face; the per-coordinate containment `|f[i]−f[6+i]| + f[3+i] ≤ f[9]` holds within three binary32 ulps at the largest magnitude among those four coordinate fields (a larger violation is invalid; the AABB-corner-containment reading does not apply). These cores interleave in face order with analytic surface records (`00 33 <kind>`) at non-uniform stride; a fixed 47-byte stride spans only the freeform prefix before the first analytic record.
+- **Vertex roster:** trailing run of 7-byte records `54 <tag_u32le> 00 00`, with unique, strictly increasing tags. Roster row `i` names counted vertex-coordinate row `i`; edge endpoint identities use these tags directly.
+- **Freeform surface cores:** `<tag_u32le> 00 00 <10×f32le> <sign_i8>` (47 bytes), `sign ∈ {+1=0x01, −1=0xff}` (per-face orientation). The ten f32 are `f[0:3]` AABB center, `f[3:6]` AABB half-extents, `f[6:9]` bounding-sphere center, `f[9]` bounding-sphere radius of the **trimmed** face; the per-coordinate containment `|f[i]−f[6+i]| + f[3+i] ≤ f[9]` holds within three binary32 ulps at the largest magnitude among those four coordinate fields (a larger violation is invalid; the AABB-corner-containment reading does not apply). These cores interleave in face order with analytic surface records (`00 33 <kind>`) at non-uniform stride; a fixed 47-byte stride spans only the freeform prefix before the first analytic record.
 - **Analytic surface cores:** each `00 33 <kind>` carrier parameter body is followed by the same ten-f32 trimmed-face bounds and one orientation byte. The same three-ULP per-coordinate containment rule applies. The bounds begin at marker-relative `+3` for plane, `+27` for cylinder and cone, `+19` for sphere, and `+31` for torus.
-- **Freeform curve rows:** `60 <tag_u24le> 00 00 00 <face_ref> <face_ref>` (count tracks the freeform-curve subset).
+- **Freeform curve rows:** `60 <tag_u32le> 00 00 <face_ref> <face_ref>` (count tracks the freeform-curve subset).
 - **`01 00 04 00 <tag_u32le>` alias:** a freeform surface tag can have one matching fixed alias row. The four-byte little-endian lead value is `0x00000001`, `0x0000008e`, `0x0000008f`; grouped rows admit other retained leads through their closed allocation header. The third F1 byte is a one-based object-graph record ordinal and links the tag to design-history storage. The row does not name a consolidated `a5 03 34` carrier. Vertex tags carry no such alias. Bounded storage-property members use the separate framing in §7.6.
 
 ---
@@ -359,15 +359,15 @@ Each closed face cycle initially has an independent whole-cycle reversal gauge, 
 ### 5.5 `0x60` curve-support / edge-incidence table
 
 ```text
-edge_support_row := 60 <tag:u24le> <curve_body> <face_ref> <face_ref>
-line:    60 <tag> 00 02 00 33 36 <face_ref> <face_ref>
-circle:  60 <tag> 00 12 00 33 37 <cx f32BE> <cy f32BE> <cz f32BE> <r f32BE> <face_ref> <face_ref>
-spline:  60 <tag> 00 00 00 <face_ref> <face_ref>
+edge_support_row := 60 <tag:u32le> <curve_body> <face_ref> <face_ref>
+line:    60 <tag> 02 00 33 36 <face_ref> <face_ref>
+circle:  60 <tag> 12 00 33 37 <cx f32BE> <cy f32BE> <cz f32BE> <r f32BE> <face_ref> <face_ref>
+spline:  60 <tag> 00 00 <face_ref> <face_ref>
 face_ref := <u8>  |  ff <u32le>   (widened when the ordinal needs it)
 ```
 
 A spline row has a seven-byte prefix: marker `60` at `+0`, allocation tag at
-`+1` through `+3`, and discriminator `00 00 00` at `+4` through `+6`.
+`+1` through `+4`, and discriminator `00 00` at `+5` through `+6`.
 With two one-byte face references, the references occupy `+7` and `+8` and
 the complete row is nine bytes. A widened reference occupies five bytes;
 the row length is `7 + width(face_ref_0) + width(face_ref_1)`. The next row
@@ -378,9 +378,9 @@ Separately framed native records or source-closed support constructions
 supply the spatial curve; an unresolved construction leaves that carrier
 unknown.
 
-At row-relative `+4`, a `u16be` parameter-length word is `2` for a line, `18` for a circle, and `0` for a spline. The nonzero lengths count the two-byte `00 33` prefix and the inline carrier-parameter bytes; the kind byte lies outside that count.
+At row-relative `+5`, a `u8` parameter-length byte is `2` for a line, `18` for a circle, and `0` for a spline. The nonzero lengths count the two-byte `00 33` prefix and the inline carrier-parameter bytes; the kind byte lies outside that count.
 
-The table begins immediately after the complete face-local surface roster and has one row per spine edge. Circle center and radius use BE f32. The two trailing references are adjacent face ordinals and form an edge-to-face incidence graph. The `u24` `tag` is the edge object id in the file-global allocation journal. A `b5 03 5e` record with the same object id is that row's native edge record. Its second and third references are the ordered start and end vertex identities. Positional roster row `i` maps its identity to `05 08 01` coordinate row `i`; this fixes the row's ordered endpoint pair without a curve-identity condition. A checked `tag+1` identity present in the roster may corroborate one endpoint of an existing geometric domain when its coordinate belongs to that domain; `tag+2` is checked in the same way. These successor identities never establish a native ordered pair without the object-id edge relation. Shared identities constrain analytic and spline rows to one injective vertex-coordinate assignment. The byte sequence `ff 46` encodes a widened face ordinal as `ff <u32le>`.
+The table begins immediately after the complete face-local surface roster and has one row per spine edge. Circle center and radius use BE f32. The two trailing references are adjacent face ordinals and form an edge-to-face incidence graph. The `u32` `tag` is the edge object id in the file-global allocation journal. A `b5 03 5e` record with the same object id is that row's native edge record. Its second and third references are the ordered start and end vertex identities. Positional roster row `i` maps its identity to `05 08 01` coordinate row `i`; this fixes the row's ordered endpoint pair without a curve-identity condition. A checked `tag+1` identity present in the roster may corroborate one endpoint of an existing geometric domain when its coordinate belongs to that domain; `tag+2` is checked in the same way. These successor identities never establish a native ordered pair without the object-id edge relation. Shared identities constrain analytic and spline rows to one injective vertex-coordinate assignment. The byte sequence `ff 46` encodes a widened face ordinal as `ff <u32le>`.
 
 The class-`5e` `curve_ref` names the edge's curve object in the same journal. It is not the edge object's id and does not bind the class-`5e` record to a standard row. Bind the row to the class-`5e` record by equality between `0x60.tag` and the class-`5e` record object id.
 
@@ -453,9 +453,9 @@ A standard occurrence pcurve is parameterized in physical edge-row direction. It
 
 ### 5.8 Analytic surface records in `SurfacicReps`
 
-Interleaved in face order with the 47-byte freeform cores. Grammar: `tag:u24le <parameter_length:u16be> 00 33 <kind> <payload> <sign:i8>`, record start = `marker_pos − 5`.
+Interleaved in face order with the 47-byte freeform cores. Grammar: `tag:u32le <parameter_length:u8> 00 33 <kind> <payload> <sign:i8>`, record start = `marker_pos − 5`.
 
-The big-endian `parameter_length` word at record-relative `+3` counts the two-byte `00 33` prefix plus the carrier-parameter bytes. The kind byte is outside that count. Each record contains `parameter_length − 2` carrier-parameter bytes, ten little-endian f32 trimmed-face bounds, and one face-sense byte. Its complete length is `parameter_length + 47`. The admitted kind/length pairs are listed below. The sense byte is part of the record. Adjacent records need no separator; a marker inside a parameter or bounds field does not close the record.
+The `u8` `parameter_length` byte at record-relative `+4` counts the two-byte `00 33` prefix plus the carrier-parameter bytes. The kind byte is outside that count. Each record contains `parameter_length − 2` carrier-parameter bytes, ten little-endian f32 trimmed-face bounds, and one face-sense byte. Its complete length is `parameter_length + 47`. The admitted kind/length pairs are listed below. The sense byte is part of the record. Adjacent records need no separator; a marker inside a parameter or bounds field does not close the record.
 
 Cylinder and torus payloads use the first three little-endian f32 values of the trimmed-face bounds block as a face-side witness: cylinder at marker-relative `+27`, torus at `+31`. This point is the trimmed face's AABB center. The same bounds block starts at plane `+3`, sphere `+19`, and cone `+27`.
 
@@ -483,11 +483,11 @@ Endpoint angles alone identify the full analytic carrier, not the serialized edg
 
 | Surface  | kind   | parameter length | record length | sign byte |
 | -------- | ------ | ---------------- | ------------: | --------- |
-| plane    | `0x32` | `0x0002` |     49 | start+48  |
-| cylinder | `0x33` | `0x001a` |     73 | start+72  |
-| cone     | `0x34` | `0x001a` |     73 | start+72  |
-| sphere   | `0x35` | `0x0012` |     65 | start+64  |
-| torus    | `0x38` | `0x001e` |     77 | start+76  |
+| plane    | `0x32` | `0x02` |     49 | start+48  |
+| cylinder | `0x33` | `0x1a` |     73 | start+72  |
+| cone     | `0x34` | `0x1a` |     73 | start+72  |
+| sphere   | `0x35` | `0x12` |     65 | start+64  |
+| torus    | `0x38` | `0x1e` |     77 | start+76  |
 
 Cylinder and cone share the parameter-length word and record length; the kind byte distinguishes them. The last byte stores a per-face orientation sign: `+1=0x01`, `−1=0xff`. For curved surface kinds, the sign defines face sense relative to the canonical normal.
 
@@ -505,13 +505,13 @@ A complete analytic record requires finite carrier scalars and valid trimmed-fac
 
 A sequential walker over the SURFACE section consumes exactly one fixed-length analytic record or 47-byte freeform core per face and terminates on the first `0x60` curve-support row. The unique contiguous chain fixes face-carrier order; raw `00 33` signature order does not, because identical signatures also occur inside parameter payloads.
 
-**Standard analytic parameter records** (BE f32 unless noted): sphere `00 12 00 33 35 [cx cy cz radius]`; torus `00 1e 00 33 38 [cx cy cz ax ay major minor]` (`az = sign(major)·sqrt(1−ax²−ay²)`, major radius `|major|`); cone `00 1a 00 33 34 [apex_x apex_y apex_z ax ay semi_angle]` (`apex` is where radius=0, `az = sign(semi_angle)·sqrt(1−ax²−ay²)`, half-angle `|semi_angle|`); cylinder `00 1a 00 33 33 [px py pz ax ay radius]` (`az` sign carried by the sign of `radius`, radius `|radius|`). Sphere, torus, and cone parameters are inline in the kind record. Plane parameters use a tag-bridged record. Cylinder and torus records use the trimmed-face AABB center at marker-relative cylinder `+27..+38` and torus `+31..+42` as the witness under the chart and midpoint invariants above.
+**Standard analytic parameter records** (BE f32 unless noted): sphere `12 00 33 35 [cx cy cz radius]`; torus `1e 00 33 38 [cx cy cz ax ay major minor]` (`az = sign(major)·sqrt(1−ax²−ay²)`, major radius `|major|`); cone `1a 00 33 34 [apex_x apex_y apex_z ax ay semi_angle]` (`apex` is where radius=0, `az = sign(semi_angle)·sqrt(1−ax²−ay²)`, half-angle `|semi_angle|`); cylinder `1a 00 33 33 [px py pz ax ay radius]` (`az` sign carried by the sign of `radius`, radius `|radius|`). Sphere, torus, and cone parameters are inline in the kind record. Plane parameters use a tag-bridged record. Cylinder and torus records use the trimmed-face AABB center at marker-relative cylinder `+27..+38` and torus `+31..+42` as the witness under the chart and midpoint invariants above.
 
 For each stored binary32 axis pair, compute `norm2 = f64(ax)*f64(ax) + f64(ay)*f64(ay)` before recovering `az`. If `1−norm2 <= 4*ε_f32`, set `az=0`; otherwise use `sign*sqrt(1−norm2)`, where `sign` is taken from the signed companion field. Normalize the recovered axis after this step. This removes binary32 unit-sphere roundoff while preserving a genuine third component and the stored hemisphere. A tag-bridged plane normal is normalized under the same rule. A zero or non-finite reconstructed direction does not define a carrier.
 
 The standard binary32 cylinder, cone, sphere, or torus carrier is refined by a consolidated binary64 carrier of the same family when exactly one consolidated record reproduces every standard field under binary32 conversion. Axis matching converts the consolidated X and Y components to binary32, reconstructs Z from the unit-sphere equation with the consolidated Z hemisphere, and applies the standard normalization. Cylinder origin and radius, cone apex and half-angle, sphere center and radius, and torus center and radii must convert bit-identically. One consolidated carrier may refine multiple identical face carriers. No refinement is assigned when the converted fields are absent or select multiple consolidated records.
 
-**Two-step param→face binding:** param→surface by shared tag (`plane.tag_u24 == prefix.target_u24`), then surface→face positionally (`surface_prefix[i]` → FBB row `i` by ascending offset). `0x60` `curve_support_row[i]` → spine `edge_row[i]` positionally.
+**Two-step param→face binding:** param→surface by shared tag (`plane.tag_u32 == prefix.target_u32`), then surface→face positionally (`surface_prefix[i]` → FBB row `i` by ascending offset). `0x60` `curve_support_row[i]` → spine `edge_row[i]` positionally.
 
 ### 5.9 Circle record `b2 03 19`
 
@@ -1211,7 +1211,10 @@ backward references. Its count has the same compact and A-family forms.
 Its packed control is `3`, and its references select distinct class-`5f`
 frames in occurrence order through the allocation-end address rules above.
 The contiguous allocation run admits `a8` A-family and `b5` B-family frames
-with a four-byte header token `0c <width:u24le>`.
+with a four-byte header token `0c <width:u24le>` and positive increment (`width > 0`).
+In an object-stream `a8` or `b5` frame, the four header-token bytes store
+`object_id:u32le`, so an id whose low byte is `0x0c` shares the `0c` prefix;
+requiring a positive increment keeps zero-valued tokens out of the allocation run.
 Its address scope includes the contiguous allocations before a class-`65`
 body owner. A body owner retains that allocation scope. An unframed gap
 ends the contiguous frame sequence of a run.
