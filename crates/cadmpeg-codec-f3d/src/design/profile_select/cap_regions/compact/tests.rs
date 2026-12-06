@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{bounded_lateral_cylinder_cap, bounded_lateral_ellipse, Piece, PlaneFrame};
-use crate::design::extrude_travel::{ExtrudeTravel, TravelSides, TravelStart};
-use crate::design::profiles::PlanarProfileRef;
+use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides, TravelStart};
+use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use crate::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCylinder, AsmHistoricalPlane,
     AsmHistoricalRelation, AsmHistoricalTopology,
@@ -836,11 +836,6 @@ fn selected_curves(selection: Option<PlanarProfileRef>) -> Vec<String> {
     curves.dedup();
     curves
 }
-
-use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides, TravelStart};
-use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::test_support::extrusion::distance;
 
 /// Two unit squares side by side whose shared edge is a middle curve. A
 /// body over both squares loses the second square at the Intersect.
