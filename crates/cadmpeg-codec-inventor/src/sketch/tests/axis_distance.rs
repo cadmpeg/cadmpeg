@@ -40,7 +40,8 @@ fn distance_definition(axis: &[u32]) -> serde_json::Value {
         std::collections::HashMap::from([(("segment", 7), &first), (("segment", 3), &second)]);
     let parameters = std::collections::HashMap::from([(
         "inventor:pmdc:parameter#segment-4".to_owned(),
-        cadmpeg_ir::features::ParameterId::mint("inventor:test:parameter#1").expect("parameter id"),
+        cadmpeg_ir::design::ids::ParameterId::mint("inventor:test:parameter#1")
+            .expect("parameter id"),
     )]);
     let axis_lines = axis.iter().map(|ordinal| native(*ordinal)).collect();
     let arena = DecodeArena::new();
@@ -92,7 +93,7 @@ fn a_projected_distance_to_an_axis_line_is_counted_native() {
             2,
         );
         let parameter = crate::design::ReadParameter {
-            id: cadmpeg_ir::features::ParameterId::mint("inventor:test:parameter#4")
+            id: cadmpeg_ir::design::ids::ParameterId::mint("inventor:test:parameter#4")
                 .expect("parameter id"),
             owner: None,
             source_ordinal: 0,

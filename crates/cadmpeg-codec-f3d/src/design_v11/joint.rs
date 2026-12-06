@@ -20,6 +20,7 @@ use cadmpeg_ir::design::construction::{
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::assembly::RigidGroup;
 use cadmpeg_ir::design::ops::shared::{
@@ -31,14 +32,13 @@ use cadmpeg_ir::design::selection::{
     Anchor, DefinitionRef, Members, OccurrencePath, OrderedSelection, PathStep, PickContext,
     PickTarget, Picked, Picks, Selection, StepRef,
 };
-use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::products::{JointId, Occurrence, ProductDefinition};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
 use crate::design::assembly::operand_keys::OperandKeys;

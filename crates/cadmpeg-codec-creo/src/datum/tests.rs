@@ -631,8 +631,7 @@ fn decode_merges_datum_geometry_and_operation_history_by_feature_id() {
     );
     assert_eq!(feature.name.as_deref(), Some("Datum Plane id 4"));
     assert!(design::datum_plane(feature).is_some());
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 

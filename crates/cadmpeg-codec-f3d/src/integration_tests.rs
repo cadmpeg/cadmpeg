@@ -113,22 +113,6 @@ fn fusion_documents_and_archives_leave_legacy_design_arenas_empty() {
     let archive = f3z_archive("root.f3d", &[("root.f3d", &root), ("child.f3d", &child)]);
     for (case, source) in [child, archive].into_iter().enumerate() {
         let decoded = decode(source);
-        let model = &decoded.ir().model;
-        assert!(model.features.is_empty());
-        assert!(model.parameters.is_empty());
-        assert!(model.configurations.is_empty());
-        assert!(model.feature_input_topologies.is_empty());
-        assert!(model.feature_result_topologies.is_empty());
-        assert!(model.sketches.is_empty());
-        assert!(model.sketch_entities.is_empty());
-        assert!(model.sketch_constraints.is_empty());
-        assert!(model.spatial_sketches.is_empty());
-        assert!(model.spatial_sketch_entities.is_empty());
-        assert!(model.spatial_sketch_constraints.is_empty());
-        assert!(model
-            .product_definitions
-            .iter()
-            .all(|definition| definition.sketches.is_empty()));
         assert!(
             !decoded.ir().design.features.is_empty(),
             "case {case} has no design features"
@@ -137,8 +121,7 @@ fn fusion_documents_and_archives_leave_legacy_design_arenas_empty() {
 }
 
 fn assert_valid(result: &EditableDecodeResult) {
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 
@@ -326,10 +309,8 @@ fn preserved_source_pipeline_applies_semantic_geometry_edits_without_losing_arch
     let mut edited = decoded.ir().clone();
     let moved = edited.geometry.points[0].position().get();
     edited.geometry.points[0].set_position(
-        cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
-            2.5, moved.y, moved.z,
-        ))
-        .expect("a finite position is a point"),
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(2.5, moved.y, moved.z))
+            .expect("a finite position is a point"),
     );
     edited.geometry.faces[0].sense = cadmpeg_ir::topology::Sense::Reversed;
     let mut bytes = Vec::new();
@@ -718,7 +699,7 @@ fn the_patch_path_names_the_preserved_dialect() {
     let mut edited = result.ir().clone();
     let moved = edited.geometry.points[0].position().get();
     edited.geometry.points[0].set_position(
-        cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             moved.x + 1.0,
             moved.y,
             moved.z,

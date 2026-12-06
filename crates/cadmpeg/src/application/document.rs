@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A CAD document together with its load origin.
 
+use cadmpeg_ir::hash::Rendering;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::source_fidelity::SidecarReport;
 use cadmpeg_ir::{report::decode::DecodeReport, CadIr, CadirRead, DecodeResult, SourceFidelity};
@@ -58,6 +59,8 @@ pub(crate) struct LoadedDocument {
     pub(crate) stale_sidecar: Option<LossNote>,
     /// The report of the CADIR read that loaded the document.
     pub(crate) read_report: Option<DecodeReport>,
+    /// The rendering of `ir` that its decode left in the load's spool.
+    pub(crate) rendering: Option<Rendering>,
 }
 
 /// Source information attached to a loaded document.
@@ -100,6 +103,7 @@ impl LoadedDocument {
             input_bytes,
             stale_sidecar: None,
             read_report: None,
+            rendering: None,
         }
     }
 
@@ -122,6 +126,7 @@ impl LoadedDocument {
 
     /// Creates a document from a native decode result.
     pub(crate) fn decoded(result: DecodeResult, selection: Selection, input_bytes: u64) -> Self {
+        let rendering = result.rendering().cloned();
         let (ir, report, fidelity) = result.into_parts();
         Self {
             ir,
@@ -133,6 +138,7 @@ impl LoadedDocument {
             input_bytes,
             stale_sidecar: None,
             read_report: None,
+            rendering,
         }
     }
 
@@ -152,6 +158,7 @@ impl LoadedDocument {
             input_bytes,
             stale_sidecar: None,
             read_report: None,
+            rendering: None,
         }
     }
 

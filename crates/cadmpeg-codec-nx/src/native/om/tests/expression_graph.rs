@@ -11,6 +11,7 @@ fn nx_expression_graph_rejects_noncanonical_parameter_tokens() {
             unit: crate::native::om::ExpressionUnit::Millimeter,
             expression: formula.into(),
             value: value.map(|value| cadmpeg_ir::scalar::FiniteReal::try_from(value).unwrap()),
+            cached_value: None,
             source_entry: "part".into(),
             source_table: cadmpeg_core::text::NonBlankString::new("nx:test:expression-table#table")
                 .unwrap(),
@@ -51,6 +52,7 @@ fn nx_expression_graph_evaluates_exact_qualified_dependencies() {
             unit: crate::native::om::ExpressionUnit::Millimeter,
             expression: formula.into(),
             value: value.map(|value| cadmpeg_ir::scalar::FiniteReal::try_from(value).unwrap()),
+            cached_value: None,
             source_entry: "part".into(),
             source_table: cadmpeg_core::text::NonBlankString::new("nx:test:expression-table#table")
                 .unwrap(),
@@ -92,6 +94,7 @@ fn nx_expression_graph_substitutes_dependencies_as_atomic_operands() {
             unit: crate::native::om::ExpressionUnit::Millimeter,
             expression: formula.into(),
             value: value.map(|value| cadmpeg_ir::scalar::FiniteReal::try_from(value).unwrap()),
+            cached_value: None,
             source_entry: "part".into(),
             source_table: cadmpeg_core::text::NonBlankString::new("nx:test:expression-table#table")
                 .unwrap(),
@@ -132,6 +135,7 @@ fn nx_expression_graph_scopes_names_to_their_expression_table() {
             unit: crate::native::om::ExpressionUnit::Millimeter,
             expression: formula.into(),
             value: value.map(|value| cadmpeg_ir::scalar::FiniteReal::try_from(value).unwrap()),
+            cached_value: None,
             source_entry: "part".into(),
             source_table: cadmpeg_core::text::NonBlankString::new(table).unwrap(),
             source_offset: 0,
@@ -197,6 +201,7 @@ fn nx_expression_graph_rejects_every_duplicate_name_in_one_table() {
             unit: crate::native::om::ExpressionUnit::Millimeter,
             expression: formula.into(),
             value: value.map(|value| cadmpeg_ir::scalar::FiniteReal::try_from(value).unwrap()),
+            cached_value: None,
             source_entry: "part".into(),
             source_table: cadmpeg_core::text::NonBlankString::new(table).unwrap(),
             source_offset: 0,
@@ -291,6 +296,7 @@ fn nx_expression_graph_scopes_equal_names_by_declared_unit() {
             unit,
             expression: formula.into(),
             value: value.map(|value| cadmpeg_ir::scalar::FiniteReal::try_from(value).unwrap()),
+            cached_value: None,
             source_entry: "part".into(),
             source_table: cadmpeg_core::text::NonBlankString::new("nx:test:expression-table#table")
                 .unwrap(),
@@ -441,6 +447,7 @@ fn nx_feature_parameter_binding_joins_only_resolved_input_references() {
         unit: crate::native::om::ExpressionUnit::Millimeter,
         expression: "12".to_string(),
         value: Some(cadmpeg_ir::scalar::FiniteReal::try_from(12.0).unwrap()),
+        cached_value: None,
         source_entry: "/Root/UG_PART/UG_PART".to_string(),
         source_table: cadmpeg_core::text::NonBlankString::new("nx:test:expression-table#table")
             .unwrap(),

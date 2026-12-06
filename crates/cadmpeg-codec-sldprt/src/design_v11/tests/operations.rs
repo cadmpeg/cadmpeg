@@ -2,6 +2,7 @@
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation as Operation;
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ops::body::{SplitMode, TransformStep};
 use cadmpeg_ir::design::ops::dressup::{
     ChamferSize, DraftAngle, FilletSet, FilletSize, OffsetResult,
@@ -12,7 +13,6 @@ use cadmpeg_ir::design::ops::swept::{HelixLaw, HelixShape, HelixStart, SweepSect
 use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, Thickness};
 use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picks, Selection};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
-use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::Exactness;
 

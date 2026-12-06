@@ -29,12 +29,12 @@ use cadmpeg_ir::design::selection::{
 };
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::analytic::{SphereSurface, TorusSurface};
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::topology::BodyKind;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
 
 use super::super::item::{Decision, Item};
@@ -817,7 +817,7 @@ fn planned_angle(ir: &CadIr) -> Result<OwnedParameter, String> {
 fn decoded_parameter<'a>(
     decoded: &'a CadIr,
     name: &str,
-) -> (&'a DesignParameter, &'a cadmpeg_ir::features::FeatureId) {
+) -> (&'a DesignParameter, &'a cadmpeg_ir::design::ids::FeatureId) {
     let revolve = decoded
         .design
         .features

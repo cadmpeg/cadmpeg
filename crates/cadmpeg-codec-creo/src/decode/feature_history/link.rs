@@ -9,7 +9,7 @@ use crate::container::ContainerScan;
 use crate::decode::feature_record::FeatureRecord;
 use crate::decode::section::{SectionGeometry, SectionUse};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::FeatureId as IrFeatureId;
+use cadmpeg_ir::design::ids::FeatureId as IrFeatureId;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use std::collections::{BTreeMap, BTreeSet};
 

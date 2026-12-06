@@ -21,7 +21,7 @@ use crate::decode::sketch_transfer::profiles::{
 };
 use crate::feature::definitions::FeatureRelationTable;
 use crate::feature::segment_rows::SegmentRow;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::units::FiniteVector;
 use std::collections::BTreeMap;
 
@@ -1154,8 +1154,8 @@ mod tests {
     use crate::decode::sketch_transfer::profiles::{
         unique_section_incidence_curve_family, SectionEntityIncidenceFamily,
     };
-    use cadmpeg_ir::sketches::SketchEntityId;
-    use cadmpeg_ir::sketches::SketchId;
+    use cadmpeg_ir::design::ids::SketchEntityId;
+    use cadmpeg_ir::design::ids::SketchId;
     use std::collections::BTreeMap;
 
     #[test]

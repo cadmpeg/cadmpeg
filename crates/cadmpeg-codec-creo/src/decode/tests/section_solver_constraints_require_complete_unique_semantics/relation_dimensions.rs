@@ -6,8 +6,8 @@ use crate::decode::section::relation::{SectionLocus, SectionRelationKind};
 use crate::decode::sketch_transfer::constraints::{
     joined_relation_incidence, relation_incidence, section_dimension_constraints,
 };
-use cadmpeg_ir::features::ParameterId;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::ids::ParameterId;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 
 #[test]
 fn section_solver_relation_incidence_and_angular_dimensions_require_complete_joins() {

@@ -6,7 +6,7 @@ use crate::decode::section::relation::{SectionRelation, SectionRelationKind};
 use crate::decode::section::{SectionEntity, SectionGeometry};
 use crate::feature::definitions::*;
 use crate::feature::segment_rows::SegmentRow;
-use cadmpeg_ir::sketches::SketchId;
+use cadmpeg_ir::design::ids::SketchId;
 use std::collections::{BTreeMap, BTreeSet};
 
 fn opaque_owner(id: u32, selector: u32, offset: usize) -> SegmentRow {
@@ -156,6 +156,85 @@ fn emit(definition: &FeatureDefinition) -> Vec<SectionEntity> {
     assert!(ir.geometry.curves.is_empty());
     assert!(ir.geometry.surfaces.is_empty());
     entities
+}
+
+#[test]
+fn unplaced_section_keeps_local_line_and_reports_missing_model_curve() {
+    let mut definition = definition(false, 3);
+    definition.section_3d = Some(FeatureSection3d {
+        sketch_plane_entity_id: Some(2),
+        sketch_plane_flip: None,
+        reference_planes: ReferencePlanes::Named(Vec::new()),
+        reference_plane_datum_geometry_id: None,
+        orientation: FeatureSectionOrientation::default(),
+        dimension_ids: Vec::new(),
+        offset: 500,
+    });
+    let segment = FeatureSegment {
+        kind: FeatureSegmentKind::Line([1, 2]),
+        directions: [None; 3],
+        center_id: None,
+        arc_orientation: None,
+        vertical_horizontal: None,
+        radius_ref: None,
+        radius2_ref: None,
+        external_id: 7,
+        body: Vec::new(),
+        offset: 600,
+    };
+    let geometry = SectionGeometry::line(
+        cadmpeg_ir::math::Point2::new(0.0, 0.0),
+        cadmpeg_ir::math::Point2::new(2.0, 0.0),
+    )
+    .expect("valid source line");
+    let geometries = BTreeMap::from([(segment.offset, Some(geometry))]);
+    let empty_geometries = BTreeMap::new();
+    let empty_ids = BTreeSet::new();
+    let unique = BTreeSet::from([7]);
+    let scan = crate::test_support::empty_container_scan();
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    let sketch = SketchId::mint("creo:model:sketch#71").expect("valid sketch");
+    let mut losses = Vec::new();
+    let mut carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    let (entities, _) = crate::decode::with_service_context(|ctx| {
+        transfer_section_entities(
+            ctx,
+            SectionEntityTransfer {
+                scan: &scan,
+                ir: &mut ir,
+                annotations: &mut cadmpeg_ir::AnnotationBuilder::new(),
+                definition: &definition,
+                transform: None,
+                sketch_id: &sketch,
+                segments: &[&segment],
+                unique_segment_ids: &unique,
+                unique_saved_ids: &empty_ids,
+                ambiguous_segment_ids: &empty_ids,
+                complete_segment_table: true,
+                solved: &empty_ids,
+                segment_geometries: &geometries,
+                resolved_segment_geometries: &geometries,
+                circle_geometries: &empty_geometries,
+                point_geometries: &empty_geometries,
+                centered_line_geometries: &empty_geometries,
+                reference_line_geometries: &empty_geometries,
+                materialized_saved_section_external_ids: &empty_ids,
+                profiles: Vec::new(),
+                profile_entities: &BTreeSet::new(),
+                losses: &mut losses,
+                source_carriers: &mut carriers,
+            },
+        )
+    })
+    .expect("transfer section");
+    assert!(entities
+        .iter()
+        .any(|entity| matches!(entity.geometry, SectionGeometry::Line { .. })));
+    assert!(ir.geometry.curves.is_empty());
+    assert!(losses
+        .iter()
+        .any(|note| note.message.contains("section placement")
+            && note.message.contains("model-space section curves")));
 }
 
 fn emitted_kind(entity: &SectionEntity) -> &str {

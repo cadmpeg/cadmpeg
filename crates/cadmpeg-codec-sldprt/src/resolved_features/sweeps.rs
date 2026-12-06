@@ -11,9 +11,9 @@ use crate::design_read::spatial_sketches::SpatialSketchEntity;
 use crate::design_read::SweepPath;
 use crate::loss::SldprtLossCode;
 use crate::records::{FeatureHistory, FeatureInputLane};
+use cadmpeg_ir::design::ids::{SketchEntityId, SpatialSketchEntityId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::sketches::{SketchEntityId, SpatialSketchEntityId};
 use std::collections::{HashMap, HashSet};
 
 pub(crate) struct Geometry<'a> {

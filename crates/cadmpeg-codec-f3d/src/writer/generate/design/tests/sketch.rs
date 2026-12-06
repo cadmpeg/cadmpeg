@@ -11,6 +11,8 @@ use cadmpeg_ir::design::container::{Container, UnorderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
 use cadmpeg_ir::design::ops::sketch::{
     Contact, DefiningRole, EntityDefinition, EntityRole, Operand, Planar, PlanarCurve, Sketch,
@@ -22,11 +24,9 @@ use cadmpeg_ir::design::selection::{
     Anchor, Members, PickTarget, Picked, Picks, PrincipalEntity, Selection,
 };
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
-use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId, SketchId};
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
 
 use super::roster::segment;
@@ -647,26 +647,6 @@ fn edited_timeline_less_sketch_is_reported_as_omitted() {
             "{id}: {:#?}",
             report.losses
         );
-    }
-}
-
-#[test]
-fn unwritten_sketches_are_named_when_model_arenas_are_held() {
-    let (source, _) = scoped_sketches();
-    let (_, mut ir) = write(&source);
-    make_unordered(&mut ir);
-    assert!(ir.model.omitted_arenas_held());
-    let (report, decoded) = write(&ir);
-    for sketch in &ir.design.sketches {
-        let written = decoded
-            .design
-            .sketches
-            .iter()
-            .any(|item| item.id == sketch.id);
-        let named = report.losses.iter().any(|loss| {
-            loss.code.local_code() == "arena.omitted" && loss.message.contains(sketch.id.as_str())
-        });
-        assert_eq!(named, !written, "{}: {:#?}", sketch.id, report.losses);
     }
 }
 
