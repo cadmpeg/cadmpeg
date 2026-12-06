@@ -663,7 +663,17 @@ fn decode_graph(
             record,
         );
     }
-    nurbs::toks::admit_subtype_references(ctx, records, token_table)?;
+    match shared {
+        Some(shared) => {
+            nurbs::toks::admit_subtype_references_with(
+                ctx,
+                records,
+                token_table,
+                &mut shared.reach(),
+            )?;
+        }
+        None => nurbs::toks::admit_subtype_references(ctx, records, token_table)?,
+    }
     let save_format_major = header.and_then(crate::kernel_header::KernelHeader::save_format_major);
     let saved_entity_limit = header
         .and_then(|header| header.entity_count)
