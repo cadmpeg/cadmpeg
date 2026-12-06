@@ -1269,7 +1269,7 @@ fn sketch_sections(loft: &cadmpeg_ir::design::ops::swept::Loft) -> usize {
 fn a_loft_picks_the_sketches_its_lanes_name_and_counts_its_guides() {
     loft_of(
         |sketch, _| LoftOperands {
-            sections: Ok(vec![sketch.to_owned(), sketch.to_owned()]),
+            sections: Ok(vec![Ok(sketch.to_owned()), Ok(sketch.to_owned())]),
             guides: Ok(2),
         },
         |loft, feature, typed| {
@@ -1295,7 +1295,7 @@ fn a_loft_picks_the_sketches_its_lanes_name_and_counts_its_guides() {
 fn a_loft_of_three_sections_states_their_assumed_order() {
     loft_of(
         |sketch, _| LoftOperands {
-            sections: Ok(vec![sketch.to_owned(); 3]),
+            sections: Ok(vec![Ok(sketch.to_owned()); 3]),
             guides: Ok(0),
         },
         |loft, feature, typed| {
@@ -1314,43 +1314,102 @@ fn a_loft_of_three_sections_states_their_assumed_order() {
     );
 }
 
-/// The section records that a test's lanes store, from the records of the
-/// sketch and the extrusion.
-type StoredSections = fn(&str, &str) -> Result<Vec<String>, String>;
+#[test]
+fn a_loft_whose_section_records_do_not_read_keeps_two_unread_sections_and_no_guides() {
+    loft_of(
+        |_, _| LoftOperands {
+            sections: Err("its section records are unreadable".into()),
+            guides: Err("its section records are unreadable"),
+        },
+        |loft, feature, typed| {
+            assert_eq!(loft.sections.len(), 2);
+            assert_eq!(sketch_sections(loft), 0);
+            assert!(loft.guides.is_empty());
+            assert!(unread(feature, typed).contains("the sections of a loft"));
+            let sections = noted(
+                &typed.operations,
+                SldprtLossCode::FeatureLoftSectionsUnresolved,
+            )
+            .expect("the sections are named");
+            assert_eq!(
+                sections.message,
+                format!(
+                    "{} keeps no sections: its section records are unreadable.",
+                    feature.id
+                )
+            );
+            let guides = noted(
+                &typed.operations,
+                SldprtLossCode::FeatureLoftGuidesUnresolved,
+            )
+            .expect("the guides are named");
+            assert_eq!(
+                guides.message,
+                format!(
+                    "{} keeps no guide curves: its section records are unreadable.",
+                    feature.id
+                )
+            );
+        },
+    );
+}
+
+/// The stored record of a failing second section, from the record of the
+/// extrusion, and the reason the loss states.
+type FailedSection = fn(&str) -> (Result<String, String>, String);
 
 #[test]
-fn a_loft_without_readable_sections_keeps_them_unread() {
-    let reasons: [(StoredSections, &str); 2] = [
-        (
-            |_, _| Err("its section records are unreadable".into()),
-            "its section records are unreadable",
-        ),
-        (
-            |sketch, boss| Ok(vec![sketch.to_owned(), boss.to_owned()]),
-            "names no sketch of the design",
-        ),
+fn a_section_that_names_no_sketch_stays_unread_beside_the_others() {
+    let failed: [FailedSection; 2] = [
+        |boss| {
+            (
+                Ok(boss.to_owned()),
+                format!("section 2: section record {boss} names no sketch of the design"),
+            )
+        },
+        |_| {
+            (
+                Err("section 20 names no sketch".to_owned()),
+                "section 2: section 20 names no sketch".to_owned(),
+            )
+        },
     ];
-    for (sections, reason) in reasons {
+    for failed in failed {
+        let expected = std::cell::RefCell::new(String::new());
         loft_of(
-            |sketch, boss| LoftOperands {
-                sections: sections(sketch, boss),
-                guides: Ok(1),
+            |sketch, boss| {
+                let (record, reason) = failed(boss);
+                *expected.borrow_mut() = reason;
+                LoftOperands {
+                    sections: Ok(vec![Ok(sketch.to_owned()), record]),
+                    guides: Ok(1),
+                }
             },
             |loft, feature, typed| {
                 assert_eq!(loft.sections.len(), 2);
-                assert_eq!(sketch_sections(loft), 0);
-                assert!(loft.guides.is_empty());
+                assert_eq!(sketch_sections(loft), 1);
+                assert_eq!(loft.guides.len(), 1);
                 let message = unread(feature, typed);
                 assert!(message.contains("the sections of a loft"));
+                assert!(message.contains("the guide curves of a loft"));
                 let note = noted(
                     &typed.operations,
                     SldprtLossCode::FeatureLoftSectionsUnresolved,
                 )
-                .expect("the sections are named");
-                assert!(note
-                    .message
-                    .starts_with(&format!("{} keeps no sections: ", feature.id)));
-                assert!(note.message.contains(reason));
+                .expect("the section is named");
+                assert_eq!(
+                    note.message,
+                    format!(
+                        "{} keeps 1 of its 2 sections unread: {}.",
+                        feature.id,
+                        expected.borrow()
+                    )
+                );
+                assert!(noted(
+                    &typed.operations,
+                    SldprtLossCode::FeatureLoftGuidesUnresolved
+                )
+                .is_none());
             },
         );
     }
@@ -1360,7 +1419,7 @@ fn a_loft_without_readable_sections_keeps_them_unread() {
 fn a_loft_with_unreadable_guides_keeps_its_sections() {
     loft_of(
         |sketch, _| LoftOperands {
-            sections: Ok(vec![sketch.to_owned(), sketch.to_owned()]),
+            sections: Ok(vec![Ok(sketch.to_owned()), Ok(sketch.to_owned())]),
             guides: Err("its guide-curve records are unreadable"),
         },
         |loft, feature, typed| {

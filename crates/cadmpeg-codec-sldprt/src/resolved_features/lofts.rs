@@ -67,8 +67,9 @@ fn closes_component(payload: &[u8], end: usize) -> bool {
 }
 
 /// The guide-curve count at `count`, when its guide curves follow it
-/// consecutively: the first immediately, and each other immediately after
-/// the component-reference suffix that closes the one before it.
+/// consecutively: the first immediately, each other immediately after the
+/// component-reference suffix that closes the one before it, and a suffix
+/// after the start of the last.
 fn guide_count(payload: &[u8], count: usize) -> Option<usize> {
     let declared = usize::from(View::u16_le_at(payload, count)?);
     let mut at = count.checked_add(COUNT)?;
@@ -82,6 +83,9 @@ fn guide_count(payload: &[u8], count: usize) -> Option<usize> {
             return None;
         }
     }
+    if declared > 0 && !(at + 1..=payload.len()).any(|end| closes_component(payload, end)) {
+        return None;
+    }
     Some(declared)
 }
 
@@ -94,9 +98,10 @@ fn read_operands(
     bound: usize,
     next_name: impl Fn(usize) -> usize,
 ) -> Option<Operands> {
-    let first = (start.checked_add(SECTION_COUNT)?..bound.min(payload.len()))
-        .find(|&at| section_at(payload, at).is_some())?;
-    let payload = payload.get(..next_name(first).min(bound))?;
+    let scoped = payload.get(..bound.min(payload.len()))?;
+    let first = (start.checked_add(SECTION_COUNT)?..scoped.len())
+        .find(|&at| section_at(scoped, at).is_some())?;
+    let payload = scoped.get(..next_name(first).min(scoped.len()))?;
     let count = View::u16_le_at(payload, first - COUNT)?;
     if count < MIN_SECTIONS || View::u32_le_at(payload, first - SECTION_COUNT)? != u32::from(count)
     {
@@ -146,6 +151,7 @@ fn consensus(
     let held = histories
         .iter()
         .flat_map(|history| &history.features)
+        .filter(|candidate| candidate.parent == feature.parent)
         .filter(|candidate| is_profile_feature_object(candidate))
         .filter_map(Feature::source_value)
         .filter(|id| *id < source)
@@ -233,9 +239,9 @@ fn is_loft(feature: &Feature) -> bool {
 /// The operands of a loft that its lanes store.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LoftOperands {
-    /// The records of the section sketches in stored order, or why the loft
-    /// keeps no sections.
-    pub(crate) sections: Result<Vec<String>, String>,
+    /// For each section in stored order, the record of its sketch or why it
+    /// names none; or why the section records do not read.
+    pub(crate) sections: Result<Vec<Result<String, String>>, String>,
     /// The guide-curve count, or why the guide curves do not read.
     pub(crate) guides: Result<usize, &'static str>,
 }
@@ -265,7 +271,7 @@ pub(crate) fn operands(
         .map(|section| section_producer(*section, record, histories))
         .collect();
     Some(LoftOperands {
-        sections,
+        sections: Ok(sections),
         guides: operands.guides,
     })
 }

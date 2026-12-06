@@ -218,11 +218,21 @@ fn read(record: &Record, extra: &[(&str, u32, u64)]) -> LoftOperands {
     read_lanes(&[history()], &[lane("lane#7", record, 0, extra)])
 }
 
-fn sections(operands: &LoftOperands) -> Result<Vec<&str>, &str> {
+type Sections<'a> = Result<Vec<Result<&'a str, &'a str>>, &'a str>;
+
+fn sections(operands: &LoftOperands) -> Sections<'_> {
     match &operands.sections {
-        Ok(records) => Ok(records.iter().map(String::as_str).collect()),
+        Ok(records) => Ok(records
+            .iter()
+            .map(|record| record.as_deref().map_err(String::as_str))
+            .collect()),
         Err(reason) => Err(reason),
     }
+}
+
+/// Sections that all name the sketches of `records`.
+fn named<'a>(records: &[&'a str]) -> Vec<Result<&'a str, &'a str>> {
+    records.iter().copied().map(Ok).collect()
 }
 
 fn guides(operands: &LoftOperands) -> Result<usize, &'static str> {
@@ -235,14 +245,14 @@ const GUIDES_UNREADABLE: &str = "its guide-curve records are unreadable";
 #[test]
 fn sections_name_their_sketches_by_source_in_stored_order() {
     let read = read(&Record::sections(&[12, 11]), &[]);
-    assert_eq!(sections(&read), Ok(vec!["b", "a"]));
+    assert_eq!(sections(&read), Ok(named(&["b", "a"])));
     assert_eq!(guides(&read), Ok(0));
 }
 
 #[test]
 fn three_sections_keep_their_stored_order() {
     let read = read(&Record::sections(&[11, 13, 12]), &[]);
-    assert_eq!(sections(&read), Ok(vec!["a", "c", "b"]));
+    assert_eq!(sections(&read), Ok(named(&["a", "c", "b"])));
 }
 
 #[test]
@@ -276,7 +286,7 @@ fn a_section_needs_the_loft_section_tail() {
 #[test]
 fn a_sketch_held_in_place_does_not_end_the_loft() {
     let read = read(&Record::sections(&[11, 12]), &[("held", 14, 20)]);
-    assert_eq!(sections(&read), Ok(vec!["a", "b"]));
+    assert_eq!(sections(&read), Ok(named(&["a", "b"])));
 }
 
 #[test]
@@ -295,7 +305,7 @@ fn a_section_names_a_preceding_sketch_of_its_history() {
         (99, "section 99 names no feature of its history"),
     ] {
         let read = read(&Record::sections(&[11, source]), &[]);
-        assert_eq!(sections(&read), Err(reason));
+        assert_eq!(sections(&read), Ok(vec![Ok("a"), Err(reason)]));
     }
 }
 
@@ -308,7 +318,7 @@ fn a_source_of_another_history_leaves_the_section_unique() {
         &[history(), other],
         &[lane("lane#7", &Record::sections(&[11, 12]), 0, &[])],
     );
-    assert_eq!(sections(&read), Ok(vec!["a", "b"]));
+    assert_eq!(sections(&read), Ok(named(&["a", "b"])));
 }
 
 #[test]
@@ -334,7 +344,7 @@ fn configurations_agree_on_content() {
             lane("lane#8", &record, 8, &[]),
         ],
     );
-    assert_eq!(sections(&read), Ok(vec!["a", "b"]));
+    assert_eq!(sections(&read), Ok(named(&["a", "b"])));
     for other in [Record::sections(&[11, 13]), Record::sections(&[11])] {
         let read = read_lanes(
             &[history()],
@@ -353,7 +363,7 @@ fn configurations_agree_on_content() {
 #[test]
 fn guide_curves_are_counted() {
     let read = read(&Record::sections(&[11, 12]).guides(2, 2), &[]);
-    assert_eq!(sections(&read), Ok(vec!["a", "b"]));
+    assert_eq!(sections(&read), Ok(named(&["a", "b"])));
     assert_eq!(guides(&read), Ok(2));
 }
 
@@ -361,7 +371,7 @@ fn guide_curves_are_counted() {
 fn unreadable_guide_curves_keep_the_sections() {
     for (declared, bodies) in [(2, 1), (2, 0)] {
         let read = read(&Record::sections(&[11, 12]).guides(declared, bodies), &[]);
-        assert_eq!(sections(&read), Ok(vec!["a", "b"]));
+        assert_eq!(sections(&read), Ok(named(&["a", "b"])));
         assert_eq!(guides(&read), Err(GUIDES_UNREADABLE));
     }
 }
@@ -370,7 +380,7 @@ fn unreadable_guide_curves_keep_the_sections() {
 fn a_guide_shaped_record_after_the_counted_guides_is_kept_apart() {
     for (declared, bodies) in [(0, 1), (1, 2)] {
         let read = read(&Record::sections(&[11, 12]).guides(declared, bodies), &[]);
-        assert_eq!(sections(&read), Ok(vec!["a", "b"]));
+        assert_eq!(sections(&read), Ok(named(&["a", "b"])));
         assert_eq!(guides(&read), Ok(usize::from(declared)));
     }
 }
@@ -414,9 +424,62 @@ fn configurations_that_differ_on_guides_keep_the_sections() {
         lane("lane#8", &Record::sections(&[11, 12]).guides(1, 1), 0, &[]),
     ];
     let read = read_lanes(&[history()], &lanes);
-    assert_eq!(sections(&read), Ok(vec!["a", "b"]));
+    assert_eq!(sections(&read), Ok(named(&["a", "b"])));
     assert_eq!(
         guides(&read),
         Err("its configurations do not agree on its guide-curve records")
     );
+}
+
+#[test]
+fn a_source_that_names_several_features_names_no_sketch() {
+    let mut histories = [history()];
+    histories[0]
+        .features
+        .push(native("twin", "history", 12, "moProfileFeature_c"));
+    let lanes = [lane("lane#7", &Record::sections(&[11, 12]), 0, &[])];
+    assert_eq!(
+        sections(&read_lanes(&histories, &lanes)),
+        Ok(vec![Ok("a"), Err("section 12 names several features")])
+    );
+}
+
+#[test]
+fn a_loft_record_without_an_object_identifier_reads_no_sections() {
+    let mut histories = [history()];
+    histories[0].features[5].source_id = None;
+    let lanes = [lane("lane#7", &Record::sections(&[11, 12]), 0, &[])];
+    let read = read_lanes(&histories, &lanes);
+    assert_eq!(sections(&read), Err("it has no object identifier"));
+    assert_eq!(guides(&read), Err("it has no object identifier"));
+}
+
+#[test]
+fn a_sketch_of_another_history_ends_the_loft_where_this_history_holds_another_object() {
+    let mut other = history();
+    other.id = "other".into();
+    other.features = vec![native("other-sketch", "other", 20, "moProfileFeature_c")];
+    let lanes = [lane(
+        "lane#7",
+        &Record::sections(&[11, 12]),
+        0,
+        &[("plane", 20, 20)],
+    )];
+    assert_eq!(
+        sections(&read_lanes(&[history(), other], &lanes)),
+        Err(UNREADABLE)
+    );
+}
+
+#[test]
+fn the_last_guide_curve_ends_with_the_component_reference_suffix() {
+    let record = Record::sections(&[11, 12]).guides(1, 1);
+    let mut lane = lane("lane#7", &record, 0, &[]);
+    let mut payload = lane.native_payload.to_vec();
+    let end = payload.len() - 16;
+    payload[end - 14..end - 6].fill(0);
+    lane.native_payload = payload.into();
+    let read = read_lanes(&[history()], &[lane]);
+    assert_eq!(sections(&read), Ok(named(&["a", "b"])));
+    assert_eq!(guides(&read), Err(GUIDES_UNREADABLE));
 }

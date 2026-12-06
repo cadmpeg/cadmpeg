@@ -333,19 +333,18 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
 /// What the loft readers state besides the lofts.
 #[derive(Default)]
 pub(super) struct LoftLosses {
-    /// The lofts that keep no sections, and why.
+    /// The lofts that keep sections unread, and which and why.
     sections: Vec<(FeatureId, String)>,
     /// The lofts of three or more sections, with their count.
     order: Vec<(FeatureId, usize)>,
-    /// The lofts with sections that keep no guide curves, and why.
-    guides: Vec<(FeatureId, &'static str)>,
+    /// The lofts that keep no guide curves, and why.
+    guides: Vec<(FeatureId, String)>,
 }
 
 impl LoftLosses {
     pub(super) fn notes(&self) -> Vec<LossNote> {
-        let sections = self.sections.iter().map(|(feature, reason)| {
-            SldprtLossCode::FeatureLoftSectionsUnresolved
-                .note(format!("{feature} keeps no sections: {reason}."))
+        let sections = self.sections.iter().map(|(feature, clause)| {
+            SldprtLossCode::FeatureLoftSectionsUnresolved.note(format!("{feature} {clause}."))
         });
         let order = self.order.iter().map(|(feature, count)| {
             SldprtLossCode::FeatureLoftSectionOrderAssumed.note(format!(
@@ -371,8 +370,8 @@ fn section(profile: ProfileRef) -> Section {
     }
 }
 
-/// The sections and guides that the lanes of the loft store, where every
-/// section names a sketch of the design.
+/// The sections and guides that the lanes of the loft store. A section that
+/// names no sketch of the design stays unread.
 fn stored_loft(reader: &mut Reader<'_>) -> Option<(Vec<Section>, Vec<Guide>)> {
     let context = reader.context;
     let stored = context.read.objects.lofts.get(&reader.record.id)?;
@@ -380,18 +379,34 @@ fn stored_loft(reader: &mut Reader<'_>) -> Option<(Vec<Section>, Vec<Guide>)> {
     let records = match &stored.sections {
         Ok(records) => records,
         Err(reason) => {
-            reader.out.lofts.sections.push((feature, reason.clone()));
+            let clause = format!("keeps no sections: {reason}");
+            reader.out.lofts.sections.push((feature.clone(), clause));
+            reader.out.lofts.guides.push((feature, reason.clone()));
             return None;
         }
     };
     let mut sections = Vec::with_capacity(records.len());
-    for record in records {
-        let Some(profile) = reader.sketch(record) else {
-            let reason = format!("section record {record} names no sketch of the design");
-            reader.out.lofts.sections.push((feature, reason));
-            return None;
+    let mut unread = Vec::new();
+    for (index, record) in records.iter().enumerate() {
+        let profile = match record {
+            Ok(record) => reader
+                .sketch(record)
+                .ok_or_else(|| format!("section record {record} names no sketch of the design")),
+            Err(reason) => Err(reason.clone()),
         };
-        sections.push(section(profile));
+        sections.push(section(profile.unwrap_or_else(|reason| {
+            unread.push(format!("section {}: {reason}", index + 1));
+            reader.unread_picks("the sections of a loft")
+        })));
+    }
+    if !unread.is_empty() {
+        let clause = format!(
+            "keeps {} of its {} sections unread: {}",
+            unread.len(),
+            records.len(),
+            unread.join("; ")
+        );
+        reader.out.lofts.sections.push((feature.clone(), clause));
     }
     if sections.len() > usize::from(MIN_SECTIONS) {
         reader
@@ -409,7 +424,7 @@ fn stored_loft(reader: &mut Reader<'_>) -> Option<(Vec<Section>, Vec<Guide>)> {
             })
             .collect(),
         Err(reason) => {
-            reader.out.lofts.guides.push((feature, reason));
+            reader.out.lofts.guides.push((feature, reason.to_owned()));
             Vec::new()
         }
     };
