@@ -165,3 +165,5 @@ pub(crate) mod typed_relations;
 pub(crate) mod validate;
 
 pub(crate) mod write_prepare;
+
+pub(crate) mod walked_profiles;

@@ -2915,6 +2915,10 @@ Parsed by:
 | 32 | 24 | `direction` | `f64[3]` | little | spec | the unit axis direction at tail offset `+32` |
 | 56 | 1 | `zero` | `bytes[1]` | little | spec | one zero byte at tail offset `+56` · value `[0]` |
 
+Cross-checked against code:
+
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/axes.rs` — The three-handle addressed prefix also applies to moCompRefAxis_c references.
+
 ## `axis_tail_version_15000_prefix`
 
 Spec §Extrusion feature objects · layout: byte offsets · size: 24 B
