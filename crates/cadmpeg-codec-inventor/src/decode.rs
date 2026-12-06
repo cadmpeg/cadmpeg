@@ -651,6 +651,7 @@ fn decode_container<'a>(
     let mut state_unknowns = Vec::new();
     let mut empty_kernel_stream = false;
     let mut kernel_withheld = Vec::new();
+    let mut kernel_active = None;
     let kernel_brep = match &container.rse.active_carrier {
         ActiveCarrierState::Selected(carrier) => match carrier.header.as_ref() {
             Ok(header) => {
@@ -663,6 +664,7 @@ fn decode_container<'a>(
                     Ok(decoded) => {
                         empty_kernel_stream = decoded.model_records == 0;
                         kernel_withheld = decoded.withheld;
+                        kernel_active = decoded.active;
                         apply_kernel_header(
                             &mut ir,
                             carrier.family,
@@ -732,7 +734,7 @@ fn decode_container<'a>(
     };
     let history_read = match &container.rse.active_carrier {
         ActiveCarrierState::Selected(carrier) => {
-            crate::feature::history_states::read(ctx, carrier, &history_framing)?
+            crate::feature::history_states::read(ctx, carrier, &history_framing, kernel_active)?
         }
         _ => crate::feature::history_states::Read::Absent,
     };

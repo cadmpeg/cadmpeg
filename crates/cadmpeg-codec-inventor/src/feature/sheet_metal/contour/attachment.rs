@@ -121,7 +121,7 @@ pub(super) fn read(
         return Ok(resolved);
     };
     let history_states::Prepared::Ready(chain) =
-        history_states::prepare(ctx, &framed, bytes, header.width)?
+        history_states::prepare(ctx, &framed, bytes, header.width, None)?
     else {
         return Ok(resolved);
     };

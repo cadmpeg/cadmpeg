@@ -886,7 +886,8 @@ fn a_naming_tag_of_a_real_carrier_reaches_a_typed_loft_through_the_state_index()
     let Framing::Framed(framed) = frame_chain(&ctx, window, header.width).expect("frame") else {
         panic!("the chain frames");
     };
-    let Prepared::Ready(chain) = prepare(&ctx, &framed, window, header.width).expect("prepare")
+    let Prepared::Ready(chain) =
+        prepare(&ctx, &framed, window, header.width, None).expect("prepare")
     else {
         panic!("the chain closes");
     };

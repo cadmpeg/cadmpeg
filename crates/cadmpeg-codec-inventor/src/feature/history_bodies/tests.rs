@@ -286,7 +286,7 @@ fn build_with_budget(
         panic!("the chain frames");
     };
     let crate::feature::history_states::Prepared::Ready(chain) =
-        crate::feature::history_states::prepare(&ctx, &framed, window, header.width)
+        crate::feature::history_states::prepare(&ctx, &framed, window, header.width, None)
             .expect("prepare")
     else {
         panic!("the chain closes");
