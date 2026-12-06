@@ -185,8 +185,9 @@ Sketch `DISTANCE` constraints store their quantity in `length`. The
 Sketch `RADIUS` constraints also store their quantity in `length`.
 A `MIDPOINT` constraint with `localMidpoint` binds that point to the midpoint
 of `localEntity1` and `localEntity2`. With two operands, `localEntity1` and
-`localEntity2` identify a point and a line. `HORIZONTAL` and `VERTICAL`
-constraints accept one line or two points. An external origin operand of a
+`localEntity2` identify a point and a line. A `HORIZONTAL` or `VERTICAL`
+constraint states one line, two points, or one point and a sketch-origin
+operand in `externalSecond`. An external origin operand of a
 `COINCIDENT` constraint can occupy either operand position.
 `MAJOR_DIAMETER` and `MINOR_DIAMETER` store an ellipse diameter in `length`.
 
