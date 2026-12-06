@@ -105,7 +105,7 @@ fn attach_container_payloads(
     let annotation_stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
     for (ordinal, entry) in scan.container.entries.iter().enumerate() {
         let content = entry.content();
-        if !content.retains_opaque_payload()
+        if !content.retains_opaque_payload_at(typed_native == TypedNative::ContainerOnly)
             || (typed_native == TypedNative::Available
                 && content == EntryContent::SaveToggleInfo
                 && has_complete_saved_toggle_stream(&scan.container))
@@ -967,15 +967,31 @@ impl JpegFamily {
         }
     }
 
-    fn asset_name(self, ordinal: usize, path: &str) -> String {
-        match self {
+    /// The asset name of the family's `ordinal`th image, stored at `path`. A
+    /// model view that repeats an earlier view's name takes its ordinal too.
+    fn asset_name(
+        self,
+        ordinal: usize,
+        path: &str,
+        taken: &mut BTreeSet<String>,
+    ) -> Result<String, CodecError> {
+        let name = match self {
             Self::Preview if ordinal == 0 => "preview.jpg".to_string(),
             Self::Preview => format!("preview-{ordinal}.jpg"),
-            Self::ModelView => format!(
-                "{}.jpg",
-                crate::container::model_view_name(path).unwrap_or(path)
-            ),
-        }
+            Self::ModelView => {
+                let view = crate::container::model_view_name(path).ok_or_else(|| {
+                    CodecError::malformed(format_args!("NX model-view stream {path} names no view"))
+                })?;
+                let name = format!("model-view-{view}.jpg");
+                if taken.contains(&name) {
+                    format!("model-view-{view}-{ordinal}.jpg")
+                } else {
+                    name
+                }
+            }
+        };
+        taken.insert(name.clone());
+        Ok(name)
     }
 }
 
@@ -1009,6 +1025,7 @@ fn attach_jpeg_family(
     let stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
     let (invalid_note, asset_note) = family.notes();
     let (invalid_label, asset_label) = family.retain_labels();
+    let mut taken = BTreeSet::new();
     for (ordinal, entry) in scan
         .container
         .entries
@@ -1069,7 +1086,7 @@ fn attach_jpeg_family(
         ir.model.assets.push(
             Asset::try_new(
                 id,
-                Some(family.asset_name(ordinal, &entry.name)),
+                Some(family.asset_name(ordinal, &entry.name, &mut taken)?),
                 Some("image/jpeg".to_string()),
                 AssetContent::Embedded {
                     data: cadmpeg_ir::assets::AssetData::new(bytes.to_vec()).ok_or_else(|| {

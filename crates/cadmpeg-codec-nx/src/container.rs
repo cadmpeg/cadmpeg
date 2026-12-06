@@ -112,13 +112,21 @@ impl EntryContent {
             Self::DisplayJt => ContainerRole::DisplayJt,
             Self::ExternalReferences => ContainerRole::ExternalReferences,
             Self::SaveToggleInfo => ContainerRole::SaveToggleInfo,
-            Self::PreviewImage | Self::ModelViewImage => ContainerRole::PreviewImage,
+            Self::PreviewImage => ContainerRole::PreviewImage,
+            Self::ModelViewImage => ContainerRole::Image,
             Self::MaterialTexture => ContainerRole::MaterialTexture,
             Self::Arrangements => ContainerRole::Arrangements,
             Self::PartAttributes => ContainerRole::PartAttributes,
             Self::AssetCatalog => ContainerRole::AssetCatalog,
             Self::NamedOpaqueStream => ContainerRole::NamedOpaqueStream,
         }
+    }
+
+    /// Whether a decode at `container_only` depth retains the complete payload
+    /// as named opaque content. A full decode transfers a model-view image as an
+    /// asset instead.
+    pub(crate) fn retains_opaque_payload_at(self, container_only: bool) -> bool {
+        self.retains_opaque_payload() || (container_only && self == Self::ModelViewImage)
     }
 
     /// Whether the codec retains the complete payload as named opaque content.

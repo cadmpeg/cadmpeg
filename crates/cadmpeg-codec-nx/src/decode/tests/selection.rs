@@ -1156,7 +1156,7 @@ fn inspect_classifies_named_container_streams() {
         "save-toggle-info"
     );
     assert_eq!(roles["/Root/images/preview"], "preview-image");
-    assert_eq!(roles["/Root/images/model_views/Front"], "preview-image");
+    assert_eq!(roles["/Root/images/model_views/Front"], "image");
     assert_eq!(roles["/Root/images/model_views/a/b"], "named-opaque-stream");
     assert_eq!(roles["/Root/materialsTif/Steel"], "material-texture");
     assert_eq!(roles["/Root/part/arrangements"], "arrangements");

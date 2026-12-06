@@ -544,14 +544,16 @@ In JT major versions below 10, a partition node has object-type identifier `3e10
 
 JT major versions below 10 encode group data as `group_version:u16 LE, child_count:i32 LE, child_object_ids[child_count]:i32 LE`. A range-LOD node has object-type identifier `4c10dd10-c82a-d111-9b6b-0080c7bb5997`; after group data it contains `lod_version:u16 LE, reserved_count:i32 LE, reserved_values[reserved_count]:f32 LE, reserved_value:i32 LE, range_version:u16 LE, range_count:i32 LE, range_limits[range_count]:f32 LE, center[3]:f32 LE`. Both counts are nonnegative and all floating-point values are finite. Range limits are nonnegative and strictly increasing. The record ends after the centre. Range-LOD nodes retain their common node, ordered alternate-representation children, all versions, reserved fields, range limits, centre, and physical envelope offset. Invalid counts, unordered limits, truncation, nonfinite values, or trailing bytes reject all JT 9 range-LOD nodes atomically.
 
-`/Root/images/preview` and each `/Root/images/model_views/<view>` stream are
-JPEG marker streams beginning with SOI `ff d8`.
+`/Root/images/preview` is a JPEG marker stream beginning with SOI `ff d8`.
 The first SOF segment supplies sample precision, non-zero big-endian height and
 width, and a non-zero component count. Its payload length is exactly
 `6 + 3 * component_count`. The bounded entry length and SHA-256 identify the
-image asset; malformed marker lengths or a scan/EOI marker before SOF do not
-produce image metadata. A model-view image is named by its `<view>` path
-component.
+preview asset; malformed marker lengths or a scan/EOI marker before SOF do not
+produce preview metadata.
+
+A `/Root/images/model_views/<view>` stream, where `<view>` is one non-empty
+path component without `/`, is a JPEG marker stream of the same form; it holds
+the image of the saved model view named `<view>`.
 
 Each `/Root/materialsTif/<name>` file entry contains one TIFF stream. The first
 eight bytes are byte-order magic `II`, version `42:u16 LE`, and a little-endian
