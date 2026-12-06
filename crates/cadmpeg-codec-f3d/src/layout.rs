@@ -353,7 +353,7 @@ pub(crate) mod design_decal_image_name_prefix {
 /// Spec §3.1. Record length 45 B.
 ///
 /// ```text
-/// Offsets are relative to the class-287 parameter header through the compact expression length. The variable expression is followed by the exact five-byte trailer 00 00 00 00 00 or 00 00 00 01 00.
+/// Offsets are relative to the parameter header through the compact expression length. The variable expression is followed by the exact five-byte trailer 00 00 00 00 00 or 00 00 00 01 00.
 /// ```
 pub(crate) mod design_parameter_legacy_287_prefix {
     /// Offset of `zero_run_15` (`bytes[15]`). Spec §3.1.

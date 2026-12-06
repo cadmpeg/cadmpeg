@@ -979,7 +979,7 @@ kind = "byte"
 section = "3.1"
 anchor = "A frame of each class tag can store the class-`287` form"
 size = 45
-note = "Offsets are relative to the class-287 parameter header through the compact expression length. The variable expression is followed by the exact five-byte trailer 00 00 00 00 00 or 00 00 00 01 00."
+note = "Offsets are relative to the parameter header through the compact expression length. The variable expression is followed by the exact five-byte trailer 00 00 00 00 00 or 00 00 00 01 00."
 
 [[record.field]]
 name = "indexed_header"
