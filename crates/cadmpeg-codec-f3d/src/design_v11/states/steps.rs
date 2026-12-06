@@ -14,6 +14,7 @@ use cadmpeg_ir::schema::ArenaRecord;
 use cadmpeg_ir::unknown::UnknownRecord;
 
 use crate::decode::geometry_admission::Note;
+use crate::history::stored_states::patch::{Candidates, DirtyArenas};
 use crate::history::stored_states::{Sink, StateRecords, Want};
 
 /// What the evaluations use of one state of a history.
@@ -66,14 +67,14 @@ pub(super) struct Stepper<'c> {
     /// The targets, the first one first, with no target equal to the one
     /// before it.
     targets: Vec<Option<Want>>,
-    /// The head state id of the history.
-    head: Option<i64>,
     current: &'c Topology,
     /// The ids of the named entities of the current state.
     names: &'c HashSet<&'c str>,
     /// The number of later targets that each wanted state is.
     uses: BTreeMap<Want, usize>,
     head_records: Topology,
+    /// The sequence number of the head's records.
+    head_sequence: u64,
     empty: Topology,
     versions: Versions<'c>,
     /// The record ids of the head differ from those of `space` in the
@@ -89,7 +90,8 @@ pub(super) struct Stepper<'c> {
 }
 
 impl Sink for Stepper<'_> {
-    fn head(&mut self, records: Topology) {
+    fn head(&mut self, records: Topology, sequence: u64) {
+        self.head_sequence = sequence;
         self.differs = super::ids(&records, None) != super::ids(self.current, Some(self.space));
         self.versions = Versions::new(&records, self.current);
         self.previous.1 = Held::Head;
@@ -108,11 +110,10 @@ impl Sink for Stepper<'_> {
 }
 
 impl<'c> Stepper<'c> {
-    /// A stepper along `targets` of a history whose head is `head` and whose
-    /// record ids begin with `space`.
+    /// A stepper along `targets` of a history whose record ids begin with
+    /// `space`. The first target is the head of the history.
     pub(super) fn new(
         targets: Vec<Option<Want>>,
-        head: Option<i64>,
         current: &'c Topology,
         names: &'c HashSet<&'c str>,
         space: &'c str,
@@ -124,11 +125,11 @@ impl<'c> Stepper<'c> {
         let first = targets.first().cloned().flatten();
         Self {
             targets,
-            head,
             current,
             names,
             uses,
             head_records: Topology::default(),
+            head_sequence: 0,
             empty: Topology::default(),
             versions: Versions::default(),
             differs: false,
@@ -161,7 +162,7 @@ impl<'c> Stepper<'c> {
             let target = target.clone();
             let next = match &target {
                 None => Held::Empty,
-                Some(want) if Some(want.state) == self.head && want.consumed.is_empty() => {
+                Some(want) if self.targets.first().and_then(Option::as_ref) == Some(want) => {
                     Held::Head
                 }
                 Some(want) => match self.pending.remove(want) {
@@ -174,14 +175,34 @@ impl<'c> Stepper<'c> {
                 },
             };
             let mut delta = StateDelta::default();
+            let dirty = self.dirty(&self.previous.1, &next);
             let stepped = step(
                 self.records(&self.previous.1),
                 self.records(&next),
                 &self.head_records,
                 self.current,
                 &self.versions,
+                dirty,
                 &mut delta,
             );
+            #[cfg(test)]
+            if dirty.is_some() {
+                let mut full = StateDelta::default();
+                let whole = step(
+                    self.records(&self.previous.1),
+                    self.records(&next),
+                    &self.head_records,
+                    self.current,
+                    &self.versions,
+                    None,
+                    &mut full,
+                );
+                assert_eq!(
+                    (&stepped, &delta),
+                    (&whole, &full),
+                    "a step over the dirty records differs from the step over all records"
+                );
+            }
             let change = match stepped {
                 Ok(()) => {
                     let source = match (&target, &next) {
@@ -213,6 +234,42 @@ impl<'c> Stepper<'c> {
             unknowns: state.unknowns.clone(),
             notes: state.notes.clone(),
         }
+    }
+
+    /// The sequence number of the records of `held`.
+    fn sequence(&self, held: &Held) -> Option<u64> {
+        match held {
+            Held::Empty => None,
+            Held::Head => Some(self.head_sequence),
+            Held::State(state) => Some(state.sequence),
+        }
+    }
+
+    /// The records of `before` and `after` that may differ, where one of
+    /// them was decoded right after the other: the candidates of `after`
+    /// first.
+    fn dirty<'h>(&self, before: &'h Held, after: &'h Held) -> Option<Dirty<'h>> {
+        if let Held::State(state) = after {
+            if let Some(dirty) = &state.dirty {
+                if Some(dirty.prior) == self.sequence(before) {
+                    return Some(Dirty {
+                        arenas: &dirty.arenas,
+                        after_here: true,
+                    });
+                }
+            }
+        }
+        if let Held::State(state) = before {
+            if let Some(dirty) = &state.dirty {
+                if Some(dirty.prior) == self.sequence(after) {
+                    return Some(Dirty {
+                        arenas: &dirty.arenas,
+                        after_here: false,
+                    });
+                }
+            }
+        }
+        None
     }
 
     fn records<'h>(&'h self, held: &'h Held) -> &'h Topology {
@@ -292,11 +349,39 @@ fn version<'t, R: ArenaRecord + PartialEq>(
     }
 }
 
+/// The records of two states, one decoded right after the other, that may
+/// differ: each other record of either state has an equal record with its
+/// id in the other.
+#[derive(Clone, Copy)]
+pub(super) struct Dirty<'d> {
+    pub(super) arenas: &'d DirtyArenas,
+    /// Whether the candidates `here` are those of the state stepped into.
+    pub(super) after_here: bool,
+}
+
+/// The records of `arena` at `at`, or all of them.
+fn at<'r, R>(arena: &'r [R], at: Option<&[usize]>) -> Vec<&'r R> {
+    match at {
+        Some(at) => at.iter().map(|&at| &arena[at]).collect(),
+        None => arena.iter().collect(),
+    }
+}
+
+/// The candidate positions of the states stepped from and into.
+fn sides(candidates: &Candidates, after_here: bool) -> (&[usize], &[usize]) {
+    if after_here {
+        (&candidates.there, &candidates.here)
+    } else {
+        (&candidates.here, &candidates.there)
+    }
+}
+
 /// Adds to `delta` the change from the state `before` to the state `after`
 /// of one blob: each record of `after` that `before` does not hold as it is,
 /// and the removal of each record of `before` that `after` does not hold. A
 /// record that the blob's head holds as it is takes the current geometry's
-/// version. The error names a procedural construction of the change whose
+/// version. Where `dirty` names the records that may differ, only those are
+/// compared. The error names a procedural construction of the change whose
 /// owner `after` does not state.
 pub(super) fn step(
     before: &Topology,
@@ -304,15 +389,25 @@ pub(super) fn step(
     head: &Topology,
     current: &Topology,
     versions: &Versions<'_>,
+    dirty: Option<Dirty<'_>>,
     delta: &mut StateDelta,
 ) -> Result<(), String> {
     macro_rules! diff {
         ($($field:ident $arm:ident),*) => {$({
-            let earlier = before.$field.iter()
-                .map(|record| (record.record_identity(), record))
+            let (from, into) = match dirty {
+                Some(dirty) => {
+                    let (from, into) = sides(&dirty.arenas.$field, dirty.after_here);
+                    (Some(from), Some(into))
+                }
+                None => (None, None),
+            };
+            let before_records = at(&before.$field, from);
+            let after_records = at(&after.$field, into);
+            let earlier = before_records.iter()
+                .map(|record| (record.record_identity(), *record))
                 .collect::<HashMap<_, _>>();
             let mut kept = HashSet::new();
-            for record in &after.$field {
+            for record in after_records {
                 let id = record.record_identity();
                 kept.insert(id);
                 if earlier.get(id) == Some(&record) {
@@ -321,7 +416,7 @@ pub(super) fn step(
                 let value = version(record, &versions.$field, &head.$field, &current.$field);
                 delta.records.$field.push(value.clone());
             }
-            for record in &before.$field {
+            for record in before_records {
                 if !kept.contains(record.record_identity()) {
                     delta.removed.push(RecordRef::$arm(record.id.clone()));
                 }

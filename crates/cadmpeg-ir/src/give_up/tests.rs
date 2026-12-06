@@ -10,6 +10,7 @@ use cadmpeg_core::json;
 
 mod lost_pmi;
 mod lost_product_members;
+mod release_lost_ids;
 
 use super::{give_up, release_lost, take, Arena, References, Released, Seed};
 use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};

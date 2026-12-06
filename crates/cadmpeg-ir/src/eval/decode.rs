@@ -337,8 +337,13 @@ pub fn pcurve_uv<'ctx, 'arena: 'ctx>(
     let result = FiniteReal::new(parameter)
         .ok_or(EvaluationFailure::NoValue)
         .and_then(|parameter| {
-            let evaluated = super::pcurve_uv_differential(&scratch, geometry, parameter)
-                .ok_or(EvaluationFailure::NoValue)?;
+            let evaluated = super::pcurve_uv_differential(
+                &scratch,
+                geometry,
+                parameter,
+                super::PcurveOrder::Point,
+            )
+            .ok_or(EvaluationFailure::NoValue)?;
             if let Some(refusal) = evaluated.refusal {
                 return Err(refusal.into());
             }

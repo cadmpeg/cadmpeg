@@ -22,6 +22,7 @@ use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::PcurveUse;
 
+use crate::budget::Reusable;
 use crate::canonical::curve::CurveChart;
 use crate::canonical::surface::Chart;
 use crate::context::Eval;
@@ -48,22 +49,32 @@ pub(crate) struct Span<'ir> {
 impl Span<'_> {
     /// The parameter-plane point at `t`.
     pub(crate) fn uv(&self, eval: &Eval<'_, '_>, t: f64) -> Measure<[f64; 2]> {
+        let call = Reusable::PcurvePoint(self.address(), t.to_bits());
         let point = eval
             .work
-            .evaluate(eval.ctx, |admission| pcurve_uv(admission, self.geometry, t))?
+            .evaluate_reusable(eval.ctx, call, |admission| {
+                pcurve_uv(admission, self.geometry, t)
+            })?
             .get();
         Ok([point.u, point.v])
     }
 
     /// The parameter-plane velocity at `t`.
     pub(crate) fn duv(&self, eval: &Eval<'_, '_>, t: f64) -> Measure<[f64; 2]> {
+        let call = Reusable::PcurveTangent(self.address(), t.to_bits());
         let tangent = eval
             .work
-            .evaluate(eval.ctx, |admission| {
+            .evaluate_reusable(eval.ctx, call, |admission| {
                 pcurve_tangent(admission, self.geometry, t)
             })?
             .get();
         Ok([tangent.u, tangent.v])
+    }
+
+    /// The address of the pcurve geometry, which names it while the item
+    /// slice that keeps its evaluations lives.
+    fn address(&self) -> usize {
+        std::ptr::from_ref(self.geometry).addr()
     }
 
     /// Breakpoints of the pcurve strictly inside the span.
