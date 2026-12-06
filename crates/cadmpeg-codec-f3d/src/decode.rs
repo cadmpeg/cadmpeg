@@ -15,6 +15,7 @@
     test,
     allow(clippy::default_trait_access, clippy::field_reassign_with_default)
 )]
+mod cam;
 
 use cadmpeg_core::decode::u64_from_index;
 
@@ -3995,6 +3996,7 @@ fn decode_result(
         admitted_entities,
         "admit F3D entities",
     )?;
+    cam::capture(ctx, scan, &mut ir)?;
     report.losses.extend(saved_free_edge_bodies_loss(&ir));
     let mut source_fidelity = cadmpeg_ir::SourceFidelity::with_annotations(
         retained.annotations,
