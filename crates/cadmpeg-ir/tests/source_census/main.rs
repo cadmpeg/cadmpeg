@@ -318,7 +318,21 @@ fn every_hand_written_deserialize_refuses_a_null_spelling() {
     );
 }
 
-/// Records the name of every `Option` field of the type named `name` in
+/// Whether serde never reads `field` from input (`skip` or
+/// `skip_deserializing`): no input can spell it, so `null` cannot either.
+fn never_deserialized(field: &syn::Field) -> bool {
+    field.attrs.iter().any(|attr| {
+        attr.path().is_ident("serde")
+            && attr.meta.require_list().is_ok_and(|list| {
+                list.tokens
+                    .to_string()
+                    .split(',')
+                    .any(|item| matches!(item.trim(), "skip" | "skip_deserializing"))
+            })
+    })
+}
+
+/// Records the name of every `Option` field that serde reads of the type named `name` in
 /// module `scope` of `relative`, recursing into inline modules. A field whose
 /// optionality the census cannot read is recorded with the reason, which no
 /// listed guard site matches.
@@ -337,6 +351,9 @@ fn declared_optional_fields(
     };
     let record = |fields: &syn::Fields, generics: &syn::Generics, found: &mut Vec<String>| {
         for field in fields {
+            if never_deserialized(field) {
+                continue;
+            }
             let field_name = field
                 .ident
                 .as_ref()
