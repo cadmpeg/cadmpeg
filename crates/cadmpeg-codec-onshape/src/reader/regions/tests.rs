@@ -591,3 +591,46 @@ fn a_shifted_biquadratic_keeps_its_four_roots() {
     }
     assert_eq!(roots.len(), 4);
 }
+
+/// Residual bound of a normalized conic equation `|n|^2 - 1` at an
+/// intersection point; the carriers are exact closed forms.
+const EPS_CONIC_RESIDUAL: f64 = 1e-12;
+
+#[test]
+fn rotated_ellipse_carriers_have_all_four_closed_form_intersections() {
+    for scale in [1.0, 10.0, 1000.0] {
+        let ellipse = |angle: f64| {
+            edge(
+                "ellipse",
+                json!({"kind":"ellipse","center":{"u":0.0,"v":0.0},
+                "major_radius":3.0 * scale,"minor_radius":scale,"major_angle":angle}),
+            )
+        };
+        let a = ellipse(0.0);
+        let b = ellipse(0.4);
+        let points = intersections(&a, &b).unwrap();
+        assert_eq!(points.len(), 4, "{points:?}");
+        for point in points {
+            for conic in [a.conic().unwrap().unwrap(), b.conic().unwrap().unwrap()] {
+                let normalized = conic.normalize(point);
+                assert!((dot(normalized, normalized) - 1.0).abs() < EPS_CONIC_RESIDUAL);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_stored_tangent_claim_cannot_hide_a_normal_gap_behind_line_length() {
+    let circle = edge(
+        "circle",
+        json!({"kind":"circle","center":{"u":0.0,"v":0.0},"radius":1.0}),
+    );
+    let mut line = edge(
+        "line",
+        json!({"kind":"line","start":{"u":-1e12,"v":10.0},"end":{"u":1e12,"v":10.0}}),
+    );
+    line.tangent_peers.insert(circle.id.clone());
+    assert!(intersections(&line, &circle)
+        .unwrap_err()
+        .contains("contradicts"));
+}

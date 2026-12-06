@@ -289,6 +289,9 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
         })
         .unwrap_or_else(|| reader.unread_picks("the path of a sweep"));
     reader.unread("the orientation and the twist of a sweep");
+    if reader.record.input_class.is_some() {
+        reader.out.sweep_options.push(reader.feature.id.clone());
+    }
     let joined = objects.joined_sweeps.contains(&reader.record.id);
     let generated = matches!(section, SweepSection::Generated { .. });
     let class = reader.record.input_class.as_deref().unwrap_or_default();
