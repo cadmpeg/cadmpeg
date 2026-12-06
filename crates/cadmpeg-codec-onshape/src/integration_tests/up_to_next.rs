@@ -319,3 +319,53 @@ fn up_to_next_refuses_a_narrow_recess_and_an_uncovered_profile_interior() {
         crate::test_support::review::validate(result);
     }
 }
+
+/// The `UP_TO_NEXT` bundle whose profile sketch is one full circle in the box's footprint plane.
+fn up_to_next_circle(center: [f64; 2], radius: f64) -> Vec<u8> {
+    changed(&up_to_next("REMOVE", None), |path, value| {
+        if path.ends_with("features.json") {
+            value["features"][0]["constraints"] = json!([]);
+            value["features"][0]["entities"] = json!([
+                {"btType": "BTMSketchCurve-4", "entityId": "circle", "geometry": {"btType": "BTCurveGeometryCircle-115",
+                    "xCenter": center[0], "yCenter": center[1], "radius": radius, "xDir": 1.0, "yDir": 0.0, "clockwise": false}}
+            ]);
+        }
+    })
+}
+
+#[test]
+fn up_to_next_ends_on_the_first_face_a_circular_profile_lies_on() {
+    // The disk of radius 0.004 about the middle of the 0.02 by 0.01 top face lies inside it.
+    let bytes = up_to_next_circle([0.01, 0.005], 0.004);
+    let (model, report) = read(&bytes).unwrap();
+    assert_eq!(
+        design_kinds(&model),
+        ["sketch", "extrude", "extrude"],
+        "{:?}",
+        report.losses()
+    );
+    let operation = crate::test_support::review::design_operation(&model.ir, "toNext");
+    assert_eq!(operation["value"]["span"]["end"]["kind"], "next");
+    assert!(
+        !report
+            .losses()
+            .iter()
+            .any(|loss| loss.code.as_deref() == Some("onshape/history.not-supported")),
+        "{:?}",
+        report.losses()
+    );
+}
+
+#[test]
+fn up_to_next_refuses_a_circular_profile_that_leaves_the_face() {
+    // The disk reaches past the 0.01 wide top face on both sides.
+    stopped_with(
+        &up_to_next_circle([0.01, 0.005], 0.006),
+        "exact coverage and first intersection",
+    );
+    // The disk lies beside the box.
+    stopped_with(
+        &up_to_next_circle([0.03, 0.005], 0.004),
+        "exact coverage and first intersection",
+    );
+}

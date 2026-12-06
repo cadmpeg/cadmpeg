@@ -74,14 +74,51 @@ fn scalar(offset: u64, role: FeatureInputScalarRole) -> FeatureInputScalar {
         feature_ref: Some("sketch".into()),
         ordinal: 0,
         offset,
-        object_id: 1,
+        object_id: Some(1),
         name: "dimension".into(),
-        value: cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite test scalar"),
+        value: Some(cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite test scalar")),
         role,
         operands,
         archive_class: None,
         archive_object_id: None,
     }
+}
+
+#[test]
+fn an_unread_cell_cannot_drive_a_distance_relation() {
+    use crate::records::relation_scalars::RelationScalars;
+    use crate::records::FeatureInputRelationInstance;
+    let display = scalar(10, FeatureInputScalarRole::Display);
+    let mut driver = scalar(20, FeatureInputScalarRole::Driving);
+    driver.operands.clear();
+    driver.value = None;
+    let mut lane = lane(Vec::new(), vec![display.clone(), driver]);
+    lane.names.push(FeatureInputName {
+        id: "dimension".into(),
+        parent: "lane".into(),
+        ordinal: 0,
+        offset: 0,
+        value: "D3".into(),
+        object_id: None,
+    });
+    let relation = FeatureInputRelationInstance {
+        id: "relation".into(),
+        parent: "lane".into(),
+        ordinal: 0,
+        offset: 10,
+        family: FeatureInputRelationFamily::LineLineDistance,
+        class_ref: "class".into(),
+        feature_ref: "sketch".into(),
+        scalars: RelationScalars::from_refs(vec![display.id.clone()], None, Some(display.id))
+            .unwrap(),
+        operands: Vec::new(),
+    };
+    let mut relations = [relation];
+    super::bind_detached_relation_drivers(&mut relations, &lane).unwrap();
+    assert!(relations[0].parameter_scalar_ref().is_none());
+    lane.scalars[1].value = Some(cadmpeg_ir::scalar::FiniteReal::new(0.018).unwrap());
+    super::bind_detached_relation_drivers(&mut relations, &lane).unwrap();
+    assert_eq!(relations[0].parameter_scalar_ref(), Some("scalar-20"));
 }
 
 #[test]
@@ -103,9 +140,10 @@ fn relation_operand_index_matches_the_linear_lookups() {
             .map(|offset| {
                 let mut scalar = scalar(offset, FeatureInputScalarRole::Driving);
                 scalar.id = format!("scalar-{}", next(60));
-                scalar.value =
+                scalar.value = Some(
                     cadmpeg_ir::scalar::FiniteReal::new(f64::from(u32::try_from(offset).unwrap()))
-                        .unwrap();
+                        .unwrap(),
+                );
                 scalar
             })
             .collect();
@@ -125,7 +163,7 @@ fn relation_operand_index_matches_the_linear_lookups() {
                 lane.scalars
                     .iter()
                     .find(|scalar| scalar.id == id)
-                    .map(|scalar| scalar.value)
+                    .and_then(|scalar| scalar.value)
             );
         }
         for feature in features {
@@ -292,9 +330,9 @@ fn circle_scalar(
         feature_ref: Some("sketch".into()),
         ordinal: 0,
         offset,
-        object_id: 1,
+        object_id: Some(1),
         name: name.into(),
-        value: cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite test scalar"),
+        value: Some(cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite test scalar")),
         role,
         operands: vec![FeatureInputOperand {
             offset: offset + 1,
@@ -1575,7 +1613,7 @@ fn dynamic_scalar(
     value: f64,
 ) -> FeatureInputScalar {
     let mut scalar = scalar(offset, FeatureInputScalarRole::Driving);
-    scalar.value = cadmpeg_ir::scalar::FiniteReal::new(value).expect("finite test scalar");
+    scalar.value = Some(cadmpeg_ir::scalar::FiniteReal::new(value).expect("finite test scalar"));
 
     scalar.operands = indices
         .iter()

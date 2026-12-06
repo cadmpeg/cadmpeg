@@ -2,8 +2,8 @@ use crate::layout::{
     sheet_metal_contour_expanded_prefix as expanded, sheet_metal_contour_short_prefix as short,
 };
 use crate::records::identity::Located;
-use cadmpeg_ir::features::geometry::FeatureDirection3;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
+use cadmpeg_ir::units::NonzeroVector3;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -54,7 +54,7 @@ pub(crate) struct DesignContourTravel {
     pub(crate) owner: Located<u32>,
     #[serde(default)]
     pub(crate) owner_role_assumed: bool,
-    pub(crate) direction: Located<FeatureDirection3>,
+    pub(crate) direction: Located<NonzeroVector3>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

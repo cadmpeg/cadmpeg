@@ -24,7 +24,7 @@ fn controller_1wire_rgbw_corpus_decode() {
 
 fn controller_manifest_feature_families_and_closed_bodies(decoded: &DecodeResult) {
     let ir = decoded.ir();
-    let validation = cadmpeg_ir::validate_neutral(ir, decoded.report().losses.clone()).unwrap();
+    let validation = cadmpeg_ir::validate_neutral(ir).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     assert!(ir.design.features.len() > 1);
     let operations = ir

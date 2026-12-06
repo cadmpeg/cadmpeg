@@ -120,7 +120,7 @@ impl<'a> DesignIndex<'a> {
                         found.extend(
                             mentioned_features(name)
                                 .into_iter()
-                                .map(crate::features::FeatureId::as_str),
+                                .map(crate::design::ids::FeatureId::as_str),
                         );
                     }
                 }

@@ -174,7 +174,7 @@ fn authored_assembly_keeps_prototypes_occurrences_and_joints() {
         .design
         .features
         .iter()
-        .find(|feature| feature.name.as_deref() == Some("RevoluteJoint"))
+        .find(|feature| crate::test_support::of_object(feature, "RevoluteJoint"))
         .expect("revolute joint");
     assert_eq!(feature.suppressed, Some(Dimension::Literal(false)));
     let FeatureOperation::Joint(joint) = &feature.definition.operation else {
@@ -216,7 +216,7 @@ fn authored_assembly_keeps_prototypes_occurrences_and_joints() {
         .design
         .features
         .iter()
-        .all(|feature| feature.name.as_deref() != Some("GroundBracket")));
+        .all(|feature| !crate::test_support::of_object(feature, "GroundBracket")));
     assert_eq!(
         decoded.ir().design.scopes[0]
             .occurrences

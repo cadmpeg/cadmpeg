@@ -714,11 +714,6 @@
           "stream": "Contents/Config-0-Partition",
           "tag": "00_11"
         },
-        "sldprt:brep:coedge#sphere-seam-face:0": {
-          "offset": 0,
-          "stream": "Contents/Config-0-Partition",
-          "tag": "derived_sphere_seam"
-        },
         "sldprt:brep:curve#70": {
           "offset": 99,
           "stream": "Contents/Config-0-Partition",
@@ -733,11 +728,6 @@
           "offset": 297,
           "stream": "Contents/Config-0-Partition",
           "tag": "compact_curve"
-        },
-        "sldprt:brep:curve#sphere-seam-face:0": {
-          "offset": 0,
-          "stream": "Contents/Config-0-Partition",
-          "tag": "derived_sphere_seam"
         },
         "sldprt:brep:edge#40": {
           "offset": 520,
@@ -754,11 +744,6 @@
           "stream": "Contents/Config-0-Partition",
           "tag": "00_10"
         },
-        "sldprt:brep:edge#sphere-seam-face:0": {
-          "offset": 0,
-          "stream": "Contents/Config-0-Partition",
-          "tag": "derived_sphere_seam"
-        },
         "sldprt:brep:face#10": {
           "offset": 396,
           "stream": "Contents/Config-0-Partition",
@@ -768,26 +753,6 @@
           "offset": 435,
           "stream": "Contents/Config-0-Partition",
           "tag": "00_0f"
-        },
-        "sldprt:brep:pcurve#sphere-seam-face:0": {
-          "offset": 0,
-          "stream": "Contents/Config-0-Partition",
-          "tag": "derived_sphere_seam"
-        },
-        "sldprt:brep:pcurve#sphere:30": {
-          "offset": 0,
-          "stream": "Contents/Config-0-Partition",
-          "tag": "derived_spherical_pcurve"
-        },
-        "sldprt:brep:pcurve#sphere:31": {
-          "offset": 0,
-          "stream": "Contents/Config-0-Partition",
-          "tag": "derived_spherical_pcurve"
-        },
-        "sldprt:brep:pcurve#sphere:32": {
-          "offset": 0,
-          "stream": "Contents/Config-0-Partition",
-          "tag": "derived_spherical_pcurve"
         },
         "sldprt:brep:point#60": {
           "offset": 700,

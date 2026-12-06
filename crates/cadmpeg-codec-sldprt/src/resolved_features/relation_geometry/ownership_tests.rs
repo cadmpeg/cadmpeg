@@ -10,7 +10,7 @@ use crate::records::{
     FeatureInputLane, FeatureInputName, FeatureInputRelationFamily, FeatureInputRelationInstance,
     FeatureInputScalar, FeatureInputScalarRole,
 };
-use cadmpeg_ir::features::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use std::collections::{BTreeMap, HashMap};
 
 pub(super) fn relation_lane() -> FeatureInputLane {
@@ -75,9 +75,9 @@ fn indexed_relation_lookups_match_the_linear_scans() {
                 feature_ref: None,
                 ordinal,
                 offset: u64::from(ordinal),
-                object_id: 1,
+                object_id: Some(1),
                 name: format!("name-{}", next(5)),
-                value: cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite test scalar"),
+                value: Some(cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite test scalar")),
                 role: FeatureInputScalarRole::Display,
                 operands: Vec::new(),
                 archive_class: None,

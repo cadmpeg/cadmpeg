@@ -36,9 +36,9 @@ use cadmpeg_ir::design::edit::{cache_value, evaluate, kind_value};
 use cadmpeg_ir::design::expr::{
     Expression, ExpressionDialect, ExpressionToken, Neutral, Node, UnaryOp,
 };
+use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::units::Unit;
-use cadmpeg_ir::features::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::products::ProductDefinition;
@@ -184,13 +184,13 @@ pub(crate) fn project(
         (
             F3dLossCode::ConfigurationReferencedDesignUnscoped,
             unscoped.len(),
-            "configuration row(s) of documents with no design scope of their own stay v10 configurations",
+            "configuration row(s) of documents with no design scope of their own are not stated in the design",
             unscoped.join(" "),
         ),
         (
             F3dLossCode::ConfigurationScopeWithoutActiveRow,
             inactive.len(),
-            "configuration row(s) of scopes whose active row does not resolve stay v10 configurations",
+            "configuration row(s) of scopes whose active row does not resolve are not stated in the design",
             inactive.join(" "),
         ),
         (

@@ -1207,16 +1207,14 @@ fn opposite_reference_caps_select_one_round_envelope_axis() {
         crate::reference::ReferenceCircle::try_new(
             entity_id,
             crate::reference::ReferenceCircleCenter::Stored(
-                cadmpeg_ir::features::geometry::FinitePoint3::new(center.into())
-                    .expect("finite circle center"),
+                cadmpeg_ir::units::FinitePoint3::new(center.into()).expect("finite circle center"),
             ),
             cadmpeg_ir::scalar::PositiveLength::new(2.0).expect("positive radius"),
             cadmpeg_ir::units::UnitVector3::new(cadmpeg_ir::math::Vector3::from(axis))
                 .expect("unit axis"),
             [
-                cadmpeg_ir::features::geometry::FinitePoint3::new(start.into())
-                    .expect("finite start"),
-                cadmpeg_ir::features::geometry::FinitePoint3::new(end.into()).expect("finite end"),
+                cadmpeg_ir::units::FinitePoint3::new(start.into()).expect("finite start"),
+                cadmpeg_ir::units::FinitePoint3::new(end.into()).expect("finite end"),
             ],
             0,
         )
@@ -1259,16 +1257,14 @@ fn coaxial_reference_circles_define_a_cylinder_frame() {
         crate::reference::ReferenceCircle::try_new(
             entity_id,
             crate::reference::ReferenceCircleCenter::Stored(
-                cadmpeg_ir::features::geometry::FinitePoint3::new(center.into())
-                    .expect("finite center"),
+                cadmpeg_ir::units::FinitePoint3::new(center.into()).expect("finite center"),
             ),
             cadmpeg_ir::scalar::PositiveLength::new(2.0).expect("positive radius"),
             cadmpeg_ir::units::UnitVector3::new(cadmpeg_ir::math::Vector3::from(axis))
                 .expect("unit axis"),
             [
-                cadmpeg_ir::features::geometry::FinitePoint3::new(start.into())
-                    .expect("finite start"),
-                cadmpeg_ir::features::geometry::FinitePoint3::new(
+                cadmpeg_ir::units::FinitePoint3::new(start.into()).expect("finite start"),
+                cadmpeg_ir::units::FinitePoint3::new(
                     std::array::from_fn::<_, 3, _>(|lane| 2.0 * center[lane] - start[lane]).into(),
                 )
                 .expect("on-circle end"),
@@ -1301,9 +1297,8 @@ fn coaxial_reference_circles_define_a_cylinder_frame() {
         cadmpeg_ir::scalar::PositiveLength::new(1.0).expect("positive radius"),
         second.axis(),
         [
-            cadmpeg_ir::features::geometry::FinitePoint3::new([2.0, 5.0, 4.0].into())
-                .expect("start"),
-            cadmpeg_ir::features::geometry::FinitePoint3::new([4.0, 5.0, 4.0].into()).expect("end"),
+            cadmpeg_ir::units::FinitePoint3::new([2.0, 5.0, 4.0].into()).expect("start"),
+            cadmpeg_ir::units::FinitePoint3::new([4.0, 5.0, 4.0].into()).expect("end"),
         ],
         second.offset,
     )
