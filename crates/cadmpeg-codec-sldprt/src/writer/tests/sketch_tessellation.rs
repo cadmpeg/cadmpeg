@@ -28,6 +28,9 @@ use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
 
+const EPS_VALUE: f64 = 1.0e-12;
+const EPS_PARAMETER: f64 = 1.0e-12;
+
 const EPS_SKETCH_ANGLE: f64 = 1.0e-12;
 
 use cadmpeg_ir::codec::write::EncodeInput;
@@ -161,7 +164,7 @@ fn semantic_writer_applies_line_sketch_edits() {
             _ => None,
         })
         .flatten()
-        .filter(|value| (*value - 1.0).abs() < 1.0e-12)
+        .filter(|value| (*value - 1.0).abs() < EPS_VALUE)
         .count();
     assert_eq!(edited, 2);
 }
@@ -217,7 +220,7 @@ fn semantic_writer_applies_compressed_line_sketch_edits() {
             _ => None,
         })
         .flatten()
-        .filter(|value| (*value - 2.0).abs() < 1.0e-12)
+        .filter(|value| (*value - 2.0).abs() < EPS_VALUE)
         .count();
     assert_eq!(edited, 2);
 }
@@ -461,7 +464,7 @@ fn semantic_writer_applies_rational_and_non_rational_sketch_nurbs_edits() {
     assert_eq!(splines.len(), 2);
     assert!(splines
         .iter()
-        .all(|(points, _)| (points[1].get().v - 1250.0).abs() < 1.0e-12));
+        .all(|(points, _)| (points[1].get().v - 1250.0).abs() < EPS_PARAMETER));
     assert!(splines
         .iter()
         .any(|(_, weights)| *weights == Some(vec![1.0, 0.75, 1.0])));

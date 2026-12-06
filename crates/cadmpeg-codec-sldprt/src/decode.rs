@@ -2392,6 +2392,7 @@ fn build_ir(
         &lanes,
         &walked_patterns,
     )?;
+    crate::resolved_features::walked_profiles::bind(&mut histories, &lanes, &exact_profiles.inputs);
     let linear = ir.tolerances.linear;
     pmi_losses.extend(crate::resolved_features::bindings::bind_scalar_operands(
         ctx, &histories, &mut lanes, linear,
@@ -2775,6 +2776,18 @@ fn build_ir(
         ctx,
         ir.native.namespace_mut(cadmpeg_ir::codec_id!("sldprt")),
     )?;
+    let mut appearance_ids = ir
+        .model
+        .appearances
+        .iter()
+        .map(|row| row.id.clone())
+        .collect::<HashSet<_>>();
+    let mut binding_ids = ir
+        .model
+        .appearance_bindings
+        .iter()
+        .map(|row| row.id.clone())
+        .collect::<HashSet<_>>();
     for owned_face_color in brep.face_colors {
         let annotation_source = &owned_face_color.source_stream;
         let site = owned_face_color.site_key.as_deref().or_else(|| {
@@ -2805,12 +2818,7 @@ fn build_ir(
             "00_53_color",
             Exactness::ByteExact,
         )?;
-        if !ir
-            .model
-            .appearances
-            .iter()
-            .any(|appearance| appearance.id == id)
-        {
+        if appearance_ids.insert(id.clone()) {
             ir.model.appearances.push(Appearance {
                 id: id.clone(),
                 name: None,
@@ -2838,12 +2846,7 @@ fn build_ir(
                     "SLDPRT colour target is not an identity: {error}"
                 ))
             })?;
-            if !ir
-                .model
-                .appearance_bindings
-                .iter()
-                .any(|binding| binding.id == binding_id)
-            {
+            if binding_ids.insert(binding_id.clone()) {
                 ir.model.appearance_bindings.push(AppearanceBinding {
                     id: binding_id,
                     target: AppearanceTarget::Face(target).into(),

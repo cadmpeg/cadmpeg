@@ -164,7 +164,14 @@ fn line_reference_tail_axes(
                     == Some(CLASS_MARKER)
                     || View::u16_le_at(payload, tail + record_tail::LEN)
                         .is_some_and(is_class_token));
-            if !zero_gap || !terminated {
+            let addressed_gap = gap == 32
+                && handle_count == 3
+                && payload.get(handles_end..handles_end + 4) == Some(&[0; 4])
+                && View::u32_le_at(payload, handles_end + 4).is_some_and(|address| address != 0)
+                && payload.get(handles_end + 8..handles_end + 20) == Some(&[0; 12])
+                && payload.get(handles_end + 20..handles_end + 24) == Some(&[0xff; 4])
+                && payload.get(handles_end + 24..tail) == Some(&[0; 8]);
+            if !(zero_gap || addressed_gap) || !terminated {
                 continue;
             }
             if let Some(axis) = line_reference_tail_axis(payload, tail) {
@@ -1936,3 +1943,6 @@ fn bounded_profile_axis_coordinates(
 
 #[cfg(test)]
 mod axes_tests;
+
+#[cfg(test)]
+mod addressed_reference_tests;

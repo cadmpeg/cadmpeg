@@ -12,6 +12,8 @@ use cadmpeg_measure::{MeasureInput, MeasureOptions, Measurer, Selection};
 
 use crate::test_support::nist::{ftc_06, ftc_08};
 
+const EPS_MASS_PROPERTY: f64 = 1.0e-8;
+
 fn findings(ir: &CadIr) -> Vec<Finding> {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let findings = cadmpeg_measure::declared_findings(&ctx, ir, MeasureOptions::default())
@@ -115,11 +117,11 @@ fn assert_volume(measure: &DeclaredMeasure, value: f64, precision: f64) {
     let DeclaredQuantity::Volume { value: actual } = &measure.quantity else {
         panic!("volume declaration")
     };
-    assert_close(actual.get(), value, 1.0e-8);
+    assert_close(actual.get(), value, EPS_MASS_PROPERTY);
     assert_close(
         measure.precision.expect("source precision").get(),
         precision,
-        1.0e-8,
+        EPS_MASS_PROPERTY,
     );
 }
 
@@ -127,11 +129,11 @@ fn assert_area(measure: &DeclaredMeasure, value: f64, precision: f64) {
     let DeclaredQuantity::SolidArea { value: actual } = &measure.quantity else {
         panic!("solid-area declaration")
     };
-    assert_close(actual.get(), value, 1.0e-8);
+    assert_close(actual.get(), value, EPS_MASS_PROPERTY);
     assert_close(
         measure.precision.expect("source precision").get(),
         precision,
-        1.0e-8,
+        EPS_MASS_PROPERTY,
     );
 }
 
