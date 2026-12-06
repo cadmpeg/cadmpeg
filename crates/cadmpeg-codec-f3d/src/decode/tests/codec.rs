@@ -801,10 +801,19 @@ fn decode_does_not_use_a_sibling_brep_for_a_brep_less_design_asset() {
         )
         .unwrap();
     assert!(decoded.ir().geometry.bodies.is_empty());
-    assert!(decoded.report().losses.iter().any(|loss| {
-        loss.code == F3dLossCode::MissingGeometryStream.kind()
-            && loss.message == "no ASM BREP stream (.smb/.smbh) was found in the container"
-    }));
+    let missing = decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == F3dLossCode::MissingGeometryStream.kind())
+        .map(|loss| loss.message.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(missing.len(), 1, "{:#?}", decoded.report().losses);
+    assert!(
+        missing[0].contains("selected Design asset declares no ASM BREP stream"),
+        "{}",
+        missing[0]
+    );
 }
 
 #[test]
