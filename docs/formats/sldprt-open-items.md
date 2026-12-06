@@ -1557,6 +1557,54 @@ The other axis-parallel support frames include the frames of those families whos
 
 **Need.** For each edit kind that the patch refuses, a write of the decoded source with that edit only and every other edit restored to its stored state, which shows whether the patch writes the other edits. A refusal that names the record which causes it lets the writer restore that record and write the rest.
 
+### EV-95. Attribute operation
+
+**Question.** How do attribute records bind their definition and values to a design target?
+
+**Known.** A Keywords feature can carry the `Attribute` type without a source identifier or a bound input class. Its native feature record retains its attributes and child content.
+
+**Need.** Create an attribute with one integer, real, and text field. Attach it to a face, change one field, and compare the Keywords records and input objects.
+
+### EV-96. Sketch picture operation
+
+**Question.** Which references complete the sketch picture placement and image binding?
+
+**Known.** The `moSketchBitmapData_c` object carries six f64 values, two pixel dimensions, a name, and checked constant words. The `moSketchBitmap_c` object links the feature to that data object; further references follow.
+
+**Need.** Insert a picture in a sketch. Change its origin, scale, angle, and image separately. Compare the data object and following references.
+
+### EV-97. Classless annotations container
+
+**Question.** Which stored relation identifies an annotations container without its native class?
+
+**Known.** The `moDetailCabinet_c` class identifies the annotations container. A Keywords `Annotations` type alone does not state that class or its child ownership.
+
+**Need.** Save a part with one annotation and one user folder. Change the annotation folder membership and compare the Keywords identifiers, native classes, and parent links.
+
+### EV-98. Weldment operation
+
+**Question.** Which records bind the weldment root to its members and settings?
+
+**Known.** The `moWeldmentFeature_c` record contains the common feature and checked u32 words `0` and `1`. Those words do not specify member profiles or member paths.
+
+**Need.** Create a weldment with one member. Change the member profile and path separately and compare the root and child records.
+
+### EV-99. Coincident operation
+
+**Question.** Which stored references and flags define the coincident feature operands?
+
+**Known.** A Keywords `Coincident` feature can bind to `moMateCoincident`. The type token does not specify the operand geometry, alignment, or coordinate frame.
+
+**Need.** Create a coincident relation between two planar faces. Reverse alignment, change one operand, and compare the operand references and flags.
+
+### EV-100. Imported reference surface operation
+
+**Question.** Which face and edge identities define the imported surface result?
+
+**Known.** The `moRefSurface_c` record contains face and edge identity-hop lists, a fixed byte region, and a `moPMarkRecord_c`. The lists do not establish a complete design operation without a result binding.
+
+**Need.** Create an imported surface with two faces. Change one source face and compare the identity hops, result-body binding, and mark record.
+
 ### EV-190. Linked sub-assembly storage
 
 **Question.** Which neutral storage form can retain the link to an unread sub-assembly and the child instances recorded by its parent?
