@@ -11147,10 +11147,54 @@ source = "spec"
 anchor = "one zero byte at tail offset `+56`"
 value = [0x0]
 
-[[record.code]]
-path = "crates/cadmpeg-codec-sldprt/src/resolved_features/axes.rs"
-contains = "let addressed_gap = gap == 32"
-note = "The three-handle addressed prefix also applies to moCompRefAxis_c references."
+[[record]]
+name = "revolution_line_reference_addressed_prefix"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/axes.rs"
+kind = "byte"
+section = "2"
+anchor = "A three-handle addressed prefix stores, relative to the end of the handles"
+size = 32
+endianness = "little"
+note = "Offsets begin at the end of the three handles; the axis tail follows at +32."
+
+[[record.field]]
+name = "zero_word"
+offset = 0
+type = "bytes[4]"
+source = "spec"
+anchor = "a zero u32 at +0"
+value = [0x0, 0x0, 0x0, 0x0]
+
+[[record.field]]
+name = "address"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "a nonzero stream address at +4"
+
+[[record.field]]
+name = "zero_run"
+offset = 8
+type = "bytes[12]"
+source = "spec"
+anchor = "twelve zero bytes at +8"
+value = [0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0]
+
+[[record.field]]
+name = "marker"
+offset = 20
+type = "bytes[4]"
+source = "spec"
+anchor = "four `ff` bytes at +20"
+value = [0xff, 0xff, 0xff, 0xff]
+
+[[record.field]]
+name = "zero_scalar"
+offset = 24
+type = "bytes[8]"
+source = "spec"
+anchor = "a zero f64 at +24"
+value = [0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0]
 
 [[record]]
 name = "axis_tail_version_15000_prefix"

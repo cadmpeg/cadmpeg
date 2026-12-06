@@ -857,7 +857,7 @@ A declared `moLineRef_w` variant stores the source cell at declaration offset `+
 
 A three-handle declared variant stores the source cell at declaration offset `+100`, followed by a zero u32, a nonzero variant u32, u32 value `1`, a zero u32, a nonzero stream address, 12 zero bytes, and three `c7 cf ff ff` handle words. One record layout stores a zero u32 after the handles and ten little-endian f64 values at declaration offset `+164`, three zero values and the tail. Another stores a zero u32, a nonzero stream address, 12 zero bytes, and `ff ff ff ff` after the handles, followed by eight little-endian f64 values at declaration offset `+184`.
 
-The three-handle addressed prefix also follows an `moCompRefAxis_c` reference. Relative to the end of the handles, it stores a zero u32 at +0, a nonzero stream address at +4, twelve zero bytes at +8, four `ff` bytes at +20, and a zero f64 at +24. The axis tail starts at +32. The reference source identifies an axis feature, independently of the profile source.
+A three-handle addressed prefix stores, relative to the end of the handles, a zero u32 at +0, a nonzero stream address at +4, twelve zero bytes at +8, four `ff` bytes at +20, and a zero f64 at +24. The axis tail starts at +32.
 
 An extended two-handle variant stores the source cell at declaration offset `+64`, followed by a zero u32, a nonzero variant u32, u32 value `1`, a zero u32, a nonzero stream address, 12 zero bytes, and two `c7 cf ff ff` handle words. Ten little-endian f64 values at declaration offset `+120` store three zero values and the tail.
 

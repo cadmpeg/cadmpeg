@@ -2667,6 +2667,38 @@ pub(crate) mod revolution_line_reference_record_tail {
     pub(crate) const ZERO_VALUE: [u8; 1] = [0x00];
 }
 
+/// Byte offsets for the `revolution_line_reference_addressed_prefix` record.
+///
+/// Spec §2. Record length 32 B.
+///
+/// ```text
+/// Offsets begin at the end of the three handles; the axis tail follows at +32.
+/// ```
+pub(crate) mod revolution_line_reference_addressed_prefix {
+    /// Record length in bytes. Spec §2.
+    pub(crate) const LEN: usize = 32;
+    /// Offset of `zero_word` (`bytes[4]`). Spec §2.
+    pub(crate) const ZERO_WORD: usize = 0;
+    /// Stated value of `zero_word` (`bytes[4]`). Spec §2.
+    pub(crate) const ZERO_WORD_VALUE: [u8; 4] = [0x00, 0x00, 0x00, 0x00];
+    /// Offset of `address` (`u32`, little-endian). Spec §2.
+    pub(crate) const ADDRESS: usize = 4;
+    /// Offset of `zero_run` (`bytes[12]`). Spec §2.
+    pub(crate) const ZERO_RUN: usize = 8;
+    /// Stated value of `zero_run` (`bytes[12]`). Spec §2.
+    pub(crate) const ZERO_RUN_VALUE: [u8; 12] = [
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    ];
+    /// Offset of `marker` (`bytes[4]`). Spec §2.
+    pub(crate) const MARKER: usize = 20;
+    /// Stated value of `marker` (`bytes[4]`). Spec §2.
+    pub(crate) const MARKER_VALUE: [u8; 4] = [0xff, 0xff, 0xff, 0xff];
+    /// Offset of `zero_scalar` (`bytes[8]`). Spec §2.
+    pub(crate) const ZERO_SCALAR: usize = 24;
+    /// Stated value of `zero_scalar` (`bytes[8]`). Spec §2.
+    pub(crate) const ZERO_SCALAR_VALUE: [u8; 8] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+}
+
 /// Byte offsets for the `axis_tail_version_15000_prefix` record.
 ///
 /// Spec §Extrusion feature objects. Record length 24 B.
