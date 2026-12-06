@@ -2559,31 +2559,23 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
                 extent: coil_discriminators
                     .as_ref()
                     .and_then(|fields| fields.extent),
-                section: coil_discriminators
-                    .as_ref()
-                    .map(|fields| match fields.section_offset {
+                section: coil_discriminators.as_ref().and_then(|fields| {
+                    let value = fields.section?;
+                    Some(match fields.section_offset {
                         Some(offset) => crate::records::identity::MaybeRecordedValue::Located(
-                            crate::records::identity::RecordedValue {
-                                value: fields.section,
-                                offset,
-                            },
+                            crate::records::identity::RecordedValue { value, offset },
                         ),
-                        None => {
-                            crate::records::identity::MaybeRecordedValue::Unlocated(fields.section)
-                        }
-                    }),
-                section_placement: coil_discriminators.as_ref().map(|fields| {
-                    match fields.section_placement_offset {
+                        None => crate::records::identity::MaybeRecordedValue::Unlocated(value),
+                    })
+                }),
+                section_placement: coil_discriminators.as_ref().and_then(|fields| {
+                    let value = fields.section_placement?;
+                    Some(match fields.section_placement_offset {
                         Some(offset) => crate::records::identity::MaybeRecordedValue::Located(
-                            crate::records::identity::RecordedValue {
-                                value: fields.section_placement,
-                                offset,
-                            },
+                            crate::records::identity::RecordedValue { value, offset },
                         ),
-                        None => crate::records::identity::MaybeRecordedValue::Unlocated(
-                            fields.section_placement,
-                        ),
-                    }
+                        None => crate::records::identity::MaybeRecordedValue::Unlocated(value),
+                    })
                 }),
                 clockwise: coil_discriminators.as_ref().map(|fields| {
                     match fields.clockwise_offset {
