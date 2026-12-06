@@ -29,7 +29,6 @@ fn encode_writes_a_model_of_free_analytic_surfaces_as_the_empty_file_and_names_t
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         },
         Surface {
             id: SurfaceId::mint("test:model:surface#cone").expect("identity grammar"),
@@ -45,7 +44,6 @@ fn encode_writes_a_model_of_free_analytic_surfaces_as_the_empty_file_and_names_t
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         },
         Surface {
             id: SurfaceId::mint("test:model:surface#sphere").expect("identity grammar"),
@@ -59,7 +57,6 @@ fn encode_writes_a_model_of_free_analytic_surfaces_as_the_empty_file_and_names_t
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         },
         Surface {
             id: SurfaceId::mint("test:model:surface#torus").expect("identity grammar"),
@@ -74,7 +71,6 @@ fn encode_writes_a_model_of_free_analytic_surfaces_as_the_empty_file_and_names_t
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         },
     ]);
 
@@ -127,7 +123,6 @@ fn a_free_analytic_surface_beside_brep_topology_is_withheld_and_named() {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
 
     let plan = plan_at(IgesVersion::V5_3, decoded.ir(), None)

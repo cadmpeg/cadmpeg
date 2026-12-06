@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::record_finding;
 use crate::document::CadIr;
-use crate::index::identities::{BorrowedIdentities, IdentitySet};
+use crate::index::identities::BorrowedIdentities;
 use crate::index::{ModelIndex, StandardIndex};
 use crate::presentation::PresentationItem;
 use crate::report::{
@@ -15,61 +15,6 @@ use crate::report::{
 
 pub(super) fn check_presentation(ids: &ModelIndex<'_>, findings: &mut Vec<Finding>) {
     let ir: &CadIr = ids.ir();
-    let all_ids: &dyn IdentitySet = ids;
-    for document in &ir.model.presentation_documents {
-        let native_valid = match &document.native_ref {
-            Some(native) => all_ids.contains(native),
-            None => true,
-        };
-        let mut assets_valid = true;
-        'states: for state in document.states() {
-            for asset in &state.assets {
-                if !all_ids.contains(asset.as_str()) {
-                    assets_valid = false;
-                    break 'states;
-                }
-            }
-        }
-        if !native_valid || !assets_valid {
-            record_finding(
-                findings,
-                Check::ReferentialIntegrity,
-                Severity::Error,
-                Some(document.id.as_str()),
-                crate::rule!(
-                    "presentation.invalid-document-presentation-state",
-                    "{}",
-                    "invalid document presentation state"
-                ),
-            );
-        }
-    }
-
-    for view in &ir.model.view_presentations {
-        let mut references_valid = match &view.object {
-            Some(object) => all_ids.contains(object.as_str()),
-            None => true,
-        };
-        if references_valid {
-            if let Some(native) = &view.native_ref {
-                references_valid = all_ids.contains(native);
-            }
-        }
-        if !references_valid {
-            record_finding(
-                findings,
-                Check::ReferentialIntegrity,
-                Severity::Error,
-                Some(view.id.as_str()),
-                crate::rule!(
-                    "presentation.invalid-view-presentation-reference",
-                    "{}",
-                    "invalid view presentation reference"
-                ),
-            );
-        }
-    }
-
     if ir.model.presentation_layers.is_empty() {
         return;
     }

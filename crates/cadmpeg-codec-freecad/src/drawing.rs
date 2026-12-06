@@ -4,25 +4,14 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
-use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
-use cadmpeg_ir::document::Model;
-use cadmpeg_ir::drawings::{
-    Drawing, DrawingId, DrawingKind, HiddenLineMethod, ProjectionAngle, ScaleFrom,
-};
-use cadmpeg_ir::references::DrawingPart;
-use cadmpeg_ir::scalar::{Angle, FiniteReal, PositiveLength, PositiveReal};
-use cadmpeg_ir::semantic_annotations::SemanticAnnotationId;
-use cadmpeg_ir::units::{FiniteVector, NonzeroVector};
-use cadmpeg_ir::{ReferenceSelection, ReferenceTarget};
+use cadmpeg_ir::drawings::DrawingId;
+use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::units::FiniteVector;
 
-use crate::annotation::{
-    bool_property, enumeration_entry, enumeration_property, optional_scalar_property,
-};
+use crate::facts::vector_value;
 use crate::native::{
-    sole_named_property, DrawingRecord, ObjectRecord, PropertyRecord, SemanticAnnotationRecord,
-    TechDrawKind, ValueRecord,
+    sole_named_property, DrawingRecord, ObjectRecord, PropertyRecord, TechDrawKind, ValueRecord,
 };
 
 pub(crate) fn transfer(
@@ -76,6 +65,7 @@ pub(crate) fn transfer(
             TechDrawKind::try_new(object.type_name.clone(), Vec::new(), None)
                 .map_err(CodecError::malformed)?
         };
+        let read = read_properties(&object.type_name, &owned);
         let mut sources = Vec::new();
         for name in [
             "Source",
@@ -85,7 +75,7 @@ pub(crate) fn transfer(
             "References3D",
             "Source3d",
         ] {
-            let links = source_links(&owned, name)?;
+            let links = source_links(&read, name)?;
             sources.extend(links);
         }
         let mut relationships = BTreeMap::new();
@@ -108,69 +98,46 @@ pub(crate) fn transfer(
             kind,
             sources,
             relationships,
-            parameters: drawing_parameters(ctx, &owned)?,
+            parameters: drawing_parameters(ctx, &read)?,
             side_entries,
         });
     }
     Ok(drawings)
 }
 
-/// The neutral records that local `FreeCAD` objects become: drawing records
-/// and semantic annotations, by source object id.
+/// The neutral drawing records that local `FreeCAD` objects become, by source
+/// object id.
 pub(crate) struct LinkTargets {
-    drawings: HashMap<String, (DrawingId, DrawingKind)>,
-    annotations: HashMap<String, SemanticAnnotationId>,
+    drawings: HashMap<String, (DrawingId, Role)>,
 }
 
 impl LinkTargets {
-    pub(crate) fn new(
-        drawings: &[DrawingRecord],
-        annotations: &[SemanticAnnotationRecord],
-    ) -> Result<Self, CodecError> {
+    pub(crate) fn new(drawings: &[DrawingRecord]) -> Result<Self, CodecError> {
         let mut targets = Self {
             drawings: HashMap::new(),
-            annotations: HashMap::new(),
         };
         for record in drawings {
+            let Some(role) = role_of(record.kind.as_str()) else {
+                continue;
+            };
             targets.drawings.insert(
                 record.object.clone(),
-                (
-                    neutral_drawing_id(&record.object)?,
-                    classify(record.kind.as_str()),
-                ),
-            );
-        }
-        for record in annotations {
-            targets.annotations.insert(
-                record.object.clone(),
-                crate::annotation::neutral_annotation_id(&record.object)?,
+                (neutral_drawing_id(&record.object)?, role),
             );
         }
         Ok(targets)
     }
 
-    /// The drawing record a local link names, with its kind.
-    fn drawing(&self, link: &crate::native::LinkTarget) -> Option<&(DrawingId, DrawingKind)> {
+    pub(crate) fn id(&self, object: &str) -> Option<&DrawingId> {
+        self.drawings.get(object).map(|(id, _)| id)
+    }
+
+    /// The drawing record a local link names, with the structure it becomes.
+    pub(crate) fn drawing(&self, link: &crate::native::LinkTarget) -> Option<&(DrawingId, Role)> {
         if link.document().is_some() {
             return None;
         }
         self.drawings.get(link.object()?)
-    }
-
-    /// The target a local object is: a drawing record, which a source object
-    /// that is also a semantic annotation is named as, or a semantic
-    /// annotation.
-    fn local(&self, object: &str) -> Option<ReferenceTarget> {
-        if let Some((drawing, _)) = self.drawings.get(object) {
-            return Some(ReferenceTarget::Drawing {
-                drawing: drawing.clone(),
-                part: None,
-            });
-        }
-        self.annotations
-            .get(object)
-            .cloned()
-            .map(ReferenceTarget::Annotation)
     }
 }
 
@@ -179,338 +146,8 @@ fn neutral_drawing_id(object: &str) -> Result<DrawingId, CodecError> {
         .map_err(CodecError::malformed)
 }
 
-/// The references a native link states: the explicit empty reference, an
-/// object of a document that was not read, a drawing record or a semantic
-/// annotation, or one unresolved reference per selected sub-element of
-/// another local object, which the decoder does not resolve to the geometry
-/// it decoded. A reference that names a sub-element keeps it in its native
-/// name after the object's source name and a `.`. A sub-element of a drawing
-/// record is `Unread`: the projected edges and vertices that `TechDraw`
-/// numbers are runtime geometry no `curves` entry holds.
-pub(crate) fn link_references(
-    link: Option<&crate::native::LinkTarget>,
-    targets: &LinkTargets,
-) -> Result<Vec<ReferenceSelection>, CodecError> {
-    let Some(link) = link else {
-        return Ok(vec![ReferenceSelection::new(ReferenceTarget::Null)]);
-    };
-    let Some(object) = link.object() else {
-        if link.document_name().is_some() {
-            return Err(CodecError::malformed(
-                "drawing reference names a document and no object",
-            ));
-        }
-        return Ok(vec![ReferenceSelection::new(ReferenceTarget::Null)]);
-    };
-    let name = crate::native::id_key(object);
-    let names = if link.subelements().is_empty() {
-        vec![None]
-    } else {
-        link.subelements()
-            .iter()
-            .map(|subelement| native_name(&format!("{name}.{subelement}")).map(Some))
-            .collect::<Result<Vec<_>, _>>()?
-    };
-    let local = match link.document_name() {
-        Some(_) => None,
-        None => targets.local(object),
-    };
-    names
-        .into_iter()
-        .map(|native| {
-            Ok(match (link.document_name(), &local) {
-                (Some(document), _) => ReferenceSelection {
-                    target: ReferenceTarget::External {
-                        document: document.to_owned(),
-                        object: object.to_owned(),
-                    },
-                    native,
-                },
-                (None, Some(ReferenceTarget::Drawing { drawing, .. })) => ReferenceSelection {
-                    target: ReferenceTarget::Drawing {
-                        drawing: drawing.clone(),
-                        part: native.as_ref().map(|_| DrawingPart::Unread),
-                    },
-                    native,
-                },
-                (None, Some(target)) => ReferenceSelection {
-                    target: target.clone(),
-                    native,
-                },
-                (None, None) => ReferenceSelection::unresolved(match native {
-                    Some(native) => native,
-                    None => native_name(name)?,
-                }),
-            })
-        })
-        .collect()
-}
-
-fn native_name(text: &str) -> Result<NativeName, CodecError> {
-    let blank = || CodecError::malformed("drawing reference has an empty source name");
-    Ok(NativeName {
-        codec: cadmpeg_ir::codec_id!("fcstd"),
-        value: NativeNameValue::Text(NonBlankString::new(text).ok_or_else(blank)?),
-    })
-}
-
-pub(crate) fn transfer_neutral(
-    ctx: &DecodeContext<'_>,
-    model: &mut Model,
-    records: &[DrawingRecord],
-    properties: &[PropertyRecord],
-    targets: &LinkTargets,
-) -> Result<(), CodecError> {
-    for (order, record) in records.iter().enumerate() {
-        let mut owned = Vec::new();
-        owned.extend(
-            properties
-                .iter()
-                .filter(|property| property.owner == record.object),
-        );
-        let parameter = |name: &str| scalar_property(ctx, &owned, name);
-        let x = parameter("X")?;
-        let y = parameter("Y")?;
-        let position = match (x, y) {
-            (None, None) => None,
-            (Some(x), Some(y)) => Some([x, y]),
-            _ => {
-                return Err(CodecError::malformed(format_args!(
-                    "drawing {} position requires both X and Y",
-                    record.id
-                )))
-            }
-        };
-        let scale = parameter("Scale")?
-            .map(|value| {
-                PositiveReal::from_finite(value).ok_or_else(|| {
-                    CodecError::malformed("drawing scale must be positive and finite")
-                })
-            })
-            .transpose()?;
-        let rotation = parameter("Rotation")?
-            .map(|degrees| {
-                Angle::new(degrees.get().to_radians())
-                    .ok_or_else(|| CodecError::malformed("drawing rotation must be finite"))
-            })
-            .transpose()?;
-        let projection = view_projection(ctx, &owned, record.kind.as_str())?;
-        let direction = if record.parameters.contains_key("Direction") {
-            let value = vector_property(ctx, &owned, "Direction")?
-                .ok_or_else(|| CodecError::malformed("drawing direction is absent"))?;
-            Some(NonzeroVector::from_finite(value).ok_or_else(|| {
-                CodecError::malformed("drawing direction must be finite and nonzero")
-            })?)
-        } else {
-            None
-        };
-        let position = if classify(record.kind.as_str()) == DrawingKind::Dimension {
-            None
-        } else {
-            position.map(FiniteVector::from)
-        };
-        let kind = classify(record.kind.as_str());
-        let fields = TypedLinks::of(record, &kind, targets);
-        let mut relationships = BTreeMap::new();
-        for (role, links) in &record.relationships {
-            let mut selections = Vec::new();
-            for (index, link) in links.iter().enumerate() {
-                if !fields.holds(role, index) {
-                    selections.extend(link_references(link.as_ref(), targets)?);
-                }
-            }
-            if !selections.is_empty() {
-                relationships.insert(role.to_owned(), selections);
-            }
-        }
-        let mut parameters = BTreeMap::new();
-        for (name, value) in &record.parameters {
-            parameters.insert(name.to_owned(), value.to_owned());
-        }
-        let mut assets = Vec::new();
-        for name in &record.side_entries {
-            assets.push(
-                cadmpeg_ir::ids::Identity::try_from(crate::native::native_id("entry", name))
-                    .map_err(CodecError::malformed)?,
-            );
-        }
-        model.drawings.push(Drawing {
-            visible: None,
-            relationships: cadmpeg_core::text::named_entries(&record.object, relationships)?,
-            template: fields.template,
-            views: fields.views,
-            base_view: fields.base_view,
-            position,
-            scale,
-            direction,
-            rotation,
-            scale_from: projection.scale_from,
-            projection: projection.projection,
-            perspective: projection.perspective,
-            hidden_line: projection.hidden_line,
-            parameters: cadmpeg_core::text::named_entries(&record.object, parameters)?,
-            assets,
-            ..Drawing::new(
-                neutral_drawing_id(&record.object)?,
-                cadmpeg_ir::ids::Identity::try_from(record.object.as_str())
-                    .map_err(CodecError::malformed)?,
-                kind,
-                record.kind.as_str().to_owned(),
-                u32::try_from(order).map_err(|_| {
-                    CodecError::malformed(format_args!("FreeCAD ordinal {order} exceeds u32"))
-                })?,
-                Some(record.id.clone()),
-            )
-        });
-    }
-    Ok(())
-}
-
-/// The source links that `template`, `views`, and `base_view` state, which
-/// leave `relationships`: a page's `Template` naming a template record, the
-/// `Views` entries of a page or a view collection naming a drawing record
-/// that is no page and no template, and a section's or detail's `BaseView`
-/// naming a view, projection, section, or detail record.
-struct TypedLinks {
-    template: Option<DrawingId>,
-    views: Vec<DrawingId>,
-    base_view: Option<DrawingId>,
-    held: BTreeSet<(&'static str, usize)>,
-}
-
-impl TypedLinks {
-    fn of(record: &DrawingRecord, kind: &DrawingKind, targets: &LinkTargets) -> Self {
-        let mut fields = Self {
-            template: None,
-            views: Vec::new(),
-            base_view: None,
-            held: BTreeSet::new(),
-        };
-        let single = |role: &str, admits: fn(&DrawingKind) -> bool| match record
-            .relationships
-            .get(role)
-            .map(Vec::as_slice)
-        {
-            Some([Some(link)]) => targets
-                .drawing(link)
-                .filter(|(_, target)| admits(target))
-                .map(|(id, _)| id.clone()),
-            _ => None,
-        };
-        if *kind == DrawingKind::Page {
-            fields.template = single("Template", |kind| *kind == DrawingKind::Template);
-            if fields.template.is_some() {
-                fields.held.insert(("Template", 0));
-            }
-        }
-        if matches!(kind, DrawingKind::Section | DrawingKind::Detail) {
-            fields.base_view = single("BaseView", |kind| {
-                matches!(
-                    kind,
-                    DrawingKind::View
-                        | DrawingKind::Projection
-                        | DrawingKind::Section
-                        | DrawingKind::Detail
-                )
-            });
-            if fields.base_view.is_some() {
-                fields.held.insert(("BaseView", 0));
-            }
-        }
-        for (index, link) in record
-            .relationships
-            .get("Views")
-            .into_iter()
-            .flatten()
-            .enumerate()
-        {
-            let Some((id, target)) = link.as_ref().and_then(|link| targets.drawing(link)) else {
-                continue;
-            };
-            if !matches!(target, DrawingKind::Page | DrawingKind::Template)
-                && !fields.views.contains(id)
-            {
-                fields.views.push(id.clone());
-                fields.held.insert(("Views", index));
-            }
-        }
-        fields
-    }
-
-    /// Whether the link at `index` of property `role` is stated by a typed
-    /// field.
-    fn holds(&self, role: &str, index: usize) -> bool {
-        self.held
-            .iter()
-            .any(|&(name, held)| name == role && held == index)
-    }
-}
-
-/// How a view or a page projects the model: `TechDraw` 1.1.4 `DrawView`,
-/// `DrawPage`, `DrawProjGroup`, and `DrawViewPart` properties.
-struct ViewProjection {
-    scale_from: Option<ScaleFrom>,
-    projection: Option<ProjectionAngle>,
-    perspective: Option<PositiveLength>,
-    hidden_line: Option<HiddenLineMethod>,
-}
-
-fn view_projection(
-    ctx: &DecodeContext<'_>,
-    owned: &[&PropertyRecord],
-    runtime_type: &str,
-) -> Result<ViewProjection, CodecError> {
-    let scale_type = enumeration_property(ctx, owned, "ScaleType")?;
-    let scale_from = match enumeration_entry(scale_type.as_ref(), &["Page", "Automatic", "Custom"])
-    {
-        Some("Page") => Some(ScaleFrom::Sheet),
-        Some("Automatic") => Some(ScaleFrom::Fit),
-        Some("Custom") => Some(ScaleFrom::Own),
-        _ => None,
-    };
-    let projection_type = enumeration_property(ctx, owned, "ProjectionType")?;
-    let built_in: &[&str] = if is_page_type(runtime_type) {
-        &["First angle", "Third angle"]
-    } else {
-        &["Default", "First angle", "Third angle"]
-    };
-    let projection = match enumeration_entry(projection_type.as_ref(), built_in) {
-        Some("First angle") => Some(ProjectionAngle::First),
-        Some("Third angle") => Some(ProjectionAngle::Third),
-        _ => None,
-    };
-    let perspective = if bool_property(ctx, owned, "Perspective")? == Some(true) {
-        optional_scalar_property(
-            ctx,
-            owned,
-            "Focus",
-            &[
-                "App::PropertyDistance",
-                "App::PropertyLength",
-                "App::PropertyFloat",
-            ],
-        )?
-        .and_then(PositiveLength::new)
-    } else {
-        None
-    };
-    let hidden_line = bool_property(ctx, owned, "CoarseView")?.map(|coarse| {
-        if coarse {
-            HiddenLineMethod::Polygonal
-        } else {
-            HiddenLineMethod::Exact
-        }
-    });
-    Ok(ViewProjection {
-        scale_from,
-        projection,
-        perspective,
-        hidden_line,
-    })
-}
-
 fn is_registered_drawing_type(runtime_type: &str) -> bool {
-    registered_drawing_kind(runtime_type).is_some()
+    role_of(runtime_type).is_some() || is_deferred_annotation(runtime_type)
 }
 
 fn is_page_type(runtime_type: &str) -> bool {
@@ -520,23 +157,30 @@ fn is_page_type(runtime_type: &str) -> bool {
     )
 }
 
-fn classify(runtime_type: &str) -> DrawingKind {
-    registered_drawing_kind(runtime_type).unwrap_or(DrawingKind::Other)
+/// The structure a `TechDraw` class becomes. An annotation class is absent:
+/// it is no drawing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Role {
+    Sheet,
+    Template,
+    View,
+    Group,
+    Clip,
+    Native,
 }
 
-fn registered_drawing_kind(runtime_type: &str) -> Option<DrawingKind> {
-    match runtime_type {
-        "TechDraw::DrawPage" | "TechDraw::DrawPagePython" => Some(DrawingKind::Page),
+pub(crate) fn role_of(runtime: &str) -> Option<Role> {
+    match runtime {
+        "TechDraw::DrawPage" | "TechDraw::DrawPagePython" => Some(Role::Sheet),
         "TechDraw::DrawTemplate"
         | "TechDraw::DrawTemplatePython"
         | "TechDraw::DrawSVGTemplate"
         | "TechDraw::DrawSVGTemplatePython"
         | "TechDraw::DrawDXFTemplate"
         | "TechDraw::DrawParametricTemplate"
-        | "TechDraw::DrawParametricTemplatePython" => Some(DrawingKind::Template),
-        "TechDraw::DrawView" | "TechDraw::DrawViewPython" | "TechDraw::DrawViewCollection" => {
-            Some(DrawingKind::Other)
-        }
+        | "TechDraw::DrawParametricTemplatePython" => Some(Role::Template),
+        "TechDraw::DrawViewClip" | "TechDraw::DrawViewClipPython" => Some(Role::Clip),
+        "TechDraw::DrawProjGroup" => Some(Role::Group),
         "TechDraw::DrawViewPart"
         | "TechDraw::DrawViewPartPython"
         | "TechDraw::DrawViewMulti"
@@ -546,40 +190,52 @@ fn registered_drawing_kind(runtime_type: &str) -> Option<DrawingKind> {
         | "TechDraw::DrawViewDraftPython"
         | "TechDraw::DrawViewSpreadsheet"
         | "TechDraw::DrawViewSpreadsheetPython"
-        | "TechDraw::DrawViewClip"
-        | "TechDraw::DrawViewClipPython"
         | "TechDraw::DrawBrokenView"
-        | "TechDraw::DrawBrokenViewPython" => Some(DrawingKind::View),
-        "TechDraw::DrawViewDimension"
-        | "TechDraw::DrawViewDimExtent"
-        | "TechDraw::LandmarkDimension" => Some(DrawingKind::Dimension),
-        "TechDraw::DrawViewSection"
+        | "TechDraw::DrawBrokenViewPython"
+        | "TechDraw::DrawProjGroupItem"
+        | "TechDraw::DrawViewSection"
         | "TechDraw::DrawViewSectionPython"
         | "TechDraw::DrawComplexSection"
-        | "TechDraw::DrawComplexSectionPython" => Some(DrawingKind::Section),
-        "TechDraw::DrawProjGroup" | "TechDraw::DrawProjGroupItem" => Some(DrawingKind::Projection),
-        "TechDraw::DrawViewDetail" | "TechDraw::DrawViewDetailPython" => Some(DrawingKind::Detail),
-        "TechDraw::DrawViewImage" | "TechDraw::DrawViewImagePython" => Some(DrawingKind::Image),
-        "TechDraw::DrawViewAnnotation"
-        | "TechDraw::DrawViewAnnotationPython"
-        | "TechDraw::DrawRichAnno"
-        | "TechDraw::DrawRichAnnoPython" => Some(DrawingKind::Annotation),
-        "TechDraw::DrawViewBalloon" => Some(DrawingKind::Balloon),
-        "TechDraw::DrawLeaderLine" | "TechDraw::DrawLeaderLinePython" => Some(DrawingKind::Leader),
-        "TechDraw::DrawViewSymbol"
-        | "TechDraw::DrawViewSymbolPython"
-        | "TechDraw::DrawWeldSymbol"
-        | "TechDraw::DrawWeldSymbolPython" => Some(DrawingKind::Symbol),
-        "TechDraw::DrawHatch"
+        | "TechDraw::DrawComplexSectionPython"
+        | "TechDraw::DrawViewDetail"
+        | "TechDraw::DrawViewDetailPython" => Some(Role::View),
+        "TechDraw::DrawView"
+        | "TechDraw::DrawViewPython"
+        | "TechDraw::DrawViewCollection"
+        | "TechDraw::DrawHatch"
         | "TechDraw::DrawHatchPython"
         | "TechDraw::DrawGeomHatch"
         | "TechDraw::DrawGeomHatchPython"
         | "TechDraw::DrawTile"
         | "TechDraw::DrawTilePython"
         | "TechDraw::DrawTileWeld"
-        | "TechDraw::DrawTileWeldPython" => Some(DrawingKind::Other),
+        | "TechDraw::DrawTileWeldPython" => Some(Role::Native),
         _ => None,
     }
+}
+
+/// Annotation classes that produce a native drawing record and no neutral
+/// drawing.
+fn is_deferred_annotation(runtime: &str) -> bool {
+    matches!(
+        runtime,
+        "TechDraw::DrawViewDimension"
+            | "TechDraw::DrawViewDimExtent"
+            | "TechDraw::LandmarkDimension"
+            | "TechDraw::DrawViewImage"
+            | "TechDraw::DrawViewImagePython"
+            | "TechDraw::DrawViewAnnotation"
+            | "TechDraw::DrawViewAnnotationPython"
+            | "TechDraw::DrawRichAnno"
+            | "TechDraw::DrawRichAnnoPython"
+            | "TechDraw::DrawViewBalloon"
+            | "TechDraw::DrawLeaderLine"
+            | "TechDraw::DrawLeaderLinePython"
+            | "TechDraw::DrawViewSymbol"
+            | "TechDraw::DrawViewSymbolPython"
+            | "TechDraw::DrawWeldSymbol"
+            | "TechDraw::DrawWeldSymbolPython"
+    )
 }
 
 fn scalar_property(
@@ -631,16 +287,7 @@ fn source_links(
     let Some(property) = sole_named_property("drawing", properties, name)? else {
         return Ok(Vec::new());
     };
-    let valid_type = match name {
-        "Source" => is_link_carrier_type(&property.type_name),
-        "XSource" => property.type_name == "App::PropertyXLinkList",
-        "Sources" => property.type_name == "App::PropertyLinkList",
-        "References2D" | "References3D" | "Source3d" => {
-            property.type_name == "App::PropertyLinkSubList"
-        }
-        _ => false,
-    };
-    if !valid_type {
+    if !carrier_type_matches(name, &property.type_name) {
         return Err(CodecError::malformed(format_args!(
             "drawing source {name} has runtime type {}, which is not a source carrier",
             property.type_name
@@ -784,7 +431,7 @@ fn validate_drawing_property(
     name: &str,
     property: &PropertyRecord,
 ) -> Result<(), CodecError> {
-    if !drawing_property_type_matches(name, &property.type_name) {
+    if !carrier_type_matches(name, &property.type_name) {
         return Err(CodecError::malformed(format_args!(
             "drawing property {name} has runtime type {}, which is not its registered carrier",
             property.type_name
@@ -811,8 +458,26 @@ fn validate_drawing_property(
     Ok(())
 }
 
-fn drawing_property_type_matches(name: &str, type_name: &str) -> bool {
+/// The properties of an object of the type `object_type` that its drawing
+/// record reads. An annotation's property of another type than the reader's
+/// refuses nothing: its PMI record states it or names it as unstated.
+fn read_properties<'a>(object_type: &str, owned: &[&'a PropertyRecord]) -> Vec<&'a PropertyRecord> {
+    let annotation = crate::annotation::is_annotation_type(object_type);
+    owned
+        .iter()
+        .copied()
+        .filter(|property| !annotation || carrier_type_matches(&property.name, &property.type_name))
+        .collect()
+}
+
+/// Whether a drawing record reads the property `name` of the type
+/// `type_name`, or reads no property of that name.
+fn carrier_type_matches(name: &str, type_name: &str) -> bool {
     match name {
+        "Source" => is_link_carrier_type(type_name),
+        "XSource" => type_name == "App::PropertyXLinkList",
+        "Sources" => type_name == "App::PropertyLinkList",
+        "References2D" | "References3D" | "Source3d" => type_name == "App::PropertyLinkSubList",
         "X" | "Y" => matches!(
             type_name,
             "App::PropertyDistance" | "App::PropertyLength" | "App::PropertyFloat"
@@ -830,7 +495,7 @@ fn drawing_property_type_matches(name: &str, type_name: &str) -> bool {
             type_name == "App::PropertyEnumeration"
         }
         "LockPosition" | "Perspective" => type_name == "App::PropertyBool",
-        _ => false,
+        _ => true,
     }
 }
 
@@ -938,16 +603,11 @@ fn scalar_value(name: &str, type_name: &str, value: &ValueRecord) -> Option<Fini
     scalar
 }
 
-fn vector_value(value: &ValueRecord) -> Option<FiniteVector<3>> {
-    let vector = [
-        value.attributes.get("valueX")?.parse().ok()?,
-        value.attributes.get("valueY")?.parse().ok()?,
-        value.attributes.get("valueZ")?.parse().ok()?,
-    ];
-    FiniteVector::new(vector)
-}
-
 #[cfg(test)]
 pub(crate) mod tests;
+
+mod structure;
+
+pub(crate) use structure::{resolve_targets, targets_feature, transfer as transfer_neutral};
 
 pub(crate) mod content;

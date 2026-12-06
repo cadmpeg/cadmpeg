@@ -173,7 +173,6 @@ pub(super) fn state(
                 target: carrier.attribute_target().into(),
                 name: "name".to_owned(),
                 values: vec![Some(AttributeValue::String(label.to_owned()))],
-                native_ref: None,
             });
         }
         if !shown || entry.status.is_physically_dependent() {
@@ -197,7 +196,6 @@ pub(super) fn state(
             appearance,
             precedence: None,
             source_entity_id: None,
-            object_type: None,
             visible: (!visible).then_some(false),
             channels: BTreeMap::new(),
             native_ref: None,

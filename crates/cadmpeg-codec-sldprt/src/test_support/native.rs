@@ -11,7 +11,7 @@ pub(crate) fn load_under(
     let ctx = cadmpeg_core::decode::DecodeContext::new(
         &arena,
         &cadmpeg_core::decode::DecodePolicy { limits },
-        cadmpeg_core::decode::DecodeDepth::Full,
+        cadmpeg_core::decode::DecodeDepth::Design,
     );
     crate::native::SldprtNative::load_in(&ctx, namespace, linear)
 }

@@ -9,10 +9,11 @@ use super::{
     bounded_profile_axis_endpoints, common_generated_surface_axis,
     compact_line_reference_directions, enrich_history_revolution_inputs,
     profile_roster_construction_axis, profile_roster_origin_axis_endpoints,
-    profile_roster_principal_axis_endpoints, revolution_axis_off_profile_plane_note,
+    profile_roster_principal_axis_endpoints,
     revolution_line_reference_inputs as typed_revolution_line_reference_inputs,
-    temporary_axis_reference as typed_temporary_axis_reference,
+    temporary_axis_reference as typed_temporary_axis_reference, PlacedProfile,
 };
+use crate::design_read::sketches::Sketch;
 use crate::layout::temporary_axis_reference_nine_scalar as temporary_axis;
 use crate::records::FeatureSource;
 use crate::records::ObjectId;
@@ -20,10 +21,12 @@ use crate::records::{
     Feature, FeatureHistory, FeatureInputLane, FeatureInputName, SketchInputEntity,
     SketchInputKind, SketchRelationKind,
 };
+use cadmpeg_ir::design::construction::AxisValue;
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::sketches::{Sketch, SketchId};
+use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3, UnitVector3};
 use std::collections::{BTreeMap, HashSet};
 
 fn compact_line_reference_directions_test(
@@ -57,8 +60,15 @@ fn profile_roster_construction_axis_test(
     profile_native: &str,
     sketch: &Sketch,
     surfaces: &[Surface],
-) -> Option<cadmpeg_ir::features::revolve::RevolutionAxis> {
-    profile_roster_construction_axis(lane, profile_native, sketch, surfaces, &[])
+) -> Option<(FinitePoint3, NonzeroVector3)> {
+    let profile = PlacedProfile {
+        record: profile_native,
+        sketch: &sketch.id,
+        frame: sketch.resolved_placement()?,
+        local: false,
+    };
+    let axis = profile_roster_construction_axis(lane, &profile, surfaces)?;
+    Some((axis.origin, axis.direction.into()))
 }
 
 fn temporary_axis_reference(
@@ -650,28 +660,22 @@ fn indexed_profile_construction_line_places_a_revolution_axis() {
         id: SketchId::mint("synthetic:test:id#sketch").unwrap(),
         name: None,
         configuration: None,
-        visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        placement: crate::design_read::sketches::SketchPlacement::try_resolved(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, -1.0, 0.0),
             Vector3::new(0.0, 0.0, -1.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        profiles: crate::design_read::sketches::SketchProfiles::default(),
         native_ref: None,
     };
 
     assert_eq!(
         profile_roster_construction_axis_test(&lane, "profile-native", &sketch, &[]),
-        Some(cadmpeg_ir::features::revolve::RevolutionAxis {
-            origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 19.5))
-                .unwrap(),
-            direction: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(
-                1.0, 0.0, 0.0
-            ))
-            .unwrap(),
-            reference: None,
-        })
+        Some((
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 19.5)).unwrap(),
+            cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(1.0, 0.0, 0.0)).unwrap()
+        ))
     );
     let markers = lane.sketch_entities.iter().collect::<Vec<_>>();
     assert_eq!(
@@ -700,15 +704,10 @@ fn indexed_profile_construction_line_places_a_revolution_axis() {
     lane.sketch_entities[3].reclassify(SketchInputKind::Relation(SketchRelationKind::Horizontal));
     assert_eq!(
         profile_roster_construction_axis_test(&lane, "profile-native", &sketch, &[]),
-        Some(cadmpeg_ir::features::revolve::RevolutionAxis {
-            origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 19.5))
-                .unwrap(),
-            direction: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(
-                1.0, 0.0, 0.0
-            ))
-            .unwrap(),
-            reference: None,
-        })
+        Some((
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 19.5)).unwrap(),
+            cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(1.0, 0.0, 0.0)).unwrap()
+        ))
     );
 
     lane.native_payload[200..292].fill(0);
@@ -728,15 +727,10 @@ fn indexed_profile_construction_line_places_a_revolution_axis() {
     lane.sketch_entities[3].reclassify(SketchInputKind::Relation(SketchRelationKind::Vertical));
     assert_eq!(
         profile_roster_construction_axis_test(&lane, "profile-native", &sketch, &[]),
-        Some(cadmpeg_ir::features::revolve::RevolutionAxis {
-            origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 19.5))
-                .unwrap(),
-            direction: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(
-                1.0, 0.0, 0.0
-            ))
-            .unwrap(),
-            reference: None,
-        })
+        Some((
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 19.5)).unwrap(),
+            cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(1.0, 0.0, 0.0)).unwrap()
+        ))
     );
 
     lane.native_payload[200..312].fill(0);
@@ -762,15 +756,10 @@ fn indexed_profile_construction_line_places_a_revolution_axis() {
     lane.sketch_entities[3].reclassify(SketchInputKind::Relation(SketchRelationKind::Horizontal));
     assert_eq!(
         profile_roster_construction_axis_test(&lane, "profile-native", &sketch, &[]),
-        Some(cadmpeg_ir::features::revolve::RevolutionAxis {
-            origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 19.5))
-                .unwrap(),
-            direction: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(
-                1.0, 0.0, 0.0
-            ))
-            .unwrap(),
-            reference: None,
-        })
+        Some((
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 19.5)).unwrap(),
+            cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(1.0, 0.0, 0.0)).unwrap()
+        ))
     );
 }
 
@@ -835,28 +824,22 @@ fn compact_profile_construction_role_places_a_revolution_axis() {
         id: SketchId::mint("synthetic:test:id#sketch").unwrap(),
         name: None,
         configuration: None,
-        visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        placement: crate::design_read::sketches::SketchPlacement::try_resolved(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, -1.0, 0.0),
             Vector3::new(0.0, 0.0, -1.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        profiles: crate::design_read::sketches::SketchProfiles::default(),
         native_ref: None,
     };
 
     assert_eq!(
         profile_roster_construction_axis_test(&lane, "profile-native", &sketch, &[]),
-        Some(cadmpeg_ir::features::revolve::RevolutionAxis {
-            origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 19.5))
-                .unwrap(),
-            direction: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(
-                1.0, 0.0, 0.0
-            ))
-            .unwrap(),
-            reference: None,
-        })
+        Some((
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 19.5)).unwrap(),
+            cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(1.0, 0.0, 0.0)).unwrap()
+        ))
     );
     lane.sketch_entities[0].reclassify(SketchInputKind::Arc);
     assert!(profile_roster_construction_axis_test(&lane, "profile-native", &sketch, &[]).is_some());
@@ -928,28 +911,22 @@ fn bounded_profile_chords_place_implicit_revolution_axes() {
         id: SketchId::mint("synthetic:test:id#sketch").unwrap(),
         name: None,
         configuration: None,
-        visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        placement: crate::design_read::sketches::SketchPlacement::try_resolved(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, -1.0, 0.0),
             Vector3::new(0.0, 0.0, -1.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        profiles: crate::design_read::sketches::SketchProfiles::default(),
         native_ref: None,
     };
 
     assert_eq!(
         profile_roster_construction_axis_test(&lane, "profile-native", &sketch, &[]),
-        Some(cadmpeg_ir::features::revolve::RevolutionAxis {
-            origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
-                .unwrap(),
-            direction: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(
-                0.0, 0.0, 1.0
-            ))
-            .unwrap(),
-            reference: None,
-        })
+        Some((
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+            cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap()
+        ))
     );
 
     lane.sketch_entities.push(marker(
@@ -1039,15 +1016,10 @@ fn bounded_profile_chords_place_implicit_revolution_axes() {
         .push(marker("axis-end", 460, None, Some([0.0, 0.02])));
     assert_eq!(
         profile_roster_construction_axis_test(&lane, "profile-native", &sketch, &[]),
-        Some(cadmpeg_ir::features::revolve::RevolutionAxis {
-            origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
-                .unwrap(),
-            direction: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(
-                0.0, 0.0, 1.0
-            ))
-            .unwrap(),
-            reference: None,
-        })
+        Some((
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+            cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap()
+        ))
     );
 
     lane.sketch_entities.truncate(4);
@@ -1059,15 +1031,10 @@ fn bounded_profile_chords_place_implicit_revolution_axes() {
     lane.native_payload[curve + 58..curve + 60].copy_from_slice(&2u16.to_le_bytes());
     assert_eq!(
         profile_roster_construction_axis_test(&lane, "profile-native", &sketch, &[]),
-        Some(cadmpeg_ir::features::revolve::RevolutionAxis {
-            origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
-                .unwrap(),
-            direction: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(
-                0.0, 0.0, 1.0
-            ))
-            .unwrap(),
-            reference: None,
-        })
+        Some((
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+            cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap()
+        ))
     );
 
     lane.native_payload[76..80].copy_from_slice(&1u32.to_le_bytes());
@@ -1075,15 +1042,10 @@ fn bounded_profile_chords_place_implicit_revolution_axes() {
     lane.native_payload[curve + 58..curve + 60].copy_from_slice(&3u16.to_le_bytes());
     assert_eq!(
         profile_roster_construction_axis_test(&lane, "profile-native", &sketch, &[]),
-        Some(cadmpeg_ir::features::revolve::RevolutionAxis {
-            origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
-                .unwrap(),
-            direction: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(
-                0.0, 0.0, 1.0
-            ))
-            .unwrap(),
-            reference: None,
-        })
+        Some((
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+            cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap()
+        ))
     );
 }
 
@@ -1101,7 +1063,6 @@ fn generated_revolution_axis_requires_multiple_coaxial_surfaces() {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     };
     let first = cylinder("first", Point3::new(0.0, 0.0, 0.0));
     let second = cylinder("second", Point3::new(10.0, 0.0, 0.0));
@@ -1112,14 +1073,9 @@ fn generated_revolution_axis_requires_multiple_coaxial_surfaces() {
     );
     assert_eq!(
         common_generated_surface_axis(&[first.clone(), second]),
-        Some(cadmpeg_ir::features::revolve::RevolutionAxis {
-            origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
-                .unwrap(),
-            direction: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(
-                1.0, 0.0, 0.0
-            ))
-            .unwrap(),
-            reference: None,
+        Some(AxisValue {
+            origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+            direction: UnitVector3::X_AXIS,
         })
     );
     assert_eq!(
@@ -1308,111 +1264,6 @@ fn revolution_consumes_the_preceding_profile_object() {
     assert_eq!(
         histories[0].features[3].properties.get("Profile"),
         Some(&"29".into())
-    );
-}
-
-#[test]
-fn revolution_axis_outside_the_profile_plane_is_named_and_kept() {
-    use cadmpeg_ir::features::extents::AngularTermination;
-    use cadmpeg_ir::features::profiles::PlanarProfileRef;
-    use cadmpeg_ir::features::revolve::{RevolutionAxis, RevolveConstruction, RevolveExtent};
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-
-    let sketch_id = SketchId::mint("synthetic:test:id#sketch").unwrap();
-    let sketch = Sketch {
-        id: sketch_id.clone(),
-        name: None,
-        configuration: None,
-        visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
-        native_ref: None,
-    };
-    let feature = |id: &str, name: &str, definition| cadmpeg_ir::features::Feature {
-        product_definition: None,
-        id: cadmpeg_ir::features::FeatureId::mint(id).expect("identity grammar"),
-        ordinal: 0,
-        name: Some(name.into()),
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            definition,
-        ),
-        native_ref: None,
-    };
-    let profile = feature(
-        "synthetic:test:id#profile",
-        "Sketch1",
-        FeatureDefinition::Operation(FeatureOperation::Sketch {
-            sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch_id)),
-        }),
-    );
-    let revolve = |origin: Point3| {
-        feature(
-            "synthetic:test:id#revolve",
-            "Revolve1",
-            FeatureDefinition::Operation(FeatureOperation::Revolve {
-                construction: RevolveConstruction::Resolved {
-                    profile: PlanarProfileRef::Feature(profile.id.clone()),
-                    axis: RevolutionAxis {
-                        origin: cadmpeg_ir::features::geometry::FinitePoint3::new(origin).unwrap(),
-                        direction: cadmpeg_ir::features::geometry::FeatureDirection3::new(
-                            Vector3::new(0.0, 1.0, 0.0),
-                        )
-                        .unwrap(),
-                        reference: None,
-                    },
-                    extent: RevolveExtent::OneSided {
-                        termination: AngularTermination::ThroughAll {},
-                    },
-                    solid: Some(true),
-                    face_maker: None,
-                    fuse_order: None,
-                    allow_multi_profile_faces: None,
-                },
-                op: cadmpeg_ir::features::operation_settings::BooleanOp::Join,
-            }),
-        )
-    };
-    let sketches = [sketch];
-
-    let in_plane = [profile.clone(), revolve(Point3::new(6.0, 0.0, 0.0))];
-    assert!(revolution_axis_off_profile_plane_note(&in_plane, [], &sketches).is_none());
-
-    // Positions within the linear resolution coincide.
-    let resolution = crate::brep::graph::LINEAR_RESOLUTION_MM;
-    let within = [
-        profile.clone(),
-        revolve(Point3::new(6.0, 0.0, 0.5 * resolution)),
-    ];
-    assert!(revolution_axis_off_profile_plane_note(&within, [], &sketches).is_none());
-    let beyond = [
-        profile.clone(),
-        revolve(Point3::new(6.0, 0.0, 2.0 * resolution)),
-    ];
-    assert!(revolution_axis_off_profile_plane_note(&beyond, [], &sketches).is_some());
-
-    // The first triple of a nine-value record, (0, 0, t), read as the point.
-    let off_plane = [profile.clone(), revolve(Point3::new(0.0, 0.0, 6.0))];
-    let note = revolution_axis_off_profile_plane_note(&off_plane, [], &sketches)
-        .expect("an axis outside the profile plane is named");
-    assert_eq!(
-        note.code,
-        crate::loss::SldprtLossCode::FeatureRevolveAxisOffProfilePlane.kind()
-    );
-    assert_eq!(
-        note.message,
-        "1 revolution(s) keep a stored axis that lies outside the plane the decoder \
-         binds their profile sketch to (sldprt-open-items.md DI-85): Revolve1."
     );
 }
 

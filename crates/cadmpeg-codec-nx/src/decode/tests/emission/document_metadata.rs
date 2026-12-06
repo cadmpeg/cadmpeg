@@ -52,11 +52,9 @@ fn decode_projects_part_attributes_to_document_attributes() {
             "Steel".to_string()
         ))]
     );
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -105,10 +103,7 @@ fn decode_exposes_strict_nx_jpeg_preview_metadata() {
             .map(cadmpeg_core::text::NonBlankString::as_str),
         Some("image/jpeg")
     );
-    assert_eq!(
-        asset.native_ref.as_deref(),
-        Some("nx:container:jpeg-preview#0")
-    );
+    assert_eq!(asset.native_ref, None);
     assert!(matches!(
         &asset.content,
         cadmpeg_ir::assets::AssetContent::Embedded { data } if data == &cadmpeg_ir::assets::AssetData::new(preview.to_vec()).unwrap()
@@ -153,7 +148,7 @@ fn decode_rejects_repeated_nx_arrangement_terminators_atomically() {
     let result = NxCodec
         .decode(&mut Cursor::new(file), &DecodeOptions::default())
         .unwrap();
-    assert!(result.ir().model.configurations.is_empty());
+    assert!(result.ir().design.arrangements.is_empty());
 }
 
 #[test]
@@ -194,7 +189,10 @@ fn retained_material_library_assets_do_not_imply_an_assignment_loss() {
             if data == &cadmpeg_ir::assets::AssetData::new(vec![b'M', b'M', 0, 42, 0, 0, 0, 8, 0, 0]).unwrap()
     ));
     assert_eq!(
-        asset.native_ref.as_deref(),
+        asset
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
         Some("nx:container:material-texture#0")
     );
     assert!(result

@@ -1,243 +1,147 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The saved document-tree expansion marks the view presentations it names.
+//! Saved GUI state remains in native records.
 
+use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_ir::presentation::PresentationStateKind;
-use std::io::Cursor;
+use std::io::{Cursor, Read};
 
+use crate::native::{GuiDocumentRecord, GuiPropertyRecord, GuiViewProviderRecord};
 use crate::test_support::test_archive::archive_entries;
 use crate::FcstdCodec;
 
-fn decode(expand: &str) -> cadmpeg_ir::DecodeResult {
-    decode_with(
-        r#"<ViewProvider name="Body"><Properties Count="0"/></ViewProvider><ViewProvider name="Pad"><Properties Count="0"/></ViewProvider><ViewProvider name="Sketch"><Properties Count="0"/></ViewProvider>"#,
-        expand,
-    )
-}
-
-fn decode_with(providers: &str, expand: &str) -> cadmpeg_ir::DecodeResult {
-    let document = br#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="3">
- <Object type="App::DocumentObjectGroup" name="Body"/>
- <Object type="App::DocumentObjectGroup" name="Pad"/>
- <Object type="App::DocumentObjectGroup" name="Sketch"/>
-</Objects>
-<ObjectData Count="3">
- <Object name="Body"><Properties Count="0"/></Object>
- <Object name="Pad"><Properties Count="0"/></Object>
- <Object name="Sketch"><Properties Count="0"/></Object>
-</ObjectData></Document>"#;
-    let count = providers.matches("<ViewProvider ").count();
-    let gui = format!(
-        r#"<Document SchemaVersion="1"><ViewProviderData Count="{count}">{providers}</ViewProviderData>{expand}<Camera settings=""/></Document>"#
-    );
-    FcstdCodec
-        .decode(
-            &mut Cursor::new(archive_entries(&[
-                ("Document.xml", document.as_slice()),
-                ("GuiDocument.xml", gui.as_bytes()),
-            ])),
-            &DecodeOptions::default(),
-        )
-        .expect("GUI document decodes")
-}
-
-fn expanded(result: &cadmpeg_ir::DecodeResult, name: &str) -> Option<bool> {
-    let suffix = format!("#{name}");
-    result
+#[test]
+fn invalid_width_does_not_discard_other_provider_appearance() {
+    let document = br#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="2"><Object type="Part::Feature" name="A"/><Object type="Part::Feature" name="B"/></Objects><ObjectData Count="2"><Object name="A"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="A.brp"/></Property></Properties></Object><Object name="B"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="B.brp"/></Property></Properties></Object></ObjectData></Document>"#;
+    let gui = br#"<Document SchemaVersion="1"><ViewProviderData Count="2"><ViewProvider name="A"><Properties Count="1"><Property name="LineWidth" type="App::PropertyFloatConstraint"><Float value="-1"/></Property></Properties></ViewProvider><ViewProvider name="B"><Properties Count="2"><Property name="ShapeColor" type="App::PropertyColor"><PropertyColor value="3424269311"/></Property><Property name="Visibility" type="App::PropertyBool"><Bool value="false"/></Property></Properties></ViewProvider></ViewProviderData><Camera settings=""/></Document>"#;
+    let brep = b"CASCADE Topology V1, (c) Matra-Datavision\nLocations 0\nCurve2ds 0\nCurves 0\nPolygon3D 0\nPolygonOnTriangulations 0\nSurfaces 0\nTriangulations 0\nTShapes 1\nVe 0.001 0 0 0 0 0 1001000 *\n+1 0 *";
+    let bytes = archive_entries(&[
+        ("Document.xml", document),
+        ("GuiDocument.xml", gui),
+        ("A.brp", brep),
+        ("B.brp", brep),
+    ]);
+    let decoded = FcstdCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("document decodes");
+    let body = decoded
         .ir()
-        .model
-        .view_presentations
+        .geometry
+        .bodies
         .iter()
-        .find(|view| {
-            view.native_ref
-                .as_deref()
-                .is_some_and(|id| id.ends_with(&suffix))
-        })
-        .unwrap_or_else(|| panic!("view presentation for {name}"))
-        .expanded
+        .find(|body| body.id.as_str().contains(":B.brp:"))
+        .expect("second body");
+    assert_eq!(body.visible, Some(false));
+    let color = body.color.expect("second body colour");
+    for (actual, expected) in [
+        (color.r(), 204.0 / 255.0),
+        (color.g(), 26.0 / 255.0),
+        (color.b(), 51.0 / 255.0),
+    ] {
+        assert!((actual - expected).abs() < 1.0e-6);
+    }
 }
 
-fn native_expand_states(result: &cadmpeg_ir::DecodeResult) -> usize {
-    result
-        .ir()
-        .model
-        .presentation_documents
-        .iter()
-        .flat_map(cadmpeg_ir::PresentationDocument::states)
-        .filter(
-            |state| matches!(&state.kind, PresentationStateKind::Native(kind) if kind == "Expand"),
-        )
-        .count()
-}
+#[test]
+fn saved_gui_state_does_not_report_a_step_presentation_loss() {
+    use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 
-fn unresolved_gui_losses(result: &cadmpeg_ir::DecodeResult) -> Vec<String> {
-    let code = crate::loss::FreecadLossCode::SourceGuiMetadataUnresolved
-        .note(String::new())
-        .code;
-    result
+    let document = br#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="1"><Object type="App::DocumentObjectGroup" name="A"/></Objects><ObjectData Count="1"><Object name="A"><Properties Count="0"/></Object></ObjectData></Document>"#;
+    let gui = br#"<Document SchemaVersion="1"><ViewProviderData Count="1"><ViewProvider name="A" expanded="1"><Properties Count="0"/></ViewProvider></ViewProviderData><Expand count="1"><Expand name="A"/></Expand><Camera settings="OrthographicCamera { position 1 2 3 }"/></Document>"#;
+    let bytes = archive_entries(&[("Document.xml", document), ("GuiDocument.xml", gui)]);
+    let decoded = FcstdCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("document decodes");
+    let plan = cadmpeg_codec_step::StepCodec::default()
+        .plan(EncodeInput::new(decoded.ir(), None))
+        .expect("STEP plan");
+    assert!(plan
         .report()
         .losses
         .iter()
-        .filter(|loss| loss.code == code)
-        .map(|loss| loss.message.clone())
-        .collect()
+        .all(|loss| loss.code.local_code() != "presentation.drawing-records-omitted"));
 }
 
 #[test]
-fn nested_expand_items_mark_their_view_presentations_expanded() {
-    let result = decode(
-        r#"<Expand count="1"><Expand name="Body" count="1"><Expand name="Pad"/></Expand></Expand>"#,
-    );
-    assert_eq!(expanded(&result, "Body"), Some(true));
-    assert_eq!(expanded(&result, "Pad"), Some(true));
-    assert_eq!(expanded(&result, "Sketch"), None);
-    assert_eq!(native_expand_states(&result), 0);
-    assert!(unresolved_gui_losses(&result).is_empty());
-}
-
-#[test]
-fn an_empty_expand_marks_nothing_and_emits_no_state() {
-    let result = decode("<Expand/>");
-    for name in ["Body", "Pad", "Sketch"] {
-        assert_eq!(expanded(&result, name), None, "{name}");
-    }
-    assert_eq!(native_expand_states(&result), 0);
-}
-
-#[test]
-fn an_expand_name_without_a_view_provider_charges_a_loss() {
-    let result = decode(r#"<Expand count="1"><Expand name="Ghost"/></Expand>"#);
-    for name in ["Body", "Pad", "Sketch"] {
-        assert_eq!(expanded(&result, name), None, "{name}");
-    }
-    let losses = unresolved_gui_losses(&result);
-    assert!(
-        losses.iter().any(|message| message.contains("Ghost")),
-        "{losses:?}"
-    );
-}
-
-#[test]
-fn an_expand_name_whose_provider_has_no_object_charges_a_loss() {
-    let result = decode_with(
-        r#"<ViewProvider name="Body"><Properties Count="0"/></ViewProvider><ViewProvider name="Ghost"><Properties Count="0"/></ViewProvider>"#,
-        r#"<Expand count="1"><Expand name="Ghost"/></Expand>"#,
-    );
-    assert_eq!(expanded(&result, "Ghost"), None);
-    let losses = unresolved_gui_losses(&result);
-    assert!(
-        losses
-            .iter()
-            .any(|message| message.contains("Ghost, which names no view provider of an object")),
-        "{losses:?}"
-    );
-}
-
-#[test]
-fn expand_wins_over_a_provider_stored_false_with_a_loss() {
-    let result = decode_with(
-        r#"<ViewProvider name="Body" expanded="0"><Properties Count="0"/></ViewProvider>"#,
-        r#"<Expand count="1"><Expand name="Body"/></Expand>"#,
-    );
-    assert_eq!(expanded(&result, "Body"), Some(true));
-    let losses = unresolved_gui_losses(&result);
-    assert!(
-        losses
-            .iter()
-            .any(|message| message.contains("stores expanded=false")),
-        "{losses:?}"
-    );
-}
-
-#[test]
-fn an_unnamed_expand_item_charges_a_loss_and_keeps_its_named_children() {
-    let result =
-        decode(r#"<Expand count="1"><Expand count="1"><Expand name="Pad"/></Expand></Expand>"#);
-    assert_eq!(expanded(&result, "Pad"), Some(true));
-    let losses = unresolved_gui_losses(&result);
-    assert!(
-        losses
-            .iter()
-            .any(|message| message.contains("item without a name")),
-        "{losses:?}"
-    );
-}
-
-#[test]
-fn a_provider_stored_true_that_expand_does_not_name_keeps_its_value_with_a_loss() {
-    let provider =
-        r#"<ViewProvider name="Body" expanded="1"><Properties Count="0"/></ViewProvider>"#;
-    for expand in [
-        "<Expand/>",
-        r#"<Expand count="1"><Expand name="Pad"/></Expand>"#,
-    ] {
-        let result = decode_with(provider, expand);
-        assert_eq!(expanded(&result, "Body"), Some(true), "{expand}");
-        let losses = unresolved_gui_losses(&result);
-        assert!(
-            losses
-                .iter()
-                .any(|message| message.contains("does not name Body")),
-            "{expand}: {losses:?}"
-        );
-    }
-    let result = decode_with(provider, "");
-    assert_eq!(expanded(&result, "Body"), Some(true));
-    assert!(unresolved_gui_losses(&result)
+fn camera_provider_properties_and_both_expansion_carriers_are_retained() {
+    let document = br#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="1"><Object type="App::DocumentObjectGroup" name="Body"/></Objects><ObjectData Count="1"><Object name="Body"><Properties Count="0"/></Object></ObjectData></Document>"#;
+    let gui = br#"<Document SchemaVersion="1"><ViewProviderData Count="1"><ViewProvider name="Body" expanded="0"><Properties Count="5"><Property name="DisplayMode" type="App::PropertyEnumeration"><Integer value="3"/></Property><Property name="SelectionStyle" type="App::PropertyEnumeration"><Integer value="1"/></Property><Property name="LineWidth" type="App::PropertyFloatConstraint"><Float value="3.5"/></Property><Property name="PointSize" type="App::PropertyFloatConstraint"><Float value="4.5"/></Property><Property name="Visibility" type="App::PropertyBool"><Bool value="false"/></Property></Properties></ViewProvider></ViewProviderData><Expand count="1"><Expand name="Body"/></Expand><Camera settings="OrthographicCamera { position 1 2 3 }"/></Document>"#;
+    let bytes = archive_entries(&[("Document.xml", document), ("GuiDocument.xml", gui)]);
+    let result = FcstdCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("GUI document decodes");
+    let native = result.ir().native.namespace("fcstd").expect("native");
+    let documents = native
+        .arena_as::<GuiDocumentRecord>("gui_documents")
+        .unwrap();
+    let expand = documents[0]
+        .states
         .iter()
-        .all(|message| !message.contains("does not name Body")));
-}
-
-#[test]
-fn a_provider_without_an_object_charges_no_false_conflict_loss() {
-    let result = decode_with(
-        r#"<ViewProvider name="Body"><Properties Count="0"/></ViewProvider><ViewProvider name="Ghost" expanded="0"><Properties Count="0"/></ViewProvider>"#,
-        r#"<Expand count="1"><Expand name="Ghost"/></Expand>"#,
+        .find(|state| state.kind == "Expand")
+        .unwrap();
+    assert_eq!(expand.values[0].attributes["name"], "Body");
+    let camera = documents[0]
+        .states
+        .iter()
+        .find(|state| state.kind == "Camera")
+        .unwrap();
+    assert_eq!(
+        camera.attributes["settings"],
+        "OrthographicCamera { position 1 2 3 }"
     );
-    let losses = unresolved_gui_losses(&result);
-    assert!(
-        losses
-            .iter()
-            .all(|message| !message.contains("the item is read as expanded")),
-        "{losses:?}"
-    );
-}
-
-#[test]
-fn a_provider_without_an_object_charges_no_true_conflict_loss() {
-    let result = decode_with(
-        r#"<ViewProvider name="Body"><Properties Count="0"/></ViewProvider><ViewProvider name="Ghost" expanded="1"><Properties Count="0"/></ViewProvider>"#,
-        "<Expand/>",
-    );
-    let losses = unresolved_gui_losses(&result);
-    assert!(
-        losses
-            .iter()
-            .all(|message| !message.contains("does not name Ghost")),
-        "{losses:?}"
-    );
-}
-
-#[test]
-fn a_provider_flag_that_agrees_with_expand_charges_no_loss() {
-    for (provider, expand) in [
-        (
-            r#"<ViewProvider name="Body" expanded="1"><Properties Count="0"/></ViewProvider>"#,
-            r#"<Expand count="1"><Expand name="Body"/></Expand>"#,
-        ),
-        (
-            r#"<ViewProvider name="Body" expanded="0"><Properties Count="0"/></ViewProvider>"#,
-            r#"<Expand count="1"><Expand name="Pad"/></Expand>"#,
-        ),
+    let providers = native
+        .arena_as::<GuiViewProviderRecord>("gui_view_providers")
+        .unwrap();
+    assert_eq!(providers[0].expanded, Some(false));
+    let properties = native
+        .arena_as::<GuiPropertyRecord>("gui_properties")
+        .unwrap();
+    for (name, value) in [
+        ("DisplayMode", "3"),
+        ("SelectionStyle", "1"),
+        ("LineWidth", "3.5"),
+        ("PointSize", "4.5"),
+        ("Visibility", "false"),
     ] {
-        let result = decode_with(provider, expand);
-        let losses = unresolved_gui_losses(&result);
-        assert!(
-            losses
-                .iter()
-                .all(|message| !message.contains("Body,") && !message.contains("name Body")),
-            "{provider} {expand}: {losses:?}"
-        );
+        let property = properties
+            .iter()
+            .find(|property| property.name == name)
+            .unwrap();
+        assert_eq!(property.owner, providers[0].id);
+        assert_eq!(property.values[0].attributes["value"], value);
     }
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .all(|loss| loss.code.local_code() != "source.gui-metadata-unresolved"));
+}
+
+#[test]
+fn gui_document_bytes_survive_cadir_round_trip() {
+    let document = br#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="0"/><ObjectData Count="0"/></Document>"#;
+    let gui = b"<?xml version=\"1.0\"?>\n<Document SchemaVersion=\"1\"><ViewProviderData Count=\"0\"/><Expand/><Camera settings=\"OrthographicCamera { position 1 2 3 }\"/></Document>\n";
+    let bytes = archive_entries(&[("Document.xml", document), ("GuiDocument.xml", gui)]);
+    let decoded = FcstdCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("decode archive");
+    let json = cadmpeg_core::serde_erase::json::to_string(decoded.ir()).expect("serialize CADIR");
+    let (ir, report, fidelity) =
+        cadmpeg_ir::CadIr::read(json.as_bytes(), &cadmpeg_ir::ReadOptions::default())
+            .expect("read CADIR")
+            .with_sidecar(decoded.source_fidelity().clone())
+            .expect("reconcile sidecar");
+    assert!(report.is_empty(), "{report:?}");
+    let mut written = Vec::new();
+    FcstdCodec
+        .plan(EncodeInput::new(&ir, Some(&fidelity)))
+        .and_then(|plan| plan.write_to(&mut written))
+        .expect("write archive");
+    let mut archive = zip::ZipArchive::new(Cursor::new(written)).expect("read archive");
+    let mut retained = Vec::new();
+    archive
+        .by_name("GuiDocument.xml")
+        .expect("GUI member")
+        .read_to_end(&mut retained)
+        .expect("read GUI member");
+    assert_eq!(retained, gui);
 }

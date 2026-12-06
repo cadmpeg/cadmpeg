@@ -251,10 +251,13 @@ fn codec_boundaries_refuse_state_chains_past_caller_limit() {
     };
     let arena = DecodeArena::new();
     let policy = DecodePolicy { limits };
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
     let decoded = Decoded {
         ir: ir.clone(),
-        body: DecodeBody::new(DecodeTransfer::full(true)),
+        body: DecodeBody::new(DecodeTransfer::at(
+            cadmpeg_core::decode::DecodeDepth::Design,
+            true,
+        )),
         source_fidelity: SourceFidelity::new(crate::hash::digest::Sha256Digest::digest(b"test")),
     };
     let result =

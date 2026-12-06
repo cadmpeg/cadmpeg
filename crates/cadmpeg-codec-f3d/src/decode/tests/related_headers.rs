@@ -149,7 +149,7 @@ fn extended_compact_thread_retains_the_hole_header_outside_its_reference_table()
         "form": "compact_extended", "designation_offset": 46,
         "designation": "M8x1", "nominal_size_text": "8.0", "nominal_size": 8.0,
         "profile": "ISO Metric profile", "major_diameter": 0.8,
-        "minor_diameter": 0.6, "pitch_diameter": 0.7, "pitch": 0.1, "modeled": false,
+        "minor_diameter": 0.6, "pitch_diameter": 0.7, "pitch": 0.1, "modeled": false, "angle": 60.0,
         "face_group_record_indices": [109],
         "trailing_reference_record_index": 90, "trailing_reference_offset": 160
     }))

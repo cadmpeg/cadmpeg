@@ -98,12 +98,7 @@ fn history_that_does_not_parse_is_unread_with_the_parser_message() {
 
 #[test]
 fn only_history_member_names_charge_an_unread_history() {
-    for name in [
-        "swXmlContents/KeyWords",
-        "swXmlContents/KeyWords__ZLB",
-        "Contents/Keywords-0",
-        "Contents/Keywords-12",
-    ] {
+    for name in ["swXmlContents/KeyWords", "swXmlContents/KeyWords__ZLB"] {
         let decoded = decode(name, &[0x84, b'<', 0xff, b'>']);
         assert_eq!(
             unread(&decoded).code,
@@ -119,6 +114,27 @@ fn only_history_member_names_charge_an_unread_history() {
         let decoded = decode(name, &[0x84, b'<', 0xff, b'>']);
         assert!(codes(&decoded.losses).is_empty(), "{name}");
         assert!(decoded.given_up.is_empty(), "{name}");
+    }
+}
+
+#[test]
+fn a_history_member_that_cadmpeg_wrote_is_named_and_not_read() {
+    for name in [
+        "Contents/Keywords",
+        "Contents/Keywords-0",
+        "Contents/Keywords-12",
+    ] {
+        let decoded = decode(
+            name,
+            br#"<Keywords Name="Part"><Feature id="1" Name="Sketch1"/></Keywords>"#,
+        );
+        assert!(decoded.histories.is_empty(), "{name}");
+        assert!(decoded.given_up.is_empty(), "{name}");
+        let [loss] = decoded.losses.as_slice() else {
+            panic!("one loss: {:?}", decoded.losses);
+        };
+        assert_eq!(loss.code, SldprtLossCode::HistorySummaryIgnored.kind());
+        assert!(loss.message.contains(name), "{}", loss.message);
     }
 }
 
@@ -265,7 +281,7 @@ fn a_nested_application_element_decodes_and_its_document_reads_back() {
         let mut source = sldprt_with_body(&triangle_body());
         source.extend(make_block(
             0x42,
-            "Contents/Keywords",
+            "swXmlContents/KeyWords",
             nested_application(depth).as_bytes(),
         ));
         let decoded = SldprtCodec

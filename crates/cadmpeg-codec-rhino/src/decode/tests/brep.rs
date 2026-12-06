@@ -29,7 +29,6 @@ fn plane_pcurve_scaling_keeps_the_plane_surface() {
             plane,
         )),
         source_object: None,
-        native_ref: None,
     });
     let scale = crate::test_support::millimeter_scale(25.4);
     super::super::scale_plane_pcurves(&mut staged, scale).expect("scale plane pcurves");
@@ -58,7 +57,6 @@ fn fallback_discards_topology_and_unknown_record_self_link() {
         id: curve_id.clone(),
         geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
         source_object: None,
-        native_ref: None,
     });
     staged.draft.geometry_mut().surfaces.push(Surface {
         id: surface_id.clone(),
@@ -66,7 +64,6 @@ fn fallback_discards_topology_and_unknown_record_self_link() {
             record: None,
         }),
         source_object: None,
-        native_ref: None,
     });
     staged.draft.geometry_mut().bodies.push(Body {
         id: "rhino:object:body#x".try_into().expect("valid identity"),
@@ -75,7 +72,6 @@ fn fallback_discards_topology_and_unknown_record_self_link() {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
     staged = staged.free_carrier_fallback("C2 failure");
@@ -160,7 +156,6 @@ fn fallback_candidate_links_free_carrier_before_full_ir_validation() {
         id: curve_id.clone(),
         geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(line_nurbs(0.0, 1.0, false))),
         source_object: None,
-        native_ref: None,
     });
     let links = staged.links.clone();
     staged
@@ -184,8 +179,8 @@ fn fallback_candidate_links_free_carrier_before_full_ir_validation() {
         vec![curve_id.to_string()]
     );
     cadmpeg_ir::examples::add_document_root(&mut candidate);
-    let report = cadmpeg_ir::validate::validate_neutral(&candidate, Vec::new())
-        .expect("validate the neutral model");
+    let report =
+        cadmpeg_ir::validate::validate_neutral(&candidate).expect("validate the neutral model");
     assert!(report.is_ok(), "{report:?}");
 }
 
@@ -199,7 +194,6 @@ fn colliding_staged_ids_are_rejected_without_mutating_the_candidate() {
         id: curve_id,
         geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(line_nurbs(0.0, 1.0, false))),
         source_object: None,
-        native_ref: None,
     };
     let mut live = CadIr::empty();
     live.geometry.curves.push(curve.clone());
@@ -315,8 +309,8 @@ fn source_shaped_plane_brep_stages_complete_scaled_valid_ir() {
         .expect("commit staged plane B-rep");
     append_record_links(&mut candidate, &unknown, &links);
     cadmpeg_ir::examples::add_document_root(&mut candidate);
-    let report = cadmpeg_ir::validate::validate_neutral(&candidate, Vec::new())
-        .expect("validate the neutral model");
+    let report =
+        cadmpeg_ir::validate::validate_neutral(&candidate).expect("validate the neutral model");
     assert!(report.is_ok(), "{report:?}");
 }
 
@@ -367,8 +361,7 @@ fn plane_brep_variant(face_reversed: bool, proxy_reversed: bool) -> CadIr {
         .unwrap()
         .expect("commit staged plane Brep");
     cadmpeg_ir::examples::add_document_root(&mut ir);
-    let report = cadmpeg_ir::validate::validate_neutral(&ir, Vec::new())
-        .expect("validate the neutral model");
+    let report = cadmpeg_ir::validate::validate_neutral(&ir).expect("validate the neutral model");
     assert!(report.is_ok(), "{report:?}");
     ir
 }
@@ -547,8 +540,8 @@ fn isolated_brep_vertices_are_owned_by_the_only_shell() {
         .unwrap()
         .expect("commit Brep with an isolated vertex");
     cadmpeg_ir::examples::add_document_root(&mut candidate);
-    let report = cadmpeg_ir::validate::validate_neutral(&candidate, Vec::new())
-        .expect("validate the neutral model");
+    let report =
+        cadmpeg_ir::validate::validate_neutral(&candidate).expect("validate the neutral model");
     assert!(report.is_ok(), "{report:?}");
 }
 
@@ -814,7 +807,6 @@ fn fallback_keeps_thousands_of_free_carriers() {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
         staged.links.push(id.to_string());
         staged.draft.exactness(&id, cadmpeg_ir::Exactness::Derived);

@@ -456,7 +456,6 @@ fn body_recipes_resolve_design_link_307_8_before_body_deletion() {
             Some(AttributeValue::Integer(0)),
             Some(AttributeValue::Integer(0)),
         ],
-        native_ref: None,
     };
     let brep = cadmpeg_asm::brep::AsmBrep {
         bodies: vec![body],
