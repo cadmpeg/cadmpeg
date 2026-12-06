@@ -7,7 +7,8 @@
 //! the images it restores, and overwrites shared nodes with their older
 //! images.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::pmark_state::PmarkState;
 use super::section::{MapEntry, SectionKind};
@@ -546,6 +547,7 @@ impl<'r> MainLine<'r> {
                 end,
                 declarations,
             },
+            encodings: RefCell::default(),
         })
     }
 }
@@ -797,6 +799,10 @@ pub struct Replay<'a, 'r> {
     state: State<'r>,
     applied: usize,
     frame: Frame<'r>,
+    /// The partition encoding of each delta image the last transmit wrote,
+    /// by the image's offset in the Deltas stream. Successive states hold
+    /// mostly the same images.
+    encodings: RefCell<HashMap<usize, Option<Vec<u8>>>>,
 }
 
 /// The partition bytes a written state reuses.
@@ -897,15 +903,23 @@ impl<'r> Replay<'_, 'r> {
                 node.encoding(),
             )?;
         }
+        let mut previous = self.encodings.take();
+        let mut encodings = HashMap::with_capacity(images.len());
         for node in images {
+            let offset = node.range().start;
+            let encoding = previous
+                .remove(&offset)
+                .unwrap_or_else(|| node.primary_encoding());
             write(
                 node.kind(),
                 node.index(),
                 node.plan(),
                 node.declaration(),
-                node.primary_encoding().as_deref(),
+                encoding.as_deref(),
             )?;
+            encodings.insert(offset, encoding);
         }
+        self.encodings.replace(encodings);
         out.extend_from_slice(self.frame.end);
         let framed = PrimaryRecords::read(&out)
             .ok()
