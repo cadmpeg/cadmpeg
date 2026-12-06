@@ -981,7 +981,7 @@ fn procedural_surface_carrier_requires_its_exact_owner() {
         record_bounds: None,
     });
     crate::examples::add_document_root(&mut ir);
-    let report = validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
+    let report = validate_neutral(&ir).expect("validate the neutral model");
     assert!(report.is_ok(), "{:?}", report.findings);
 
     ir.geometry.surfaces[0].geometry = SurfaceGeometry::Procedural {
@@ -989,7 +989,7 @@ fn procedural_surface_carrier_requires_its_exact_owner() {
             .expect("valid identity"),
         cache: None,
     };
-    assert!(validate_neutral(&ir, Vec::new())
+    assert!(validate_neutral(&ir)
         .expect("validate the neutral model")
         .findings
         .iter()
@@ -1015,7 +1015,7 @@ fn procedural_curve_carrier_requires_its_exact_owner() {
         cache_fit_tolerance: None,
     });
     crate::examples::add_document_root(&mut ir);
-    let report = validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
+    let report = validate_neutral(&ir).expect("validate the neutral model");
     assert!(report.is_ok(), "{:?}", report.findings);
 
     ir.geometry.curves[0].geometry = CurveGeometry::Procedural {
@@ -1023,7 +1023,7 @@ fn procedural_curve_carrier_requires_its_exact_owner() {
             .expect("valid identity"),
         cache: None,
     };
-    assert!(validate_neutral(&ir, Vec::new())
+    assert!(validate_neutral(&ir)
         .expect("validate the neutral model")
         .findings
         .iter()
@@ -1057,7 +1057,7 @@ fn self_referential_composite_curve_is_invalid() {
         source_object: None,
     });
 
-    assert!(validate_neutral(&ir, Vec::new())
+    assert!(validate_neutral(&ir)
         .expect("validate the neutral model")
         .findings
         .iter()
@@ -1067,7 +1067,7 @@ fn self_referential_composite_curve_is_invalid() {
 #[test]
 fn edge_endpoint_mismatch_is_flagged() {
     let mut ir = unit_cube().expect("valid unit cube fixture");
-    let report = validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
+    let report = validate_neutral(&ir).expect("validate the neutral model");
     assert!(
         !report
             .findings
@@ -1089,8 +1089,7 @@ fn edge_endpoint_mismatch_is_flagged() {
     );
     source_tolerant.tolerances.linear =
         crate::scalar::PositiveLength::new(0.02).expect("positive finite tolerance");
-    let report =
-        validate_neutral(&source_tolerant, Vec::new()).expect("validate the neutral model");
+    let report = validate_neutral(&source_tolerant).expect("validate the neutral model");
     assert!(
         !report
             .findings
@@ -1107,7 +1106,7 @@ fn edge_endpoint_mismatch_is_flagged() {
         crate::units::FinitePoint3::new(crate::math::Point3::new(moved.x, moved.y, moved.z + 1.0))
             .expect("a finite position is a point"),
     );
-    let report = validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
+    let report = validate_neutral(&ir).expect("validate the neutral model");
     assert!(
         report
             .findings
@@ -1138,7 +1137,7 @@ fn edge_endpoint_mismatch_is_flagged() {
     ir.geometry
         .add_procedural_curve(&curve, procedural)
         .unwrap();
-    let report = validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
+    let report = validate_neutral(&ir).expect("validate the neutral model");
     assert!(
         report
             .findings
@@ -1151,7 +1150,7 @@ fn edge_endpoint_mismatch_is_flagged() {
     ir.geometry.procedural_curves[0]
         .set_cache_fit_tolerance(Some(1.0))
         .unwrap();
-    let report = validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
+    let report = validate_neutral(&ir).expect("validate the neutral model");
     assert!(
         !report
             .findings
@@ -1200,7 +1199,7 @@ fn an_edge_end_within_the_sum_of_tolerance_and_cache_fit_agrees() {
         .add_procedural_curve(&curve, procedural)
         .unwrap();
     let edge_finding = |ir: &CadIr| {
-        validate_neutral(ir, Vec::new())
+        validate_neutral(ir)
             .expect("validate the neutral model")
             .findings
             .into_iter()
@@ -1261,7 +1260,7 @@ fn pcurve_surface_mismatch_is_flagged() {
             isoparametric: None,
             parameter_range: None,
         }];
-        validate_neutral(&ir, Vec::new()).expect("validate the neutral model")
+        validate_neutral(&ir).expect("validate the neutral model")
     };
 
     let consistent = checked(10.0, 0.0, None);
@@ -1355,8 +1354,7 @@ fn pcurve_surface_mismatch_is_flagged() {
         .geometry
         .add_procedural_surface(&surface, construction)
         .unwrap();
-    let procedural_report =
-        validate_neutral(&procedural, Vec::new()).expect("validate the neutral model");
+    let procedural_report = validate_neutral(&procedural).expect("validate the neutral model");
     assert!(
         !procedural_report
             .findings
@@ -1374,8 +1372,7 @@ fn pcurve_surface_mismatch_is_flagged() {
             .unwrap(),
         );
     });
-    let exact_report =
-        validate_neutral(&procedural, Vec::new()).expect("validate the neutral model");
+    let exact_report = validate_neutral(&procedural).expect("validate the neutral model");
     assert!(
         !exact_report
             .findings
@@ -1424,8 +1421,8 @@ fn pcurve_surface_mismatch_is_flagged() {
         ),
     }];
     let ranged_coedge_id = coedge.id.clone();
-    let negative = validate_neutral(&negative_parameterization, Vec::new())
-        .expect("validate the neutral model");
+    let negative =
+        validate_neutral(&negative_parameterization).expect("validate the neutral model");
     assert!(
         !negative
             .findings
@@ -1445,8 +1442,8 @@ fn pcurve_surface_mismatch_is_flagged() {
     pcurve_use.parameter_range = Some(
         crate::geometry::procedural_curves::DirectedParameterRange::new([-11.0, 0.0]).unwrap(),
     );
-    let invalid_range = validate_neutral(&negative_parameterization, Vec::new())
-        .expect("validate the neutral model");
+    let invalid_range =
+        validate_neutral(&negative_parameterization).expect("validate the neutral model");
     assert!(invalid_range.findings.iter().any(|finding| {
         finding.check == Check::ParameterDomain && finding.message.contains("coedge pcurve range")
     }));

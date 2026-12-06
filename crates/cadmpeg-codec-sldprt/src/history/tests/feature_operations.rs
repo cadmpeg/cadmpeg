@@ -678,7 +678,7 @@ fn combine_selections_stay_with_their_configuration() {
             .and_then(|state| state.definition.as_ref())
             .expect("other combine definition");
         assert_eq!(state(own), (!active_selected, !active_selected));
-        let report = cadmpeg_ir::validate_neutral(ir, Vec::new()).unwrap();
+        let report = cadmpeg_ir::validate_neutral(ir).unwrap();
         assert!(report.findings.is_empty(), "{:?}", report.findings);
     }
 }
@@ -1019,7 +1019,7 @@ fn sweep_sections_stay_with_their_configuration() {
             .and_then(|state| state.definition.as_ref())
             .expect("other sweep definition");
         assert_eq!(selected(own), !active_selected);
-        let report = cadmpeg_ir::validate_neutral(ir, Vec::new()).unwrap();
+        let report = cadmpeg_ir::validate_neutral(ir).unwrap();
         assert!(report.findings.is_empty(), "{:?}", report.findings);
     }
 }
@@ -1213,7 +1213,7 @@ fn an_unresolved_sweep_profile_keeps_its_feature_dependency() {
         Container::Ordered { members, .. } => matches!((members.iter().position(|member| member == &Member::Feature(profile.id.clone())), members.iter().position(|member| member == &Member::Feature(sweep.id.clone()))), (Some(a), Some(b)) if a < b),
         _ => false,
     }));
-    let report = cadmpeg_ir::validate_neutral(ir, Vec::new()).unwrap();
+    let report = cadmpeg_ir::validate_neutral(ir).unwrap();
     assert!(report.findings.is_empty(), "{:?}", report.findings);
 }
 
@@ -1552,7 +1552,7 @@ fn pattern_seed_sources_keep_order_and_regeneration_dependencies() {
         }
         _ => false,
     }));
-    let report = cadmpeg_ir::validate_neutral(ir, Vec::new()).unwrap();
+    let report = cadmpeg_ir::validate_neutral(ir).unwrap();
     assert!(report.findings.is_empty(), "{:?}", report.findings);
 }
 

@@ -285,6 +285,9 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
         reader.output(sheet, op.as_ref(), false)
     };
     if walled {
+        if !reader.thin() {
+            reader.unread("the body form of an extrude");
+        }
         output.body = None;
     }
     FeatureOperation::Extrude(Box::new(Extrude {

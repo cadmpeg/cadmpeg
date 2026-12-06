@@ -240,10 +240,15 @@ fn finalize_result(
         linear_tolerances,
     } = stated;
     let members = member_keys::MemberKeys::new(&ir.model, &instance_scopes);
+    let mut scopes = match ir.native.namespace("f3d") {
+        Some(namespace) => namespace.arena_as_for_decode(ctx, "design_parameter_scopes")?,
+        None => Vec::new(),
+    };
     body.losses.extend(crate::tree::own_once(
         ctx,
         &mut ir,
         &mut joints,
+        &mut scopes,
         &instance_scopes,
     )?);
     body.losses

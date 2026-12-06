@@ -38,7 +38,7 @@ fn sketch(entities: Vec<SketchEntityRecord>) -> Operation {
 fn projected(operation: Operation) -> (CadIr, Vec<LossNote>) {
     let mut ir = CadIr::empty();
     let losses = project_history(&mut ir, &history(vec![operation]));
-    let findings = cadmpeg_ir::validate::validate_neutral(&ir, Vec::new())
+    let findings = cadmpeg_ir::validate::validate_neutral(&ir)
         .unwrap()
         .findings
         .into_iter()

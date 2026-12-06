@@ -34,40 +34,16 @@ jobs:
         run: |
           set -euo pipefail
 
-          crates=(
-            cadmpeg-derive
-            cadmpeg-core
-            cadmpeg-container
-            cadmpeg-parasolid
-            cadmpeg-protein
-            cadmpeg-ir
-            cadmpeg-asm
-            cadmpeg-tessellate
-            cadmpeg-codec-catia
-            cadmpeg-codec-creo
-            cadmpeg-codec-edrawings
-            cadmpeg-codec-f3d
-            cadmpeg-codec-freecad
-            cadmpeg-codec-iges
-            cadmpeg-codec-inventor
-            cadmpeg-codec-ironcad
-            cadmpeg-codec-nx
-            cadmpeg-codec-onshape
-            cadmpeg-codec-pvz
-            cadmpeg-codec-rhino
-            cadmpeg-codec-sat
-            cadmpeg-codec-sldprt
-            cadmpeg-codec-solidedge
-            cadmpeg-codec-step
-            cadmpeg-codec-usd
-            cadmpeg-registry
-            cadmpeg-measure
-            cadmpeg
-          )
+          metadata="$(cargo metadata --no-deps --format-version 1)"
+          crate_names="$(jq --raw-output '
+            .workspace_members as $members |
+            .packages[] | select(.id as $id | $members | index($id)) |
+            select(.publish != []) | .name
+          ' <<< "${metadata}")"
+          mapfile -t crates <<< "${crate_names}"
           version="${GITHUB_REF_NAME#v}"
           manifest_version="$(
-            cargo metadata --no-deps --format-version 1 |
-              jq --raw-output '.packages[] | select(.name == "cadmpeg-ir") | .version'
+            jq --raw-output '.packages[] | select(.name == "cadmpeg-ir") | .version' <<< "${metadata}"
           )"
 
           if [[ "${manifest_version}" != "${version}" ]]; then
@@ -75,15 +51,34 @@ jobs:
             exit 1
           fi
 
+          # crates.io answers 403 to requests without a descriptive User-Agent,
+          # so any status other than 200 or 404 stops the job instead of being
+          # read as "not published".
+          user_agent="cadmpeg-release (https://github.com/${GITHUB_REPOSITORY})"
+          is_published() {
+            local status
+            status="$(curl --silent --retry 3 --retry-delay 2 \
+              --user-agent "${user_agent}" \
+              --output /dev/null --write-out '%{http_code}' \
+              "https://crates.io/api/v1/crates/$1/${version}")"
+            case "${status}" in
+              200) return 0 ;;
+              404) return 1 ;;
+              *)
+                echo "crates.io returned HTTP ${status} for $1 ${version}." >&2
+                exit 1
+                ;;
+            esac
+          }
+
+          log="${RUNNER_TEMP}/cargo-publish.log"
+
           for attempt in 1 2 3; do
             publish_args=(publish --workspace --locked)
             remaining=0
 
             for crate in "${crates[@]}"; do
-              if curl --fail --silent --retry 3 --retry-delay 2 \
-                --output /dev/null \
-                "https://crates.io/api/v1/crates/${crate}/${version}"
-              then
+              if is_published "${crate}"; then
                 publish_args+=(--exclude "${crate}")
               else
                 remaining=$((remaining + 1))
@@ -95,17 +90,17 @@ jobs:
               exit 0
             fi
 
+            # Stream cargo's output so the log shows progress while it runs.
             set +e
-            output="$(cargo "${publish_args[@]}" 2>&1)"
-            status=$?
+            cargo "${publish_args[@]}" 2>&1 | tee "${log}"
+            status="${PIPESTATUS[0]}"
             set -e
-            printf '%s\n' "${output}"
 
             if [[ "${status}" -eq 0 ]]; then
               exit 0
             fi
 
-            if [[ "${output}" != *"429 Too Many Requests"* ]]; then
+            if ! grep --quiet --fixed-strings "429 Too Many Requests" "${log}"; then
               exit "${status}"
             fi
 
