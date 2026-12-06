@@ -586,9 +586,11 @@ pub(crate) enum SldprtLossCode {
     DesignExtrudeOffsetSenseUnread,
     /// Extrude through-next limits without an equivalent neutral limit.
     DesignExtrudeThroughNextUnmapped,
+    /// Extrude end limits that no end condition, depth or compact end spec
+    /// states.
+    DesignExtrudeTerminationUnread,
     /// Operands that a feature's record states and the operation leaves
     /// unstated.
-    DesignExtrudeTerminationUnread,
     DesignOperandUnread,
     /// Operands that a feature picks by a native name alone.
     DesignOperandNative,
