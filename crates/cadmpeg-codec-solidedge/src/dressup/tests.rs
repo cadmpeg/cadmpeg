@@ -57,8 +57,8 @@ fn unresolved(result: &DecodeResult, family: OperationFamily) -> bool {
     operation(result)
         == &FeatureOperation::Unresolved {
             family,
-            native_options: Default::default(),
-            source_settings: Default::default(),
+            native_options: std::collections::BTreeMap::new(),
+            source_settings: std::collections::BTreeMap::new(),
         }
 }
 

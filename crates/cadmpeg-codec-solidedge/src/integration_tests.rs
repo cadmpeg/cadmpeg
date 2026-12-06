@@ -1369,8 +1369,8 @@ fn full_decode_states_the_feature_order_as_one_timeline() {
         .collect();
     let family = |family| FeatureOperation::Unresolved {
         family,
-        native_options: Default::default(),
-        source_settings: Default::default(),
+        native_options: std::collections::BTreeMap::new(),
+        source_settings: std::collections::BTreeMap::new(),
     };
     assert_eq!(ordered.len(), 6);
     assert_eq!(*ordered[0], family(OperationFamily::Extrude));
