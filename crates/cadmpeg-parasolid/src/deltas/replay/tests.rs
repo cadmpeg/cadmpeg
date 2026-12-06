@@ -572,30 +572,6 @@ fn every_state_writes_as_a_partition_that_reads_back_to_its_nodes() {
 }
 
 #[test]
-fn a_written_state_frames_the_transmit_of_the_state() {
-    let partition_bytes = partition(&current());
-    with_decode_context(|_ctx| {
-        let stream = solidworks();
-        let records = DeltasRecords::read(&stream).unwrap();
-        let line = MainLine::read(&records).unwrap();
-        let partition = PrimaryRecords::read(&partition_bytes).unwrap().unwrap();
-        let mut replay = line.replay(&partition).unwrap();
-        loop {
-            let written = replay.write().unwrap();
-            let framed = written.records().unwrap();
-            assert!(framed.is_terminated());
-            let mut nodes: Vec<Image> = framed.nodes().map(|node| image(&node)).collect();
-            nodes.sort_by_key(|image| image.0);
-            assert_eq!(nodes, images(&replay));
-            assert_eq!(framed.source(), replay.transmit().unwrap());
-            if replay.step().unwrap().is_none() {
-                break;
-            }
-        }
-    });
-}
-
-#[test]
 fn a_state_writes_the_same_bytes_after_earlier_states_wrote_its_images() {
     // P10 holds a different image at each of the marks D, C and B; A is the
     // empty initial mark.
@@ -805,5 +781,29 @@ fn a_refused_step_ends_the_states_with_its_error() {
                 })),
             ]
         );
+    });
+}
+
+#[test]
+fn a_written_state_frames_the_transmit_of_the_state() {
+    let partition_bytes = partition(&current());
+    with_decode_context(|_ctx| {
+        let stream = solidworks();
+        let records = DeltasRecords::read(&stream).unwrap();
+        let line = MainLine::read(&records).unwrap();
+        let partition = PrimaryRecords::read(&partition_bytes).unwrap().unwrap();
+        let mut replay = line.replay(&partition).unwrap();
+        loop {
+            let written = replay.write().unwrap();
+            let framed = written.records().unwrap();
+            assert!(framed.is_terminated());
+            let mut nodes: Vec<Image> = framed.nodes().map(|node| image(&node)).collect();
+            nodes.sort_by_key(|image| image.0);
+            assert_eq!(nodes, images(&replay));
+            assert_eq!(framed.source(), replay.transmit().unwrap());
+            if replay.step().unwrap().is_none() {
+                break;
+            }
+        }
     });
 }
