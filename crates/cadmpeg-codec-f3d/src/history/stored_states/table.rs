@@ -84,7 +84,12 @@ impl RecordTable {
     ) {
         let held = slots
             .iter()
-            .map(|&slot| self.records.binary_search_by_key(&slot, slot_of))
+            .map(|&slot| match usize::try_from(slot) {
+                Ok(slot) => self
+                    .records
+                    .binary_search_by_key(&slot, |record| record.index),
+                Err(_) => Err(0),
+            })
             .collect::<Vec<_>>();
         let was_live = slots
             .iter()
@@ -163,11 +168,6 @@ fn references(tokens: &[Token]) -> impl Iterator<Item = i64> + '_ {
         Token::Ref(target) if target >= 0 => Some(target),
         _ => None,
     })
-}
-
-/// The slot of a record of the table.
-fn slot_of(record: &Record) -> i64 {
-    i64::try_from(record.index).unwrap_or(i64::MAX)
 }
 
 /// The records of `held` and `placed`, each in slot order, in slot order.
