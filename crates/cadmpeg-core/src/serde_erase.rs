@@ -26,21 +26,21 @@ pub struct SerError {
 }
 
 impl SerError {
-    fn inner(error: &impl fmt::Display) -> Self {
+    pub(crate) fn inner(error: &impl fmt::Display) -> Self {
         Self {
             inner: true,
             message: error.to_string(),
         }
     }
 
-    fn consumed() -> Self {
+    pub(crate) fn consumed() -> Self {
         Self {
             inner: false,
             message: "erased serializer consumed twice".to_owned(),
         }
     }
 
-    fn into_error<E: ser::Error>(self, inner: Option<E>) -> E {
+    pub(crate) fn into_error<E: ser::Error>(self, inner: Option<E>) -> E {
         if self.inner {
             if let Some(error) = inner {
                 return error;
@@ -150,18 +150,18 @@ pub trait ErasedSerializer {
     fn erased_serialize_seq(
         &mut self,
         len: Option<usize>,
-    ) -> Result<Box<dyn ErasedSerializeSeq + '_>, SerError>;
+    ) -> Result<&mut dyn ErasedSerializeSeq, SerError>;
     /// Begins a tuple.
     fn erased_serialize_tuple(
         &mut self,
         len: usize,
-    ) -> Result<Box<dyn ErasedSerializeTuple + '_>, SerError>;
+    ) -> Result<&mut dyn ErasedSerializeTuple, SerError>;
     /// Begins a tuple struct.
     fn erased_serialize_tuple_struct(
         &mut self,
         name: &'static str,
         len: usize,
-    ) -> Result<Box<dyn ErasedSerializeTupleStruct + '_>, SerError>;
+    ) -> Result<&mut dyn ErasedSerializeTupleStruct, SerError>;
     /// Begins a tuple variant.
     fn erased_serialize_tuple_variant(
         &mut self,
@@ -169,18 +169,18 @@ pub trait ErasedSerializer {
         variant_index: u32,
         variant: &'static str,
         len: usize,
-    ) -> Result<Box<dyn ErasedSerializeTupleVariant + '_>, SerError>;
+    ) -> Result<&mut dyn ErasedSerializeTupleVariant, SerError>;
     /// Begins a map.
     fn erased_serialize_map(
         &mut self,
         len: Option<usize>,
-    ) -> Result<Box<dyn ErasedSerializeMap + '_>, SerError>;
+    ) -> Result<&mut dyn ErasedSerializeMap, SerError>;
     /// Begins a struct.
     fn erased_serialize_struct(
         &mut self,
         name: &'static str,
         len: usize,
-    ) -> Result<Box<dyn ErasedSerializeStruct + '_>, SerError>;
+    ) -> Result<&mut dyn ErasedSerializeStruct, SerError>;
     /// Begins a struct variant.
     fn erased_serialize_struct_variant(
         &mut self,
@@ -188,7 +188,7 @@ pub trait ErasedSerializer {
         variant_index: u32,
         variant: &'static str,
         len: usize,
-    ) -> Result<Box<dyn ErasedSerializeStructVariant + '_>, SerError>;
+    ) -> Result<&mut dyn ErasedSerializeStructVariant, SerError>;
     /// Writes formatted display text.
     fn erased_collect_str(&mut self, value: &dyn fmt::Display) -> Result<(), SerError>;
     /// Reports whether the underlying serializer is human-readable.
@@ -200,7 +200,7 @@ pub trait ErasedSerializeSeq {
     /// Serializes one element.
     fn erased_serialize_element(&mut self, value: &dyn ErasedSerialize) -> Result<(), SerError>;
     /// Completes the sequence.
-    fn erased_end(self: Box<Self>) -> Result<(), SerError>;
+    fn erased_end(&mut self) -> Result<(), SerError>;
 }
 
 /// Object-safe [`SerializeTuple`].
@@ -208,7 +208,7 @@ pub trait ErasedSerializeTuple {
     /// Serializes one element.
     fn erased_serialize_element(&mut self, value: &dyn ErasedSerialize) -> Result<(), SerError>;
     /// Completes the tuple.
-    fn erased_end(self: Box<Self>) -> Result<(), SerError>;
+    fn erased_end(&mut self) -> Result<(), SerError>;
 }
 
 /// Object-safe [`SerializeTupleStruct`].
@@ -216,7 +216,7 @@ pub trait ErasedSerializeTupleStruct {
     /// Serializes one field.
     fn erased_serialize_field(&mut self, value: &dyn ErasedSerialize) -> Result<(), SerError>;
     /// Completes the tuple struct.
-    fn erased_end(self: Box<Self>) -> Result<(), SerError>;
+    fn erased_end(&mut self) -> Result<(), SerError>;
 }
 
 /// Object-safe [`SerializeTupleVariant`].
@@ -224,7 +224,7 @@ pub trait ErasedSerializeTupleVariant {
     /// Serializes one field.
     fn erased_serialize_field(&mut self, value: &dyn ErasedSerialize) -> Result<(), SerError>;
     /// Completes the tuple variant.
-    fn erased_end(self: Box<Self>) -> Result<(), SerError>;
+    fn erased_end(&mut self) -> Result<(), SerError>;
 }
 
 /// Object-safe [`SerializeMap`].
@@ -240,7 +240,7 @@ pub trait ErasedSerializeMap {
         value: &dyn ErasedSerialize,
     ) -> Result<(), SerError>;
     /// Completes the map.
-    fn erased_end(self: Box<Self>) -> Result<(), SerError>;
+    fn erased_end(&mut self) -> Result<(), SerError>;
 }
 
 /// Object-safe [`SerializeStruct`].
@@ -254,7 +254,7 @@ pub trait ErasedSerializeStruct {
     /// Skips one field.
     fn erased_skip_field(&mut self, key: &'static str) -> Result<(), SerError>;
     /// Completes the struct.
-    fn erased_end(self: Box<Self>) -> Result<(), SerError>;
+    fn erased_end(&mut self) -> Result<(), SerError>;
 }
 
 /// Object-safe [`SerializeStructVariant`].
@@ -268,32 +268,32 @@ pub trait ErasedSerializeStructVariant {
     /// Skips one field.
     fn erased_skip_field(&mut self, key: &'static str) -> Result<(), SerError>;
     /// Completes the struct variant.
-    fn erased_end(self: Box<Self>) -> Result<(), SerError>;
+    fn erased_end(&mut self) -> Result<(), SerError>;
 }
 
 /// Concrete [`Serializer`] forwarding into a type-erased [`ErasedSerializer`].
 pub struct SerAdapter<'a>(pub &'a mut dyn ErasedSerializer);
 
 /// Concrete [`SerializeSeq`] forwarding into a type-erased sequence serializer.
-pub struct ErasedSeq<'a>(Box<dyn ErasedSerializeSeq + 'a>);
+pub struct ErasedSeq<'a>(&'a mut dyn ErasedSerializeSeq);
 
 /// Concrete [`SerializeTuple`] forwarding into a type-erased tuple serializer.
-pub struct ErasedTuple<'a>(Box<dyn ErasedSerializeTuple + 'a>);
+pub struct ErasedTuple<'a>(&'a mut dyn ErasedSerializeTuple);
 
 /// Concrete [`SerializeTupleStruct`] forwarding into a type-erased tuple-struct serializer.
-pub struct ErasedTupleStruct<'a>(Box<dyn ErasedSerializeTupleStruct + 'a>);
+pub struct ErasedTupleStruct<'a>(&'a mut dyn ErasedSerializeTupleStruct);
 
 /// Concrete [`SerializeTupleVariant`] forwarding into a type-erased tuple-variant serializer.
-pub struct ErasedTupleVariant<'a>(Box<dyn ErasedSerializeTupleVariant + 'a>);
+pub struct ErasedTupleVariant<'a>(&'a mut dyn ErasedSerializeTupleVariant);
 
 /// Concrete [`SerializeMap`] forwarding into a type-erased map serializer.
-pub struct ErasedMap<'a>(Box<dyn ErasedSerializeMap + 'a>);
+pub struct ErasedMap<'a>(&'a mut dyn ErasedSerializeMap);
 
 /// Concrete [`SerializeStruct`] forwarding into a type-erased struct serializer.
-pub struct ErasedStruct<'a>(Box<dyn ErasedSerializeStruct + 'a>);
+pub struct ErasedStruct<'a>(&'a mut dyn ErasedSerializeStruct);
 
 /// Concrete [`SerializeStructVariant`] forwarding into a type-erased struct-variant serializer.
-pub struct ErasedStructVariant<'a>(Box<dyn ErasedSerializeStructVariant + 'a>);
+pub struct ErasedStructVariant<'a>(&'a mut dyn ErasedSerializeStructVariant);
 
 impl<'a> Serializer for SerAdapter<'a> {
     type Ok = ();
@@ -556,187 +556,190 @@ impl Serialize for WrapSerialize<'_> {
     }
 }
 
-struct ConcreteSerializer<'a, S: Serializer> {
-    inner: Option<S>,
-    ok: &'a mut Option<S::Ok>,
-    error: &'a mut Option<S::Error>,
+/// What a [`ConcreteSerializer`] holds: the serializer before its value
+/// begins, the compound its value opened, or nothing once the value ended.
+///
+/// The compound lives in the erased serializer itself, so opening a struct,
+/// sequence or map allocates nothing.
+enum Slot<S: Serializer> {
+    Serializer(S),
+    Seq(S::SerializeSeq),
+    Tuple(S::SerializeTuple),
+    TupleStruct(S::SerializeTupleStruct),
+    TupleVariant(S::SerializeTupleVariant),
+    Map(S::SerializeMap),
+    Struct(S::SerializeStruct),
+    StructVariant(S::SerializeStructVariant),
+    Taken,
 }
 
-impl<S: Serializer> ConcreteSerializer<'_, S> {
+struct ConcreteSerializer<S: Serializer> {
+    slot: Slot<S>,
+    ok: Option<S::Ok>,
+    error: Option<S::Error>,
+}
+
+impl<S: Serializer> ConcreteSerializer<S> {
     fn finish(&mut self, result: Result<S::Ok, S::Error>) -> Result<(), SerError> {
         match result {
             Ok(ok) => {
-                *self.ok = Some(ok);
+                self.ok = Some(ok);
                 Ok(())
             }
-            Err(error) => {
-                let ser_error = SerError::inner(&error);
-                *self.error = Some(error);
-                Err(ser_error)
-            }
+            Err(error) => Err(self.fail(error)),
         }
+    }
+
+    fn record(&mut self, result: Result<(), S::Error>) -> Result<(), SerError> {
+        result.map_err(|error| self.fail(error))
+    }
+
+    fn fail(&mut self, error: S::Error) -> SerError {
+        let ser_error = SerError::inner(&error);
+        self.error = Some(error);
+        ser_error
     }
 
     fn take(&mut self) -> Result<S, SerError> {
-        self.inner.take().ok_or_else(SerError::consumed)
-    }
-}
-
-struct ConcreteCompound<'a, C, OkT, ErrT> {
-    inner: Option<C>,
-    ok: &'a mut Option<OkT>,
-    error: &'a mut Option<ErrT>,
-}
-
-impl<C, OkT, ErrT: fmt::Display> ConcreteCompound<'_, C, OkT, ErrT> {
-    fn take(&mut self) -> Result<C, SerError> {
-        self.inner.take().ok_or_else(SerError::consumed)
-    }
-
-    fn get_mut(&mut self) -> Result<&mut C, SerError> {
-        self.inner.as_mut().ok_or_else(SerError::consumed)
-    }
-
-    fn record_unit(&mut self, result: Result<(), ErrT>) -> Result<(), SerError> {
-        match result {
-            Ok(()) => Ok(()),
-            Err(error) => {
-                let ser_error = SerError::inner(&error);
-                *self.error = Some(error);
-                Err(ser_error)
-            }
+        match std::mem::replace(&mut self.slot, Slot::Taken) {
+            Slot::Serializer(serializer) => Ok(serializer),
+            _ => Err(SerError::consumed()),
         }
     }
 
-    fn record_ok(&mut self, result: Result<OkT, ErrT>) -> Result<(), SerError> {
-        match result {
-            Ok(ok) => {
-                *self.ok = Some(ok);
-                Ok(())
+    /// Opens the compound `open` begins, keeping it in the slot.
+    fn open<C>(
+        &mut self,
+        open: impl FnOnce(S) -> Result<C, S::Error>,
+        slot: fn(C) -> Slot<S>,
+    ) -> Result<&mut Self, SerError> {
+        match open(self.take()?) {
+            Ok(compound) => {
+                self.slot = slot(compound);
+                Ok(self)
             }
-            Err(error) => {
-                let ser_error = SerError::inner(&error);
-                *self.error = Some(error);
-                Err(ser_error)
-            }
+            Err(error) => Err(self.fail(error)),
         }
     }
 }
 
-impl<C: SerializeSeq> ErasedSerializeSeq for ConcreteCompound<'_, C, C::Ok, C::Error> {
+/// Forwards one compound method to the compound of kind `$kind` in the slot.
+macro_rules! compound {
+    ($self:ident, $kind:ident, |$compound:ident| $call:expr) => {{
+        let result = match &mut $self.slot {
+            Slot::$kind($compound) => $call,
+            _ => return Err(SerError::consumed()),
+        };
+        $self.record(result)
+    }};
+}
+
+/// Ends the compound of kind `$kind` in the slot.
+macro_rules! end {
+    ($self:ident, $kind:ident) => {{
+        let result = match std::mem::replace(&mut $self.slot, Slot::Taken) {
+            Slot::$kind(compound) => compound.end(),
+            _ => return Err(SerError::consumed()),
+        };
+        $self.finish(result)
+    }};
+}
+
+impl<S: Serializer> ErasedSerializeSeq for ConcreteSerializer<S> {
     fn erased_serialize_element(&mut self, value: &dyn ErasedSerialize) -> Result<(), SerError> {
-        let result = self.get_mut()?.serialize_element(&WrapSerialize(value));
-        self.record_unit(result)
+        compound!(self, Seq, |seq| seq
+            .serialize_element(&WrapSerialize(value)))
     }
-    fn erased_end(mut self: Box<Self>) -> Result<(), SerError> {
-        let result = self.take()?.end();
-        self.record_ok(result)
+    fn erased_end(&mut self) -> Result<(), SerError> {
+        end!(self, Seq)
     }
 }
 
-impl<C: SerializeTuple> ErasedSerializeTuple for ConcreteCompound<'_, C, C::Ok, C::Error> {
+impl<S: Serializer> ErasedSerializeTuple for ConcreteSerializer<S> {
     fn erased_serialize_element(&mut self, value: &dyn ErasedSerialize) -> Result<(), SerError> {
-        let result = self.get_mut()?.serialize_element(&WrapSerialize(value));
-        self.record_unit(result)
+        compound!(self, Tuple, |tuple| tuple
+            .serialize_element(&WrapSerialize(value)))
     }
-    fn erased_end(mut self: Box<Self>) -> Result<(), SerError> {
-        let result = self.take()?.end();
-        self.record_ok(result)
+    fn erased_end(&mut self) -> Result<(), SerError> {
+        end!(self, Tuple)
     }
 }
 
-impl<C: SerializeTupleStruct> ErasedSerializeTupleStruct
-    for ConcreteCompound<'_, C, C::Ok, C::Error>
-{
+impl<S: Serializer> ErasedSerializeTupleStruct for ConcreteSerializer<S> {
     fn erased_serialize_field(&mut self, value: &dyn ErasedSerialize) -> Result<(), SerError> {
-        let result = self.get_mut()?.serialize_field(&WrapSerialize(value));
-        self.record_unit(result)
+        compound!(self, TupleStruct, |tuple| tuple
+            .serialize_field(&WrapSerialize(value)))
     }
-    fn erased_end(mut self: Box<Self>) -> Result<(), SerError> {
-        let result = self.take()?.end();
-        self.record_ok(result)
+    fn erased_end(&mut self) -> Result<(), SerError> {
+        end!(self, TupleStruct)
     }
 }
 
-impl<C: SerializeTupleVariant> ErasedSerializeTupleVariant
-    for ConcreteCompound<'_, C, C::Ok, C::Error>
-{
+impl<S: Serializer> ErasedSerializeTupleVariant for ConcreteSerializer<S> {
     fn erased_serialize_field(&mut self, value: &dyn ErasedSerialize) -> Result<(), SerError> {
-        let result = self.get_mut()?.serialize_field(&WrapSerialize(value));
-        self.record_unit(result)
+        compound!(self, TupleVariant, |tuple| tuple
+            .serialize_field(&WrapSerialize(value)))
     }
-    fn erased_end(mut self: Box<Self>) -> Result<(), SerError> {
-        let result = self.take()?.end();
-        self.record_ok(result)
+    fn erased_end(&mut self) -> Result<(), SerError> {
+        end!(self, TupleVariant)
     }
 }
 
-impl<C: SerializeMap> ErasedSerializeMap for ConcreteCompound<'_, C, C::Ok, C::Error> {
+impl<S: Serializer> ErasedSerializeMap for ConcreteSerializer<S> {
     fn erased_serialize_key(&mut self, key: &dyn ErasedSerialize) -> Result<(), SerError> {
-        let result = self.get_mut()?.serialize_key(&WrapSerialize(key));
-        self.record_unit(result)
+        compound!(self, Map, |map| map.serialize_key(&WrapSerialize(key)))
     }
     fn erased_serialize_value(&mut self, value: &dyn ErasedSerialize) -> Result<(), SerError> {
-        let result = self.get_mut()?.serialize_value(&WrapSerialize(value));
-        self.record_unit(result)
+        compound!(self, Map, |map| map.serialize_value(&WrapSerialize(value)))
     }
     fn erased_serialize_entry(
         &mut self,
         key: &dyn ErasedSerialize,
         value: &dyn ErasedSerialize,
     ) -> Result<(), SerError> {
-        let result = self
-            .get_mut()?
-            .serialize_entry(&WrapSerialize(key), &WrapSerialize(value));
-        self.record_unit(result)
+        compound!(self, Map, |map| map
+            .serialize_entry(&WrapSerialize(key), &WrapSerialize(value)))
     }
-    fn erased_end(mut self: Box<Self>) -> Result<(), SerError> {
-        let result = self.take()?.end();
-        self.record_ok(result)
+    fn erased_end(&mut self) -> Result<(), SerError> {
+        end!(self, Map)
     }
 }
 
-impl<C: SerializeStruct> ErasedSerializeStruct for ConcreteCompound<'_, C, C::Ok, C::Error> {
+impl<S: Serializer> ErasedSerializeStruct for ConcreteSerializer<S> {
     fn erased_serialize_field(
         &mut self,
         key: &'static str,
         value: &dyn ErasedSerialize,
     ) -> Result<(), SerError> {
-        let result = self.get_mut()?.serialize_field(key, &WrapSerialize(value));
-        self.record_unit(result)
+        compound!(self, Struct, |fields| fields
+            .serialize_field(key, &WrapSerialize(value)))
     }
     fn erased_skip_field(&mut self, key: &'static str) -> Result<(), SerError> {
-        let result = self.get_mut()?.skip_field(key);
-        self.record_unit(result)
+        compound!(self, Struct, |fields| fields.skip_field(key))
     }
-    fn erased_end(mut self: Box<Self>) -> Result<(), SerError> {
-        let result = self.take()?.end();
-        self.record_ok(result)
+    fn erased_end(&mut self) -> Result<(), SerError> {
+        end!(self, Struct)
     }
 }
 
-impl<C: SerializeStructVariant> ErasedSerializeStructVariant
-    for ConcreteCompound<'_, C, C::Ok, C::Error>
-{
+impl<S: Serializer> ErasedSerializeStructVariant for ConcreteSerializer<S> {
     fn erased_serialize_field(
         &mut self,
         key: &'static str,
         value: &dyn ErasedSerialize,
     ) -> Result<(), SerError> {
-        let result = self.get_mut()?.serialize_field(key, &WrapSerialize(value));
-        self.record_unit(result)
+        compound!(self, StructVariant, |fields| fields
+            .serialize_field(key, &WrapSerialize(value)))
     }
     fn erased_skip_field(&mut self, key: &'static str) -> Result<(), SerError> {
-        let result = self.get_mut()?.skip_field(key);
-        self.record_unit(result)
+        compound!(self, StructVariant, |fields| fields.skip_field(key))
     }
-    fn erased_end(mut self: Box<Self>) -> Result<(), SerError> {
-        let result = self.take()?.end();
-        self.record_ok(result)
+    fn erased_end(&mut self) -> Result<(), SerError> {
+        end!(self, StructVariant)
     }
 }
 
-impl<S: Serializer> ErasedSerializer for ConcreteSerializer<'_, S> {
+impl<S: Serializer> ErasedSerializer for ConcreteSerializer<S> {
     fn erased_serialize_bool(&mut self, value: bool) -> Result<(), SerError> {
         let result = self.take()?.serialize_bool(value);
         self.finish(result)
@@ -856,54 +859,24 @@ impl<S: Serializer> ErasedSerializer for ConcreteSerializer<'_, S> {
     fn erased_serialize_seq(
         &mut self,
         len: Option<usize>,
-    ) -> Result<Box<dyn ErasedSerializeSeq + '_>, SerError> {
-        match self.take()?.serialize_seq(len) {
-            Ok(inner) => Ok(Box::new(ConcreteCompound {
-                inner: Some(inner),
-                ok: &mut *self.ok,
-                error: &mut *self.error,
-            })),
-            Err(error) => {
-                let ser_error = SerError::inner(&error);
-                *self.error = Some(error);
-                Err(ser_error)
-            }
-        }
+    ) -> Result<&mut dyn ErasedSerializeSeq, SerError> {
+        Ok(self.open(|serializer| serializer.serialize_seq(len), Slot::Seq)?)
     }
     fn erased_serialize_tuple(
         &mut self,
         len: usize,
-    ) -> Result<Box<dyn ErasedSerializeTuple + '_>, SerError> {
-        match self.take()?.serialize_tuple(len) {
-            Ok(inner) => Ok(Box::new(ConcreteCompound {
-                inner: Some(inner),
-                ok: &mut *self.ok,
-                error: &mut *self.error,
-            })),
-            Err(error) => {
-                let ser_error = SerError::inner(&error);
-                *self.error = Some(error);
-                Err(ser_error)
-            }
-        }
+    ) -> Result<&mut dyn ErasedSerializeTuple, SerError> {
+        Ok(self.open(|serializer| serializer.serialize_tuple(len), Slot::Tuple)?)
     }
     fn erased_serialize_tuple_struct(
         &mut self,
         name: &'static str,
         len: usize,
-    ) -> Result<Box<dyn ErasedSerializeTupleStruct + '_>, SerError> {
-        match self.take()?.serialize_tuple_struct(name, len) {
-            Ok(inner) => Ok(Box::new(ConcreteCompound {
-                inner: Some(inner),
-                ok: &mut *self.ok,
-                error: &mut *self.error,
-            })),
-            Err(error) => {
-                let ser_error = SerError::inner(&error);
-                *self.error = Some(error);
-                Err(ser_error)
-            }
-        }
+    ) -> Result<&mut dyn ErasedSerializeTupleStruct, SerError> {
+        Ok(self.open(
+            |serializer| serializer.serialize_tuple_struct(name, len),
+            Slot::TupleStruct,
+        )?)
     }
     fn erased_serialize_tuple_variant(
         &mut self,
@@ -911,57 +884,27 @@ impl<S: Serializer> ErasedSerializer for ConcreteSerializer<'_, S> {
         variant_index: u32,
         variant: &'static str,
         len: usize,
-    ) -> Result<Box<dyn ErasedSerializeTupleVariant + '_>, SerError> {
-        match self
-            .take()?
-            .serialize_tuple_variant(name, variant_index, variant, len)
-        {
-            Ok(inner) => Ok(Box::new(ConcreteCompound {
-                inner: Some(inner),
-                ok: &mut *self.ok,
-                error: &mut *self.error,
-            })),
-            Err(error) => {
-                let ser_error = SerError::inner(&error);
-                *self.error = Some(error);
-                Err(ser_error)
-            }
-        }
+    ) -> Result<&mut dyn ErasedSerializeTupleVariant, SerError> {
+        Ok(self.open(
+            |serializer| serializer.serialize_tuple_variant(name, variant_index, variant, len),
+            Slot::TupleVariant,
+        )?)
     }
     fn erased_serialize_map(
         &mut self,
         len: Option<usize>,
-    ) -> Result<Box<dyn ErasedSerializeMap + '_>, SerError> {
-        match self.take()?.serialize_map(len) {
-            Ok(inner) => Ok(Box::new(ConcreteCompound {
-                inner: Some(inner),
-                ok: &mut *self.ok,
-                error: &mut *self.error,
-            })),
-            Err(error) => {
-                let ser_error = SerError::inner(&error);
-                *self.error = Some(error);
-                Err(ser_error)
-            }
-        }
+    ) -> Result<&mut dyn ErasedSerializeMap, SerError> {
+        Ok(self.open(|serializer| serializer.serialize_map(len), Slot::Map)?)
     }
     fn erased_serialize_struct(
         &mut self,
         name: &'static str,
         len: usize,
-    ) -> Result<Box<dyn ErasedSerializeStruct + '_>, SerError> {
-        match self.take()?.serialize_struct(name, len) {
-            Ok(inner) => Ok(Box::new(ConcreteCompound {
-                inner: Some(inner),
-                ok: &mut *self.ok,
-                error: &mut *self.error,
-            })),
-            Err(error) => {
-                let ser_error = SerError::inner(&error);
-                *self.error = Some(error);
-                Err(ser_error)
-            }
-        }
+    ) -> Result<&mut dyn ErasedSerializeStruct, SerError> {
+        Ok(self.open(
+            |serializer| serializer.serialize_struct(name, len),
+            Slot::Struct,
+        )?)
     }
     fn erased_serialize_struct_variant(
         &mut self,
@@ -969,31 +912,21 @@ impl<S: Serializer> ErasedSerializer for ConcreteSerializer<'_, S> {
         variant_index: u32,
         variant: &'static str,
         len: usize,
-    ) -> Result<Box<dyn ErasedSerializeStructVariant + '_>, SerError> {
-        match self
-            .take()?
-            .serialize_struct_variant(name, variant_index, variant, len)
-        {
-            Ok(inner) => Ok(Box::new(ConcreteCompound {
-                inner: Some(inner),
-                ok: &mut *self.ok,
-                error: &mut *self.error,
-            })),
-            Err(error) => {
-                let ser_error = SerError::inner(&error);
-                *self.error = Some(error);
-                Err(ser_error)
-            }
-        }
+    ) -> Result<&mut dyn ErasedSerializeStructVariant, SerError> {
+        Ok(self.open(
+            |serializer| serializer.serialize_struct_variant(name, variant_index, variant, len),
+            Slot::StructVariant,
+        )?)
     }
     fn erased_collect_str(&mut self, value: &dyn fmt::Display) -> Result<(), SerError> {
         let result = self.take()?.collect_str(&DisplayWrap(value));
         self.finish(result)
     }
     fn erased_is_human_readable(&self) -> bool {
-        self.inner
-            .as_ref()
-            .is_none_or(Serializer::is_human_readable)
+        match &self.slot {
+            Slot::Serializer(serializer) => serializer.is_human_readable(),
+            _ => true,
+        }
     }
 }
 
@@ -1010,16 +943,16 @@ pub fn serialize_with<S: Serializer>(
     serializer: S,
     body: impl FnOnce(SerAdapter<'_>) -> Result<(), SerError>,
 ) -> Result<S::Ok, S::Error> {
-    let mut ok = None;
-    let mut error = None;
     let mut concrete = ConcreteSerializer {
-        inner: Some(serializer),
-        ok: &mut ok,
-        error: &mut error,
+        slot: Slot::Serializer(serializer),
+        ok: None,
+        error: None,
     };
     match body(SerAdapter(&mut concrete)) {
-        Ok(()) => ok.ok_or_else(|| ser::Error::custom("erased serializer produced no value")),
-        Err(ser_error) => Err(ser_error.into_error(error)),
+        Ok(()) => concrete
+            .ok
+            .ok_or_else(|| ser::Error::custom("erased serializer produced no value")),
+        Err(ser_error) => Err(ser_error.into_error(concrete.error)),
     }
 }
 

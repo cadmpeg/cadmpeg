@@ -1,24 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Pretty-printing JSON serializer with float filtering, depth admission, and
+//! Pretty-printing JSON writer with float filtering, depth admission, and
 //! struct-walk callbacks.
 //!
-//! Hosting the concrete `serde_json::Serializer<&mut dyn Write, PrettyFormatter>`
-//! instantiation in `cadmpeg-core` keeps JSON formatting and string escaping
-//! compiled once under `cadmpeg-core`'s optimization level instead of being
-//! re-monomorphized inside unoptimized downstream crates.
+//! The walk is one erased serializer compiled once in `cadmpeg-core`: each
+//! value's `Serialize` implementation drives it through
+//! [`crate::serde_erase::SerAdapter`], and it writes the text
+//! `serde_json::to_writer_pretty` writes into a buffer it owns, so no JSON
+//! formatting is monomorphized in a downstream crate and no token passes
+//! through a `dyn Write` call of its own.
 
-use std::cell::{Cell, RefCell};
 use std::fmt::Display;
 
-use serde::ser::{
-    Serialize, SerializeMap, SerializeSeq, SerializeStruct, SerializeStructVariant, SerializeTuple,
-    SerializeTupleStruct, SerializeTupleVariant, Serializer,
-};
+use serde::ser::{Error as _, Serialize, SerializeMap as _, SerializeStruct as _, Serializer};
 use sha2::{Digest as _, Sha256};
 
 use crate::decode::{DecodeContext, DepthGuard, ResourceLimit};
-use crate::serde_erase::{serialize_with, SerAdapter, SerError};
+use crate::serde_erase::{
+    ErasedSerialize, ErasedSerializeMap, ErasedSerializeSeq, ErasedSerializeStruct,
+    ErasedSerializeStructVariant, ErasedSerializeTuple, ErasedSerializeTupleStruct,
+    ErasedSerializeTupleVariant, ErasedSerializer, SerAdapter, SerError,
+};
 use crate::CodecError;
+
+mod key;
+mod raw;
+
+use key::KeyWalk;
+use raw::RawWalk;
 
 /// How a pretty-JSON walk writes floating-point numbers.
 #[derive(Clone, Copy)]
@@ -68,27 +76,36 @@ impl std::io::Write for DigestWriter {
     }
 }
 
-/// Buffer size in bytes used when streaming canonical JSON into SHA-256.
+/// The bytes a walk holds before it hands them to its writer, where the
+/// writer reads nothing but the bytes: the canonical JSON digest.
 pub const DIGEST_BUFFER_BYTES: usize = 64 * 1024;
 
 /// Computes the SHA-256 of canonical pretty JSON for an erased value, keeping
-/// both `serde_json::Serializer::pretty` and `BufWriter<DigestWriter>` compiled
-/// inside `cadmpeg-core`.
+/// the JSON writer compiled inside `cadmpeg-core`.
 pub fn canonical_json_sha256_erased(
     admission: Option<(&DecodeContext<'_>, &'static str)>,
     write: &dyn Fn(SerAdapter<'_>) -> Result<(), SerError>,
 ) -> Result<[u8; 32], FiniteJsonError> {
-    let mut buffered =
-        std::io::BufWriter::with_capacity(DIGEST_BUFFER_BYTES, DigestWriter(Sha256::new()));
-    write_pretty_json_erased(admission, JsonFloats::Canonical, None, &mut buffered, write)?;
-    let writer = buffered
-        .into_inner()
-        .map_err(|error| FiniteJsonError::Write(error.into_error()))?;
-    Ok(writer.0.finalize().into())
+    let mut digest = DigestWriter(Sha256::new());
+    walk(
+        admission,
+        JsonFloats::Canonical,
+        None,
+        &mut digest,
+        Handoff::Full,
+        write,
+    )?;
+    Ok(digest.0.finalize().into())
 }
 
 /// Writes an erased value as pretty JSON through `writer` with float policy
 /// `floats`, optional depth admission `admission`, and optional struct callbacks.
+///
+/// `writer` receives the bytes written before each call into a value's
+/// `Serialize` implementation, and before each callback of `structs`, ahead
+/// of that call, and a stored raw JSON value's text in one write of its own.
+/// A writer that reads state a value's serialization sets therefore sees the
+/// same bytes before and after it as when each token was a write of its own.
 pub fn write_pretty_json_erased(
     admission: Option<(&DecodeContext<'_>, &'static str)>,
     floats: JsonFloats,
@@ -96,21 +113,81 @@ pub fn write_pretty_json_erased(
     writer: &mut dyn std::io::Write,
     write: &dyn Fn(SerAdapter<'_>) -> Result<(), SerError>,
 ) -> Result<(), FiniteJsonError> {
-    let guard = FiniteGuard::new(admission, floats, structs);
-    let mut json = serde_json::Serializer::with_formatter(writer, PrettyLines::default());
-    let outcome = serialize_with(FiniteSerializer::new(&mut json, &guard), write);
-    if let Some(limit) = guard.resource.borrow_mut().take() {
-        return Err(FiniteJsonError::Resource(limit));
-    }
-    if let Some(value) = guard.refused() {
-        return Err(FiniteJsonError::NonFinite(value));
-    }
-    outcome.map_err(FiniteJsonError::Serialize)
+    walk(
+        admission,
+        floats,
+        structs,
+        writer,
+        Handoff::EachValue,
+        write,
+    )
 }
 
+fn walk(
+    admission: Option<(&DecodeContext<'_>, &'static str)>,
+    floats: JsonFloats,
+    structs: Option<&dyn JsonStructs>,
+    writer: &mut dyn std::io::Write,
+    handoff: Handoff,
+    write: &dyn Fn(SerAdapter<'_>) -> Result<(), SerError>,
+) -> Result<(), FiniteJsonError> {
+    let mut walk = Walk {
+        held: Vec::new(),
+        writer,
+        handoff,
+        lines: PrettyLines::default(),
+        admission,
+        floats,
+        structs,
+        frames: Vec::new(),
+        done: false,
+        error: None,
+        resource: None,
+        refused: None,
+    };
+    let mut outcome = write(SerAdapter(&mut walk));
+    if outcome.is_ok() && !walk.done {
+        outcome = Err(walk.fail(serde_json::Error::custom(
+            "erased serializer produced no value",
+        )));
+    }
+    // A refused walk still hands on what it wrote before the refusal.
+    let handed = walk.hand_off();
+    let Walk {
+        error,
+        resource,
+        refused,
+        ..
+    } = walk;
+    if let Some(limit) = resource {
+        return Err(FiniteJsonError::Resource(limit));
+    }
+    if let Some(value) = refused {
+        return Err(FiniteJsonError::NonFinite(value));
+    }
+    match outcome.and(handed) {
+        Ok(()) => Ok(()),
+        Err(refusal) => Err(FiniteJsonError::Serialize(refusal.into_error(error))),
+    }
+}
+
+/// When a walk hands the bytes it holds to its writer.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Handoff {
+    /// Before each call into a value's `Serialize` implementation and each
+    /// struct callback, and at the end.
+    EachValue,
+    /// Once [`DIGEST_BUFFER_BYTES`] are held, and at the end.
+    Full,
+}
+
+/// The token `serde_json` names a stored raw JSON value's struct and field
+/// with.
+const RAW_VALUE: &str = "$serde_json::private::RawValue";
+
 /// The text of `serde_json::ser::PrettyFormatter` with its two-space indent.
-/// Each line break goes to the writer with its separator and indentation in
-/// one write, where `PrettyFormatter` writes each indentation level apart.
+/// Each line break goes out with its separator and indentation in one copy,
+/// where `PrettyFormatter` writes each indentation level apart.
 #[derive(Default)]
 struct PrettyLines {
     level: usize,
@@ -118,7 +195,7 @@ struct PrettyLines {
 }
 
 /// A separator, a line break, and the indentation of the deepest line one
-/// write states; a deeper line takes more writes.
+/// copy states; a deeper line takes more copies.
 static LINE: [u8; 2 + 2 * 128] = {
     let mut line = [b' '; 2 + 2 * 128];
     line[0] = b',';
@@ -129,118 +206,112 @@ static LINE: [u8; 2 + 2 * 128] = {
 impl PrettyLines {
     /// Writes a line break at the current level, after a comma where
     /// `comma`.
-    fn line<W: ?Sized + std::io::Write>(&self, writer: &mut W, comma: bool) -> std::io::Result<()> {
+    fn line(&self, out: &mut Vec<u8>, comma: bool) {
         let start = usize::from(!comma);
         let mut spaces = 2 * self.level;
         let first = spaces.min(LINE.len() - 2);
-        writer.write_all(&LINE[start..2 + first])?;
+        out.extend_from_slice(&LINE[start..2 + first]);
         spaces -= first;
         while spaces > 0 {
             let part = spaces.min(LINE.len() - 2);
-            writer.write_all(&LINE[2..2 + part])?;
+            out.extend_from_slice(&LINE[2..2 + part]);
             spaces -= part;
         }
-        Ok(())
     }
 
-    fn close<W: ?Sized + std::io::Write>(
-        &mut self,
-        writer: &mut W,
-        bracket: &[u8],
-    ) -> std::io::Result<()> {
+    /// Opens a container with `bracket`.
+    fn open(&mut self, out: &mut Vec<u8>, bracket: u8) {
+        self.level += 1;
+        self.has_value = false;
+        out.push(bracket);
+    }
+
+    /// Closes the innermost container with `bracket`.
+    fn close(&mut self, out: &mut Vec<u8>, bracket: u8) {
         self.level -= 1;
         if self.has_value {
-            self.line(writer, false)?;
+            self.line(out, false);
         }
-        writer.write_all(bracket)
+        out.push(bracket);
     }
 }
 
-impl serde_json::ser::Formatter for PrettyLines {
-    fn begin_array<W: ?Sized + std::io::Write>(&mut self, writer: &mut W) -> std::io::Result<()> {
-        self.level += 1;
-        self.has_value = false;
-        writer.write_all(b"[")
-    }
-
-    fn end_array<W: ?Sized + std::io::Write>(&mut self, writer: &mut W) -> std::io::Result<()> {
-        self.close(writer, b"]")
-    }
-
-    fn begin_array_value<W: ?Sized + std::io::Write>(
-        &mut self,
-        writer: &mut W,
-        first: bool,
-    ) -> std::io::Result<()> {
-        self.line(writer, !first)
-    }
-
-    fn end_array_value<W: ?Sized + std::io::Write>(
-        &mut self,
-        _writer: &mut W,
-    ) -> std::io::Result<()> {
-        self.has_value = true;
-        Ok(())
-    }
-
-    fn begin_object<W: ?Sized + std::io::Write>(&mut self, writer: &mut W) -> std::io::Result<()> {
-        self.level += 1;
-        self.has_value = false;
-        writer.write_all(b"{")
-    }
-
-    fn end_object<W: ?Sized + std::io::Write>(&mut self, writer: &mut W) -> std::io::Result<()> {
-        self.close(writer, b"}")
-    }
-
-    fn begin_object_key<W: ?Sized + std::io::Write>(
-        &mut self,
-        writer: &mut W,
-        first: bool,
-    ) -> std::io::Result<()> {
-        self.line(writer, !first)
-    }
-
-    fn begin_object_value<W: ?Sized + std::io::Write>(
-        &mut self,
-        writer: &mut W,
-    ) -> std::io::Result<()> {
-        writer.write_all(b": ")
-    }
-
-    fn end_object_value<W: ?Sized + std::io::Write>(
-        &mut self,
-        _writer: &mut W,
-    ) -> std::io::Result<()> {
-        self.has_value = true;
-        Ok(())
-    }
+/// Where a container is in its members, as `serde_json` tracks it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum State {
+    /// Opened with no members and closed at once.
+    Empty,
+    /// Its first member is next.
+    First,
+    /// A member was written.
+    Rest,
 }
 
-struct FiniteGuard<'a, 'input> {
-    refused: Cell<Option<f64>>,
-    admission: Option<(&'a DecodeContext<'input>, &'static str)>,
+/// What an open container writes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// A sequence, tuple or tuple struct: an array.
+    Seq,
+    /// The array of a tuple variant, inside the object that names it.
+    TupleVariant,
+    /// A map: an object.
+    Map,
+    /// A struct: an object.
+    Struct,
+    /// The object of a struct variant, inside the object that names it.
+    StructVariant,
+    /// A stored raw JSON value, written as its text.
+    Raw,
+}
+
+/// An open container and the depth it holds.
+struct Frame<'c> {
+    kind: Kind,
+    state: State,
+    _depth: Option<DepthGuard<'c>>,
+    _variant_depth: Option<DepthGuard<'c>>,
+}
+
+/// How a value's `Serialize` implementation writes through the walk.
+#[derive(Clone, Copy)]
+enum Mode {
+    /// As a JSON value.
+    Value,
+    /// As an object key, as `serde_json` writes a map key.
+    Key,
+    /// As a stored raw JSON value's text.
+    Raw,
+}
+
+struct Walk<'w, 'c, 'i> {
+    /// Bytes written and not yet handed to `writer`.
+    held: Vec<u8>,
+    writer: &'w mut dyn std::io::Write,
+    handoff: Handoff,
+    lines: PrettyLines,
+    admission: Option<(&'c DecodeContext<'i>, &'static str)>,
     floats: JsonFloats,
-    structs: Option<&'a dyn JsonStructs>,
-    resource: RefCell<Option<ResourceLimit>>,
+    structs: Option<&'c dyn JsonStructs>,
+    /// The open containers, innermost last.
+    frames: Vec<Frame<'c>>,
+    /// The value being written is complete.
+    done: bool,
+    /// The error the walk last refused with.
+    error: Option<serde_json::Error>,
+    resource: Option<ResourceLimit>,
+    refused: Option<f64>,
 }
 
-impl<'a, 'input> FiniteGuard<'a, 'input> {
-    fn new(
-        admission: Option<(&'a DecodeContext<'input>, &'static str)>,
-        floats: JsonFloats,
-        structs: Option<&'a dyn JsonStructs>,
-    ) -> Self {
-        Self {
-            refused: Cell::new(None),
-            admission,
-            floats,
-            structs,
-            resource: RefCell::new(None),
-        }
+impl<'c> Walk<'_, 'c, '_> {
+    fn fail(&mut self, error: serde_json::Error) -> SerError {
+        let refusal = SerError::inner(&error);
+        self.error = Some(error);
+        refusal
     }
 
-    fn enter<E: serde::ser::Error>(&self) -> Result<Option<DepthGuard<'_>>, E> {
+    /// Enters one nesting level of the caller's depth admission.
+    #[inline]
+    fn enter(&mut self) -> Result<Option<DepthGuard<'c>>, SerError> {
         let Some((ctx, operation)) = self.admission else {
             return Ok(None);
         };
@@ -248,493 +319,579 @@ impl<'a, 'input> FiniteGuard<'a, 'input> {
             Ok(depth) => Ok(Some(depth)),
             Err(error) => {
                 if let CodecError::ResourceLimit(limit) = error {
-                    let mut refusal = self.resource.borrow_mut();
-                    if refusal.is_none() {
-                        *refusal = Some(limit);
-                    }
+                    self.resource.get_or_insert(limit);
                 }
-                Err(E::custom("canonical JSON resource admission refused"))
+                Err(self.fail(serde_json::Error::custom(
+                    "canonical JSON resource admission refused",
+                )))
             }
         }
     }
 
-    fn refused(&self) -> Option<f64> {
-        self.refused.get()
+    fn refuse(&mut self, value: f64) -> SerError {
+        self.refused = Some(value);
+        self.fail(serde_json::Error::custom(format_args!(
+            "non-finite float {value}"
+        )))
     }
 
-    fn refuse<E: serde::ser::Error>(&self, value: f64) -> E {
-        self.refused.set(Some(value));
-        E::custom(format_args!("non-finite float {value}"))
+    /// Hands the held bytes to the writer.
+    fn hand_off(&mut self) -> Result<(), SerError> {
+        if self.held.is_empty() {
+            return Ok(());
+        }
+        let handed = self.writer.write_all(&self.held);
+        self.held.clear();
+        handed.map_err(|error| self.fail(serde_json::Error::io(error)))
     }
-}
 
-struct FiniteSerializer<'guard, 'ctx, 'input, S> {
-    inner: S,
-    guard: &'guard FiniteGuard<'ctx, 'input>,
-}
-
-impl<'guard, 'ctx, 'input, S> FiniteSerializer<'guard, 'ctx, 'input, S> {
-    fn new(inner: S, guard: &'guard FiniteGuard<'ctx, 'input>) -> Self {
-        Self { inner, guard }
+    /// Hands the held bytes on and calls `call` with the struct callbacks,
+    /// where the walk has them.
+    fn structs(&mut self, call: impl FnOnce(&dyn JsonStructs)) -> Result<(), SerError> {
+        if let Some(structs) = self.structs {
+            self.hand_off()?;
+            call(structs);
+        }
+        Ok(())
     }
-}
 
-struct FiniteValue<'guard, 'ctx, 'input, 'value, T: ?Sized> {
-    value: &'value T,
-    guard: &'guard FiniteGuard<'ctx, 'input>,
-}
-
-impl<T: ?Sized + Serialize> Serialize for FiniteValue<'_, '_, '_, '_, T> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.value
-            .serialize(FiniteSerializer::new(serializer, self.guard))
+    /// Writes one value through its `Serialize` implementation in `mode`.
+    fn call(&mut self, mode: Mode, value: &dyn ErasedSerialize) -> Result<(), SerError> {
+        if self.handoff == Handoff::EachValue || self.held.len() >= DIGEST_BUFFER_BYTES {
+            self.hand_off()?;
+        }
+        let frames = self.frames.len();
+        self.done = false;
+        let written = match mode {
+            Mode::Value => value.erased_serialize(self),
+            Mode::Key => value.erased_serialize(&mut KeyWalk(self)),
+            Mode::Raw => value.erased_serialize(&mut RawWalk(self)),
+        };
+        // A container the value left open closes with no text, as
+        // `serde_json` leaves a compound that is dropped.
+        self.frames.truncate(frames);
+        written?;
+        if !self.done {
+            return Err(self.fail(serde_json::Error::custom(
+                "erased serializer produced no value",
+            )));
+        }
+        self.done = false;
+        Ok(())
     }
-}
 
-struct FiniteCompound<'guard, 'ctx, 'input, C> {
-    inner: C,
-    guard: &'guard FiniteGuard<'ctx, 'input>,
-    _depth: Option<DepthGuard<'guard>>,
-    _variant_depth: Option<DepthGuard<'guard>>,
-}
+    /// Completes a value with what `write` writes with `serde_json`.
+    #[inline]
+    fn written(
+        &mut self,
+        write: impl FnOnce(&mut serde_json::Serializer<&mut Vec<u8>>) -> serde_json::Result<()>,
+    ) -> Result<(), SerError> {
+        match write(&mut serde_json::Serializer::new(&mut self.held)) {
+            Ok(()) => {
+                self.done = true;
+                Ok(())
+            }
+            Err(error) => Err(self.fail(error)),
+        }
+    }
 
-impl<'guard, 'ctx, 'input, C> FiniteCompound<'guard, 'ctx, 'input, C> {
-    fn new(
-        inner: C,
-        guard: &'guard FiniteGuard<'ctx, 'input>,
-        depth: Option<DepthGuard<'guard>>,
-        variant_depth: Option<DepthGuard<'guard>>,
-    ) -> Self {
-        Self {
-            inner,
-            guard,
+    /// Enters one level and writes a scalar with `serde_json`.
+    #[inline]
+    fn scalar(
+        &mut self,
+        write: impl FnOnce(&mut serde_json::Serializer<&mut Vec<u8>>) -> serde_json::Result<()>,
+    ) -> Result<(), SerError> {
+        let _depth = self.enter()?;
+        self.written(write)
+    }
+
+    /// Writes `text` as a JSON string that is no value of its own: a
+    /// struct field's key or a variant's tag.
+    fn text(&mut self, text: &str) -> Result<(), SerError> {
+        serde::Serializer::serialize_str(&mut serde_json::Serializer::new(&mut self.held), text)
+            .map_err(|error| self.fail(error))
+    }
+
+    /// Writes a scalar map key between quotes, as `serde_json` writes a
+    /// number or boolean key.
+    fn quoted(
+        &mut self,
+        write: impl FnOnce(&mut serde_json::Serializer<&mut Vec<u8>>) -> serde_json::Result<()>,
+    ) -> Result<(), SerError> {
+        self.held.push(b'"');
+        self.written(write)?;
+        self.held.push(b'"');
+        Ok(())
+    }
+
+    /// Opens the object of an externally tagged variant and writes its tag.
+    fn variant(&mut self, variant: &str) -> Result<(), SerError> {
+        self.lines.open(&mut self.held, b'{');
+        self.lines.line(&mut self.held, false);
+        self.text(variant)?;
+        self.held.extend_from_slice(b": ");
+        Ok(())
+    }
+
+    /// Opens a container of `kind`, holding `depth`.
+    fn open(
+        &mut self,
+        kind: Kind,
+        len: Option<usize>,
+        depth: Option<DepthGuard<'c>>,
+        variant_depth: Option<DepthGuard<'c>>,
+    ) -> &mut Self {
+        let state = if kind == Kind::Raw {
+            State::First
+        } else {
+            let [open, close] = match kind {
+                Kind::Seq | Kind::TupleVariant => *b"[]",
+                _ => *b"{}",
+            };
+            self.lines.open(&mut self.held, open);
+            if len == Some(0) {
+                self.lines.close(&mut self.held, close);
+                State::Empty
+            } else {
+                State::First
+            }
+        };
+        self.frames.push(Frame {
+            kind,
+            state,
             _depth: depth,
             _variant_depth: variant_depth,
+        });
+        self
+    }
+
+    /// Starts the next member of the innermost container, after a comma
+    /// unless it is the first.
+    fn member(&mut self) -> Result<Kind, SerError> {
+        let frame = self.frames.last_mut().ok_or_else(SerError::consumed)?;
+        let first = frame.state == State::First;
+        frame.state = State::Rest;
+        let kind = frame.kind;
+        if kind != Kind::Raw {
+            self.lines.line(&mut self.held, !first);
+        }
+        Ok(kind)
+    }
+
+    fn element(&mut self, value: &dyn ErasedSerialize) -> Result<(), SerError> {
+        self.member()?;
+        self.call(Mode::Value, value)?;
+        self.lines.has_value = true;
+        Ok(())
+    }
+
+    fn key(&mut self, key: &dyn ErasedSerialize) -> Result<(), SerError> {
+        self.member()?;
+        self.call(Mode::Key, key)
+    }
+
+    fn value(&mut self, value: &dyn ErasedSerialize) -> Result<(), SerError> {
+        self.held.extend_from_slice(b": ");
+        self.call(Mode::Value, value)?;
+        self.lines.has_value = true;
+        Ok(())
+    }
+
+    fn field(&mut self, key: &'static str, value: &dyn ErasedSerialize) -> Result<(), SerError> {
+        if self
+            .frames
+            .last()
+            .is_some_and(|frame| frame.kind == Kind::Raw)
+        {
+            return if key == RAW_VALUE {
+                self.call(Mode::Raw, value)
+            } else {
+                Err(self.fail(invalid_raw_value()))
+            };
+        }
+        self.member()?;
+        self.text(key)?;
+        self.value(value)
+    }
+
+    /// Closes the innermost container.
+    fn end(&mut self) -> Result<(), SerError> {
+        let frame = self.frames.pop().ok_or_else(SerError::consumed)?;
+        let open = frame.state != State::Empty;
+        match frame.kind {
+            Kind::Seq if open => self.lines.close(&mut self.held, b']'),
+            Kind::Map | Kind::Struct if open => self.lines.close(&mut self.held, b'}'),
+            Kind::TupleVariant | Kind::StructVariant => {
+                if open {
+                    let bracket = if frame.kind == Kind::TupleVariant {
+                        b']'
+                    } else {
+                        b'}'
+                    };
+                    self.lines.close(&mut self.held, bracket);
+                }
+                self.lines.has_value = true;
+                self.lines.close(&mut self.held, b'}');
+            }
+            _ => {}
+        }
+        if matches!(frame.kind, Kind::Struct | Kind::Raw) {
+            self.structs(|structs| structs.end())?;
+        }
+        self.done = true;
+        Ok(())
+    }
+
+    /// Writes a stored raw JSON value's text, in one write of its own where
+    /// the writer is handed each value.
+    fn raw(&mut self, text: &str) -> Result<(), SerError> {
+        let _depth = self.enter()?;
+        if self.handoff == Handoff::EachValue {
+            self.hand_off()?;
+            if let Err(error) = self.writer.write_all(text.as_bytes()) {
+                return Err(self.fail(serde_json::Error::io(error)));
+            }
+        } else {
+            self.held.extend_from_slice(text.as_bytes());
+        }
+        self.done = true;
+        Ok(())
+    }
+
+    fn f64_value(&mut self, value: f64) -> Result<(), SerError> {
+        let _depth = self.enter()?;
+        match self.floats {
+            JsonFloats::Canonical if !value.is_finite() => Err(self.refuse(value)),
+            _ => self.written(|json| json.serialize_f64(value + 0.0)),
         }
     }
 
-    fn wrap<'value, T: ?Sized>(
-        &self,
-        value: &'value T,
-    ) -> FiniteValue<'guard, 'ctx, 'input, 'value, T> {
-        FiniteValue {
-            value,
-            guard: self.guard,
+    fn f32_value(&mut self, value: f32) -> Result<(), SerError> {
+        let _depth = self.enter()?;
+        match self.floats {
+            JsonFloats::Canonical if !value.is_finite() => Err(self.refuse(f64::from(value))),
+            JsonFloats::Value => self.written(|json| json.serialize_f64(f64::from(value) + 0.0)),
+            JsonFloats::Canonical | JsonFloats::SerdeJson => {
+                self.written(|json| json.serialize_f32(value + 0.0))
+            }
         }
     }
 }
 
-impl<'guard, 'ctx, 'input, S: Serializer> Serializer for FiniteSerializer<'guard, 'ctx, 'input, S> {
-    type Ok = S::Ok;
-    type Error = S::Error;
-    type SerializeSeq = FiniteCompound<'guard, 'ctx, 'input, S::SerializeSeq>;
-    type SerializeTuple = FiniteCompound<'guard, 'ctx, 'input, S::SerializeTuple>;
-    type SerializeTupleStruct = FiniteCompound<'guard, 'ctx, 'input, S::SerializeTupleStruct>;
-    type SerializeTupleVariant = FiniteCompound<'guard, 'ctx, 'input, S::SerializeTupleVariant>;
-    type SerializeMap = FiniteCompound<'guard, 'ctx, 'input, S::SerializeMap>;
-    type SerializeStruct = FiniteCompound<'guard, 'ctx, 'input, S::SerializeStruct>;
-    type SerializeStructVariant = FiniteCompound<'guard, 'ctx, 'input, S::SerializeStructVariant>;
+/// The errors `serde_json` refuses a value with that it gives no constructor
+/// for, taken from `serde_json` itself so that they are its own.
+fn serde_json_refusal(probe: Probe) -> serde_json::Error {
+    serde_json::to_vec(&probe)
+        .err()
+        .unwrap_or_else(|| serde_json::Error::custom("serde_json accepted a refused value"))
+}
 
-    fn serialize_f64(self, value: f64) -> Result<Self::Ok, Self::Error> {
-        let _depth = self.guard.enter::<S::Error>()?;
-        match self.guard.floats {
-            JsonFloats::SerdeJson | JsonFloats::Value => self.inner.serialize_f64(value + 0.0),
-            JsonFloats::Canonical if value.is_finite() => self.inner.serialize_f64(value + 0.0),
-            JsonFloats::Canonical => Err(self.guard.refuse(value)),
+/// A value `serde_json` refuses.
+#[derive(Clone, Copy)]
+enum Probe {
+    /// A map whose key is not a string.
+    KeyNotString,
+    /// A map whose key is a non-finite float.
+    KeyNotFinite,
+    /// A raw JSON value with a field other than its own.
+    RawField,
+}
+
+impl Serialize for Probe {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::KeyNotString => {
+                let mut map = serializer.serialize_map(Some(1))?;
+                map.serialize_key(&())?;
+                map.end()
+            }
+            Self::KeyNotFinite => {
+                let mut map = serializer.serialize_map(Some(1))?;
+                map.serialize_key(&f64::NAN)?;
+                map.end()
+            }
+            Self::RawField => {
+                let mut raw = serializer.serialize_struct(RAW_VALUE, 1)?;
+                raw.serialize_field("", "")?;
+                raw.end()
+            }
         }
     }
+}
 
-    fn serialize_f32(self, value: f32) -> Result<Self::Ok, Self::Error> {
-        let _depth = self.guard.enter::<S::Error>()?;
-        match self.guard.floats {
-            JsonFloats::SerdeJson => self.inner.serialize_f32(value + 0.0),
-            JsonFloats::Value => self.inner.serialize_f64(f64::from(value) + 0.0),
-            JsonFloats::Canonical if value.is_finite() => self.inner.serialize_f32(value + 0.0),
-            JsonFloats::Canonical => Err(self.guard.refuse(f64::from(value))),
+fn invalid_raw_value() -> serde_json::Error {
+    serde_json_refusal(Probe::RawField)
+}
+
+impl ErasedSerializer for Walk<'_, '_, '_> {
+    fn erased_serialize_bool(&mut self, value: bool) -> Result<(), SerError> {
+        self.scalar(|json| json.serialize_bool(value))
+    }
+    fn erased_serialize_i8(&mut self, value: i8) -> Result<(), SerError> {
+        self.scalar(|json| json.serialize_i8(value))
+    }
+    fn erased_serialize_i16(&mut self, value: i16) -> Result<(), SerError> {
+        self.scalar(|json| json.serialize_i16(value))
+    }
+    fn erased_serialize_i32(&mut self, value: i32) -> Result<(), SerError> {
+        self.scalar(|json| json.serialize_i32(value))
+    }
+    fn erased_serialize_i64(&mut self, value: i64) -> Result<(), SerError> {
+        self.scalar(|json| json.serialize_i64(value))
+    }
+    fn erased_serialize_i128(&mut self, value: i128) -> Result<(), SerError> {
+        self.scalar(|json| json.serialize_i128(value))
+    }
+    fn erased_serialize_u8(&mut self, value: u8) -> Result<(), SerError> {
+        self.scalar(|json| json.serialize_u8(value))
+    }
+    fn erased_serialize_u16(&mut self, value: u16) -> Result<(), SerError> {
+        self.scalar(|json| json.serialize_u16(value))
+    }
+    fn erased_serialize_u32(&mut self, value: u32) -> Result<(), SerError> {
+        self.scalar(|json| json.serialize_u32(value))
+    }
+    fn erased_serialize_u64(&mut self, value: u64) -> Result<(), SerError> {
+        self.scalar(|json| json.serialize_u64(value))
+    }
+    fn erased_serialize_u128(&mut self, value: u128) -> Result<(), SerError> {
+        self.scalar(|json| json.serialize_u128(value))
+    }
+    fn erased_serialize_f32(&mut self, value: f32) -> Result<(), SerError> {
+        self.f32_value(value)
+    }
+    fn erased_serialize_f64(&mut self, value: f64) -> Result<(), SerError> {
+        self.f64_value(value)
+    }
+    fn erased_serialize_char(&mut self, value: char) -> Result<(), SerError> {
+        self.scalar(|json| json.serialize_char(value))
+    }
+    fn erased_serialize_str(&mut self, value: &str) -> Result<(), SerError> {
+        self.scalar(|json| json.serialize_str(value))
+    }
+    fn erased_serialize_bytes(&mut self, value: &[u8]) -> Result<(), SerError> {
+        let _depth = self.enter()?;
+        self.lines.open(&mut self.held, b'[');
+        for (index, &byte) in value.iter().enumerate() {
+            self.lines.line(&mut self.held, index > 0);
+            self.written(|json| json.serialize_u8(byte))?;
+            self.lines.has_value = true;
         }
+        self.lines.close(&mut self.held, b']');
+        self.done = true;
+        Ok(())
     }
-
-    fn serialize_bool(self, value: bool) -> Result<Self::Ok, Self::Error> {
-        let _depth = self.guard.enter::<S::Error>()?;
-        self.inner.serialize_bool(value)
+    fn erased_serialize_none(&mut self) -> Result<(), SerError> {
+        self.scalar(|json| json.serialize_unit())
     }
-
-    fn serialize_i8(self, value: i8) -> Result<Self::Ok, Self::Error> {
-        let _depth = self.guard.enter::<S::Error>()?;
-        self.inner.serialize_i8(value)
+    fn erased_serialize_some(&mut self, value: &dyn ErasedSerialize) -> Result<(), SerError> {
+        let _depth = self.enter()?;
+        self.call(Mode::Value, value)?;
+        self.done = true;
+        Ok(())
     }
-
-    fn serialize_i16(self, value: i16) -> Result<Self::Ok, Self::Error> {
-        let _depth = self.guard.enter::<S::Error>()?;
-        self.inner.serialize_i16(value)
+    fn erased_serialize_unit(&mut self) -> Result<(), SerError> {
+        self.scalar(|json| json.serialize_unit())
     }
-
-    fn serialize_i32(self, value: i32) -> Result<Self::Ok, Self::Error> {
-        let _depth = self.guard.enter::<S::Error>()?;
-        self.inner.serialize_i32(value)
+    fn erased_serialize_unit_struct(&mut self, _name: &'static str) -> Result<(), SerError> {
+        self.scalar(|json| json.serialize_unit())
     }
-
-    fn serialize_i64(self, value: i64) -> Result<Self::Ok, Self::Error> {
-        let _depth = self.guard.enter::<S::Error>()?;
-        self.inner.serialize_i64(value)
-    }
-
-    fn serialize_i128(self, value: i128) -> Result<Self::Ok, Self::Error> {
-        let _depth = self.guard.enter::<S::Error>()?;
-        self.inner.serialize_i128(value)
-    }
-
-    fn serialize_u8(self, value: u8) -> Result<Self::Ok, Self::Error> {
-        let _depth = self.guard.enter::<S::Error>()?;
-        self.inner.serialize_u8(value)
-    }
-
-    fn serialize_u16(self, value: u16) -> Result<Self::Ok, Self::Error> {
-        let _depth = self.guard.enter::<S::Error>()?;
-        self.inner.serialize_u16(value)
-    }
-
-    fn serialize_u32(self, value: u32) -> Result<Self::Ok, Self::Error> {
-        let _depth = self.guard.enter::<S::Error>()?;
-        self.inner.serialize_u32(value)
-    }
-
-    fn serialize_u64(self, value: u64) -> Result<Self::Ok, Self::Error> {
-        let _depth = self.guard.enter::<S::Error>()?;
-        self.inner.serialize_u64(value)
-    }
-
-    fn serialize_u128(self, value: u128) -> Result<Self::Ok, Self::Error> {
-        let _depth = self.guard.enter::<S::Error>()?;
-        self.inner.serialize_u128(value)
-    }
-
-    fn serialize_char(self, value: char) -> Result<Self::Ok, Self::Error> {
-        let _depth = self.guard.enter::<S::Error>()?;
-        self.inner.serialize_char(value)
-    }
-
-    fn serialize_str(self, value: &str) -> Result<Self::Ok, Self::Error> {
-        let _depth = self.guard.enter::<S::Error>()?;
-        self.inner.serialize_str(value)
-    }
-
-    fn serialize_bytes(self, value: &[u8]) -> Result<Self::Ok, Self::Error> {
-        let _depth = self.guard.enter::<S::Error>()?;
-        self.inner.serialize_bytes(value)
-    }
-
-    fn serialize_none(self) -> Result<Self::Ok, Self::Error> {
-        let _depth = self.guard.enter::<S::Error>()?;
-        self.inner.serialize_none()
-    }
-
-    fn serialize_some<T: ?Sized + Serialize>(self, value: &T) -> Result<Self::Ok, Self::Error> {
-        let _depth = self.guard.enter::<S::Error>()?;
-        let guard = self.guard;
-        self.inner.serialize_some(&FiniteValue { value, guard })
-    }
-
-    fn serialize_unit(self) -> Result<Self::Ok, Self::Error> {
-        let _depth = self.guard.enter::<S::Error>()?;
-        self.inner.serialize_unit()
-    }
-
-    fn serialize_unit_struct(self, name: &'static str) -> Result<Self::Ok, Self::Error> {
-        let _depth = self.guard.enter::<S::Error>()?;
-        self.inner.serialize_unit_struct(name)
-    }
-
-    fn serialize_unit_variant(
-        self,
-        name: &'static str,
-        index: u32,
+    fn erased_serialize_unit_variant(
+        &mut self,
+        _name: &'static str,
+        _variant_index: u32,
         variant: &'static str,
-    ) -> Result<Self::Ok, Self::Error> {
-        let _depth = self.guard.enter::<S::Error>()?;
-        self.inner.serialize_unit_variant(name, index, variant)
+    ) -> Result<(), SerError> {
+        self.scalar(|json| json.serialize_str(variant))
     }
-
-    fn serialize_newtype_struct<T: ?Sized + Serialize>(
-        self,
-        name: &'static str,
-        value: &T,
-    ) -> Result<Self::Ok, Self::Error> {
-        let _depth = self.guard.enter::<S::Error>()?;
-        if name == "$serde_json::private::RawValue" {
-            let guard = self.guard;
-            return self
-                .inner
-                .serialize_newtype_struct(name, &FiniteValue { value, guard });
-        }
-        value.serialize(self)
+    fn erased_serialize_newtype_struct(
+        &mut self,
+        _name: &'static str,
+        value: &dyn ErasedSerialize,
+    ) -> Result<(), SerError> {
+        let _depth = self.enter()?;
+        self.call(Mode::Value, value)?;
+        self.done = true;
+        Ok(())
     }
-
-    fn serialize_newtype_variant<T: ?Sized + Serialize>(
-        self,
-        name: &'static str,
-        index: u32,
+    fn erased_serialize_newtype_variant(
+        &mut self,
+        _name: &'static str,
+        _variant_index: u32,
         variant: &'static str,
-        value: &T,
-    ) -> Result<Self::Ok, Self::Error> {
-        let _depth = self.guard.enter::<S::Error>()?;
-        let guard = self.guard;
-        self.inner
-            .serialize_newtype_variant(name, index, variant, &FiniteValue { value, guard })
+        value: &dyn ErasedSerialize,
+    ) -> Result<(), SerError> {
+        let _depth = self.enter()?;
+        self.variant(variant)?;
+        self.call(Mode::Value, value)?;
+        self.lines.has_value = true;
+        self.lines.close(&mut self.held, b'}');
+        self.done = true;
+        Ok(())
     }
-
-    fn serialize_seq(self, len: Option<usize>) -> Result<Self::SerializeSeq, Self::Error> {
-        let depth = self.guard.enter::<S::Error>()?;
-        let guard = self.guard;
-        self.inner
-            .serialize_seq(len)
-            .map(|inner| FiniteCompound::new(inner, guard, depth, None))
+    fn erased_serialize_seq(
+        &mut self,
+        len: Option<usize>,
+    ) -> Result<&mut dyn ErasedSerializeSeq, SerError> {
+        let depth = self.enter()?;
+        Ok(self.open(Kind::Seq, len, depth, None))
     }
-
-    fn serialize_tuple(self, len: usize) -> Result<Self::SerializeTuple, Self::Error> {
-        let depth = self.guard.enter::<S::Error>()?;
-        let guard = self.guard;
-        self.inner
-            .serialize_tuple(len)
-            .map(|inner| FiniteCompound::new(inner, guard, depth, None))
-    }
-
-    fn serialize_tuple_struct(
-        self,
-        name: &'static str,
+    fn erased_serialize_tuple(
+        &mut self,
         len: usize,
-    ) -> Result<Self::SerializeTupleStruct, Self::Error> {
-        let depth = self.guard.enter::<S::Error>()?;
-        let guard = self.guard;
-        self.inner
-            .serialize_tuple_struct(name, len)
-            .map(|inner| FiniteCompound::new(inner, guard, depth, None))
+    ) -> Result<&mut dyn ErasedSerializeTuple, SerError> {
+        let depth = self.enter()?;
+        Ok(self.open(Kind::Seq, Some(len), depth, None))
     }
-
-    fn serialize_tuple_variant(
-        self,
-        name: &'static str,
-        index: u32,
+    fn erased_serialize_tuple_struct(
+        &mut self,
+        _name: &'static str,
+        len: usize,
+    ) -> Result<&mut dyn ErasedSerializeTupleStruct, SerError> {
+        let depth = self.enter()?;
+        Ok(self.open(Kind::Seq, Some(len), depth, None))
+    }
+    fn erased_serialize_tuple_variant(
+        &mut self,
+        _name: &'static str,
+        _variant_index: u32,
         variant: &'static str,
         len: usize,
-    ) -> Result<Self::SerializeTupleVariant, Self::Error> {
-        let depth = self.guard.enter::<S::Error>()?;
-        let variant_depth = self.guard.enter::<S::Error>()?;
-        let guard = self.guard;
-        self.inner
-            .serialize_tuple_variant(name, index, variant, len)
-            .map(|inner| FiniteCompound::new(inner, guard, depth, variant_depth))
+    ) -> Result<&mut dyn ErasedSerializeTupleVariant, SerError> {
+        let depth = self.enter()?;
+        let variant_depth = self.enter()?;
+        self.variant(variant)?;
+        Ok(self.open(Kind::TupleVariant, Some(len), depth, variant_depth))
     }
-
-    fn serialize_map(self, len: Option<usize>) -> Result<Self::SerializeMap, Self::Error> {
-        let depth = self.guard.enter::<S::Error>()?;
-        let guard = self.guard;
-        if let Some(structs) = guard.structs {
-            structs.map();
-        }
-        self.inner
-            .serialize_map(len)
-            .map(|inner| FiniteCompound::new(inner, guard, depth, None))
+    fn erased_serialize_map(
+        &mut self,
+        len: Option<usize>,
+    ) -> Result<&mut dyn ErasedSerializeMap, SerError> {
+        let depth = self.enter()?;
+        self.structs(|structs| structs.map())?;
+        Ok(self.open(Kind::Map, len, depth, None))
     }
-
-    fn serialize_struct(
-        self,
-        name: &'static str,
-        len: usize,
-    ) -> Result<Self::SerializeStruct, Self::Error> {
-        let depth = self.guard.enter::<S::Error>()?;
-        let guard = self.guard;
-        if let Some(structs) = guard.structs {
-            structs.begin(name);
-        }
-        self.inner
-            .serialize_struct(name, len)
-            .map(|inner| FiniteCompound::new(inner, guard, depth, None))
-    }
-
-    fn serialize_struct_variant(
-        self,
-        name: &'static str,
-        index: u32,
-        variant: &'static str,
-        len: usize,
-    ) -> Result<Self::SerializeStructVariant, Self::Error> {
-        let depth = self.guard.enter::<S::Error>()?;
-        let variant_depth = self.guard.enter::<S::Error>()?;
-        let guard = self.guard;
-        self.inner
-            .serialize_struct_variant(name, index, variant, len)
-            .map(|inner| FiniteCompound::new(inner, guard, depth, variant_depth))
-    }
-
-    fn collect_str<T: ?Sized + Display>(self, value: &T) -> Result<Self::Ok, Self::Error> {
-        let _depth = self.guard.enter::<S::Error>()?;
-        self.inner.collect_str(value)
-    }
-
-    fn is_human_readable(&self) -> bool {
-        self.inner.is_human_readable()
-    }
-}
-
-impl<C: SerializeSeq> SerializeSeq for FiniteCompound<'_, '_, '_, C> {
-    type Ok = C::Ok;
-    type Error = C::Error;
-
-    fn serialize_element<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), Self::Error> {
-        let wrapped = self.wrap(value);
-        self.inner.serialize_element(&wrapped)
-    }
-
-    fn end(self) -> Result<Self::Ok, Self::Error> {
-        self.inner.end()
-    }
-}
-
-impl<C: SerializeTuple> SerializeTuple for FiniteCompound<'_, '_, '_, C> {
-    type Ok = C::Ok;
-    type Error = C::Error;
-
-    fn serialize_element<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), Self::Error> {
-        let wrapped = self.wrap(value);
-        self.inner.serialize_element(&wrapped)
-    }
-
-    fn end(self) -> Result<Self::Ok, Self::Error> {
-        self.inner.end()
-    }
-}
-
-impl<C: SerializeTupleStruct> SerializeTupleStruct for FiniteCompound<'_, '_, '_, C> {
-    type Ok = C::Ok;
-    type Error = C::Error;
-
-    fn serialize_field<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), Self::Error> {
-        let wrapped = self.wrap(value);
-        self.inner.serialize_field(&wrapped)
-    }
-
-    fn end(self) -> Result<Self::Ok, Self::Error> {
-        self.inner.end()
-    }
-}
-
-impl<C: SerializeTupleVariant> SerializeTupleVariant for FiniteCompound<'_, '_, '_, C> {
-    type Ok = C::Ok;
-    type Error = C::Error;
-
-    fn serialize_field<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), Self::Error> {
-        let wrapped = self.wrap(value);
-        self.inner.serialize_field(&wrapped)
-    }
-
-    fn end(self) -> Result<Self::Ok, Self::Error> {
-        self.inner.end()
-    }
-}
-
-impl<C: SerializeMap> SerializeMap for FiniteCompound<'_, '_, '_, C> {
-    type Ok = C::Ok;
-    type Error = C::Error;
-
-    fn serialize_key<T: ?Sized + Serialize>(&mut self, key: &T) -> Result<(), Self::Error> {
-        let wrapped = self.wrap(key);
-        self.inner.serialize_key(&wrapped)
-    }
-
-    fn serialize_value<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), Self::Error> {
-        let wrapped = self.wrap(value);
-        self.inner.serialize_value(&wrapped)
-    }
-
-    fn end(self) -> Result<Self::Ok, Self::Error> {
-        self.inner.end()
-    }
-}
-
-impl<C: SerializeStruct> SerializeStruct for FiniteCompound<'_, '_, '_, C> {
-    type Ok = C::Ok;
-    type Error = C::Error;
-
-    fn serialize_field<T: ?Sized + Serialize>(
+    fn erased_serialize_struct(
         &mut self,
         name: &'static str,
-        value: &T,
-    ) -> Result<(), Self::Error> {
-        let wrapped = self.wrap(value);
-        self.inner.serialize_field(name, &wrapped)
+        len: usize,
+    ) -> Result<&mut dyn ErasedSerializeStruct, SerError> {
+        let depth = self.enter()?;
+        self.structs(|structs| structs.begin(name))?;
+        let kind = if name == RAW_VALUE {
+            Kind::Raw
+        } else {
+            Kind::Struct
+        };
+        Ok(self.open(kind, Some(len), depth, None))
     }
-
-    fn skip_field(&mut self, name: &'static str) -> Result<(), Self::Error> {
-        self.inner.skip_field(name)
+    fn erased_serialize_struct_variant(
+        &mut self,
+        _name: &'static str,
+        _variant_index: u32,
+        variant: &'static str,
+        len: usize,
+    ) -> Result<&mut dyn ErasedSerializeStructVariant, SerError> {
+        let depth = self.enter()?;
+        let variant_depth = self.enter()?;
+        self.variant(variant)?;
+        Ok(self.open(Kind::StructVariant, Some(len), depth, variant_depth))
     }
-
-    fn end(self) -> Result<Self::Ok, Self::Error> {
-        let structs = self.guard.structs;
-        let ok = self.inner.end()?;
-        if let Some(structs) = structs {
-            structs.end();
-        }
-        Ok(ok)
+    fn erased_collect_str(&mut self, value: &dyn Display) -> Result<(), SerError> {
+        self.scalar(|json| json.collect_str(value))
+    }
+    fn erased_is_human_readable(&self) -> bool {
+        true
     }
 }
 
-impl<C: SerializeStructVariant> SerializeStructVariant for FiniteCompound<'_, '_, '_, C> {
-    type Ok = C::Ok;
-    type Error = C::Error;
+impl ErasedSerializeSeq for Walk<'_, '_, '_> {
+    fn erased_serialize_element(&mut self, value: &dyn ErasedSerialize) -> Result<(), SerError> {
+        self.element(value)
+    }
+    fn erased_end(&mut self) -> Result<(), SerError> {
+        self.end()
+    }
+}
 
-    fn serialize_field<T: ?Sized + Serialize>(
+impl ErasedSerializeTuple for Walk<'_, '_, '_> {
+    fn erased_serialize_element(&mut self, value: &dyn ErasedSerialize) -> Result<(), SerError> {
+        self.element(value)
+    }
+    fn erased_end(&mut self) -> Result<(), SerError> {
+        self.end()
+    }
+}
+
+impl ErasedSerializeTupleStruct for Walk<'_, '_, '_> {
+    fn erased_serialize_field(&mut self, value: &dyn ErasedSerialize) -> Result<(), SerError> {
+        self.element(value)
+    }
+    fn erased_end(&mut self) -> Result<(), SerError> {
+        self.end()
+    }
+}
+
+impl ErasedSerializeTupleVariant for Walk<'_, '_, '_> {
+    fn erased_serialize_field(&mut self, value: &dyn ErasedSerialize) -> Result<(), SerError> {
+        self.element(value)
+    }
+    fn erased_end(&mut self) -> Result<(), SerError> {
+        self.end()
+    }
+}
+
+impl ErasedSerializeMap for Walk<'_, '_, '_> {
+    fn erased_serialize_key(&mut self, key: &dyn ErasedSerialize) -> Result<(), SerError> {
+        self.key(key)
+    }
+    fn erased_serialize_value(&mut self, value: &dyn ErasedSerialize) -> Result<(), SerError> {
+        self.value(value)
+    }
+    fn erased_serialize_entry(
         &mut self,
-        name: &'static str,
-        value: &T,
-    ) -> Result<(), Self::Error> {
-        let wrapped = self.wrap(value);
-        self.inner.serialize_field(name, &wrapped)
+        key: &dyn ErasedSerialize,
+        value: &dyn ErasedSerialize,
+    ) -> Result<(), SerError> {
+        self.key(key)?;
+        self.value(value)
     }
-
-    fn skip_field(&mut self, name: &'static str) -> Result<(), Self::Error> {
-        self.inner.skip_field(name)
+    fn erased_end(&mut self) -> Result<(), SerError> {
+        self.end()
     }
+}
 
-    fn end(self) -> Result<Self::Ok, Self::Error> {
-        self.inner.end()
+impl ErasedSerializeStruct for Walk<'_, '_, '_> {
+    fn erased_serialize_field(
+        &mut self,
+        key: &'static str,
+        value: &dyn ErasedSerialize,
+    ) -> Result<(), SerError> {
+        self.field(key, value)
+    }
+    fn erased_skip_field(&mut self, _key: &'static str) -> Result<(), SerError> {
+        Ok(())
+    }
+    fn erased_end(&mut self) -> Result<(), SerError> {
+        self.end()
+    }
+}
+
+impl ErasedSerializeStructVariant for Walk<'_, '_, '_> {
+    fn erased_serialize_field(
+        &mut self,
+        key: &'static str,
+        value: &dyn ErasedSerialize,
+    ) -> Result<(), SerError> {
+        self.field(key, value)
+    }
+    fn erased_skip_field(&mut self, _key: &'static str) -> Result<(), SerError> {
+        Ok(())
+    }
+    fn erased_end(&mut self) -> Result<(), SerError> {
+        self.end()
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{write_pretty_json_erased, JsonFloats};
-
-    fn written(value: &serde_json::Value) -> String {
-        let mut out = Vec::new();
-        write_pretty_json_erased(None, JsonFloats::Canonical, None, &mut out, &|adapter| {
-            serde::Serialize::serialize(value, adapter)
-        })
-        .unwrap();
-        String::from_utf8(out).unwrap()
-    }
-
-    #[test]
-    fn writes_the_text_of_the_serde_json_pretty_writer() {
-        let mut deep = crate::json!({"leaf": [1, {"k": "v"}]});
-        for level in 0..150 {
-            deep = if level % 2 == 0 {
-                crate::json!([deep, level])
-            } else {
-                crate::json!({"a": deep, "b": []})
-            };
-        }
-        let samples = [
-            crate::json!(null),
-            crate::json!([]),
-            crate::json!({}),
-            crate::json!({"a": [], "b": {}, "c": [1, 2.5, "x"], "d": {"e": [[], {}]}}),
-            crate::json!([[[1]], {"k": {"l": [true, false, null]}}, "s\"\\\n"]),
-            deep,
-        ];
-        for sample in &samples {
-            let expected = serde_json::to_string_pretty(sample).unwrap();
-            assert_eq!(written(sample), expected);
-        }
-    }
-}
+mod tests;
