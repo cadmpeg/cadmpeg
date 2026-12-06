@@ -3203,6 +3203,42 @@ fn decode_indexed_sketch_text_head(
     .transpose()
 }
 
+/// Read the `textex_tag` class tail at `cursor`: the text-type enum, the flag
+/// byte that repeats it, the placement transform of frame text, the trailing
+/// run, and the owning-sketch reference, which ends the record. Returns the
+/// placement, whether the transform mirrors the text, and the owner.
+fn textex_class_tail(
+    payload: &[u8],
+    mut cursor: usize,
+) -> Option<(Option<TextPlacement<FinitePoint2>>, bool, u32)> {
+    // The flag byte repeats the enum, so a slot form that has desynchronized
+    // fails here instead of framing a transform out of whatever bytes the walk
+    // landed on.
+    let text_type = View::u32_le_at(payload, cursor)?;
+    (u32::from(*payload.get(cursor.checked_add(4)?)?) == text_type).then_some(())?;
+    cursor = cursor.checked_add(5)?;
+    let (placement, mirrored) = match text_type {
+        0 => match read_text_placement(payload, &mut cursor)? {
+            FrameTextPlacement::Planar(placement) => (Some(placement), false),
+            FrameTextPlacement::Mirrored => (None, true),
+        },
+        1 => (None, false),
+        _ => return None,
+    };
+    cursor = cursor.checked_add(SKETCH_TEXT_TRAILING_RUN)?;
+    let owner = [0, TEXTEX_OWNER_PADDING].into_iter().find_map(|padding| {
+        let mut at = cursor.checked_add(padding)?;
+        payload
+            .get(cursor..at)?
+            .iter()
+            .all(|byte| *byte == 0)
+            .then_some(())?;
+        let owner = take_reference(payload, &mut at)?;
+        (at == payload.len()).then_some(owner)
+    })?;
+    Some((placement, mirrored, reference_index(&owner)?))
+}
+
 /// Read the alignment fields, text content, and class tail under one pair of
 /// slot forms, requiring the walk to end exactly on the owning-sketch
 /// reference.
@@ -3231,33 +3267,7 @@ fn decode_sketch_text_tail(
         let vertical_neutral = payload.get(cursor + 4)? == &0;
         let font_weight = View::i32_le_at(payload, cursor.checked_add(5)?)?;
         cursor = cursor.checked_add(9)?;
-        // The class tail opens with the text-type enum, which gates the placement
-        // transform: frame text stores a 4x4 transform, path text stores none. One
-        // flag byte follows the enum and repeats it, so a slot form that has
-        // desynchronized fails here instead of framing a transform out of whatever
-        // bytes the walk landed on.
-        let text_type = View::u32_le_at(payload, cursor)?;
-        (u32::from(*payload.get(cursor.checked_add(4)?)?) == text_type).then_some(())?;
-        cursor = cursor.checked_add(5)?;
-        let (placement, mirrored) = match text_type {
-            0 => match read_text_placement(payload, &mut cursor)? {
-                FrameTextPlacement::Planar(placement) => (Some(placement), false),
-                FrameTextPlacement::Mirrored => (None, true),
-            },
-            1 => (None, false),
-            _ => return None,
-        };
-        cursor = cursor.checked_add(SKETCH_TEXT_TRAILING_RUN)?;
-        let owner = [0, TEXTEX_OWNER_PADDING].into_iter().find_map(|padding| {
-            let mut at = cursor.checked_add(padding)?;
-            payload
-                .get(cursor..at)?
-                .iter()
-                .all(|byte| *byte == 0)
-                .then_some(())?;
-            let owner = take_reference(payload, &mut at)?;
-            (at == payload.len()).then_some(owner)
-        })?;
+        let (placement, mirrored, owner) = textex_class_tail(payload, cursor)?;
         Some(Ok(SketchTextTail {
             layout: SketchTextLayout::TextexTag {
                 width_factor,
@@ -3271,7 +3281,7 @@ fn decode_sketch_text_tail(
             },
             text,
             font_weight,
-            owner_reference: reference_index(&owner)?,
+            owner_reference: owner,
             neutral_orientation: horizontal_neutral && vertical_neutral && !mirrored,
         }))
     })()
@@ -3421,12 +3431,12 @@ fn decode_txt_tag_sketch_text_tail(
 }
 
 /// Read the indexed `textex_tag` tail. The member and alignment fields match
-/// the common text body. The indexed class then writes a fixed 35-byte suffix:
-/// a text-type u32, three fixed u32 values, a zero u32, a two-byte zero run,
-/// two positive f32 scales, and a five-byte zero run before the owning-sketch
-/// reference. The text-type values are the same frame (`0`) and path (`1`)
-/// discriminators used by the legacy class tail. The indexed suffix carries no
-/// neutral anchor or rotation; the source record is retained in full.
+/// the common text body. The indexed class then writes a text-type u32, the
+/// frame (`0`) or path (`1`) discriminator of the legacy class tail, and closes
+/// the record with the fixed suffix of [`indexed_text_suffix`]. Frame text can
+/// instead close with the rest of the legacy class tail ([`textex_class_tail`]).
+/// A record that closes with the fixed suffix carries no neutral anchor or
+/// rotation.
 fn decode_indexed_sketch_text_tail(
     payload: &[u8],
     mut cursor: usize,
@@ -3450,33 +3460,15 @@ fn decode_indexed_sketch_text_tail(
         let vertical_neutral = payload.get(cursor + 4)? == &0;
         let font_weight = View::i32_le_at(payload, cursor.checked_add(5)?)?;
         cursor = cursor.checked_add(9)?;
-        if !matches!(View::u32_le_at(payload, cursor)?, 0 | 1)
-            || View::u32_le_at(payload, cursor.checked_add(4)?)? != 1
-            || View::u32_le_at(payload, cursor.checked_add(8)?)? != 256
-            || View::u32_le_at(payload, cursor.checked_add(12)?)? != 0
-            || View::u32_le_at(payload, cursor.checked_add(16)?)? != 0
-            || payload
-                .get(cursor.checked_add(20)?..cursor.checked_add(22)?)?
-                .iter()
-                .any(|byte| *byte != 0)
-        {
-            return None;
-        }
-        let mut scale_view = View::over_retained(payload);
-        scale_view.seek(cursor.checked_add(22)?)?;
-        let scale_u = scale_view.f32_le()?;
-        let scale_v = scale_view.f32_le()?;
-        if !scale_u.is_finite() || !scale_v.is_finite() || scale_u <= 0.0 || scale_v <= 0.0 {
-            return None;
-        }
-        (payload
-            .get(scale_view.position()..cursor.checked_add(35)?)?
-            .iter()
-            .all(|byte| *byte == 0))
-        .then_some(())?;
-        cursor = cursor.checked_add(35)?;
-        let owner = take_reference(payload, &mut cursor)?;
-        (cursor == payload.len()).then_some(())?;
+        let text_type = View::u32_le_at(payload, cursor)?;
+        let suffix = matches!(text_type, 0 | 1)
+            .then(|| indexed_text_suffix(payload, cursor.checked_add(4)?))
+            .flatten();
+        let (placement, mirrored, owner) = match (suffix, text_type) {
+            (Some(owner), _) => (None, false, owner),
+            (None, 0) => textex_class_tail(payload, cursor)?,
+            (None, _) => return None,
+        };
         Some(Ok(SketchTextTail {
             layout: SketchTextLayout::TextexTag {
                 width_factor,
@@ -3486,15 +3478,48 @@ fn decode_indexed_sketch_text_tail(
                 }),
                 first_reference: reference_index(&first_reference),
                 second_reference: reference_index(&second_reference),
-                placement: None,
+                placement,
             },
             text,
             font_weight,
-            owner_reference: reference_index(&owner)?,
-            neutral_orientation: horizontal_neutral && vertical_neutral,
+            owner_reference: owner,
+            neutral_orientation: horizontal_neutral && vertical_neutral && !mirrored,
         }))
     })()
     .transpose()
+}
+
+/// Read the suffix of an indexed `textex_tag` record at `at`: u32 values `1,
+/// 256, 0, 0`, two zero bytes, two positive f32 scales, five zero bytes, and
+/// the owning-sketch reference, which ends the record. Returns the owner.
+fn indexed_text_suffix(payload: &[u8], at: usize) -> Option<u32> {
+    if View::u32_le_at(payload, at)? != 1
+        || View::u32_le_at(payload, at.checked_add(4)?)? != 256
+        || View::u32_le_at(payload, at.checked_add(8)?)? != 0
+        || View::u32_le_at(payload, at.checked_add(12)?)? != 0
+        || payload
+            .get(at.checked_add(16)?..at.checked_add(18)?)?
+            .iter()
+            .any(|byte| *byte != 0)
+    {
+        return None;
+    }
+    let mut scale_view = View::over_retained(payload);
+    scale_view.seek(at.checked_add(18)?)?;
+    let scale_u = scale_view.f32_le()?;
+    let scale_v = scale_view.f32_le()?;
+    if !scale_u.is_finite() || !scale_v.is_finite() || scale_u <= 0.0 || scale_v <= 0.0 {
+        return None;
+    }
+    (payload
+        .get(scale_view.position()..at.checked_add(31)?)?
+        .iter()
+        .all(|byte| *byte == 0))
+    .then_some(())?;
+    let mut cursor = at.checked_add(31)?;
+    let owner = take_reference(payload, &mut cursor)?;
+    (cursor == payload.len()).then_some(())?;
+    reference_index(&owner)
 }
 
 fn decode_indexed_sketch_text_record_tail(
