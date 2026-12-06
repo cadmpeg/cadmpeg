@@ -87,9 +87,10 @@ pub(crate) struct PlaneTarget {
 /// Where one side of an extrusion stops.
 #[derive(Clone, PartialEq, Debug)]
 pub(crate) enum Termination {
+    ToFirst,
+    Unread,
     Blind(NonZeroLength),
     ThroughAll,
-    ThroughNext,
     ToPlane(PlaneTarget),
     ToFace { native: String },
 }

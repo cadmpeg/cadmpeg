@@ -1013,6 +1013,9 @@ pub(super) fn carriers(
 
 #[cfg(test)]
 mod tests {
+
+    const EPS_PARAMETER: f64 = 1.0e-12;
+
     #[test]
     fn numerical_ranges_short_chart_chord_preserves_parameter_increment() {
         let endpoints = [[0., 0., 0.], [1e-200, 0., 0.]];
@@ -1331,8 +1334,8 @@ mod tests {
         assert_eq!(curve.control_points().len(), 3);
         assert_eq!(curve.control_points()[1], Point3::new(10.0, 0.0, 0.0));
         assert_eq!(curve.knots().len(), 5);
-        assert!((curve.knots()[2] - 0.01).abs() < 1.0e-12);
-        assert!((curve.knots()[3] - 0.02).abs() < 1.0e-12);
+        assert!((curve.knots()[2] - 0.01).abs() < EPS_PARAMETER);
+        assert!((curve.knots()[3] - 0.02).abs() < EPS_PARAMETER);
         let support_data = &carrier.support_data;
         assert_eq!(support_data.supports, [2, 3]);
         let support_uv = support_data

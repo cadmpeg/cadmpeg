@@ -78,6 +78,7 @@ pub(in crate::reader) struct EdgeSample {
 pub(in crate::reader) struct InputState {
     pub(in crate::reader) bodies: Vec<String>,
     pub(in crate::reader) samples: Vec<EdgeSample>,
+    pub(in crate::reader) edges: BTreeSet<String>,
 }
 
 pub(crate) struct State {
@@ -346,6 +347,26 @@ impl<'a> Inputs<'a> {
             "featureId",
         )?
         .to_owned())
+    }
+
+    /// The body-producing feature `creator` comes strictly before the feature `later`,
+    /// and each id names exactly one feature.
+    pub(crate) fn created_before(&self, creator: &str, later: &str) -> bool {
+        let position = |native: &str| {
+            let mut at = self.features.iter().enumerate().filter(|(_, feature)| {
+                feature.get("featureId").and_then(Value::as_str) == Some(native)
+            });
+            match (at.next(), at.next()) {
+                (Some((index, _)), None) => Some(index),
+                _ => None,
+            }
+        };
+        match (position(creator), position(later)) {
+            (Some(creator), Some(later)) => {
+                creator < later && self.body_features.binary_search(&creator).is_ok()
+            }
+            _ => false,
+        }
     }
 
     /// The feature id names exactly one feature before `ordinal`.
@@ -715,6 +736,7 @@ fn load(
         input: InputState {
             bodies: bodies.into_iter().collect(),
             samples,
+            edges: edges.keys().cloned().collect(),
         },
         faces,
         live_faces,
@@ -983,6 +1005,10 @@ impl State {
             input: InputState {
                 bodies: Vec::new(),
                 samples: Vec::new(),
+                edges: edges
+                    .iter()
+                    .filter_map(|edge| edge.get("id")?.as_str().map(str::to_owned))
+                    .collect(),
             },
             faces: BTreeMap::new(),
             live_faces: BTreeSet::new(),

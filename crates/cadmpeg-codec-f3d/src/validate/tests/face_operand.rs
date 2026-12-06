@@ -155,6 +155,16 @@ fn revolve_face_operands_belong_to_the_axis_or_a_target_group() {
 }
 
 #[test]
+fn a_revolve_profile_group_admits_a_bounded_face_operand() {
+    use crate::records::recipes::ConstructionRecipeKind as Kind;
+    use crate::records::topology::extrude_selection::DesignOperandRole as Role;
+    let admitted = super::super::fillets::revolve_profile_face_admitted;
+    assert!(admitted(Role::PROFILE, Kind::BoundedFace));
+    assert!(!admitted(Role::PROFILE, Kind::Face));
+    assert!(!admitted(Role::ROLE_0X21, Kind::BoundedFace));
+}
+
+#[test]
 fn mirror_admits_its_selection_runs_and_bounded_plane_operand() {
     use crate::records::recipes::ConstructionRecipeKind as Kind;
     use crate::records::topology::extrude_selection::DesignOperandRole as Role;
