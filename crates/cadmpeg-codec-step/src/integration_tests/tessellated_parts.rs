@@ -65,8 +65,7 @@ fn assert_owned_mesh(source: &str) {
         .losses
         .iter()
         .any(|loss| loss.code == StepLossCode::TessellationItemUndeclared.kind()));
-    let validation = cadmpeg_ir::validate_neutral(ir, decoded.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(ir).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -189,8 +188,8 @@ fn writer_reports_display_and_unresolved_mesh_roles() {
             false,
         ),
         (
-            Meshed::Pmi {
-                pmi: "cadir:model:pmi#marker".try_into().expect("id"),
+            Meshed::Presentation {
+                presentation: "cadir:model:pmi#marker".try_into().expect("id"),
             },
             false,
         ),

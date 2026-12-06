@@ -4,7 +4,6 @@ use super::{attach, replaceable};
 use crate::families::FamilyEntityAdmission;
 use crate::wire::records::consolidated_records;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, PlaneSurface, SphereSurface};
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::geometry::{
@@ -17,6 +16,7 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::topology::{
     Coedge, Edge, Face, FaceLoops, Loop, LoopBoundary, LoopRing, Point, Sense, Vertex,
 };
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 const RADIUS: f64 = 2.5;
@@ -147,7 +147,6 @@ fn fixture() -> CadIr {
             id: vertex,
             point,
             tolerance: None,
-            native_ref: None,
         });
     }
     let curve = CurveId::mint("catia:test:curve#edge").expect("curve id");
@@ -164,7 +163,6 @@ fn fixture() -> CadIr {
             .expect("circle"),
         )),
         source_object: Some(crate::assemble::cgm_source("edge-support", 7).expect("source tag")),
-        native_ref: None,
     });
     let edge = EdgeId::mint("catia:test:edge#one").expect("edge id");
     ir.geometry.edges.push(Edge {
@@ -176,7 +174,6 @@ fn fixture() -> CadIr {
         carrier: cadmpeg_ir::topology::EdgeCarrier::new(Some(curve), Some([0.28, 0.74]))
             .expect("curve interval"),
         tolerance: None,
-        native_ref: None,
     });
     for side in 0..2 {
         let surface = SurfaceId::mint(format!("catia:test:surface#{side}")).expect("surface id");
@@ -210,7 +207,6 @@ fn fixture() -> CadIr {
                 crate::assemble::cgm_source("carrier", if side == 0 { 8 } else { 10 })
                     .expect("face tag"),
             ),
-            native_ref: None,
         });
         ir.geometry.faces.push(Face {
             id: face.clone(),
@@ -221,7 +217,6 @@ fn fixture() -> CadIr {
             name: None,
             color: None,
             tolerance: None,
-            native_ref: None,
         });
         ir.geometry.loops.push(Loop {
             id: owner_loop.clone(),
@@ -229,7 +224,6 @@ fn fixture() -> CadIr {
             boundary: LoopBoundary::Ring(
                 LoopRing::new(vec![coedge.clone()], Vec::new()).expect("ring"),
             ),
-            native_ref: None,
         });
         ir.geometry.coedges.push(Coedge {
             id: coedge.clone(),
@@ -244,7 +238,6 @@ fn fixture() -> CadIr {
             },
             pcurves: Vec::new(),
             use_curve: None,
-            native_ref: None,
         });
     }
     ir
@@ -263,7 +256,6 @@ fn add_existing(
             LinePcurve::try_new(Point2::new(9.0, 8.0), Point2::new(1.0, 2.0)).expect("line"),
         ),
         metadata: PcurveMetadata::default(),
-        native_ref: None,
     });
     ir.geometry.coedges[0]
         .pcurves
@@ -360,7 +352,7 @@ fn source_jet_rebinds_generated_use_and_removes_its_orphaned_curve() {
         &mut ir,
         &mut annotations,
         Exactness::Derived,
-        super::GENERATED_TAG,
+        "derived_surface_parameter_curve",
     );
     let prior = ir.geometry.pcurves[0].clone();
     crate::test_support::with_service_context(|ctx| {
@@ -394,20 +386,21 @@ fn source_jet_rebinds_generated_use_and_removes_its_orphaned_curve() {
         .exactness()
         .contains_key(prior.id.as_str()));
     let source_id = &ir.geometry.pcurves[0].id;
+    assert!(!annotations
+        .annotations()
+        .provenance
+        .contains_key(source_id.as_str()));
     assert_eq!(
-        annotations.annotations().provenance[source_id.as_str()]
-            .tag
-            .as_deref(),
-        Some(super::TAG)
+        annotations.annotations().exactness()[source_id.as_str()].entity(),
+        Exactness::Derived
     );
 }
 
 #[test]
-fn native_unknown_or_differently_tagged_pcurves_keep_all_model_and_annotation_values() {
+fn native_unknown_pcurves_keep_all_model_and_annotation_values() {
     for (exactness, tag) in [
-        (Exactness::ByteExact, super::GENERATED_TAG),
-        (Exactness::Unknown, super::GENERATED_TAG),
-        (Exactness::Derived, "native_jet"),
+        (Exactness::ByteExact, "derived_surface_parameter_curve"),
+        (Exactness::Unknown, "derived_surface_parameter_curve"),
     ] {
         let data = source();
         let records = consolidated_records(&data);
@@ -635,7 +628,7 @@ fn a_multi_use_chain_is_preserved_and_counted_as_an_unsupported_replacement() {
         &mut ir,
         &mut annotations,
         Exactness::Derived,
-        super::GENERATED_TAG,
+        "derived_surface_parameter_curve",
     );
     let mut second = ir.geometry.coedges[0].pcurves[0].clone();
     ir.geometry.coedges[0].pcurves[0].parameter_range = Some(
@@ -762,7 +755,7 @@ fn a_generated_pcurve_shared_by_another_coedge_is_preserved() {
         &mut ir,
         &mut annotations,
         Exactness::Derived,
-        super::GENERATED_TAG,
+        "derived_surface_parameter_curve",
     );
     let prior = ir.geometry.pcurves[0].clone();
     ir.geometry.coedges[1].pcurves = ir.geometry.coedges[0].pcurves.clone();

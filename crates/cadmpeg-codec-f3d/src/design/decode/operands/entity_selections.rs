@@ -12,6 +12,7 @@ use crate::layout::{
     coil_compact_persistent_selection_prefix as coil_persist_sel,
     coil_modern_selection_prefix as coil_modern_sel,
     indexed_design_record_header as indexed_header, marked_sketch_curve_identity as marked_curve,
+    typed_persistent_selection_prefix as typed_persist_sel,
     work_point_sketch_point_compact_identity as compact_identity,
     work_point_sketch_point_identity as sketch_point_identity,
 };
@@ -205,6 +206,20 @@ pub(in crate::design::decode) struct EntitySelectionPrefix {
     pub(super) after_context_id: usize,
 }
 
+/// The UUID of `text`, whose UTF-16 code units start at `units_at`, without
+/// the enclosing braces of the 38-code-unit spelling, and the byte offset of
+/// its first UUID code unit.
+fn unbraced_guid(text: String, units_at: usize) -> Option<(String, usize)> {
+    match text
+        .strip_prefix('{')
+        .and_then(|rest| rest.strip_suffix('}'))
+    {
+        Some(inner) if inner.len() == 36 => Some((inner.to_owned(), units_at.checked_add(2)?)),
+        Some(_) => None,
+        None => Some((text, units_at)),
+    }
+}
+
 pub(in crate::design::decode) fn parse_entity_selection_prefix(
     bytes: &[u8],
     start: usize,
@@ -241,11 +256,23 @@ pub(in crate::design::decode) fn parse_entity_selection_prefix(
         && bytes.get(start + coil_face_sel::ASSET_PRESENCE) == Some(&1)
     {
         start.checked_add(coil_face_sel::ASSET_UUID_LENGTH)?
+    } else if bytes
+        .get(start + typed_persist_sel::ZERO_RUN_10..start + typed_persist_sel::NESTED_REFERENCE)?
+        == [0; 10]
+        && crate::bytes::typed_local_reference_target(
+            bytes,
+            start + typed_persist_sel::NESTED_REFERENCE,
+        ) == Some(record_index.checked_add(3)?)
+        && View::u32_le_at(bytes, start + typed_persist_sel::ASSET_PRESENCE)? == 1
+    {
+        start.checked_add(typed_persist_sel::ASSET_UUID_LENGTH)?
     } else {
         return None;
     };
     let (asset_id, after_asset_id) = lp_utf16_bounded(bytes, asset_start, 1..=256)?;
-    let (context_id, after_context_id) = lp_utf16_bounded(bytes, after_asset_id, 1..=256)?;
+    let (context_text, after_context_id) = lp_utf16_bounded(bytes, after_asset_id, 1..=256)?;
+    let (context_id, context_units_at) =
+        unbraced_guid(context_text, after_asset_id.checked_add(4)?)?;
     let serialization_form = SelectionSerializationForm::try_from(View::u32_le_at(
         bytes,
         after_context_id.checked_add(4)?,
@@ -261,7 +288,7 @@ pub(in crate::design::decode) fn parse_entity_selection_prefix(
         asset_id,
         asset_id_offset: u64::try_from(asset_start.checked_add(4)?).ok()?,
         context_id,
-        context_id_offset: u64::try_from(after_asset_id.checked_add(4)?).ok()?,
+        context_id_offset: u64::try_from(context_units_at).ok()?,
         serialization_form,
         after_context_id,
     })

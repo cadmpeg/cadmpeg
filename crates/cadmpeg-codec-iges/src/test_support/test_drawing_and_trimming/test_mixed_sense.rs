@@ -163,7 +163,6 @@ pub(crate) fn composite_edge_outer_loop_model() -> CadIr {
             }),
             parameter_range: range.and_then(IncreasingParameterInterval::new),
             source_object: None,
-            native_ref: None,
         });
     }
     ir.geometry

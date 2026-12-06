@@ -429,41 +429,27 @@ pub(crate) fn object_at_mut<'a>(
 ///   `BTreeMap<String, String>` of source channel names;
 /// * `/model/appearances/#/properties` - `Appearance::properties`,
 ///   `BTreeMap<String, f64>` of source renderer properties;
-/// * `/model/drawings/#/parameters` - `Drawing::parameters`, retained drawing
-///   parameters by source name;
-/// * `/model/drawings/#/relationships` - `Drawing::relationships`,
-///   `BTreeMap<String, Vec<ReferenceSelection>>`, the source's relationship
-///   roles by name, each holding the references that role states;
 /// * `/source/attributes` - `SourceMeta::attributes`, format-specific
 ///   attributes;
-/// * `/model/presentation_documents/#/states/#/attributes` and
-///   `/model/presentation_documents/#/states/#/kind/value/properties` -
-///   `PresentationState::attributes` and the view state's `properties`;
 /// * `/model/product_definitions/#/bom_properties` -
 ///   `ProductDefinition::bom_properties`, the source's bill-of-materials
 ///   fields;
-/// * `/model/semantic_annotations/#/parameters` -
-///   `SemanticAnnotation::parameters`, the native note's own fields;
-/// * `/model/semantic_annotations/#/references` -
-///   `SemanticAnnotation::references`, `BTreeMap<String,
-///   Vec<ReferenceSelection>>`, the native note's reference roles by name;
-/// * `/model/view_presentations/#/properties` - `ViewPresentation::properties`;
 /// * `/source/identity/dialects/primary/declared` and
 ///   `/source/identity/dialects/extra/#/declared` - `DialectMatch::declared`,
-///   the version fields the source declared verbatim.
+///   the version fields the source declared verbatim;
+/// * `/model/product_definitions/#/storage/source/attributes`,
+///   `/model/product_definitions/#/storage/source/identity/dialects/primary/declared`
+///   and `.../extra/#/declared` - the same `SourceMeta` maps, on the source
+///   record of a component file an assembly decode merged in.
 ///
 /// Every other accepting node is a failure.
 pub const FREE_FORM_SHAPES: &[&str] = &[
     "/model/appearance_bindings/#/channels",
     "/model/appearances/#/properties",
-    "/model/drawings/#/parameters",
-    "/model/drawings/#/relationships",
-    "/model/presentation_documents/#/states/#/attributes",
-    "/model/presentation_documents/#/states/#/kind/value/properties",
     "/model/product_definitions/#/bom_properties",
-    "/model/semantic_annotations/#/parameters",
-    "/model/semantic_annotations/#/references",
-    "/model/view_presentations/#/properties",
+    "/model/product_definitions/#/storage/source/attributes",
+    "/model/product_definitions/#/storage/source/identity/dialects/extra/#/declared",
+    "/model/product_definitions/#/storage/source/identity/dialects/primary/declared",
     "/source/attributes",
     "/source/identity/dialects/extra/#/declared",
     "/source/identity/dialects/primary/declared",

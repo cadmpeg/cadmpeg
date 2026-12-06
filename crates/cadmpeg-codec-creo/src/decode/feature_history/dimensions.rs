@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Feature dimension parameters, relation tables, and transfer.
 
-use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::parameters::{DesignParameter, DimensionDisplay, ParameterValue};
-use cadmpeg_ir::features::{FeatureSourceContent, ParameterId};
+use cadmpeg_ir::design::ids::ParameterId;
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::sketches::SketchId;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::container::ContainerScan;
+use crate::decode::parameter::{Parameter, ParameterReading, ParameterSource};
 use crate::feature::definitions::SolverSubtable;
 
 use super::super::native::annotate;
@@ -17,35 +16,6 @@ use super::super::sketch_ids::{
     feature_sketch_record_id_in_scan, model_sketch_id, section_owner_feature_id,
     sketch_identity_scope,
 };
-use super::super::uniqueness::exactly_one;
-
-fn insert_dimension_property(
-    properties: &mut BTreeMap<String, String>,
-    key: &'static str,
-    value: impl std::fmt::Display,
-) {
-    let key = key.to_owned();
-    let value = format!("{value}");
-    properties.insert(key, value);
-}
-
-struct HexToken<'a>(&'a [u8]);
-
-impl std::fmt::Display for HexToken<'_> {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for byte in self.0 {
-            write!(formatter, "{byte:02x}")?;
-        }
-        Ok(())
-    }
-}
-
-fn dimension_expression(value: Option<f64>) -> Result<String, cadmpeg_core::CodecError> {
-    value
-        .map(|value| Ok(format!("{value}")))
-        .transpose()
-        .map(std::option::Option::unwrap_or_default)
-}
 
 pub(in crate::decode) fn dimension_measurement_value(
     dimension: &crate::feature::definitions::FeatureDimension,
@@ -77,23 +47,6 @@ pub(in crate::decode) fn diameter_projection_loss(
     (count != 0).then(|| crate::loss::CreoLossCode::SectionDiameterValueUnresolved.note(format!(
         "{count} diameter parameter(s) retain native radius values whose doubled values are not finite."
     )))
-}
-
-fn push_feature_source_parameter(
-    content: &mut cadmpeg_ir::features::FeatureContent,
-    id: ParameterId,
-) -> Result<(), cadmpeg_core::CodecError> {
-    if content
-        .iter()
-        .any(|entry| matches!(entry, FeatureSourceContent::Parameter(existing) if existing == &id))
-    {
-        return Err(cadmpeg_core::CodecError::Malformed(
-            "source_content repeats a parameter or child-feature reference".into(),
-        ));
-    }
-    content
-        .push(FeatureSourceContent::Parameter(id))
-        .map_err(cadmpeg_core::CodecError::from)
 }
 
 pub(in super::super) fn feature_dimension_parameter_row_id(
@@ -194,14 +147,6 @@ pub(in super::super) fn feature_dimension_table_complete(
     usize::try_from(table.declared_count).ok() == Some(table.rows.len())
 }
 
-pub(in super::super) fn feature_dimension_display(dimension_type: u32) -> Option<DimensionDisplay> {
-    match dimension_type {
-        0x03 => Some(DimensionDisplay::Radius),
-        0x04 => Some(DimensionDisplay::Diameter),
-        _ => None,
-    }
-}
-
 pub(in super::super) fn feature_relation_table_complete(
     table: &crate::feature::definitions::FeatureRelationTable,
 ) -> bool {
@@ -283,16 +228,10 @@ pub(in super::super) fn feature_dimension_parameter_layout(
 pub(in super::super) fn transfer_feature_dimensions(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
-    ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
-    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
+    source_carriers: &mut crate::decode::source_carriers::SourceUnitCarriers,
 ) -> Result<(usize, BTreeMap<String, ParameterId>), cadmpeg_core::CodecError> {
-    let mut feature_ids = BTreeSet::new();
-    for feature in &ir.model.features {
-        if !feature_ids.contains(&feature.id) {
-            feature_ids.insert(feature.id.clone());
-        }
-    }
+    let feature_ids = source_carriers.feature_ids();
     let mut candidates = Vec::new();
     for definition in &scan.features.definitions {
         let Some(sketch) = model_sketch_id(scan, definition) else {
@@ -356,68 +295,33 @@ pub(in super::super) fn transfer_feature_dimensions(
             "section_dimension",
             Exactness::Derived,
         )?;
-        let mut properties = BTreeMap::new();
-        insert_dimension_property(&mut properties, "definition_id", definition.identity.id());
-        insert_dimension_property(&mut properties, "source_ordinal", source_ordinal);
-        insert_dimension_property(&mut properties, "external_id", dimension.external_id);
-        insert_dimension_property(&mut properties, "dimension_type", dimension.dimension_type);
-        insert_dimension_property(&mut properties, "direction_byte", dimension.direction_byte);
-        if let Some(auxiliary) = dimension.auxiliary_value {
-            insert_dimension_property(&mut properties, "auxiliary_value", auxiliary);
-        }
-        if dimension_measurement_value(dimension).is_none() {
-            insert_dimension_property(&mut properties, "value_state", "unresolved");
-        }
-        if let Some(token) = dimension.value.unresolved_token() {
-            let encoding = match token {
-                [0x00, _, _] => Some("three_byte_placeholder"),
-                [0x01, _, _, _] => Some("four_byte_placeholder"),
-                _ => None,
-            };
-            if let Some(encoding) = encoding {
-                insert_dimension_property(&mut properties, "value_encoding", encoding);
-                insert_dimension_property(&mut properties, "value_token", HexToken(token));
-            }
-        }
-        let expression = dimension_expression(dimension_measurement_value(dimension))?;
-        let value =
+        let reading =
             dimension_measurement_value(dimension).and_then(|value| match dimension.unit() {
                 crate::feature::definitions::DimensionUnit::Radians => {
-                    Angle::new(value).map(ParameterValue::Angle)
+                    Angle::new(value).map(ParameterReading::Angle)
                 }
                 crate::feature::definitions::DimensionUnit::Millimeters => {
-                    Length::new(value).map(ParameterValue::Length)
+                    Length::new(value).map(ParameterReading::Length)
                 }
                 crate::feature::definitions::DimensionUnit::SchemaDefined => {
-                    cadmpeg_ir::scalar::FiniteReal::new(value).map(ParameterValue::Real)
+                    cadmpeg_ir::scalar::FiniteReal::new(value).map(ParameterReading::Real)
                 }
             });
         ctx.charge_entities(1, "admit Creo model parameters")?;
-        source_carriers.admit_parameter(
-            ir,
-            DesignParameter {
-                product_definition: None,
-                id: id.clone(),
-                owner: Some(owner_id.clone()),
-                ordinal,
-                name,
-                expression,
-                display: feature_dimension_display(dimension.dimension_type),
-                value,
-                dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-                properties: cadmpeg_core::text::named_entries(id.as_str(), properties)?,
-                pmi: None,
-                native_ref: Some(feature_sketch_record_id_in_scan(scan, definition)),
+        source_carriers.admit_parameter(Parameter {
+            id,
+            owner: owner_id,
+            ordinal,
+            name,
+            reading,
+            source: ParameterSource::Dimension {
+                definition: definition.identity.id(),
+                row: source_ordinal,
+                dimension: dimension.clone(),
             },
-        )?;
-        if let Some(feature) = exactly_one(
-            ir.model
-                .features
-                .iter_mut()
-                .filter(|feature| feature.id == owner_id),
-        ) {
-            push_feature_source_parameter(&mut feature.source_content, id)?;
-        }
+            dependencies: Vec::new(),
+            native_ref: feature_sketch_record_id_in_scan(scan, definition),
+        })?;
     }
     Ok((transferred, relation_parameters))
 }

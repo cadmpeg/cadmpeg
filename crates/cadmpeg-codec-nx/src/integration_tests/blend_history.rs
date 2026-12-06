@@ -6,9 +6,9 @@ use crate::test_support::test_om::composed_feature_history_section;
 use crate::test_support::test_prt::prt_with_named_payloads;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_ir::features::edge_treatments::RadiusSpec;
-use cadmpeg_ir::features::selections::{EdgeSelection, FaceSelection};
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ops::dressup::FilletSet;
+use cadmpeg_ir::design::selection::Picks;
 use std::io::Cursor;
 
 #[test]
@@ -121,42 +121,29 @@ fn historical_blends_share_a_body_without_inheriting_its_carriers() {
         .expect("four historical body writers");
     let ir = result.ir();
     assert_eq!(ir.geometry.bodies.len(), 1);
-    let initial_body = ir
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.id.as_str() == "nx:feature-history:feature#initial-bodies")
-        .expect("one retained-history body input");
-    assert_eq!(
-        initial_body.evaluation.outputs(),
-        &[ir.geometry.bodies[0].id.clone()]
-    );
-    let historical = ir
-        .model
-        .features
-        .iter()
-        .filter(|feature| feature.id != initial_body.id)
-        .collect::<Vec<_>>();
+    let historical = &ir.design.features;
     assert_eq!(historical.len(), 4);
     assert!(!ir.geometry.procedural_surfaces.is_empty());
     for feature in historical {
-        assert!(feature.evaluation.outputs().is_empty());
-        assert!(!feature
-            .source_properties
-            .keys()
-            .any(|key| key.as_str().starts_with("blend_result_surface.")));
-        match feature.evaluation.definition() {
-            FeatureDefinition::Operation(FeatureOperation::Fillet { groups }) => {
-                assert!(matches!(groups.as_slice(), [group]
-                    if matches!(group.edges, EdgeSelection::Unresolved)
-                        && matches!(group.radius, RadiusSpec::Unresolved { form: None })));
+        let FeatureOperation::Fillet(fillet) = &feature.definition.operation else {
+            panic!("body-writing blend family");
+        };
+        match fillet.sets.as_slice() {
+            [FilletSet::Edges { edges, section, .. }] => {
+                assert!(matches!(edges.picks, Picks::Unread));
+                assert!(section.size.is_none());
             }
-            FeatureDefinition::Operation(FeatureOperation::FaceBlend { operands, radius }) => {
-                assert!(matches!(operands.first_faces(), FaceSelection::Unresolved));
-                assert!(matches!(operands.second_faces(), FaceSelection::Unresolved));
-                assert!(matches!(radius, RadiusSpec::Unresolved { form: None }));
+            [FilletSet::Faces {
+                first,
+                second,
+                section,
+                ..
+            }] => {
+                assert!(matches!(first.faces.picks, Picks::Unread));
+                assert!(matches!(second.faces.picks, Picks::Unread));
+                assert!(section.size.is_none());
             }
-            other => panic!("body-writing blend family: {other:?}"),
+            other => panic!("blend sets: {other:?}"),
         }
     }
     let native = ir.native.namespace("nx").unwrap();

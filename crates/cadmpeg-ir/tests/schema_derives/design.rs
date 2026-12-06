@@ -202,7 +202,6 @@ fn every_design_root_type_has_a_schema() {
     generates::<evaluation::CurrentState>(&mut generator);
     generates::<feature::Feature>(&mut generator);
     generates::<feature::FeatureDefinition>(&mut generator);
-    generates::<feature::Driver>(&mut generator);
     generates::<feature::FuzzyTolerance>(&mut generator);
     generates::<feature::FeatureOperation>(&mut generator);
     generates::<feature::StoredOrigin>(&mut generator);
