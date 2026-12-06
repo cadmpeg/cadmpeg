@@ -746,7 +746,7 @@ fn sketch_entity(
     sketches: &crate::sketch::SketchInventory,
     feature: &PmDcFeature,
     name: &EdgeName,
-) -> Option<cadmpeg_ir::sketches::SketchEntityId> {
+) -> Option<cadmpeg_ir::design::ids::SketchEntityId> {
     let token = feature.identity.segment_token.as_str();
     let mut labels = inventory.labels.iter().filter(|label| {
         label.identity.segment_token.as_str() == token
@@ -837,7 +837,7 @@ pub(super) fn generated_names(
     inventory: &super::FeatureInventory,
     history: &super::history::History,
     sketches: &crate::sketch::SketchInventory,
-    consumed: &std::collections::BTreeMap<(String, u32), cadmpeg_ir::features::FeatureId>,
+    consumed: &std::collections::BTreeMap<(String, u32), cadmpeg_ir::design::ids::FeatureId>,
 ) -> HashMap<(String, u32), Option<GeneratedEdge>> {
     let features = unique_index(inventory.features.iter().map(|feature| {
         (

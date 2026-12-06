@@ -3,7 +3,8 @@
   "fragment": false,
   "scope": {
     "model": true,
-    "design": true
+    "design": true,
+    "process": true
   },
   "units": {
     "length": "millimeter",
@@ -154,4 +155,7 @@
               ],
               "sharpness": [
                 0.25,
-                0.7
+                0.75
+              ],
+              "tag": "crease",
+              "sector_coeffici

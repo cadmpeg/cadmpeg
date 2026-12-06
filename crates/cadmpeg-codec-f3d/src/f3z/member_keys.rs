@@ -233,7 +233,6 @@ impl MemberKeys {
         }
         let map = |id: &str| occurrences.get(id).cloned().or_else(|| self.map(id));
 
-        super::merge::rescope_partial_pattern_sources(&mut ir.model, &map);
         let mut native_targets = BTreeMap::new();
         if ir.native.namespace("f3d").is_some() {
             let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("f3d"));

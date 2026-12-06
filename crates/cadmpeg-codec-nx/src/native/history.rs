@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
 
 use cadmpeg_ir::ids::BodyId;
 
@@ -86,7 +86,7 @@ impl BodyWriterHistory {
 #[cfg(test)]
 mod tests {
     use super::BodyWriterHistory;
-    use cadmpeg_ir::features::FeatureId;
+    use cadmpeg_ir::design::ids::FeatureId;
     use cadmpeg_ir::ids::BodyId;
 
     #[test]

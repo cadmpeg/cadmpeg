@@ -9,13 +9,13 @@ use cadmpeg_asm::brep::AsmBrep;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ResourceLimit, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
+use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::ids::IdentityKey;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::sketches::SketchEntityId;
 use cadmpeg_ir::topology::EdgeCarrier;
 
 use super::maps::{BoundaryPiece, ProfileRead, RegionRead};
@@ -616,7 +616,7 @@ impl<'a> ProfileIndex<'a> {
     }
 
     fn remember_regions(
-        sketch: &cadmpeg_ir::sketches::SketchId,
+        sketch: &cadmpeg_ir::design::ids::SketchId,
         regions: &[LoopRegion],
         table: &[Vec<CurveUse>],
     ) -> Option<ProfileRead> {

@@ -111,8 +111,8 @@ mod axis_side {
     use crate::sketch::read::{frame_value, CurveUse, ReadCurve, SketchAxes};
     use cadmpeg_core::json;
     use cadmpeg_core::serde_erase::json;
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
     use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
     use cadmpeg_ir::units::FinitePoint2;
 
     fn sketch(profiles: Vec<Vec<CurveUse>>) -> ReadSketch {
@@ -124,7 +124,7 @@ mod axis_side {
         .expect("plane");
         ReadSketch {
             id: SketchId::mint("inventor:test:sketch#1").expect("sketch"),
-            owner: cadmpeg_ir::features::FeatureId::mint("inventor:test:feature#sketch")
+            owner: cadmpeg_ir::design::ids::FeatureId::mint("inventor:test:feature#sketch")
                 .expect("feature"),
             name: None,
             frame: frame_value(axes.origin, axes.normal, axes.u_axis),
@@ -190,7 +190,7 @@ mod axis_side {
     /// names no loop of the sketch, as for a loop that the read appends.
     fn profile(entities: &[ReadEntity]) -> ProfileRead {
         ProfileRead::Regions {
-            sketch: cadmpeg_ir::sketches::SketchId::mint("inventor:test:sketch#1")
+            sketch: cadmpeg_ir::design::ids::SketchId::mint("inventor:test:sketch#1")
                 .expect("sketch id"),
             regions: vec![RegionRead::Loops {
                 outer: entities.iter().map(|entity| entity.id.clone()).collect(),

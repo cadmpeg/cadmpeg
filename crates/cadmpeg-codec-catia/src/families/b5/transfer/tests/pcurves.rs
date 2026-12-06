@@ -1494,7 +1494,7 @@ fn decimal_object_id_keys_transfer_to_an_admissible_model() {
     assert_eq!(ir.geometry.coedges.len(), 6);
     assert_eq!(ir.geometry.vertices.len(), 6);
     assert_eq!(ir.geometry.pcurves.len(), 2);
-    let unsorted_arenas = cadmpeg_ir::validate::validate_neutral(&ir, Vec::new())
+    let unsorted_arenas = cadmpeg_ir::validate::validate_neutral(&ir)
         .expect("validate the neutral model")
         .findings
         .iter()

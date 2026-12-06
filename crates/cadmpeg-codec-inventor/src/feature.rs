@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use crate::design::ParameterValue;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::CadIr;
@@ -155,7 +155,7 @@ const CHAMFER_TYPE: [u8; 16] = [
 const FILLET_EDGE_SELECTION_TYPE: [u8; 16] = [
     0x4a, 0x37, 0x49, 0x49, 0xd2, 0x11, 0x00, 0x1d, 0x00, 0x08, 0x3b, 0xab, 0x1b, 0x14, 0xdc, 0x09,
 ];
-const RECTANGULAR_PATTERN_FEATURE_TYPE: [u8; 16] = [
+pub(crate) const RECTANGULAR_PATTERN_FEATURE_TYPE: [u8; 16] = [
     0x44, 0x32, 0x67, 0x20, 0xd2, 0x11, 0xc5, 0x1d, 0x60, 0x00, 0x2a, 0xab, 0x01, 0xf3, 0x1b, 0xb0,
 ];
 pub(crate) const MIRROR_FEATURE_TYPE: [u8; 16] = [
@@ -2174,7 +2174,7 @@ pub(crate) struct ProjectionIndex<'a> {
     /// The values of the parameters that one read states, by record id.
     parameter_values: HashMap<&'a str, ParameterValue>,
     sketches: HashMap<(&'a str, u32), Option<&'a crate::sketch::PmDcSketch>>,
-    sketch_ids: HashMap<&'a str, cadmpeg_ir::sketches::SketchId>,
+    sketch_ids: HashMap<&'a str, cadmpeg_ir::design::ids::SketchId>,
     sketches_by_id: HashMap<&'a str, &'a ReadSketch>,
     neutral_entities: HashMap<&'a str, &'a ReadEntity>,
     directions: HashMap<(&'a str, u32), Option<&'a crate::sketch::PmDcDirection>>,
@@ -3249,7 +3249,7 @@ struct BoundaryProfile<'a> {
     selections: Vec<String>,
     links: Vec<u32>,
     sketch: &'a crate::sketch::PmDcSketch,
-    sketch_id: cadmpeg_ir::sketches::SketchId,
+    sketch_id: cadmpeg_ir::design::ids::SketchId,
 }
 
 impl<'a> BoundaryProfile<'a> {
@@ -3655,10 +3655,7 @@ fn project_plate(
 fn plate_profile(
     source: &PmDcFeature,
     index: &ProjectionIndex<'_>,
-) -> Option<(
-    maps::ProfileRead,
-    cadmpeg_ir::features::geometry::FiniteVector3,
-)> {
+) -> Option<(maps::ProfileRead, cadmpeg_ir::units::FiniteVector3)> {
     let token = source.identity.segment_token.as_str();
     let selection = slot_property(source, 0, index)?;
     let PmDcFeaturePropertyKind::ProfileSelection { entity_link, .. } = &selection.kind else {
@@ -4745,6 +4742,7 @@ pub(crate) mod tests {
     }
 
     use crate::container::InventorContainer;
+    use crate::design::{ParameterValue, PmDcUnitDimension, ReadParameter};
     use crate::pmdc::{PmDcContentHeader, PmDcReferenceList, PmDcU32List};
     use crate::record_identity::Located;
     use crate::rse::{RecordFrameState, SegmentBulkState, SegmentKind};
@@ -4753,12 +4751,10 @@ pub(crate) mod tests {
     };
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension, View};
     use cadmpeg_core::CodecError;
-    use cadmpeg_ir::features::parameters::DesignParameter;
-    use cadmpeg_ir::features::parameters::ParameterValue;
-    use cadmpeg_ir::features::ParameterId;
+    use cadmpeg_ir::design::ids::ParameterId;
+    use cadmpeg_ir::design::ids::SketchId;
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::scalar::{Angle, Length};
-    use cadmpeg_ir::sketches::SketchId;
     use std::collections::BTreeMap;
 
     #[test]
@@ -5273,25 +5269,41 @@ pub(crate) mod tests {
     pub(super) fn neutral_parameter(
         raw: &crate::design::PmDcParameter,
         value: ParameterValue,
-    ) -> DesignParameter {
-        DesignParameter {
-            product_definition: None,
+    ) -> ReadParameter {
+        let mut parameter = ReadParameter {
             id: ParameterId::mint(format!(
                 "inventor:design:parameter#{}",
                 raw.identity.record_ordinal
             ))
             .expect("identity grammar"),
             owner: None,
-            ordinal: raw.identity.record_ordinal,
+            source_ordinal: raw.identity.record_ordinal,
+            closure_ordinal: raw.identity.record_ordinal,
             name: raw.name.clone(),
             expression: String::new(),
-            display: None,
-            value: Some(value),
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-            properties: BTreeMap::new(),
-            pmi: None,
-            native_ref: Some(raw.id()),
-        }
+            dependencies: Vec::new(),
+            dimension: PmDcUnitDimension::Dimensionless,
+            number: None,
+            symbol: None,
+            native_ref: raw.id(),
+        };
+        cache(&mut parameter, Some(value));
+        parameter
+    }
+
+    /// Set the cached value of `parameter`. `None` removes the cache.
+    pub(crate) fn cache(parameter: &mut ReadParameter, value: Option<ParameterValue>) {
+        let Some(value) = value else {
+            parameter.number = None;
+            return;
+        };
+        let (dimension, number) = match value {
+            ParameterValue::Length(value) => (PmDcUnitDimension::Length, value.get()),
+            ParameterValue::Angle(value) => (PmDcUnitDimension::Angle, value.get()),
+            ParameterValue::Real(value) => (PmDcUnitDimension::Dimensionless, value.get()),
+        };
+        parameter.dimension = dimension;
+        parameter.number = cadmpeg_ir::scalar::FiniteReal::new(number);
     }
 
     fn test_sketch(raw: &crate::sketch::PmDcSketch) -> crate::sketch::read::ReadSketch {
@@ -5304,7 +5316,7 @@ pub(crate) mod tests {
         .expect("placement");
         ReadSketch {
             id: SketchId::mint(format!("inventor:design:sketch#{}-50", segment())).expect("id"),
-            owner: cadmpeg_ir::features::FeatureId::mint("inventor:design:feature#sketch-owner")
+            owner: cadmpeg_ir::design::ids::FeatureId::mint("inventor:design:feature#sketch-owner")
                 .expect("owner"),
             name: None,
             frame: frame_value(axes.origin, axes.normal, axes.u_axis),
@@ -5319,7 +5331,7 @@ pub(crate) mod tests {
     pub(super) fn test_projection_index<'a>(
         properties: &'a [PmDcFeatureProperty],
         parameters: &'a [crate::design::PmDcParameter],
-        neutral_parameters: &'a [DesignParameter],
+        neutral_parameters: &'a [ReadParameter],
         sketches: &'a [crate::sketch::PmDcSketch],
         neutral_sketches: &'a [crate::sketch::read::ReadSketch],
         directions: &'a [crate::sketch::PmDcDirection],
@@ -5354,12 +5366,10 @@ pub(crate) mod tests {
             parameter_values: super::unique_index(
                 neutral_parameters
                     .iter()
-                    .filter_map(|parameter| Some((parameter.native_ref.as_deref()?, parameter))),
+                    .map(|parameter| (parameter.native_ref.as_str(), parameter)),
             )
             .into_iter()
-            .filter_map(|(record, parameter)| {
-                Some((record, crate::test_support::records::value(parameter?)?))
-            })
+            .filter_map(|(record, parameter)| Some((record, parameter?.value()?)))
             .collect(),
             sketches: sketches
                 .iter()

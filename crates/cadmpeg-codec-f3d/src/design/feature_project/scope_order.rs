@@ -5,7 +5,6 @@ use crate::design::feature_project::reverse_normal;
 use crate::design::feature_project::thread_companions;
 
 use crate::design::design_feature_family;
-use crate::design::feature_project::ComponentHistoryNamespace;
 use crate::ids;
 use crate::ids::native_stream;
 use crate::records::bodies::DesignBodyBinding;
@@ -16,29 +15,10 @@ use cadmpeg_core::CodecError;
 use std::collections::HashMap;
 use std::collections::HashSet;
 
-/// Authored construction ordinal of every parameter scope represented by a
-/// neutral top-level feature. All input scopes must share one Design stream.
-pub(super) fn authored_scope_ordinals<'a>(
-    scopes: &'a [DesignParameterScope],
-    timelines: &[DesignFeatureTimeline],
-) -> Result<HashMap<(&'a str, u32), u64>, CodecError> {
-    let Some(first_scope) = scopes.first() else {
-        return Ok(HashMap::new());
-    };
-    let stream = native_stream(&first_scope.id).unwrap_or(ids::DEFAULT_STREAM);
-    if scopes
-        .iter()
-        .any(|scope| native_stream(&scope.id).unwrap_or(ids::DEFAULT_STREAM) != stream)
-    {
-        return Err(CodecError::NotImplemented(
-            "independent Design scope streams have no shared authored timeline order".into(),
-        ));
-    }
-    let mut stream_scopes = Vec::new();
-    for scope in scopes {
-        stream_scopes.push(scope);
-    }
-    authored_scope_ordinals_for_stream(&stream_scopes, timelines)
+#[derive(Clone, Default)]
+pub(crate) struct ScopeOrder<'a> {
+    pub(crate) positions: HashMap<(&'a str, u32), u64>,
+    pub(crate) datum_envelopes: HashMap<(&'a str, u32), u32>,
 }
 
 /// Authored scope ordinals evaluated independently for every Design stream.
@@ -59,7 +39,9 @@ pub(crate) fn authored_scope_ordinals_per_stream<'a>(
     }
     let mut out = HashMap::new();
     for stream_scopes in streams.into_values() {
-        for (key, ordinal) in authored_scope_ordinals_for_stream(&stream_scopes, timelines)? {
+        for (key, ordinal) in
+            authored_scope_ordinals_for_stream(&stream_scopes, timelines)?.positions
+        {
             if out.insert(key, ordinal).is_some() {
                 return Err(CodecError::Malformed(
                     "Design scope record identity is not unique".into(),
@@ -73,10 +55,11 @@ pub(crate) fn authored_scope_ordinals_per_stream<'a>(
 pub(crate) fn authored_scope_ordinals_for_stream<'a>(
     scopes: &[&'a DesignParameterScope],
     timelines: &[DesignFeatureTimeline],
-) -> Result<HashMap<(&'a str, u32), u64>, CodecError> {
+) -> Result<ScopeOrder<'a>, CodecError> {
     let mut out = HashMap::new();
+    let mut datum_envelopes = HashMap::new();
     let Some(first_scope) = scopes.first().copied() else {
-        return Ok(out);
+        return Ok(ScopeOrder::default());
     };
     let stream = native_stream(&first_scope.id).unwrap_or(ids::DEFAULT_STREAM);
     let mut scopes_by_record = HashMap::<u32, &DesignParameterScope>::new();
@@ -162,7 +145,10 @@ pub(crate) fn authored_scope_ordinals_for_stream<'a>(
                 ));
             }
         }
-        return Ok(out);
+        return Ok(ScopeOrder {
+            positions: out,
+            datum_envelopes,
+        });
     }
 
     if !stream_timelines
@@ -226,6 +212,9 @@ pub(crate) fn authored_scope_ordinals_for_stream<'a>(
         let Some(source_ordinal) = out.remove(&source_key) else {
             continue;
         };
+        if items.contains(&u64::from(scope.record_index)) {
+            datum_envelopes.insert(source_key, target.record_index);
+        }
         let target_key = (stream, target.record_index);
         if item_ordinals.contains_key(&u64::from(target.record_index)) {
             continue;
@@ -237,7 +226,10 @@ pub(crate) fn authored_scope_ordinals_for_stream<'a>(
         }
     }
     thread_companions::insert_positions(stream, &scopes_by_record, &mut out)?;
-    Ok(out)
+    Ok(ScopeOrder {
+        positions: out,
+        datum_envelopes,
+    })
 }
 
 /// The authored position of every record of a Design stream's timeline run:
@@ -498,38 +490,8 @@ impl<'a> ScopeHistoryGraph<'a> {
     }
 }
 
-pub(super) fn ensure_feature_dependencies_precede(
-    features: &[cadmpeg_ir::features::Feature],
-) -> Result<(), CodecError> {
-    let mut ordinals = HashMap::new();
-    for feature in features {
-        ordinals.insert(&feature.id, feature.ordinal);
-    }
-    if ordinals.len() != features.len() {
-        return Err(CodecError::Malformed(
-            "projected Design feature identity is not unique".into(),
-        ));
-    }
-    let mut unique_ordinals = HashSet::new();
-    for feature in features {
-        if !unique_ordinals.insert(feature.ordinal) {
-            return Err(CodecError::Malformed(
-                "projected Design feature ordinal is not unique".into(),
-            ));
-        }
-        if let Some((dependency, dependency_ordinal)) =
-            feature.dependencies.iter().find_map(|dependency| {
-                ordinals
-                    .get(dependency)
-                    .filter(|ordinal| **ordinal >= feature.ordinal)
-                    .map(|ordinal| (dependency, ordinal))
-            })
-        {
-            return Err(crate::design::text::malformed_design(format_args!(
-                "Design feature dependency does not precede its authored timeline position: {dependency} at ordinal {dependency_ordinal} -> {} at ordinal {}",
-                feature.id, feature.ordinal,
-            )));
-        }
-    }
-    Ok(())
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub(crate) enum ComponentHistoryNamespace {
+    Aggregate,
+    Component(u64),
 }

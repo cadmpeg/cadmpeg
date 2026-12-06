@@ -440,11 +440,8 @@ fn change(property: &mut PmDcFeatureProperty, edit: impl FnOnce(&mut PmDcFeature
 
 pub(crate) fn parameter(
     ordinal: u32,
-    value: cadmpeg_ir::features::parameters::ParameterValue,
-) -> (
-    crate::design::PmDcParameter,
-    cadmpeg_ir::features::parameters::DesignParameter,
-) {
+    value: crate::design::ParameterValue,
+) -> (crate::design::PmDcParameter, crate::design::ReadParameter) {
     let raw = crate::feature::tests::raw_parameter(ordinal);
     let neutral = crate::feature::tests::neutral_parameter(&raw, value);
     (raw, neutral)
@@ -494,7 +491,7 @@ pub(crate) fn project_native_fixture(
 pub(crate) fn project_inventory_fixture(
     mut inventory: crate::feature::FeatureInventory,
     raw_parameters: Vec<crate::design::PmDcParameter>,
-    parameters: &[cadmpeg_ir::features::parameters::DesignParameter],
+    parameters: &[crate::design::ReadParameter],
 ) -> crate::feature::FeatureProjection {
     let source = inventory.features[0].clone();
     let root = crate::record_identity::Located::new(
@@ -559,7 +556,7 @@ pub(crate) fn project_inventory_fixture(
         &inventory,
         &design,
         &sketch,
-        &crate::test_support::records::read_parameters(parameters),
+        parameters,
         &crate::feature::ProjectedSketches {
             sketches: &[],
             entities: &[],

@@ -14,7 +14,7 @@ use crate::decode::sketch::skamp::{
 use crate::decode::sketch_transfer::loci::section_skamp_endpoint;
 use crate::feature::definitions::test_support::append_points;
 use crate::feature::definitions::{ScalarLane, VariableType};
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use std::collections::BTreeMap;
 
 #[test]

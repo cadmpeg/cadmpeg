@@ -2,8 +2,8 @@
 //! Homogeneous Bezier extraction and rational boundary bounds.
 
 use super::PoleValue;
-use crate::features::geometry::FinitePoint3;
 use crate::math::sum::ExactSignedSum;
+use crate::units::FinitePoint3;
 
 /// One nonempty knot span and its homogeneous Bezier control polygon.
 #[derive(Clone, Debug)]

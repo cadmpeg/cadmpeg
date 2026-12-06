@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::feature::maps::BodyDecision;
 use crate::feature::operation::{Operation, TrimSide};
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
 
 use crate::{
     feature::{
