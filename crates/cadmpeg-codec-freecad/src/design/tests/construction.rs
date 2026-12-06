@@ -1086,7 +1086,16 @@ fn transfers_ordered_loft_sections_and_subtractive_pipe_path() {
         assert!(link.object().unwrap().ends_with("#Path"));
         assert_eq!(link.subelements(), [subelement]);
     }
-    assert!(result.report().losses.is_empty());
+    let losses = &result.report().losses;
+    assert_eq!(losses.len(), 2);
+    for owner in ["Pipe", "SurfaceSweep"] {
+        assert!(losses.iter().any(|loss| {
+            loss.code.local_code() == "feature.operand-not-transferred"
+                && loss
+                    .message
+                    .contains(&format!("#{owner}: sweep corner transition"))
+        }));
+    }
 }
 
 #[test]

@@ -8,8 +8,8 @@ use crate::classification::{classify, FeatureClass};
 use crate::records::FeatureInputLane;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::decode::View;
-use cadmpeg_ir::features::geometry::FiniteVector3;
 use cadmpeg_ir::scalar::{FiniteReal, Length};
+use cadmpeg_ir::units::FiniteVector3;
 use cadmpeg_ir::units::UnitVector3;
 use std::collections::BTreeMap;
 
@@ -401,9 +401,9 @@ mod tests {
     };
 
     use cadmpeg_core::decode::u64_from_index;
-    use cadmpeg_ir::features::geometry::FiniteVector3;
     use cadmpeg_ir::math::Vector3;
     use cadmpeg_ir::scalar::FiniteReal;
+    use cadmpeg_ir::units::FiniteVector3;
     use std::collections::BTreeMap;
 
     fn enrich_history_move_face_translations_test(
@@ -551,9 +551,11 @@ mod tests {
                 feature_ref: Some("move-face".into()),
                 ordinal: 0,
                 offset: 128,
-                object_id: 8,
+                object_id: Some(8),
                 name: "d1-name".into(),
-                value: cadmpeg_ir::scalar::FiniteReal::new(0.005).expect("finite test scalar"),
+                value: Some(
+                    cadmpeg_ir::scalar::FiniteReal::new(0.005).expect("finite test scalar"),
+                ),
                 role: FeatureInputScalarRole::Driving,
                 operands: Vec::new(),
                 archive_class: None,

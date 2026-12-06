@@ -352,7 +352,7 @@ fn findings(
 ) -> Result<BTreeSet<String>, cadmpeg_core::CodecError> {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::default())?;
-    let mut findings = validate_neutral(ir, Vec::new())?.findings;
+    let mut findings = validate_neutral(ir)?.findings;
     findings.extend(codec.validate_native(&ctx, ir, None)?);
     Ok(findings
         .into_iter()
@@ -400,7 +400,7 @@ fn first_difference(left: &Value, right: &Value) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet};
 
     use cadmpeg_core::decode::{DecodeContext, DecodeDepth, View};
     use cadmpeg_core::text::{CodecId, NonBlankString};
@@ -409,11 +409,11 @@ mod tests {
     use cadmpeg_ir::design::feature::{
         Feature, FeatureDefinition, FeatureOperation, OperationFamily,
     };
+    use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+    use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
+    use cadmpeg_ir::design::scope::DesignScope;
     use cadmpeg_ir::drawings::{Drawing, DrawingDefinition, DrawingId, View as DrawingView};
     use cadmpeg_ir::examples::{directed_subd_sum, unit_cube};
-    use cadmpeg_ir::features::parameters::DesignParameter;
-    use cadmpeg_ir::features::selections::DistinctMembers;
-    use cadmpeg_ir::features::{FeatureId, ParameterId};
     use cadmpeg_ir::pmi::PmiTarget;
     use cadmpeg_ir::references::InstanceTarget;
     use cadmpeg_ir::report::decode::DecodeTransfer;
@@ -469,18 +469,33 @@ mod tests {
 
     fn cube_with_parameter() -> CadIr {
         let mut ir = cube();
-        ir.model.parameters.push(DesignParameter {
-            product_definition: None,
+        let scope = ir.model.product_definitions[0].id.clone();
+        ir.design.scopes.push(DesignScope {
+            definition: scope.clone(),
+            roots: Vec::new(),
+            active_configuration: None,
+            active_arrangements: BTreeSet::new(),
+            occurrences: BTreeMap::new(),
+            current: Vec::new(),
+            unproduced: BTreeSet::new(),
+            unstated: None,
+        });
+        ir.design.parameters.push(DesignParameter {
             id: ParameterId::mint("synthetic:test:parameter#depth").expect("valid parameter id"),
+            scope,
             owner: None,
-            ordinal: 0,
-            name: "D1".into(),
-            expression: "1mm".into(),
-            display: None,
+            position: None,
+            name: NonBlankString::new("D1"),
+            kind: None,
+            unit: None,
+            definition: ParameterDefinition::Unset,
             value: None,
-            dependencies: DistinctMembers::default(),
-            properties: BTreeMap::new(),
-            pmi: None,
+            display: None,
+            tolerance: None,
+            decimals: None,
+            comment: None,
+            native_options: BTreeMap::new(),
+            source_settings: BTreeMap::new(),
             native_ref: None,
         });
         ir

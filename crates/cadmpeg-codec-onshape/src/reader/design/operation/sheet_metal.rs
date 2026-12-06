@@ -4,13 +4,14 @@
 use super::{bound, picks, signed, source_profile, Context, Source};
 use crate::reader::refusal::Reading;
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ops::sheet_metal::{
     BendAllowance, BendPosition, BendSpec, Convert, ConvertFrom, Flange, FlangeHeight, Hem,
     HemForm, NormalSide, RadiusSide, SheetMetal, SheetMetalKind, SheetMetalRule,
 };
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, NonNegativeLength, PositiveLength};
 
-fn owned(source: &Source<'_>, role: &str) -> Option<cadmpeg_ir::features::ParameterId> {
+fn owned(source: &Source<'_>, role: &str) -> Option<ParameterId> {
     source.parameters.iter().find_map(|parameter| {
         matches!(parameter.kind, crate::reader::parameter::Kind::Quantity(value) if value == role)
             .then(|| parameter.id.clone())

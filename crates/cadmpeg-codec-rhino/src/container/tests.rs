@@ -1153,7 +1153,7 @@ fn optional_properties_tables_do_not_control_independent_objects() {
                 actual.replace(&format!("offset-{actual_offset}"), "offset-SOURCE"),
                 canonical.replace(&format!("offset-{expected_offset}"), "offset-SOURCE")
             );
-            assert!(cadmpeg_ir::validate_neutral(decoded.ir(), Vec::new())
+            assert!(cadmpeg_ir::validate_neutral(decoded.ir())
                 .expect("validation")
                 .is_ok());
         }

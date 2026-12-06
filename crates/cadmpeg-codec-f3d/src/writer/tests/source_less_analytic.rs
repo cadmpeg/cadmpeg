@@ -55,7 +55,6 @@ fn assert_invalid_configuration_is_contained(name: &str, payload: &[u8], expecte
         undecoded[0].message
     );
     assert!(f3d_native(contained.ir()).design_configurations.is_empty());
-    assert!(contained.ir().model.configurations.is_empty());
     assert!(!contained.ir().geometry.bodies.is_empty());
 
     let mut strict = DecodeOptions::default();
@@ -225,7 +224,6 @@ fn generated_design_configuration_json_decodes_and_writes_source_less() {
         f3d_native(round_trip.ir()).design_configurations,
         native.design_configurations
     );
-    assert!(round_trip.ir().model.configurations.is_empty());
 
     let rule_name = "FusionAssetName[Active]/DesignConfigurationRule.456.dsgcfgrule";
     let rule_result = F3dCodec
@@ -266,7 +264,6 @@ fn generated_design_configuration_json_decodes_and_writes_source_less() {
             &DecodeOptions::default(),
         )
         .expect("partial native rule remains decodable");
-    assert!(partial_rule.ir().model.configurations.is_empty());
     let partial_native = f3d_native(partial_rule.ir());
     assert_eq!(
         partial_native.design_configurations[0].payload()["vendorExtension"],
@@ -302,7 +299,7 @@ fn generated_f3d_replays_byte_exactly_and_regenerates_on_semantic_edits() {
     let mut point_edited = decoded.ir().clone();
     let moved = point_edited.geometry.points[0].position().get();
     point_edited.geometry.points[0].set_position(
-        cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             moved.x + 12.5,
             moved.y,
             moved.z,
@@ -703,53 +700,6 @@ fn generated_source_less_f3d_drops_subds() {
 }
 
 #[test]
-fn generated_source_less_f3d_drops_unbacked_design_parameters() {
-    let source = f3d_with_smbh(&synthetic_geometry_smbh());
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
-    let (mut source_less, _, _) = decoded.into_parts();
-    source_less.source = None;
-    source_less
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
-    source_less
-        .model
-        .parameters
-        .push(cadmpeg_ir::features::parameters::DesignParameter {
-            product_definition: None,
-            id: cadmpeg_ir::features::ParameterId::mint("test:f3d:parameter#0")
-                .expect("identity grammar"),
-            owner: None,
-            ordinal: 0,
-            name: "Width".into(),
-            expression: "60 mm".into(),
-            display: None,
-            value: Some(cadmpeg_ir::features::parameters::ParameterValue::Length(
-                cadmpeg_ir::scalar::Length::new(60.0).unwrap(),
-            )),
-            dependencies: Default::default(),
-            properties: std::collections::BTreeMap::new(),
-            pmi: None,
-            native_ref: None,
-        });
-
-    let (report, _) = write_and_decode(&source_less);
-    assert!(
-        report
-            .losses
-            .iter()
-            .all(|loss| !loss.message.contains("test:f3d:parameter#0")),
-        "a parameter of the old arena is not a design record: {:#?}",
-        report.losses
-    );
-}
-
-#[test]
 fn generated_source_less_f3d_writes_document_design_parameters() {
     let mut source_less = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
     let stream = "FusionAssetName[Active]/Design1/BulkStream.dat";
@@ -1084,10 +1034,8 @@ fn generated_source_less_planar_polygon_plans_dynamic_record_indices() {
         .points
         .push(cadmpeg_ir::topology::Point::new(
             point_id.clone(),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
-                10.0, 10.0, 0.0,
-            ))
-            .expect("a finite position is a point"),
+            cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(10.0, 10.0, 0.0))
+                .expect("a finite position is a point"),
             None,
         ));
     let vertex_id = VertexId::mint("generated:test:vertex#3").expect("identity grammar");
@@ -1341,13 +1289,11 @@ fn generated_source_less_planar_face_writes_circle_edge_carrier() {
         Some([0.25, 1.75])
     );
     assert!(round_trip.ir().geometry.edges[0].curve().is_some());
-    assert!(
-        !cadmpeg_ir::validate::validate_neutral(round_trip.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .findings
-            .iter()
-            .any(|finding| finding.check == cadmpeg_ir::report::check::Check::Annotations)
-    );
+    assert!(!cadmpeg_ir::validate::validate_neutral(round_trip.ir())
+        .expect("validate the neutral model")
+        .findings
+        .iter()
+        .any(|finding| finding.check == cadmpeg_ir::report::check::Check::Annotations));
     round_trip.ir_mut().geometry.curves[0].geometry =
         CurveGeometry::Solved(SolvedCurveGeometry::Line(
             cadmpeg_ir::geometry::analytic::LineCurve::try_new(
@@ -1422,13 +1368,11 @@ fn generated_source_less_planar_face_writes_ellipse_edge_carrier() {
             .map(cadmpeg_ir::units::FiniteVector::get),
         Some([0.5, 2.0])
     );
-    assert!(
-        !cadmpeg_ir::validate::validate_neutral(round_trip.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .findings
-            .iter()
-            .any(|finding| finding.check == cadmpeg_ir::report::check::Check::Annotations)
-    );
+    assert!(!cadmpeg_ir::validate::validate_neutral(round_trip.ir())
+        .expect("validate the neutral model")
+        .findings
+        .iter()
+        .any(|finding| finding.check == cadmpeg_ir::report::check::Check::Annotations));
 }
 
 #[test]
@@ -1613,7 +1557,7 @@ fn generated_source_less_closed_cylinder_band_keeps_compact_periodic_topology() 
         });
         source_less.geometry.points.push(Point::new(
             points[index].clone(),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(-5.0, 0.0, z))
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(-5.0, 0.0, z))
                 .expect("a finite position is a point"),
             None,
         ));
@@ -1846,7 +1790,7 @@ fn geometry_edit_in_a_multi_brep_archive_is_not_reported_as_a_patch() {
     let point = &mut edited.geometry.points[0];
     let before = point.position().get();
     point.set_position(
-        cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             before.x + 12.5,
             before.y,
             before.z,
@@ -1885,7 +1829,7 @@ fn geometry_edit_inside_a_retained_archive_is_not_reported_as_a_patch() {
     let point = &mut edited.geometry.points[0];
     let before = point.position().get();
     point.set_position(
-        cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             before.x + 12.5,
             before.y,
             before.z,

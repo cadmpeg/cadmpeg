@@ -15,9 +15,9 @@ use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::{PickTarget, Witness};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_ir::units::FinitePoint3;
 
 use super::body::{construction, input, Source, MM_PER_CM};
 use super::read;

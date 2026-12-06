@@ -380,8 +380,7 @@ fn design_arenas_are_named_by_their_home() {
     assert_eq!(features.key(), "features");
     assert_eq!(features.home(), crate::document::ArenaHome::Design);
     assert_eq!(features.class(), ArenaClass::Design);
-    let v10 = ArenaName::parse("features").unwrap();
-    assert_eq!(v10.home(), crate::document::ArenaHome::Model);
+    assert!(ArenaName::parse("features").is_none());
     let census = CadIr::empty().census();
     for arena in ["scopes", "containers", "features", "evaluations"] {
         assert_eq!(census[format!("design.{arena}").as_str()], 0);
@@ -395,9 +394,9 @@ fn a_design_record_shares_an_id_with_a_record_of_another_home() {
     let mut ir = crate::examples::unit_cube().unwrap();
     let body = ir.geometry.bodies[0].id.as_str().to_owned();
     let mut restated = root::features().remove(1);
-    restated.id = crate::features::FeatureId::try_from(body).unwrap();
+    restated.id = crate::design::ids::FeatureId::try_from(body).unwrap();
     ir.design.features.push(restated);
-    let report = crate::validate::validate_neutral(&ir, Vec::new()).unwrap();
+    let report = crate::validate::validate_neutral(&ir).unwrap();
     assert!(
         !report.findings.iter().any(|finding| {
             finding.check == crate::report::check::Check::Identity

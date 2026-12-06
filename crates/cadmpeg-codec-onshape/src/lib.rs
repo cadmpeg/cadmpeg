@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 #![cfg_attr(test, allow(clippy::indexing_slicing))]
-//! Decode offline Onshape bundles into CADIR.
+//! Read-only decoder for offline Onshape bundles (`.onshape-bundle` v1) into
+//! [`cadmpeg_ir::CadIr`].
+//!
+//! [`OnshapeCodec`] reads the bundle manifest, Part Studio or Assembly JSON
+//! snapshots (features, sketches, parameters, rollback topology, mates), and
+//! delegates the embedded STEP export to a caller-supplied STEP decoder sharing
+//! the same [`cadmpeg_core::decode::DecodeContext`].
 //!
 //! <!-- generated: capability onshape -->
 //! Support: L4 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#onshape-bundle)).
@@ -19,7 +25,7 @@ use cadmpeg_ir::{ContainerKind, ContainerSummary};
 
 type StepDecoder = for<'a> fn(&DecodeContext<'a>, View<'a>) -> Result<Decoded, CodecError>;
 
-/// Decoder for `dutchman.onshape-bundle/1` ZIP bundles.
+/// Decoder for Onshape schema version 1 ZIP bundles.
 #[derive(Clone, Copy)]
 pub struct OnshapeCodec {
     step_decoder: StepDecoder,
@@ -52,9 +58,10 @@ impl CodecBackend for OnshapeCodec {
         root: View<'_>,
     ) -> Result<ContainerSummary, CodecError> {
         let bundle = archive::Bundle::open(ctx, root)?;
-        dialect::validate(bundle.json("manifest.json")?)?;
+        let manifest = bundle.json("manifest.json")?;
+        dialect::validate(manifest)?;
         Ok(ContainerSummary::classified(
-            dialect::layers(),
+            dialect::layers(manifest["schema"].as_str()),
             ContainerKind::Zip,
             bundle
                 .snapshot
@@ -66,7 +73,7 @@ impl CodecBackend for OnshapeCodec {
     fn decode_impl(&self, ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
         let mut report = reader::Report::default();
         let mut model = reader::read(ctx, root, self.step_decoder, &mut report)?;
-        let mut layers = dialect::layers();
+        let mut layers = dialect::layers(report.schema.as_deref());
         if let Some(nested) = model.ir.source.as_ref().and_then(|s| s.dialects()) {
             for matched in nested.iter() {
                 let instance = matched.instance().map_or_else(

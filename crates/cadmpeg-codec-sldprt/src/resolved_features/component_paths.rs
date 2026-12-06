@@ -382,6 +382,108 @@ pub(super) fn profile_owns_intervening_sketch_blocks<'a>(
     referenced_definitions.is_empty() || referenced_definitions == definitions
 }
 
+/// A block instance's profile feature where each lane that names the
+/// instance places it in a uniquely owned block sequence before an extrusion.
+pub(crate) fn sketch_block_hosts<'a>(
+    histories: &'a [crate::records::FeatureHistory],
+    lanes: &[FeatureInputLane],
+) -> HashMap<&'a str, &'a str> {
+    let mut votes = HashMap::<&str, Option<&str>>::new();
+    for history in histories {
+        if !history.features.iter().any(|feature| {
+            native_object_class(feature.input_class.as_deref().unwrap_or_default())
+                == NativeClassKind::SketchBlockInstance
+        }) {
+            continue;
+        }
+        for lane in lanes {
+            let names = FeatureObjectNames::new(&lane.names);
+            let mut objects = history
+                .features
+                .iter()
+                .filter_map(|feature| Some((names.of(feature)?.offset, feature)))
+                .collect::<Vec<_>>();
+            objects.sort_unstable_by_key(|(offset, _)| *offset);
+            let mut hosts = HashMap::new();
+            for (index, (_, profile)) in objects.iter().enumerate() {
+                if !is_profile_feature_object(profile) {
+                    continue;
+                }
+                let end = (index + 1..objects.len())
+                    .find(|&at| {
+                        !matches!(
+                            native_object_class(
+                                objects[at].1.input_class.as_deref().unwrap_or_default()
+                            ),
+                            NativeClassKind::SketchBlockDefinition
+                                | NativeClassKind::SketchBlockInstance
+                        )
+                    })
+                    .unwrap_or(objects.len());
+                let blocks = &objects[index + 1..end];
+                if objects
+                    .get(end)
+                    .and_then(|(_, feature)| crate::classification::classify(feature))
+                    != Some(crate::classification::FeatureClass::Extrude)
+                    || objects
+                        .get(index + 1)
+                        .is_some_and(|next| next.0 == objects[index].0)
+                    || end > index + 1
+                        && objects
+                            .get(end)
+                            .is_some_and(|next| next.0 == objects[end - 1].0)
+                    || blocks.windows(2).any(|pair| pair[0].0 == pair[1].0)
+                    || !profile_owns_intervening_sketch_blocks(
+                        profile,
+                        blocks.iter().map(|(_, feature)| *feature),
+                    )
+                {
+                    continue;
+                }
+                let definitions = blocks
+                    .iter()
+                    .filter(|(_, feature)| {
+                        native_object_class(feature.input_class.as_deref().unwrap_or_default())
+                            == NativeClassKind::SketchBlockDefinition
+                    })
+                    .filter_map(|(_, feature)| feature.source_value())
+                    .collect::<HashSet<_>>();
+                for (_, instance) in blocks.iter().filter(|(_, feature)| {
+                    native_object_class(feature.input_class.as_deref().unwrap_or_default())
+                        == NativeClassKind::SketchBlockInstance
+                }) {
+                    if instance
+                        .properties
+                        .get("BlockDefinition")
+                        .and_then(|value| value.parse::<u32>().ok())
+                        .is_some_and(|source| definitions.contains(&source))
+                    {
+                        hosts.insert(instance.id.as_str(), profile.id.as_str());
+                    }
+                }
+            }
+            for (_, instance) in objects.iter().filter(|(_, feature)| {
+                native_object_class(feature.input_class.as_deref().unwrap_or_default())
+                    == NativeClassKind::SketchBlockInstance
+            }) {
+                let host = hosts.get(instance.id.as_str()).copied();
+                votes
+                    .entry(instance.id.as_str())
+                    .and_modify(|previous| {
+                        if *previous != host {
+                            *previous = None;
+                        }
+                    })
+                    .or_insert(host);
+            }
+        }
+    }
+    votes
+        .into_iter()
+        .filter_map(|(instance, host)| Some((instance, host?)))
+        .collect()
+}
+
 pub(crate) fn is_dissected_profile_feature(feature: &crate::records::Feature) -> bool {
     feature.properties.get("Description") == Some(&feature.name)
         && feature

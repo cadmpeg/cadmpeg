@@ -6,9 +6,9 @@ use crate::design_read::nodes::{Node, Role};
 use crate::design_read::sketches::{
     Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition,
 };
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 use super::{
     finalize_unread_marker_entities, project_marker_backed_sketches, ChordConflict,
@@ -1044,4 +1044,52 @@ fn state_zero_inner_loop_stays_ordinary_and_outside_the_solid_profile() {
         None
     );
     crate::design_v11::tests::assert_no_design_findings(&ir);
+}
+
+/// A sketch feature that no sketch binds reads its eight open drawn lines
+/// and their points. The feature bound to a profile-stream sketch is
+/// `stream_reading_tests::an_open_drawn_line_is_retained_beside_a_bound_stream_profile`.
+#[test]
+fn an_unbound_sketch_feature_reads_eight_open_drawn_lines() {
+    let points = (0..9)
+        .map(|index| [f64::from(index), 0.0])
+        .collect::<Vec<_>>();
+    let lines = (0..8)
+        .map(|index| (index, index + 1, 4))
+        .collect::<Vec<_>>();
+    let (payload, point_offsets, line_offsets) = framed_line_sketch(&points, &lines);
+    let mut markers = Vec::new();
+    for (index, (&offset, &coordinates)) in point_offsets.iter().zip(&points).enumerate() {
+        markers.push(marker_at(
+            &format!("synthetic:test:id#point-{index}"),
+            u32::try_from(index).unwrap(),
+            offset,
+            SketchInputKind::Point,
+            Some(coordinates),
+        ));
+    }
+    for (index, &offset) in line_offsets.iter().enumerate() {
+        markers.push(marker_at(
+            &format!("synthetic:test:id#line-{index}"),
+            u32::try_from(index + points.len()).unwrap(),
+            offset,
+            SketchInputKind::LineOrCircle,
+            None,
+        ));
+    }
+    let (sketches, entities, _) = projection(markers, payload);
+    assert_eq!(sketches.len(), 1);
+    assert!(sketches[0].profiles.is_empty());
+    assert_eq!(entities.len(), 17);
+    assert_eq!(
+        entities
+            .iter()
+            .filter(|entity| matches!(
+                entity.geometry.definition(),
+                SketchGeometryDefinition::Line { .. }
+            ))
+            .count(),
+        8
+    );
+    assert!(entities.iter().all(|entity| entity.native_ref.is_some()));
 }

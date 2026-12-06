@@ -6,9 +6,9 @@ use super::{
     TessellationMesh, TessellationTextureAssignment, TessellationTriangleGroup, TextureCoordinates,
 };
 use crate::design::refs::StateRef;
-use crate::features::geometry::{FinitePoint3, FiniteVector3};
 use crate::provenance::SourceObjectAssociation;
 use crate::scalar::NonNegativeReal;
+use crate::units::{FinitePoint3, FiniteVector3};
 use serde::{Serialize, Serializer};
 
 impl Serialize for Tessellation {

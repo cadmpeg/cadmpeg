@@ -11,7 +11,6 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::features::geometry::{FinitePoint3, FiniteVector3};
 use crate::ids::{
     ArticulationId, BodyId, ColliderId, MassPropertiesId, OccurrenceId, PhysicalMaterialId,
     PhysicsSceneId, ProductDefinitionId, RigidBodyId,
@@ -20,6 +19,7 @@ use crate::references::InstanceTarget;
 use crate::scalar::{NonNegativeReal, PositiveReal};
 use crate::transform::Transform;
 use crate::units::UnitVector3;
+use crate::units::{FinitePoint3, FiniteVector3};
 
 pub mod solver;
 

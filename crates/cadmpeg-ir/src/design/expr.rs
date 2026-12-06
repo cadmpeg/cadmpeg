@@ -171,6 +171,7 @@ impl<R> ExpressionToken<R> {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum ExpressionDialect {
     /// `SolidWorks` equations.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -526,7 +527,7 @@ pub enum Function {
 
 impl Function {
     /// Every function, in declared order.
-    pub const ALL: [Self; 20] = [
+    pub const ALL: &'static [Self] = &[
         Self::Sin,
         Self::Cos,
         Self::Tan,

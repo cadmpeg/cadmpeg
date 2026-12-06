@@ -3,7 +3,8 @@
   "fragment": false,
   "scope": {
     "model": true,
-    "design": true
+    "design": true,
+    "process": true
   },
   "units": {
     "length": "millimeter",
@@ -480,4 +481,7 @@
           ]
         },
         "ends": {
-          "start": "synthetic:cube:vertex#
+          "start": "synthetic:cube:vertex#3",
+          "end": "synthetic:cube:vertex#0"
+        }
+      },
