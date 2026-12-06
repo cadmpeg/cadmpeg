@@ -452,7 +452,7 @@ A member definition owns its nested member occurrences once, in one tree below t
 
 Both `.smb` and `.smbh` entries carry an ASM `BinaryFile` token stream. The stream encoding — binary header, record framing, unit rules, topology records, geometry carriers, and the construction-history partition — is specified in [`asm.md`](asm.md).
 
-The BREP header selects the identifier encoding. Save-format versions in `1100..10000` use the identifier intern table. A stream with no history boundary extends its solved record sequence to EOF; its last record can end at EOF without a record terminator. The Design segment directory name does not select the BREP identifier encoding.
+The BREP header selects the identifier encoding. Save-format versions in `1100..10000` use the identifier intern table for the solved record sequence. No file establishes the identifier encoding of the construction-history partition of such a stream (see `asm-open-items.md` BE-04). A stream with no history boundary extends its solved record sequence to EOF; its last record can end at EOF without a record terminator. The Design segment directory name does not select the BREP identifier encoding.
 
 An active face identity includes its BREP member namespace. A historical face identity includes its feature-input state and belongs to that state's emitted face set. A stable ASM slot number alone does not join a face across BREP members or history states. A native selection identity remains distinct from either neutral identity.
 
