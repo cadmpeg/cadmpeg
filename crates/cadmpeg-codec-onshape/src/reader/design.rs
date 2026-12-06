@@ -18,7 +18,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::options::NativeOptions;
+use cadmpeg_ir::design::options::{BodyForm, NativeOptions};
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
@@ -165,6 +165,11 @@ impl<'a> Source<'a> {
                         | "hole"
                         | "booleanBodies"
                         | "moveFace"
+                        | "offsetSurface"
+                        | "extendSurface"
+                        | "fill"
+                        | "boundarySurface"
+                        | "ruledSurface"
                 )
             )
     }
@@ -316,6 +321,8 @@ fn quantity_roles(record: &Value) -> &'static [QuantityRole] {
             ("angle", "Angle", Angle),
         ],
         Some("shell") => &[("thickness", "Thickness", Length)],
+        Some("offsetSurface") => &[("offset", "OffsetDistance", Length)],
+        Some("extendSurface") => &[("extendDistance", "ExtendDistance", Length)],
         Some("sweep") => &[
             ("angle", "TwistAngle", Angle),
             ("turns", "TwistTurns", Scalar),
@@ -528,6 +535,11 @@ pub(super) fn project(
                     ..
                 }),
             ) => source.states(operation, *control),
+            (Ok((FeatureOperation::Revolve(revolve), _)), Some(legacy))
+                if OnshapeLossCode::HistoryNotSupported.matches(&legacy.note) =>
+            {
+                matches!(revolve.output.body, Some(BodyForm::Sheet))
+            }
             _ => false,
         };
         if let Some(legacy) = legacy.filter(|_| !restated) {

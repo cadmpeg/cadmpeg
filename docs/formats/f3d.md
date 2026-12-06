@@ -766,7 +766,7 @@ The arrangement of a counted region selection uses only part of the Sketch. A un
 
 Nonplanar sketch curves transfer into separate spatial-sketch arenas in model coordinates. The owning Design placement maps points by its rotation and scaled origin and maps direction vectors by its rotation. Spatial lines retain both endpoints. Spatial circles and arcs retain center, unit normal, perpendicular unit reference direction, radius, and arc angles. Spatial nonperiodic NURBS retain degree, knots, control points, and weights. A full circle forms one spatial profile with its stored center, normal, and reference direction. Bounded spatial curves form a profile when one unbranched connected component has exactly one continuation at every endpoint, closes with at least three curves, and its ordered endpoints lie in one nondegenerate plane. The plane normal follows boundary traversal, its u-axis follows the first boundary edge, and every boundary use records whether traversal opposes the stored curve direction. Spatial profile construction excludes construction geometry, open or branched components, nonplanar loops, and zero-area loops. Spatial curves do not participate in planar profile-loop construction or planar sketch constraints.
 
-Class tag `287` can use the compact-owned parameter prefix. A class-`287` frame that does not close that form is read in the header forms of other parameter records. Its indexed header is followed by fifteen zero bytes, `u32 source_ordinal` at offset 26, `u8 1 + u32 owner_record_index` at offsets 30 and 31, six zero bytes at offsets 35 through 40, the expression at offset 41, and one of the exact five-byte expression trailers `00 00 00 00 00` or `00 00 00 01 00`. The remainder is LP-UTF16 `source_kind`, LP-UTF16 unit and name fields, an f64 evaluated scalar, and the twelve-byte parameter tail. The unit field may be an explicit zero-length LP-UTF16 field. The owner reference resolves through the indexed Design record graph when its primary frame exists; an absent primary frame leaves the parameter native without an owner binding. A class-`372` frame that closes no other parameter grammar is read in the compact null-owner form. Its indexed header is followed by fifteen zero bytes, `u32 source_ordinal` at offset 26, the null owner `u8 0` at offset 30, and the expression at offset 31. The class-287 expression trailers and remainder follow. The parameter has no owner binding. A frame of any class tag that closes no other parameter grammar, with the same prefix and null owner, whose expression is followed by `00 00 00 00 01` is a document parameter in the compact form. Its `source_kind` is a document-parameter value, and the same remainder follows.
+A frame of each class tag can store the class-`287` form, which uses the compact-owned parameter prefix. A class-`287` frame is read in this form first; a class-`287` frame that does not close it is read in the header forms of other parameter records. A frame of another class tag is read in this form after every other parameter grammar. Its indexed header is followed by fifteen zero bytes, `u32 source_ordinal` at offset 26, `u8 1 + u32 owner_record_index` at offsets 30 and 31, six zero bytes at offsets 35 through 40, the expression at offset 41, and one of the exact five-byte expression trailers `00 00 00 00 00` or `00 00 00 01 00`. The remainder is LP-UTF16 `source_kind`, LP-UTF16 unit and name fields, an f64 evaluated scalar, and the twelve-byte parameter tail. The unit field may be an explicit zero-length LP-UTF16 field. The owner reference resolves through the indexed Design record graph when its primary frame exists; an absent primary frame leaves the parameter native without an owner binding. A frame of each class tag that closes no other parameter grammar and stores `u8 0` at offset 30 is read in the compact null-owner form. Its indexed header is followed by fifteen zero bytes, `u32 source_ordinal` at offset 26, the null owner `u8 0` at offset 30, and the expression at offset 31. The class-`287` expression trailers `00 00 00 00 00` and `00 00 00 01 00` and the class-`287` remainder follow. The parameter has no owner binding. Its `source_kind` names a feature input, a dimension, or a document parameter. A frame with the same prefix and null owner whose expression is followed by `00 00 00 00 01` is a document parameter in the compact form. Its `source_kind` is a document-parameter value, and the same remainder follows.
 
 The Design `MetaStream` primary index selects each registered record's `BulkStream` header by entity ID and byte offset. That header repeats the entity ID and selects the type-table row that registers it.
 
@@ -1139,7 +1139,7 @@ A single untyped membership can store one zero u32 between its body-reference ru
 The single untyped Body-container membership consists of a u32 body count, that many unique untyped same-segment Body references, and one untyped same-segment reference to the owning component definition. The final reference ends at the primary record boundary. The body references form the maximal contiguous reference run immediately before the owner; the count precedes that run. The type table registers every body and the owner under their respective type GUIDs. The container has the same version-4 registration as the other membership forms. Its overhead is defined by `component_body_membership_single_overhead` in [the layout tables](../layouts/f3d.md). A zero count stores no body membership. Component membership requires the owner target to have the Component type registration. A terminal list whose owner has another registered type supplies no direct component-definition reference.
 
 
-A local occurrence is a child of each occurrence of its containing component definition. The same rule applies to an external occurrence whose closing local owner names that definition's root entity in the same Design stream (§1.4). Each child retains its local-to-container matrix `L(child)`. Its document transform is `W(child) = W(parent) * L(child)`, with column-vector points. An identity frame is identity relative to the containing component. Each instance of a repeated component definition repeats its child occurrence tree with distinct instance paths and shared component definitions. An operand that selects one such instance names its outermost placed insertion occurrence and the native keys of its nested occurrences, outermost first, in `occurrence_path`. Component geometry remains in its definition frame. A component definition can own no physical bodies and contain local groups or external occurrences. When the selected modern maps and declared physical body members are empty, the component references and owner entities still define the local occurrence tree. Physical model-body ownership uses body records. Saved free-edge references identify edge records. A body emitted from a saved free-edge reference is selected by its saved-edge origin, not by the absence of a native body key; component body coverage excludes such bodies, and one that no product definition owns is reported under `assembly.saved-free-edge-body-unowned`. Sketch and profile wire bodies and unselected snapshot bodies supply no physical model-body ownership.
+A local occurrence is a child of each occurrence of its containing component definition. The same rule applies to an external occurrence whose closing local owner names that definition's root entity in the same Design stream (§1.4). Each child retains its local-to-container matrix `L(child)`. Its document transform is `W(child) = W(parent) * L(child)`, with column-vector points. An identity frame is identity relative to the containing component. Each instance of a repeated component definition repeats its child occurrence tree with distinct instance paths and shared component definitions. An operand that selects one such instance names its outermost placed insertion occurrence and its nested occurrences, outermost first, in `occurrence_path`. Each element is the final segment of the identity of the nested occurrence: its native key for a local occurrence, and `xref-N-M` for the placement of reference `N` occurrence `M` of an external document. A path element selects a child when exactly one child matches its identity segment or native occurrence key. Component geometry remains in its definition frame. A component definition can own no physical bodies and contain local groups or external occurrences. When the selected modern maps and declared physical body members are empty, the component references and owner entities still define the local occurrence tree. Physical model-body ownership uses body records. Saved free-edge references identify edge records. A body emitted from a saved free-edge reference is selected by its saved-edge origin, not by the absence of a native body key; component body coverage excludes such bodies, and one that no product definition owns is reported under `assembly.saved-free-edge-body-unowned`. Sketch and profile wire bodies and unselected snapshot bodies supply no physical model-body ownership.
 
 Legacy `CopyPaste` is a local component-occurrence operation. Its scope has one ordered reference and rigid source and copied placements 156 bytes apart. The 529-byte frame places them at offsets 38 and 194; the 525-byte frame omits one four-byte prologue field and places them at offsets 34 and 190. The ordered reference names the same 57-byte relation shape used by component insertion; its first reference names the generated class-`256` occurrence carrier and its third references the scope. The generated carrier's carrier GUID selects exactly one earlier ordinal-1 carrier for the source occurrence, and its transform equals the copied scope transform. The operation projects the copied occurrence as an inserted-component feature while retaining both source and copied placements in product structure.
 
@@ -2793,7 +2793,7 @@ reference at 208, discriminator at 219, and two zero tail bytes at 223.
 
 A rigid-group scope has no parameter owners and stores the kind `As-built`.
 Its member count `N` is at least two. The ordinary two-member rigid-group
-scope has four tail combinations: 257/76, 258/77, 268/87, and 269/88
+scope has five tail widths: 257/76, 258/77, 259/78, 268/87, and 269/88
 bytes (frame/tail).
 Its indexed header occupies offsets 0 through 10;
 eight zero bytes follow it. The leading-block presence byte at offset 19
@@ -2828,28 +2828,36 @@ starts at `163 + 11N + T`.
 
 The ordinary rigid-group tail starts at the end of the LP-UTF16 kind.
 It stores a nonzero u32 feature ordinal, fifteen zero bytes, an eleven-byte
-local reference at offset 19, an optional eleven-byte local reference,
+local reference at offset 19, an optional reference slot,
 the preceding history-state u32, a u32, an f64, a u32, a local reference,
 a variable-width field, a final local reference, and two zero bytes.
+The optional reference slot is absent, a null reference of one zero byte,
+or an eleven-byte local reference.
 The variable-width field starts with a tag byte: tag 0 selects two bytes
-in total; tag 1 selects three bytes in total. Other tags are refused.
-Its payload has one byte for tag 0 and two bytes for tag 1.
-The optional reference and field width are independent.
+in total; tag 1 selects two or three bytes in total. Other tags are refused.
+The slot form and the field width are independent.
 
-The 76-byte tail has no additional reference and has field tag 0.
+The 76-byte tail has an absent slot and a two-byte field.
 The history-state word is at offset 30; the u32, f64, u32, and next local
 reference are at offsets 34, 38, 46, and 50. The variable-width field is at
 offset 61, the final reference at 63, and the two zero bytes at 74.
-Tag 1 moves the final reference and zero tail one byte later and gives a
-77-byte tail. The 88-byte tail has the additional local reference at offset
-30 and field tag 1. The history-state word is at offset 41; the u32, f64,
+A three-byte field moves the final reference and zero tail one byte later and gives a
+77-byte tail. The 88-byte tail has an eleven-byte reference in the slot at
+offset 30 and a three-byte field. The history-state word is at offset 41; the u32, f64,
 u32, and next local reference are at offsets 45, 49, 57, and 61. The field
 is at offset 72, the final reference at 75, and the two zero bytes at 86.
-Tag 0 moves the final reference and zero tail one byte earlier and gives an
-87-byte tail.
+A two-byte field moves the final reference and zero tail one byte earlier
+and gives an 87-byte tail.
 
-The optional reference is selected by unique exact closure. Its absence
-and presence each give one candidate position for the field tag. Each
+The null slot is one zero byte at offset 30. The history-state word is at
+offset 31; the u32, f64, u32, and next local reference are at offsets 35, 39,
+47, and 51. The field is at offset 62. A two-byte field gives the
+null-slot 77-byte tail: the final reference is at offset 64 and the two zero
+bytes are at offset 75. A three-byte field gives a 78-byte tail.
+
+The slot form and the field width are selected by unique exact closure.
+Each slot form gives one candidate position for the field tag, and tag 1
+gives one candidate for each field width. Each
 candidate must have valid local references and zero runs. Exactly one
 candidate ends at the paired indexed header. Zero or multiple complete
 candidates are refused. The member count and kind end also close the
@@ -2879,6 +2887,7 @@ starts at `439 + 51N`.
 A rigid-group member locator has type
 `2E3AC990-483D-4A55-8662-C064B976A957`. Its registered type version and length
 select the frame together. A length that does not match the version is refused.
+The type selects a member locator whatever its per-file class tag.
 In versions 2 and 3, its indexed header is followed by ten zero bytes and a
 construction reference at offset 21. The reference is null or nonzero and local. Version 2 uses a 51-byte typed nonnull reference;
 version 3 uses an eleven-byte nonnull reference. A null reference is one zero byte.
