@@ -960,7 +960,14 @@ fn generate_ironcad_submodule_seeds() -> std::io::Result<()> {
     records.extend(public_access_seed().ok_or_else(too_long)?);
     write_seed("seeds/ironcad_scene", "public_access", &records)?;
     let mut units = vec![2];
-    for name in ["Millimeters", "mm", "Degrees", "deg", "Centimeters", "Kilograms"] {
+    for name in [
+        "Millimeters",
+        "mm",
+        "Degrees",
+        "deg",
+        "Centimeters",
+        "Kilograms",
+    ] {
         units.extend(scene_name(name).ok_or_else(too_long)?);
     }
     write_seed("seeds/ironcad_scene", "document_units", &units)?;
@@ -1043,14 +1050,20 @@ fn native_parasolid_seed() -> Vec<u8> {
 /// A tree node holding `items`, with its length counting the length field.
 fn tree_node(items: &[Vec<u8>]) -> Vec<u8> {
     let content = items.concat();
-    let mut out = u64::try_from(content.len() + 8).unwrap_or(0).to_le_bytes().to_vec();
+    let mut out = u64::try_from(content.len() + 8)
+        .unwrap_or(0)
+        .to_le_bytes()
+        .to_vec();
     out.extend(content);
     out
 }
 
 /// A kernel record with canonical header words.
 fn kernel_record(kernel: u32, body: &[u8]) -> Vec<u8> {
-    let mut out = u32::try_from(24 + body.len()).unwrap_or(0).to_le_bytes().to_vec();
+    let mut out = u32::try_from(24 + body.len())
+        .unwrap_or(0)
+        .to_le_bytes()
+        .to_vec();
     for word in [0x0009_b401, kernel, 1, 1, 1, 0] {
         out.extend_from_slice(&u32::to_le_bytes(word));
     }
@@ -1099,7 +1112,10 @@ fn scene_text(text: &str) -> Vec<u8> {
         .chain([0])
         .flat_map(u16::to_le_bytes)
         .collect();
-    let mut out = u32::try_from(units.len()).unwrap_or(0).to_le_bytes().to_vec();
+    let mut out = u32::try_from(units.len())
+        .unwrap_or(0)
+        .to_le_bytes()
+        .to_vec();
     out.extend(units);
     out
 }

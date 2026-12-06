@@ -2,7 +2,7 @@
 
 use super::super::profile_matches_entry_candidates;
 use crate::design::sketches::SketchEntityUse;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 
 fn sketch() -> SketchId {
     crate::ids::neutral_sketch_id(&super::placement())

@@ -117,7 +117,7 @@ fn a_result_member_is_generated_by_its_feature_or_merged_from_its_features() {
         "{message}"
     );
     assert_eq!(
-        cadmpeg_ir::validate::validate_neutral(&ir, Vec::new())
+        cadmpeg_ir::validate::validate_neutral(&ir)
             .unwrap()
             .findings
             .into_iter()

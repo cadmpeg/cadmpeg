@@ -18,6 +18,7 @@ pub fn scan_design(input: View<'_>, limits: ScanLimits, cancel: &dyn ScanClock) 
 
 impl InputCatalog {
     /// Detects a reader and scans its listing while preserving a bounded prefix.
+    #[doc(hidden)]
     pub fn scan_design(
         &self,
         input: View<'_>,

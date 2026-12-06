@@ -185,8 +185,7 @@ fn dependents_without_parents(bytes: &[u8]) -> (usize, usize) {
 /// Write the valid neutral model `ir` as IGES 5.3 and require a parent for
 /// every entity whose subordinate status is physically dependent.
 fn assert_dependents_have_parents(ir: &CadIr) {
-    let validation =
-        cadmpeg_ir::validate_neutral(ir, Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(ir).expect("validate the neutral model");
     assert!(validation.is_ok());
     let generated =
         crate::writer::tests::synthesize(ir, IgesVersion::V5_3).expect("write the model");

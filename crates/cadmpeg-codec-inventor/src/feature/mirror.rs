@@ -6,9 +6,9 @@ use std::collections::{HashMap, HashSet};
 use cadmpeg_core::decode::{unique_index, DecodeContext};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
 
 use super::operation::{Operation, PatternLaw, Seed};
 use super::result::FeatureResult;
@@ -415,7 +415,7 @@ impl<'a> MirrorIndex<'a> {
             return None;
         }
         let unit_normal = cadmpeg_ir::units::UnitVector3::normalized(u.cross(v))?;
-        let normal = FeatureDirection3::from(unit_normal);
+        let normal = NonzeroVector3::from(unit_normal);
         let origin = plane.origin.map(cadmpeg_ir::scalar::FiniteReal::get);
         let origin = FinitePoint3::new(Point3::new(
             origin[0] * 10.0,

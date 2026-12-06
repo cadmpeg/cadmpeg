@@ -450,7 +450,8 @@ pub(super) fn read(
     bundle.admit_topology(ctx, report)?;
     let manifest = bundle.json("manifest.json")?;
     let elements = rows(manifest, "elements").map_err(Error::Decode)?;
-    let mut model = if studio_root(manifest, elements)?.is_some() {
+    let studio = studio_root(manifest, elements)?;
+    let mut model = if studio.is_some() {
         let mut session = Session {
             ctx,
             bundle: &bundle,
@@ -466,6 +467,23 @@ pub(super) fn read(
         .notes
         .extend(bundle.retain_assets(ctx, &mut model.ir)?);
     report.commit_parts(ctx, &mut model.ir, &mut model.source_fidelity)?;
+    let element = studio.or_else(|| assembly::root_element(manifest, elements));
+    let document = root_document(manifest, element);
+    if let Some(root) = model.ir.state_root_definition(
+        ctx,
+        cadmpeg_ir::ids::ProductDefinitionId::compose(
+            &cadmpeg_ir::identity_namespace!("onshape", "model", "product"),
+            cadmpeg_ir::identity_key!("root"),
+        ),
+        document.clone(),
+    )? {
+        if let cadmpeg_ir::products::Storage::File {
+            document: stated, ..
+        } = &mut root.storage
+        {
+            *stated = document;
+        }
+    }
     Ok(model)
 }
 
@@ -478,6 +496,28 @@ struct Session<'s, 'a> {
     /// The read of each referenced studio by its member folder. A studio that several
     /// derived features name is read once.
     studios: std::collections::BTreeMap<String, Result<std::rc::Rc<Model>, String>>,
+}
+
+/// The identities the bundle records about its own document: its id, the
+/// version it captures (its microversion where it captures a workspace), and
+/// the root element.
+fn root_document(
+    manifest: &Value,
+    element: Option<&str>,
+) -> cadmpeg_ir::products::ExternalDocument {
+    use cadmpeg_core::text::NonBlankString;
+    let field = |pointer: &str| manifest.pointer(pointer).and_then(Value::as_str);
+    let version = if field("/document/workspace_or_version") == Some("v") {
+        field("/document/wvid")
+    } else {
+        field("/document/microversion")
+    };
+    cadmpeg_ir::products::ExternalDocument {
+        document_id: field("/document/id").and_then(NonBlankString::new),
+        version: version.and_then(NonBlankString::new),
+        object: element.and_then(NonBlankString::new),
+        ..Default::default()
+    }
 }
 
 /// The Part Studio element a manifest selects, or `None` when the manifest does not

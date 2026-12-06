@@ -57,7 +57,12 @@ pub(crate) fn stateless_history(
         .iter()
         .map(|node| node.id.clone())
         .collect::<BTreeSet<_>>();
-    for sketch in &reads.sketches.sketches {
+    for sketch in reads
+        .sketches
+        .sketches
+        .iter()
+        .chain(&reads.sketches.partial_sketches)
+    {
         if !named.insert(sketch.owner.clone()) {
             continue;
         }
@@ -296,10 +301,10 @@ mod tests {
             frame_value, ReadCurve, ReadEntity, ReadSketch, SketchAxes, SketchReads,
         };
         use cadmpeg_ir::design::feature::FeatureOperation;
+        use cadmpeg_ir::design::ids::FeatureId;
+        use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
         use cadmpeg_ir::design::ops::sketch::{PlanarCurve, SketchRelation};
-        use cadmpeg_ir::features::FeatureId;
         use cadmpeg_ir::math::{Point2, Point3, Vector3};
-        use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
         use cadmpeg_ir::units::FinitePoint2;
 
         let owner = FeatureId::mint("inventor:design:feature#sketch").expect("feature");
@@ -326,7 +331,7 @@ mod tests {
             &crate::sketch::read::PendingConstraint {
                 decision: crate::sketch::read::RelationDecision::Horizontal(entity.clone()),
                 orientation: None,
-                id: cadmpeg_ir::sketches::SketchConstraintId::mint(
+                id: cadmpeg_ir::design::ids::SketchConstraintId::mint(
                     "inventor:design:sketch-constraint#horizontal",
                 )
                 .expect("id"),
@@ -347,6 +352,7 @@ mod tests {
                 profiles: Vec::new(),
                 native_ref: Some("inventor:pmdc:sketch#profile".into()),
             }],
+            partial_sketches: Vec::new(),
             entities: vec![curve],
             constraints: vec![constraint],
         };
@@ -366,7 +372,7 @@ mod tests {
         let policy = DecodePolicy::service();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
         let parameter = crate::design::ReadParameter {
-            id: cadmpeg_ir::features::ParameterId::mint("inventor:design:parameter#width")
+            id: cadmpeg_ir::design::ids::ParameterId::mint("inventor:design:parameter#width")
                 .expect("id"),
             owner: Some(owner.clone()),
             source_ordinal: 0,
@@ -419,7 +425,7 @@ mod tests {
         losses.clear();
         super::super::omissions::charge_unprojected(&ir, input, &mut losses);
         assert!(losses.is_empty(), "{losses:?}");
-        let errors = cadmpeg_ir::validate::validate_neutral(&ir, Vec::new())
+        let errors = cadmpeg_ir::validate::validate_neutral(&ir)
             .expect("validation")
             .findings
             .into_iter()
@@ -442,10 +448,8 @@ mod tests {
             below_end: false,
             flat_pattern: false,
             kind: NodeKind::WorkPlane(Some(cadmpeg_ir::design::construction::PlaneValue {
-                origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
-                    0.0, 0.0, 0.0,
-                ))
-                .expect("origin"),
+                origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+                    .expect("origin"),
                 normal: cadmpeg_ir::units::UnitVector3::Z_AXIS,
                 x_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
             })),
@@ -505,7 +509,7 @@ mod tests {
             cadmpeg_ir::units::UnitVector3::Z_AXIS
         );
         assert_eq!(plane_ir.design.sketches[0].id, sketch);
-        let errors = cadmpeg_ir::validate::validate_neutral(&plane_ir, Vec::new())
+        let errors = cadmpeg_ir::validate::validate_neutral(&plane_ir)
             .expect("validation")
             .findings
             .into_iter()
@@ -598,8 +602,8 @@ mod tests {
     fn assembly_user_parameters_keep_source_values_and_report_missing_dependencies() {
         use crate::design::{PmDcUnitDimension, ReadParameter};
         use cadmpeg_ir::design::expr::Expression;
+        use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
         use cadmpeg_ir::design::parameter::ParameterDefinition;
-        use cadmpeg_ir::features::{FeatureId, ParameterId};
         use cadmpeg_ir::scalar::FiniteReal;
 
         let read = |name: &str, expression: &str, ordinal: u32| ReadParameter {
@@ -651,7 +655,7 @@ mod tests {
         assert_eq!(ir.design.scopes.len(), 1);
         assert!(ir.design.scopes[0].roots.is_empty());
         assert_eq!(ir.design.parameters.len(), 4);
-        let errors = cadmpeg_ir::validate::validate_neutral(&ir, Vec::new())
+        let errors = cadmpeg_ir::validate::validate_neutral(&ir)
             .expect("validation")
             .findings
             .into_iter()
@@ -845,7 +849,7 @@ mod tests {
         )
         .expect("projection");
         let design_errors = |ir: &CadIr| {
-            cadmpeg_ir::validate::validate_neutral(ir, Vec::new())
+            cadmpeg_ir::validate::validate_neutral(ir)
                 .expect("validation")
                 .findings
                 .into_iter()

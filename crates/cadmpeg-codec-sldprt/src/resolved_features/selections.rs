@@ -1481,7 +1481,7 @@ fn cosmetic_thread_diameter_child_tail(
     let diameter_id = feature.source_value().and_then(|id| id.checked_sub(1))?;
     let mut diameter = None;
     for scalar in &lane.scalars {
-        if scalar.object_id != diameter_id {
+        if scalar.object_id != Some(diameter_id) {
             continue;
         }
         let mut name_value = None;

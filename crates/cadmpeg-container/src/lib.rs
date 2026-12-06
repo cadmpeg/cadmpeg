@@ -1,5 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Compression and archive support shared by container codecs.
+//! Budgeted archive, compound-file, and compression primitives shared by
+//! cadmpeg container codecs.
+//!
+//! - [`ArchiveSnapshot`] and [`EntryRecord`] inspect and inflate ZIP archives
+//!   against a [`cadmpeg_core::decode::DecodeContext`] budget.
+//! - [`compound`] reads Microsoft Compound File Binary (CFB v3/v4) containers.
+//! - [`compression`] inflates zlib, raw-DEFLATE, GZIP, and related streams
+//!   under decode caps.
+//! - [`scan`] provides bounded container scanning helpers.
 
 mod archive;
 pub mod compound;

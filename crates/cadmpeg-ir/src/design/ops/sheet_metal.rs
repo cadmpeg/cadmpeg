@@ -30,6 +30,7 @@ use crate::scalar::{
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct SheetMetal {
     /// What the feature does.
     pub kind: SheetMetalKind,
@@ -46,6 +47,7 @@ pub struct SheetMetal {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct SheetMetalRule {
     /// The rule's identity.
     pub id: SheetMetalRuleId,
@@ -98,6 +100,7 @@ pub struct SheetMetalRule {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum BendAllowance {
     /// By one K-factor.
     KFactor(Dimension<FiniteReal>),
@@ -115,6 +118,7 @@ pub enum BendAllowance {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct KFactorTable {
     /// The rows, in increasing ratio.
     pub rows: Vec<KFactorRow>,
@@ -132,6 +136,7 @@ pub struct KFactorTable {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct BendTable {
     /// The blocks, one per thickness.
     pub blocks: Vec<BendTableBlock>,
@@ -152,6 +157,7 @@ pub struct BendTable {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct BendTableBlock {
     /// The thickness.
     pub thickness: PositiveLength,
@@ -168,6 +174,7 @@ pub struct BendTableBlock {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum BendTableAngle {
     /// The rotation of the bent flange from the unbent wall.
     Deflection,
@@ -179,6 +186,7 @@ pub enum BendTableAngle {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum BendTableValue {
     /// The length x, in the document's length unit, by which the flat length
     /// falls short of the two flange lengths: L = A + B − x.
@@ -206,6 +214,7 @@ pub enum BendTableValue {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum FlangeMeasure {
     /// The intersection of the two outer faces, at every deflection.
     OuterSharp,
@@ -220,6 +229,7 @@ pub enum FlangeMeasure {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct BendTableLookup {
     /// The law of the thickness axis. `None` is not stated.
     #[serde(
@@ -255,6 +265,7 @@ pub struct BendTableLookup {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum AxisLookup {
     /// The bend takes the entry equal to its own value, within the source's
     /// tolerance; a bend with no such entry lies outside the grid.
@@ -268,6 +279,7 @@ pub enum AxisLookup {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum OutsideGrid {
     /// A backup K-factor.
     BackupKFactor {
@@ -285,6 +297,7 @@ pub enum OutsideGrid {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct BendEquations {
     /// What each range's value is.
     pub yields: BendQuantity,
@@ -303,6 +316,7 @@ pub struct BendEquations {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum BendQuantity {
     /// A length v that the flat length adds to the two flange lengths: L = A +
     /// B + v.
@@ -342,6 +356,7 @@ pub enum BendQuantity {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct AngleRange {
     /// The lower bound.
     pub from: Angle,
@@ -359,6 +374,7 @@ pub struct AngleRange {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum TableLookup {
     /// The K-factor of the first row whose ratio is not below the bend's own.
     NextAtOrAbove,
@@ -370,6 +386,7 @@ pub enum TableLookup {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct KFactorRow {
     /// The ratio of the inside radius to the thickness.
     pub ratio: NonNegativeReal,
@@ -386,6 +403,7 @@ pub struct KFactorRow {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum SheetMetalKind {
     /// A flat plate whose separate bend joins it to existing sheet edges.
     AttachedPlate {
@@ -749,6 +767,7 @@ pub enum SheetMetalKind {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum ConnectBetween {
     /// Two sheet faces that do not touch, by one model edge on each face.
     Apart([SetSelection; 2]),
@@ -762,6 +781,7 @@ pub enum ConnectBetween {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum Rip {
     /// The wall under each picked face removed; the walls that meet it stay
     /// whole up to the face's surface.
@@ -783,6 +803,7 @@ pub enum Rip {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum RipPath {
     /// From `at`, a point on the boundary of `face`, along the straight line in
     /// `face` to the point at the same fraction of the opposite boundary edge.
@@ -817,6 +838,7 @@ pub enum RipPath {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum SketchedRipDepth {
     /// The one wall the sketch lies on, along the chain.
     SketchWall,
@@ -829,6 +851,7 @@ pub enum SketchedRipDepth {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum RipWidth {
     /// Nothing: the two lips coincide.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
@@ -857,6 +880,7 @@ pub enum RipWidth {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum KerfSide {
     /// The path midway between the lips.
     Centered,
@@ -871,6 +895,7 @@ pub enum KerfSide {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Convert {
     /// The solid.
     pub body: SetSelection,
@@ -909,6 +934,7 @@ pub struct Convert {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum ConvertFrom {
     /// Walls built on the solid's faces with a bend at each of `bends`.
     Faces {
@@ -932,6 +958,7 @@ pub enum ConvertFrom {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct ConvertRip {
     /// The path, `Edges` or `Sketched`.
     pub path: RipPath,
@@ -948,6 +975,7 @@ pub struct ConvertRip {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum ConvertSide {
     /// The solid's faces are the sheet's outer faces.
     Inside,
@@ -964,6 +992,7 @@ pub enum ConvertSide {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum CornerBreak {
     /// Each corner rounded, tangent to both edges that meet there, its axis
     /// normal to the sheet.
@@ -981,6 +1010,7 @@ pub enum CornerBreak {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum ConvertBend {
     /// An edge of the solid where two walls meet.
     Edge {
@@ -1007,6 +1037,7 @@ pub enum ConvertBend {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum NormalSide {
     /// Along the normal.
     Along,
@@ -1021,6 +1052,7 @@ pub enum NormalSide {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct VertexBend {
     /// The vertex.
     pub vertex: SetSelection,
@@ -1044,6 +1076,7 @@ pub struct VertexBend {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum StampOutline {
     /// A profile.
     Profile(ProfileRef),
@@ -1067,6 +1100,7 @@ pub enum StampOutline {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum StampForm {
     /// A floor offset from the entry face inside walls.
     Raised {
@@ -1273,6 +1307,7 @@ pub enum StampForm {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum BendSet {
     /// Every bend.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
@@ -1285,6 +1320,7 @@ pub enum BendSet {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct BendSpec {
     /// The radius; an inside radius of 0 is a sharp bend.
     #[serde(
@@ -1314,6 +1350,7 @@ pub struct BendSpec {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum RadiusSide {
     /// The inner bend radius.
     Inside,
@@ -1325,6 +1362,7 @@ pub enum RadiusSide {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Relief {
     /// The shape.
     #[serde(
@@ -1365,6 +1403,7 @@ pub struct Relief {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum ReliefShape {
     /// The governing rule's relief, chosen explicitly.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -1415,6 +1454,7 @@ pub enum TransitionForm {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Flange {
     /// The edges, in order.
     pub edges: OrderedSelection,
@@ -1485,6 +1525,7 @@ pub struct Flange {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum FlangeHeight {
     /// A distance from the height datum.
     Distance(Dimension<PositiveLength>),
@@ -1511,6 +1552,7 @@ pub enum FlangeHeight {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum FlangeWidth {
     /// The edge's length.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -1583,6 +1625,7 @@ pub enum FlangeWidth {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum HeightDatum {
     /// The intersection of the base's and the flange's inner faces.
     InnerSharp,
@@ -1596,6 +1639,7 @@ pub enum HeightDatum {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum BendPosition {
     /// The reference plane through the base's other edge with the flange's
     /// material inside it, so the bend starts inside the outer edges.
@@ -1614,6 +1658,7 @@ pub enum BendPosition {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum BendExtension {
     /// The faces are extended to the bend.
     AlignedToSideFaces,
@@ -1626,6 +1671,7 @@ pub enum BendExtension {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum BendZone {
     /// Wholly on the side that moves, starting at the line, so the fixed flat
     /// ends at the line.
@@ -1642,6 +1688,7 @@ pub enum BendZone {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum BendLineFace {
     /// The inner face: the moving flange turns toward the side the line's face
     /// faces.
@@ -1655,6 +1702,7 @@ pub enum BendLineFace {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum LineSide {
     /// The side of d × m.
     Left,
@@ -1666,6 +1714,7 @@ pub enum LineSide {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum DoubleBend {
     /// The two edges joined where they lie by two equal bends, tangent to each
     /// other or with a flat between, trimming or extending neither face.
@@ -1714,6 +1763,7 @@ pub enum DoubleBend {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Hem {
     /// The edges, each one of the two long edges of a wall's end face.
     pub edges: OrderedSelection,
@@ -1747,6 +1797,7 @@ pub struct Hem {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum HemSide {
     /// About the picked edge, back over the sheet face that holds it.
     SelectedEdgeFace,
@@ -1764,6 +1815,7 @@ pub enum HemSide {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum HemForm {
     /// A fold through 180° to an inner radius of half the gap, returning
     /// parallel to the face at the gap.

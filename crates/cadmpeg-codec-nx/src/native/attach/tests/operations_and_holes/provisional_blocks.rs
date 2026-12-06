@@ -9,7 +9,7 @@ fn nx_block_new_body_requires_no_preceding_operation_writer() {
     ({
         let body = BodyId::mint("test:model:entity#body").expect("identity grammar");
         let mut history = BodyWriterHistory::default();
-        let writer = cadmpeg_ir::features::FeatureId::mint("nx:test:feature#writer").unwrap();
+        let writer = cadmpeg_ir::design::ids::FeatureId::mint("nx:test:feature#writer").unwrap();
 
         assert!(makes_new_body(&NewBodyEvidence {
             has_complete_projection: true,

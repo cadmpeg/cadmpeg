@@ -363,7 +363,15 @@ impl Fixture {
     }
 
     pub(crate) fn decode(&self, ctx: &DecodeContext<'_>) -> Result<F3dNative, CodecError> {
+        self.decode_with_losses(ctx).map(|(native, _)| native)
+    }
+
+    pub(crate) fn decode_with_losses(
+        &self,
+        ctx: &DecodeContext<'_>,
+    ) -> Result<(F3dNative, Vec<cadmpeg_ir::report::loss::LossNote>), CodecError> {
         self.with_scan(|scan| {
+            let mut losses = Vec::new();
             let mut native = F3dNative {
                 design_types: crate::design::decode::meta::decode_types(scan)?,
                 ..Default::default()
@@ -412,8 +420,9 @@ impl Fixture {
                     groups: &native.design_construction_operand_groups,
                 },
                 &mut native.design_parameter_scopes,
+                &mut losses,
             )?;
-            Ok(native)
+            Ok((native, losses))
         })
     }
 
