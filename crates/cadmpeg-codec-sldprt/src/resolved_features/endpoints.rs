@@ -4859,7 +4859,7 @@ pub(super) fn current_direct_92_profile_line_endpoint_indices(
     (endpoints[0] != endpoints[1]).then_some(endpoints)
 }
 
-fn current_extended_zero_tail_92_profile_curve(payload: &[u8], offset: usize) -> bool {
+pub(super) fn current_extended_zero_tail_92_profile_curve(payload: &[u8], offset: usize) -> bool {
     matches!(
         payload.get(offset..offset + SKETCH_MARKER.len()),
         Some(prefix) if prefix == SKETCH_MARKER || prefix == LEGACY_EXTENDED_SKETCH_MARKER
