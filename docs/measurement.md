@@ -190,7 +190,7 @@ Confirmed faces drop `reading`/`candidates`. Conflicting faces report `consisten
 
 ### Procedural carriers
 
-Curve-bounded constructions inherit their support chart. Simple NURBS-directrix extrusions evaluate directly (`directrix(u) + v * vec`). Exact constructions measure on their solved cache; other constructions measure on a solved cache carrying a fit tolerance (added to `model_uncertainty`). All other procedural carriers return `carrier.procedural-unevaluated`.
+Curve-bounded constructions inherit their support chart. Simple NURBS-directrix extrusions evaluate directly (`directrix(u) + v * vec`). Exact constructions measure on their solved cache; other constructions measure on a solved cache carrying a fit tolerance (added to `model_uncertainty`). Other procedural surfaces are sampled (Procedural carrier sampling, below); a carrier that has no chart after that returns `carrier.procedural-unevaluated`.
 
 ## Extents and boxes
 
@@ -281,6 +281,18 @@ The findings pass resolves face boundaries/regions/witnesses, integrates areas a
 - `validation` (or absent `basis`) disagreement -> `declared_measure` error (fails check).
 - `cache` disagreement -> `declared_measure` warning.
 - Unresolved target, empty class, assembly target, or unavailable measurement (including wetted area on voided bodies) -> `declared_measure` warning.
+
+## Procedural carrier sampling
+
+A procedural surface without an admitted measurement chart uses the IR's
+parameter-preserving surface sampler. The STEP writer uses the same sampler.
+A successful fit supplies a NURBS chart. Its sampled residual limit enters
+the face's model uncertainty. An unsuccessful fit retains the carrier's
+unavailable reason. A session resource refusal ends the measurement.
+
+Sampling has the IR sampler's shared evaluation, sample and pole limits.
+The reported measurement work covers chart integration and boundary work;
+it excludes sampler work. Existing charts retain their evaluation path.
 
 ## Pass allowance and reader duties
 

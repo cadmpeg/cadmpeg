@@ -17,7 +17,7 @@ use std::sync::Arc;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::{Coedge, Face, Loop, LoopBoundary, Sense};
 
-use crate::canonical::curve::CurveChart;
+use crate::canonical::curve::{CurveChart, CurveShape};
 use crate::canonical::placement::Placement;
 use crate::canonical::surface::Chart;
 use crate::context::Eval;
@@ -199,7 +199,23 @@ impl<'ir> FaceFrame<'_, 'ir> {
                 }
             }
         }
-        let ends: Vec<(&str, &str)> = listed_coedges
+        let mut chain_coedges = listed_coedges.clone();
+        let mut detached = Vec::new();
+        if matches!(self.chart, Chart::Sphere(_)) {
+            chain_coedges.retain(|coedge| {
+                if self.detached_pole(coedge) {
+                    detached.push(*coedge);
+                    false
+                } else {
+                    true
+                }
+            });
+            if chain_coedges.is_empty() {
+                chain_coedges.clone_from(&listed_coedges);
+                detached.clear();
+            }
+        }
+        let ends: Vec<(&str, &str)> = chain_coedges
             .iter()
             .map(|coedge| self.owners.oriented_ends(coedge))
             .collect();
@@ -236,7 +252,7 @@ impl<'ir> FaceFrame<'_, 'ir> {
         let coedges: Vec<&'ir Coedge> = traversal
             .order
             .iter()
-            .map(|index| listed_coedges[*index])
+            .map(|index| chain_coedges[*index])
             .collect();
         for vertex_use in ring.vertex_uses() {
             let after = coedges
@@ -262,13 +278,52 @@ impl<'ir> FaceFrame<'_, 'ir> {
             Err(MeasureFailure::Refusal(limit)) => return Err(MeasureFailure::Refusal(limit)),
             Err(failure) => Err(failure),
         };
+        let listed = detached.is_empty().then_some(traversal.listed);
+        let mut coedges = coedges;
+        coedges.extend(detached);
         Ok(LoopResolution {
             face_loop,
             declared_role,
             coedges,
-            listed: Some(traversal.listed),
+            listed,
             outcome,
         })
+    }
+
+    /// Whether a coedge is a separate point component at a sphere pole.
+    pub(crate) fn detached_pole(&self, coedge: &'ir Coedge) -> bool {
+        if !matches!(self.chart, Chart::Sphere(_)) {
+            return false;
+        }
+        let Some(owner) = self.owners.loop_(coedge.owner_loop.as_str()) else {
+            return false;
+        };
+        if owner.coedges().len() <= 1 {
+            return false;
+        }
+        let (start, end) = self.owners.oriented_ends(coedge);
+        let isolated = start == end
+            && !owner
+                .coedges()
+                .iter()
+                .filter_map(|id| self.owners.coedge(id.as_str()))
+                .any(|other| {
+                    let (a, b) = self.owners.oriented_ends(other);
+                    other.id != coedge.id && (a == start || b == start)
+                });
+        let pole = self.edges.get(coedge.edge.as_str()).is_some_and(|edge| {
+            let Ok(curve) = &edge.curve else {
+                return false;
+            };
+            let CurveShape::Degenerate { point } = &curve.shape else {
+                return false;
+            };
+            self.owners.vertex_position(start).is_some_and(|vertex| {
+                self.body.point(vertex).distance(*point) <= self.alpha
+                    && self.chart.singular_at(*point, self.alpha)
+            })
+        });
+        isolated && pole
     }
 
     /// Whether another coedge of the same edge belongs to this face.
