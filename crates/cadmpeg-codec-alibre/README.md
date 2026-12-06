@@ -1,12 +1,12 @@
 # cadmpeg-codec-alibre
 
-Read-only decoder for Alibre Design part (`.AD_PRT`) and sheet-metal (`.AD_SMP`) files into [`cadmpeg-ir`][ir].
+Read-only decoder for Alibre Design part (`.AD_PRT`), sheet-metal (`.AD_SMP`), and assembly (`.AD_ASM`) files into [`cadmpeg-ir`][ir].
 
-An Alibre part file is a Microsoft Compound File. The codec detects parts from the `SAB_DATA` and `STEP_DATA` directory streams, decodes the `SAB_DATA` Spatial ACIS binary stream through `cadmpeg-asm` into neutral B-rep geometry, and decodes the `STEP_DATA` Part 21 feature stream into an ordered design timeline of datums, sketches, features, and parameters.
+An Alibre part file is a Microsoft Compound File. The codec detects parts from the `SAB_DATA` and `STEP_DATA` directory streams, decodes the `SAB_DATA` Spatial ACIS binary stream through `cadmpeg-asm` into neutral B-rep geometry, and decodes the `STEP_DATA` Part 21 feature stream into an ordered design timeline of datums, sketches, features, and parameters. An `.AD_ASM` assembly lists its components in `STEP_DATA`; the codec decodes each component file beside the assembly and places it as an occurrence.
 
 <!-- generated: capability alibre -->
 
-Support: L3 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#alibre-design-ad_prt)).
+Support: L4 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#alibre-design-ad_prt-and-ad_asm)).
 
 <!-- /generated: capability alibre -->
 

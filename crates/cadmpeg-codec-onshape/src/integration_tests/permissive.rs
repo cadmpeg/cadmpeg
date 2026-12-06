@@ -89,6 +89,10 @@ fn a_missing_rollback_index_keeps_the_features_with_one_named_loss() {
         result.report().losses
     );
     assert_eq!(feature_count(&wire(&result)), total);
+    assert_eq!(
+        crate::test_support::review::design_operation(result.ir(), "Corner round")["kind"],
+        "fillet"
+    );
 }
 
 /// The losses that state `code` as `charge`.

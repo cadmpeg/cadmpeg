@@ -1210,6 +1210,16 @@ macro_rules! declare_document_arenas {
                     }
                 })*
                 self.native.hold_ids(&mut references);
+                self.names_of(references)
+            }
+
+            /// The names the records of the document hold of the ids
+            /// `references` counts or names, added to `references`, by the
+            /// walk its naming states (§3.3).
+            pub(crate) fn names_of(
+                &self,
+                mut references: crate::give_up::References,
+            ) -> crate::give_up::References {
                 $({
                     let arena = crate::give_up::Arena::Home {
                         home: stringify!($home),
@@ -1221,6 +1231,35 @@ macro_rules! declare_document_arenas {
                     self.native.add_holders(&mut references);
                 }
                 references
+            }
+
+            /// The number of records that hold `id`, as
+            /// [`Self::references_from`] counts them. Each arena is in
+            /// identity order.
+            pub(crate) fn copies_of(&self, id: &str) -> usize {
+                let mut copies = 0;
+                $({
+                    let arena = crate::give_up::Arena::Home {
+                        home: stringify!($home),
+                        field: stringify!($field),
+                    };
+                    if arena.identifies() {
+                        copies += crate::give_up::records(&self.$home.$field, id).len();
+                    }
+                })*
+                for records in self
+                    .native
+                    .0
+                    .values()
+                    .flat_map(|namespace| namespace.arenas().values())
+                {
+                    let start = records.partition_point(|record| record.id() < id);
+                    copies += records[start..]
+                        .iter()
+                        .take_while(|record| record.id() == id)
+                        .count();
+                }
+                copies
             }
 
             /// The holder the records of `id` in `arena` are, where they name
@@ -3278,38 +3317,6 @@ impl CadIr {
                     arena: arena.clone(),
                 },
             }),
-        }
-    }
-
-    /// Removes each id of `gone`, which no record of the document holds, from
-    /// the collections keyed by their members' own ids: the current name
-    /// table (§3.3). An entry of
-    /// the name table whose name names an id of `gone` keeps its native name
-    /// alone, and is released with its key where it has none (§5.7).
-    pub(crate) fn release_keyed(&mut self, gone: &std::collections::BTreeSet<String>) {
-        let lost = |name: &crate::design::names::TopoName| {
-            crate::hash::finite_json::to_json_value(name)
-                .is_ok_and(|name| crate::give_up::names(&name, gone))
-        };
-        if self.design.names.entries().iter().any(|(entity, entry)| {
-            gone.contains(entity.id()) || entry.name.as_ref().is_some_and(lost)
-        }) {
-            self.design.names = self
-                .design
-                .names
-                .entries()
-                .iter()
-                .filter(|(entity, _)| !gone.contains(entity.id()))
-                .filter_map(|(entity, entry)| match &entry.name {
-                    Some(name) if lost(name) => entry.native.is_some().then(|| {
-                        let mut entry = entry.clone();
-                        entry.name = None;
-                        (entity.clone(), entry)
-                    }),
-                    _ => Some((entity.clone(), entry.clone())),
-                })
-                .collect::<BTreeMap<_, _>>()
-                .into();
         }
     }
 

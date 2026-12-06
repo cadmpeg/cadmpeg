@@ -420,6 +420,7 @@ pub(super) fn read(
     report.parts.append(&mut bundle.given_up);
     let manifest = bundle.json("manifest.json")?;
     crate::dialect::validate(manifest)?;
+    report.schema = manifest["schema"].as_str().map(str::to_owned);
     match manifest.get("consistent") {
         Some(Value::Bool(false)) => return Err(Error::Refused(INCONSISTENT.into())),
         Some(Value::Bool(true)) | None => {}
@@ -910,10 +911,19 @@ fn studio_in(
                     mapping_loss_code(feature, region_budget_exhausted, suppressed.is_ok(), &cause);
                 loss(report, name, &reason, model.final_step, code);
                 if design::Source::independently_projected(feature) && suppressed.is_ok() {
-                    legacy = report
-                        .notes
-                        .pop()
-                        .map(|note| design::Legacy { note, cause });
+                    let note = report.notes.pop();
+                    if !matches!(
+                        feature.get("featureType").and_then(Value::as_str),
+                        Some(
+                            "offsetSurface"
+                                | "extendSurface"
+                                | "fill"
+                                | "boundarySurface"
+                                | "ruledSurface"
+                        )
+                    ) {
+                        legacy = note.map(|note| design::Legacy { note, cause });
+                    }
                 }
             }
         }
@@ -1095,6 +1105,8 @@ pub(super) struct Report {
     pub(super) notes: Vec<cadmpeg_ir::report::loss::LossNote>,
     /// The members the decode gives up, in the order it gives them up.
     pub(super) parts: Vec<GivenUpPart>,
+    /// The manifest's schema string, as stored.
+    pub(super) schema: Option<String>,
 }
 impl Report {
     fn push_coded(&mut self, subject: &str, code: OnshapeLossCode, detail: impl Into<String>) {

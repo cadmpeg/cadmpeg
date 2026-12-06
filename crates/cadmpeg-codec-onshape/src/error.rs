@@ -23,7 +23,7 @@ impl From<Error> for CodecError {
         match value {
             Error::Decode(message) => Self::malformed(message),
             Error::Refused(message) => Self::UnsupportedDialect {
-                dialects: Box::new(crate::dialect::layers()),
+                dialects: Box::new(crate::dialect::layers(None)),
                 message,
             },
             Error::Codec(error) => error,

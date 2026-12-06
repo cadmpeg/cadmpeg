@@ -26,7 +26,10 @@ mod rollback;
 mod second_review;
 mod shell;
 mod source_operands;
+mod surface;
 mod sweep;
 mod thin_scope;
 mod thin_wall;
 mod up_to_next;
+
+mod sketch_region_safety;

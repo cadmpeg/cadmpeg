@@ -9,15 +9,19 @@ use self::registry_ids::{ONSHAPE_BUNDLE_1, ONSHAPE_UNKNOWN};
 fn schema_key() -> cadmpeg_core::text::NonBlankString {
     cadmpeg_core::nonblank_const!("schema")
 }
-pub(super) fn layers() -> DialectLayers {
-    DialectLayers::of(
-        DialectMatch::admitted(ONSHAPE_BUNDLE_1)
-            .with_declared_entry(schema_key(), crate::archive::SCHEMA),
-    )
+/// Classifies a format 1 bundle. `schema` is the manifest's stored schema
+/// string; it enters the declared entries verbatim, and no entry is declared
+/// without one.
+pub(super) fn layers(schema: Option<&str>) -> DialectLayers {
+    let matched = DialectMatch::admitted(ONSHAPE_BUNDLE_1);
+    DialectLayers::of(match schema {
+        Some(schema) => matched.with_declared_entry(schema_key(), schema),
+        None => matched,
+    })
 }
 pub(super) fn validate(manifest: &Value) -> Result<(), CodecError> {
     let schema = manifest.get("schema").and_then(Value::as_str);
-    if schema == Some(crate::archive::SCHEMA) {
+    if crate::archive::is_schema_1(&manifest["schema"]) {
         return Ok(());
     }
     let refused = DialectMatch::refused(ONSHAPE_UNKNOWN);
@@ -28,4 +32,24 @@ pub(super) fn validate(manifest: &Value) -> Result<(), CodecError> {
         })),
         message: "Onshape bundle schema is not supported yet; fetch a format 1 bundle".into(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate;
+    use serde_json::json;
+
+    #[test]
+    fn schema_version_1_spellings_are_accepted() {
+        for schema in crate::archive::SCHEMAS {
+            assert!(validate(&json!({"schema": schema})).is_ok());
+        }
+    }
+
+    #[test]
+    fn schema_version_2_spellings_are_rejected() {
+        for schema in ["onshape-bundle/2", "dutchman.onshape-bundle/2"] {
+            assert!(validate(&json!({"schema": schema})).is_err());
+        }
+    }
 }

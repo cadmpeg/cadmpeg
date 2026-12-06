@@ -637,3 +637,126 @@ fn bend_face_operands_require_role_0x10_members_and_record_bounds() {
         );
     }
 }
+
+/// The Mirror validator selects operand rules by the scope's family, so a
+/// stored localized name leaves the mirror-plane rule unchanged. The names
+/// "Symétrie" and "Mirror\u{1d510}" have 8 UTF-16 code units each; their
+/// UTF-8 byte and `char` counts differ from 8.
+#[test]
+fn localized_mirror_plane_keeps_both_face_recipe_forms() {
+    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    use crate::records::recipes::ConstructionRecipeKind;
+    use crate::records::topology::extrude_selection::DesignOperandRole;
+
+    for (kind, length) in [
+        (ConstructionRecipeKind::Face, 16),
+        (ConstructionRecipeKind::BoundedFace, 24),
+    ] {
+        for stored in [None, Some("Symétrie"), Some("Mirror\u{1d510}")] {
+            let mut fixture = operand_ir(
+                DesignFeatureKind::Mirror,
+                kind,
+                length,
+                1_047,
+                Some(DesignOperandRole::ROLE_0X5),
+                None,
+                0,
+            );
+            {
+                let mut native = f3d_native_mut(&mut fixture.0);
+                let scope = &mut native.design_parameter_scopes[0];
+                let name = stored.unwrap_or("Mirror");
+                let name_bytes = 2 * u64::try_from(name.encode_utf16().count()).unwrap();
+                scope
+                    .try_edit(|draft| {
+                        draft.layout_fixture_references();
+                        draft.paired_byte_offset = draft.kind_offset + name_bytes + 72;
+                        draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
+                        draft.layout_fixture_tail();
+                    })
+                    .unwrap();
+                scope.source_kind = stored.map(str::to_owned);
+                assert_eq!(
+                    scope.feature_ordinal_offset() - scope.kind_offset(),
+                    name_bytes
+                );
+                assert_eq!(
+                    scope.canonical_name_frame_length(),
+                    Some(scope.frame_length() - name_bytes + 12)
+                );
+                let wire = cadmpeg_core::serde_erase::json::to_string(&*scope).unwrap();
+                let restored: DesignParameterScope = serde_json::from_str(&wire).unwrap();
+                assert_eq!(&restored, &*scope);
+            }
+            assert!(frame_findings(&fixture).is_empty(), "{kind:?} {stored:?}");
+        }
+    }
+    for kind in [
+        ConstructionRecipeKind::Body,
+        ConstructionRecipeKind::Edge,
+        ConstructionRecipeKind::Vertex,
+    ] {
+        assert_eq!(
+            operand_findings(
+                DesignFeatureKind::Mirror,
+                kind,
+                16,
+                1_047,
+                Some(DesignOperandRole::ROLE_0X5),
+                None,
+                0,
+            )
+            .len(),
+            1
+        );
+    }
+}
+
+/// A Mirror body run admits only a whole-face recipe, and the `BODIES_A` run
+/// admits no face operand. Each refused pair is a face recipe kind that the
+/// mirror-plane run admits, so the refusal comes from the group role.
+#[test]
+fn mirror_body_runs_refuse_the_face_recipe_kinds_their_role_does_not_admit() {
+    use crate::records::feature::scope::DesignFeatureKind;
+    use crate::records::recipes::ConstructionRecipeKind;
+    use crate::records::topology::extrude_selection::DesignOperandRole;
+
+    let findings = |role, kind, length| {
+        operand_findings(
+            DesignFeatureKind::Mirror,
+            kind,
+            length,
+            1_047,
+            Some(role),
+            None,
+            0,
+        )
+    };
+    let admitted = findings(
+        DesignOperandRole::BODIES_B,
+        ConstructionRecipeKind::Face,
+        16,
+    );
+    assert!(admitted.is_empty(), "{admitted:#?}");
+    for (role, kind, length) in [
+        (
+            DesignOperandRole::BODIES_B,
+            ConstructionRecipeKind::BoundedFace,
+            24,
+        ),
+        (
+            DesignOperandRole::BODIES_A,
+            ConstructionRecipeKind::Face,
+            16,
+        ),
+        (
+            DesignOperandRole::BODIES_A,
+            ConstructionRecipeKind::BoundedFace,
+            24,
+        ),
+    ] {
+        let plane = findings(DesignOperandRole::ROLE_0X5, kind, length);
+        assert!(plane.is_empty(), "{kind:?} {plane:#?}");
+        assert_eq!(findings(role, kind, length).len(), 1, "{role:?} {kind:?}");
+    }
+}
