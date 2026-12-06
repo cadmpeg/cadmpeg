@@ -971,7 +971,7 @@ fn outlines_agree(
     ctx: &DecodeContext<'_>,
 ) -> Result<Agreement, CodecError> {
     type Curve<'a> = (
-        &'a cadmpeg_ir::sketches::SketchEntityId,
+        &'a cadmpeg_ir::design::ids::SketchEntityId,
         [f64; 2],
         Vec<Point2>,
         usize,
@@ -979,7 +979,7 @@ fn outlines_agree(
     let rings = chosen
         .iter()
         .flat_map(|index| std::iter::once(*index).chain(sampled[*index].nested.iter().copied()));
-    let mut counted: Vec<(&cadmpeg_ir::sketches::SketchEntityId, Piece, usize)> = Vec::new();
+    let mut counted: Vec<(&cadmpeg_ir::design::ids::SketchEntityId, Piece, usize)> = Vec::new();
     let mut curves: Vec<Curve<'_>> = Vec::new();
     for ring in rings {
         for use_ in &sampled[ring].region.boundary {

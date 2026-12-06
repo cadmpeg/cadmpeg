@@ -62,17 +62,15 @@ pub(crate) enum QueryView {
     ///
     /// `query schema types ARENA` prints what this binary's IR types allow — every
     /// field of an arena's element type, which fields are optional, and
-    /// every variant of a tagged union (`FaceSelection`'s `value` is
-    /// absent, a string, an array, or an object depending on `kind`; the
-    /// discriminator of a feature's `definition` is
-    /// `.definition.definition`). Bare `query schema` lists every
+    /// every variant of a tagged union; the discriminator of a feature's
+    /// operation is `.definition.operation.kind`. Bare `query schema` lists every
     /// `<home>.<arena>` and its element type; `sidecar` prints the
     /// `<stem>.fidelity.json` decode-sidecar shape.
     ///
     /// Native arena records are per-document. `query schema file FILE ARENA`
     /// infers each dotted path's presence, JSON type, an example, and a
     /// `relation` column (`id` / `ref` / `refs`) from the records
-    /// (`layout_prefix  435/710  array`). Unknown arena names
+    /// (`name  3/4  string`). Unknown arena names
     /// list every addressable arena and its entry count. Which arenas a
     /// given document actually has also comes from `query counts FILE`.
     Schema(SchemaArgs),
@@ -114,8 +112,8 @@ pub(crate) enum QueryView {
     /// Validates the sidecar before listing or extracting anything.
     ///
     /// The bare view lists `retained_records` as a table (stream, offset,
-    /// bytes, whether the bytes are retained, id) with annotation counts
-    /// on standard error. `--stream NAME` reassembles that stream's
+    /// bytes, whether the bytes are retained, untyped classes, id) with
+    /// annotation counts on standard error. `--stream NAME` reassembles that stream's
     /// retained bytes byte-exactly into `-o FILE` (or stdout with
     /// `--binary-stdout`) — replacing the
     /// `jq '.fidelity.retained_records[].data' | base64 -d` pipeline.
@@ -383,8 +381,6 @@ struct CheckReportProbe {
     entity_counts: BTreeMap<String, u64>,
     #[serde(default)]
     findings: Vec<FindingProbe>,
-    #[serde(default)]
-    losses: Vec<LossProbe>,
 }
 
 #[derive(Deserialize)]
@@ -907,10 +903,6 @@ fn summary(artifact: &Artifact, args: &QueryArgs) -> Result<()> {
                         .into(),
                     ));
                     rows.push((
-                        "check_losses".to_owned(),
-                        validation.losses.len().to_string().into(),
-                    ));
-                    rows.push((
                         "entity_count_rows".to_owned(),
                         validation.entity_counts.len().to_string().into(),
                     ));
@@ -1295,41 +1287,36 @@ fn losses(artifact: &Artifact, args: &QueryArgs) -> Result<()> {
     let note = match artifact {
         Artifact::Report(report) => {
             let mut has_stage = false;
-            if let Some(check) = &report.check_report {
-                rows.extend(&check.losses);
-                has_stage = true;
-            } else {
-                for (decode, read, stale) in std::iter::once((
-                    &report.decode_report,
-                    &report.read_report,
-                    &report.sidecar_stale,
-                ))
-                .chain(report.inputs.iter().map(|input| {
-                    (
-                        &input.decode_report,
-                        &input.read_report,
-                        &input.sidecar_stale,
-                    )
-                })) {
-                    for section in [decode, read].into_iter().flatten() {
-                        rows.extend(&section.losses);
-                        has_stage = true;
-                    }
-                    if let Some(loss) = stale {
-                        if ![decode, read]
-                            .into_iter()
-                            .flatten()
-                            .any(|section| section.losses.contains(loss))
-                        {
-                            rows.push(loss);
-                        }
-                        has_stage = true;
-                    }
-                }
-                if let Some(summary) = &report.summary {
-                    rows.extend(&summary.losses);
+            for (decode, read, stale) in std::iter::once((
+                &report.decode_report,
+                &report.read_report,
+                &report.sidecar_stale,
+            ))
+            .chain(report.inputs.iter().map(|input| {
+                (
+                    &input.decode_report,
+                    &input.read_report,
+                    &input.sidecar_stale,
+                )
+            })) {
+                for section in [decode, read].into_iter().flatten() {
+                    rows.extend(&section.losses);
                     has_stage = true;
                 }
+                if let Some(loss) = stale {
+                    if ![decode, read]
+                        .into_iter()
+                        .flatten()
+                        .any(|section| section.losses.contains(loss))
+                    {
+                        rows.push(loss);
+                    }
+                    has_stage = true;
+                }
+            }
+            if let Some(summary) = &report.summary {
+                rows.extend(&summary.losses);
+                has_stage = true;
             }
             if let Some(export) = &report.export {
                 rows.extend(&export.losses);

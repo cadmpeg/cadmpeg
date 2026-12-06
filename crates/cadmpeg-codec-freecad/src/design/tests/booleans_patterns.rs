@@ -1401,11 +1401,12 @@ fn transfers_progressive_scale_and_ordered_multi_transform_stages() {
 </Objects>
 <ObjectData Count="4">
  <Object name="Seed"><Properties Count="3"><Property name="Length" type="App::PropertyLength"><Float value="1"/></Property><Property name="Width" type="App::PropertyLength"><Float value="1"/></Property><Property name="Height" type="App::PropertyLength"><Float value="1"/></Property></Properties></Object>
- <Object name="Linear"><Properties Count="5">
+ <Object name="Linear"><Properties Count="6">
   <Property name="Originals" type="App::PropertyLinkList"><LinkList count="0"/></Property>
   <Property name="Direction" type="App::PropertyVector"><PropertyVector valueX="1" valueY="0" valueZ="0"/></Property>
   <Property name="Mode" type="App::PropertyEnumeration"><Integer value="0"/></Property>
   <Property name="Length" type="App::PropertyLength"><Float value="8"/></Property>
+  <Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="1"><Expression path=".Length" expression="4 mm * 2"/></ExpressionEngine></Property>
   <Property name="Occurrences" type="App::PropertyInteger"><Integer value="3"/></Property>
  </Properties></Object>
  <Object name="Scaled"><Properties Count="3">
@@ -1478,11 +1479,25 @@ fn transfers_progressive_scale_and_ordered_multi_transform_stages() {
     assert!(matches!(&scale.count, Some(Dimension::Literal(3))));
     assert!(matches!(&scale.factor, Some(Dimension::Literal(value)) if value.get() == 2.5));
     let losses = non_placement_losses(result.report());
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code.local_code(),
-        "feature.operand-not-transferred"
-    );
+    assert!(losses
+        .iter()
+        .any(|loss| { loss.code.local_code() == "feature.operand-not-transferred" }));
+    let stage_loss = crate::loss::FreecadLossCode::ParameterStageNotTransferred
+        .note("")
+        .code;
+    for parameter in [
+        "Linear:Length",
+        "Linear:Occurrences",
+        "Scaled:Factor",
+        "Scaled:Occurrences",
+    ] {
+        assert!(
+            losses
+                .iter()
+                .any(|loss| { loss.code == stage_loss && loss.message.contains(parameter) }),
+            "missing loss for {parameter}: {losses:?}"
+        );
+    }
 }
 
 const EPS_ORIGIN_AXIS: f64 = 1.0e-12;

@@ -9,13 +9,13 @@ use cadmpeg_ir::design::construction::{
     Construction, ConstructionInput, ConstructionKind, InputReference,
 };
 use cadmpeg_ir::design::ids::ContainerId;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, Members, PickTarget, Picked, Picks, Selection,
 };
-use cadmpeg_ir::features::FeatureId;
 
 use crate::operation::Record;
 

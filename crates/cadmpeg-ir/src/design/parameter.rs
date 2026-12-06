@@ -15,7 +15,7 @@ use super::expr::Expression;
 use super::ids::{ContainerId, ParameterProgramId};
 use super::options::NativeOptions;
 use super::units::{Unit, ValueKind};
-use crate::features::{FeatureId, ParameterId};
+use crate::design::ids::{FeatureId, ParameterId};
 use crate::ids::{AttributeId, Identity, ProductDefinitionId};
 use crate::pmi::LimitsAndFits;
 use crate::scalar::FiniteReal;
@@ -24,6 +24,7 @@ use crate::scalar::FiniteReal;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct DesignParameter {
     /// The parameter's identity.
     pub id: ParameterId,
@@ -138,6 +139,7 @@ pub struct DesignParameter {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum ParameterOwner {
     /// A model parameter of a feature.
     Feature(FeatureId),
@@ -157,6 +159,7 @@ pub enum ParameterOwner {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum ParameterDefinition {
     /// By an expression; a literal parameter holds a one-literal expression.
     Expression(Expression),
@@ -179,6 +182,7 @@ pub enum ParameterDefinition {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum ParameterValue {
     /// A quantity, in its canonical unit.
     Number(FiniteReal),
@@ -194,6 +198,7 @@ pub enum ParameterValue {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum DimensionDisplay {
     /// As a diameter.
     Diameter,

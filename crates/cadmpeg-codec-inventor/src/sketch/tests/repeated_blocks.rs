@@ -6,7 +6,7 @@ use super::super::place_block_curves;
 use super::{block_definition, block_instance, half_disc_inventory, real, PmDcSketchEntityKind};
 
 pub(crate) fn repeated_block_lines(
-    sketch: &cadmpeg_ir::sketches::SketchId,
+    sketch: &cadmpeg_ir::design::ids::SketchId,
 ) -> Vec<crate::sketch::read::ReadEntity> {
     let mut inventory = half_disc_inventory();
     inventory.entities = block_definition();

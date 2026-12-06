@@ -76,9 +76,9 @@ use crate::records::{
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FinitePoint2;
 use cadmpeg_ir::AnnotationBuilder;
@@ -258,10 +258,11 @@ fn compact_linear_dimensions(
         else {
             continue;
         };
+        let Some(value) = scalar.value else { continue };
         dimensions
             .entry(relation.feature_ref.as_str())
             .or_default()
-            .push(scalar.value.get() * native_to_ir);
+            .push(value.get() * native_to_ir);
     }
     dimensions
 }
@@ -3333,6 +3334,7 @@ pub(crate) fn project_sketch_block_profiles(
                     let Role::Instance {
                         block: Some((block_source_number, block)),
                         placement: Some(transform),
+                        ..
                     } = &nodes[instance_index].role
                     else {
                         instances_complete = false;
@@ -4222,12 +4224,12 @@ mod detached_legacy_sketch_tests {
         Feature, FeatureHistory, FeatureInputClass, FeatureInputRelationFamily,
         FeatureInputRelationInstance,
     };
+    use cadmpeg_ir::design::ids::SketchEntityId;
+    use cadmpeg_ir::design::ids::SketchId;
     use cadmpeg_ir::math::Point2;
     use cadmpeg_ir::math::Point3;
     use cadmpeg_ir::math::Vector3;
     use cadmpeg_ir::scalar::Length;
-    use cadmpeg_ir::sketches::SketchEntityId;
-    use cadmpeg_ir::sketches::SketchId;
     use cadmpeg_ir::transform::Transform;
     use std::collections::BTreeMap;
     use std::collections::HashMap;
@@ -4255,7 +4257,7 @@ mod detached_legacy_sketch_tests {
 
     fn sketch_node(id: &str, name: &str, native: &str) -> Node {
         Node {
-            id: cadmpeg_ir::features::FeatureId::mint(id).expect("identity grammar"),
+            id: cadmpeg_ir::design::ids::FeatureId::mint(id).expect("identity grammar"),
             name: Some(name.into()),
             suppressed: false,
             native_ref: native.into(),
@@ -4316,7 +4318,8 @@ mod detached_legacy_sketch_tests {
             sketch_entities: Vec::new(),
         };
         let feature = Node {
-            id: cadmpeg_ir::features::FeatureId::mint("synthetic:test:id#profile-feature").unwrap(),
+            id: cadmpeg_ir::design::ids::FeatureId::mint("synthetic:test:id#profile-feature")
+                .unwrap(),
             name: None,
             suppressed: false,
             native_ref: "feature".into(),
@@ -4386,8 +4389,11 @@ mod detached_legacy_sketch_tests {
             sketch_entities: Vec::new(),
         };
         let neutral = natives.each_ref().map(|native| Node {
-            id: cadmpeg_ir::features::FeatureId::mint(format!("synthetic:test:id#{}", native.id))
-                .unwrap(),
+            id: cadmpeg_ir::design::ids::FeatureId::mint(format!(
+                "synthetic:test:id#{}",
+                native.id
+            ))
+            .unwrap(),
             name: None,
             suppressed: false,
             native_ref: native.id.clone(),
@@ -4496,7 +4502,8 @@ mod detached_legacy_sketch_tests {
                 .collect(),
         };
         let feature = crate::design_read::nodes::Node {
-            id: cadmpeg_ir::features::FeatureId::mint("synthetic:test:id#profile-feature").unwrap(),
+            id: cadmpeg_ir::design::ids::FeatureId::mint("synthetic:test:id#profile-feature")
+                .unwrap(),
             name: None,
             suppressed: false,
             native_ref: "feature".into(),
@@ -4766,12 +4773,14 @@ mod detached_legacy_sketch_tests {
                     feature_ref: None,
                     ordinal: u32::try_from(ordinal).unwrap(),
                     offset: ordinal,
-                    object_id: 0,
+                    object_id: Some(0),
                     name: "name".into(),
-                    value: cadmpeg_ir::scalar::FiniteReal::new(
-                        f64::from(u32::try_from(ordinal).unwrap()) + 0.5,
-                    )
-                    .unwrap(),
+                    value: Some(
+                        cadmpeg_ir::scalar::FiniteReal::new(
+                            f64::from(u32::try_from(ordinal).unwrap()) + 0.5,
+                        )
+                        .unwrap(),
+                    ),
                     role: crate::records::FeatureInputScalarRole::Driving,
                     operands: Vec::new(),
                     archive_class: None,
@@ -4832,7 +4841,7 @@ mod detached_legacy_sketch_tests {
                     })
                     .filter_map(|relation| relation.parameter_scalar_ref())
                     .filter_map(|scalar| lane.scalars.iter().find(|record| record.id == scalar))
-                    .map(|scalar| scalar.value.get() * NATIVE_TO_IR)
+                    .filter_map(|scalar| scalar.value.map(|value| value.get() * NATIVE_TO_IR))
                     .collect::<Vec<_>>();
                 assert_eq!(
                     indexed.get(feature_id).map_or(&[][..], Vec::as_slice),
@@ -5280,7 +5289,7 @@ mod detached_legacy_sketch_tests {
         use super::super::transforms::feature_sketch_marker_transform;
         use super::SupportFrame;
         use super::{project_detached_legacy_config_sketches, PlaneBinding, PlaneBindings};
-        use cadmpeg_ir::features::PrincipalPlane;
+        use crate::classification::PrincipalPlane;
 
         let histories = [FeatureHistory {
             id: "history".into(),
