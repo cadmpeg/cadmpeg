@@ -2,7 +2,10 @@
 #![allow(clippy::default_trait_access)]
 use cadmpeg_test_support::{wire, EditableDecodeResult};
 
-use super::{byte_accounting, claim_trivia, decode_exchange_mode, ByteClass, Packaging, ValueExt};
+use super::{
+    byte_accounting, claim_trivia, decode_exchange_mode, ByteClass, ByteClasses, Packaging,
+    ValueExt,
+};
 use crate::loss::StepLossCode;
 use std::collections::HashSet;
 use std::fmt::Write as _;
@@ -292,7 +295,7 @@ fn byte_accounting_reads_past_a_record_with_metadata_only_literals() {
     let input = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=COLOUR_RGB('',1.E999,\"5F\",0.);\n#2=UNKNOWN_ITEM(2);\nENDSEC;END-ISO-10303-21;\n";
     let (exchange, _) = crate::test_support::with_service_context(input, crate::parse::parse_inner)
         .expect("parse the exchange");
-    assert!(exchange.records().contains_key(&1));
+    assert!(exchange.records().contains_key(1));
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let policy = cadmpeg_core::decode::DecodePolicy::service();
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(input, &arena, &policy)
@@ -326,14 +329,17 @@ fn byte_accounting_reads_past_a_record_with_metadata_only_literals() {
 #[test]
 fn byte_accounting_claims_controls_inside_print_directives() {
     let input = b"1\\\x01N\x02\\2";
-    let mut classes = vec![ByteClass::Unclassified; input.len()];
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let policy = cadmpeg_core::decode::DecodePolicy::default();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(input, &arena, &policy)
+        .expect("root fits the test policy");
+    let mut classes =
+        ByteClasses::new(input.len(), &ctx, "test byte classes").expect("small byte table");
 
     claim_trivia(input, 1..input.len(), &mut classes, false)
         .expect("print directive fits the trivia range");
 
-    assert!(classes[1..6]
-        .iter()
-        .all(|class| *class == ByteClass::Structural));
+    assert!((1..6).all(|at| classes.get(at) == Some(ByteClass::Structural)));
 }
 
 use std::io::Cursor;

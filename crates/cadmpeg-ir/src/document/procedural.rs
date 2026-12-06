@@ -19,29 +19,35 @@ struct FamilyIndex {
 }
 
 impl FamilyIndex {
-    fn sync<'text>(
+    /// Index the carriers and constructions appended since the last call.
+    /// `carrier` reads a carrier's owner identity and construction.
+    fn sync<'text, C, P>(
         &mut self,
-        carriers: impl ExactSizeIterator<Item = (usize, &'text str, Option<&'text str>)>,
-        constructions: impl ExactSizeIterator<Item = &'text str>,
+        carriers: &'text [C],
+        carrier: impl Fn(&'text C) -> (&'text str, Option<&'text str>),
+        constructions: &'text [P],
+        construction: impl Fn(&'text P) -> &'text str,
     ) -> Result<(), CodecError> {
-        let carrier_count = carriers.len();
-        let construction_count = constructions.len();
-        if carrier_count < self.carrier_count || construction_count < self.construction_count {
+        let (Some(new_carriers), Some(new_constructions)) = (
+            carriers.get(self.carrier_count..),
+            constructions.get(self.construction_count..),
+        ) else {
             return Err(CodecError::malformed(
                 "procedural admission arenas must only append",
             ));
-        }
-        for (slot, owner, construction) in carriers.skip(self.carrier_count) {
+        };
+        for (slot, appended) in (self.carrier_count..).zip(new_carriers) {
+            let (owner, construction) = carrier(appended);
             self.owners.entry(owner.to_owned()).or_insert(slot);
             if let Some(construction) = construction {
                 self.associate(construction, slot);
             }
         }
-        for construction in constructions.skip(self.construction_count) {
-            self.constructions.insert(construction.to_owned());
+        for appended in new_constructions {
+            self.constructions.insert(construction(appended).to_owned());
         }
-        self.carrier_count = carrier_count;
-        self.construction_count = construction_count;
+        self.carrier_count = carriers.len();
+        self.construction_count = constructions.len();
         Ok(())
     }
 
@@ -116,20 +122,18 @@ impl ProceduralIndex {
     ) -> Result<Result<(), ProceduralCarrierError>, CodecError> {
         self.bind(geometry)?;
         self.curves.sync(
-            geometry.curves.iter().enumerate().map(|(slot, carrier)| {
+            &geometry.curves,
+            |carrier| {
                 (
-                    slot,
                     carrier.id.as_str(),
                     carrier
                         .geometry
                         .procedural_construction()
                         .map(ProceduralCurveId::as_str),
                 )
-            }),
-            geometry
-                .procedural_curves
-                .iter()
-                .map(|procedural| procedural.id.as_str()),
+            },
+            &geometry.procedural_curves,
+            |procedural| procedural.id.as_str(),
         )?;
         let slot =
             match self
@@ -175,20 +179,18 @@ impl ProceduralIndex {
     ) -> Result<Result<(), ProceduralCarrierError>, CodecError> {
         self.bind(geometry)?;
         self.surfaces.sync(
-            geometry.surfaces.iter().enumerate().map(|(slot, carrier)| {
+            &geometry.surfaces,
+            |carrier| {
                 (
-                    slot,
                     carrier.id.as_str(),
                     carrier
                         .geometry
                         .procedural_construction()
                         .map(ProceduralSurfaceId::as_str),
                 )
-            }),
-            geometry
-                .procedural_surfaces
-                .iter()
-                .map(|procedural| procedural.id.as_str()),
+            },
+            &geometry.procedural_surfaces,
+            |procedural| procedural.id.as_str(),
         )?;
         let slot =
             match self

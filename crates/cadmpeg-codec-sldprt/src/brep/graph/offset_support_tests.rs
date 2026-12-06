@@ -62,6 +62,7 @@ fn emit_support(
     let source = StreamHandle::new(cadmpeg_ir::stream_name!("offset-fixture"));
     let mut sink = BrepSink {
         ctx: &ctx,
+        solves: None,
         out: &mut out,
     };
     let surface = ensure_surface_support(
