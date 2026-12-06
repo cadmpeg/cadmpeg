@@ -19,6 +19,9 @@ use crate::test_support::ir::translate_model;
 use crate::test_support::parasolid::triangle_body;
 use crate::SldprtCodec;
 
+const EPS_COORD_E9: f64 = 1.0e-9;
+const EPS_COORD_E6: f64 = 1.0e-6;
+
 #[test]
 fn decode_encode_is_equivariant_under_rigid_motion() {
     use cadmpeg_ir::math::Point3;
@@ -104,9 +107,9 @@ fn decode_encode_is_equivariant_under_rigid_motion() {
             let expected = apply(*reference_point);
             assert!(
                 decoded.ir().geometry.points.iter().any(|point| {
-                    (point.position().get().x - expected.x).abs() < 1.0e-9
-                        && (point.position().get().y - expected.y).abs() < 1.0e-9
-                        && (point.position().get().z - expected.z).abs() < 1.0e-9
+                    (point.position().get().x - expected.x).abs() < EPS_COORD_E9
+                        && (point.position().get().y - expected.y).abs() < EPS_COORD_E9
+                        && (point.position().get().z - expected.z).abs() < EPS_COORD_E9
                 }),
                 "rigid motion not preserved for point {reference_point:?}"
             );
@@ -209,7 +212,7 @@ fn decode_is_equivariant_under_rigid_translation() {
     for (b, m) in base_positions.iter().zip(&moved_positions) {
         for axis in 0..3 {
             assert!(
-                (b[axis] + t[axis] - m[axis]).abs() < 1.0e-6,
+                (b[axis] + t[axis] - m[axis]).abs() < EPS_COORD_E6,
                 "axis {axis}: {b:?} + {t:?} != {m:?}"
             );
         }

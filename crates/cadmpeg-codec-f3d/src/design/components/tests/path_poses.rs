@@ -1231,10 +1231,15 @@ fn a_proven_root_instance_element_selects_the_saved_world_pose() {
 }
 
 fn object_snapshot(carrier: &mut DesignComponentOccurrence) {
+    object_snapshot_with_prefix(carrier, 0);
+}
+
+/// An object-prelude carrier whose one-byte ordinal prefix is `prefix`.
+fn object_snapshot_with_prefix(carrier: &mut DesignComponentOccurrence, prefix: u8) {
     let mut wire = json::to_value(&*carrier).unwrap();
     wire["attributed"] = cadmpeg_core::json!({
         "attributes": [], "property_names": ["Transform"],
-        "persistent_key": "0_100", "ordinal_prefix": 0,
+        "persistent_key": "0_100", "ordinal_prefix": prefix, "ordinal_prefix_bytes": 1,
         "path_discriminator": 0, "key_record_index": 0, "key_segment_index": 0
     });
     *carrier = json::from_value(wire).unwrap();
@@ -1528,6 +1533,7 @@ fn an_object_snapshot_with_an_explicit_source_frame_uses_its_closing_local_pose(
             .unwrap();
         object_snapshot(carrier);
         let mut wire = json::to_value(&*carrier).unwrap();
+        wire["attributed"]["ordinal_prefix_bytes"] = 2.into();
         wire["attributed"]["guid_marker"] = source_flag.into();
         if source_flag == 0 {
             wire["attributed"]["source_transform"] =
@@ -1771,6 +1777,7 @@ fn a_marked_carrier_placed_by_an_operand_qualifier_still_reports_the_marked_prel
         .find(|carrier| carrier.record_index == 100)
         .unwrap();
     let mut wire = cadmpeg_core::serde_erase::to_json_value(&*carrier).unwrap();
+    wire["attributed"]["ordinal_prefix_bytes"] = 2.into();
     wire["attributed"]["guid_marker"] = 1.into();
     *carrier = cadmpeg_core::serde_erase::from_json_value(&wire).unwrap();
     let paths = [leaf_path()];
@@ -1785,4 +1792,110 @@ fn a_marked_carrier_placed_by_an_operand_qualifier_still_reports_the_marked_prel
     assert!(has(&baseline, code));
     assert!(message(&baseline, code).starts_with("1 local occurrence(s)"));
     assert_eq!(message(&projection, code), message(&baseline, code));
+}
+
+fn module_with_prefix_one(carriers: &mut [DesignComponentOccurrence]) {
+    object_snapshot_with_prefix(
+        carriers
+            .iter_mut()
+            .find(|carrier| carrier.record_index == 100)
+            .unwrap(),
+        1,
+    );
+}
+
+#[test]
+fn a_prefix_one_object_snapshot_named_by_a_path_takes_its_world_pose() {
+    let (mut carriers, components) = fixture(1);
+    object_snapshot_with_prefix(
+        carriers
+            .iter_mut()
+            .find(|carrier| u64::from(carrier.record_index) == SUB_MODULE)
+            .unwrap(),
+        1,
+    );
+    let sub_pose = pose(EYE, [2.0, 0.0, 1.0]);
+    let projection = project(
+        &carriers,
+        &components,
+        &[path(
+            901,
+            &[
+                (SUB_COMPONENT, Kind::Component),
+                (SUB_MODULE, Kind::Occurrence),
+                (100, Kind::Occurrence),
+            ],
+            sub_pose,
+        )],
+    );
+    let sub = u32::try_from(SUB_MODULE).unwrap();
+    assert_close(
+        world(&projection, &instance(&carriers, &[100, sub])),
+        millimetres(sub_pose),
+    );
+    assert!(!has(&projection, F3dLossCode::LocalOccurrenceUnplaced));
+    assert!(has(
+        &projection,
+        F3dLossCode::LocalOccurrenceOrdinalPrefixOneAssumed
+    ));
+}
+
+#[test]
+fn a_prefix_one_object_snapshot_that_no_path_names_keeps_its_closing_matrix_in_a_resolved_stream() {
+    let (original, components) = fixture(1);
+    let paths = [leaf_path()];
+    let expected = project(&original, &components, &paths);
+    let mut carriers = original.clone();
+    module_with_prefix_one(&mut carriers);
+    let projection = project(&carriers, &components, &paths);
+    let module = instance(&carriers, &[100]);
+    assert_close(world(&projection, &module), world(&expected, &module));
+    assert!(!has(&projection, F3dLossCode::LocalOccurrenceUnplaced));
+    assert!(has(
+        &projection,
+        F3dLossCode::LocalOccurrenceObjectPreludeAssumed
+    ));
+    assert!(has(
+        &projection,
+        F3dLossCode::LocalOccurrenceOrdinalPrefixOneAssumed
+    ));
+}
+
+#[test]
+fn a_prefix_one_object_snapshot_without_proof_stays_native_with_its_subtree() {
+    let (mut carriers, components) = fixture(1);
+    module_with_prefix_one(&mut carriers);
+    let projection = project(&carriers, &components, &[]);
+    assert!(module_is_unplaced(&projection, &carriers));
+    let leaf = instance(
+        &carriers,
+        &[
+            100,
+            u32::try_from(SUB_MODULE).unwrap(),
+            u32::try_from(LEAF).unwrap(),
+        ],
+    );
+    assert!(projection
+        .occurrences
+        .iter()
+        .all(|occurrence| occurrence.id != leaf));
+    assert!(!has(
+        &projection,
+        F3dLossCode::LocalOccurrenceOrdinalPrefixOneAssumed
+    ));
+}
+
+#[test]
+fn a_zero_prefix_object_snapshot_reports_no_prefix_assumption() {
+    let (mut carriers, components) = fixture(1);
+    snapshot_of_the_module(&mut carriers);
+    let projection = project(&carriers, &components, &[leaf_path()]);
+    assert!(has(
+        &projection,
+        F3dLossCode::LocalOccurrenceObjectPreludeAssumed
+    ));
+    assert!(!has(
+        &projection,
+        F3dLossCode::LocalOccurrenceOrdinalPrefixOneAssumed
+    ));
 }
