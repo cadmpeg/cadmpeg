@@ -3196,6 +3196,38 @@ pub(crate) mod compact_sweep_prologue {
     pub(crate) const MARKER: usize = 25;
 }
 
+/// Byte offsets for the `six_lane_sweep_controls` record.
+///
+/// Spec §3.1. Record length 136 B.
+///
+/// ```text
+/// Offsets are relative to the result-operation u32 of the Sweep scope.
+/// ```
+pub(crate) mod six_lane_sweep_controls {
+    /// Offset of `orientation` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const ORIENTATION: usize = 128;
+    /// Offset of `orientation_follow` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const ORIENTATION_FOLLOW: usize = 132;
+    /// Stated value of `orientation_follow` (`u32`). Spec §3.1.
+    pub(crate) const ORIENTATION_FOLLOW_VALUE: u32 = 0x0000_0001;
+}
+
+/// Byte offsets for the `two_lane_sweep_controls` record.
+///
+/// Spec §3.1. Record length 96 B.
+///
+/// ```text
+/// Offsets are relative to the result-operation u32 of the Sweep scope.
+/// ```
+pub(crate) mod two_lane_sweep_controls {
+    /// Offset of `orientation` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const ORIENTATION: usize = 88;
+    /// Offset of `orientation_follow` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const ORIENTATION_FOLLOW: usize = 92;
+    /// Stated value of `orientation_follow` (`u32`). Spec §3.1.
+    pub(crate) const ORIENTATION_FOLLOW_VALUE: u32 = 0x0000_0001;
+}
+
 /// Byte offsets for the `legacy_loft_body_carrier` record.
 ///
 /// Spec §3.1. Record length 87 B.

@@ -6,7 +6,7 @@ Transferred domains include B-rep topology, analytic and NURBS geometry, display
 
 <!-- generated: capability sldprt -->
 
-Support: L3 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#solidworks-sldprt)).
+Support: L4 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#solidworks-sldprt)).
 
 <!-- /generated: capability sldprt -->
 

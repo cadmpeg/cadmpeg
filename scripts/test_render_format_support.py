@@ -92,6 +92,54 @@ class HeadlineCase(unittest.TestCase):
         self.assertNotIn("pending", rendered)
 
 
+class ReadmeTableCase(unittest.TestCase):
+    """The root README summary renders a level-sorted table with stage and write status."""
+
+    def test_readme_table_sorts_by_level_desc_then_name_and_maps_stage_and_write(self):
+        formats = {
+            "beta": renderer.Format(
+                "beta", 3, (renderer.Row("beta:one", "detected", "none"),)
+            ),
+            "alpha": renderer.Format(
+                "alpha", 3, (renderer.Row("alpha:one", "L3", "preserved"),)
+            ),
+            "top": renderer.Format(
+                "top",
+                9,
+                (
+                    renderer.Row("top:old", "detected", "preserved"),
+                    renderer.Row("top:cur", "L9", "verified"),
+                ),
+            ),
+            "mid": renderer.Format(
+                "mid", 5, (renderer.Row("mid:one", "L5", "emitted"),)
+            ),
+        }
+        profiles = {
+            "beta": renderer.Profile("Beta", "beta"),
+            "alpha": renderer.Profile("alpha", "alpha"),
+            "top": renderer.Profile("Top", "top"),
+            "mid": renderer.Profile("Mid", "mid"),
+        }
+        table = renderer.readme_lines(formats, profiles)
+        lines = [line for line in table.strip().splitlines()]
+        headers = [cell.strip() for cell in lines[0].strip("|").split("|")]
+        self.assertEqual(headers, ["Format", "Level", "Stage", "Write"])
+        rows = [
+            [cell.strip() for cell in line.strip("|").split("|")]
+            for line in lines[2:]
+        ]
+        self.assertEqual(
+            rows,
+            [
+                ["[Top](docs/format-support.md#top)", "L9", "Writes back", "Yes"],
+                ["[Mid](docs/format-support.md#mid)", "L5", "Shape complete", "Yes"],
+                ["[alpha](docs/format-support.md#alpha)", "L3", "Model", "Preserved"],
+                ["[Beta](docs/format-support.md#beta)", "L3", "Model", "No"],
+            ],
+        )
+
+
 class SpliceCase(unittest.TestCase):
     """A region the generator cannot own unambiguously is a hard failure."""
 
@@ -273,8 +321,10 @@ class CommittedCase(unittest.TestCase):
             for line in text.splitlines():
                 if "Support: " in line:
                     headlines.append(line.split("Support: ", 1)[1].split(" (", 1)[0])
-                elif line.startswith("- **") and "**: L" in line:
-                    headlines.append(line.split("**: ", 1)[1].split(" (", 1)[0])
+                elif rel == renderer.README_REL and line.startswith("| "):
+                    cells = [cell.strip() for cell in line.strip("|").split("|")]
+                    if len(cells) == 4 and cells[1] != "Level" and cells[1].startswith("L"):
+                        headlines.append(cells[1])
                 elif line.startswith("**Ladder: "):
                     headlines.append(line.removeprefix("**Ladder: ").removesuffix(".**"))
                 elif rel == renderer.LADDER_REL and line.startswith("| "):

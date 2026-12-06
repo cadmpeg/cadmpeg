@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::f64::consts::TAU;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::WorkBudget;
@@ -36,6 +36,10 @@ const MAX_DEPTH: u32 = 18;
 /// Largest sample count of one edge.
 // resource-cap: MAX_EDGE_SAMPLES = N
 const MAX_EDGE_SAMPLES: usize = 1 << 17;
+/// Evaluation work the samples of one edge may spend. The samples belong to
+/// the edge, not to the face that first reads them, so every face that
+/// shares the edge reads the same samples in any meshing order.
+const EDGE_WORK: usize = 1 << 28;
 /// Ternary-search steps of a curve-parameter projection.
 const NEAREST_STEPS: usize = 100;
 /// Samples of the coarse search of a curve-parameter projection.
@@ -74,10 +78,23 @@ pub(crate) struct EdgeSamples {
     pub(crate) degenerate: bool,
 }
 
+/// The samples of an edge, or why it has none.
+pub(crate) type Sampled = Result<Arc<EdgeSamples>, Refusal>;
+
 /// Edge samples by edge identity, shared by the faces of one model.
 #[derive(Debug, Default)]
 pub(crate) struct EdgeCache {
-    edges: HashMap<String, Rc<EdgeSamples>>,
+    edges: HashMap<String, Sampled>,
+}
+
+impl EdgeCache {
+    pub(crate) fn contains(&self, edge: &EdgeId) -> bool {
+        self.edges.contains_key(edge.as_str())
+    }
+
+    pub(crate) fn insert(&mut self, edge: &EdgeId, sampled: Sampled) {
+        self.edges.insert(edge.as_str().to_owned(), sampled);
+    }
 }
 
 /// The sampling state of one model.
@@ -85,7 +102,7 @@ pub(crate) struct Sampler<'t, 'ir> {
     pub(crate) index: &'t ModelIndex<'ir>,
     pub(crate) work: &'t WorkBudget,
     /// The admission each evaluation of a boundary runs under.
-    pub(crate) admission: EvaluationAdmission<'ir, 'ir>,
+    pub(crate) admission: EvaluationAdmission<'t, 't>,
     pub(crate) chord: f64,
     pub(crate) angle: f64,
 }
@@ -116,6 +133,26 @@ pub(crate) fn natural_domain(geometry: &SolvedCurveGeometry) -> Option<([f64; 2]
         SolvedCurveGeometry::Transformed(placed) => natural_domain(PlacedCurve::basis(placed)),
         _ => None,
     }
+}
+
+/// The samples of `edge` to the `chord` and `angle` limits, under the
+/// edge's own work budget.
+pub(crate) fn samples<'t>(
+    index: &'t ModelIndex<'_>,
+    admission: EvaluationAdmission<'t, 't>,
+    chord: f64,
+    angle: f64,
+    edge: &Edge,
+) -> Sampled {
+    let work = WorkBudget::new(EDGE_WORK);
+    Sampler {
+        index,
+        work: &work,
+        admission,
+        chord,
+        angle,
+    }
+    .sample_edge(edge)
 }
 
 impl Sampler<'_, '_> {
@@ -227,14 +264,14 @@ impl Sampler<'_, '_> {
 
     /// The samples of `edge`, from the cache or sampled to the chord and
     /// angle limits.
-    pub(crate) fn edge(
-        &self,
-        cache: &mut EdgeCache,
-        edge: &Edge,
-    ) -> Result<Rc<EdgeSamples>, Refusal> {
-        if let Some(samples) = cache.edges.get(edge.id.as_str()) {
-            return Ok(Rc::clone(samples));
+    pub(crate) fn edge(&self, cache: &EdgeCache, edge: &Edge) -> Sampled {
+        match cache.edges.get(edge.id.as_str()) {
+            Some(sampled) => sampled.clone(),
+            None => samples(self.index, self.admission, self.chord, self.angle, edge),
         }
+    }
+
+    fn sample_edge(&self, edge: &Edge) -> Sampled {
         let samples = match (edge.curve(), &edge.ends) {
             (None, Some(ends)) => EdgeSamples {
                 params: Vec::new(),
@@ -267,11 +304,7 @@ impl Sampler<'_, '_> {
                 self.sample(edge, curve, seam, seam)?
             }
         };
-        let samples = Rc::new(samples);
-        cache
-            .edges
-            .insert(edge.id.as_str().to_owned(), Rc::clone(&samples));
-        Ok(samples)
+        Ok(Arc::new(samples))
     }
 
     fn sample(
@@ -414,7 +447,7 @@ fn directed(samples: &EdgeSamples, coedge: &Coedge) -> (Vec<f64>, Vec<Point3>) {
 /// Traces a ring loop of a face on `carrier`.
 pub(crate) fn trace<'ir>(
     sampler: &Sampler<'_, 'ir>,
-    cache: &mut EdgeCache,
+    cache: &EdgeCache,
     carrier: &Carrier<'_, 'ir>,
     coedges: &[&'ir Coedge],
     left: bool,
