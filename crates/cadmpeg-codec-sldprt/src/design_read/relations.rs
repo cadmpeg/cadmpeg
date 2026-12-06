@@ -5,9 +5,9 @@
 use std::collections::{BTreeMap, HashSet};
 
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::features::ParameterId;
+use cadmpeg_ir::design::ids::ParameterId;
+use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::scalar::PositiveAngle;
-use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId, SketchId};
 
 /// A relation or a dimension of a planar sketch.
 #[derive(Debug, Clone, PartialEq)]

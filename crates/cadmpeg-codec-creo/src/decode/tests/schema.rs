@@ -21,8 +21,8 @@ use cadmpeg_ir::design::ops::dressup::HoleShape;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::options::{BodyForm, Boolean};
 use cadmpeg_ir::design::selection::Picks;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::scalar::Angle;
+use cadmpeg_ir::units::FinitePoint3;
 
 use crate::CreoCodec;
 
@@ -877,8 +877,7 @@ fn decode_types_round_with_labeled_edge_selection() {
     let (_, native, size) = design::round(feature);
     assert_eq!(native, ["creo:allfeatur:edgs_affected#4:44,45"]);
     assert_eq!(size, None);
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 

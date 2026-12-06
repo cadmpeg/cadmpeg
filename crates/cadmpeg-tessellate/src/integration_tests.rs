@@ -105,7 +105,7 @@ fn pole_triangle(first: usize) -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
         let point = PointId::mint(format!("test:model:point#{index}")).unwrap();
         ir.geometry.points.push(Point::new(
             point.clone(),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(*corner).unwrap(),
+            cadmpeg_ir::units::FinitePoint3::new(*corner).unwrap(),
             None,
         ));
         ir.geometry.vertices.push(Vertex {
@@ -127,7 +127,7 @@ fn pole_triangle(first: usize) -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
             source_object: None,
             parameter_range: None,
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(LineCurve::new(
-                cadmpeg_ir::features::geometry::FinitePoint3::new(corners[start]).unwrap(),
+                cadmpeg_ir::units::FinitePoint3::new(corners[start]).unwrap(),
                 cadmpeg_ir::units::UnitVector3::normalized(chord).unwrap(),
             ))),
         });
@@ -243,8 +243,7 @@ fn spindle_strip() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
     });
     ir.geometry.points.push(Point::new(
         point.clone(),
-        cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(ring.abs(), 0.0, height))
-            .unwrap(),
+        cadmpeg_ir::units::FinitePoint3::new(Point3::new(ring.abs(), 0.0, height)).unwrap(),
         None,
     ));
     ir.geometry.vertices.push(Vertex {
@@ -365,7 +364,7 @@ fn long_quarter_cylinder() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
         let point = PointId::mint(format!("test:model:point#{index}")).unwrap();
         ir.geometry.points.push(Point::new(
             point.clone(),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(*corner).unwrap(),
+            cadmpeg_ir::units::FinitePoint3::new(*corner).unwrap(),
             None,
         ));
         ir.geometry.vertices.push(Vertex {
@@ -520,7 +519,7 @@ fn sphere_less_a_lune() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
         let point = PointId::mint(format!("test:model:point#{index}")).unwrap();
         ir.geometry.points.push(Point::new(
             point.clone(),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(*pole).unwrap(),
+            cadmpeg_ir::units::FinitePoint3::new(*pole).unwrap(),
             None,
         ));
         ir.geometry.vertices.push(Vertex {
@@ -662,7 +661,7 @@ fn half_tube() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
         let point = PointId::mint(format!("test:model:point#{index}")).unwrap();
         ir.geometry.points.push(Point::new(
             point.clone(),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(*corner).unwrap(),
+            cadmpeg_ir::units::FinitePoint3::new(*corner).unwrap(),
             None,
         ));
         ir.geometry.vertices.push(Vertex {
@@ -841,7 +840,7 @@ fn tube_band() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
         let loop_id = LoopId::mint(format!("test:model:loop#{index}")).unwrap();
         ir.geometry.points.push(Point::new(
             point.clone(),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(
                 (big + small) * u.cos(),
                 (big + small) * u.sin(),
                 0.0,
@@ -985,7 +984,7 @@ fn quad_on_patch(
         let point = PointId::mint(format!("test:model:point#{index}")).unwrap();
         ir.geometry.points.push(Point::new(
             point.clone(),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(*corner).unwrap(),
+            cadmpeg_ir::units::FinitePoint3::new(*corner).unwrap(),
             None,
         ));
         ir.geometry.vertices.push(Vertex {
@@ -1006,7 +1005,7 @@ fn quad_on_patch(
             source_object: None,
             parameter_range: None,
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(LineCurve::new(
-                cadmpeg_ir::features::geometry::FinitePoint3::new(corners[start]).unwrap(),
+                cadmpeg_ir::units::FinitePoint3::new(corners[start]).unwrap(),
                 cadmpeg_ir::units::UnitVector3::normalized(chord).unwrap(),
             ))),
         });
@@ -1189,7 +1188,7 @@ fn notched_band(
         let point = PointId::mint(format!("test:model:point#{index}")).unwrap();
         ir.geometry.points.push(Point::new(
             point.clone(),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(*corner).unwrap(),
+            cadmpeg_ir::units::FinitePoint3::new(*corner).unwrap(),
             None,
         ));
         ir.geometry.vertices.push(Vertex {
@@ -1213,7 +1212,7 @@ fn notched_band(
         let chord = sub(to, from);
         (
             SolvedCurveGeometry::Line(LineCurve::new(
-                cadmpeg_ir::features::geometry::FinitePoint3::new(from).unwrap(),
+                cadmpeg_ir::units::FinitePoint3::new(from).unwrap(),
                 cadmpeg_ir::units::UnitVector3::normalized(chord).unwrap(),
             )),
             [0.0, chord.norm()],
@@ -1342,7 +1341,7 @@ const SHORT_WORK: usize = 10_000;
 fn a_face_whose_work_runs_out_keeps_an_unfolded_mesh() {
     let (ir, face) = sphere_less_a_lune();
     let mut tessellator = Tessellator::new(&ir, Options::default());
-    let mesh = crate::face::tessellate_within(&mut tessellator, &face, SHORT_WORK).unwrap();
+    let mesh = tessellator.face_within(&face, SHORT_WORK).unwrap();
     for triangle in &mesh.triangles {
         let corner = mesh.positions[triangle[0]];
         let outward = Vector3::new(corner.x, corner.y, corner.z);
@@ -1429,7 +1428,7 @@ fn accordion_strip(
         let point = PointId::mint(format!("test:model:point#{index}")).unwrap();
         ir.geometry.points.push(Point::new(
             point.clone(),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(*corner).unwrap(),
+            cadmpeg_ir::units::FinitePoint3::new(*corner).unwrap(),
             None,
         ));
         ir.geometry.vertices.push(Vertex {
@@ -1452,7 +1451,7 @@ fn accordion_strip(
     };
     let ruling = |at: Point3| {
         SolvedCurveGeometry::Line(LineCurve::new(
-            cadmpeg_ir::features::geometry::FinitePoint3::new(at).unwrap(),
+            cadmpeg_ir::units::FinitePoint3::new(at).unwrap(),
             cadmpeg_ir::units::UnitVector3::normalized(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
         ))
     };
@@ -1609,7 +1608,7 @@ fn circular_segment() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
         let point = PointId::mint(format!("test:model:point#{index}")).unwrap();
         ir.geometry.points.push(Point::new(
             point.clone(),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(*end).unwrap(),
+            cadmpeg_ir::units::FinitePoint3::new(*end).unwrap(),
             None,
         ));
         ir.geometry.vertices.push(Vertex {
@@ -1753,4 +1752,53 @@ fn a_write_session_refusal_refuses_the_faces_meshed_after_it() {
     assert!(Tessellator::new(&cube, Options::default())
         .face(face)
         .is_ok());
+}
+
+/// Faces meshed on worker threads within a write session get the meshes and
+/// refusals of the same faces meshed in order on the calling thread, both in
+/// a live session and in one that a ceiling already refused.
+#[test]
+fn worker_threads_mesh_a_batch_as_the_calling_thread_does() {
+    use std::time::Duration;
+
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+    use cadmpeg_core::parallelism::Schedule;
+    use cadmpeg_ir::eval::admission::EvaluationAdmission;
+
+    let cube = cadmpeg_ir::examples::unit_cube().unwrap();
+    let faces: Vec<_> = cube.geometry.faces.iter().map(|face| &face.id).collect();
+    let mesh = |refused: bool, schedule: Schedule| {
+        let arena = DecodeArena::new();
+        let mut policy = DecodePolicy::service();
+        policy.limits.max_entities = 0;
+        let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
+        if refused {
+            assert!(ctx.charge_entities(1, "a record past the ceiling").is_err());
+        }
+        let mut tessellator =
+            Tessellator::new(&cube, Options::default()).within(EvaluationAdmission::Write(&ctx));
+        tessellator.schedule = schedule;
+        tessellator.faces(&faces)
+    };
+    for refused in [false, true] {
+        let serial = mesh(
+            refused,
+            Schedule {
+                serial_span: Duration::MAX,
+                workers: 1,
+            },
+        );
+        assert_eq!(
+            serial.iter().filter(|mesh| mesh.is_ok()).count(),
+            if refused { 0 } else { faces.len() }
+        );
+        let parallel = mesh(
+            refused,
+            Schedule {
+                serial_span: Duration::ZERO,
+                workers: 4,
+            },
+        );
+        assert_eq!(parallel, serial, "refused session: {refused}");
+    }
 }

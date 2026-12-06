@@ -473,7 +473,7 @@ fn repeated_feature_keeps_first_placement_and_suppression_annotations() {
         }
     });
     let result = decode(&bytes);
-    let (ir, report, fidelity) = result.into_parts();
+    let (ir, _report, fidelity) = result.into_parts();
     let sketch = crate::reader::id("sketch", "drawn-profile");
     assert_eq!(
         fidelity
@@ -494,7 +494,7 @@ fn repeated_feature_keeps_first_placement_and_suppression_annotations() {
         .fields()
         .contains_key("suppressed"));
     assert!(
-        cadmpeg_ir::validate_neutral_with_source_fidelity(&ir, &fidelity, report.losses)
+        cadmpeg_ir::validate_neutral_with_source_fidelity(&ir, &fidelity)
             .unwrap()
             .is_ok()
     );

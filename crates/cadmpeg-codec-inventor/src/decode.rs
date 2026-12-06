@@ -19,7 +19,6 @@ use cadmpeg_ir::document::{CadIr, Model, SourceMeta, Topology};
 use cadmpeg_ir::hash::sha256_hex;
 use cadmpeg_ir::ids::{ProductDefinitionId, UnknownId};
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, ProductDefinitionKind};
-use cadmpeg_ir::report::decode::TransferLedger;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{
     dropped_with, Cause, DecodeParts, GivenUpPart, GivenUpRecord, Part,
@@ -772,7 +771,13 @@ fn decode_container<'a>(
             .iter()
             .map(|node| node.id.clone())
             .collect::<std::collections::BTreeSet<_>>();
-        for sketch in &projected.sketches.reads.sketches {
+        for sketch in projected
+            .sketches
+            .reads
+            .sketches
+            .iter()
+            .chain(&projected.sketches.reads.partial_sketches)
+        {
             if !named.insert(sketch.owner.clone()) {
                 continue;
             }
@@ -1297,6 +1302,7 @@ fn decode_container<'a>(
             losses.extend(crate::feature::pattern::native_losses(
                 feature_inventory.pattern_features.iter(),
                 read,
+                &feature_inventory.properties,
             ));
         }
         losses.extend(crate::feature::loft_sweep::retained_control_losses(
@@ -1873,12 +1879,14 @@ fn decode_container<'a>(
         crate::coverage::KERNEL_UNKNOWN_RECORDS,
         kernel_unknown_record_count + state_unknown_record_count,
     );
-    let mut body = DecodeBody {
-        transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(delivered, geometry_transferred),
-        coverage,
-        losses,
-        notes: Vec::new(),
-        transfer_ledger: TransferLedger::default(),
+    let mut body = {
+        let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
+            delivered,
+            geometry_transferred,
+        ));
+        body.coverage = coverage;
+        body.losses = losses;
+        body
     };
     if document_kind == DocumentKind::Assembly {
         crate::design_v11::assembly::project(
@@ -2010,7 +2018,7 @@ struct ProjectedDesign {
     nodes: Vec<crate::feature::node::Node>,
     results: Vec<crate::feature::result::FeatureResult>,
     feature_options:
-        BTreeMap<cadmpeg_ir::features::FeatureId, cadmpeg_ir::design::options::NativeOptions>,
+        BTreeMap<cadmpeg_ir::design::ids::FeatureId, cadmpeg_ir::design::options::NativeOptions>,
 }
 
 /// Reads the design inventories of a document.

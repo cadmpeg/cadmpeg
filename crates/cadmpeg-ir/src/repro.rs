@@ -28,7 +28,10 @@ pub mod selection;
 pub type Document = CadIr;
 
 /// Caller context retained without interpretation.
+///
+/// Start with [`CutOptions::default`] and assign the fields to change.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct CutOptions {
     /// Application data for the consented bundle.
     pub context: Map<String, Value>,
@@ -52,6 +55,7 @@ impl Default for CutOptions {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[non_exhaustive]
 pub struct ManifestEntry {
     /// Dotted arena address.
     pub arena: NonBlankString,
@@ -65,6 +69,7 @@ pub struct ManifestEntry {
 
 /// A fragment and its reproduction contract.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct Bundle {
     /// A normal CADIR document with its fragment flag set.
     pub document: Document,
