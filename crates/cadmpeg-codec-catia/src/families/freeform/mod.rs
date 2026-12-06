@@ -2,6 +2,7 @@
 //! Freeform decode route composing a5a8 and consolidated NURBS record carriers.
 
 pub(in crate::families) mod owner_pcurves;
+pub(in crate::families) mod standard_carriers;
 pub(in crate::families) mod weighted_edges;
 mod weighted_plane;
 
@@ -563,6 +564,7 @@ pub(super) fn try_decode_freeform_surfaces(
             && b2_line_profile_count == 0
             && resolved_consolidated_revolution_count == 0
             && !planar_two_edge_candidate
+            && !owned_patch::has_sheet_group_root(&scan.data, &consolidated_records)
         {
             return None;
         }
@@ -701,8 +703,11 @@ pub(super) fn try_decode_freeform_surfaces(
             &mut admission,
         )));
         let body_selection = admitted!(container::body_selection::read(ctx, scan, &sources));
-        let owned_patch_loss = if topology_transferred {
-            None
+        let owned_patch_outcome = if topology_transferred {
+            owned_patch::OwnedPatchOutcome {
+                loss: None,
+                complete_exact: false,
+            }
         } else {
             admitted!(owned_patch::append(
                 &mut ir,
@@ -718,6 +723,39 @@ pub(super) fn try_decode_freeform_surfaces(
                 &mut admission,
             ))
         };
+        let owned_patch_loss = owned_patch_outcome.loss;
+        let owned_patch_complete =
+            owned_patch_outcome.complete_exact && census_face_object_ids.is_empty();
+        if owned_patch_complete {
+            let referenced_surfaces = ir
+                .geometry
+                .faces
+                .iter()
+                .map(|face| face.surface.clone())
+                .collect::<std::collections::BTreeSet<_>>();
+            ir.geometry.surfaces.retain(|surface| {
+                if referenced_surfaces.contains(&surface.id) {
+                    true
+                } else {
+                    annotations.remove_entity(surface.id.as_str());
+                    false
+                }
+            });
+            let referenced_curves = ir
+                .geometry
+                .edges
+                .iter()
+                .filter_map(|edge| edge.carrier.curve().cloned())
+                .collect::<std::collections::BTreeSet<_>>();
+            ir.geometry.curves.retain(|curve| {
+                if referenced_curves.contains(&curve.id) {
+                    true
+                } else {
+                    annotations.remove_entity(curve.id.as_str());
+                    false
+                }
+            });
+        }
         if planar_two_edge_candidate {
             if let Err(error) = append_planar_two_edge_pool(
                 &mut ir,
@@ -730,23 +768,26 @@ pub(super) fn try_decode_freeform_surfaces(
                 return Some(Err(error));
             }
         }
-        let line_profiles = admitted!(consolidated_line_profiles(
-            &scan.data,
-            &consolidated_records
-        ));
         let mut standalone_wires = Vec::new();
-        for profile in &line_profiles {
-            let id = profile.curve.id.clone();
-            standalone_wires.push((id, profile.range, profile.pos));
+        if !owned_patch_complete {
+            let line_profiles = admitted!(consolidated_line_profiles(
+                &scan.data,
+                &consolidated_records
+            ));
+            for profile in &line_profiles {
+                let id = profile.curve.id.clone();
+                standalone_wires.push((id, profile.range, profile.pos));
+            }
+            if let Err(error) = append_consolidated_line_profiles(
+                &mut ir,
+                &mut annotations,
+                line_profiles,
+                &mut admission,
+            ) {
+                return Some(Err(error));
+            }
         }
-        if let Err(error) = append_consolidated_line_profiles(
-            &mut ir,
-            &mut annotations,
-            line_profiles,
-            &mut admission,
-        ) {
-            return Some(Err(error));
-        }
+        if !owned_patch_complete {
         for curve in b2_nurbs_curves {
             let id = admitted!(crate::resource::compose_index_id(
                 &cadmpeg_ir::identity_namespace!("catia", "b2", "nurbs-curve"),
@@ -842,6 +883,7 @@ pub(super) fn try_decode_freeform_surfaces(
             });
             standalone_wires.push((id, parameter_range, circle.pos));
         }
+        }
         let wire_topology_transferred = if !topology_transferred
             && ir.geometry.surfaces.is_empty()
             && standalone_wires.len() == ir.geometry.curves.len()
@@ -871,7 +913,7 @@ pub(super) fn try_decode_freeform_surfaces(
         };
         let mut losses = Vec::new();
         let mut given_up = Vec::new();
-        if !wire_topology_transferred {
+        if !wire_topology_transferred && !owned_patch_complete {
             if topology_transferred {
                 losses.push((CatiaLossCode::TopologyB5GaugeSubstituted).note(format!(
                 "B5 topology was transferred. Its carrier-relative face-sense choices \
@@ -1535,7 +1577,7 @@ fn consolidated_line_profiles(
             cadmpeg_ir::geometry::analytic::LineCurve::new(line.origin, line.direction.into());
         profiles.push(ConsolidatedLineProfile {
             curve: Curve {
-                parameter_range: None,
+                parameter_range: Some(line.range),
                 id,
                 geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(payload)),
                 source_object: Some(cgm_source_key(
@@ -2427,7 +2469,7 @@ struct ConsolidatedStandardFaceBinding {
 }
 
 impl ConsolidatedCarrierChart<'_> {
-    fn point(&self, [u, v]: [f64; 2]) -> [f64; 2] {
+    pub(super) fn point(&self, [u, v]: [f64; 2]) -> [f64; 2] {
         match self {
             Self::Identity => [u, v],
             Self::Cylinder { radius } => [u / radius, v],
