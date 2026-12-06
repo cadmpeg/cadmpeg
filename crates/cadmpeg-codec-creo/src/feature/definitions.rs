@@ -1486,7 +1486,9 @@ impl SourcePosition {
 /// Definition naming before and after a join selects the owner as its identity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DefinitionIdentity {
-    /// A recorded or inherited identifier, with ownership independent of its name.
+    /// A recorded or inherited identifier and the owner that the record or a
+    /// join names. A definition without an identifier takes the owner as its
+    /// identity.
     Parsed {
         schema_id: Option<NonZeroU32>,
         owner_feature_id: Option<u32>,
@@ -1499,10 +1501,17 @@ pub(crate) enum DefinitionIdentity {
 }
 
 impl DefinitionIdentity {
-    /// Numeric record identity. Anonymous source definitions retain zero on the wire.
+    /// Numeric record identity. A definition with neither an identifier nor an
+    /// owner retains zero.
     pub(crate) fn id(self) -> u32 {
         match self {
-            Self::Parsed { schema_id, .. } => schema_id.map_or(0, NonZeroU32::get),
+            Self::Parsed {
+                schema_id,
+                owner_feature_id,
+            } => schema_id
+                .map(NonZeroU32::get)
+                .or(owner_feature_id)
+                .unwrap_or(0),
             Self::BoundOwner {
                 owner_feature_id, ..
             } => owner_feature_id,

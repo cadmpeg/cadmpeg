@@ -152,3 +152,34 @@ fn sketch_headers_keep_source_offset_order_and_bucket_values() {
         assert_eq!(buckets[0].offset, 17);
     }
 }
+
+#[test]
+fn an_owned_definition_without_an_identifier_names_its_sketch_by_its_owner() {
+    for identity in [
+        DefinitionIdentity::Parsed {
+            schema_id: None,
+            owner_feature_id: Some(40),
+        },
+        DefinitionIdentity::BoundOwner {
+            schema_id: None,
+            owner_feature_id: 40,
+        },
+    ] {
+        let mut scan = crate::test_support::empty_container_scan();
+        let mut source = definition();
+        source.identity = identity;
+        source.offset = 9;
+        scan.features.definitions.push(source);
+        let source = &scan.features.definitions[0];
+        assert_eq!(
+            feature_sketch_record_id_in_scan(&scan, source),
+            "creo:featdefs:sketch#40"
+        );
+        assert_eq!(
+            model_sketch_id(&scan, source)
+                .expect("build the model sketch identity")
+                .as_str(),
+            "creo:model:sketch#40"
+        );
+    }
+}

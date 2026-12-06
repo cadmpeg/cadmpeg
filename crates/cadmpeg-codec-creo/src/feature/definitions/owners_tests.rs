@@ -1138,3 +1138,67 @@ fn segment_rows_expand_compact_slots_and_accept_the_c1_type_wrapper() {
         "the retained body includes the optional type wrapper and row close"
     );
 }
+
+#[test]
+fn a_definition_without_an_identifier_takes_its_owner_from_each_binding() {
+    let section = |definition: &mut FeatureDefinition| {
+        definition.section_3d = Some(FeatureSection3d {
+            sketch_plane_entity_id: Some(249),
+            sketch_plane_flip: None,
+            reference_planes: crate::feature::definitions::ReferencePlanes::Named(Vec::new()),
+            reference_plane_datum_geometry_id: None,
+            orientation: FeatureSectionOrientation::default(),
+            dimension_ids: Vec::new(),
+            offset: 0,
+        });
+    };
+    let mut by_datum = pending_replay(&[]);
+    section(&mut by_datum);
+    let by_datum = bind_definition_owners(
+        vec![by_datum],
+        &[FeatureGeometryTable {
+            feature_id: 247,
+            kind: FeatureGeometryTableKind::DatumIds(Some(vec![249])),
+            count: 1,
+            entity_class: 87,
+            offset: 2,
+        }],
+    )
+    .pop()
+    .expect("definition");
+    let mut by_section = pending_replay(&[]);
+    section(&mut by_section);
+    let operations = [
+        operation(247, Some(FeatureRecipe::ProtrudeRevolve), 10),
+        operation(248, None, 20),
+    ];
+    let by_section = bind_section_owners(vec![by_section], &operations, &[(0, usize::MAX)])
+        .pop()
+        .expect("definition");
+
+    assert_eq!(
+        by_datum.identity,
+        DefinitionIdentity::Parsed {
+            schema_id: None,
+            owner_feature_id: Some(247),
+        }
+    );
+    assert_eq!(
+        by_section.identity,
+        DefinitionIdentity::BoundOwner {
+            schema_id: None,
+            owner_feature_id: 247,
+        }
+    );
+    assert_eq!(by_datum.identity.id(), 247);
+    assert_eq!(by_section.identity.id(), 247);
+    assert_eq!(
+        DefinitionIdentity::Parsed {
+            schema_id: std::num::NonZeroU32::new(917),
+            owner_feature_id: Some(247),
+        }
+        .id(),
+        917
+    );
+    assert_eq!(pending_replay(&[]).identity.id(), 0);
+}
