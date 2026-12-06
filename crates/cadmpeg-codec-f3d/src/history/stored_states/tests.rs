@@ -13,7 +13,7 @@ use crate::history_records::{
     AsmBulletinBoard, AsmDeltaState, AsmEntityChange, AsmEntityChangeKind,
 };
 
-use super::{Ambiguous, Blob, Budget, Read, Want, MAX_STATE_WORK};
+use super::{Ambiguous, Blob, Read, StateReader, Want, MAX_STATE_WORK};
 
 fn state(state_id: i64, changes: Vec<AsmEntityChangeKind>) -> AsmDeltaState {
     AsmDeltaState {
@@ -97,18 +97,14 @@ fn blob(bytes: &[u8]) -> Blob<'_> {
 fn read_head(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
-    budget: &Budget,
+    reader: &StateReader,
 ) -> Result<Result<Read, String>, CodecError> {
-    super::read(
+    reader.read(
         ctx,
         &blob(bytes),
-        &super::HeadBodies {
-            current: &BTreeSet::new(),
-            keys: &BTreeSet::new(),
-        },
         &BTreeSet::new(),
-        &Tolerances::default(),
-        budget,
+        &BTreeSet::new(),
+        &BTreeSet::new(),
         &mut Collected::default(),
     )
 }
@@ -140,8 +136,8 @@ fn read_within(bytes: &[u8], limit: u64) -> Result<Read, String> {
     let mut policy = DecodePolicy::desktop();
     policy.limits.max_retained_bytes = limit;
     crate::test_support::with_decode_policy(&policy, |ctx| {
-        let budget = Budget::new(MAX_STATE_WORK);
-        let read = read_head(ctx, bytes, &budget).expect("no ceiling");
+        let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
+        let read = read_head(ctx, bytes, &reader).expect("no ceiling");
         assert_eq!(ctx.resource_refusal(), None);
         read
     })
@@ -178,8 +174,8 @@ fn a_task_past_the_decode_limits_gives_up_and_leaves_the_decode_unrefused() {
 fn a_head_past_the_retained_allowance_left_is_not_read_and_the_decode_goes_on() {
     let bytes = crate::history::tests::budgets::geometry_history(true);
     let total = retained(|ctx| {
-        let budget = Budget::new(MAX_STATE_WORK);
-        assert!(read_head(ctx, &bytes, &budget).expect("no ceiling").is_ok());
+        let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
+        assert!(read_head(ctx, &bytes, &reader).expect("no ceiling").is_ok());
     });
     assert!(total > 0);
     let short = read_within(&bytes, total - 1).err().unwrap_or_default();
@@ -204,22 +200,19 @@ fn a_want_of_the_head_state_that_keeps_consumed_bodies_is_read() {
         consumed: BTreeSet::from([1]),
     };
     crate::test_support::with_decode_context(|ctx| {
-        let budget = Budget::new(MAX_STATE_WORK);
+        let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
         let mut states = Collected::default();
-        let read = super::read(
-            ctx,
-            &blob,
-            &super::HeadBodies {
-                current: &BTreeSet::new(),
-                keys: &BTreeSet::new(),
-            },
-            &BTreeSet::from([want.clone()]),
-            &Tolerances::default(),
-            &budget,
-            &mut states,
-        )
-        .expect("no ceiling")
-        .expect("history read");
+        let read = reader
+            .read(
+                ctx,
+                &blob,
+                &BTreeSet::new(),
+                &BTreeSet::new(),
+                &BTreeSet::from([want.clone()]),
+                &mut states,
+            )
+            .expect("no ceiling")
+            .expect("history read");
         assert_eq!(read.head, head);
         assert!(matches!(states.0.as_slice(), [(found, Ok(_))] if *found == want));
     });

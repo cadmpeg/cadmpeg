@@ -17,6 +17,7 @@
 //! <!-- /generated: capability alibre -->
 
 mod assembly;
+mod autograph;
 mod container;
 mod coverage;
 mod decode;
@@ -29,6 +30,7 @@ mod history;
 mod loss;
 mod merge;
 mod part21;
+mod selections;
 
 use cadmpeg_container::compound::CompoundPrefixProbe;
 use cadmpeg_core::decode::{DecodeContext, View};
