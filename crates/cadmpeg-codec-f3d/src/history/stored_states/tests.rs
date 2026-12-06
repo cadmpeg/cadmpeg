@@ -269,8 +269,11 @@ fn read_states(
         .read(
             ctx,
             &blob(bytes),
-            current,
-            &BTreeSet::new(),
+            &super::HeadBodies {
+                prefix: "",
+                current,
+                keys: &BTreeSet::new(),
+            },
             wanted,
             &mut states,
         )
@@ -315,8 +318,11 @@ fn each_stored_state_of_a_namespaced_blob_decodes_as_the_model_decode_does() {
                     namespace: Some("source"),
                     ..blob(&bytes)
                 },
-                &current,
-                &BTreeSet::new(),
+                &super::HeadBodies {
+                    prefix: "",
+                    current: &current,
+                    keys: &BTreeSet::new(),
+                },
                 &wanted,
                 &mut states,
             )
