@@ -120,7 +120,7 @@ fn derive_axial(brep: &mut Brep) {
     )
     .unwrap();
     let mut annotations = AnnotationBuilder::new();
-    derive_cylindrical_pcurves(&ctx, brep, &mut annotations)
+    derive_cylindrical_pcurves(&ctx, None, brep, &mut annotations)
         .expect("cylindrical pcurve derivation");
 }
 
