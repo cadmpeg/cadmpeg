@@ -3421,12 +3421,11 @@ fn decode_txt_tag_sketch_text_tail(
 }
 
 /// Read the indexed `textex_tag` tail. The member and alignment fields match
-/// the common text body. The indexed class then writes a fixed 35-byte suffix:
-/// a text-type u32, three fixed u32 values, a zero u32, a two-byte zero run,
-/// two positive f32 scales, and a five-byte zero run before the owning-sketch
-/// reference. The text-type values are the same frame (`0`) and path (`1`)
-/// discriminators used by the legacy class tail. The indexed suffix carries no
-/// neutral anchor or rotation; the source record is retained in full.
+/// the common text body. The indexed class then writes a text-type u32, the
+/// frame (`0`) or path (`1`) discriminator of the legacy class tail. Frame text
+/// can store the legacy 4x4 placement transform next; the fixed suffix of
+/// [`indexed_text_suffix`] follows and closes the record. A record without the
+/// transform carries no neutral anchor or rotation.
 fn decode_indexed_sketch_text_tail(
     payload: &[u8],
     mut cursor: usize,
@@ -3452,11 +3451,10 @@ fn decode_indexed_sketch_text_tail(
         cursor = cursor.checked_add(9)?;
         let text_type = View::u32_le_at(payload, cursor)?;
         let suffix_at = cursor.checked_add(4)?;
-        let (placement, mirrored, owner) = match text_type {
-            0 | 1 if indexed_text_suffix(payload, suffix_at).is_some() => {
-                (None, false, indexed_text_suffix(payload, suffix_at)?)
-            }
-            0 => {
+        let direct = indexed_text_suffix(payload, suffix_at);
+        let (placement, mirrored, owner) = match (text_type, direct) {
+            (0 | 1, Some(owner)) => (None, false, owner),
+            (0, None) => {
                 let mut at = suffix_at;
                 let placement = read_text_placement(payload, &mut at)?;
                 let owner = indexed_text_suffix(payload, at)?;

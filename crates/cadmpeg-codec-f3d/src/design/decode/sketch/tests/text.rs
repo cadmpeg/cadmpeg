@@ -1505,6 +1505,19 @@ fn indexed_frame_text_with_a_mirrored_transform_has_no_placement() {
     let bytes = indexed_sketch_text_record_with_transform(0, mirrored);
     let text = decode_sketch_text_at(&bytes, 3).expect("indexed text with a mirrored transform");
     assert!(text.placement().is_none());
+    assert_eq!(
+        crate::design::decode::sketch::sketch_text_neutral_state(&text),
+        Some(false)
+    );
+    let planar = decode_sketch_text_at(
+        &indexed_sketch_text_record_with_transform(0, TRANSLATED_FRAME),
+        3,
+    )
+    .expect("indexed text with a planar transform");
+    assert_eq!(
+        crate::design::decode::sketch::sketch_text_neutral_state(&planar),
+        Some(true)
+    );
 }
 
 #[test]

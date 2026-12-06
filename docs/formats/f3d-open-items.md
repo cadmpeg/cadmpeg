@@ -403,7 +403,7 @@ The class-290 primary paired with class-261 uses the same six-byte fields on its
 
 **Question.** What selects whether an indexed `textex_tag` frame-text record stores its placement transform?
 
-**Known.** `f3d.md` §3.1 "The indexed Design form of `textex_tag`" places the transform between the text-type discriminator and the u32 `1`. In one sketch, a text whose frame starts at the sketch origin stores none, and a text whose frame starts at `(0, 5)` cm stores a transform with that translation and no rotation. The decoder frames the record by its end: the suffix closes the record either directly after the discriminator or after the transform.
+**Known.** `f3d.md` §3.1 "The indexed Design form of `textex_tag`" places the transform between the text-type discriminator and the u32 `1`. In one sketch, a text whose frame starts at the sketch origin stores none, and a text whose frame starts at `(0, 5)` cm stores a transform with that translation and no rotation. The decoder frames the record by its end: it reads the suffix directly after the discriminator when the suffix closes the record there, and after the transform otherwise.
 
 **Need.** Saves of one indexed text at the origin and away from it, each unrotated and rotated, would show whether the transform follows the placement or another setting.
 
