@@ -76,6 +76,8 @@ Decode refusals report `strict_decode_rejected` at stage `decode`; write refusal
 
 `convert` decodes only as deeply as the output requires: STEP, IGES, and Rhino outputs decode geometry and skip design intent. Pass `--full-decode` (or any `--reject-lossy` flag) to decode the full source.
 
+`convert` checks the document before it writes, but runs only the measurement findings that can be errors (declared-quantity comparisons). Pass `--geometry-findings` to add the orientation, order and closure findings that `cadmpeg check` reports; they are warnings and change neither the output nor the exit status.
+
 ## Inspect, dump, and check
 
 Inspect a container without decoding its model:

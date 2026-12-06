@@ -262,7 +262,7 @@ Writer round-trip tests compare measured geometry via `cadmpeg_measure::test_sup
 
 ## Check findings
 
-`cadmpeg check` (and the check stage of `convert`) adds geometric findings as `warning` (or `info` for `measurement_incomplete`). These findings leave the exit status unchanged and never trigger decoder or export admission routes ([admissibility-routes.md](admissibility-routes.md)):
+`cadmpeg check` adds geometric findings as `warning` (or `info` for `measurement_incomplete`). These findings leave the exit status unchanged and never trigger decoder or export admission routes ([admissibility-routes.md](admissibility-routes.md)), so the check stage of `convert` runs them only under `--geometry-findings`; it always runs the declared-quantity comparisons below:
 
 | Check | Entity | Related | Defect |
 | --- | --- | --- | --- |

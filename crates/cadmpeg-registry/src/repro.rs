@@ -110,6 +110,7 @@ pub fn check(bundle: &Bundle) -> Vec<Finding> {
             &bundle.document,
             None,
             WorkProfile::Desktop,
+            crate::GeometryFindings::All,
         )?;
         ctx.finish_session()?;
         let mut findings = report.findings;

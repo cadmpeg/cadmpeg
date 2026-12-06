@@ -14,13 +14,51 @@ use cadmpeg_ir::{
 };
 use cadmpeg_measure::{MeasureOptions, WorkProfile};
 
+/// The geometry measurement findings a check adds to its report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GeometryFindings {
+    /// Every measurement finding: ring and pcurve order, orientation,
+    /// closure, and the declared-measure comparisons.
+    All,
+    /// Only the declared-measure comparisons, the measurement findings that
+    /// can be errors. The others are warnings or information.
+    Declared,
+}
+
+impl GeometryFindings {
+    /// Whether the check measures `document` at all.
+    fn measures(self, document: &CadIr) -> bool {
+        match self {
+            Self::All => {
+                !document.geometry.faces.is_empty() || !document.geometry.bodies.is_empty()
+            }
+            Self::Declared => !document.model.declared_measures.is_empty(),
+        }
+    }
+
+    /// The findings of one measurement pass over `document` in `ctx`.
+    fn run(
+        self,
+        ctx: &DecodeContext<'_>,
+        document: &CadIr,
+        options: MeasureOptions,
+    ) -> Result<Vec<Finding>, CodecError> {
+        match self {
+            Self::All => cadmpeg_measure::check_findings(ctx, document, options),
+            Self::Declared => cadmpeg_measure::declared_findings(ctx, document, options),
+        }
+    }
+}
+
 /// Compose every validator used by document checks under the caller's session.
+/// `geometry` selects the measurement findings the report holds.
 pub fn check_with_context(
     ctx: &DecodeContext<'_>,
     inputs: &InputCatalog,
     document: &CadIr,
     source: Option<&SourceFidelity>,
     work: WorkProfile,
+    geometry: GeometryFindings,
 ) -> Result<ValidationReport, CodecError> {
     let options = MeasureOptions {
         work,
@@ -30,7 +68,7 @@ pub fn check_with_context(
         .descriptors()
         .filter_map(|descriptor| descriptor.codec())
         .any(|codec| document.native.namespace(codec.id().as_str()).is_some());
-    let has_measure = !document.geometry.faces.is_empty() || !document.geometry.bodies.is_empty();
+    let has_measure = geometry.measures(document);
     let run_parallel = has_native || has_measure;
     if !run_parallel {
         let mut report = match source {
@@ -42,7 +80,7 @@ pub fn check_with_context(
             .extend(validate_native(ctx, inputs, document, source)?);
         report
             .findings
-            .extend(cadmpeg_measure::check_findings(ctx, document, options)?);
+            .extend(geometry.run(ctx, document, options)?);
         return Ok(report);
     }
 
@@ -68,7 +106,7 @@ pub fn check_with_context(
             scope.spawn(move || {
                 let arena = DecodeArena::new();
                 let local_ctx = cp.resume(&arena);
-                let res = cadmpeg_measure::check_findings(&local_ctx, document, options);
+                let res = geometry.run(&local_ctx, document, options);
                 (res, local_ctx.take_trace())
             })
         });
@@ -107,15 +145,10 @@ pub fn check_with_context(
         Some(Some((Ok(findings), trace))) if ctx.accept_trace(&trace) => {
             report.findings.extend(findings);
         }
-        Some(_) => {
+        Some(_) | None => {
             report
                 .findings
-                .extend(cadmpeg_measure::check_findings(ctx, document, options)?);
-        }
-        None => {
-            report
-                .findings
-                .extend(cadmpeg_measure::check_findings(ctx, document, options)?);
+                .extend(geometry.run(ctx, document, options)?);
         }
     }
     Ok(report)
