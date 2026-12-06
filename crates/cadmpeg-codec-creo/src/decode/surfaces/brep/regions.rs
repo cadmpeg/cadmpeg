@@ -272,15 +272,7 @@ fn outer_region(
     let edge_curves: Vec<_> = lp
         .half_edges()
         .iter()
-        .map(|half_edge| {
-            exactly_one(evidence.model_curves.iter().filter(|curve| {
-                crate::identity::matches_numbered_identity(
-                    curve.id.as_str(),
-                    "creo:visibgeom:curve#",
-                    half_edge.curve_id,
-                )
-            }))
-        })
+        .map(|half_edge| evidence.model_curve(half_edge.curve_id))
         .collect::<Option<_>>()?;
     let mut arcs = Vec::new();
     for (index, curve) in edge_curves.iter().enumerate() {

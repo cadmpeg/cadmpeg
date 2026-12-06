@@ -7,7 +7,7 @@ use cadmpeg_core::serde_erase::json;
 fn failing_cube() -> (CadIr, crate::report::check::Finding) {
     let mut document = crate::examples::unit_cube().unwrap();
     document.geometry.points[0].set_position(Point3::new(50.0, 0.0, 0.0).try_into().unwrap());
-    let finding = crate::validate_neutral(&document, Vec::new())
+    let finding = crate::validate_neutral(&document)
         .unwrap()
         .findings
         .into_iter()
@@ -26,7 +26,7 @@ fn repro_closes_edge_and_shell_context_and_round_trips_document() {
     assert_eq!(bundle.document.geometry.edges.len(), 12);
     assert_eq!(bundle.document.geometry.vertices.len(), 8);
     assert_eq!(bundle.document.geometry.points.len(), 8);
-    let report = crate::validate_neutral(&bundle.document, Vec::new()).unwrap();
+    let report = crate::validate_neutral(&bundle.document).unwrap();
     assert!(report
         .findings
         .iter()
@@ -275,7 +275,7 @@ fn repro_display_name_equal_to_a_geometry_tag_is_redacted() {
         bundle.document.geometry.bodies[0].name.as_deref(),
         Some("line")
     );
-    assert!(crate::validate_neutral(&bundle.document, Vec::new())
+    assert!(crate::validate_neutral(&bundle.document)
         .unwrap()
         .findings
         .iter()
@@ -345,7 +345,7 @@ fn repro_closure_stops_before_a_sibling_body_with_a_shared_surface() {
     assert_eq!(bundle.document.geometry.bodies.len(), 1);
     assert_eq!(bundle.document.geometry.faces.len(), 6);
     assert_eq!(bundle.document.geometry.shells.len(), 1);
-    assert!(crate::validate_neutral(&bundle.document, Vec::new())
+    assert!(crate::validate_neutral(&bundle.document)
         .unwrap()
         .findings
         .iter()

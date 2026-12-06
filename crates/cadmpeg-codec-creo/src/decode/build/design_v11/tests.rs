@@ -82,7 +82,7 @@ fn project_model(
         )
     })
     .expect("projection");
-    let findings = cadmpeg_ir::validate::validate_neutral(&ir, Vec::new())
+    let findings = cadmpeg_ir::validate::validate_neutral(&ir)
         .expect("validation")
         .findings
         .into_iter()
@@ -204,6 +204,7 @@ fn the_one_feature_that_consumes_a_section_owns_it() {
     let sketch = SketchId::mint("creo:model:sketch#917").expect("sketch id");
     let unlisted = FeatureId::mint("creo:model:sketch_feature#917").expect("feature id");
     let extrude = Operation::Extrude(Extrude {
+        measured_from_section: false,
         profile: Profile::Sketch(sketch.clone()),
         travel: Travel::Unread,
         extent: None,
@@ -458,6 +459,30 @@ fn a_kind_with_no_typed_form_for_what_is_read_keeps_its_family() {
     }
 }
 
+#[test]
+fn unread_extrusion_direction_names_its_feature_in_a_loss() {
+    use crate::decode::operation::{Effect, Extrude, Profile, Travel};
+    let extrude = Operation::Extrude(Extrude {
+        measured_from_section: false,
+        profile: Profile::Unread,
+        travel: Travel::Unread,
+        extent: None,
+        effect: Effect::Unread,
+        solid: None,
+    });
+    let (ir, losses) = project_model(vec![record(40, extrude)], Vec::new());
+    let note = losses
+        .iter()
+        .find(|loss| loss.code == crate::loss::CreoLossCode::ExtrudeDirectionUnresolved.kind())
+        .expect("direction loss");
+    assert!(note.message.contains(ir.design.features[0].id.as_str()));
+    let start = losses
+        .iter()
+        .find(|loss| loss.code == crate::loss::CreoLossCode::ExtrudeStartUnresolved.kind())
+        .expect("start loss");
+    assert!(start.message.contains(ir.design.features[0].id.as_str()));
+}
+
 fn literal<T>(value: T) -> cadmpeg_ir::design::dimension::Dimension<T> {
     cadmpeg_ir::design::dimension::Dimension::Literal(value)
 }
@@ -540,7 +565,7 @@ fn fixture_decodes_state_a_scope_that_passes_the_design_checks() {
                 sketch.id
             );
         }
-        let findings = cadmpeg_ir::validate::validate_neutral(ir, Vec::new())
+        let findings = cadmpeg_ir::validate::validate_neutral(ir)
             .expect("validation")
             .findings
             .into_iter()
@@ -567,6 +592,7 @@ fn the_boolean_the_decoder_infers_and_the_order_it_infers_are_marked() {
     use crate::decode::operation::{Effect, Extrude, Profile, Revolve, Travel};
     let extrude = |effect| {
         Operation::Extrude(Extrude {
+            measured_from_section: false,
             profile: Profile::Unread,
             travel: Travel::Unread,
             extent: None,
@@ -605,14 +631,13 @@ fn the_boolean_the_decoder_infers_and_the_order_it_infers_are_marked() {
         let mut annotations = AnnotationBuilder::new();
         mark_inferred(scan, &carriers, &ir, &mut annotations).expect("marks");
         let annotations = annotations.build();
-        let unresolved =
-            cadmpeg_ir::validate::validate_neutral_with_annotations(&ir, &annotations, Vec::new())
-                .expect("validation")
-                .findings
-                .into_iter()
-                .filter(|finding| finding.check == Check::Annotations)
-                .map(|finding| finding.message)
-                .collect::<Vec<_>>();
+        let unresolved = cadmpeg_ir::validate::validate_neutral_with_annotations(&ir, &annotations)
+            .expect("validation")
+            .findings
+            .into_iter()
+            .filter(|finding| finding.check == Check::Annotations)
+            .map(|finding| finding.message)
+            .collect::<Vec<_>>();
         assert!(unresolved.is_empty(), "{unresolved:?}");
         annotations
             .exactness()

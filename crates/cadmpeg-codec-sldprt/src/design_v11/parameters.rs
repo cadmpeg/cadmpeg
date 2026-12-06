@@ -82,7 +82,7 @@ use crate::history::parameters::{
 use crate::history::project::{
     neutral_feature_id, neutral_parameter_id, projected_parameter_names,
 };
-use crate::loss::{NamedCount, SldprtLossCode};
+use crate::loss::{NamedCount, SldprtLossCode, NAMED_INSTANCES_PER_NOTE};
 use crate::records::{
     ArchiveParameterClass, Feature, FeatureContent, FeatureHistory, FeatureInputLane,
     FeatureInputScalarRole, HistoryFeatures,
@@ -746,6 +746,7 @@ pub(super) struct Entries<'a> {
     /// The kind of each parameter before an operand binds it, and its value
     /// where it is a number.
     held: HashMap<ParameterId, (ValueKind, Option<f64>)>,
+    pub(super) length_unit: Option<UnitSymbol>,
     /// Dimensions seen only in another configuration have no active value.
     configuration_only: HashSet<ParameterId>,
 }
@@ -784,6 +785,7 @@ impl<'a> Entries<'a> {
             by_owner,
             ids,
             held: HashMap::new(),
+            length_unit: None,
             configuration_only: HashSet::new(),
         })
     }
@@ -840,6 +842,7 @@ impl<'a> Entries<'a> {
 
     /// Read each parameter from `readings`, which hold what no operand states.
     pub(super) fn hold(&mut self, readings: &Readings<'_>) {
+        self.length_unit = readings.length_unit;
         let aliases = Aliases::new(&self.list);
         let held = self.list.iter().map(|entry| {
             let reading = read(entry, &aliases, readings, None);
@@ -870,8 +873,8 @@ impl<'a> Entries<'a> {
             .iter()
             .map(|parameter| &parameter.id)
             .collect::<HashSet<_>>();
-        let mut nodes = NamedCount::default();
-        let mut under = NamedCount::default();
+        let mut nodes = Vec::new();
+        let mut under = Vec::new();
         for outside in self
             .outside
             .iter()
@@ -885,22 +888,24 @@ impl<'a> Entries<'a> {
             named.push(outside.id.as_str());
         }
         let mut notes = Vec::new();
-        if !nodes.is_empty() {
+        for names in nodes.chunks(NAMED_INSTANCES_PER_NOTE) {
             notes.push(
                 SldprtLossCode::DesignParameterOwnerOutsideTimeline.note(format!(
                     "{} model parameters whose owner is a feature-tree node outside the timeline \
-                 state no design parameter: {nodes}",
-                    nodes.count()
+                 state no design parameter: {}",
+                    names.len(),
+                    names.join(", ")
                 )),
             );
         }
-        if !under.is_empty() {
+        for names in under.chunks(NAMED_INSTANCES_PER_NOTE) {
             notes.push(
                 SldprtLossCode::DesignParameterOwnerOutsideTimeline.note(format!(
                     "{} model parameters whose owner is a feature under a feature-tree node \
                  outside the timeline state no design parameter: no design feature states \
-                 their owner: {under}",
-                    under.count()
+                 their owner: {}",
+                    names.len(),
+                    names.join(", ")
                 )),
             );
         }
@@ -999,7 +1004,9 @@ impl<'a> Entries<'a> {
         let mut assumed = NamedCount::default();
         let mut decided = NamedCount::default();
         let mut configuration_only = NamedCount::default();
-        let mut unvalued = Unvalued::ALL.map(|reason| (reason, NamedCount::default()));
+        let mut unread_added = Vec::new();
+        let mut untyped_values = Vec::new();
+        let mut unvalued = Unvalued::ALL.map(|reason| (reason, Vec::new()));
         let parameters = self
             .list
             .iter()
@@ -1014,7 +1021,14 @@ impl<'a> Entries<'a> {
                 if reading.decided {
                     decided.push(entry.id.as_str());
                 }
-                if let Some((_, named)) = unvalued
+                if matches!(&reading.kind, ValueKind::Native(kind) if kind.as_str() == UNREAD_KIND)
+                    && reading.value.is_some()
+                {
+                    untyped_values.push(entry.id.as_str());
+                }
+                if entry.added && reading.value.is_none() {
+                    unread_added.push(entry.id.as_str());
+                } else if let Some((_, named)) = unvalued
                     .iter_mut()
                     .find(|(reason, _)| Some(*reason) == reading.unvalued)
                 {
@@ -1035,6 +1049,20 @@ impl<'a> Entries<'a> {
             })
             .collect();
         let mut losses = Vec::new();
+        for names in unread_added.chunks(NAMED_INSTANCES_PER_NOTE) {
+            losses.push(SldprtLossCode::DesignParameterValueUnread.note(format!(
+                "{} parameters have no readable source value: {}",
+                names.len(),
+                names.join(", ")
+            )));
+        }
+        for names in untyped_values.chunks(NAMED_INSTANCES_PER_NOTE) {
+            losses.push(SldprtLossCode::DesignParameterValueUnread.note(format!(
+                "{} parameters retain a source number whose dimension kind is unread: {}",
+                names.len(),
+                names.join(", ")
+            )));
+        }
         if !configuration_only.is_empty() {
             losses.push(SldprtLossCode::DesignParameterValueUnread.note(format!(
                 "{} parameters are stated only by other configuration lanes; their active values and definitions are unread: {configuration_only}",
@@ -1066,15 +1094,24 @@ impl<'a> Entries<'a> {
                 decided.count()
             )));
         }
-        let unvalued = unvalued
-            .into_iter()
-            .filter(|(_, named)| !named.is_empty())
-            .map(|(reason, named)| format!("{} {} ({named})", named.count(), reason.why()))
-            .collect::<Vec<_>>();
-        if !unvalued.is_empty() {
+        let max_unvalued = unvalued
+            .iter()
+            .map(|(_, names)| names.len())
+            .max()
+            .unwrap_or(0);
+        for start in (0..max_unvalued).step_by(NAMED_INSTANCES_PER_NOTE) {
+            let groups = unvalued
+                .iter()
+                .filter_map(|(reason, names)| {
+                    let chunk =
+                        names.get(start..names.len().min(start + NAMED_INSTANCES_PER_NOTE))?;
+                    (!chunk.is_empty())
+                        .then(|| format!("{} {} ({})", chunk.len(), reason.why(), chunk.join(", ")))
+                })
+                .collect::<Vec<_>>();
             losses.push(SldprtLossCode::DesignParameterValueUnread.note(format!(
                 "Parameters whose dimension text is a bare number hold no value: {}",
-                unvalued.join("; ")
+                groups.join("; ")
             )));
         }
         (parameters, losses, as_text)
@@ -1556,6 +1593,21 @@ fn added(entry: &Entry<'_>, readings: &Readings<'_>) -> Reading {
                 Some((ValueKind::Integer, ParameterValue::Integer(integer)))
             }
             value => cache(value),
+        })
+        .or_else(|| {
+            let Typed {
+                kind,
+                value: Some(value),
+                assumed: from_lane,
+            } = readings
+                .decoded
+                .dimension(&entry.id, name, None, readings.length_unit, None)
+                .ok()??
+            else {
+                return None;
+            };
+            assumed = from_lane;
+            Some((kind, value))
         });
     let unread = || Expression::Source {
         dialect: ExpressionDialect::SolidWorks,
@@ -2018,6 +2070,28 @@ fn source_tokens(
     owner: Option<&FeatureId>,
     aliases: &Aliases,
 ) -> Vec<ExpressionToken<ParameterRef>> {
+    // A plain phrase is not an expression merely because one word happens
+    // to be another parameter's name. A whole bare name can still be a link.
+    if is_text(text) {
+        let name = text.trim();
+        let Some(parameter) = aliases.resolve(name, owner) else {
+            return vec![ExpressionToken::Text(text.to_owned())];
+        };
+        let start = text.len() - text.trim_start().len();
+        let end = start + name.len();
+        let mut tokens = Vec::new();
+        if start != 0 {
+            tokens.push(ExpressionToken::Text(text[..start].to_owned()));
+        }
+        tokens.push(ExpressionToken::Reference(ParameterRef {
+            target: RefTarget::Parameter(parameter.clone()),
+            through: None,
+        }));
+        if end != text.len() {
+            tokens.push(ExpressionToken::Text(text[end..].to_owned()));
+        }
+        return tokens;
+    }
     let mut tokens = Vec::new();
     let mut cursor = 0;
     for identifier in expression_identifier_tokens(text).unwrap_or_default() {

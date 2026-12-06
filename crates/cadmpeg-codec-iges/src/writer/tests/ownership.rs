@@ -203,9 +203,7 @@ fn face_owned_support_surface_remains_available_to_its_owner() {
             .geometry_role,
         Some(SourceGeometryRole::Support)
     );
-    assert!(cadmpeg_ir::validate_neutral(result.ir(), Vec::new())
-        .unwrap()
-        .is_ok());
+    assert!(cadmpeg_ir::validate_neutral(result.ir()).unwrap().is_ok());
 }
 
 /// A physically dependent entity is valid only under a written parent, so a
