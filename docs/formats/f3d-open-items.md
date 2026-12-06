@@ -2368,7 +2368,7 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Conflict.** None.
 
-### DR-1095. Third and fourth flags of the compact owned expression trailer
+### DR-1164. Third and fourth flags of the compact owned expression trailer
 
 **Question.** What do the third flag and the fourth flag of the compact owned expression trailer state?
 
