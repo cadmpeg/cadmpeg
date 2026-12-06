@@ -6,16 +6,17 @@
 //! [`Patch`] keeps the units of the last decoded record table, which give
 //! the rows of the next graph and the row of the last graph that each row
 //! is ([`StreamUnits`]). It keeps the retention graph that the rows of the
-//! last graph span, and the charges that serializing their native records
-//! made. A row of the next graph that is a row of the last graph keeps that
-//! row's edges of the retention graph and its charges. Only the other rows
-//! are linked into the retention graph and serialized.
+//! last graph span, and what id qualification and the native-record
+//! charges made of its kept rows. A row of the next graph that is a row of
+//! the last graph keeps that row's edges of the retention graph, its
+//! qualified row and its charges. Only the other rows are linked into the
+//! retention graph, qualified and serialized.
 
 use std::rc::Rc;
 
 use cadmpeg_asm::brep::units::{Origins, StreamUnits, NEW};
 use cadmpeg_asm::brep::AsmBrep;
-use cadmpeg_core::decode::{DecodeContext, DecodeTrace};
+use cadmpeg_core::decode::{id_from_index, index_from_u32, DecodeContext, DecodeTrace};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, SourceAttribute};
 use cadmpeg_ir::document::CadIr;
@@ -69,40 +70,52 @@ fn within<R>(
     }
 }
 
+/// An edge of the retention graph: from a node to a node it depends on.
+type Link = (u32, u32);
+
+/// The edge from `source` to `target`, nodes of a [`Graph`].
+fn edge(source: usize, target: usize) -> Result<Link, CodecError> {
+    id_from_index(source)
+        .zip(id_from_index(target))
+        .ok_or_else(|| CodecError::malformed("an F3D retention graph holds too many ids"))
+}
+
 /// The ids of the graphs of a walk, and, of the last decoded graph, the ids
 /// each one depends on, as [`Brep::retain_bodies`] links them.
 #[derive(Default)]
 #[cfg_attr(test, derive(Clone))]
 struct Graph {
-    nodes: FastMap<Box<str>, usize>,
+    nodes: FastMap<Box<str>, u32>,
     /// The nodes each node depends on, once for each row that links them.
-    out: Vec<Vec<usize>>,
+    out: Vec<Vec<u32>>,
 }
 
 impl Graph {
-    fn node(&mut self, id: &str) -> usize {
+    fn node(&mut self, id: &str) -> Result<usize, CodecError> {
         if let Some(&node) = self.nodes.get(id) {
-            return node;
+            return Ok(index_from_u32(node));
         }
         let node = self.out.len();
-        self.nodes.insert(id.into(), node);
+        let at = id_from_index(node)
+            .ok_or_else(|| CodecError::malformed("an F3D retention graph holds too many ids"))?;
+        self.nodes.insert(id.into(), at);
         self.out.push(Vec::new());
-        node
+        Ok(node)
     }
 
     fn find(&self, id: &str) -> Option<usize> {
-        self.nodes.get(id).copied()
+        self.nodes.get(id).copied().map(index_from_u32)
     }
 
-    fn link(&mut self, edges: &[(usize, usize)]) {
+    fn link(&mut self, edges: &[Link]) {
         for &(source, target) in edges {
-            self.out[source].push(target);
+            self.out[index_from_u32(source)].push(target);
         }
     }
 
-    fn unlink(&mut self, edges: &[(usize, usize)]) {
+    fn unlink(&mut self, edges: &[Link]) {
         for &(source, target) in edges {
-            let out = &mut self.out[source];
+            let out = &mut self.out[index_from_u32(source)];
             if let Some(at) = out.iter().position(|node| *node == target) {
                 out.swap_remove(at);
             }
@@ -120,7 +133,7 @@ impl Graph {
             }
         }
         while let Some(node) = pending.pop() {
-            for &adjacent in &self.out[node] {
+            for adjacent in self.out[node].iter().copied().map(index_from_u32) {
                 if !visited[adjacent] {
                     visited[adjacent] = true;
                     pending.push(adjacent);
@@ -139,11 +152,11 @@ fn depends(
     source: usize,
     owner: &str,
     row: &impl RewriteIdentities,
-    edges: &mut Vec<(usize, usize)>,
+    edges: &mut Vec<Link>,
 ) -> Result<(), CodecError> {
     row.visit_identity_references(ctx, &mut |target| {
         if owner != target {
-            edges.push((source, graph.node(target)));
+            edges.push(edge(source, graph.node(target)?)?);
         }
         Ok(())
     })
@@ -167,7 +180,7 @@ trait Row: Clone + RewriteIdentities {
         _ctx: &DecodeContext<'_>,
         _graph: &mut Graph,
         _key: usize,
-        _edges: &mut Vec<(usize, usize)>,
+        _edges: &mut Vec<Link>,
     ) -> Result<(), CodecError> {
         Ok(())
     }
@@ -185,10 +198,10 @@ macro_rules! entity_rows {
                 ctx: &DecodeContext<'_>,
                 graph: &mut Graph,
                 key: usize,
-                edges: &mut Vec<(usize, usize)>,
+                edges: &mut Vec<Link>,
             ) -> Result<(), CodecError> {
                 depends(ctx, graph, key, self.id.as_str(), self, edges)?;
-                $(edges.push((graph.node(self.$parent.as_str()), key));)?
+                $(edges.push(edge(graph.node(self.$parent.as_str())?, key)?);)?
                 Ok(())
             }
         }
@@ -211,7 +224,7 @@ macro_rules! native_rows {
                 ctx: &DecodeContext<'_>,
                 graph: &mut Graph,
                 key: usize,
-                edges: &mut Vec<(usize, usize)>,
+                edges: &mut Vec<Link>,
             ) -> Result<(), CodecError> {
                 depends(ctx, graph, key, self.$owner.as_str(), self, edges)
             }
@@ -241,7 +254,7 @@ macro_rules! procedural_rows {
                 ctx: &DecodeContext<'_>,
                 graph: &mut Graph,
                 key: usize,
-                edges: &mut Vec<(usize, usize)>,
+                edges: &mut Vec<Link>,
             ) -> Result<(), CodecError> {
                 depends(ctx, graph, key, self.0.as_str(), &self.1, edges)
             }
@@ -266,7 +279,7 @@ impl Row for UnknownRecord {
         ctx: &DecodeContext<'_>,
         graph: &mut Graph,
         key: usize,
-        edges: &mut Vec<(usize, usize)>,
+        edges: &mut Vec<Link>,
     ) -> Result<(), CodecError> {
         depends(ctx, graph, key, self.id().as_str(), self, edges)
     }
@@ -312,8 +325,10 @@ fn target_id(target: &AttributeTarget) -> Option<&str> {
 struct Arena {
     /// The node of the key of each row; [`NONE`] where the row has no key.
     keys: Vec<usize>,
-    /// The edges of the retention graph that each row adds.
-    edges: Vec<Box<[(usize, usize)]>>,
+    /// The edges of the retention graph that the rows add, row by row.
+    edges: Vec<Link>,
+    /// The end in `edges` of the edges of each row.
+    ends: Vec<u32>,
     /// The position of each row among the kept rows; [`NONE`] for a row
     /// that retention drops.
     kept: Vec<usize>,
@@ -324,7 +339,8 @@ struct Arena {
 /// How the rows of an arena of a graph match those of the last graph.
 struct Matches {
     keys: Vec<usize>,
-    edges: Vec<Box<[(usize, usize)]>>,
+    edges: Vec<Link>,
+    ends: Vec<u32>,
     /// The row of the last graph that each row is; [`NONE`] where none is.
     equal: Vec<usize>,
     subsets: Vec<bool>,
@@ -342,6 +358,14 @@ struct Kept {
 }
 
 impl Arena {
+    /// The edges that the row `row` adds.
+    fn edges(&self, row: usize) -> &[Link] {
+        let start = row
+            .checked_sub(1)
+            .map_or(0, |before| index_from_u32(self.ends[before]));
+        &self.edges[start..index_from_u32(self.ends[row])]
+    }
+
     /// Matches `rows` to the rows of the last graph that `origins` names.
     /// Links the edges of each other row into `graph`, and unlinks those of
     /// each row of the last graph that no row is.
@@ -356,8 +380,11 @@ impl Arena {
         if origins.is_some_and(|origins| origins.len() != rows.len()) {
             return Err(mismatch());
         }
+        let too_many = || CodecError::malformed("an F3D retention graph holds too many edges");
         let mut keys = Vec::with_capacity(rows.len());
-        let mut edges = Vec::with_capacity(rows.len());
+        let mut edges = Vec::with_capacity(self.edges.len());
+        let mut ends = Vec::with_capacity(rows.len());
+        let mut added = Vec::new();
         let mut equal = Vec::with_capacity(rows.len());
         let mut subsets = Vec::with_capacity(rows.len());
         let mut reused = vec![false; self.keys.len()];
@@ -368,14 +395,14 @@ impl Arena {
             };
             if origin == NONE {
                 let key = match row.key() {
-                    Some(id) => graph.node(id),
+                    Some(id) => graph.node(id)?,
                     None => NONE,
                 };
-                let mut added = Vec::new();
+                added.clear();
                 row.edges(ctx, graph, key, &mut added)?;
                 graph.link(&added);
                 keys.push(key);
-                edges.push(added.into_boxed_slice());
+                edges.extend_from_slice(&added);
                 subsets.push(row.subset());
             } else {
                 if reused.get(origin).is_none_or(|reused| *reused) {
@@ -383,19 +410,21 @@ impl Arena {
                 }
                 reused[origin] = true;
                 keys.push(self.keys[origin]);
-                edges.push(std::mem::take(&mut self.edges[origin]));
+                edges.extend_from_slice(self.edges(origin));
                 subsets.push(self.subsets[origin]);
             }
+            ends.push(id_from_index(edges.len()).ok_or_else(too_many)?);
             equal.push(origin);
         }
         for (before, reused) in reused.into_iter().enumerate() {
             if !reused {
-                graph.unlink(&self.edges[before]);
+                graph.unlink(self.edges(before));
             }
         }
         Ok(Matches {
             keys,
             edges,
+            ends,
             equal,
             subsets,
         })
@@ -425,6 +454,7 @@ impl Arena {
         *self = Self {
             keys: matches.keys,
             edges: matches.edges,
+            ends: matches.ends,
             kept: kept.at,
             subsets: matches.subsets,
         };
@@ -516,17 +546,29 @@ impl<'q> Qualify<'q> {
     }
 }
 
-/// The kept rows of an arena of a graph, qualified.
+/// The kept rows of an arena of the last graph, qualified.
+type Qualified<T> = Vec<Option<T>>;
+
+/// The kept rows of an arena of a graph, qualified, with the kept rows of
+/// the last graph that they reuse taken from `last`.
 fn qualified<T: Row>(
     ctx: &DecodeContext<'_>,
     qualify: &mut Qualify<'_>,
     rows: &[T],
     kept: &Kept,
+    last: &mut Qualified<T>,
 ) -> Result<Vec<T>, CodecError> {
     let mut out = Vec::with_capacity(kept.rows.len());
     within(ctx, &ASM_ROW, || {
-        for &row in &kept.rows {
-            out.push(qualify.row(ctx, rows[row].clone())?);
+        for (&row, &reused) in kept.rows.iter().zip(&kept.reused) {
+            let reused = match reused {
+                NONE => None,
+                reused => last.get_mut(reused).and_then(Option::take),
+            };
+            out.push(match reused {
+                Some(row) => row,
+                None => qualify.row(ctx, rows[row].clone())?,
+            });
         }
         Ok(())
     })?;
@@ -667,8 +709,8 @@ fn all(here: usize, there: usize) -> Candidates {
 
 macro_rules! patch {
     (
-        entities { $($entity:ident,)* }
-        procedurals { $($procedural:ident,)* }
+        entities { $($entity:ident: $entity_type:ty,)* }
+        procedurals { $($procedural:ident: $procedural_type:ty,)* }
         natives { $($native:ident,)* }
     ) => {
         /// What each arena of the last decoded graph leaves for the next.
@@ -682,11 +724,16 @@ macro_rules! patch {
             attributes: Arena,
         }
 
-        /// The charges of the kept native rows of the last graph.
+        /// The kept rows of each entity, procedural and unknown arena of
+        /// the last graph, qualified, and the charges of its native rows.
+        /// It holds no rows where qualification keeps each id.
         #[derive(Default)]
         #[cfg_attr(test, derive(Clone))]
         struct Outputs {
+            $($entity: Qualified<$entity_type>,)*
+            $($procedural: Qualified<$procedural_type>,)*
             $($native: Charges,)*
+            unknowns: Qualified<UnknownRecord>,
         }
 
         /// The matches of each arena of a graph.
@@ -752,8 +799,9 @@ macro_rules! patch {
 
         impl Outputs {
             /// The kept rows of `asm`, qualified, with the charges of its
-            /// native rows made, and the charges that the next graph may
-            /// reuse.
+            /// native rows made, and the charges and the qualified rows that
+            /// the next graph may reuse. Where qualification keeps each id,
+            /// the next graph takes its kept rows from its own graph.
             fn next(
                 &mut self,
                 ctx: &DecodeContext<'_>,
@@ -761,27 +809,50 @@ macro_rules! patch {
                 asm: &AsmBrep,
                 kept: &AllKept,
             ) -> Result<(AsmBrep, Outputs), CodecError> {
-                $(let $entity = qualified(ctx, qualify, &asm.$entity, &kept.$entity)?;)*
-                $(let $procedural = qualified(ctx, qualify, &asm.$procedural, &kept.$procedural)?;)*
-                let unknowns = qualified(ctx, qualify, &asm.unknowns, &kept.unknowns)?;
+                $(let $entity = qualified(ctx, qualify, &asm.$entity, &kept.$entity, &mut self.$entity)?;)*
+                $(let $procedural = qualified(ctx, qualify, &asm.$procedural, &kept.$procedural, &mut self.$procedural)?;)*
+                let unknowns = qualified(ctx, qualify, &asm.unknowns, &kept.unknowns, &mut self.unknowns)?;
                 $(let $native = charge_native(ctx, qualify, stringify!($native), &asm.$native, &kept.$native, &mut self.$native)?;)*
+                if qualify.map.is_none() {
+                    let graph = AsmBrep {
+                        $($entity,)*
+                        $($procedural,)*
+                        unknowns,
+                        ..AsmBrep::default()
+                    };
+                    let next = Outputs {
+                        $($native,)*
+                        ..Outputs::default()
+                    };
+                    return Ok((graph, next));
+                }
                 let graph = AsmBrep {
-                    $($entity,)*
-                    $($procedural,)*
-                    unknowns,
+                    $($entity: $entity.clone(),)*
+                    $($procedural: $procedural.clone(),)*
+                    unknowns: unknowns.clone(),
                     ..AsmBrep::default()
                 };
-                Ok((graph, Outputs { $($native,)* }))
+                let next = Outputs {
+                    $($entity: $entity.into_iter().map(Some).collect(),)*
+                    $($procedural: $procedural.into_iter().map(Some).collect(),)*
+                    $($native,)*
+                    unknowns: unknowns.into_iter().map(Some).collect(),
+                };
+                Ok((graph, next))
             }
         }
     };
 }
 patch!(
     entities {
-        bodies, regions, shells, faces, loops, coedges, edges, vertices, points, surfaces, curves,
-        pcurves,
+        bodies: Body, regions: Region, shells: Shell, faces: Face, loops: Loop,
+        coedges: Coedge, edges: Edge, vertices: Vertex, points: Point, surfaces: Surface,
+        curves: Curve, pcurves: Pcurve,
     }
-    procedurals { procedural_surfaces, procedural_curves, }
+    procedurals {
+        procedural_surfaces: (SurfaceId, ProceduralSurface),
+        procedural_curves: (CurveId, ProceduralCurve),
+    }
     natives {
         edge_continuities, edge_ownerships, vertex_ownerships, face_sidedness, face_native_keys,
         tolerant_vertex_tails, tolerant_edge_tails, tolerant_coedge_parameters,
@@ -819,17 +890,17 @@ pub(super) struct Patched {
 }
 
 impl Patch {
-    /// The records of `brep` that the bodies `selected` reach, with the ids
+    /// The records of `asm` that the bodies `selected` reach, with the ids
     /// of the model blob where `namespace` qualifies them, as
     /// [`super::StateDecoder::fresh`] gives them, numbered `sequence`.
-    /// `origins` names the row of the last graph that each row of `brep`
+    /// `origins` names the row of the last graph that each row of `asm`
     /// is; with none, no row is one. The patch is left for [`Patch::commit`]
     /// or to be dropped.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn records(
         &mut self,
         ctx: &DecodeContext<'_>,
-        brep: &Brep,
+        asm: &AsmBrep,
         origins: Option<&Origins>,
         selected: &[BodyId],
         namespace: Option<&str>,
@@ -838,7 +909,6 @@ impl Patch {
     ) -> Result<Patched, CodecError> {
         let mut qualify = Qualify::new(namespace)
             .map_err(|()| CodecError::malformed("an F3D blob namespace does not qualify ids"))?;
-        let asm = &brep.asm;
         let matches = self.arenas.matches(ctx, &mut self.graph, asm, origins)?;
         let native = asm
             .body_native_keys
@@ -852,7 +922,7 @@ impl Patch {
                 .map(|body| body.id.as_str())
                 .filter(|body| !native.contains(body)),
         ) {
-            seeds.push(self.graph.node(body));
+            seeds.push(self.graph.node(body)?);
         }
         let visited = self.graph.reach(&seeds);
         let keeps = |id: &str| {
@@ -864,7 +934,7 @@ impl Patch {
 
         let (mut graph, outputs) = self.outputs.next(ctx, &mut qualify, asm, &kept)?;
         let attributes = kept.attributes.rows.len();
-        Self::check_links(ctx, &mut qualify, brep, &kept)?;
+        Self::check_links(ctx, &mut qualify, asm, &kept)?;
         within(ctx, &ASM_ROW, || {
             for record in &asm.annotation_records {
                 if keeps(record.id.as_str()) {
@@ -923,11 +993,11 @@ impl Patch {
         })
     }
 
-    /// Keeps the rows of `brep` and what `patched` made of them for the
+    /// Keeps the rows of `asm` and what `patched` made of them for the
     /// next graph.
-    pub(super) fn commit(&mut self, brep: Brep, patched: Patched) -> StateRecords {
+    pub(super) fn commit(&mut self, asm: AsmBrep, patched: Patched) -> StateRecords {
         self.arenas.commit(patched.matches, patched.kept);
-        self.units.keep(brep.asm);
+        self.units.keep(asm);
         self.outputs = patched.outputs;
         self.sequence = Some(patched.records.sequence);
         self.procedurals = patched.procedurals;
@@ -940,7 +1010,7 @@ impl Patch {
     fn check_links(
         ctx: &DecodeContext<'_>,
         qualify: &mut Qualify<'_>,
-        brep: &Brep,
+        asm: &AsmBrep,
         kept: &AllKept,
     ) -> Result<(), CodecError> {
         let attributes = kept
@@ -949,7 +1019,7 @@ impl Patch {
             .iter()
             .zip(&kept.attributes.reused)
             .filter(|(_, reused)| **reused == NONE)
-            .map(|(row, _)| brep.asm.attributes[*row].clone())
+            .map(|(row, _)| asm.attributes[*row].clone())
             .collect::<Vec<_>>();
         if attributes.is_empty() {
             return Ok(());
