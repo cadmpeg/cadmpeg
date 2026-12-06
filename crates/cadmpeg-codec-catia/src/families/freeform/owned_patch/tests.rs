@@ -33,7 +33,6 @@ fn resolved_visible_body_roster_keeps_pool_surfaces_as_scoped_supports() {
             ir.geometry.surfaces.push(Surface {
                 id: SurfaceId::mint(format!("catia:test:surface#{index}")).expect("surface id"),
                 geometry: geometry.clone(),
-                native_ref: None,
                 source_object: Some(
                     crate::assemble::cgm_source_key("surface", index).expect("source identity"),
                 ),

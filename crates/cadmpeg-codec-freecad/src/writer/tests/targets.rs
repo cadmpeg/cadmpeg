@@ -19,7 +19,7 @@ use std::sync::LazyLock;
 /// The full decode of `CORE_DESIGN_PRODUCT`, shared by the tests that only
 /// read it or edit a clone of it.
 static CORE_DESIGN: LazyLock<cadmpeg_ir::DecodeResult> =
-    LazyLock::new(|| decode_at(DecodeDepth::Full));
+    LazyLock::new(|| decode_at(DecodeDepth::Design));
 
 #[test]
 pub(crate) fn write_target_and_source_requirements_are_explicit() {
@@ -719,7 +719,7 @@ fn every_preserved_write_re_decodes_as_the_dialect_the_report_named() {
 /// record.
 #[test]
 fn an_untyped_retained_record_is_patched_and_reported() {
-    let decoded = decode_at(DecodeDepth::Full);
+    let decoded = decode_at(DecodeDepth::Design);
     let (ir, _, mut fidelity) = decoded.into_parts();
     let write = |fidelity: &cadmpeg_ir::SourceFidelity| {
         let plan = Encoder::plan(&FcstdCodec, EncodeInput::new(&ir, Some(fidelity)))
@@ -789,7 +789,7 @@ fn recorded_digest(
 #[test]
 fn only_a_full_decode_records_the_digest() {
     let full = &*CORE_DESIGN;
-    assert_eq!(full.ir().scope(), DecodeDepth::Full.scope());
+    assert_eq!(full.ir().scope(), DecodeDepth::Design.scope());
     assert!(recorded_digest(full).is_some());
     for depth in [DecodeDepth::Geometry, DecodeDepth::Container] {
         let decoded = decode_at(depth);

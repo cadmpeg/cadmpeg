@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Part 10, the feature that drives another (§5.10).
+
+use super::super::super::fixture::{self, assert_finding, design_findings};
+use super::{extruding, feature, linear, pattern_of};
+use crate::design::feature::{Driver, FeatureOperation, OperationFamily};
+use crate::design::names::{InstanceIndex, NativeName, NativeNameValue};
+use crate::design::ops::body::{PatternInstances, PatternMember};
+
+#[test]
+fn a_driver_names_a_feature_of_another_scope() {
+    let mut ir = extruding(|_| {});
+    ir.design.features[0].driven_by = Some(Driver::Feature(feature("fillet")));
+    assert_finding(&ir, "a feature of its own scope");
+    let mut ir = extruding(|_| {});
+    ir.design.features[0].driven_by = Some(Driver::Feature(feature("absent")));
+    assert_finding(&ir, "which is no feature of the design");
+}
+
+#[test]
+fn a_driver_the_document_does_not_state_is_no_error() {
+    let native = NativeName {
+        codec: crate::codec_id!("catia"),
+        value: NativeNameValue::Integers(vec![7]),
+    };
+    let mut ir = extruding(|_| {});
+    let before = design_findings(&ir);
+    ir.design.features[0].driven_by = Some(Driver::Native(native));
+    assert_eq!(design_findings(&ir), before);
+}
+
+#[test]
+fn a_member_of_a_pattern_has_no_driver() {
+    let mut ir = fixture::document();
+    let FeatureOperation::Pattern(mut pattern) = pattern_of("fillet", linear(None, 3), Vec::new())
+    else {
+        unreachable!()
+    };
+    pattern.instances = PatternInstances::Members(vec![PatternMember {
+        index: InstanceIndex(vec![1]),
+        features: vec![feature("copy")],
+    }]);
+    ir.design.features[0].definition.operation = FeatureOperation::Pattern(pattern);
+    let mut copy = fixture::unresolved("copy", OperationFamily::Fillet);
+    copy.driven_by = Some(Driver::Feature(feature("absent")));
+    ir.design.features.push(copy);
+    assert_finding(&ir, "test:design:feature#copy has driven_by");
+}

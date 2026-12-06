@@ -758,7 +758,7 @@ fn container_list(args: &ContainerArgs) -> Result<()> {
     let limits = args.limits.limits(args.max_input_bytes);
     let arena = DecodeArena::new();
     let policy = DecodePolicy { limits };
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
     let mut file =
         File::open(file_path).with_context(|| format!("reading {}", file_path.display()))?;
     let mut bytes = Vec::new();

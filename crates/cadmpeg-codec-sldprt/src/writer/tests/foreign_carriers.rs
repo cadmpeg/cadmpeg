@@ -3,13 +3,16 @@
 //! writes exactly, or leaves out with the body that holds them.
 
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::{BodyId, LoopId, PointId, ProceduralCurveId, ProceduralSurfaceId, VertexId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::{BodyKind, FaceLoops, Loop, LoopBoundary, Point, Vertex};
+use cadmpeg_ir::units::FinitePoint3;
 
 use crate::SldprtCodec;
+
+const EPS_COORD: f64 = 1.0e-9;
+const EPS_RADIUS: f64 = 1.0e-9;
 
 fn cube() -> cadmpeg_ir::CadIr {
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
@@ -126,7 +129,6 @@ fn a_vertex_loop_is_written_as_the_sole_fin_of_its_loop() {
         id: vertex.clone(),
         point,
         tolerance: None,
-        native_ref: None,
     });
     ir.geometry.loops.push(Loop {
         id: pole_loop.clone(),
@@ -135,7 +137,6 @@ fn a_vertex_loop_is_written_as_the_sole_fin_of_its_loop() {
             vertex,
             pcurves: Vec::new(),
         },
-        native_ref: None,
     });
     let mut loops = face.loops.stated().cloned().collect::<Vec<_>>();
     loops.push(pole_loop);
@@ -164,9 +165,9 @@ fn a_vertex_loop_is_written_as_the_sole_fin_of_its_loop() {
         .position()
         .get();
     assert!(
-        (position.x - centre.x).abs() < 1.0e-9
-            && (position.y - centre.y).abs() < 1.0e-9
-            && (position.z - centre.z).abs() < 1.0e-9,
+        (position.x - centre.x).abs() < EPS_COORD
+            && (position.y - centre.y).abs() < EPS_COORD
+            && (position.z - centre.z).abs() < EPS_COORD,
         "{position:?} {centre:?}"
     );
     assert_eq!(decoded.geometry.faces.len(), 6);
@@ -397,13 +398,16 @@ fn a_signed_sphere_is_written_reversed_and_a_signed_or_spindle_torus_keeps_its_s
                 .unwrap();
         match (&geometry, &written) {
             (SolvedSurfaceGeometry::Sphere(stated), SolvedSurfaceGeometry::Sphere(read)) => {
-                assert!((read.radius().get() - stated.radius().get().abs()).abs() < 1.0e-9);
+                assert!((read.radius().get() - stated.radius().get().abs()).abs() < EPS_RADIUS);
             }
             (SolvedSurfaceGeometry::Torus(stated), SolvedSurfaceGeometry::Torus(read)) => {
                 assert!(
-                    (read.minor_radius().get() - stated.minor_radius().get().abs()).abs() < 1.0e-9
+                    (read.minor_radius().get() - stated.minor_radius().get().abs()).abs()
+                        < EPS_RADIUS
                 );
-                assert!((read.major_radius().get() - stated.major_radius().get()).abs() < 1.0e-9);
+                assert!(
+                    (read.major_radius().get() - stated.major_radius().get()).abs() < EPS_RADIUS
+                );
             }
             other => panic!("{other:?}"),
         }
@@ -438,7 +442,6 @@ fn a_face_binding_whose_colour_differs_from_the_face_colour_is_named_and_the_bod
         base_color: Color::new(0.0, 0.0, 1.0, 1.0),
         properties: std::collections::BTreeMap::new(),
         textures: Vec::new(),
-        native_ref: None,
     };
     ir.model.appearance_bindings.push(AppearanceBinding {
         id: "other:model:appearance-binding#blue".try_into().unwrap(),
@@ -446,7 +449,6 @@ fn a_face_binding_whose_colour_differs_from_the_face_colour_is_named_and_the_bod
         appearance: appearance.id.clone(),
         precedence: None,
         source_entity_id: None,
-        object_type: None,
         visible: None,
         channels: std::collections::BTreeMap::default(),
         native_ref: None,

@@ -21,7 +21,7 @@ const FIDELITY_SIDECAR: &str = r#"{
   "ir_version": "11",
   "ir_sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
   "report": {"identity": {"kind": "unclassified", "format": "f3d"},
-             "transfer": {"kind": "full", "geometry_transferred": true},
+             "transfer": {"kind": "design", "geometry_transferred": true},
              "coverage": {}, "losses": [], "notes": [],
              "transfer_ledger": {"entries": []}},
   "fidelity": {

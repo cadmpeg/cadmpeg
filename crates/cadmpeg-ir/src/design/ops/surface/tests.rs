@@ -743,8 +743,18 @@ fn bridge_end_samples() -> Vec<BridgeEnd> {
 fn text_curve_samples() -> Vec<TextCurve> {
     vec![TextCurve {
         text: text_content_samples().remove(0),
-        placement: text_placement_samples().remove(0),
+        placement: None,
     }]
+    .into_iter()
+    .chain(
+        text_placement_samples()
+            .into_iter()
+            .map(|placement| TextCurve {
+                text: text_content_samples().remove(0),
+                placement: Some(placement),
+            }),
+    )
+    .collect()
 }
 
 fn text_placement_samples() -> Vec<TextPlacement> {

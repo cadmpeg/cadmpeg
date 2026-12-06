@@ -4,11 +4,13 @@
 //! `deviations`, a fit's `mate` has the other `zone` than its `fit`, and
 //! what the dimension states goes with its quantity and nominal.
 
+use super::context::{Agreement, Context};
 use super::error;
 use super::nominals::{nominal_quantity, BoundParameters};
 use crate::design::dimension::Dimension;
-use crate::design::parameter::{Deviations, FitDeviations, LimitSide, Tolerance};
-use crate::pmi::{LimitsAndFits, PmiDimension, PmiQuantity};
+use crate::design::parameter::{Deviations, FitDeviations, LimitSide, ParameterValue, Tolerance};
+use crate::pmi::{LimitsAndFits, PmiAnnotation, PmiDimension, PmiQuantity};
+use crate::products::{AngularGeneral, LinearGeneral};
 use crate::report::check::Finding;
 use crate::report::check::Ruled;
 use crate::scalar::FiniteReal;
@@ -44,7 +46,7 @@ pub(super) fn check_dimension_tolerance(
                 | FitDeviations::Unchecked(deviations) => deviations,
             })
         }
-        Tolerance::Basic | Tolerance::SingleLimit(_) => None,
+        Tolerance::Basic | Tolerance::General | Tolerance::SingleLimit(_) => None,
     };
     if let Some(Deviations { lower, upper }) = deviations {
         if lower.get() >= upper.get() {
@@ -64,16 +66,20 @@ pub(super) fn check_dimension_tolerance(
 
 /// What a PMI dimension states beside its nominal (part 10, §8): a fit's
 /// designations are capital letters and a grade; a tolerance goes with a
-/// length or angle, and a fit with a length; `Basic` and `SingleLimit` go
-/// with a stated nominal, and `decimals` with a length or angle nominal; and
-/// a tolerance, compared in the dimension's sign, or `decimals` equal to the
+/// length or angle, and a fit with a length; `SingleLimit` goes with a
+/// stated nominal, and `decimals` with a length or angle; `General` takes
+/// the annotation's one context definition and an entry of its rule; and a
+/// tolerance, compared in the dimension's sign, or `decimals` equal to the
 /// bound parameter's is a second spelling of it (D60, D61).
 pub(super) fn check_dimension_statements(
+    context: Option<&Context<'_>>,
     parameters: &BoundParameters<'_>,
-    annotation: &str,
+    annotation: &PmiAnnotation,
     dimension: &PmiDimension,
     findings: &mut Vec<Finding>,
 ) {
+    let record = annotation;
+    let annotation = record.id.as_str();
     let nominal = nominal_quantity(parameters, dimension);
     let quantity = dimension.dimension.quantity().or(nominal);
     if let Some(tolerance) = &dimension.tolerance {
@@ -105,26 +111,29 @@ pub(super) fn check_dimension_statements(
                     check_designation(annotation, what, designation, findings);
                 }
             }
-            Tolerance::Basic | Tolerance::SingleLimit(_) if dimension.nominal.is_none() => error(
+            Tolerance::SingleLimit(_) if dimension.nominal.is_none() => error(
                 findings,
                 annotation,
                 crate::rule!(
-                    "pmi.basic-or-single-limit-tolerance-without-nominal",
-                    "dimension states a basic or single-limit tolerance and no nominal"
+                    "pmi.single-limit-tolerance-without-nominal",
+                    "dimension states a single-limit tolerance and no nominal"
                 ),
             ),
+            Tolerance::General => {
+                check_general(context, parameters, record, dimension, quantity, findings);
+            }
             Tolerance::Deviations(_) | Tolerance::Basic | Tolerance::SingleLimit(_) => {}
         }
     }
     if dimension.decimals.is_some()
-        && (dimension.nominal.is_none() || nominal == Some(PmiQuantity::Ratio))
+        && !matches!(quantity, Some(PmiQuantity::Length | PmiQuantity::Angle))
     {
         error(
             findings,
             annotation,
             crate::rule!(
                 "pmi.dimension-states-decimals-no-nominal-length",
-                "dimension states `decimals` and no nominal with a length or angle quantity"
+                "dimension states `decimals` for a quantity that is no length or angle"
             ),
         );
     }
@@ -150,6 +159,119 @@ pub(super) fn check_dimension_statements(
                 ),
             );
         }
+        if parameter.decimals.is_some() && dimension.decimals == parameter.decimals {
+            warning(
+                findings,
+                annotation,
+                crate::rule!(
+                    "pmi.dimension-restates-decimals-parameter-nominal-binds",
+                    "dimension restates the decimals of the parameter its nominal binds, {} (D60)",
+                    parameter.id.as_str()
+                ),
+            );
+        }
+    }
+}
+
+/// `Tolerance::General` occurs only where the annotation's targets name one
+/// context definition, whose general tolerance states the rule for the
+/// dimension's quantity, and that rule states an entry for it.
+fn check_general(
+    context: Option<&Context<'_>>,
+    parameters: &BoundParameters<'_>,
+    record: &PmiAnnotation,
+    dimension: &PmiDimension,
+    quantity: Option<PmiQuantity>,
+    findings: &mut Vec<Finding>,
+) {
+    let annotation = record.id.as_str();
+    let Some(context) = context else {
+        return;
+    };
+    let definition = match context.of_dimension(record, dimension) {
+        Agreement::One(definition) => definition,
+        Agreement::None => {
+            error(
+                findings,
+                annotation,
+                crate::rule!(
+                    "pmi.dimension-tolerance-general-targets-name-no-context",
+                    "dimension's tolerance is `general`, but its targets name no context definition"
+                ),
+            );
+            return;
+        }
+        Agreement::Several => {
+            error(
+                findings,
+                annotation,
+                crate::rule!(
+                    "pmi.dimension-tolerance-general-targets-name-more-than-one",
+                    "dimension's tolerance is `general`, but its targets name more than one context definition"
+                ),
+            );
+            return;
+        }
+    };
+    let general = context
+        .definition(definition)
+        .and_then(|definition| definition.general_tolerance.as_ref());
+    let at_decimals = |map: &std::collections::BTreeMap<u8, Deviations>| {
+        dimension.decimals.is_some_and(|key| map.contains_key(&key))
+    };
+    let entry = match (quantity, general) {
+        (Some(PmiQuantity::Length), Some(general)) => {
+            general.linear.as_ref().map(|linear| match linear {
+                LinearGeneral::Iso2768(class) => {
+                    nominal_number(parameters, dimension).is_some_and(|size| {
+                        crate::validate::design::tolerances::iso2768_holds(*class, size)
+                    })
+                }
+                LinearGeneral::ByDecimals(map) => at_decimals(map),
+                LinearGeneral::Uniform(_) => true,
+            })
+        }
+        (Some(PmiQuantity::Angle), Some(general)) => {
+            general.angular.as_ref().map(|angular| match angular {
+                AngularGeneral::ByDecimals(map) => at_decimals(map),
+                AngularGeneral::Uniform(_) => true,
+            })
+        }
+        _ => None,
+    };
+    match entry {
+        Some(true) => {}
+        Some(false) => error(
+            findings,
+            annotation,
+            crate::rule!(
+                "pmi.dimension-tolerance-general-general-tolerance-states",
+                "dimension's tolerance is `general`, but the general tolerance of {definition} states no entry for it"
+            ),
+        ),
+        None => error(
+            findings,
+            annotation,
+            crate::rule!(
+                "pmi.dimension-tolerance-general-states-no-general",
+                "dimension's tolerance is `general`, but {definition} states no general tolerance rule for its quantity"
+            ),
+        ),
+    }
+}
+
+/// The absolute value `Iso2768` looks up: a literal nominal, or the `Number`
+/// value of the parameter a bound nominal names. A missing number is no entry.
+fn nominal_number(parameters: &BoundParameters<'_>, dimension: &PmiDimension) -> Option<f64> {
+    match dimension.nominal.as_ref()? {
+        Dimension::Literal(value) => Some(value.value.get()),
+        Dimension::Parameter(id) | Dimension::Negated(id) => match parameters
+            .design(id.as_str())
+            .and_then(|parameter| parameter.value.as_ref())
+        {
+            Some(ParameterValue::Number(size)) => Some(size.get()),
+            _ => None,
+        },
     }
 }
 
@@ -182,12 +304,11 @@ fn mirrored(tolerance: &Tolerance) -> Option<Tolerance> {
         },
         Tolerance::SingleLimit(LimitSide::Minimum) => Tolerance::SingleLimit(LimitSide::Maximum),
         Tolerance::SingleLimit(LimitSide::Maximum) => Tolerance::SingleLimit(LimitSide::Minimum),
-        Tolerance::Basic => tolerance.clone(),
+        Tolerance::Basic | Tolerance::General => tolerance.clone(),
     })
 }
 
-/// A designation's `form_variance` holds capital letters only, and its
-/// `grade` is not empty.
+/// A designation's `form_variance` holds capital letters only.
 fn check_designation(
     annotation: &str,
     what: &str,
@@ -195,23 +316,17 @@ fn check_designation(
     findings: &mut Vec<Finding>,
 ) {
     let letters = &designation.form_variance;
-    if letters.is_empty() || !letters.chars().all(|letter| letter.is_ascii_uppercase()) {
+    if !letters
+        .as_str()
+        .chars()
+        .all(|letter| letter.is_ascii_uppercase())
+    {
         error(
             findings,
             annotation,
             crate::rule!(
                 "pmi.dimension-designation-not-capital-letters-only",
                 "dimension's {what} designation {letters:?} is not capital letters only"
-            ),
-        );
-    }
-    if designation.grade.is_empty() {
-        error(
-            findings,
-            annotation,
-            crate::rule!(
-                "pmi.dimension-designation-states-empty-grade",
-                "dimension's {what} designation states an empty grade"
             ),
         );
     }

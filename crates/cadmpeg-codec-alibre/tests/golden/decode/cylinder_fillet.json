@@ -385,7 +385,50 @@
                         "alibre:topology-signature:#0"
                       ],
                       "picks": {
-                        "kind": "unread"
+                        "kind": "named",
+                        "value": [
+                          {
+                            "native": {
+                              "codec": "alibre",
+                              "value": {
+                                "kind": "text",
+                                "value": "#0"
+                              }
+                            },
+                            "target": {
+                              "kind": "entity",
+                              "value": {
+                                "kind": "bounded",
+                                "value": {
+                                  "ends": [],
+                                  "faces": [
+                                    {
+                                      "kind": "generated",
+                                      "value": {
+                                        "feature": "alibre:step:feature#164",
+                                        "kind": "face",
+                                        "role": {
+                                          "kind": "end"
+                                        }
+                                      }
+                                    },
+                                    {
+                                      "kind": "generated",
+                                      "value": {
+                                        "feature": "alibre:step:feature#164",
+                                        "index": 1,
+                                        "kind": "face",
+                                        "role": {
+                                          "kind": "side"
+                                        }
+                                      }
+                                    }
+                                  ]
+                                }
+                              }
+                            }
+                          }
+                        ]
                       }
                     },
                     "hold": [
@@ -412,7 +455,84 @@
           "name": "F1"
         }
       ],
-      "names": [],
+      "names": [
+        [
+          {
+            "kind": "face",
+            "value": "alibre:brep:entity#12"
+          },
+          {
+            "name": {
+              "kind": "generated",
+              "value": {
+                "feature": "alibre:step:feature#164",
+                "kind": "face",
+                "role": {
+                  "kind": "end"
+                }
+              }
+            },
+            "native": {
+              "codec": "alibre",
+              "value": {
+                "kind": "text",
+                "value": "#2"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "alibre:brep:entity#20"
+          },
+          {
+            "name": {
+              "kind": "generated",
+              "value": {
+                "feature": "alibre:step:feature#164",
+                "kind": "face",
+                "role": {
+                  "kind": "start"
+                }
+              }
+            },
+            "native": {
+              "codec": "alibre",
+              "value": {
+                "kind": "text",
+                "value": "#1"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "alibre:brep:entity#7"
+          },
+          {
+            "name": {
+              "kind": "generated",
+              "value": {
+                "feature": "alibre:step:feature#164",
+                "index": 1,
+                "kind": "face",
+                "role": {
+                  "kind": "side"
+                }
+              }
+            },
+            "native": {
+              "codec": "alibre",
+              "value": {
+                "kind": "text",
+                "value": "#0"
+              }
+            }
+          }
+        ]
+      ],
       "parameters": [
         {
           "definition": {
@@ -505,6 +625,8 @@
           }
         }
       ],
+      "programs": [],
+      "publications": [],
       "scopes": [
         {
           "active_arrangements": [],
@@ -1949,7 +2071,6 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -2068,9 +2189,23 @@
         "wire_topologies": []
       }
     },
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
     "scope": {
       "design": true,
-      "model": true
+      "model": true,
+      "process": false
     },
     "source": {
       "attributes": {
@@ -2170,7 +2305,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "streams without a decoder: DESIGN_PARAMETER_DATA, AUTOGRAPH_DATA, PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
+        "message": "streams without a decoder: DESIGN_PARAMETER_DATA, PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
         "severity": "warning"
       },
       {
@@ -2201,18 +2336,6 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "history.edge-selection-unresolved",
-            "kind": "feature_history_retained",
-            "namespace": "alibre"
-          }
-        },
-        "message": "state F1 selects its edges by topology signature, which names no edge of the body",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
             "code": "history.direction-flag-assumed",
             "kind": "feature_history_retained",
             "namespace": "alibre"
@@ -2237,7 +2360,7 @@
     "notes": [],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []
@@ -2593,7 +2716,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "6c46a37bbe0b3d0da7d7ff0305d8459b760e68b87739012c12420412a4f6934c",
+    "content_digest": "e512831af6e6a0a297e4c2047830c2b23d3b10667454db15eb0172b791bfb7db",
     "decode_digest": "a2d5b839460a8e33cd680fe58d5c48a436e6d3964538a51edb591f83bb6725ee",
     "file_digests": {},
     "retained_records": {},

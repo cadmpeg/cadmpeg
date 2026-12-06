@@ -603,7 +603,11 @@ fn a_link_to_a_mesh_places_after_the_mesh_occurrence() {
         .iter()
         .find_map(|feature| match &feature.definition.operation {
             cadmpeg_ir::design::feature::FeatureOperation::Place(place)
-                if feature.native_ref.as_deref() == Some("fcstd:native:object#Link") =>
+                if feature
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+                    == Some("fcstd:native:object#Link") =>
             {
                 Some(place)
             }

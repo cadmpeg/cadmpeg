@@ -33,6 +33,7 @@ use crate::scalar::{
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Extrude {
     /// The profile.
     pub profile: ProfileRef,
@@ -110,6 +111,7 @@ pub struct Extrude {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum ExtrudeDirection {
     /// Along the normal of the profile plane.
     ProfileNormal {
@@ -147,6 +149,7 @@ pub enum ExtrudeDirection {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum ExtrudeOrigin {
     /// The profile plane.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -176,6 +179,7 @@ pub enum ExtrudeOrigin {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct ExtrudeDraft {
     /// The taper of the material from the origin to the span's end. On a
     /// symmetric span it tapers both sides.
@@ -215,6 +219,7 @@ pub struct ExtrudeDraft {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum DraftNeutral {
     /// At the extrude's origin; the tapers run from there.
     Origin,
@@ -227,6 +232,7 @@ pub enum DraftNeutral {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum HoleDraft {
     /// Every boundary of a region moves by the same amount relative to its
     /// material, so a hole narrows where the outer loop widens.
@@ -263,6 +269,7 @@ pub enum HoleDraft {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct ProfileFit {
     /// The offset of each region's outer loop.
     #[serde(
@@ -299,6 +306,7 @@ pub struct ProfileFit {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Revolve {
     /// The profile.
     pub profile: ProfileRef,
@@ -346,6 +354,7 @@ pub struct Revolve {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Sweep {
     /// The section.
     pub section: SweepSection,
@@ -398,6 +407,7 @@ pub struct Sweep {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum CornerTransition {
     /// The pieces swept along the two adjacent segments extend until they
     /// meet, and their intersection is the joint.
@@ -425,6 +435,7 @@ pub enum CornerTransition {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum SweepSection {
     /// A profile.
     Profile(ProfileRef),
@@ -447,6 +458,7 @@ pub enum SweepSection {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum SectionTurn {
     /// The path lies in a planar sketch: the section is turned to the
     /// sketch's plane.
@@ -468,6 +480,7 @@ pub enum SectionTurn {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum SectionShape {
     /// A circle.
     Circle {
@@ -523,6 +536,7 @@ pub enum SectionShape {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum Apex {
     /// Away from the axis.
     Outward,
@@ -534,6 +548,7 @@ pub enum Apex {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct SweepControls {
     /// The law that orients the section along the path.
     #[serde(
@@ -567,6 +582,7 @@ pub struct SweepControls {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum SweepOrientation {
     /// Keeps the section's angle to the path tangent.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -618,6 +634,7 @@ pub enum SweepOrientation {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum GuideFrame {
     /// From the path to the first guide.
     PathToFirst,
@@ -634,6 +651,7 @@ pub enum GuideFrame {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum Twist {
     /// The total twist over the path.
     Angle(Dimension<Angle>),
@@ -650,6 +668,7 @@ pub enum Twist {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum ScalingLaw {
     /// A draft angle of the section along the path.
     Taper(Dimension<Angle>),
@@ -673,6 +692,7 @@ pub enum ScalingLaw {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct SweepGuide {
     /// The guide curve.
     pub path: PathRef,
@@ -689,6 +709,7 @@ pub struct SweepGuide {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct PathExtent {
     /// The fraction along the path.
     #[serde(
@@ -710,6 +731,7 @@ pub struct PathExtent {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum ProfilePlacement {
     /// Where the profile lies.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
@@ -724,6 +746,7 @@ pub enum ProfilePlacement {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct ProfilePosition {
     /// The profile point placed on the path start.
     #[serde(
@@ -759,6 +782,7 @@ pub struct ProfilePosition {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct SpineLimits {
     /// The element at the start.
     #[serde(
@@ -781,6 +805,7 @@ pub struct SpineLimits {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct HelicalSweep {
     /// The section.
     pub section: HelicalSection,
@@ -800,6 +825,7 @@ pub struct HelicalSweep {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum HelicalSection {
     /// A profile.
     Profile(ProfileRef),
@@ -821,6 +847,7 @@ pub enum HelicalSection {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum SectionPlacement {
     /// Inside the helix.
     Inside,
@@ -835,6 +862,7 @@ pub enum SectionPlacement {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Helix {
     /// The frame whose z axis is the helix axis and its advance direction.
     pub placement: Construction<kinds::Frame>,
@@ -861,6 +889,7 @@ pub struct Helix {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum HelixStart {
     /// On the placement's x axis rotated by `angle`.
     Radius {
@@ -894,6 +923,7 @@ pub enum HelixStart {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum HelixShape {
     /// A helix.
     Helix {
@@ -936,6 +966,7 @@ pub enum HelixShape {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum HelixLaw {
     /// Pitch and height.
     PitchHeight {
@@ -1001,6 +1032,7 @@ pub enum HelixLaw {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum HelixTaper {
     /// A cone angle.
     Angle(Dimension<Angle>),
@@ -1014,6 +1046,7 @@ pub enum HelixTaper {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum SpiralLaw {
     /// Pitch and turns.
     PitchTurns {
@@ -1073,6 +1106,7 @@ pub enum SpiralLaw {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Rib {
     /// The profile curves.
     pub profile: ProfileRef,
@@ -1160,6 +1194,7 @@ pub struct Rib {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum RibGrowth {
     /// In the profile plane, with the thickness normal to that plane.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -1177,6 +1212,7 @@ pub enum RibGrowth {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum RibEnd {
     /// Where the wall meets the material it grows to.
     Root,
@@ -1188,6 +1224,7 @@ pub enum RibEnd {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Primitive {
     /// The shape.
     pub shape: PrimitiveShape,
@@ -1220,6 +1257,7 @@ pub struct Primitive {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum PrimitiveShape {
     /// A box spanning the frame's positive octant.
     Box {
@@ -1386,6 +1424,7 @@ pub enum PrimitiveShape {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Loft {
     /// A point section at the start.
     #[serde(
@@ -1437,6 +1476,7 @@ pub struct Loft {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Section {
     /// The section's profile and where it lies.
     pub form: SectionForm,
@@ -1485,6 +1525,7 @@ pub struct Section {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum SectionForm {
     /// A profile where it lies.
     Profile(ProfileRef),
@@ -1506,6 +1547,7 @@ pub enum SectionForm {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum Seam {
     /// At a selected vertex.
     Vertex(OrderedSelection),
@@ -1517,6 +1559,7 @@ pub enum Seam {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct PointSection {
     /// The point.
     pub point: Construction<kinds::Point>,
@@ -1533,6 +1576,7 @@ pub struct PointSection {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum PointCondition {
     /// A sharp point.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
@@ -1565,6 +1609,7 @@ pub enum PointCondition {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Guide {
     /// The guide curve.
     pub path: PathRef,
@@ -1589,6 +1634,7 @@ pub struct Guide {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum GuideInfluence {
     /// To the next guide.
     NextGuide,
@@ -1605,6 +1651,7 @@ pub enum GuideInfluence {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum Spine {
     /// A spine path, which carries the sweep controls.
     Path {
@@ -1636,6 +1683,7 @@ pub enum Spine {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct AreaStation {
     /// Where the station lies.
     #[serde(
@@ -1669,6 +1717,7 @@ pub struct AreaStation {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum CenterlineAt {
     /// A fraction of the centerline's length between the first and the last
     /// section.
@@ -1681,6 +1730,7 @@ pub enum CenterlineAt {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Correspondence {
     /// The coupling mode.
     #[serde(
@@ -1702,6 +1752,7 @@ pub struct Correspondence {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum CouplingMode {
     /// By ratio.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -1733,6 +1784,7 @@ pub enum CouplingMode {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Connector {
     /// The points the coupling joins, in section order.
     pub points: OrderedSelection,
@@ -1742,6 +1794,7 @@ pub struct Connector {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct LoftShape {
     /// How the surface follows its sections between them.
     #[serde(
@@ -1815,6 +1868,7 @@ pub struct LoftShape {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct LoftSmoothing {
     /// The angular discontinuity of the spine's tangent or the guides' normal
     /// below which the moving frame is smoothed. `None` where it is off.
@@ -1843,6 +1897,7 @@ pub struct LoftSmoothing {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum LoftStyle {
     /// The sections' control points are the surface's control points, so the
     /// surface passes through the first and last sections and approximates
@@ -1873,6 +1928,7 @@ pub enum LoftStyle {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum Rebuild {
     /// Rebuilt with that many control points.
     Points(u32),

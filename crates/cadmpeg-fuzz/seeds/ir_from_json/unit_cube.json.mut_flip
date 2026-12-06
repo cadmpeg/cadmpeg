@@ -3,7 +3,8 @@
   "fragment": false,
   "scope": {
     "model": true,
-    "design": true
+    "design": true,
+    "process": true
   },
   "units": {
     "length": "millimeter",
@@ -480,11 +481,10 @@
           ]
         },
         "ends": {
-          "start": "synthetic:cube:vertex#Ì",
+          "start": "synthetic:cube:vertex#3",
           "end": "synthetic:cube:vertex#0"
         }
-      },
-      {
+      },õ      {
         "id": "synthetic:cube:edge#4",
         "carrier": {
           "curve": "synthetic:cube:curve#4",
@@ -1064,15 +1064,11 @@
           "synthetic:cube:body#0"
         ],
         "occurrences": [],
-        "instance_bodies": [],
-        "representations": []
+        "instance_bodies": []
       }
     ],
     "occurrences": [],
     "drawings": [],
-    "semantic_annotations": [],
-    "presentation_documents": [],
-    "view_presentations": [],
     "tessellations": [],
     "appearances": [],
     "appearance_bindings": [],
@@ -1102,10 +1098,25 @@
     "parameters": [],
     "spreadsheets": [],
     "sheet_metal_rules": [],
+    "programs": [],
     "configurations": [],
     "arrangements": [],
+    "publications": [],
     "evaluations": [],
     "names": []
+  },
+  "process": {
+    "setups": [],
+    "operations": [],
+    "features": [],
+    "groups": [],
+    "tools": [],
+    "presets": [],
+    "machines": [],
+    "programs": [],
+    "parameters": [],
+    "toolpaths": [],
+    "states": []
   },
   "native": {}
 }

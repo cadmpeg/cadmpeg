@@ -2,8 +2,8 @@
 
 use std::collections::BTreeMap;
 
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::units::Quantity;
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::{OccurrenceId, SolverSettingsId};
 use cadmpeg_ir::physics::solver::{SolverSettings, SolverTarget, SolverValue};
 use cadmpeg_ir::products::JointId;
@@ -24,7 +24,6 @@ fn joint_settings(values: Vec<(&str, SolverValue)>) -> SolverSettings {
             .into_iter()
             .map(|(name, value)| (name.to_owned(), value))
             .collect::<BTreeMap<_, _>>(),
-        native_ref: None,
     }
 }
 

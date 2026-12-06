@@ -1,17 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Read and write Autodesk Shape Manager record streams.
+//! Shared parser, framer, B-rep decoder, and writer primitives for Autodesk
+//! `ShapeManager` (ASM) and Spatial ACIS model streams.
 //!
-//! [`sab`] frames binary ASM and admitted ACIS records, and [`sat`] frames
-//! text-encoded records into the same token model. [`asm_header`] and
-//! [`acis_header`] parse their binary headers and locate the solved and
-//! construction-history partitions. [`kernel_header`] owns their shared
-//! metadata.
-//! [`dialect`] owns the `acis:` kernel-layer rows and the save-format band the
-//! Spatial ACIS record decoders are verified against.
-//! [`nurbs`] decodes cached B-spline blocks and procedural curve and surface
-//! definitions from spline SAB records. [`brep`] decodes a framed record slice
-//! into the neutral B-rep graph. [`ids`] carries the format component
-//! of emitted entity IDs.
+//! - [`asm_header`], [`acis_header`], and [`kernel_header`] parse binary
+//!   headers and locate solved and history partitions.
+//! - [`sab`] and [`sat`] frame binary SAB and text SAT/SMT streams into a
+//!   shared token model.
+//! - [`dialect`] owns `acis:` kernel dialect rows and verified save-format
+//!   bands (majors 217 and 218).
+//! - [`brep`], [`nurbs`], [`history`], and [`edit`] decode neutral B-rep
+//!   geometry, cached/procedural splines, and history, and patch records.
+//! - [`ids`] carries the format namespace for emitted entity IDs.
 
 pub mod acis_header;
 pub mod acis_interned;

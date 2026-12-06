@@ -278,7 +278,7 @@ fn a_twenty_seventh_global_field_decodes_with_the_noncanonical_framing_loss() {
     let error = IgesCodec
         .decode(
             &mut Cursor::new(bytes),
-            &strict_options(cadmpeg_core::decode::DecodeDepth::Full),
+            &strict_options(cadmpeg_core::decode::DecodeDepth::Design),
         )
         .unwrap_err();
     match error {
@@ -408,7 +408,7 @@ fn unreadable_global_metadata_suffix_keeps_geometry_and_exact_source() {
                         .any(|loss| loss.code == IgesLossCode::GlobalNoncanonicalFraming.kind()),
                     "field {field}: {value}"
                 );
-                assert!(cadmpeg_ir::validate_neutral(recovered.ir(), Vec::new())
+                assert!(cadmpeg_ir::validate_neutral(recovered.ir())
                     .unwrap()
                     .is_ok());
             }

@@ -5,8 +5,8 @@ use std::io::Cursor;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, ResourceLimits};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::units::FinitePoint3;
 
 use super::stored_losses;
 use crate::test_support::container::sldprt_with_body;
@@ -32,7 +32,7 @@ fn stored_losses_name_the_records_that_differ_from_the_source() {
     let policy = DecodePolicy {
         limits: ResourceLimits::desktop(),
     };
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
     let losses = stored_losses(&ctx, &edited, &SourceInput::new(&image), "the test").unwrap();
     assert!(
         losses.iter().any(|loss| loss.message.contains(&moved)),
@@ -45,7 +45,7 @@ fn stored_losses_name_the_records_that_differ_from_the_source() {
             ..ResourceLimits::desktop()
         },
     };
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
     assert!(matches!(
         stored_losses(&ctx, &edited, &SourceInput::new(&image), "the test"),
         Err(CodecError::ResourceLimit(_))

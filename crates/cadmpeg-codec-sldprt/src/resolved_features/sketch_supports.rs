@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 
 use crate::classification::{classify, FeatureClass};
+use crate::design_read::nodes::Node;
 use crate::records::{FeatureHistory, FeatureInputLane};
 
 use super::compact_reference_planes::CompactReferencePlaneIndex;
@@ -17,7 +18,7 @@ use super::scalars::FeatureObjectNames;
 /// names, by the sketch's native record. A sketch whose lanes name two
 /// planes, or a plane no history record is, has none.
 pub(crate) fn sketch_supports<'a>(
-    features: &[cadmpeg_ir::features::Feature],
+    nodes: &[Node],
     histories: &'a [FeatureHistory],
     lanes: &[FeatureInputLane],
 ) -> HashMap<&'a str, &'a str> {
@@ -25,7 +26,7 @@ pub(crate) fn sketch_supports<'a>(
     for lane in lanes {
         let ranges = feature_object_byte_ranges(histories, lane);
         let index = CompactReferencePlaneIndex::new(&lane.native_payload);
-        let plane_frames = lane_sketch_plane_frames(features, histories, lane);
+        let plane_frames = lane_sketch_plane_frames(nodes, histories, lane);
         let names = FeatureObjectNames::new(&lane.names);
         let mut by_object = HashMap::<u32, Option<&str>>::new();
         for feature in histories.iter().flat_map(|history| &history.features) {
@@ -79,7 +80,7 @@ pub(crate) fn sketch_supports<'a>(
 fn principal_plane_feature<'a>(
     plane_frames: &HashMap<u32, SketchPlaneFrame>,
     by_object: &HashMap<u32, Option<&'a str>>,
-    plane: cadmpeg_ir::features::PrincipalPlane,
+    plane: crate::classification::PrincipalPlane,
 ) -> Option<&'a str> {
     let mut features = plane_frames
         .iter()
@@ -92,8 +93,8 @@ fn principal_plane_feature<'a>(
 #[cfg(test)]
 mod tests {
     use super::principal_plane_feature;
+    use crate::classification::PrincipalPlane;
     use crate::resolved_features::curves::SketchPlaneFrame;
-    use cadmpeg_ir::features::PrincipalPlane;
     use std::collections::HashMap;
 
     /// A profile that its own principal record places is supported by the

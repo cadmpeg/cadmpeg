@@ -55,6 +55,7 @@ fn feature(name: &str, operation: Value) -> Feature {
         },
         placement: None,
         component: None,
+        driven_by: None,
         native_ref: None,
     }
 }
@@ -112,6 +113,14 @@ fn input_anchor() -> Value {
     json!({"kind": "input"})
 }
 
+/// The definition whose design the scope is.
+fn part() -> crate::products::ProductDefinition {
+    crate::products::ProductDefinition::new(
+        id("product_definition", "part"),
+        crate::products::Storage::Embedded,
+    )
+}
+
 /// A timeline of features in one scope.
 fn timeline(features: Vec<Feature>) -> CadIr {
     let mut ir = CadIr::empty();
@@ -129,6 +138,8 @@ fn timeline(features: Vec<Feature>) -> CadIr {
             "rollback": {"kind": "end"}
         }
     })));
+    ir.model.product_definitions.push(part());
+    crate::examples::add_document_root(&mut ir);
     ir.design.scopes.push(DesignScope {
         definition: id("product_definition", "part"),
         roots: vec![id("container", "timeline")],
@@ -169,7 +180,7 @@ fn planes() -> Vec<Feature> {
 }
 
 fn findings(ir: &CadIr) -> Vec<Finding> {
-    let report = crate::validate::validate_neutral(ir, Vec::new()).unwrap();
+    let report = crate::validate::validate_neutral(ir).unwrap();
     report.findings
 }
 
@@ -252,8 +263,45 @@ fn a_pick_of_a_later_feature_is_an_error_and_a_cycle_back_edge_a_warning() {
         &cycle,
         Check::Design,
         Severity::Warning,
-        "back-edge of a dependency cycle",
+        "depend on each other in a cycle",
     );
+    let reported: Vec<_> = findings(&cycle)
+        .into_iter()
+        .filter(|finding| finding.message.contains("depend"))
+        .collect();
+    assert_eq!(reported.len(), 1, "{reported:#?}");
+}
+
+#[test]
+fn a_cycle_that_no_order_breaks_is_a_warning() {
+    let datum = |name: &str, of: &str| {
+        feature(
+            name,
+            plane_datum(construction(vec![input(
+                "offset",
+                Some(named(json!({"kind": "current"}), vec![datum_pick(of)])),
+                Some(length(1.0)),
+            )])),
+        )
+    };
+    let mut ir = timeline(vec![datum("a", "b"), datum("b", "a")]);
+    ir.design.containers[0] = from(json!({
+        "kind": "unordered",
+        "value": {
+            "id": key("container", "timeline"),
+            "kind": "group",
+            "members": [
+                {"kind": "feature", "value": key("feature", "a")},
+                {"kind": "feature", "value": key("feature", "b")}
+            ]
+        }
+    }));
+    let cycles: Vec<_> = findings(&ir)
+        .into_iter()
+        .filter(|finding| finding.message.contains("depend on each other in a cycle"))
+        .collect();
+    assert_eq!(cycles.len(), 1, "{cycles:#?}");
+    assert_eq!(cycles[0].severity, Severity::Warning);
 }
 
 #[test]
@@ -485,6 +533,7 @@ fn a_container_result_is_the_result_of_an_ordered_container() {
         panic!("an ordered container");
     };
     unordered.design.containers[0] = Container::Unordered {
+        name: None,
         id,
         kind: crate::design::container::UnorderedKind::Group,
         members: members.into_iter().collect(),
@@ -556,7 +605,7 @@ fn bracket_plane_on_the_timeline_origin() -> CadIr {
         id("product_definition", "bracket"),
         None,
     );
-    let mut part = ProductDefinition::new(id("product_definition", "part"), Storage::Embedded);
+    let mut part = part();
     part.occurrences.push(occurrence.id.clone());
     ir.model.product_definitions = vec![
         ProductDefinition::new(id("product_definition", "bracket"), Storage::Embedded),
@@ -732,7 +781,7 @@ fn a_group_member_attached_to_a_stateless_member_orders_it_before_its_picks() {
         &cycle,
         Check::Design,
         Severity::Warning,
-        "a back-edge of a dependency cycle",
+        "depend on each other in a cycle",
     );
     assert!(!findings(&cycle).iter().any(|finding| {
         finding.severity == Severity::Error
@@ -873,8 +922,16 @@ fn generated(kind: &str, feature: &str) -> TopoName {
 /// named by `a`.
 fn named_cube() -> CadIr {
     let mut ir = crate::examples::unit_cube().unwrap();
-    let design = timeline(planes()).design;
-    ir.design = design;
+    ir.design = timeline(planes()).design;
+    let bodies = ir
+        .model
+        .product_definitions
+        .iter_mut()
+        .flat_map(|definition| std::mem::take(&mut definition.bodies))
+        .collect();
+    ir.model
+        .product_definitions
+        .insert(0, crate::products::ProductDefinition { bodies, ..part() });
     ir.design.scopes[0].current.push(CurrentState {
         at: from(
             json!({"kind": "after", "value": {"kind": "feature", "value": key("feature", "b")}}),
@@ -996,6 +1053,47 @@ fn attach_current_pick(ir: &mut CadIr, target: Picked) {
     );
 }
 
+/// The named cube with a publication of `target`.
+fn publishing(target: Option<Picked>) -> CadIr {
+    let mut ir = named_cube();
+    let scope = ir.design.scopes[0].definition.clone();
+    ir.design
+        .publications
+        .push(crate::design::configuration::Publication {
+            id: id("publication", "entry"),
+            scope,
+            name: cadmpeg_core::text::NonBlankString::new("entry").unwrap(),
+            target,
+        });
+    ir
+}
+
+#[test]
+fn a_publication_states_a_pick_or_no_target() {
+    assert_clean(&publishing(None));
+    let named = publishing(Some(current_pick(PickTarget::Entity(generated(
+        "face", "a",
+    )))));
+    assert_clean(&named);
+    assert_finding(
+        &publishing(Some(current_pick(PickTarget::Native { within: None }))),
+        Check::Design,
+        Severity::Error,
+        "neither a native name nor a witness",
+    );
+}
+
+#[test]
+fn a_publication_without_a_target_omits_the_member() {
+    let ir = publishing(None);
+    let mut wire = json::to_value(&ir.design.publications[0]).unwrap();
+    assert!(wire.get("target").is_none());
+    let read: crate::design::configuration::Publication = json::from_value(wire.clone()).unwrap();
+    assert_eq!(read, ir.design.publications[0]);
+    wire["target"] = Value::Null;
+    assert!(json::from_value::<crate::design::configuration::Publication>(wire).is_err());
+}
+
 #[test]
 fn an_entity_pick_matches_a_name_of_its_anchored_state() {
     let mut ir = named_cube();
@@ -1046,6 +1144,30 @@ fn an_entity_pick_matches_a_name_of_its_anchored_state() {
         Severity::Error,
         "not a record of its anchored state",
     );
+}
+
+#[test]
+fn a_current_pick_resolves_in_the_unproduced_bodies_of_its_scope() {
+    let text = "not a record of its anchored state";
+    for unproduced in [false, true] {
+        let mut ir = named_cube();
+        let body = ir.geometry.bodies[0].id.clone();
+        let mut pick = current_pick(PickTarget::Native { within: None });
+        pick.resolved = Some(vec![EntityRef::Body(body.clone())]);
+        attach_current_pick(&mut ir, pick);
+        let scope = &mut ir.design.scopes[0];
+        assert!(!scope.current.is_empty());
+        for state in &mut scope.current {
+            state.bodies.retain(|held| *held != body);
+        }
+        if unproduced {
+            scope.unproduced.insert(body);
+        }
+        let refused = findings(&ir)
+            .iter()
+            .any(|finding| finding.message.contains(text));
+        assert_eq!(refused, !unproduced);
+    }
 }
 
 #[test]

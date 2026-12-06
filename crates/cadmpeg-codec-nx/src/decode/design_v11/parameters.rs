@@ -12,25 +12,27 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroI8;
 
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
+use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
 use cadmpeg_ir::design::edit::Value;
 use cadmpeg_ir::design::expr::{
     self, BinaryOp, Expression, ExpressionDialect, ExpressionToken, Function, MulOp, Neutral, Node,
     UnaryOp,
 };
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
-use cadmpeg_ir::design::projection::fields::{ModelParameterField, ParameterField};
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::native::NativeConvertError;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
 
 use crate::loss::NxLossCode;
+use crate::native::operation::Operation;
 
 /// One expression the design states, with the parameter id its record mints.
 struct Row {
@@ -41,6 +43,14 @@ struct Row {
     unit: String,
     text: String,
     table: String,
+    cached_value: Option<FiniteReal>,
+}
+
+/// The parameters of a scope.
+pub(super) struct Parameters {
+    pub(super) stated: Vec<DesignParameter>,
+    /// The parameters whose unit, or a name of whose formula, is unread.
+    pub(super) unread: Vec<ParameterId>,
 }
 
 /// The parameters of the scope of `definition`, one per expression record,
@@ -48,11 +58,12 @@ struct Row {
 /// them. The owner is the record the expression names, and only when that
 /// record is a history feature; every other expression is a user parameter
 /// of the scope.
-pub(super) fn project(
-    ir: &mut CadIr,
+pub(super) fn state(
+    ir: &CadIr,
+    operations: &[Operation],
     definition: &ProductDefinitionId,
     losses: &mut Vec<LossNote>,
-) -> Result<(), NativeConvertError> {
+) -> Result<Parameters, NativeConvertError> {
     let places = match ir.native.namespace("nx") {
         Some(namespace) => crate::native::om::expression_places(namespace)?,
         None => BTreeMap::new(),
@@ -61,12 +72,9 @@ pub(super) fn project(
         Some(namespace) => crate::native::om::stated_expressions(namespace)?,
         None => Vec::new(),
     };
-    let history = ir
-        .model
-        .features
+    let history = operations
         .iter()
-        .filter(|feature| super::is_history(feature))
-        .map(|feature| feature.id.clone())
+        .map(|operation| &operation.id)
         .collect::<BTreeSet<_>>();
     let mut rows = Vec::with_capacity(expressions.len());
     for expression in expressions {
@@ -81,6 +89,7 @@ pub(super) fn project(
             unit: expression.unit,
             text: expression.text,
             table: expression.table,
+            cached_value: expression.cached_value,
         });
     }
     let mut tables = BTreeMap::<&str, BTreeMap<&str, Vec<usize>>>::new();
@@ -93,6 +102,7 @@ pub(super) fn project(
             .push(index);
     }
     let mut parameters = Vec::with_capacity(rows.len());
+    let mut unread = Vec::new();
     for index in 0..rows.len() {
         let id = rows[index].id.clone();
         let native_ref = rows[index].native_ref.clone();
@@ -108,18 +118,28 @@ pub(super) fn project(
         };
         let declared = declared(&unit);
         let resolve = |name: &str| {
-            let Some([index]) = tables
-                .get(table.as_str())
-                .and_then(|names| names.get(name))
-                .map(Vec::as_slice)
-            else {
-                return None;
+            let named = tables.get(table.as_str())?.get(name)?;
+            let index = match named.as_slice() {
+                [index] => *index,
+                several => {
+                    let mut of_unit = several.iter().filter(|index| rows[**index].unit == unit);
+                    let (Some(index), None) = (of_unit.next(), of_unit.next()) else {
+                        return None;
+                    };
+                    *index
+                }
             };
-            let row = &rows[*index];
+            let row = &rows[index];
             Some((row.id.clone(), row.unit.clone()))
         };
+        if matches!(declared.kind, ValueKind::Native(_)) || !reads_names(&text, &resolve) {
+            unread.push(id.clone());
+        }
         let definition_expression = expression(&text, &declared, &resolve);
-        let value = literal_value(&text, &declared);
+        let value = rows[index]
+            .cached_value
+            .and_then(|value| stored_value(value, &declared))
+            .or_else(|| literal_value(&text, &declared));
         let owner = owner_record.as_deref().and_then(|record| {
             let feature = FeatureId::mint(record).ok()?;
             history
@@ -132,50 +152,28 @@ pub(super) fn project(
             owner,
             position: places.get(&native_ref).copied(),
             name: Some(name),
-            kind: declared.kind,
+            kind: Some(declared.kind),
             unit: declared.unit,
             definition: ParameterDefinition::Expression(definition_expression),
             value,
             display: None,
             tolerance: None,
+            decimals: None,
             comment: None,
-            native_options: BTreeMap::default(),
+            native_options: BTreeMap::from([(
+                cadmpeg_ir::codec_name!("nx:expression-table-marker"),
+                NativeOption::Text(Dimension::Literal(cadmpeg_core::nonblank_literal!(
+                    "hostglobalvariables"
+                ))),
+            )]),
             source_settings: BTreeMap::default(),
-            native_ref: Some(native_ref),
+            native_ref: native_record_id(native_ref),
         });
     }
-    ir.design.parameters.extend(parameters);
-    ir.design.parameters.sort_by(|a, b| a.id.cmp(&b.id));
-    Ok(())
-}
-
-/// The model parameter fields whose exactness the design field carries.
-/// Both records are filled from the same expression read: the declared unit
-/// is the header token, and the names a formula resolves are those of the
-/// expressions in its table, which is the equations owner on the model.
-#[deny(clippy::wildcard_enum_match_arm)]
-pub(super) fn inputs(field: ParameterField) -> &'static [ModelParameterField] {
-    match field {
-        ParameterField::Name => &[ModelParameterField::Name],
-        ParameterField::Owner => &[ModelParameterField::Owner],
-        ParameterField::Kind | ParameterField::Unit => &[ModelParameterField::Properties],
-        ParameterField::Definition => &[
-            ModelParameterField::ExpressionText,
-            ModelParameterField::Properties,
-            ModelParameterField::Owner,
-        ],
-        ParameterField::Value => &[
-            ModelParameterField::ExpressionText,
-            ModelParameterField::Properties,
-        ],
-        ParameterField::NativeRef | ParameterField::Position => &[ModelParameterField::NativeRef],
-        ParameterField::Scope
-        | ParameterField::Display
-        | ParameterField::Tolerance
-        | ParameterField::Comment
-        | ParameterField::NativeOptions
-        | ParameterField::SourceSettings => &[],
-    }
+    Ok(Parameters {
+        stated: parameters,
+        unread,
+    })
 }
 
 /// A parameter's declared quantity and unit, from its expression header.
@@ -263,8 +261,8 @@ fn canonical(value: f64, unit: &Unit) -> Option<(f64, Quantity)> {
         unit: unit.clone(),
     };
     match cadmpeg_ir::design::edit::evaluate(&literal, &mut |_| None).ok()? {
-        Value::Number { value, quantity } => Some((value, quantity)),
-        Value::Boolean(_) | Value::Text(_) => None,
+        Value::Number { value, quantity } => Some((value.get(), quantity)),
+        _ => None,
     }
 }
 
@@ -292,6 +290,12 @@ fn literal_value(text: &str, declared: &Declared) -> Option<ParameterValue> {
     let (negated, magnitude) = literal(text)?;
     let (value, _) = canonical(magnitude, declared.unit.as_ref()?)?;
     FiniteReal::new(if negated { -value } else { value }).map(ParameterValue::Number)
+}
+
+fn stored_value(value: FiniteReal, declared: &Declared) -> Option<ParameterValue> {
+    let value = value.get();
+    let (magnitude, _) = canonical(value.abs(), declared.unit.as_ref()?)?;
+    FiniteReal::new(if value < 0.0 { -magnitude } else { magnitude }).map(ParameterValue::Number)
 }
 
 /// A formula that is one number, in the unit the expression declares (§5.13:
@@ -371,6 +375,27 @@ fn tokens(text: &str) -> Option<Vec<(usize, Token<'_>)>> {
     Some(out)
 }
 
+/// Whether each name of a formula that is not the name of a function resolves.
+fn reads_names(text: &str, resolve: &impl Fn(&str) -> Option<(ParameterId, String)>) -> bool {
+    let Some(lexed) = tokens(text) else {
+        return false;
+    };
+    let mut tokens = lexed
+        .iter()
+        .map(|(_, token)| *token)
+        .filter(|token| !matches!(token, Token::Space(_)))
+        .peekable();
+    while let Some(token) = tokens.next() {
+        let Token::Name(name) = token else {
+            continue;
+        };
+        if tokens.peek() != Some(&Token::Mark('(')) && resolve(name).is_none() {
+            return false;
+        }
+    }
+    true
+}
+
 /// The expression of a formula: the neutral tree where it translates, else
 /// the source text with each resolved name as a reference.
 fn expression(
@@ -420,8 +445,8 @@ enum Group {
 
 /// The neutral tree of a formula with no number that translates exactly and
 /// has the declared quantity. A formula that holds a number among other
-/// terms is read under Rule H1, and NX stores no value to test it against
-/// (§5.13), so it keeps its source text.
+/// terms is read under Rule H1. NX stores a cached value, but the reading of
+/// such terms remains open (§5.13), so it keeps its source text.
 fn neutral(
     text: &str,
     kind: &ValueKind,

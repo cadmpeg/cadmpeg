@@ -38,9 +38,9 @@ fn named_scalar_identity_decodes_record_fields() {
             feature_ref: None,
             ordinal: 0,
             offset: 32,
-            object_id: 42,
+            object_id: Some(42),
             name: names[0].id.clone(),
-            value: cadmpeg_ir::scalar::FiniteReal::new(0.025).unwrap(),
+            value: Some(cadmpeg_ir::scalar::FiniteReal::new(0.025).unwrap()),
             role: crate::records::FeatureInputScalarRole::Native,
             operands: Vec::new(),
             archive_class: None,
@@ -74,7 +74,7 @@ fn scalar_trailer_is_relative_to_variable_length_name() {
     let [scalar] = scalars.as_slice() else {
         panic!("expected one scalar");
     };
-    assert_eq!(scalar.object_id, 42);
+    assert_eq!(scalar.object_id, Some(42));
     assert_eq!(scalar.role, crate::records::FeatureInputScalarRole::Driving);
     assert_eq!(scalar.entity_indices(), [7, 9]);
 }
@@ -106,8 +106,8 @@ fn compact_scalar_header_ends_at_the_value() {
     let [scalar] = scalars.as_slice() else {
         panic!("expected one scalar");
     };
-    assert_eq!(scalar.value.get(), 0.0);
-    assert_eq!(scalar.object_id, 115);
+    assert_eq!(scalar.value.unwrap().get(), 0.0);
+    assert_eq!(scalar.object_id, Some(115));
     assert_eq!(scalar.role, crate::records::FeatureInputScalarRole::Driving);
     assert!(scalar.entity_indices().is_empty());
     assert_eq!(
@@ -130,7 +130,9 @@ fn compact_scalar_header_ends_at_the_value() {
 }
 
 #[test]
-fn value_only_scalar_header_ends_at_the_value() {
+fn an_unclassified_zero_cell_is_not_assumed_to_be_an_f64() {
+    // The same bytes frame either a zero f64 or a zero count after a compact
+    // header. Without the parameter class neither reading is established.
     let mut payload = Vec::new();
     payload.extend_from_slice(NAME_MARKER);
     payload.push(2);
@@ -148,10 +150,88 @@ fn value_only_scalar_header_ends_at_the_value() {
     let [scalar] = scalars.as_slice() else {
         panic!("expected one scalar");
     };
-    assert_eq!(scalar.value.get(), 0.0);
-    assert_eq!(scalar.object_id, 132);
+    assert_eq!(scalar.value, None);
+    assert_eq!(scalar.object_id, Some(132));
     assert_eq!(scalar.role, crate::records::FeatureInputScalarRole::Native);
     assert!(scalar.operands.is_empty());
+}
+
+#[test]
+fn a_count_framed_cell_does_not_state_an_f64() {
+    let mut payload = Vec::new();
+    payload.extend_from_slice(NAME_MARKER);
+    payload.push(2);
+    for unit in "D2".encode_utf16() {
+        payload.extend_from_slice(&unit.to_le_bytes());
+    }
+    payload.extend_from_slice(VALUE_ONLY_SCALAR_HEADER);
+    payload.extend_from_slice(&1_i32.to_le_bytes());
+    payload.extend_from_slice(&[0, 0, 0]);
+    payload.extend_from_slice(&106_u32.to_le_bytes());
+    payload.resize(payload.len() + 40, 0);
+    let names = decoded_names(&payload);
+    let scalars = named_scalars(&payload, "lane", &names).unwrap();
+    let [scalar] = scalars.as_slice() else {
+        panic!("expected one scalar")
+    };
+    assert_eq!(scalar.value, None);
+    assert_eq!(scalar.object_id, Some(106));
+}
+
+#[test]
+fn a_short_header_witness_recovers_ambiguous_reals() {
+    fn real(payload: &mut Vec<u8>, name: &str, token: u16, padding: usize, value: f64, id: u32) {
+        payload.extend_from_slice(&token.to_le_bytes());
+        payload.extend_from_slice(NAME_MARKER);
+        payload.push(u8::try_from(name.encode_utf16().count()).unwrap());
+        for unit in name.encode_utf16() {
+            payload.extend_from_slice(&unit.to_le_bytes());
+        }
+        payload.extend_from_slice(VALUE_ONLY_SCALAR_HEADER);
+        payload.resize(payload.len() + padding, 0);
+        payload.extend_from_slice(&value.to_le_bytes());
+        payload.extend_from_slice(&[0, 0, 0]);
+        payload.extend_from_slice(&id.to_le_bytes());
+        payload.resize(payload.len() + 40, 0);
+    }
+
+    let mut payload = Vec::new();
+    real(&mut payload, "D1", 0x8042, 0, 0.4, 71);
+    real(&mut payload, "D2", 0x8042, 0, 0.5, 72);
+    real(&mut payload, "D3", 0x8042, 0, 0.0, 73);
+    real(&mut payload, "D4", 0x8043, 0, 0.5, 74);
+    real(&mut payload, "Metadata", 0x8042, 0, 0.5, 75);
+    let names = decoded_names(&payload);
+    let scalars = named_scalars(&payload, "lane", &names).unwrap();
+    assert_eq!(scalars.len(), 5);
+    assert_eq!(
+        scalars[1].value.map(cadmpeg_ir::scalar::FiniteReal::get),
+        Some(0.5)
+    );
+    assert_eq!(
+        scalars[2].value.map(cadmpeg_ir::scalar::FiniteReal::get),
+        Some(0.0)
+    );
+    assert_eq!(scalars[3].value, None);
+    assert_eq!(scalars[4].value, None);
+
+    let mut conflicting = Vec::new();
+    real(&mut conflicting, "D1", 0x8042, 0, 0.4, 71);
+    let relation = b"sgLinearPattCntDim";
+    conflicting.extend_from_slice(&[0xff, 0xff, 1, 0]);
+    conflicting.extend_from_slice(&u16::try_from(relation.len()).unwrap().to_le_bytes());
+    conflicting.extend_from_slice(relation);
+    conflicting.extend_from_slice(&[0; 4]);
+    real(&mut conflicting, "D2", 0x8042, 0, 0.5, 72);
+    let names = decoded_names(&conflicting);
+    let scalars = named_scalars(&conflicting, "lane", &names).unwrap();
+    assert_eq!(scalars[1].value, None);
+
+    real(&mut payload, "D5", 0x8042, 4, 0.3, 76);
+    let names = decoded_names(&payload);
+    let scalars = named_scalars(&payload, "lane", &names).unwrap();
+    assert_eq!(scalars[1].value, None);
+    assert_eq!(scalars[2].value, None);
 }
 
 /// A value-only scalar named `D1` whose f64 `value` follows four zero bytes
@@ -183,12 +263,12 @@ fn padded_value_only_scalar_value_follows_its_four_zero_bytes() {
         let [scalar] = scalars.as_slice() else {
             panic!("expected one scalar");
         };
-        assert_eq!(scalar.value.get(), value);
+        assert_eq!(scalar.value.unwrap().get(), value);
         assert_eq!(
             scalar.offset,
             cadmpeg_core::decode::u64_from_index(value_offset)
         );
-        assert_eq!(scalar.object_id, 0x465);
+        assert_eq!(scalar.object_id, Some(0x465));
         assert_eq!(scalar.role, crate::records::FeatureInputScalarRole::Native);
         let [name] = names.as_slice() else {
             panic!("expected one name");
@@ -198,6 +278,38 @@ fn padded_value_only_scalar_value_follows_its_four_zero_bytes() {
             Some(value_offset)
         );
     }
+}
+
+#[test]
+fn eight_byte_padded_scalar_reads_the_value_and_its_own_identifier() {
+    let mut payload = Vec::new();
+    payload.extend_from_slice(NAME_MARKER);
+    payload.push(2);
+    for unit in "D3".encode_utf16() {
+        payload.extend_from_slice(&unit.to_le_bytes());
+    }
+    payload.extend_from_slice(VALUE_ONLY_SCALAR_HEADER);
+    payload.extend_from_slice(&[0; 8]);
+    let value_offset = payload.len();
+    payload.extend_from_slice(&0.00762_f64.to_le_bytes());
+    let trailer = payload.len();
+    payload.resize(trailer + 24, 0);
+    payload[trailer + 3..trailer + 7].copy_from_slice(&48_u32.to_le_bytes());
+    let names = decoded_names(&payload);
+    let scalars = named_scalars(&payload, "lane", &names).unwrap();
+    let [scalar] = scalars.as_slice() else {
+        panic!("expected one scalar");
+    };
+    assert_eq!(scalar.value.unwrap().get(), 0.00762);
+    assert_eq!(
+        scalar.offset,
+        cadmpeg_core::decode::u64_from_index(value_offset)
+    );
+    assert_eq!(scalar.object_id, Some(48));
+    assert_eq!(
+        super::super::parameters::value_only_scalar_offset(&payload, &names[0]),
+        Some(value_offset)
+    );
 }
 
 #[test]
@@ -214,7 +326,7 @@ fn a_padded_value_only_scalar_whose_trailer_opens_with_a_class_reference_holds_i
         let [scalar] = scalars.as_slice() else {
             panic!("expected one scalar");
         };
-        assert_eq!(scalar.value.get(), 0.0127);
+        assert_eq!(scalar.value.unwrap().get(), 0.0127);
         assert_eq!(
             scalar.offset,
             cadmpeg_core::decode::u64_from_index(value_offset)
@@ -293,7 +405,7 @@ fn shifted_value_only_scalar_carries_standard_operand_cells() {
         scalar.offset,
         cadmpeg_core::decode::u64_from_index(value_offset)
     );
-    assert_eq!(scalar.object_id, 70);
+    assert_eq!(scalar.object_id, Some(70));
     assert_eq!(scalar.role, crate::records::FeatureInputScalarRole::Driving);
     assert!(scalar.entity_indices().is_empty());
     assert_eq!(
