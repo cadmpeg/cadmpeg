@@ -34,6 +34,7 @@ pub struct DecodeContext<'a> {
     pub(super) budget: DecodeBudget,
     pub(super) derived_spaces: Cell<usize>,
     pub(super) companions: Option<&'a dyn super::companion::Companions>,
+    pub(super) spool: Option<&'a dyn super::spool::Spool>,
 }
 
 impl<'a> DecodeContext<'a> {
@@ -45,6 +46,7 @@ impl<'a> DecodeContext<'a> {
             budget: DecodeBudget::new(*policy, 0),
             derived_spaces: Cell::new(0),
             companions: None,
+            spool: None,
         }
     }
 
@@ -131,6 +133,7 @@ impl<'a> DecodeContext<'a> {
             budget: DecodeBudget::new(*policy, length),
             derived_spaces: Cell::new(0),
             companions: None,
+            spool: None,
         };
         Ok((ctx, View::over_space(bytes, SpaceId::ROOT)))
     }

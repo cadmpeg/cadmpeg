@@ -498,3 +498,63 @@ fn nurbs_surface_inverse_handles_rational_internal_spans() {
     assert!((parameters.u - 0.75).abs() < 1.0e-9);
     assert!((parameters.v - 0.4).abs() < 1.0e-9);
 }
+
+#[test]
+fn nurbs_surface_local_inverse_answers_alike_whether_or_not_it_is_charged() {
+    let half = std::f64::consts::FRAC_1_SQRT_2;
+    // A quarter cylinder of radius 2 over a rational quadratic arc.
+    let surface = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false),
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsSurfaceLanes::new(
+            vec![
+                vec![Point3::new(2.0, 0.0, 0.0), Point3::new(2.0, 0.0, 3.0)],
+                vec![Point3::new(2.0, 2.0, 0.0), Point3::new(2.0, 2.0, 3.0)],
+                vec![Point3::new(0.0, 2.0, 0.0), Point3::new(0.0, 2.0, 3.0)],
+            ],
+            Some(vec![vec![1.0, 1.0], vec![half, half], vec![1.0, 1.0]]),
+        ),
+        false,
+    )
+    .unwrap();
+    let mut consumed = 0;
+    for angle in 0..=8 {
+        let angle = f64::from(angle) * std::f64::consts::FRAC_PI_2 / 8.0;
+        for radius in [0.5, 1.9, 2.0, 2.3, 4.0] {
+            for height in [-1.0, 0.4, 2.9, 4.5] {
+                let point = Point3::new(radius * angle.cos(), radius * angle.sin(), height);
+                for seed in [
+                    None,
+                    Some(Point2::new(0.9, 0.1)),
+                    Some(Point2::new(0.2, 0.6)),
+                ] {
+                    let unsliced = nurbs_surface_parameter_near_point(
+                        crate::eval::admission::EvaluationAdmission::Standard,
+                        &surface,
+                        point,
+                        seed,
+                    )
+                    .expect("an unsliced inverse is not refused");
+                    let budget = WorkBudget::new(1 << 40);
+                    let sliced = crate::eval::admission::EvaluationAdmission::Standard
+                        .within_work_slice(&budget, |admission| {
+                            Ok::<_, crate::eval::EvaluationFailure<()>>(
+                                nurbs_surface_parameter_near_point(
+                                    admission, &surface, point, seed,
+                                ),
+                            )
+                        })
+                        .expect("an ample slice is not exhausted")
+                        .expect("a sliced inverse is not refused");
+                    consumed += budget.consumed();
+                    let bits = |parameters: Option<crate::units::FinitePoint2>| {
+                        parameters
+                            .map(|parameters| [parameters.u.to_bits(), parameters.v.to_bits()])
+                    };
+                    assert_eq!(bits(unsliced), bits(sliced), "{point:?} from {seed:?}");
+                }
+            }
+        }
+    }
+    assert!(consumed > 0);
+}

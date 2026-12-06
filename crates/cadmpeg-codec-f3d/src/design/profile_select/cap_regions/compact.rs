@@ -50,7 +50,7 @@ pub(in crate::design::profile_select) fn selection_agrees(
     let Some((before, _)) = unique_state(resolution.histories, state_ids.1) else {
         return Ok(false);
     };
-    let Some(far) = signed_length(travel) else {
+    let Some((near, far)) = signed_interval(travel) else {
         return Ok(false);
     };
     let frame = PlaneFrame::of_sketch(sketch);
@@ -187,7 +187,7 @@ pub(in crate::design::profile_select) fn selection_agrees(
         &deleted,
         &frame,
         &outline,
-        (far.min(0.0), far.max(0.0)),
+        (near.min(far), near.max(far)),
         tolerance,
     ))
 }
@@ -601,7 +601,12 @@ pub(in crate::design::profile_select) fn removed_candidate(
         .map(|(index, _)| index)
         .collect();
     let selected = if selected.is_empty() {
-        floor_regions(&sampled, &planes, signed_length(travel), tolerance)
+        floor_regions(
+            &sampled,
+            &planes,
+            signed_interval(travel).map(|(_, far)| far),
+            tolerance,
+        )
     } else {
         selected
     };
@@ -673,7 +678,7 @@ pub(in crate::design::profile_select) fn added_candidate(
     ) {
         return Ok(None);
     }
-    let Some(far) = blind_length(travel) else {
+    let Some((near, far)) = blind_interval(travel) else {
         return Ok(None);
     };
     let Some((after, state)) = unique_state(resolution.histories, state_ids.0) else {
@@ -691,6 +696,7 @@ pub(in crate::design::profile_select) fn added_candidate(
         &frame,
         after,
         &transition.topology.faces.inserted,
+        Some(far),
         resolution.linear_tolerance,
     ) else {
         return Ok(None);
@@ -704,7 +710,7 @@ pub(in crate::design::profile_select) fn added_candidate(
         ..resolution
     };
     let Some(ResolvedProfileSelection::Regions(regions)) =
-        super::cap_profile_selection(sketch, scoped, state_ids.0, state_ids.1, None)?
+        super::cap_profile_selection(sketch, scoped, state_ids.0, state_ids.1, None, Some(far))?
     else {
         return Ok(None);
     };
@@ -725,7 +731,7 @@ pub(in crate::design::profile_select) fn added_candidate(
         &deleted,
         &frame,
         &outline,
-        (far.min(0.0), far.max(0.0)),
+        (near.min(far), near.max(far)),
         resolution.linear_tolerance,
     ) {
         return Ok(None);
@@ -733,18 +739,26 @@ pub(in crate::design::profile_select) fn added_candidate(
     Ok(PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).ok())
 }
 
-fn signed_length(travel: &ExtrudeTravel) -> Option<f64> {
+fn signed_interval(travel: &ExtrudeTravel) -> Option<(f64, f64)> {
     if travel.operation != DesignExtrudeOperation::Cut {
         return None;
     }
-    blind_length(travel)
+    blind_interval(travel)
 }
 
-pub(super) fn blind_length(travel: &ExtrudeTravel) -> Option<f64> {
-    let (TravelStart::ProfilePlane, TravelSides::One(end)) = (&travel.start, &travel.sides) else {
+/// The signed heights along the profile normal where a blind one-sided travel
+/// starts and ends: `(0, signed length)` from the profile plane, and
+/// `(offset, offset + signed length)` from an offset plane.
+pub(super) fn blind_interval(travel: &ExtrudeTravel) -> Option<(f64, f64)> {
+    let near = match travel.start {
+        TravelStart::ProfilePlane => 0.0,
+        TravelStart::Offset(offset) => offset,
+        TravelStart::Faces { .. } | TravelStart::Unread => return None,
+    };
+    let TravelSides::One(end) = &travel.sides else {
         return None;
     };
-    Some(travel.sign()? * end.blind()?)
+    Some((near, near + travel.sign()? * end.blind()?))
 }
 
 fn lateral_carrier_agrees(
