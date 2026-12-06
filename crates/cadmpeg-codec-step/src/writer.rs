@@ -185,7 +185,9 @@ impl Emitter {
 
     /// The instance `reference` with the representation item name `name`,
     /// or `None` when its name is not the unset `''`. An interned instance
-    /// keeps its name and the named one is a copy.
+    /// that an instance after it can use keeps its name and the named one is
+    /// a copy; the last instance emitted is named in place and is no longer
+    /// interned.
     pub(crate) fn named(&mut self, reference: Ref, name: &str) -> Option<Ref> {
         let index = usize::try_from(reference.0).ok()?.checked_sub(1)?;
         let (line, tally) = self.lines.get(index)?.as_ref()?;
@@ -205,12 +207,16 @@ impl Emitter {
             }
             format!("{entity}({}{rest}", string(name))
         };
-        if self
+        let interned = self
             .interned
-            .values()
-            .any(|interned| *interned == reference)
-        {
-            return Some(self.emit_raw(tally, &named));
+            .iter()
+            .find(|(_, interned)| **interned == reference)
+            .map(|(key, _)| key.clone());
+        if let Some(key) = interned {
+            if index + 1 < self.lines.len() {
+                return Some(self.emit_raw(tally, &named));
+            }
+            self.interned.remove(&key);
         }
         let id = reference.0;
         self.lines[index] = Some((format!("#{id} = {named};"), tally));

@@ -9,6 +9,7 @@ use std::path::Path;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::ids::AttributeId;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::export::write_step;
@@ -73,7 +74,7 @@ fn names(ir: &CadIr) -> Vec<(&'static str, &str)> {
 }
 
 /// The number of attributes that the one
-/// `source-attribute.not-written` loss of `losses` counts, or zero.
+/// `attribute.source-record-not-written` loss of `losses` counts, or zero.
 fn unwritten(losses: &[LossNote]) -> usize {
     let counts: Vec<usize> = losses
         .iter()
@@ -132,11 +133,10 @@ fn the_item_names_of_each_specimen_read_back() {
     assert!(written > 0);
 }
 
-/// A named point, curve and surface of a geometric set are written with
-/// their names and read back; an unnamed one stays unnamed.
-#[test]
-fn the_names_of_a_geometric_set_read_back() {
-    let source = decode_inline(
+/// A geometric set of a named point, line, plane and trimmed line, and an
+/// unnamed point.
+fn geometric_set() -> CadIr {
+    decode_inline(
         "#1=APPLICATION_CONTEXT('names');\n\
          #2=PRODUCT_CONTEXT('',#1,'mechanical');\n\
          #3=PRODUCT('part','part','',(#2));\n\
@@ -159,20 +159,61 @@ fn the_names_of_a_geometric_set_read_back() {
          #32=LINE('axis line',#21,#25);\n\
          #33=PLANE('reference plane',#24);\n\
          #34=CARTESIAN_POINT('',(4.,5.,6.));\n\
-         #30=GEOMETRIC_SET('',(#31,#32,#33,#34));\n",
+         #35=CARTESIAN_POINT('',(0.,7.,0.));\n\
+         #36=LINE('',#35,#25);\n\
+         #37=TRIMMED_CURVE('trimmed line',#36,(PARAMETER_VALUE(0.)),(PARAMETER_VALUE(2.)),.T.,.PARAMETER.);\n\
+         #30=GEOMETRIC_SET('',(#31,#32,#33,#34,#37));\n",
     )
     .ir()
-    .clone();
+    .clone()
+}
+
+/// A named point, curve, trimmed curve and surface of a geometric set are
+/// written with their names and read back, and an unnamed one stays
+/// unnamed. A named point leaves no unnamed copy in the file.
+#[test]
+fn the_names_of_a_geometric_set_read_back() {
+    let source = geometric_set();
     let stated = names(&source);
     assert_eq!(
         stated,
         [
             ("curve", "axis line"),
+            ("curve", "trimmed line"),
             ("point", "datum mark"),
             ("surface", "reference plane"),
         ]
     );
     let (bytes, losses) = write(&source);
     assert_eq!(unwritten(&losses), 0, "{losses:?}");
+    let text = String::from_utf8(bytes.clone()).expect("UTF-8");
+    assert_eq!(text.matches("(1.,2.,3.)").count(), 1, "{text}");
     assert_eq!(names(&read(bytes)), stated);
+}
+
+/// Two `name` attributes of one carrier name no member and are both counted
+/// as not written.
+#[test]
+fn two_names_of_one_carrier_are_not_written() {
+    let mut source = geometric_set();
+    let mut second = source
+        .model
+        .attributes
+        .iter()
+        .find(|attribute| matches!(attribute.target.entity, AttributeTarget::Curve(_)))
+        .expect("a curve name")
+        .clone();
+    second.id = AttributeId::mint("synthetic:test:attribute#second").expect("identity");
+    second.values = vec![Some(AttributeValue::String("other".to_owned()))];
+    source.model.attributes.push(second);
+    let (bytes, losses) = write(&source);
+    assert_eq!(unwritten(&losses), 2, "{losses:?}");
+    let reread = read(bytes);
+    let stated = names(&source);
+    let read_back = names(&reread);
+    assert_eq!(read_back.len(), stated.len() - 2, "{read_back:?}");
+    assert!(
+        !read_back.iter().any(|(_, name)| *name == "other"),
+        "{read_back:?}"
+    );
 }

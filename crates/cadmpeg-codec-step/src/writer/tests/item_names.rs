@@ -26,9 +26,26 @@ fn a_complex_instance_takes_the_name_of_its_representation_item() {
 }
 
 #[test]
-fn an_interned_instance_keeps_its_name_and_a_copy_is_named() {
+fn the_last_interned_instance_is_named_in_place_and_no_longer_interned() {
     let mut emitter = Emitter::new();
     let point = emitter.emit_interned("CARTESIAN_POINT", "'',(1.,2.,3.)");
+    assert_eq!(emitter.named(point, "mark"), Some(point));
+    let unnamed = emitter.emit_interned("CARTESIAN_POINT", "'',(1.,2.,3.)");
+    assert_ne!(unnamed, point);
+    assert_eq!(
+        emitter.into_lines(),
+        [
+            "#1 = CARTESIAN_POINT('mark',(1.,2.,3.));",
+            "#2 = CARTESIAN_POINT('',(1.,2.,3.));",
+        ]
+    );
+}
+
+#[test]
+fn an_interned_instance_that_a_later_instance_uses_keeps_its_name() {
+    let mut emitter = Emitter::new();
+    let point = emitter.emit_interned("CARTESIAN_POINT", "'',(1.,2.,3.)");
+    emitter.emit("VERTEX_POINT", &format!("'',{point}"));
     let named = emitter.named(point, "mark").expect("named copy");
     assert_ne!(named, point);
     assert_eq!(
@@ -39,7 +56,8 @@ fn an_interned_instance_keeps_its_name_and_a_copy_is_named() {
         emitter.into_lines(),
         [
             "#1 = CARTESIAN_POINT('',(1.,2.,3.));",
-            "#2 = CARTESIAN_POINT('mark',(1.,2.,3.));",
+            "#2 = VERTEX_POINT('',#1);",
+            "#3 = CARTESIAN_POINT('mark',(1.,2.,3.));",
         ]
     );
 }
