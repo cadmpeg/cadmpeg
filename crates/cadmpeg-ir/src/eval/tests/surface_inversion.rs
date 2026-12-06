@@ -501,22 +501,7 @@ fn nurbs_surface_inverse_handles_rational_internal_spans() {
 
 #[test]
 fn nurbs_surface_local_inverse_answers_alike_whether_or_not_it_is_charged() {
-    let half = std::f64::consts::FRAC_1_SQRT_2;
-    // A quarter cylinder of radius 2 over a rational quadratic arc.
-    let surface = NurbsSurface::from_lanes(
-        NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false),
-        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-        NurbsSurfaceLanes::new(
-            vec![
-                vec![Point3::new(2.0, 0.0, 0.0), Point3::new(2.0, 0.0, 3.0)],
-                vec![Point3::new(2.0, 2.0, 0.0), Point3::new(2.0, 2.0, 3.0)],
-                vec![Point3::new(0.0, 2.0, 0.0), Point3::new(0.0, 2.0, 3.0)],
-            ],
-            Some(vec![vec![1.0, 1.0], vec![half, half], vec![1.0, 1.0]]),
-        ),
-        false,
-    )
-    .unwrap();
+    let surface = quarter_cylinder();
     let mut consumed = 0;
     for angle in 0..=8 {
         let angle = f64::from(angle) * std::f64::consts::FRAC_PI_2 / 8.0;
@@ -557,4 +542,143 @@ fn nurbs_surface_local_inverse_answers_alike_whether_or_not_it_is_charged() {
         }
     }
     assert!(consumed > 0);
+}
+
+/// The answer of `run` under a session slice of `budget` steps, and the
+/// budget it leaves: its remainder, or `None` once exhausted.
+fn sliced_inversion(
+    budget: usize,
+    recompute: bool,
+    run: &dyn Fn(&cadmpeg_core::decode::DecodeContext<'_>, &WorkBudget) -> String,
+) -> (String, Option<usize>) {
+    super::RECOMPUTE_KEPT_LOCALS.set(recompute);
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let parent = WorkBudget::new(budget);
+    let answer = run(&ctx, &parent);
+    super::RECOMPUTE_KEPT_LOCALS.set(false);
+    let finished = ctx.finish_session().is_ok();
+    (
+        format!("{answer} {finished}"),
+        (!parent.exhausted()).then(|| parent.remaining()),
+    )
+}
+
+/// Reusing a kept evaluation answers and charges as evaluating again does,
+/// under every budget up to the complete run.
+fn reuse_answers_and_charges_as_recomputation(
+    run: &dyn Fn(&cadmpeg_core::decode::DecodeContext<'_>, &WorkBudget) -> String,
+) -> usize {
+    let unlimited = 1 << 40;
+    let (_, remaining) = sliced_inversion(unlimited, true, run);
+    let charged = unlimited - remaining.expect("an unlimited budget remains");
+    let stride = (charged / 400).max(1);
+    for budget in (0..=charged + 1)
+        .step_by(stride)
+        .chain([charged, unlimited])
+    {
+        assert_eq!(
+            sliced_inversion(budget, false, run),
+            sliced_inversion(budget, true, run),
+            "budget {budget} of {charged}"
+        );
+    }
+    charged
+}
+
+/// A quarter cylinder of radius 2 over a rational quadratic arc.
+fn quarter_cylinder() -> NurbsSurface {
+    let half = std::f64::consts::FRAC_1_SQRT_2;
+    NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false),
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsSurfaceLanes::new(
+            vec![
+                vec![Point3::new(2.0, 0.0, 0.0), Point3::new(2.0, 0.0, 3.0)],
+                vec![Point3::new(2.0, 2.0, 0.0), Point3::new(2.0, 2.0, 3.0)],
+                vec![Point3::new(0.0, 2.0, 0.0), Point3::new(0.0, 2.0, 3.0)],
+            ],
+            Some(vec![vec![1.0, 1.0], vec![half, half], vec![1.0, 1.0]]),
+        ),
+        false,
+    )
+    .unwrap()
+}
+
+fn cubic_patch() -> NurbsSurface {
+    let axis =
+        || NurbsSurfaceAxis::new(3, vec![0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0], false);
+    let rows = (0..5)
+        .map(|i| {
+            (0..5)
+                .map(|j| {
+                    let (x, y) = (f64::from(i), f64::from(j));
+                    Point3::new(x, y, 0.1 * x * y - 0.2 * x + 0.3 * y * y)
+                })
+                .collect()
+        })
+        .collect();
+    NurbsSurface::from_lanes(axis(), axis(), NurbsSurfaceLanes::new(rows, None), false).unwrap()
+}
+
+#[test]
+fn surface_inversions_that_reuse_evaluations_answer_and_charge_as_recomputation() {
+    let mut charged = 0;
+    for surface in [quarter_cylinder(), cubic_patch()] {
+        let on_surface = crate::eval::decode::nurbs_surface_point(
+            crate::eval::admission::EvaluationAdmission::Standard,
+            &surface,
+            0.37,
+            0.61,
+        )
+        .expect("surface point")
+        .get();
+        for point in [
+            on_surface,
+            Point3::new(1.3, 1.1, 0.7),
+            Point3::new(2.5, 0.4, 2.0),
+        ] {
+            for seed in [
+                None,
+                Some(Point2::new(0.9, 0.1)),
+                Some(Point2::new(0.37, 0.61)),
+            ] {
+                charged += reuse_answers_and_charges_as_recomputation(&|ctx, budget| {
+                    let answer = crate::eval::admission::EvaluationAdmission::Decode(ctx)
+                        .within_work_slice(budget, |admission| {
+                            crate::eval::nurbs_surface_parameter_fit_near_point(
+                                admission,
+                                &surface,
+                                point,
+                                seed,
+                                EPS_SURFACE_INVERSE_FIT,
+                            )
+                        });
+                    format!("{answer:?}")
+                });
+                charged += reuse_answers_and_charges_as_recomputation(&|ctx, budget| {
+                    let answer = crate::eval::admission::EvaluationAdmission::Decode(ctx)
+                        .within_work_slice(budget, |admission| {
+                            Ok::<_, crate::eval::EvaluationFailure<()>>(
+                                nurbs_surface_parameter_near_point(
+                                    admission, &surface, point, seed,
+                                ),
+                            )
+                        });
+                    format!("{answer:?}")
+                });
+                charged += reuse_answers_and_charges_as_recomputation(&|ctx, budget| {
+                    let answer = nurbs_surface_parameter_within_tolerance_with_budget(
+                        ctx,
+                        &surface,
+                        point,
+                        seed,
+                        EPS_SURFACE_INVERSE_FIT,
+                        budget,
+                    );
+                    format!("{answer:?}")
+                });
+            }
+        }
+    }
+    assert!(charged > 0);
 }

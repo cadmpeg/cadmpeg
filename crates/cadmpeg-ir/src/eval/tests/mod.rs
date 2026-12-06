@@ -93,6 +93,13 @@ mod surface_derivative_context;
 mod surface_parameter_bounds;
 mod variable_blend;
 
+thread_local! {
+    /// While set, an inversion reuses no kept local surface evaluation: it
+    /// evaluates again and charges each step as it goes.
+    pub(super) static RECOMPUTE_KEPT_LOCALS: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
 const EPS_DEGREE_ZERO_SURFACE_BOUND: f64 = 1.0e-12;
 
 /// A contact track through `point` whose track tangent is `tangent`: the

@@ -165,6 +165,14 @@ impl<'ctx, 'arena> Scratch<'ctx, 'arena> {
         self.admit(self.admission.work(count))
     }
 
+    /// Whether charges of `work` steps in all, made one after another while
+    /// nothing else charges, each succeed.
+    pub(super) fn can_pay(&self, work: usize) -> bool {
+        self.refusal.get().is_none()
+            && self.admission.refusal().is_none()
+            && work <= self.admission.work_allowance()
+    }
+
     pub(super) fn enter(&self) -> Option<EvaluationDepthGuard<'_>> {
         if self.refusal.get().is_some() {
             return None;

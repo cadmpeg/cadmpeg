@@ -684,13 +684,14 @@ fn split_rational_surface_patch(
     ])
 }
 
-fn refine_nurbs_surface_parameters(
+/// `known` is a local evaluation that may be the one at the start.
+fn refine_nurbs_surface_parameters<'a>(
     ctx: &DecodeContext<'_>,
-    surface: &NurbsSurface,
+    surface: &'a NurbsSurface,
     point: Point3,
     start: FinitePoint2,
-    u_domain: ParameterInterval,
-    v_domain: ParameterInterval,
+    known: Option<KeptLocal<'a>>,
+    [u_domain, v_domain]: [ParameterInterval; 2],
     budget: &WorkBudget,
 ) -> Result<Option<(FinitePoint2, FinitePoint3)>, ResourceLimit> {
     let distance = |position: Point3| position.distance(point);
@@ -700,17 +701,21 @@ fn refine_nurbs_surface_parameters(
         v_domain.project(ExtendedReal::from_finite(start_v)),
     );
     let mut last_position: Option<FinitePoint3> = None;
+    let mut accepted_local = known;
     for _ in 0..32 {
+        let mut current_local = None;
         let Some(partials) = finite_or_refusal(
             crate::eval::admission::EvaluationAdmission::Decode(ctx).within_work_slice(
                 budget,
                 |admission| {
-                    crate::eval::nurbs_surface_partials(
+                    let (partials, local) = nurbs_surface_partials_keeping(
                         admission,
                         surface,
-                        parameters.u,
-                        parameters.v,
-                    )
+                        parameters,
+                        accepted_local.take(),
+                    );
+                    current_local = local;
+                    partials
                 },
             ),
         )?
@@ -736,16 +741,19 @@ fn refine_nurbs_surface_parameters(
                 u_domain.project(ExtendedReal::stepped(u, scale, step_u)),
                 v_domain.project(ExtendedReal::stepped(v, scale, step_v)),
             );
+            let mut candidate_local = None;
             let Some(candidate_position) = finite_or_refusal(
                 crate::eval::admission::EvaluationAdmission::Decode(ctx).within_work_slice(
                     budget,
                     |admission| {
-                        crate::eval::decode::nurbs_surface_point(
+                        let (position, local) = nurbs_surface_point_keeping(
                             admission,
                             surface,
-                            candidate.u,
-                            candidate.v,
-                        )
+                            candidate,
+                            current_local.as_ref(),
+                        )?;
+                        candidate_local = local;
+                        Ok(position)
                     },
                 ),
             )?
@@ -754,6 +762,7 @@ fn refine_nurbs_surface_parameters(
             };
             if distance(candidate_position.get()) <= current_distance {
                 accepted = Some((candidate, candidate_position));
+                accepted_local = candidate_local;
                 break;
             }
             scale = scale.halved();
@@ -862,7 +871,13 @@ fn complete_nurbs_surface_starts(
     let refined_upper =
         |start, u_domain, v_domain| -> Result<Option<(FinitePoint2, f64)>, ResourceLimit> {
             let parameters = refine_nurbs_surface_parameters(
-                ctx, surface, point, start, u_domain, v_domain, budget,
+                ctx,
+                surface,
+                point,
+                start,
+                None,
+                [u_domain, v_domain],
+                budget,
             )?
             .map_or(start, |(parameters, _)| parameters);
             Ok(distance_at(parameters)?.map(|distance| (parameters, distance)))
@@ -1092,16 +1107,15 @@ fn solve_nurbs_surface_parameter(
             u_domain.project(ExtendedReal::from_finite(seed_u)),
             v_domain.project(ExtendedReal::from_finite(seed_v)),
         );
+        let mut seed_local = None;
         let Some(position) = finite_or_refusal(
             crate::eval::admission::EvaluationAdmission::Decode(ctx).within_work_slice(
                 budget,
                 |admission| {
-                    crate::eval::decode::nurbs_surface_point(
-                        admission,
-                        surface,
-                        parameters.u,
-                        parameters.v,
-                    )
+                    let (position, local) =
+                        nurbs_surface_point_keeping(admission, surface, parameters, None)?;
+                    seed_local = local;
+                    Ok(position)
                 },
             ),
         )?
@@ -1115,7 +1129,13 @@ fn solve_nurbs_surface_parameter(
             return Ok(Some((parameters, distance)));
         }
         if let Some((refined, position)) = refine_nurbs_surface_parameters(
-            ctx, surface, point, parameters, u_domain, v_domain, budget,
+            ctx,
+            surface,
+            point,
+            parameters,
+            seed_local,
+            [u_domain, v_domain],
+            budget,
         )? {
             let distance = (position.x - point.x)
                 .portable_hypot(position.y - point.y)
@@ -1136,7 +1156,13 @@ fn solve_nurbs_surface_parameter(
     let mut best_fits = false;
     for &start in &starts {
         let Some((parameters, position)) = refine_nurbs_surface_parameters(
-            ctx, surface, point, start, u_domain, v_domain, budget,
+            ctx,
+            surface,
+            point,
+            start,
+            None,
+            [u_domain, v_domain],
+            budget,
         )?
         else {
             continue;
@@ -1201,14 +1227,29 @@ pub fn nurbs_surface_parameter_near_point<'ctx, 'arena: 'ctx>(
     point: Point3,
     seed: Option<Point2>,
 ) -> Result<Option<FinitePoint2>, ResourceLimit> {
+    Ok(
+        nurbs_surface_parameter_near_point_keeping(admission.into(), surface, point, seed, None)?
+            .map(|(parameters, _)| parameters),
+    )
+}
+
+/// [`nurbs_surface_parameter_near_point`], with the local evaluation at the
+/// candidate when it has one. `start` is a local evaluation that may be the
+/// one at the seed.
+fn nurbs_surface_parameter_near_point_keeping<'a>(
+    admission: admission::EvaluationAdmission<'_, '_>,
+    surface: &'a NurbsSurface,
+    point: Point3,
+    seed: Option<Point2>,
+    start: Option<KeptLocal<'a>>,
+) -> Result<Option<(FinitePoint2, Option<KeptLocal<'a>>)>, ResourceLimit> {
     const COARSE_GRID: usize = 8;
     const COARSE_GRID_F64: f64 = 8.0;
     // resource-cap: MAX_ITERATIONS = 4
     const MAX_ITERATIONS: usize = 24;
     // resource-cap: MAX_LINE_SEARCH_STEPS = 4
     const MAX_LINE_SEARCH_STEPS: usize = 12;
-    let admission = admission.into();
-    (|| -> Result<Option<FinitePoint2>, EvaluationRefusal> {
+    (|| -> Result<Option<(FinitePoint2, Option<KeptLocal<'a>>)>, EvaluationRefusal> {
         if !point.is_finite() {
             return Ok(None);
         }
@@ -1231,8 +1272,10 @@ pub fn nurbs_surface_parameter_near_point<'ctx, 'arena: 'ctx>(
         if u_start >= u_end || v_start >= v_end {
             return Ok(None);
         }
+        let mut accepted_local = None;
         let mut parameters = match seed.and_then(FinitePoint2::new) {
             Some(seed) => {
+                accepted_local = start;
                 let [seed_u, seed_v] = seed.coordinates();
                 FinitePoint2::from_coordinates(
                     u_domain.project(ExtendedReal::from_finite(seed_u)),
@@ -1259,19 +1302,17 @@ pub fn nurbs_surface_parameter_near_point<'ctx, 'arena: 'ctx>(
                         else {
                             return Ok(None);
                         };
-                        let Some(candidate) =
-                            finite_or_refusal(crate::eval::decode::nurbs_surface_point(
-                                admission,
-                                surface,
-                                u.get(),
-                                v.get(),
-                            ))?
+                        let at = FinitePoint2::from_coordinates(u, v);
+                        let Some((candidate, local)) = finite_or_refusal(
+                            nurbs_surface_point_keeping(admission, surface, at, None),
+                        )?
                         else {
                             return Ok(None);
                         };
                         let distance = candidate.distance(point);
                         if best.is_none_or(|(_, best_distance)| distance < best_distance) {
-                            best = Some((FinitePoint2::from_coordinates(u, v), distance));
+                            best = Some((at, distance));
+                            accepted_local = local;
                         }
                     }
                 }
@@ -1282,23 +1323,23 @@ pub fn nurbs_surface_parameter_near_point<'ctx, 'arena: 'ctx>(
             }
         };
         let distance = |left: Point3| left.distance(point);
-        // Without a work charge to keep, an accepted candidate's local
-        // evaluation serves the next iteration's partials, and a candidate
-        // at the current parameters, which no step accepts, is not
-        // evaluated again.
-        let reuse = !matches!(admission, admission::EvaluationAdmission::WorkSlice(_));
-        let mut accepted_local = None;
+        // Without a work charge to keep, a candidate at the current
+        // parameters, which no step accepts, is not evaluated again.
+        let sliced = matches!(admission, admission::EvaluationAdmission::WorkSlice(_));
+        let mut last_local = None;
         for _ in 0..MAX_ITERATIONS {
-            let partials = match accepted_local.take() {
-                Some(local) => nurbs_surface_local_partials(admission, &local),
-                None => nurbs_surface_partials(admission, surface, parameters.u, parameters.v),
-            };
+            let (partials, current_local) = nurbs_surface_partials_keeping(
+                admission,
+                surface,
+                parameters,
+                accepted_local.take(),
+            );
             let Some(partials) = finite_or_refusal(partials)? else {
                 return Ok(None);
             };
             let current_distance = distance(partials.point.get());
             if current_distance == 0.0 {
-                return Ok(Some(parameters));
+                return Ok(Some((parameters, current_local)));
             }
             let residual = Vector3::new(
                 partials.point.x - point.x,
@@ -1307,6 +1348,7 @@ pub fn nurbs_surface_parameter_near_point<'ctx, 'arena: 'ctx>(
             );
             let Some((step_u, step_v)) = least_squares_step(partials.du, partials.dv, residual)
             else {
+                last_local = current_local;
                 break;
             };
             let [u, v] = parameters.coordinates();
@@ -1317,7 +1359,7 @@ pub fn nurbs_surface_parameter_near_point<'ctx, 'arena: 'ctx>(
                     u_domain.project(ExtendedReal::stepped(u, scale, step_u)),
                     v_domain.project(ExtendedReal::stepped(v, scale, step_v)),
                 );
-                if reuse
+                if !sliced
                     && candidate.u.to_bits() == parameters.u.to_bits()
                     && candidate.v.to_bits() == parameters.v.to_bits()
                 {
@@ -1325,7 +1367,12 @@ pub fn nurbs_surface_parameter_near_point<'ctx, 'arena: 'ctx>(
                     continue;
                 }
                 let Some((candidate_point, local)) =
-                    finite_or_refusal(near_point_candidate(admission, surface, candidate, reuse))?
+                    finite_or_refusal(nurbs_surface_point_keeping(
+                        admission,
+                        surface,
+                        candidate,
+                        current_local.as_ref(),
+                    ))?
                 else {
                     return Ok(None);
                 };
@@ -1337,45 +1384,195 @@ pub fn nurbs_surface_parameter_near_point<'ctx, 'arena: 'ctx>(
                 }
                 scale = scale.halved();
             }
+            last_local = current_local;
             if !accepted {
                 break;
             }
         }
-        Ok(Some(parameters))
+        Ok(Some((parameters, accepted_local.or(last_local))))
     })()
     .or_else(EvaluationRefusal::absent)
 }
 
-/// A line-search candidate's point, with its local evaluation when `keep`
-/// asks for it. Kept or not, the point is [`decode::nurbs_surface_point`]'s;
-/// only an admission that charges no work keeps the local evaluation.
-fn near_point_candidate<'a, 'ctx, 'arena: 'ctx>(
-    admission: admission::EvaluationAdmission<'ctx, 'arena>,
-    surface: &'a NurbsSurface,
-    candidate: FinitePoint2,
-    keep: bool,
-) -> Result<(FinitePoint3, Option<NurbsSurfaceLocal<'a>>), EvaluationFailure<Point3>> {
-    if !keep {
-        return decode::nurbs_surface_point(admission, surface, candidate.u, candidate.v)
-            .map(|point| (point, None));
+/// A parameter pair whose image is within `tolerance` of `point`, from the
+/// clamped `seed` when its image already is, and otherwise from
+/// [`nurbs_surface_parameter_near_point`]. No candidate within tolerance has
+/// no value.
+pub fn nurbs_surface_parameter_fit_near_point<'ctx, 'arena: 'ctx>(
+    admission: impl Into<admission::EvaluationAdmission<'ctx, 'arena>>,
+    surface: &NurbsSurface,
+    point: Point3,
+    seed: Option<Point2>,
+    tolerance: f64,
+) -> Result<FinitePoint2, EvaluationFailure<Point3>> {
+    let admission = admission.into();
+    let mut start = None;
+    if let Some(seed) = seed.and_then(FinitePoint2::new) {
+        let u_degree =
+            usize::try_from(surface.u_degree()).map_err(|_| EvaluationFailure::NoValue)?;
+        let v_degree =
+            usize::try_from(surface.v_degree()).map_err(|_| EvaluationFailure::NoValue)?;
+        let u_start = *surface
+            .u_knots()
+            .get(u_degree)
+            .ok_or(EvaluationFailure::NoValue)?;
+        let u_end = *surface
+            .u_knots()
+            .get(surface.u_count())
+            .ok_or(EvaluationFailure::NoValue)?;
+        let v_start = *surface
+            .v_knots()
+            .get(v_degree)
+            .ok_or(EvaluationFailure::NoValue)?;
+        let v_end = *surface
+            .v_knots()
+            .get(surface.v_count())
+            .ok_or(EvaluationFailure::NoValue)?;
+        if ![u_start, u_end, v_start, v_end]
+            .into_iter()
+            .all(f64::is_finite)
+            || u_start >= u_end
+            || v_start >= v_end
+        {
+            return Err(EvaluationFailure::NoValue);
+        }
+        let seed = seed.get();
+        let parameters = FinitePoint2::new(Point2::new(
+            seed.u.clamp(u_start, u_end),
+            seed.v.clamp(v_start, v_end),
+        ))
+        .ok_or(EvaluationFailure::NoValue)?;
+        let (image, local) = nurbs_surface_point_keeping(admission, surface, parameters, None)?;
+        if Point3::distance(image.get(), point) <= tolerance {
+            return Ok(parameters);
+        }
+        start = local;
     }
+    let (parameters, local) =
+        nurbs_surface_parameter_near_point_keeping(admission, surface, point, seed, start)
+            .map_err(EvaluationFailure::ResourceLimit)?
+            .ok_or(EvaluationFailure::NoValue)?;
+    let (image, _) = nurbs_surface_point_keeping(admission, surface, parameters, local.as_ref())?;
+    if Point3::distance(image.get(), point) <= tolerance {
+        Ok(parameters)
+    } else {
+        Err(EvaluationFailure::NoValue)
+    }
+}
+
+/// A NURBS surface's local evaluation at the parameters it was asked for,
+/// with the steps it charged a counting work slice.
+struct KeptLocal<'a> {
+    at: [u64; 2],
+    local: NurbsSurfaceLocal<'a>,
+    /// `None` under an admission that counts no steps.
+    work: Option<usize>,
+}
+
+impl<'a> KeptLocal<'a> {
+    fn evaluate(
+        scratch: &decode::Scratch<'_, '_>,
+        surface: &'a NurbsSurface,
+        at: FinitePoint2,
+    ) -> Result<Self, EvaluationFailure<Point3>> {
+        let before = scratch.admission.counted_work();
+        let local = nurbs_surface_local(scratch, surface, at.u, at.v)?;
+        let work = before
+            .zip(scratch.admission.counted_work())
+            .map(|(before, after)| after - before);
+        Ok(Self {
+            at: [at.u.to_bits(), at.v.to_bits()],
+            local,
+            work,
+        })
+    }
+
+    /// Charge, in one step, what [`Self::evaluate`] at `at` would charge, when
+    /// this is that evaluation and the slice can pay each of its charges.
+    fn pay_again(
+        &self,
+        scratch: &decode::Scratch<'_, '_>,
+        surface: &NurbsSurface,
+        at: FinitePoint2,
+    ) -> bool {
+        #[cfg(test)]
+        if tests::RECOMPUTE_KEPT_LOCALS.get() {
+            return false;
+        }
+        if !std::ptr::eq(self.local.surface, surface)
+            || self.at != [at.u.to_bits(), at.v.to_bits()]
+            || self.work.is_some() != scratch.admission.counted_work().is_some()
+        {
+            return false;
+        }
+        let work = self.work.unwrap_or(0);
+        if !scratch.can_pay(work) {
+            return false;
+        }
+        if work > 0 {
+            scratch.work(work);
+        }
+        true
+    }
+
+    fn point(&self) -> FinitePoint3 {
+        let [x, y, z] = self.local.point;
+        FinitePoint3::from_coordinates(x, y, z)
+    }
+}
+
+/// [`decode::nurbs_surface_point`] at `at`, with the local evaluation it
+/// makes. `known` pays for that evaluation when it is the same one, and then
+/// no local evaluation is returned.
+fn nurbs_surface_point_keeping<'a>(
+    admission: admission::EvaluationAdmission<'_, '_>,
+    surface: &'a NurbsSurface,
+    at: FinitePoint2,
+    known: Option<&KeptLocal<'a>>,
+) -> Result<(FinitePoint3, Option<KeptLocal<'a>>), EvaluationFailure<Point3>> {
     let scratch = decode::Scratch::new(admission);
-    let result = nurbs_surface_local(&scratch, surface, candidate.u, candidate.v).map(|local| {
-        let [x, y, z] = local.point;
-        (FinitePoint3::from_coordinates(x, y, z), Some(local))
-    });
+    let result = scratch
+        .admission
+        .independent_cost(nurbs_surface_evaluation_cost(surface))
+        .and_then(
+            |()| match known.filter(|known| known.pay_again(&scratch, surface, at)) {
+                Some(known) => Ok((known.point(), None)),
+                None => KeptLocal::evaluate(&scratch, surface, at)
+                    .map(|kept| (kept.point(), Some(kept))),
+            },
+        );
     scratch.settle(result)
 }
 
-/// [`nurbs_surface_partials`] at the parameters of `local`, for an admission
-/// that charges no work.
-fn nurbs_surface_local_partials(
+type FinitePartials =
+    Result<SurfacePartials<FinitePoint3, FiniteVector3>, EvaluationFailure<Point3>>;
+
+/// [`nurbs_surface_partials`] at `at`, with the local evaluation it makes or
+/// is given. `known` pays for that evaluation when it is the same one.
+fn nurbs_surface_partials_keeping<'a>(
     admission: admission::EvaluationAdmission<'_, '_>,
-    local: &NurbsSurfaceLocal<'_>,
-) -> Result<SurfacePartials<FinitePoint3, FiniteVector3>, EvaluationFailure<Point3>> {
+    surface: &'a NurbsSurface,
+    at: FinitePoint2,
+    known: Option<KeptLocal<'a>>,
+) -> (FinitePartials, Option<KeptLocal<'a>>) {
     let scratch = decode::Scratch::new(admission);
-    let result = local.first_order(&scratch).partials();
-    scratch.settle(result)
+    let mut kept = None;
+    let result = (|| {
+        scratch
+            .admission
+            .independent_cost(nurbs_surface_partials_evaluation_cost(surface))?;
+        let local = match known.filter(|known| known.pay_again(&scratch, surface, at)) {
+            Some(known) => Ok(known),
+            None => KeptLocal::evaluate(&scratch, surface, at),
+        };
+        let first_order = local.map(|local| {
+            let first_order = local.local.first_order(&scratch);
+            kept = Some(local);
+            first_order
+        });
+        scratch.settle(first_order)?.partials()
+    })();
+    (scratch.settle(result), kept)
 }
 
 /// Find a NURBS surface parameter pair whose image is within `tolerance` of
