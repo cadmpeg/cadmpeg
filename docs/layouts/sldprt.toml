@@ -13337,6 +13337,177 @@ source = "spec"
 anchor = "| +60 | little-endian u32 |"
 
 [[record]]
+name = "feature_object_block_tail_short"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/mod.rs"
+kind = "byte"
+section = "2.3"
+anchor = "A base-body feature's short block tail ends after the word at +56"
+size = 60
+endianness = "little"
+note = "Offsets from the block tail marker. The body head follows the word at +56."
+
+[[record.field]]
+name = "marker"
+offset = 0
+type = "bytes[5]"
+source = "spec"
+anchor = "| +0 | `00 ff ff 00 00` |"
+
+[[record.field]]
+name = "slot"
+offset = 5
+type = "u8"
+source = "spec"
+anchor = "| +5 | one byte, `01` or `03` |"
+
+[[record.field]]
+name = "all_ones"
+offset = 6
+type = "bytes[8]"
+source = "spec"
+anchor = "| +6 | eight `ff` bytes |"
+
+[[record.field]]
+name = "minus_one"
+offset = 14
+type = "f32"
+source = "spec"
+anchor = "| +14 | little-endian f32 `-1` |"
+
+[[record.field]]
+name = "words_18"
+offset = 18
+type = "bytes[24]"
+source = "spec"
+anchor = "| +18 | six little-endian u32 |"
+
+[[record.field]]
+name = "word_42"
+offset = 42
+type = "u32"
+source = "spec"
+anchor = "| +42 | little-endian u32 |"
+
+[[record.field]]
+name = "filetime_high"
+offset = 46
+type = "u32"
+source = "spec"
+anchor = "FILETIME, its high u32 first and then its low u32"
+
+[[record.field]]
+name = "filetime_low"
+offset = 50
+type = "u32"
+source = "spec"
+anchor = "FILETIME, its high u32 first and then its low u32"
+
+[[record.field]]
+name = "two"
+offset = 54
+type = "u16"
+source = "spec"
+anchor = "| +54 | little-endian u16 `2` |"
+
+[[record.field]]
+name = "word_56"
+offset = 56
+type = "u32"
+source = "spec"
+anchor = "| +56 | little-endian u32 |"
+
+[[record]]
+name = "feature_object_block_tail_compact"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/mod.rs"
+kind = "byte"
+section = "2.3"
+anchor = "A base-body feature's compact block tail has the same opening marker"
+size = 38
+endianness = "little"
+
+[[record.field]]
+name = "marker"
+offset = 0
+type = "bytes[5]"
+source = "spec"
+anchor = "| +0 | `00 ff ff 00 00` |"
+
+[[record.gap]]
+offset = 5
+size = 33
+note = "Uninterpreted compact-tail fields before the body head."
+
+[[record]]
+name = "feature_body_head_compact_end"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+kind = "byte"
+section = "2.3"
+anchor = "A compact base-body head has ten bytes between these two closing words"
+size = 16
+endianness = "little"
+
+[[record.field]]
+name = "first_one"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "little-endian u16 `1`, eighteen bytes"
+value = 1
+
+[[record.field]]
+name = "data"
+offset = 2
+type = "bytes[10]"
+source = "spec"
+anchor = "A compact base-body head has ten bytes"
+
+[[record.field]]
+name = "last_one"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "and little-endian u32 `1`"
+value = 1
+
+[[record]]
+name = "atom_compact_null_header"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+kind = "byte"
+section = "Configuration objects"
+anchor = "A compact `moAtom_c` in a base-body input list has a null name pointer"
+size = 16
+endianness = "little"
+
+[[record.field]]
+name = "name_tag"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "has a null name pointer"
+value = 0
+
+[[record.gap]]
+offset = 2
+size = 14
+note = "Uninterpreted compact atom header fields."
+
+[[record]]
+name = "atom_data"
+parsed_by = ["crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs", "crates/cadmpeg-codec-sldprt/src/writer/native/config.rs"]
+kind = "byte"
+section = "Configuration objects"
+anchor = "An atom's data region is 64 bytes"
+size = 64
+endianness = "little"
+
+[[record.field]]
+name = "data"
+offset = 0
+type = "bytes[64]"
+source = "spec"
+anchor = "An atom's data region is 64 bytes"
+
+[[record]]
 name = "ref_plane_body"
 kind = "byte"
 section = "2.3"

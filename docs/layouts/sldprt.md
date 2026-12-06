@@ -3642,6 +3642,83 @@ Offsets from the end of the head's +55 CString. A file whose swVersion is 11000 
 | 56 | 4 | `word_56` | `u32` | little | spec | \| +56 \| little-endian u32 \| |
 | 60 | 4 | `word_60` | `u32` | little | spec | \| +60 \| little-endian u32 \| |
 
+## `feature_object_block_tail_short`
+
+Spec §2.3 · layout: byte offsets · size: 60 B
+
+Offsets from the block tail marker. The body head follows the word at +56.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/mod.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 5 | `marker` | `bytes[5]` | little | spec | \| +0 \| `00 ff ff 00 00` \| |
+| 5 | 1 | `slot` | `u8` | little | spec | \| +5 \| one byte, `01` or `03` \| |
+| 6 | 8 | `all_ones` | `bytes[8]` | little | spec | \| +6 \| eight `ff` bytes \| |
+| 14 | 4 | `minus_one` | `f32` | little | spec | \| +14 \| little-endian f32 `-1` \| |
+| 18 | 24 | `words_18` | `bytes[24]` | little | spec | \| +18 \| six little-endian u32 \| |
+| 42 | 4 | `word_42` | `u32` | little | spec | \| +42 \| little-endian u32 \| |
+| 46 | 4 | `filetime_high` | `u32` | little | spec | FILETIME, its high u32 first and then its low u32 |
+| 50 | 4 | `filetime_low` | `u32` | little | spec | FILETIME, its high u32 first and then its low u32 |
+| 54 | 2 | `two` | `u16` | little | spec | \| +54 \| little-endian u16 `2` \| |
+| 56 | 4 | `word_56` | `u32` | little | spec | \| +56 \| little-endian u32 \| |
+
+## `feature_object_block_tail_compact`
+
+Spec §2.3 · layout: byte offsets · size: 38 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/mod.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 5 | `marker` | `bytes[5]` | little | spec | \| +0 \| `00 ff ff 00 00` \| |
+
+Unstated regions:
+
+- `5..38` (33 B): Uninterpreted compact-tail fields before the body head.
+
+## `feature_body_head_compact_end`
+
+Spec §2.3 · layout: byte offsets · size: 16 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `first_one` | `u16` | little | spec | little-endian u16 `1`, eighteen bytes · value `1` |
+| 2 | 10 | `data` | `bytes[10]` | little | spec | A compact base-body head has ten bytes |
+| 12 | 4 | `last_one` | `u32` | little | spec | and little-endian u32 `1` · value `1` |
+
+## `atom_compact_null_header`
+
+Spec §Configuration objects · layout: byte offsets · size: 16 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `name_tag` | `u16` | little | spec | has a null name pointer · value `0` |
+
+Unstated regions:
+
+- `2..16` (14 B): Uninterpreted compact atom header fields.
+
+## `atom_data`
+
+Spec §Configuration objects · layout: byte offsets · size: 64 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+- `crates/cadmpeg-codec-sldprt/src/writer/native/config.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 64 | `data` | `bytes[64]` | little | spec | An atom's data region is 64 bytes |
+
 ## `ref_plane_body`
 
 Spec §2.3 · layout: byte offsets · size: 140 B

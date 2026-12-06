@@ -2375,8 +2375,15 @@ fn build_ir(
         &mut history_given_up,
     )?;
     retention.give_up(history_given_up);
-    let (mut lanes, exact_profiles, mark_owners, mark_spans, configuration_maps, walked_patterns) =
-        crate::resolved_features::assembly::lanes(ctx, scan, &mut annotations, &mut pmi_losses)?;
+    let (
+        mut lanes,
+        exact_profiles,
+        mark_owners,
+        mark_spans,
+        configuration_maps,
+        walked_patterns,
+        mut base_bodies,
+    ) = crate::resolved_features::assembly::lanes(ctx, scan, &mut annotations, &mut pmi_losses)?;
     let stored_marks = if part && !geometry_only {
         crate::rollback::stored_marks(ctx, scan, &lanes, !solid)?
     } else {
@@ -2392,6 +2399,14 @@ fn build_ir(
         &lanes,
         &walked_patterns,
     )?;
+    crate::resolved_features::imported::recover(
+        ctx,
+        &histories,
+        &lanes,
+        &mut base_bodies,
+        crate::container::declared_sw_version(scan).and_then(|value| value.trim().parse().ok()),
+    )?;
+    crate::resolved_features::imported::enrich(&mut histories, &base_bodies, &mut pmi_losses);
     let linear = ir.tolerances.linear;
     pmi_losses.extend(crate::resolved_features::bindings::bind_scalar_operands(
         ctx, &histories, &mut lanes, linear,
