@@ -142,7 +142,7 @@ fn gone(ir: &CadIr, seed: &str, outcome: &Outcome) -> BTreeSet<String> {
 
 fn holds(ir: &CadIr, id: &str) -> bool {
     ir.references_from(References::default())
-        .held
+        .ids
         .contains_key(id)
 }
 
@@ -1597,8 +1597,8 @@ fn names_by_holder(
 ) -> BTreeMap<(Arena, String), BTreeSet<String>> {
     let references = ir.references_from(references);
     let mut names: BTreeMap<(Arena, String), BTreeSet<String>> = BTreeMap::new();
-    for (target, slots) in &references.named_by {
-        for slot in slots {
+    for (target, &index) in &references.ids {
+        for slot in &references.named_by[index] {
             let holder = &references.holders[*slot];
             if holder.1 != *target {
                 names
