@@ -84,6 +84,10 @@ pub(crate) enum CatiaLossCode {
     GeometryPlanePcurveProjected,
     /// A witnessed conic branch exceeds the incident face bounds.
     GeometryConicBranchBoundsInferred,
+    /// An antipodal semicircle pair fell back to loop ordering without an adjacent-face witness.
+    GeometryAntipodalSemicircleInferred,
+    /// A zero-thickness axis-aligned standard plane normal sign was inferred from part bounds.
+    GeometryPlaneNormalInferred,
     /// A sheet face uses a fitted surface carrier.
     GeometrySheetSurfaceFitted,
     /// A transferred rolling-ball fit uses adjusted rail points.
@@ -246,6 +250,8 @@ impl CatiaLossCode {
             Self::GeometryRollingSheetExtended => "geometry.rolling-sheet-extended",
             Self::TopologyAffineVertexReconciled => "topology.affine-vertex-reconciled",
             Self::GeometryConicBranchBoundsInferred => "geometry.conic-branch-bounds-inferred",
+            Self::GeometryAntipodalSemicircleInferred => "geometry.antipodal-semicircle-inferred",
+            Self::GeometryPlaneNormalInferred => "geometry.plane-normal-inferred",
             Self::GeometryParameterMapAccuracyInferred => {
                 "geometry.parameter-map-accuracy-inferred"
             }
@@ -384,6 +390,8 @@ impl CatiaLossCode {
             | Self::GeometrySurfaceWeightsInferred
             | Self::GeometryPlanePcurveProjected
             | Self::GeometryConicBranchBoundsInferred
+            | Self::GeometryAntipodalSemicircleInferred
+            | Self::GeometryPlaneNormalInferred
             | Self::GeometrySheetSurfaceFitted
             | Self::GeometryRollingBallRailsAdjusted => LossTaxonomy::GeometryAgreementSampled,
             Self::GeometrySurfaceParametersNotTransferred
@@ -510,6 +518,8 @@ mod tests {
                 "geometry.surface-weights-inferred",
                 "geometry.plane-pcurve-projected",
                 "geometry.conic-branch-bounds-inferred",
+                "geometry.antipodal-semicircle-inferred",
+                "geometry.plane-normal-inferred",
                 "geometry.sheet-surface-fitted",
                 "geometry.rolling-ball-rails-adjusted",
                 "geometry.unresolved-carriers",
