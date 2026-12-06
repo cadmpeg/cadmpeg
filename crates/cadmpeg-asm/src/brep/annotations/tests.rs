@@ -192,7 +192,6 @@ fn ellipse_edge_annotation_names_only_a_stored_carrier_range() {
                     VertexId::from(crate::brep::id(crate::asm_format!("sat"), 4)),
                 )),
                 tolerance: None,
-                native_ref: None,
             }],
             ..AsmBrep::default()
         };
@@ -243,14 +242,12 @@ fn unresolved_analytic_carriers_have_no_derived_geometry_fields() {
             id: SurfaceId::from(crate::brep::id(crate::asm_format!("sat"), 0)),
             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
             source_object: None,
-            native_ref: None,
         }],
         curves: vec![Curve {
             id: CurveId::from(crate::brep::id(crate::asm_format!("sat"), 1)),
             parameter_range: None,
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
             source_object: None,
-            native_ref: None,
         }],
         ..AsmBrep::default()
     };
@@ -267,4 +264,78 @@ fn unresolved_analytic_carriers_have_no_derived_geometry_fields() {
         .annotation_records
         .iter()
         .all(|annotation| annotation.derived_fields.is_empty()));
+}
+
+#[test]
+fn a_state_decode_charges_each_annotation_it_does_not_build() {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    use cadmpeg_ir::ids::EdgeId;
+    use cadmpeg_ir::topology::{Edge, EdgeCarrier};
+
+    let format = crate::asm_format!("sat");
+    let record = |index: usize, name: &str| Record {
+        index,
+        name: name.into(),
+        tokens: Vec::new().into(),
+        offset: 0,
+        len: 0,
+    };
+    let edge = |id: &str| Edge {
+        id: EdgeId::mint(id).unwrap(),
+        carrier: EdgeCarrier::new(None, None).unwrap(),
+        ends: None,
+        tolerance: None,
+    };
+    let out = AsmBrep {
+        edges: ["#1", "#1", "#2", "#01", "#9", "#x"]
+            .map(|key| edge(&format!("sat:brep:entity{key}")))
+            .to_vec(),
+        ..AsmBrep::default()
+    };
+    let sourced = Carriers {
+        procedural_support_sources: vec![(2, SurfaceId::mint("sat:child:support#a").unwrap())],
+        ..Carriers::default()
+    };
+    let unsourced = Carriers {
+        procedural_curve_child_sources: vec![(5, CurveId::mint("sat:child:curve#a").unwrap())],
+        ..Carriers::default()
+    };
+    let tables = [
+        vec![record(1, "edge"), record(2, "spline"), record(3, "point")],
+        vec![record(1, "edge"), record(2, "bad#head")],
+    ];
+    for records in &tables {
+        let by_index = records
+            .iter()
+            .map(|record| (i64::try_from(record.index).unwrap(), record))
+            .collect();
+        for carriers in [&sourced, &unsourced] {
+            let decode = |build: bool| {
+                let arena = DecodeArena::new();
+                let (ctx, _) =
+                    DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+                let mut graph = AsmBrep {
+                    edges: out.edges.clone(),
+                    ..AsmBrep::default()
+                };
+                let annotate = if build {
+                    emit_annotation_records
+                } else {
+                    super::charge_annotation_records
+                };
+                let built = annotate(&ctx, &mut graph, records, &by_index, carriers, "s", format)
+                    .map(|()| graph.annotation_records.len())
+                    .map_err(|error| error.to_string());
+                (built, ctx.usage())
+            };
+            let (built, usage) = decode(true);
+            let (charged, charged_usage) = decode(false);
+            assert_eq!(charged_usage, usage);
+            assert_eq!(charged.as_ref().err(), built.as_ref().err());
+            if let Ok(built) = built {
+                assert_eq!(charged, Ok(0));
+                assert!(built > 0);
+            }
+        }
+    }
 }

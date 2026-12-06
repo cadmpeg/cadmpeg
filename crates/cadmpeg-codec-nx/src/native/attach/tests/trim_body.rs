@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::native::attach::offset_store_trim_body_feature_definition;
-use cadmpeg_ir::features::operation_settings::BodyTrimSide;
-use cadmpeg_ir::features::selections::BodySelection;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+use crate::native::attach::offset_store_trim_body_definition;
+use crate::native::operation::{BodyOperand, Definition};
 
 #[test]
 fn nx_trim_body_rejects_mixed_store_and_target_alias_tools() {
@@ -21,24 +19,15 @@ fn nx_trim_body_rejects_mixed_store_and_target_alias_tools() {
         operand_data_block: Some("nx:om-data-blocks-2:block#113".to_string()),
         segment_body_bindings: Vec::new(),
     };
-    let expected_target = Some(FeatureDefinition::Operation(FeatureOperation::TrimBodies {
-        operands: cadmpeg_ir::features::TrimBodyOperands::new(
-            BodySelection::local(vec![body.1.clone()], "nx:om-object-index#114".to_string())
-                .unwrap(),
-            BodySelection::Unresolved,
-        )
-        .unwrap(),
-
-        keep: BodyTrimSide::Unresolved,
-    }));
+    let expected_target = Some(Definition::TrimBody {
+        target: BodyOperand::local(vec![body.1.clone()], "nx:om-object-index#114".to_string()),
+        tools: BodyOperand::Unread,
+    });
 
     let mut mixed_store_operand = operand.clone();
     mixed_store_operand.operand_data_block = Some("nx:om-data-blocks-3:block#113".to_string());
     assert_eq!(
-        offset_store_trim_body_feature_definition(
-            std::slice::from_ref(&body),
-            &[&mixed_store_operand],
-        ),
+        offset_store_trim_body_definition(std::slice::from_ref(&body), &[&mixed_store_operand],),
         expected_target.clone()
     );
 
@@ -46,7 +35,7 @@ fn nx_trim_body_rejects_mixed_store_and_target_alias_tools() {
     duplicate_block_operand.operand.atom =
         crate::om::compact::CompactIndexAtom::read(&[112]).unwrap();
     assert_eq!(
-        offset_store_trim_body_feature_definition(
+        offset_store_trim_body_definition(
             std::slice::from_ref(&body),
             &[&operand, &duplicate_block_operand],
         ),
@@ -57,19 +46,11 @@ fn nx_trim_body_rejects_mixed_store_and_target_alias_tools() {
     target_alias_operand.operand.atom = crate::om::compact::CompactIndexAtom::read(&[115]).unwrap();
     target_alias_operand.operand_data_block = Some(body.1.clone());
     assert_eq!(
-        offset_store_trim_body_feature_definition(
-            std::slice::from_ref(&body),
-            &[&target_alias_operand],
-        ),
-        Some(FeatureDefinition::Operation(FeatureOperation::TrimBodies {
-            operands: cadmpeg_ir::features::TrimBodyOperands::new(
-                BodySelection::local(vec![body.1], "nx:om-object-index#114".to_string(),).unwrap(),
-                BodySelection::Unresolved,
-            )
-            .unwrap(),
-
-            keep: BodyTrimSide::Unresolved,
-        }))
+        offset_store_trim_body_definition(std::slice::from_ref(&body), &[&target_alias_operand],),
+        Some(Definition::TrimBody {
+            target: BodyOperand::local(vec![body.1], "nx:om-object-index#114".to_string(),),
+            tools: BodyOperand::Unread
+        })
     );
 }
 
@@ -100,21 +81,19 @@ fn nx_trim_body_checks_many_tools_for_distinct_indices_and_blocks() {
         .collect::<Vec<_>>();
     let tools = |operands: &[crate::native::features::FeatureOperationBodyOperand]| {
         let operands = operands.iter().collect::<Vec<_>>();
-        match offset_store_trim_body_feature_definition(std::slice::from_ref(&body), &operands) {
-            Some(FeatureDefinition::Operation(FeatureOperation::TrimBodies {
-                operands, ..
-            })) => operands.tools().clone(),
+        match offset_store_trim_body_definition(std::slice::from_ref(&body), &operands) {
+            Some(Definition::TrimBody { tools, .. }) => tools,
             other => panic!("unexpected trim definition {other:?}"),
         }
     };
 
-    assert!(matches!(tools(&distinct), BodySelection::Local { .. }));
+    assert!(matches!(tools(&distinct), BodyOperand::Local { .. }));
 
     let mut repeated_index = distinct.clone();
     repeated_index.push(operand(200, 9000));
-    assert_eq!(tools(&repeated_index), BodySelection::Unresolved);
+    assert_eq!(tools(&repeated_index), BodyOperand::Unread);
 
     let mut repeated_block = distinct;
     repeated_block.push(operand(9000, 4295));
-    assert_eq!(tools(&repeated_block), BodySelection::Unresolved);
+    assert_eq!(tools(&repeated_block), BodyOperand::Unread);
 }

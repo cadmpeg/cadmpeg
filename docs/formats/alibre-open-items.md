@@ -20,11 +20,11 @@ This document uses ASD-STE100 Simplified Technical English.
 
 ### ALB-01. Skinning surface construction
 
-**Question.** What are the fields of the `skinsur` subtype and the `exppc`, `parcur`, `nullbs`, and `intcurve` records of a lofted solid?
+**Question.** What are the fields of the `skinsur` construction of a lofted solid?
 
-**Known.** The `spline` surface record holds the subtype `skinsur`, an integer 0, two flags, an integer 2, four doubles of `-1`, a double 0, the section curves, and a solved `nubs` block with its fit tolerance. The decoder reads the solved block as a B-spline carrier and keeps the construction as an unknown procedural surface (`alibre/geometry.procedural-surface-untyped`). The edges between a loft face and a planar cap have `intcurve` curves with `exppc` pcurves. These curves carry no typed 3D carrier, and the decoder emits no pcurve for them (`alibre/geometry.pcurve-undecoded`).
+**Known.** The subtype stores an integer, two flags, an integer 2, four doubles of `-1`, and a double 0. The two section curves follow; each stores a curve, a support surface, a double 0, a law name, and a pcurve slot, and four doubles of `-1` with a section parameter precede the second curve. The solved `nubs` block and its fit tolerance close the subtype, followed by six zero counts. The decoder reads the solved block and its fit tolerance as the face carrier and keeps the construction as an unknown procedural surface with that tolerance (`alibre/geometry.procedural-surface-untyped`). The edges between a loft face and a planar cap have `intcurve` curves with `exppc` pcurves, and the decoder emits no pcurve for any of the loft's coedges (`alibre/geometry.pcurve-undecoded`).
 
-**Need.** A loft between two sections with a known profile, with the curve records of the edges compared against the sections.
+**Need.** A loft between two sections with a known profile, saved with each guide and tangency control changed in turn, with the construction fields compared against the controls.
 
 ## 2. Feature history
 
@@ -46,11 +46,11 @@ This document uses ASD-STE100 Simplified Technical English.
 
 ### ALB-07. Edge and face selection
 
-**Question.** How does a `TOPOLOGYSIGNATURE` select edges and faces of the body?
+**Question.** Which edges of a fillet and which face of a sketch does a `TOPOLOGYSIGNATURE` select, in a part with more than one choice?
 
-**Known.** An `OPERATIONTARGETPROXY` of a fillet or of a sketch on a face references a `TOPOLOGYSIGNATURE` whose attribute 0 is a short text of the form `#<n>`. The text names no edge or face by an index of the `SAB_DATA` records. The decoder keeps the text as the native selection text of an unread selection, and reports `alibre/history.edge-selection-unresolved` for a fillet and `alibre/history.face-selection-unresolved` for a sketch on a face.
+**Known.** `alibre.md` §4.7 gives the resolution: the text `#<n>` is a signature record of `AUTOGRAPH_DATA`, whose target is a face record or an edge between two face records, and a face of `SAB_DATA` names its face record by its `Autograph-Alibre-attrib`. It resolves a fillet of one edge, of several edges in one operation, and several fillets in turn; a sketch on a cap of an extrusion, normal or reversed, and on a lateral face; and a sketch on a face that a later feature trims. A face that a later feature splits carries the record it was split from and a piece record, and no signature that names the record resolves. `FF` names the cap on the plane of the sketch and `BF` the cap at the far end of an extrusion, whichever way it runs.
 
-**Need.** A fillet on two different edges of one body, and sketches on two different faces, with the signature texts compared against the edge and face order of the body.
+**Need.** The `FF` and `BF` records of a revolution and of a loft, with the cap of each; the signature of an edge or a face used by a feature other than a fillet or a sketch (a hole direction, an extrusion to a face); and a face that a later feature merges with another, to show what its record then names.
 
 ### ALB-08. Loft settings and sketch constraint kinds
 
@@ -64,7 +64,7 @@ This document uses ASD-STE100 Simplified Technical English.
 
 **Question.** What do `PROP_DATA`, `VERSION`, `AUTOGRAPH_DATA`, `DESIGN_PARAMETER_DATA`, `HOLE_OPERATIONS_DATA`, `EXTERNAL_THREAD_OPERATIONS_DATA`, `CUSTOM_ITEM_PROP_DATA`, `STANDARD_DESIGN_PROP_DATA`, `GLOBAL_PARAMETER_DATA_CACHE`, and `LIGHT_CONFIGURATION_DATA` hold?
 
-**Known.** A part stores all of these streams. `AUTOGRAPH_DATA` holds text records of the form `#<n>{<number>,<n>,<n>,<n>,<n>,<word>,<n>}`. The streams other than `PROP_DATA`, `VERSION`, and `AUTOGRAPH_DATA` hold at most 48 bytes.
+**Known.** A part stores all of these streams. `AUTOGRAPH_DATA` holds the face, fillet-face, piece, and signature records of `alibre.md` §4.7, whose fields are all stated there except the zeros: the second and fourth fields of a face record and the two fields of an edge record after its class hold 0 in every record read, and the decoder does not interpret them. The streams other than `PROP_DATA`, `VERSION`, and `AUTOGRAPH_DATA` hold at most 48 bytes.
 
 **Need.** Parts that change one document property, one hole operation, or one thread at a time, with the stream changes compared.
 

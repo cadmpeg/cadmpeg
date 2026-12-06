@@ -9,13 +9,13 @@ use crate::math::{distance_at_most, distance_below};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::nurbs_surface_partials;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 #[cfg(test)]
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::geometry::SurfaceGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 use cadmpeg_ir::topology::IncreasingParameterInterval;
+use cadmpeg_ir::units::FinitePoint3;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
@@ -2564,7 +2564,7 @@ mod tests {
             .map(|site| {
                 let point = super::b2_cylinder_point(cylinder, site.point.get())
                     .expect("finite cylinder site");
-                cadmpeg_ir::features::geometry::FinitePoint3::new(point).expect("finite point")
+                cadmpeg_ir::units::FinitePoint3::new(point).expect("finite point")
             })
             .collect();
         let mut point_grid = super::PointGrid3::new(2e-3);

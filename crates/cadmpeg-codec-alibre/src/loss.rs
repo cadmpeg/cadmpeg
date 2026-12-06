@@ -60,7 +60,7 @@ pub(crate) enum AlibreLossCode {
     HistoryDimensionAnnotationUnmapped,
     /// A feature selects edges by a topology signature that names no edge of the body.
     HistoryEdgeSelectionUnresolved,
-    /// A sketch lies on a face that a topology signature names, and the signature names no face of the body.
+    /// A sketch lies on a face that a topology signature names, and the signature names no single face of the body: no face carries it in the plane of the sketch, or a later feature split it.
     HistoryFaceSelectionUnresolved,
     /// A loft holds settings after its section list that the history does not map.
     HistoryLoftSettingsUnmapped,

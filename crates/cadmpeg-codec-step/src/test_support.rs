@@ -16,7 +16,7 @@ pub(crate) fn write_context() -> &'static DecodeContext<'static> {
     Box::leak(Box::new(DecodeContext::new(
         arena,
         &DecodePolicy::default(),
-        DecodeDepth::Full,
+        DecodeDepth::Design,
     )))
 }
 

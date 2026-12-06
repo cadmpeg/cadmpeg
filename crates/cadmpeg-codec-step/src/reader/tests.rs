@@ -2,7 +2,10 @@
 #![allow(clippy::default_trait_access)]
 use cadmpeg_test_support::{wire, EditableDecodeResult};
 
-use super::{byte_accounting, claim_trivia, decode_exchange_mode, ByteClass, Packaging, ValueExt};
+use super::{
+    byte_accounting, claim_trivia, decode_exchange_mode, ByteClass, ByteClasses, Packaging,
+    ValueExt,
+};
 use crate::loss::StepLossCode;
 use std::collections::HashSet;
 use std::fmt::Write as _;
@@ -43,9 +46,7 @@ fn malformed_face_names_preserve_geometry_and_report_source_only_metadata() {
             cadmpeg_test_support::wire::coverage_count(result.report(), "bytes_unclassified"),
             0
         );
-        assert!(cadmpeg_ir::validate_neutral(result.ir(), Vec::new())
-            .unwrap()
-            .is_ok());
+        assert!(cadmpeg_ir::validate_neutral(result.ir()).unwrap().is_ok());
     }
 }
 
@@ -294,7 +295,7 @@ fn byte_accounting_reads_past_a_record_with_metadata_only_literals() {
     let input = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=COLOUR_RGB('',1.E999,\"5F\",0.);\n#2=UNKNOWN_ITEM(2);\nENDSEC;END-ISO-10303-21;\n";
     let (exchange, _) = crate::test_support::with_service_context(input, crate::parse::parse_inner)
         .expect("parse the exchange");
-    assert!(exchange.records().contains_key(&1));
+    assert!(exchange.records().contains_key(1));
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let policy = cadmpeg_core::decode::DecodePolicy::service();
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(input, &arena, &policy)
@@ -328,14 +329,17 @@ fn byte_accounting_reads_past_a_record_with_metadata_only_literals() {
 #[test]
 fn byte_accounting_claims_controls_inside_print_directives() {
     let input = b"1\\\x01N\x02\\2";
-    let mut classes = vec![ByteClass::Unclassified; input.len()];
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let policy = cadmpeg_core::decode::DecodePolicy::default();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(input, &arena, &policy)
+        .expect("root fits the test policy");
+    let mut classes =
+        ByteClasses::new(input.len(), &ctx, "test byte classes").expect("small byte table");
 
     claim_trivia(input, 1..input.len(), &mut classes, false)
         .expect("print directive fits the trivia range");
 
-    assert!(classes[1..6]
-        .iter()
-        .all(|class| *class == ByteClass::Structural));
+    assert!((1..6).all(|at| classes.get(at) == Some(ByteClass::Structural)));
 }
 
 use std::io::Cursor;
@@ -502,8 +506,7 @@ fn decode_user_defined_entities_as_named_opaque_records() {
         loss.message
             .contains("!VENDOR_ENTITY instance(s) as named opaque STEP records")
     }));
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.findings.is_empty(), "{:#?}", validation.findings);
 }
 
@@ -558,8 +561,7 @@ fn opaque_links_retain_fallback_carrier_targets() {
         .iter()
         .any(|link| link.as_str() == "step:data:curve#1"));
 
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(!validation.findings.iter().any(|finding| {
         finding.check == cadmpeg_ir::report::check::Check::CarrierReachability
             && finding.entity.as_deref() == Some("step:data:curve#1")
@@ -1112,8 +1114,8 @@ fn omitted_geometry_names_preserve_intersection_curve_topology() {
             .contains("INTERSECTION_CURVE #57 has no decoded 3D curve")
     }));
 
-    let validation = cadmpeg_ir::validate_neutral(decoded.ir(), decoded.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 

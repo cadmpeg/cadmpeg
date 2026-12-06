@@ -113,6 +113,41 @@ pub(crate) struct BodyConsumer<'a> {
     pub(crate) selection_owner: Option<u32>,
     /// The selected record is registered as a browser node.
     pub(crate) registered_node: bool,
+    /// Registered type version of the scope.
+    pub(crate) scope_version: u32,
+    /// Result operation of a join or cut `Extrude` scope prologue; `None`
+    /// writes nine zero bytes after the scope header.
+    pub(crate) extrude_operation: Option<u32>,
+    /// Further browser nodes, each a hidden flag and a body entity, that the
+    /// same selection names.
+    pub(crate) others: &'a [(u8, u64)],
+}
+
+impl<'a> BodyConsumer<'a> {
+    /// A consumer of `scope_type_guid` that selects the hidden browser node of
+    /// entity 350.
+    pub(crate) fn of(scope_type_guid: &'a str) -> Self {
+        Self {
+            scope_type_guid,
+            entity: 350,
+            hidden: 1,
+            flag: 1,
+            selection_owner: Some(BODY_CONSUMER_SCOPE),
+            registered_node: true,
+            scope_version: 1,
+            extrude_operation: None,
+            others: &[],
+        }
+    }
+
+    /// A join or cut `Extrude` scope with result operation `operation`.
+    pub(crate) fn extrude(operation: u32) -> Self {
+        Self {
+            scope_version: 8,
+            extrude_operation: Some(operation),
+            ..Self::of(crate::design::decode::body_consumers::EXTRUDE_TYPE_GUID)
+        }
+    }
 }
 
 pub(crate) fn history_only_pairs_with_consumer(
@@ -175,6 +210,16 @@ pub(crate) fn history_only_pairs_with_consumer(
         bulk.extend_from_slice(&[consumer.hidden, consumer.flag]);
         local(&mut bulk, consumer.entity);
         local(&mut bulk, u64::from(SCOPE));
+        for (record, (hidden, entity)) in (NODE + 1..).zip(consumer.others) {
+            nodes.push(u64::from(record));
+            records.push((u64::from(record), u64_from_index(bulk.len())));
+            indexed_header(&mut bulk, *b"257", record);
+            bulk.extend_from_slice(&[0; 10]);
+            super::lp_utf16(&mut bulk, &format!("11111111-2222-8333-A444-{record:012}"));
+            bulk.extend_from_slice(&[*hidden, 1]);
+            local(&mut bulk, *entity);
+            local(&mut bulk, u64::from(SCOPE));
+        }
     }
     let entities = pairs
         .iter()
@@ -303,10 +348,14 @@ pub(crate) fn history_only_pairs_with_consumer(
         records.push((u64::from(SCOPE), u64_from_index(bulk.len())));
         indexed_header(&mut bulk, class_tag(types.len()), SCOPE);
         bulk.extend_from_slice(&[0; 9]);
+        if let Some(operation) = consumer.extrude_operation {
+            bulk.extend_from_slice(&[1, 0, 0, 0, 0, 0, 0, 1]);
+            bulk.extend_from_slice(&operation.to_le_bytes());
+        }
         types.push((
             consumer.scope_type_guid,
             "2EDC2536-D95B-4469-8ACA-DC07124D9C43",
-            1,
+            consumer.scope_version,
             "Fusion",
             &scope_registration,
         ));
@@ -326,10 +375,13 @@ pub(crate) fn history_only_pairs_with_consumer(
         bulk.extend_from_slice(&1_u32.to_le_bytes());
         super::lp_utf16(&mut bulk, "11111111-2222-3333-4444-555555555555");
         super::lp_utf16(&mut bulk, "66666666-7777-8888-9999-AAAAAAAAAAAA");
-        for word in [2_u32, 0, 0, 1] {
+        let named = u32::try_from(consumer.others.len()).unwrap() + 1;
+        for word in [2_u32, 0, 0, named] {
             bulk.extend_from_slice(&word.to_le_bytes());
         }
-        local(&mut bulk, u64::from(NODE));
+        for record in NODE..NODE + named {
+            local(&mut bulk, u64::from(record));
+        }
         bulk.extend_from_slice(&9_u32.to_le_bytes());
         if let Some(owner) = consumer.selection_owner {
             local(&mut bulk, u64::from(owner));

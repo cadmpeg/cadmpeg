@@ -847,10 +847,13 @@ fn part_properties_mass_and_scene_units_are_transferred() {
         .iter()
         .find(|definition| definition.source_name.as_deref() == Some("Compound_part"))
         .unwrap();
-    assert_eq!(
-        part.native_ref.as_deref(),
-        Some("{D511A408-89F1-4138-8BAE-FC2721E6DBAE}")
-    );
+    assert_eq!(part.native_ref, None);
+    let guid = part
+        .bom_properties
+        .iter()
+        .find(|(key, _)| key.as_str() == "ModelGUID")
+        .map(|(_, value)| value.as_str());
+    assert_eq!(guid, Some("{D511A408-89F1-4138-8BAE-FC2721E6DBAE}"));
     let height = part
         .bom_properties
         .iter()
@@ -873,7 +876,10 @@ fn part_properties_mass_and_scene_units_are_transferred() {
         .unwrap();
     let units = root.units.as_ref().unwrap();
     assert_eq!(units.length, cadmpeg_ir::design::units::UnitSymbol::Mm);
-    assert_eq!(units.angle, cadmpeg_ir::design::units::UnitSymbol::Deg);
+    assert_eq!(
+        units.angle,
+        Some(cadmpeg_ir::design::units::UnitSymbol::Deg)
+    );
     assert_eq!(units.mass, Some(cadmpeg_ir::design::units::UnitSymbol::Kg));
 }
 

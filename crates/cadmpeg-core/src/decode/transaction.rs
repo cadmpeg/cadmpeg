@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Transactional resource accounting for independent decode tasks.
 
+use std::cell::RefCell;
+
 use super::tree::XmlNote;
 use super::{
     DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, ExpandSpec, ResourceDimension,
@@ -78,6 +80,7 @@ pub(super) fn record(events: &mut Vec<Event>, event: Event) {
             batch.depth = depth;
             batch.minimum = batch.minimum.min(depth);
         }),
+        Event::Batch(next) => batch.then(next).map(|joined| batch = joined),
         _ => {
             events.push(event);
             return;
@@ -93,6 +96,23 @@ pub(super) fn record(events: &mut Vec<Event>, event: Event) {
 }
 
 impl Charges {
+    /// The charges of `self` followed by those of `next`, or `None` on
+    /// overflow. Replay accepts the result exactly when it accepts `self` and
+    /// then `next`: the counters only grow and keep the same limits between
+    /// two adjacent groups, and the depth bounds are taken over both groups.
+    fn then(self, next: Self) -> Option<Self> {
+        let mut amounts = self.amounts;
+        for (total, amount) in amounts.iter_mut().zip(next.amounts) {
+            *total = total.checked_add(amount)?;
+        }
+        Some(Self {
+            amounts,
+            depth: self.depth.checked_add(next.depth)?,
+            peak: self.peak.max(self.depth.checked_add(next.peak)?),
+            minimum: self.minimum.min(self.depth.checked_add(next.minimum)?),
+        })
+    }
+
     fn replay(self, candidate: &DecodeContext<'_>) -> bool {
         let initial = candidate.budget.state().depth;
         let minimum = i128::from(initial) + self.minimum;
@@ -146,6 +166,35 @@ pub struct DecodeTrace {
     refused: bool,
 }
 
+struct TraceCapture<'a> {
+    slot: &'a RefCell<Option<Vec<Event>>>,
+    outer: Option<Vec<Event>>,
+}
+
+impl TraceCapture<'_> {
+    fn finish(mut self, refused: bool) -> DecodeTrace {
+        let events = self.slot.borrow_mut().take().unwrap_or_default();
+        if let Some(outer) = &mut self.outer {
+            for &event in &events {
+                record(outer, event);
+            }
+        }
+        DecodeTrace::new(events, refused)
+    }
+}
+
+impl Drop for TraceCapture<'_> {
+    fn drop(&mut self) {
+        let mut slot = self.slot.borrow_mut();
+        if let (Some(outer), Some(events)) = (&mut self.outer, slot.take()) {
+            for event in events {
+                record(outer, event);
+            }
+        }
+        *slot = self.outer.take();
+    }
+}
+
 /// Rebinds a task's derived address spaces at its composition position.
 #[derive(Debug, Clone, Copy)]
 pub struct DecodeSpaceRebinding {
@@ -171,6 +220,14 @@ impl DecodeSpaceRebinding {
 }
 
 impl DecodeTrace {
+    fn new(mut events: Vec<Event>, refused: bool) -> Self {
+        if refused {
+            events.clear();
+        }
+        events.shrink_to_fit();
+        Self { events, refused }
+    }
+
     /// Storage estimate: event count times the event type size, excluding allocator overhead.
     pub fn retained_bytes_estimate(&self) -> u64 {
         super::u64_from_index(std::mem::size_of_val(self.events.as_slice()))
@@ -253,15 +310,23 @@ impl DecodeContext<'_> {
         }
     }
 
+    /// Runs work against this context and captures its resource operations.
+    /// An enclosing recording receives these operations in order. Work that
+    /// uses this method leaves its recording active until it returns.
+    pub fn record_trace<T>(&self, work: impl FnOnce() -> T) -> (T, DecodeTrace) {
+        let slot = &self.budget.trace;
+        let capture = TraceCapture {
+            slot,
+            outer: slot.replace(Some(Vec::new())),
+        };
+        let result = work();
+        (result, capture.finish(self.resource_refusal().is_some()))
+    }
+
     /// Ends recording for a task started with [`DecodeCheckpoint::resume`].
     pub fn take_trace(&self) -> DecodeTrace {
-        let mut events = self.budget.trace.borrow_mut().take().unwrap_or_default();
-        let refused = self.resource_refusal().is_some();
-        if refused {
-            events.clear();
-        }
-        events.shrink_to_fit();
-        DecodeTrace { events, refused }
+        let events = self.budget.trace.borrow_mut().take().unwrap_or_default();
+        DecodeTrace::new(events, self.resource_refusal().is_some())
     }
 
     /// Applies a task's operations as one transaction.
@@ -362,14 +427,19 @@ impl DecodeContext<'_> {
             return false;
         }
         if let Some(events) = self.budget.trace.borrow_mut().as_mut() {
-            events.extend(trace.events.iter().map(|event| match *event {
-                Event::Space(expected) => {
-                    let mut space = SpaceId::from_index(expected + 1);
-                    spaces.rebind(&mut space);
-                    Event::Space(space.index() - 1)
-                }
-                event => event,
-            }));
+            for &event in &trace.events {
+                record(
+                    events,
+                    match event {
+                        Event::Space(expected) => {
+                            let mut space = SpaceId::from_index(expected + 1);
+                            spaces.rebind(&mut space);
+                            Event::Space(space.index() - 1)
+                        }
+                        event => event,
+                    },
+                );
+            }
         }
         self.budget.restore(&candidate.budget.state());
         self.derived_spaces.set(candidate.derived_spaces.get());

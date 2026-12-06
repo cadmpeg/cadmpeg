@@ -388,8 +388,7 @@ pub(in crate::families) fn attach(
         if context.sides().iter().any(|side| side.pcurve.is_some())
             || context
                 .discontinuities()
-                .iter()
-                .any(|lane| !lane.is_empty())
+                .is_some_and(|lanes| lanes.iter().any(|lane| !lane.is_empty()))
         {
             continue;
         }
@@ -918,22 +917,21 @@ pub(in crate::families) fn attach(
         let procedure = &mut ir.geometry.procedural_curves[plan.procedure];
         let ProceduralCurveDefinition::Intersection {
             context,
-            discontinuity_flag,
+            asm,
             cache,
         } = procedure.definition()
         else {
             continue;
         };
-        let Ok(context) = IntcurveSupportContext::try_new(
+        let Ok(context) = IntcurveSupportContext::without_discontinuities(
             context.sides().clone(),
             plan.curve_range.endpoints(),
-            std::array::from_fn(|_| Vec::new()),
         ) else {
             continue;
         };
         procedure.replace_definition(ProceduralCurveDefinition::Intersection {
             context,
-            discontinuity_flag: *discontinuity_flag,
+            asm: *asm,
             cache: *cache,
         });
         annotations.derived(&procedure.id, "definition")?;
@@ -1001,7 +999,6 @@ pub(in crate::families) fn attach(
                     cadmpeg_ir::units::FiniteVector::new(range.endpoints()),
                     fit_tolerance,
                 ),
-                native_ref: None,
             });
             ir.geometry.coedges[coedge_index].pcurves.push(PcurveUse {
                 pcurve: id,

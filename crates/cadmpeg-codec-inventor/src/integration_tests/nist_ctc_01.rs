@@ -73,9 +73,90 @@ fn nist_ctc_01_transfers_its_annotations() {
     let result = InventorCodec
         .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
         .expect("decode Inventor specimen");
+    native_sketch_relation_operands(&result);
     transfers_dimension_tolerances_and_targets(&result);
     transfers_feature_control_frames_and_datums(&result);
     states_its_annotations_at_geometry_depth(&bytes, &result);
+}
+
+fn native_sketch_relation_operands(result: &DecodeResult) {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::names::CodecName;
+    use cadmpeg_ir::design::ops::sketch::{Operand, SketchRelation};
+    use cadmpeg_ir::design::options::NativeOption;
+    let ir = result.ir();
+    let namespace = ir.native.namespace("inventor").expect("native namespace");
+    let constraints: Vec<crate::sketch::PmDcSketchConstraint> = namespace
+        .arena_as("pm_dc_sketch_constraints")
+        .expect("native constraints");
+    let entities: Vec<crate::sketch::PmDcSketchEntity> = namespace
+        .arena_as("pm_dc_sketch_entities")
+        .expect("native entities");
+    let mut checked = false;
+    for target in &ir.design.sketch_constraints {
+        let SketchRelation::Native { operands, .. } = &target.relation else {
+            continue;
+        };
+        if operands.len() != 2 {
+            continue;
+        }
+        let Some(source) = constraints.iter().find(|source| {
+            target
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some(source.id().as_str())
+        }) else {
+            continue;
+        };
+        let source_json = json::to_value(source).expect("native constraint");
+        let expected = (0..2)
+            .map(|position| {
+                let key = |name| {
+                    CodecName::new(
+                        &cadmpeg_ir::codec_id!("inventor"),
+                        &format!("operand.{position}.{name}"),
+                    )
+                    .expect("option key")
+                };
+                let NativeOption::Text(Dimension::Literal(field)) =
+                    target.native_options.get(&key("field"))?
+                else {
+                    return None;
+                };
+                let NativeOption::Integer(Dimension::Literal(index)) =
+                    target.native_options.get(&key("index"))?
+                else {
+                    return None;
+                };
+                let index = u32::try_from(*index).ok()?;
+                if source_json["kind"][field.as_str()]["index"].as_u64()? != u64::from(index) {
+                    return None;
+                }
+                let raw = entities.iter().find(|entity| {
+                    entity.identity.segment_token == source.identity.segment_token
+                        && entity.identity.record_ordinal.checked_add(1) == Some(index)
+                })?;
+                let mut matches = ir.design.sketch_entities.iter().filter(|entity| {
+                    entity.sketch == target.sketch
+                        && entity
+                            .native_ref
+                            .as_ref()
+                            .map(cadmpeg_ir::ids::Identity::as_str)
+                            == Some(raw.id().as_str())
+                });
+                match (matches.next(), matches.next()) {
+                    (Some(entity), None) => Some(Operand::Entity(entity.id.clone())),
+                    _ => None,
+                }
+            })
+            .collect::<Option<Vec<_>>>();
+        if let Some(expected) = expected {
+            assert_eq!(operands, &expected);
+            checked = true;
+        }
+    }
+    assert!(checked, "a native relation with two matching operands");
 }
 
 fn transfers_dimension_tolerances_and_targets(result: &DecodeResult) {
@@ -192,7 +273,9 @@ fn transfers_feature_control_frames_and_datums(result: &DecodeResult) {
     let mut datums: Vec<_> = pmi
         .iter()
         .filter_map(|annotation| match &annotation.definition {
-            PmiDefinition::Datum { identification } => {
+            PmiDefinition::Datum {
+                identification: Some(identification),
+            } => {
                 assert_eq!(annotation.targets.len(), 1, "{}", annotation.id.as_str());
                 Some(identification.as_str())
             }
@@ -202,9 +285,9 @@ fn transfers_feature_control_frames_and_datums(result: &DecodeResult) {
     let labels: std::collections::HashMap<_, _> = pmi
         .iter()
         .filter_map(|annotation| match &annotation.definition {
-            PmiDefinition::Datum { identification } => {
-                Some((annotation.id.clone(), identification.as_str()))
-            }
+            PmiDefinition::Datum {
+                identification: Some(identification),
+            } => Some((annotation.id.clone(), identification.as_str())),
             _ => None,
         })
         .collect();
@@ -255,7 +338,7 @@ fn transfers_feature_control_frames_and_datums(result: &DecodeResult) {
             } => Some((
                 annotation,
                 tolerance,
-                magnitude.get().value.get(),
+                magnitude.as_ref()?.get().value.get(),
                 datum_system,
             )),
             _ => None,

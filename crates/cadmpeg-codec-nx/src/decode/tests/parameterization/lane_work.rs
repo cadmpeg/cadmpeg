@@ -48,7 +48,6 @@ fn a_support_uv_lane_that_spends_its_work_leaves_a_later_lane_its_own() {
                 .expect("valid lane-work surface"),
             )),
             source_object: None,
-            native_ref: None,
         });
         let mut procedural_ids = Vec::new();
         for name in ["off-surface", "on-surface"] {
@@ -70,7 +69,6 @@ fn a_support_uv_lane_that_spends_its_work_leaves_a_later_lane_its_own() {
                     .unwrap(),
                 )),
                 source_object: None,
-                native_ref: None,
             });
             let _attached = ir.geometry.add_procedural_curve(
                 &curve_id,
@@ -92,7 +90,7 @@ fn a_support_uv_lane_that_spends_its_work_leaves_a_later_lane_its_own() {
                             [Vec::new(), Vec::new(), Vec::new()],
                         )
                         .unwrap(),
-                        discontinuity_flag: false,
+                        asm: None,
                         cache: None,
                     },
                 ),

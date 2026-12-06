@@ -26,7 +26,6 @@ use crate::wire::records::{family_pcurves_from_records, ConsolidatedFamily, Cons
 const OPERATION: &str = "transfer source-owned spherical pcurves";
 const STREAM: &str = "consolidated_a20";
 const TAG: &str = "source_owned_sphere_jet";
-const GENERATED_TAG: &str = "derived_surface_parameter_curve";
 
 #[derive(Default)]
 pub(in crate::families) struct AttachResult {
@@ -57,13 +56,7 @@ fn replaceable(coedge: &Coedge, annotations: &cadmpeg_ir::Annotations) -> bool {
                 }))
         && coedge.pcurves.iter().all(|usage| {
             usage.isoparametric.is_none()
-                && annotations
-                    .provenance
-                    .get(usage.pcurve.as_str())
-                    .is_some_and(|p| {
-                        p.tag.as_deref() == Some(GENERATED_TAG)
-                            && p.stream() == "catia:MainDataStream+SurfacicReps"
-                    })
+                && !annotations.provenance.contains_key(usage.pcurve.as_str())
                 && annotations
                     .exactness()
                     .get(usage.pcurve.as_str())
@@ -120,7 +113,7 @@ fn directed_range(
         lifted[at] = cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
             cadmpeg_ir::eval::decode::surface_point(ctx, surface, uv.get().u, uv.get().v),
         )?)?
-        .map(cadmpeg_ir::features::geometry::FinitePoint3::get);
+        .map(cadmpeg_ir::units::FinitePoint3::get);
     }
     let [Some(first), Some(second)] = lifted else {
         return Ok(None);
@@ -474,7 +467,6 @@ pub(in crate::families) fn attach(
                         cadmpeg_ir::units::FiniteVector::new(range),
                         None,
                     ),
-                    native_ref: None,
                 };
                 if matches!(coedge.pcurves.as_slice(), [usage]
                     if usage.pcurve == id && usage.isoparametric.is_none()

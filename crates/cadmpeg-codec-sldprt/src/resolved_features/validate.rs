@@ -17,15 +17,7 @@ pub(crate) fn validate_native(
     let Some(namespace) = ir.native.namespace("sldprt") else {
         return Ok(Vec::new());
     };
-    let profile_data = super::profile_data::FeatureProfileData::new(&ir.model);
-    let mut findings = profile_data.missing_extrudes(&ir.model).map(|feature| Finding {
- rule: cadmpeg_ir::rule_name!("sldprt/validate.solidworks-extrusion-feature-reference-profile-lacks"),
-        related: Vec::new(),
-        check: Check::NativeLinks,
-        severity: Severity::Warning,
-        message: "SolidWorks extrusion feature-reference profile lacks decoded non-construction curves".into(),
-        entity: Some(feature.id.to_string()),
-    }).collect::<Vec<_>>();
+    let mut findings = Vec::new();
     let native = match crate::native::SldprtNative::load_with_context(
         ctx,
         namespace,

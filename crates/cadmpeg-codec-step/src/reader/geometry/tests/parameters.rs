@@ -68,15 +68,13 @@ fn parameter_inference_ir(with_edge: bool) -> CadIr {
     for (number, x) in [(1, 0.0), (2, 1.0)] {
         ir.geometry.points.push(Point::new(
             PointId::from(crate::ids::data(crate::ids::kind!("point"), number)),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(x, 0.0, 0.0))
-                .expect("finite point"),
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(x, 0.0, 0.0)).expect("finite point"),
             None,
         ));
         ir.geometry.vertices.push(Vertex {
             id: VertexId::from(crate::ids::data(crate::ids::kind!("vertex"), number)),
             point: PointId::from(crate::ids::data(crate::ids::kind!("point"), number)),
             tolerance: None,
-            native_ref: None,
         });
     }
     if with_edge {
@@ -89,7 +87,6 @@ fn parameter_inference_ir(with_edge: bool) -> CadIr {
                     .expect("finite line"),
             )),
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.edges.push(Edge {
             id: EdgeId::from(crate::ids::data(crate::ids::kind!("edge"), 4)),
@@ -99,7 +96,6 @@ fn parameter_inference_ir(with_edge: bool) -> CadIr {
                 VertexId::from(crate::ids::data(crate::ids::kind!("vertex"), 2)),
             )),
             tolerance: None,
-            native_ref: None,
         });
     }
     ir
@@ -505,7 +501,6 @@ fn procedural_surface_units_follow_the_evaluated_parameter_order() {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
     let sweep = SurfaceId::mint("test:model:surface#sweep").expect("identity grammar");
     let revolution = SurfaceId::mint("test:model:surface#revolution").expect("identity grammar");
@@ -514,13 +509,11 @@ fn procedural_surface_units_follow_the_evaluated_parameter_order() {
             id: sweep.clone(),
             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
             source_object: None,
-            native_ref: None,
         },
         Surface {
             id: revolution.clone(),
             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
             source_object: None,
-            native_ref: None,
         },
     ]);
     let _attached = ir.geometry.add_procedural_surface(
@@ -672,7 +665,6 @@ fn unresolved_procedural_directrix_has_no_assumed_parameter_units() {
         id: child.clone(),
         geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
         source_object: None,
-        native_ref: None,
     });
     let directrix = CurveId::mint("test:model:curve#composite").expect("identity grammar");
     ir.geometry.curves.push(Curve {
@@ -690,14 +682,12 @@ fn unresolved_procedural_directrix_has_no_assumed_parameter_units() {
             self_intersect: None,
         }),
         source_object: None,
-        native_ref: None,
     });
     let surface = SurfaceId::mint("test:model:surface#sweep").expect("identity grammar");
     ir.geometry.surfaces.push(Surface {
         id: surface.clone(),
         geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
         source_object: None,
-        native_ref: None,
     });
     let _attached = ir.geometry.add_procedural_surface(
         &surface,
@@ -752,13 +742,11 @@ fn axis_revolution_surface_parameter_units_use_plane_angle_for_u() {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.surfaces.push(Surface {
         id: surface_id.clone(),
         geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
         source_object: None,
-        native_ref: None,
     });
     let _attached = ir.geometry.add_procedural_surface(
         &surface_id,
@@ -1268,7 +1256,6 @@ fn off_carrier_edge_ir(axial: f64) -> CadIr {
             1.5,
         )),
         source_object: None,
-        native_ref: None,
     });
     for (id, position) in [
         ("p0", Point3::new(1.5, 0.0, 0.0)),
@@ -1276,7 +1263,7 @@ fn off_carrier_edge_ir(axial: f64) -> CadIr {
     ] {
         ir.geometry.points.push(Point::new(
             PointId::mint(format!("step:test:point#{id}")).expect("identity grammar"),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(position).expect("finite point"),
+            cadmpeg_ir::units::FinitePoint3::new(position).expect("finite point"),
             None,
         ));
     }
@@ -1285,7 +1272,6 @@ fn off_carrier_edge_ir(axial: f64) -> CadIr {
             id: VertexId::mint(format!("step:test:vertex#{v}")).expect("identity grammar"),
             point: PointId::mint(format!("step:test:point#{p}")).expect("identity grammar"),
             tolerance: None,
-            native_ref: None,
         });
     }
     ir.geometry.edges.push(Edge {
@@ -1298,7 +1284,6 @@ fn off_carrier_edge_ir(axial: f64) -> CadIr {
             VertexId::mint("step:test:vertex#v1").expect("identity grammar"),
         )),
         tolerance: None,
-        native_ref: None,
     });
     ir
 }

@@ -50,32 +50,12 @@ pub(super) fn source_meta(
         if let Some(release) = &legacy.product_release {
             insert_source_attribute(&mut attributes, "legacy_ascii_product_release", release);
         }
-        insert_source_attribute(
-            &mut attributes,
-            "legacy_ascii_unresolved_value_count",
-            legacy.persistence.unresolved_value_count(),
-        );
-        insert_source_attribute(
-            &mut attributes,
-            "legacy_ascii_conflicting_declaration_count",
-            legacy.persistence.conflicting_declaration_count(),
-        );
     }
     for (index, section) in scan.framing.sections.iter().enumerate() {
         insert_source_attribute(
             &mut attributes,
-            format_args!("section.{index}.name"),
-            section.name(),
-        );
-        insert_source_attribute(
-            &mut attributes,
             format_args!("section.{index}.raw_name"),
             &section.raw_name,
-        );
-        insert_source_attribute(
-            &mut attributes,
-            format_args!("section.{index}.role"),
-            cadmpeg_core::container::ContainerRole::from(section.role()),
         );
     }
     if let Some(unit) = &scan.framing.principal_unit {
@@ -420,18 +400,12 @@ pub(super) fn source_meta(
         match family_table.pointer {
             crate::container::FamilyTablePointer::Null => {
                 insert_source_attribute(&mut attributes, "family_table_pointer", "null");
-                insert_source_attribute(&mut attributes, "configuration_state", "none");
             }
             crate::container::FamilyTablePointer::Entity(id) => {
                 insert_source_attribute(
                     &mut attributes,
                     "family_table_pointer",
                     format_args!("entity:{id}"),
-                );
-                insert_source_attribute(
-                    &mut attributes,
-                    "configuration_state",
-                    "driver_table_unresolved",
                 );
             }
         }
@@ -606,11 +580,6 @@ pub(super) fn source_meta(
         .len();
     coverage.record(
         crate::coverage::UNRESOLVED_FEATURE_STATE_SELECTION_COUNT,
-        rejected_states,
-    );
-    insert_source_attribute(
-        &mut attributes,
-        "unresolved_feature_state_selection_count",
         rejected_states,
     );
     if rejected_states != 0 {
@@ -912,10 +881,10 @@ mod tests {
         insert_source_attribute(&mut attributes, "version_line", "Creo 10");
         insert_source_attribute(
             &mut attributes,
-            format_args!("section.{}.name", 0),
+            format_args!("section.{}.raw_name", 0),
             "MdlStatus",
         );
         assert_eq!(attributes["version_line"], "Creo 10");
-        assert_eq!(attributes["section.0.name"], "MdlStatus");
+        assert_eq!(attributes["section.0.raw_name"], "MdlStatus");
     }
 }

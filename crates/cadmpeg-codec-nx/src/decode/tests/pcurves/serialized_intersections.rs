@@ -30,7 +30,6 @@ fn serialized_surface_curves_select_a_terminal_intersection_branch() {
                     .unwrap(),
                 )),
                 source_object: None,
-                native_ref: None,
             });
         }
         let curve = CurveId::mint("test:model:entity#nx:test:curve").expect("identity grammar");
@@ -44,7 +43,6 @@ fn serialized_surface_curves_select_a_terminal_intersection_branch() {
                 cache: None,
             },
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.procedural_curves.push(ProceduralCurve::new(
             procedural,
@@ -70,7 +68,7 @@ fn serialized_surface_curves_select_a_terminal_intersection_branch() {
         for index in 0..2 {
             ir.geometry.points.push(Point::new(
                 points[index].clone(),
-                cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
+                cadmpeg_ir::units::FinitePoint3::new(Point3::new(
                     0.005
                         + 9.99
                             * cadmpeg_core::convert::f64_from_index(index)
@@ -85,7 +83,6 @@ fn serialized_surface_curves_select_a_terminal_intersection_branch() {
                 id: vertices[index].clone(),
                 point: points[index].clone(),
                 tolerance: None,
-                native_ref: None,
             });
         }
         let edge = EdgeId::mint("test:model:entity#nx:test:edge").expect("identity grammar");
@@ -99,7 +96,6 @@ fn serialized_surface_curves_select_a_terminal_intersection_branch() {
             tolerance: Some(
                 cadmpeg_ir::scalar::PositiveLength::new(0.03).expect("positive finite tolerance"),
             ),
-            native_ref: None,
         });
         let pcurves = [
             PcurveId::mint("nx:test:pcurve#0").expect("identity grammar"),
@@ -138,7 +134,6 @@ fn serialized_surface_curves_select_a_terminal_intersection_branch() {
                             .expect("finite non-negative fixture tolerance"),
                     ),
                 ),
-                native_ref: None,
             });
             ir.geometry.faces.push(Face {
                 id: faces[index].clone(),
@@ -152,7 +147,6 @@ fn serialized_surface_curves_select_a_terminal_intersection_branch() {
                     cadmpeg_ir::scalar::PositiveLength::new(0.03)
                         .expect("positive finite tolerance"),
                 ),
-                native_ref: None,
             });
             ir.geometry.loops.push(Loop {
                 id: loops[index].clone(),
@@ -161,7 +155,6 @@ fn serialized_surface_curves_select_a_terminal_intersection_branch() {
                     cadmpeg_ir::topology::LoopRing::new(vec![coedges[index].clone()], Vec::new())
                         .expect("valid loop ring"),
                 ),
-                native_ref: None,
             });
             ir.geometry.coedges.push(Coedge {
                 id: coedges[index].clone(),
@@ -180,7 +173,6 @@ fn serialized_surface_curves_select_a_terminal_intersection_branch() {
                     ),
                 }],
                 use_curve: None,
-                native_ref: None,
             });
         }
         let serialized = [0, 1]
@@ -328,7 +320,7 @@ fn serialized_surface_curves_select_a_terminal_intersection_branch() {
         });
         for (point, position) in ir.geometry.points.iter_mut().zip(endpoints) {
             point.set_position(
-                cadmpeg_ir::features::geometry::FinitePoint3::new(position)
+                cadmpeg_ir::units::FinitePoint3::new(position)
                     .expect("a finite position is a point"),
             );
         }
@@ -424,7 +416,7 @@ fn serialized_surface_curves_select_a_terminal_intersection_branch() {
             let endpoints = intersection.endpoints();
             *intersection = cadmpeg_ir::geometry::intersection_curves::TolerantIntersectionConstruction::try_new(
                 supports.clone(),
-                (*endpoints).map(cadmpeg_ir::features::geometry::FinitePoint3::get),
+                (*endpoints).map(cadmpeg_ir::units::FinitePoint3::get),
                 10.0,
             )
             .unwrap();
@@ -468,7 +460,6 @@ fn closed_serialized_pcurve_uses_carrier_tangent_for_orientation() {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.surfaces.push(Surface {
             id: support.clone(),
@@ -481,7 +472,6 @@ fn closed_serialized_pcurve_uses_carrier_tangent_for_orientation() {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
         let pcurve = PcurveGeometry::Circle(
             cadmpeg_ir::geometry::pcurve::CirclePcurve::try_new(

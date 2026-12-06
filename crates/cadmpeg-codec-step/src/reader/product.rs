@@ -119,7 +119,7 @@ pub(super) fn decode(
             let start = |definition: &u64| {
                 exchange
                     .records()
-                    .get(definition)
+                    .get(*definition)
                     .map(|record| record.span.start)
             };
             let left = start(left);
@@ -173,6 +173,12 @@ pub(super) fn decode(
 
     let mut definition_prototypes = BTreeMap::<u64, ProductDefinitionId>::new();
     let mut product_definition_ids_by_source = BTreeMap::<u64, Vec<ProductDefinitionId>>::new();
+    let committed_bodies = ir
+        .geometry
+        .bodies
+        .iter()
+        .map(|body| body.id.clone())
+        .collect::<HashSet<BodyId>>();
 
     for (step_id, record) in exchange.entities("PRODUCT") {
         let Some(parameters) = record
@@ -193,7 +199,7 @@ pub(super) fn decode(
                     StepLossCode::MetadataStringInvalid,
                 )
             })
-            .unwrap_or_else(|| format!("#{step_id}"));
+            .filter(|id| !id.is_empty());
         let name = parameters
             .get(1)
             .and_then(|value| {
@@ -261,21 +267,11 @@ pub(super) fn decode(
                 .unwrap_or_default();
             let missing = bodies
                 .iter()
-                .filter(|body| {
-                    !ir.geometry
-                        .bodies
-                        .iter()
-                        .any(|candidate| candidate.id == **body)
-                })
+                .filter(|body| !committed_bodies.contains(*body))
                 .map(cadmpeg_ir::ids::BodyId::as_str)
                 .collect::<Vec<_>>()
                 .join(", ");
-            bodies.retain(|body| {
-                ir.geometry
-                    .bodies
-                    .iter()
-                    .any(|candidate| candidate.id == *body)
-            });
+            bodies.retain(|body| committed_bodies.contains(body));
             bodies.sort_by(Ord::cmp);
             bodies.dedup();
             let owner = definition.map_or_else(
@@ -297,26 +293,25 @@ pub(super) fn decode(
             }
 
             ir.model.product_definitions.push(ProductDefinition {
-                sketches: Vec::default(),
-
                 id: product_definition_id.clone(),
                 kind: Some(ProductDefinitionKind::Part),
                 source_name: name.as_deref().map(std::borrow::ToOwned::to_owned),
                 label: name.as_deref().map(std::borrow::ToOwned::to_owned),
                 description,
-                part_number: Some(product_id.clone()),
+                part_number: product_id.clone(),
+                title: None,
                 bom_properties: BTreeMap::new(),
-                bodies,
-                native_ref: Some(
-                    definition.map_or_else(|| format!("#{step_id}"), |id| format!("#{id}")),
-                ),
                 generated_from: None,
+                bodies,
+                native_ref: None,
                 storage: cadmpeg_ir::products::Storage::Embedded,
                 occurrences: Vec::new(),
                 instance_bodies: Vec::new(),
-                representations: Vec::new(),
+                representations: None,
+                default_representation: None,
                 units: None,
                 general_tolerance: None,
+                unstated: None,
                 active: None,
             });
 
@@ -466,7 +461,7 @@ pub(super) fn decode(
         }
         let records = join_product_references(source_ids.iter().copied());
         let context_dependent = source_ids.iter().all(|id| {
-            exchange.records().get(id).is_some_and(|record| {
+            exchange.records().get(*id).is_some_and(|record| {
                 record
                     .partial("CONTEXT_DEPENDENT_SHAPE_REPRESENTATION")
                     .is_some()
@@ -564,18 +559,14 @@ pub(super) fn decode(
                 output_truncated_at = Some((format!("NAUO #{usage_id}"), Some(usage_id)));
                 break 'roots;
             }
-            let transform = if let Some(transform) = placements.get(&usage_id).copied() {
-                transform
-            } else {
+            let transform = placements.get(&usage_id).copied();
+            if transform.is_none() {
                 losses.push(StepLossCode::NauoPlacementUnresolved.note(format!(
-                    "NAUO #{usage_id} has no resolved occurrence transform; \
-                     identity placement was used"
+                    "NAUO #{usage_id} has no resolved occurrence transform"
                 )));
-                Transform::identity()
-            };
-            let mut occurrence = Occurrence::new(id.clone(), prototype, Some(transform));
+            }
+            let mut occurrence = Occurrence::new(id.clone(), prototype, transform);
             occurrence.name = usage.name.as_deref().map(std::borrow::ToOwned::to_owned);
-            occurrence.native_ref = Some(format!("#{usage_id}"));
             ir.model.occurrences.push(occurrence);
             owned.entry(owner).or_default().push(id);
             ctx.admit_entities(
@@ -823,7 +814,7 @@ fn drawing_owned_items(
             continue;
         }
         visited.insert(id);
-        let Some(record) = exchange.records().get(&id) else {
+        let Some(record) = exchange.records().get(id) else {
             continue;
         };
         if record.partial("MAPPED_ITEM").is_some() {
@@ -1064,14 +1055,14 @@ fn occurrence_placements(
         };
         let mut candidates = Vec::new();
         for &(source_id, representation) in representations {
-            let Some(record) = exchange.records().get(&representation) else {
+            let Some(record) = exchange.records().get(representation) else {
                 continue;
             };
             let Some(items) = super::representation::items(record) else {
                 continue;
             };
             for item_id in items {
-                let Some(item) = exchange.records().get(&item_id) else {
+                let Some(item) = exchange.records().get(item_id) else {
                     continue;
                 };
                 if item.partial("MAPPED_ITEM").is_none() {
@@ -1154,14 +1145,14 @@ fn occurrence_placements(
         };
         let mut placements = Vec::new();
         for &parent_representation in parent_representations {
-            let Some(record) = exchange.records().get(&parent_representation) else {
+            let Some(record) = exchange.records().get(parent_representation) else {
                 continue;
             };
             let Some(items) = super::representation::items(record) else {
                 continue;
             };
             for item_id in items {
-                let Some(item) = exchange.records().get(&item_id) else {
+                let Some(item) = exchange.records().get(item_id) else {
                     continue;
                 };
                 if item.partial("MAPPED_ITEM").is_none() {
@@ -1251,7 +1242,7 @@ fn mapped_item_transform(
 
 fn is_two_dimensional_mapping(origin: u64, target: u64, exchange: &Exchange) -> bool {
     [origin, target].into_iter().all(|id| {
-        exchange.records().get(&id).is_some_and(|record| {
+        exchange.records().get(id).is_some_and(|record| {
             record.partial("AXIS2_PLACEMENT_2D").is_some()
                 || record
                     .partial("CARTESIAN_TRANSFORMATION_OPERATOR_2D")
@@ -1263,7 +1254,7 @@ fn is_two_dimensional_mapping(origin: u64, target: u64, exchange: &Exchange) -> 
 fn mapped_item_definition(item: &RawRecord, exchange: &Exchange) -> Option<(u64, u64, u64)> {
     let map = named_parameter(item, "MAPPED_ITEM", 1)
         .and_then(ValueExt::reference)
-        .and_then(|map| exchange.records().get(&map))?;
+        .and_then(|map| exchange.records().get(map))?;
     let origin = named_parameter(map, "REPRESENTATION_MAP", 0).and_then(ValueExt::reference)?;
     let representation =
         named_parameter(map, "REPRESENTATION_MAP", 1).and_then(ValueExt::reference)?;
@@ -1295,7 +1286,7 @@ fn occurrence_placement_definition(
     definition_representations: &BTreeMap<u64, BTreeSet<u64>>,
 ) -> Option<(u64, u64, u64)> {
     let relation = exchange.records().get(
-        &named_parameter(record, "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION", 0)
+        named_parameter(record, "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION", 0)
             .and_then(ValueExt::reference)?,
     )?;
     let usage = *pds.get(
@@ -1311,7 +1302,7 @@ fn occurrence_placement_definition(
         .parameters
         .first()?
         .reference()?;
-    let transform = exchange.records().get(&transform_id)?;
+    let transform = exchange.records().get(transform_id)?;
     let item_one = named_parameter(transform, "ITEM_DEFINED_TRANSFORMATION", 2)
         .and_then(ValueExt::reference)?;
     let item_two = named_parameter(transform, "ITEM_DEFINED_TRANSFORMATION", 3)

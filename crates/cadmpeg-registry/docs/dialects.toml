@@ -707,8 +707,8 @@ witness = "code:crates/cadmpeg-codec-freecad/src/lib.rs:1115"
 #     read from the leading bytes. `looks_like_sldprt`
 #     (`crates/cadmpeg-codec-sldprt/src/container.rs`) takes the CFB
 #     branch when the prefix carries the compound-file magic AND a directory
-#     entry whose last component is `ISolidWorksInformation`
-#     entry, and the native block-envelope branch when the
+#     entry whose last component is `ISolidWorksInformation` (or a root
+#     `Header2` entry with a `Contents/*-ResolvedFeatures` entry), and the native block-envelope branch when the
 #     6-byte marker [0x14,0x00,0x06,0x00,0x08,0x00] appears from offset 8
 #     (`container::MARKER`, `layout::outer_hdr::VERSION`). `scan` then
 #     hard-sets the version word to 0 on the CFB branch and reads a big-endian

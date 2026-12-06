@@ -23,7 +23,7 @@ fn different_revisions_keep_fillet_and_chamfer_selections_native() {
                 let (mut inventory, mut feature) = fixture(&ctx, chamfer);
                 inventory.edge_inputs.historical.clear();
                 let original = selections(&feature)[0].clone();
-                assert!(matches!(original, EdgeSelection::Native(_)));
+                assert!(matches!(original, EdgeRead::Native(_)));
                 let states = project(&ctx, std::slice::from_mut(&mut feature), &inventory)
                     .expect("permissive feature projection");
                 assert!(states.is_empty());

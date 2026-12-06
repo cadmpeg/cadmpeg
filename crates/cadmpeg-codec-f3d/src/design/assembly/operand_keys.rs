@@ -63,7 +63,8 @@ impl<'a> OperandKeys<'a> {
                 parents.get(&child.id) == Some(&*occurrence)
                     && child
                         .native_ref
-                        .as_deref()
+                        .as_ref()
+                        .map(cadmpeg_ir::ids::Identity::as_str)
                         .and_then(|id| self.0.get(id))
                         .is_some_and(|native_key| native_key.eq_ignore_ascii_case(key))
             });
