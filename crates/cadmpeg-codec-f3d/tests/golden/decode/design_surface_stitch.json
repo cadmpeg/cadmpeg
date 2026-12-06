@@ -621,6 +621,7 @@
         "design_face_source_groups": [],
         "design_feature_timelines": [],
         "design_fillet_radius_groups": [],
+        "design_hidden_occurrences": [],
         "design_intent_failures": [],
         "design_joint_motions": [],
         "design_loft_legacy_body_carriers": [],
@@ -641,6 +642,7 @@
           }
         ],
         "design_mesh_features": [],
+        "design_new_components": [],
         "design_parameter_companions": [],
         "design_parameter_owners": [],
         "design_parameter_scopes": [
@@ -1628,7 +1630,10 @@
       "kind": "design",
       "geometry_transferred": true
     },
-    "coverage": {},
+    "coverage": {
+      "f3d/source.brep-bodies": 1,
+      "f3d/source.mesh-bodies": 0
+    },
     "losses": [
       {
         "code": {

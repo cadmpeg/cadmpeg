@@ -14,7 +14,7 @@ use cadmpeg_registry::{
     ForcedInput, InputCatalog, ResolveSourceError, ResolvedSource, Selection, DETECTION_PREFIX_LEN,
 };
 
-use crate::application::artifact_store::{self, SidecarLoad};
+use crate::application::artifact_store::{self, PayloadSpool, SidecarLoad};
 use crate::application::document::{LoadOrigin, LoadedDocument};
 use crate::application::refusal::{ApplicationError, ConversionRefusal};
 
@@ -47,7 +47,19 @@ pub(crate) fn load_artifact(
     options: &DecodeOptions,
     forced: Option<ForcedInput>,
 ) -> Result<LoadedDocument, ApplicationError> {
-    let document = load(catalog, path, options, forced)?;
+    load_artifact_spooled(catalog, path, options, forced, None)
+}
+
+/// [`load_artifact`], with a native decode that leaves the canonical JSON of
+/// the document in `spool` ([`LoadedDocument::rendering`]).
+pub(crate) fn load_artifact_spooled(
+    catalog: &InputCatalog,
+    path: &Path,
+    options: &DecodeOptions,
+    forced: Option<ForcedInput>,
+    spool: Option<&PayloadSpool>,
+) -> Result<LoadedDocument, ApplicationError> {
+    let document = load(catalog, path, options, forced, spool)?;
     print_load_notice(path, &document);
     Ok(document)
 }
@@ -103,11 +115,16 @@ fn load(
     path: &Path,
     options: &DecodeOptions,
     forced: Option<ForcedInput>,
+    spool: Option<&PayloadSpool>,
 ) -> Result<LoadedDocument, ApplicationError> {
     let companions = companions::Directory::beside(path);
     let arena = DecodeArena::new();
     let ctx =
         DecodeContext::new(&arena, &options.policy, options.depth).with_companions(&companions);
+    let ctx = match spool {
+        Some(spool) => ctx.with_spool(spool),
+        None => ctx,
+    };
     let mut file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
     let mut prefix =
         cadmpeg_container::compound::read_detection_prefix(&ctx, &mut file, DETECTION_PREFIX_LEN)?;
@@ -136,7 +153,7 @@ fn load(
         ResolvedSource::Cadir => {}
         ResolvedSource::Unrecognized => {
             return Err(anyhow!(
-                "unrecognized format for {}; supported: FCStd, f3d, Inventor IPT/IAM, sldprt, CATPart, NX/Creo prt, Rhino 3DM, IGES, STEP, ASM sat/smt/smb/sab, Creo View pvz, eDrawings easm/eprt, Alibre AD_PRT, OpenUSD usda/usdc/usd/usdz, .cadir.json; use --input-format to override detection",
+                "unrecognized format for {}; supported: FCStd, f3d, Inventor IPT/IAM, sldprt, CATPart, NX/Creo prt, Rhino 3DM, IGES, STEP, ASM sat/smt/smb/sab, Creo View pvz, eDrawings easm/eprt, Alibre AD_PRT/AD_ASM, OpenUSD usda/usdc/usd/usdz, .cadir.json; use --input-format to override detection",
                 path.display()
             )
             .into());

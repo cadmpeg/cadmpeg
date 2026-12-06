@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::directory::{Hierarchy, Subordinate, UseFlag};
-use cadmpeg_core::serde_erase::json;
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -220,15 +219,7 @@ fn residual_status_fields_preserve_numeric_wire_values() {
         assert!(parsed.use_flag(global_table).is_none());
         assert!(!parsed.is_physically_dependent());
         assert!(!parsed.is_logically_dependent());
-        assert_eq!(
-            json::to_value(parsed).unwrap(),
-            cadmpeg_core::json!({
-                "blank_status": 99,
-                "subordinate_status": 99,
-                "use_flag": 99,
-                "hierarchy_status": 99,
-            })
-        );
+        assert_eq!(parsed.codes(), [99, 99, 99, 99]);
     }
     let early = status(*b"00000600").unwrap();
     let later = status(*b"00000600").unwrap();
@@ -238,10 +229,7 @@ fn residual_status_fields_preserve_numeric_wire_values() {
         later.use_flag(GlobalTable::V5Later),
         Some(UseFlag::Construction)
     );
-    assert_eq!(
-        json::to_value(early).unwrap(),
-        json::to_value(later).unwrap()
-    );
+    assert_eq!(early.codes(), later.codes());
 }
 
 #[test]

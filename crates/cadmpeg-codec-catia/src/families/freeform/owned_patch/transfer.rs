@@ -39,7 +39,74 @@ const EDGE_SAMPLES: u32 = 40;
 const MAX_SHARED_EDGE_SEED_GAP_MM: f64 = 0.005;
 // resource-cap: MAX_CORROBORATED_VERTEX_GAP_MM = N
 const MAX_CORROBORATED_VERTEX_GAP_MM: f64 = 0.005;
+const MIN_CLOSED_SOLID_VOLUME_MM3: f64 = 1.0e-3;
+const VOLUME_EDGE_STEPS: u32 = 4;
 type AdmittedEdges = BTreeMap<usize, (usize, usize, usize)>;
+
+#[derive(Clone, Copy)]
+struct ComponentOutcome {
+    appended: bool,
+    closed_solid: bool,
+}
+
+fn closed_shell_signed_volume(patches: &[&Patch]) -> Option<f64> {
+    let mut sum = [0.0_f64; 3];
+    let mut vertex_count = 0_usize;
+    for patch in patches {
+        for side in &patch.sides {
+            for (_, p) in side.vertices {
+                sum[0] += p.x;
+                sum[1] += p.y;
+                sum[2] += p.z;
+                vertex_count += 1;
+            }
+        }
+    }
+    let count = u32::try_from(vertex_count).ok()?;
+    if count == 0 {
+        return None;
+    }
+    let inv = f64::from(count).recip();
+    let origin = Point3::new(sum[0] * inv, sum[1] * inv, sum[2] * inv);
+    let mut six_volume = 0.0_f64;
+    for patch in patches {
+        let mut start = 0;
+        let ends = patch
+            .inner_starts
+            .iter()
+            .copied()
+            .chain([patch.sides.len()]);
+        let mut face_anchor = None;
+        for end in ends {
+            let sides = &patch.sides[start..end];
+            start = end;
+            let mut ring = Vec::new();
+            for side in sides {
+                let [lo, hi] = side.curve.full_knot_endpoints().endpoints();
+                for step in 0..VOLUME_EDGE_STEPS {
+                    let fraction = f64::from(step) / f64::from(VOLUME_EDGE_STEPS);
+                    let f = if side.forward {
+                        fraction
+                    } else {
+                        1.0 - fraction
+                    };
+                    let p = curve_point(&side.curve, interval_parameter([lo, hi], f))?;
+                    ring.push(p.vector_from(origin));
+                }
+            }
+            if ring.len() < 3 {
+                return None;
+            }
+            let anchor = *face_anchor.get_or_insert(ring[0]);
+            for index in 0..ring.len() {
+                let a = ring[index] - anchor;
+                let b = ring[(index + 1) % ring.len()] - anchor;
+                six_volume += anchor.dot(a.cross(b));
+            }
+        }
+    }
+    six_volume.is_finite().then_some(six_volume / 6.0)
+}
 
 #[derive(Clone, Copy, Default)]
 struct Reconciliation {
@@ -93,6 +160,23 @@ fn matches_edge_within(a: &Use, b: &Use, tolerance: f64) -> Option<bool> {
     Some(same)
 }
 
+pub(super) struct TransferOutcome {
+    pub(super) loss: Option<LossNote>,
+    pub(super) complete_exact: bool,
+}
+
+pub(super) struct TransferInput<'a> {
+    pub(super) patches: Vec<Patch>,
+    pub(super) wires: Vec<super::wire_body::WireBody>,
+    pub(super) body_roots: &'a BodyRoots,
+    pub(super) containers: &'a BTreeMap<(usize, usize), (usize, usize)>,
+    pub(super) selected_face_count: usize,
+    pub(super) selected_wire_count: usize,
+    pub(super) unresolved_selected_groups: usize,
+    pub(super) hidden_source: Option<usize>,
+}
+
+#[cfg(test)]
 pub(super) fn append(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
@@ -100,19 +184,65 @@ pub(super) fn append(
     refusal: &mut LaneRefusals,
     admission: &mut FamilyEntityAdmission<'_, '_>,
     body_roots: &BodyRoots,
-) -> Result<Option<LossNote>, CodecError> {
+    (selected_face_count, unresolved_selected_groups): (usize, usize),
+) -> Result<TransferOutcome, CodecError> {
+    let empty_containers = BTreeMap::new();
+    append_with_wires(
+        ir,
+        annotations,
+        TransferInput {
+            patches,
+            wires: Vec::new(),
+            body_roots,
+            containers: &empty_containers,
+            selected_face_count,
+            selected_wire_count: 0,
+            unresolved_selected_groups,
+            hidden_source: None,
+        },
+        refusal,
+        admission,
+    )
+}
+
+pub(super) fn append_with_wires(
+    ir: &mut CadIr,
+    annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
+    input: TransferInput<'_>,
+    refusal: &mut LaneRefusals,
+    admission: &mut FamilyEntityAdmission<'_, '_>,
+) -> Result<TransferOutcome, CodecError> {
+    let TransferInput {
+        patches,
+        wires,
+        body_roots,
+        containers,
+        selected_face_count,
+        selected_wire_count,
+        unresolved_selected_groups,
+        hidden_source,
+    } = input;
     let mut by_body = BTreeMap::<_, Vec<_>>::new();
     for patch in patches {
         by_body.entry(patch.body).or_default().push(patch);
     }
+    let mut ordered_bodies = by_body.into_iter().collect::<Vec<_>>();
+    ordered_bodies.sort_by_key(|((source, body), _)| {
+        containers
+            .get(&(*source, *body))
+            .map_or((*source, *body, 0, *body), |&(container, order)| {
+                (*source, container, order, *body)
+            })
+    });
     let mut count = 0;
+    let mut closed_solids = 0;
     let mut inferred_senses = 0;
     let mut boundary_recovery = [(0_usize, 0.0_f64); 3];
     let mut reconciled = [0; 4];
     let mut max_discrepancy_mm = 0.0_f64;
     let (mut rolling_ball, mut offset, mut ruled, mut extrusion) = (0, 0, 0, 0);
     let (mut adjusted, mut max_shift_mm) = (0, 0.0_f64);
-    for ((source, body), mut patches) in by_body {
+    for ((source, body), mut patches) in ordered_bodies {
         let roots = body_roots
             .get(&(source, body))
             .cloned()
@@ -143,8 +273,24 @@ pub(super) fn append(
             component.sort_unstable();
             let patches = component.iter().map(|&i| &patches[i]).collect::<Vec<_>>();
             for &root in &roots {
-                if append_component(ir, annotations, source, (root, body), &patches, admission)? {
+                let outcome = append_component(
+                    ir,
+                    annotations,
+                    ComponentPlacement {
+                        source,
+                        root,
+                        body,
+                        container: containers.get(&(source, body)).map(|&(c, _)| c),
+                        hidden: hidden_source == Some(source),
+                    },
+                    &patches,
+                    admission,
+                )?;
+                if outcome.appended {
                     count += patches.len();
+                    if outcome.closed_solid {
+                        closed_solids += 1;
+                    }
                     for index in &component {
                         if let Some(record) = reconciliations.get(index) {
                             for (count, gap) in reconciled.iter_mut().zip([
@@ -161,8 +307,10 @@ pub(super) fn append(
                         }
                     }
                     for patch in &patches {
-                        if let Some(bounds) = patch.recovery.untransferred_plane_bounds {
-                            refusal.push_plane_bounds_not_transferred(patch.face, bounds);
+                        if !outcome.closed_solid {
+                            if let Some(bounds) = patch.recovery.untransferred_plane_bounds {
+                                refusal.push_plane_bounds_not_transferred(patch.face, bounds);
+                            }
                         }
                         let accuracy_gap = patch
                             .sides
@@ -216,17 +364,45 @@ pub(super) fn append(
     if inferred_senses != 0 {
         refusal.push_owned_patch_sense_inferred(inferred_senses);
     }
+    if closed_solids != 0 {
+        refusal.push_closed_shell_solid_inferred(closed_solids);
+    }
     if rolling_ball + offset + ruled + extrusion != 0 {
         refusal.push_sheet_surface_fitted(rolling_ball, offset, ruled, extrusion);
     }
     if adjusted != 0 {
         refusal.push_rolling_ball_rails_adjusted(adjusted, max_shift_mm);
     }
-    Ok((count != 0).then(|| {
+    let mut emitted_wire_count = 0usize;
+    for wire in wires {
+        if append_wire_body(
+            ir,
+            annotations,
+            &wire,
+            admission,
+            hidden_source == Some(wire.source),
+        )? {
+            emitted_wire_count += 1;
+        }
+    }
+    let complete_exact = (selected_face_count > 0 || selected_wire_count > 0)
+        && unresolved_selected_groups == 0
+        && closed_solids == 0
+        && count == selected_face_count
+        && emitted_wire_count == selected_wire_count
+        && inferred_senses == 0
+        && rolling_ball + offset + ruled + extrusion == 0
+        && reconciled == [0; 4]
+        && boundary_recovery.iter().all(|&(faces, _)| faces == 0);
+    let loss = (!complete_exact && count != 0).then(|| {
         CatiaLossCode::TopologyOwnedPatchSubset.note(format!(
             "Transferred {count} bounded faces as sheet subsets of their native body rosters. The complete native body is retained."
         ))
-    }))
+    });
+    Ok(TransferOutcome {
+        loss,
+        complete_exact,
+    })
 }
 
 // Use the admitted vertex when a geometrically matching occurrence of the
@@ -374,10 +550,32 @@ fn compatible_patches(
             }) && match edges.get(&side.edge) {
                 Some(&(1, face, side_index)) => {
                     let first = &prior[face].sides[side_index];
+                    let native_bound = first
+                        .inferred_accuracy
+                        .iter()
+                        .chain(&side.inferred_accuracy)
+                        .map(|accuracy| accuracy.bound_mm)
+                        .fold(0.0_f64, f64::max);
                     if matches_edge(first, side).is_some()
                         || edge_alignment::align(first, side, &patch.surface).is_some()
                     {
                         true
+                    } else if native_bound > 0.0
+                        && matches_edge_within(first, side, native_bound + GAP_MM).is_some()
+                    {
+                        if let Some(reprojected) =
+                            edge_alignment::reproject(first, side, &patch.surface)
+                        {
+                            *side = reprojected;
+                            true
+                        } else if let Some(reprojected) =
+                            edge_alignment::reproject(side, first, &prior[face].surface)
+                        {
+                            replacements.push((face, side_index, reprojected, None));
+                            true
+                        } else {
+                            false
+                        }
                     } else if rolling_boundary_retry || repaired_vertices {
                         false
                     } else {
@@ -521,14 +719,33 @@ fn retry_shared_boundary(
     trimmed_face::holes_are_contained(&retry)?.then_some((retry, record))
 }
 
+#[derive(Clone, Copy)]
+struct ComponentPlacement {
+    source: usize,
+    root: usize,
+    body: usize,
+    container: Option<usize>,
+    hidden: bool,
+}
+
 fn append_component(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
-    source: usize,
-    (root, body): (usize, usize),
+    placement: ComponentPlacement,
     patches: &[&Patch],
     admission: &mut FamilyEntityAdmission<'_, '_>,
-) -> Result<bool, CodecError> {
+) -> Result<ComponentOutcome, CodecError> {
+    let ComponentPlacement {
+        source,
+        root,
+        body,
+        container,
+        hidden,
+    } = placement;
+    let rejected = ComponentOutcome {
+        appended: false,
+        closed_solid: false,
+    };
     let mut vertices = BTreeMap::new();
     let mut vertex_gaps = BTreeMap::<usize, f64>::new();
     let mut edges = BTreeMap::<usize, Vec<(usize, &Use)>>::new();
@@ -539,10 +756,10 @@ fn append_component(
             for (&(vertex, point), parameter) in side.vertices.iter().zip(parameters) {
                 let representative = vertices.entry(vertex).or_insert(point);
                 if point.distance(*representative) > GAP_MM {
-                    return Ok(false);
+                    return Ok(rejected);
                 }
                 let Some(on_curve) = curve_point(&side.curve, parameter) else {
-                    return Ok(false);
+                    return Ok(rejected);
                 };
                 let gap = representative.distance(on_curve);
                 vertex_gaps
@@ -555,16 +772,32 @@ fn append_component(
                 [] => true,
                 [(_, first)] => {
                     let Some(same) = matches_edge(first, side) else {
-                        return Ok(false);
+                        return Ok(rejected);
                     };
                     same
                 }
-                _ => return Ok(false),
+                _ => return Ok(rejected),
             };
             orders.insert((patch.face, side.edge), same);
             uses.push((patch.face, side));
         }
     }
+    let manifold_closed = !edges.is_empty()
+        && edges.values().all(|uses| {
+            if let [(face_a, side_a), (face_b, side_b)] = uses.as_slice() {
+                (side_a.forward == orders[&(*face_a, side_a.edge)])
+                    != (side_b.forward == orders[&(*face_b, side_b.edge)])
+            } else {
+                false
+            }
+        });
+    let signed_volume = if manifold_closed {
+        closed_shell_signed_volume(patches)
+    } else {
+        None
+    };
+    let closed_solid =
+        signed_volume.is_some_and(|volume| volume.abs() > MIN_CLOSED_SOLID_VOLUME_MM3);
     let affine_vertices = patches
         .iter()
         .filter(|patch| patch.recovery.affine_vertex_shift_mm > 0.0)
@@ -595,21 +828,48 @@ fn append_component(
     };
     let body_id = BodyId::mint(format!("catia:owned-patch:body#{source}:{root}"))
         .map_err(CodecError::malformed)?;
-    let region = RegionId::mint(format!("catia:owned-patch:region#{source}:{root}"))
-        .map_err(CodecError::malformed)?;
     let shell = id!(ShellId, "shell", body);
     let new_body = !ir
         .geometry
         .bodies
         .iter()
         .any(|candidate| candidate.id == body_id);
+    let region = if let Some(container_pos) = container {
+        RegionId::mint(format!(
+            "catia:owned-patch:region#{source}:{root}:{container_pos}"
+        ))
+        .map_err(CodecError::malformed)?
+    } else if closed_solid && !new_body {
+        id!(RegionId, "region", body)
+    } else {
+        RegionId::mint(format!("catia:owned-patch:region#{source}:{root}"))
+            .map_err(CodecError::malformed)?
+    };
+    let new_region = !ir
+        .geometry
+        .regions
+        .iter()
+        .any(|candidate| candidate.id == region);
+    // Keep the first (exterior) shell of a region outward-oriented and any
+    // subsequent (void/cavity) shells in the same class-60 container inward.
+    let flip_shell = match signed_volume {
+        Some(volume) if volume > MIN_CLOSED_SOLID_VOLUME_MM3 => !new_region,
+        Some(volume) if volume < -MIN_CLOSED_SOLID_VOLUME_MM3 => new_region,
+        _ => false,
+    };
     if new_body {
-        for key in [
+        admit(
             cadmpeg_ir::annotations::AnnotationKey::from(&body_id),
+            root,
+            "bounded_face_subset",
+        )?;
+    }
+    if new_region {
+        admit(
             cadmpeg_ir::annotations::AnnotationKey::from(&region),
-        ] {
-            admit(key, root, "bounded_face_subset")?;
-        }
+            container.unwrap_or(if new_body { root } else { body }),
+            "bounded_face_subset",
+        )?;
     }
     admit(
         cadmpeg_ir::annotations::AnnotationKey::from(&shell),
@@ -798,7 +1058,7 @@ fn append_component(
                     owner_loop: ring.clone(),
                     edge: id!(EdgeId, "edge", side.edge),
                     radial_next,
-                    sense: sense(side.forward == orders[&(patch.face, side.edge)]),
+                    sense: sense((side.forward == orders[&(patch.face, side.edge)]) != flip_shell),
                     pcurves: vec![PcurveUse {
                         pcurve,
                         isoparametric: None,
@@ -806,6 +1066,9 @@ fn append_component(
                     }],
                     use_curve: None,
                 });
+            }
+            if flip_shell {
+                coedges.reverse();
             }
             ir.geometry.loops.push(Loop {
                 id: ring.clone(),
@@ -819,7 +1082,7 @@ fn append_component(
             id: face.clone(),
             shell: shell.clone(),
             surface,
-            sense: sense(patch.forward),
+            sense: sense(patch.forward != flip_shell),
             loops: FaceLoops::classified(outer, inner_rings),
             name: None,
             color: None,
@@ -856,16 +1119,185 @@ fn append_component(
             .push(Region::new(region, body_id.clone(), vec![shell]));
     }
     if new_body {
+        if hidden {
+            annotations.field_exactness(&body_id, "visible", Exactness::Derived)?;
+        }
         ir.geometry.bodies.push(Body {
             id: body_id,
-            kind: BodyKind::Sheet,
+            kind: if closed_solid {
+                BodyKind::Solid
+            } else {
+                BodyKind::Sheet
+            },
             transform: None,
             name: None,
             color: None,
-            visible: None,
+            visible: hidden.then_some(false),
             unstated: None,
         });
+    } else if !closed_solid {
+        if let Some(existing) = ir
+            .geometry
+            .bodies
+            .iter_mut()
+            .find(|existing| existing.id == body_id)
+        {
+            existing.kind = BodyKind::Sheet;
+        }
     }
+    Ok(ComponentOutcome {
+        appended: true,
+        closed_solid,
+    })
+}
+
+fn append_wire_body(
+    ir: &mut CadIr,
+    annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
+    wire: &super::wire_body::WireBody,
+    admission: &mut FamilyEntityAdmission<'_, '_>,
+    hidden: bool,
+) -> Result<bool, CodecError> {
+    if wire.edges.is_empty() {
+        return Ok(false);
+    }
+    macro_rules! id {
+        ($ty:ident, $kind:literal, $part:expr) => {
+            $ty::mint(format!(
+                concat!("catia:owned-wire:", $kind, "#{}:{}:{}"),
+                wire.source, wire.root, $part
+            ))
+            .map_err(CodecError::malformed)?
+        };
+    }
+    let body_id = id!(BodyId, "body", wire.root);
+    if ir.geometry.bodies.iter().any(|body| body.id == body_id) {
+        return Ok(false);
+    }
+    let region_id = id!(RegionId, "region", wire.root);
+    let shell_id = id!(ShellId, "shell", wire.root);
+    let mut admit = |key: cadmpeg_ir::annotations::AnnotationKey, pos: usize, tag: &str| {
+        admission.charge()?;
+        annotate(
+            annotations,
+            key,
+            "owned_wire",
+            u64_from_index(pos),
+            tag,
+            Exactness::ByteExact,
+        )
+    };
+    admit(
+        cadmpeg_ir::annotations::AnnotationKey::from(&body_id),
+        wire.root,
+        "wire_body",
+    )?;
+    admit(
+        cadmpeg_ir::annotations::AnnotationKey::from(&region_id),
+        wire.root,
+        "wire_region",
+    )?;
+    admit(
+        cadmpeg_ir::annotations::AnnotationKey::from(&shell_id),
+        wire.root,
+        "wire_shell",
+    )?;
+    let mut vertices = BTreeMap::<usize, Point3>::new();
+    let mut vertex_gaps = BTreeMap::<usize, f64>::new();
+    for edge in &wire.edges {
+        for &(vid, point) in &edge.vertices {
+            if let Some(&prior) = vertices.get(&vid) {
+                let gap = prior.distance(point);
+                vertex_gaps
+                    .entry(vid)
+                    .and_modify(|max_gap| *max_gap = max_gap.max(gap))
+                    .or_insert(gap);
+            } else {
+                vertices.insert(vid, point);
+                vertex_gaps.insert(vid, 0.0);
+            }
+        }
+    }
+    for (vid, point) in vertices {
+        let point_id = id!(PointId, "point", vid);
+        let vertex_id = id!(VertexId, "vertex", vid);
+        let finite = FinitePoint3::new(point)
+            .ok_or_else(|| CodecError::malformed("CATIA wire vertex is non-finite"))?;
+        admit(
+            cadmpeg_ir::annotations::AnnotationKey::from(&point_id),
+            vid,
+            "wire_point",
+        )?;
+        admit(
+            cadmpeg_ir::annotations::AnnotationKey::from(&vertex_id),
+            vid,
+            "wire_vertex",
+        )?;
+        ir.geometry
+            .points
+            .push(Point::new(point_id.clone(), finite, None));
+        ir.geometry.vertices.push(Vertex {
+            id: vertex_id,
+            point: point_id,
+            tolerance: cadmpeg_ir::scalar::PositiveLength::new(vertex_gaps[&vid].max(GAP_MM)),
+        });
+    }
+    let mut edge_ids = Vec::new();
+    for edge in &wire.edges {
+        let curve_id = id!(CurveId, "curve", edge.edge);
+        let edge_id = id!(EdgeId, "edge", edge.edge);
+        admit(
+            cadmpeg_ir::annotations::AnnotationKey::from(&curve_id),
+            edge.edge,
+            "wire_curve",
+        )?;
+        admit(
+            cadmpeg_ir::annotations::AnnotationKey::from(&edge_id),
+            edge.edge,
+            "wire_edge",
+        )?;
+        ir.geometry.curves.push(Curve {
+            id: curve_id.clone(),
+            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(edge.curve.clone())),
+            parameter_range: None,
+            source_object: None,
+        });
+        ir.geometry.edges.push(Edge {
+            id: edge_id.clone(),
+            carrier: EdgeCarrier::new(
+                Some(curve_id),
+                Some(edge.curve.full_knot_endpoints().endpoints()),
+            )
+            .map_err(CodecError::malformed)?,
+            ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
+                id!(VertexId, "vertex", edge.vertices[0].0),
+                id!(VertexId, "vertex", edge.vertices[1].0),
+            )),
+            tolerance: cadmpeg_ir::scalar::PositiveLength::new(GAP_MM),
+        });
+        edge_ids.push(edge_id);
+    }
+    ir.geometry.shells.push(Shell::with_members(
+        shell_id.clone(),
+        region_id.clone(),
+        edge_ids,
+        Vec::new(),
+    ));
+    ir.geometry
+        .regions
+        .push(Region::new(region_id, body_id.clone(), vec![shell_id]));
+    if hidden {
+        annotations.field_exactness(&body_id, "visible", Exactness::Derived)?;
+    }
+    ir.geometry.bodies.push(Body {
+        id: body_id,
+        kind: BodyKind::Wire,
+        transform: None,
+        name: None,
+        color: None,
+        visible: hidden.then_some(false),
+        unstated: None,
+    });
     Ok(true)
 }
 

@@ -136,6 +136,7 @@ fn prepared(
         selection: TargetSelection::new(format, None),
         assets: crate::loader::companions::Directory::beside(Path::new("input")),
         destination: ResolvedDestination::Stdout,
+        spool: None,
         write_strictness: flags.write(),
         missing_states: cadmpeg_ir::codec::write::MissingStateForm::GeometryTrue,
         limits: cadmpeg_core::decode::ResourceLimits::desktop(),
@@ -912,6 +913,7 @@ fn a_design_arena_error_refuses_a_freecad_round_trip_under_reject_errors() {
             selection: target.selection,
             assets: crate::loader::companions::Directory::beside(Path::new("input")),
             destination: ResolvedDestination::Stdout,
+            spool: None,
             write_strictness: reject_errors(true).write(),
             missing_states: cadmpeg_ir::codec::write::MissingStateForm::GeometryTrue,
             limits: cadmpeg_core::decode::ResourceLimits::desktop(),
@@ -1017,9 +1019,9 @@ fn an_output_extension_that_names_a_dialect_selects_it() {
     let package = Some(Path::new("assembly.usdz"));
     let inferred = TargetSelection::resolve(None, package).expect("format from the extension");
     assert_eq!(inferred.format, Format::Usd);
-    assert_eq!(inferred.request(), TargetRequest::Explicit("usdz"));
+    assert_eq!(inferred.request(), TargetRequest::Explicit("usd:usdz"));
     let format_only = TargetSelection::resolve(Some("usd"), package).expect("format resolves");
-    assert_eq!(format_only.request(), TargetRequest::Explicit("usdz"));
+    assert_eq!(format_only.request(), TargetRequest::Explicit("usd:usdz"));
     let explicit =
         TargetSelection::resolve(Some("usd:usda-1.0"), package).expect("dialect resolves");
     assert_eq!(explicit.request(), TargetRequest::Explicit("usda-1.0"));
@@ -1028,7 +1030,7 @@ fn an_output_extension_that_names_a_dialect_selects_it() {
     assert_eq!(layer.request(), TargetRequest::Unnamed);
     let binary = TargetSelection::resolve(None, Some(Path::new("assembly.usdc")))
         .expect("format from the extension");
-    assert_eq!(binary.request(), TargetRequest::Explicit("usdc"));
+    assert_eq!(binary.request(), TargetRequest::Explicit("usd:usdc-0.8.0"));
 }
 
 /// A decode report that states nothing, for a sidecar.
@@ -1053,12 +1055,17 @@ fn sidecar_keys_of_cadir_write(
     fidelity: Option<&cadmpeg_ir::SourceFidelity>,
 ) -> Vec<String> {
     use cadmpeg_ir::codec::write::CadirEncoder;
-    let plan = CadirEncoder.plan(EncodeInput::new(ir, fidelity)).unwrap();
+    let spool = super::PayloadSpool::beside(path).unwrap();
+    let plan = CadirEncoder
+        .plan(EncodeInput::new(ir, fidelity).with_spool(&spool, None))
+        .unwrap();
+    assert!(plan.spooled().is_some());
     super::emit_export_plan(
         plan,
         Format::Cadir,
         &ResolvedDestination::File(path.to_owned()),
         origin,
+        Some(spool),
     )
     .unwrap();
     let sidecar = cadmpeg_ir::DecodeSidecar::read(
