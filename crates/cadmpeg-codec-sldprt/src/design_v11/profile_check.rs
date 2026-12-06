@@ -75,7 +75,7 @@ pub(crate) enum Unchecked {
     CurveKind,
     /// A curve states no solved form, or an arc has no sweep.
     Unplaced,
-    /// A block instance's curves cannot be placed by this check.
+    /// A block instance has no stated copies to compare.
     BlockInstance,
     /// The sketch holds more curves than the check tests.
     Budget,
@@ -100,6 +100,17 @@ pub(crate) fn curves<'a>(
     sketch: &SketchId,
     entities: &'a [SketchEntity<Planar>],
 ) -> Result<HashMap<&'a SketchEntityId, &'a PlanarCurve>, Unchecked> {
+    let represented_instances = entities
+        .iter()
+        .filter(|entity| &entity.sketch == sketch)
+        .filter_map(|entity| match &entity.definition {
+            EntityDefinition::Defined { form, .. } => match form.as_ref() {
+                EntityForm::Instanced { instance, .. } => Some(instance),
+                _ => None,
+            },
+            EntityDefinition::Free(_) => None,
+        })
+        .collect::<HashSet<_>>();
     let mut curves = HashMap::new();
     for entity in entities
         .iter()
@@ -110,6 +121,9 @@ pub(crate) fn curves<'a>(
             EntityDefinition::Defined { form, .. }
                 if matches!(form.as_ref(), EntityForm::BlockInstance(_)) =>
             {
+                if represented_instances.contains(&entity.id) {
+                    continue;
+                }
                 return Err(Unchecked::BlockInstance);
             }
             EntityDefinition::Defined { solved, .. } => {
