@@ -85,6 +85,7 @@ use crate::ids;
 use crate::ids::native_stream;
 use crate::layout::canvas_scope_tail_98 as canvas_tail;
 use crate::layout::canvas_scope_typed_tail as typed_canvas_tail;
+use crate::layout::marked_reciprocal_hole_tail_end as marked_tail_end;
 use crate::layout::named_parameter_scope_tail as named_tail;
 use crate::layout::reciprocal_hole_tail as hole_tail;
 use crate::layout::thread_hole_companion_tail as thread_companion_tail;
@@ -1861,7 +1862,11 @@ pub(crate) fn parameter_scope_previous_history_offset(
     {
         return Some(thread_companion_tail::PREVIOUS_HISTORY_STATE);
     }
-    fixed_tail_previous_history_offset(kind.as_ref(), tail_length, second_tail_reference)
+    match (kind.as_ref(), tail_length) {
+        ("Hole", 110) => Some(53),
+        ("Hole", 120) => Some(63),
+        (kind, _) => fixed_tail_previous_history_offset(kind, tail_length, second_tail_reference),
+    }
 }
 
 pub(crate) fn named_reciprocal_hole_previous_history_offset(
@@ -2870,7 +2875,15 @@ fn reciprocal_hole_members(
     };
     let duration = View::f64_le_at(tail, history_at + 8)?;
     let second_at = history_at + HISTORY_RUN;
-    let flag_at = second_at + REFERENCE;
+    let marker_at = second_at + REFERENCE;
+    let marker = usize::from(
+        suppression_padding == 1
+            && thread.is_some()
+            && tail.len() == marker_at + marked_tail_end::LEN
+            && tail.get(marker_at + marked_tail_end::MARKER)
+                == Some(&marked_tail_end::MARKER_VALUE),
+    );
+    let flag_at = marker_at + marker * marked_tail_end::SECOND_SUPPRESSION_FLAG;
     let third_at = flag_at + 1 + suppression_padding;
     let closing_at = third_at + REFERENCE;
     (duration.is_finite()

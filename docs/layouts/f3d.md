@@ -8740,6 +8740,24 @@ Offsets are relative to the end of the LP-UTF16 Hole kind. The record covers the
 | 12 | 4 | `member_count` | `u32` | little | spec | A Hole scope can have a reciprocal tail. |
 | 16 | 11 | `self_reference` | `bytes[11]` | little | spec | A Hole scope can have a reciprocal tail. |
 
+## `marked_reciprocal_hole_tail_end`
+
+Spec §3.1 · layout: byte offsets · size: 26 B
+
+Offsets are relative to the marker byte of an unnamed two-member reciprocal Hole tail. The marker follows the second companion reference at tail offset 84, or 94 with the further reference.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/parameter_scope.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `marker` | `u8` | little | spec | An unnamed tail with two members can store byte `01` between the second companion reference and the second suppression flag. · value `1` |
+| 1 | 1 | `second_suppression_flag` | `u8` | little | spec | A second companion reference, a second suppression flag and one zero byte, a third companion reference, a closing self reference, and one zero byte end the tail. |
+| 2 | 1 | `flag_padding` | `u8` | little | spec | A second companion reference, a second suppression flag and one zero byte, a third companion reference, a closing self reference, and one zero byte end the tail. |
+| 3 | 11 | `third_companion` | `bytes[11]` | little | spec | A second companion reference, a second suppression flag and one zero byte, a third companion reference, a closing self reference, and one zero byte end the tail. |
+| 14 | 11 | `closing_self_reference` | `bytes[11]` | little | spec | A second companion reference, a second suppression flag and one zero byte, a third companion reference, a closing self reference, and one zero byte end the tail. |
+| 25 | 1 | `terminator` | `u8` | little | spec | A second companion reference, a second suppression flag and one zero byte, a third companion reference, a closing self reference, and one zero byte end the tail. |
+
 ## `assembly_compact_wide_scope`
 
 Spec §Assembly operands · layout: byte offsets · size: not stated
