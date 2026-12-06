@@ -1105,14 +1105,17 @@ fn patch_helix_definition(
     let apex_at = record.offset + layout.apex_factor;
     AsmEditSet::patch_f64_payload(bytes, apex_at, apex_factor.get())?;
     let axis_at = record.offset + layout.axis;
-    let stated_normal =
-        crate::nurbs::proc_curve::helix_radial_plane_normal(major.get(), minor.get())
-            .map(<[f64; 3]>::from);
-    let axis = [axis.x, axis.y, axis.z];
     // A reversed record states the normal of its stored frame, which is the
     // opposite of the normal of the definition's frame.
-    let axis_is_stated_normal = stated_normal
-        .is_some_and(|normal| axis == normal || axis == normal.map(|component| -component));
+    let sign = if crate::brep::geometry::record_reversed(record) {
+        -1.0
+    } else {
+        1.0
+    };
+    let stated_axis = crate::nurbs::proc_curve::helix_radial_plane_normal(major.get(), minor.get())
+        .map(|normal| <[f64; 3]>::from(normal).map(|component| sign * component));
+    let axis = [axis.x, axis.y, axis.z];
+    let axis_is_stated_normal = stated_axis == Some(axis);
     let stores_zero_axis = sab::vec3_le_at(bytes, axis_at) == Some([0.0; 3]);
     if !(stores_zero_axis && axis_is_stated_normal) {
         AsmEditSet::patch_vector_payload(bytes, axis_at, axis)?;
@@ -2116,27 +2119,53 @@ mod tests {
         };
         let forward = Vector3::new(0.0, 0.0, 5.0);
         let reversed = Vector3::new(0.0, 0.0, -5.0);
-        for (stored_axis, minor, axis, written_axis) in [
-            ([0.0; 3], forward, Vector3::new(0.0, 1.0, 0.0), [0.0; 3]),
-            ([0.0; 3], reversed, Vector3::new(0.0, 1.0, 0.0), [0.0; 3]),
+        for (stored_axis, record_reversed, minor, axis, written_axis) in [
             (
                 [0.0; 3],
+                false,
+                forward,
+                Vector3::new(0.0, 1.0, 0.0),
+                [0.0; 3],
+            ),
+            (
+                [0.0; 3],
+                true,
+                reversed,
+                Vector3::new(0.0, 1.0, 0.0),
+                [0.0; 3],
+            ),
+            (
+                [0.0; 3],
+                false,
+                reversed,
+                Vector3::new(0.0, 1.0, 0.0),
+                [0.0, 1.0, 0.0],
+            ),
+            (
+                [0.0; 3],
+                false,
                 forward,
                 Vector3::new(0.0, 0.0, 1.0),
                 [0.0, 0.0, 1.0],
             ),
             (
                 [0.0, -1.0, 0.0],
+                false,
                 forward,
                 Vector3::new(0.0, 1.0, 0.0),
                 [0.0, 1.0, 0.0],
             ),
         ] {
             let mut bytes = record_bytes(stored_axis);
+            let tokens = if record_reversed {
+                vec![crate::sab::Token::True, crate::sab::Token::SubtypeOpen]
+            } else {
+                Vec::new()
+            };
             let record = crate::sab::Record {
                 index: 0,
                 name: "intcurve-curve".into(),
-                tokens: Vec::new().into(),
+                tokens: tokens.into(),
                 offset: 0,
                 len: bytes.len(),
             };
