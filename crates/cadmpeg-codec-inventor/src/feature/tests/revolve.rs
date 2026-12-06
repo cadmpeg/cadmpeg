@@ -59,6 +59,35 @@ fn generated_revolve_with_losses(
     ),
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Option<Result<(Operation, FeatureResult), CodecError>> {
+    generated_revolve_projection(extent, configure, losses, false)
+}
+
+/// `generated_revolve_with_losses`, also charging the operand refusal of an
+/// unprojected revolve.
+fn generated_revolve_with_refusal(
+    extent: u16,
+    configure: impl FnOnce(
+        &mut PmDcFeature,
+        &mut Vec<PmDcFeatureProperty>,
+        &mut Vec<DesignParameter>,
+        &mut Vec<crate::feature::revolve::Dimension>,
+    ),
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Option<Result<(Operation, FeatureResult), CodecError>> {
+    generated_revolve_projection(extent, configure, losses, true)
+}
+
+fn generated_revolve_projection(
+    extent: u16,
+    configure: impl FnOnce(
+        &mut PmDcFeature,
+        &mut Vec<PmDcFeatureProperty>,
+        &mut Vec<DesignParameter>,
+        &mut Vec<crate::feature::revolve::Dimension>,
+    ),
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    charge_refusal: bool,
+) -> Option<Result<(Operation, FeatureResult), CodecError>> {
     let raw_sketch = Located::new(
         crate::sketch::PmDcSketchPayload {
             save_version_major: 16,
@@ -314,8 +343,10 @@ fn generated_revolve_with_losses(
         .expect("projection context");
     let Some(result) = crate::feature::project_revolve(&ctx, &feature, &label, &index, losses)
     else {
-        if let Err(reason) = crate::feature::revolve::indexed_operands(&feature, &index) {
-            losses.push(reason.note());
+        if charge_refusal {
+            if let Err(reason) = crate::feature::revolve::indexed_operands(&feature, &index) {
+                losses.push(reason.note());
+            }
         }
         return None;
     };
@@ -1031,7 +1062,7 @@ fn an_unknown_direction_value_is_charged_by_its_extent() {
         (REVOLVE_EXTENT_FULL, 3, "feature.revolve-operands-native"),
     ] {
         let mut losses = Vec::new();
-        let candidate = generated_revolve_with_losses(
+        let candidate = generated_revolve_with_refusal(
             extent,
             |_, properties, _, _| {
                 let record = properties
