@@ -498,7 +498,7 @@ fn wire_merge_preserves_standard_records_and_charges_one_unlinked_note() {
         let mut merged = output.ir;
         cadmpeg_ir::examples::add_document_root(&mut merged);
         merged.finalize();
-        let validation = cadmpeg_ir::validate_neutral(&merged, Vec::new()).expect("validate");
+        let validation = cadmpeg_ir::validate_neutral(&merged).expect("validate");
         assert!(validation.is_ok(), "{:?}", validation.findings);
     });
 }
