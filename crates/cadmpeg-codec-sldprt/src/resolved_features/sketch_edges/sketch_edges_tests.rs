@@ -223,6 +223,7 @@ fn sketch_projection_shares_endpoint_constraint() {
         },
         &mut annotations,
         &mut constraints,
+        &mut Vec::new(),
     )
     .expect("project endpoint constraints");
     assert_eq!(constraints.len(), 1);
@@ -236,7 +237,7 @@ fn sketch_projection_states_no_endpoint_locus_of_a_full_circle() {
 
     let sketch = SketchId::mint("test:model:sketch#circle").expect("valid sketch ID");
     let circle = SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-        center: Point2::new(2.5, -1.5),
+        center: Point2::new(0.0, -3.25),
         radius: cadmpeg_ir::scalar::Length::from(length(3.25)),
     })
     .expect("valid circle");
@@ -257,6 +258,7 @@ fn sketch_projection_states_no_endpoint_locus_of_a_full_circle() {
     };
     let project = |entities: &[SketchEntity]| {
         let mut constraints = Vec::new();
+        let mut losses = Vec::new();
         super::project_endpoint_constraints(
             super::EndpointConstraintSource {
                 sketch: &sketch,
@@ -268,26 +270,33 @@ fn sketch_projection_states_no_endpoint_locus_of_a_full_circle() {
             },
             &mut cadmpeg_ir::annotations::Annotations::default(),
             &mut constraints,
+            &mut losses,
         )
         .expect("project endpoint constraints");
-        constraints
+        (constraints, losses)
     };
-    // A circle and a line meet at one vertex: the circle states no locus, so
-    // no coincidence of two entities remains.
     let circle_and_line = [
         entity("circle", circle.clone(), ["seam", "seam"]),
         entity("line", line(4.0), ["seam", "tail"]),
     ];
-    assert!(project(&circle_and_line).is_empty());
-    // Two lines still meet at that vertex beside the circle, and the circle
-    // takes no part in their constraint.
+    let (constraints, losses) = project(&circle_and_line);
+    assert!(losses.is_empty());
+    assert_eq!(constraints.len(), 1);
+    assert_eq!(
+        constraints[0].definition.kind(),
+        &crate::design_read::relations::SketchConstraintDefinitionInput::PointOnObject {
+            point: SketchLocus::Start(circle_and_line[1].id().clone()),
+            entity: circle_and_line[0].id().clone(),
+        }
+    );
     let with_second_line = [
-        entity("circle", circle, ["seam", "seam"]),
+        entity("circle", circle.clone(), ["seam", "seam"]),
         entity("first", line(4.0), ["seam", "tail"]),
         entity("second", line(5.0), ["head", "seam"]),
     ];
-    let constraints = project(&with_second_line);
-    assert_eq!(constraints.len(), 1);
+    let (constraints, losses) = project(&with_second_line);
+    assert!(losses.is_empty());
+    assert_eq!(constraints.len(), 2);
     let crate::design_read::relations::SketchConstraintDefinitionInput::CoincidentLoci { loci } =
         constraints[0].definition.kind()
     else {
@@ -298,6 +307,33 @@ fn sketch_projection_states_no_endpoint_locus_of_a_full_circle() {
         |locus| matches!(locus, SketchLocus::Start(_) | SketchLocus::End(_))
             && !locus.entity().as_str().ends_with("circle")
     ));
+    let point = SketchGeometry::try_from(SketchGeometryDefinition::Point {
+        position: Point2::new(0.0, 0.0),
+    })
+    .expect("valid point");
+    let point_and_line = [
+        entity("point", point, ["seam", "seam"]),
+        entity("line", line(4.0), ["tail", "seam"]),
+    ];
+    let (constraints, losses) = project(&point_and_line);
+    assert!(losses.is_empty());
+    assert_eq!(constraints.len(), 1);
+    assert_eq!(
+        constraints[0].definition.kind(),
+        &crate::design_read::relations::SketchConstraintDefinitionInput::CoincidentLoci {
+            loci: vec![
+                SketchLocus::Entity(point_and_line[0].id().clone()),
+                SketchLocus::End(point_and_line[1].id().clone()),
+            ],
+        }
+    );
+    let circles = [
+        entity("circle", circle.clone(), ["seam", "seam"]),
+        entity("other", circle, ["seam", "seam"]),
+    ];
+    let (constraints, losses) = project(&circles);
+    assert!(constraints.is_empty());
+    assert_eq!(losses.len(), 1);
 }
 
 #[test]

@@ -482,6 +482,7 @@ fn project_brep(
             },
             annotations,
             constraints,
+            losses,
         )?;
         let name = (!sketch_name.is_empty() && !is_kernel_transmit_header(sketch_name))
             .then(|| sketch_name.to_owned());
