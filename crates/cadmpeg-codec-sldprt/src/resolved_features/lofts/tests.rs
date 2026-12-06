@@ -486,16 +486,13 @@ fn the_last_guide_curve_ends_with_the_component_reference_suffix() {
 
 #[test]
 fn a_loft_name_found_by_display_name_states_the_loft_object() {
-    for (object, read) in [(Some(50), false), (None, true)] {
+    for (object, expected) in [
+        (Some(50), Err("its name record names another object")),
+        (None, Ok(named(&["a", "b"]))),
+    ] {
         let mut lane = lane("lane#7", &Record::sections(&[11, 12]), 0, &[]);
         lane.names[0].object_id = object.and_then(ObjectId::from_value);
-        let operands = read_lanes(&[history()], &[lane]);
-        let expected = if read {
-            Ok(named(&["a", "b"]))
-        } else {
-            Err(UNREADABLE)
-        };
-        assert_eq!(sections(&operands), expected);
+        assert_eq!(sections(&read_lanes(&[history()], &[lane])), expected);
     }
 }
 
@@ -530,5 +527,18 @@ fn a_section_shaped_operand_without_the_counts_does_not_end_the_search() {
     assert_eq!(
         sections(&read_lanes(&[history()], &[lane])),
         Ok(named(&["a", "b"]))
+    );
+}
+
+#[test]
+fn a_counted_run_that_does_not_read_voids_the_loft() {
+    let mut one = Vec::new();
+    section(&mut one, 11, Tail::Loft);
+    let mut lane = lane("lane#7", &Record::sections(&[11, 12, 11, 12]), 0, &[]);
+    let third = 46 + 2 * one.len();
+    lane.native_payload[third - 6..third].copy_from_slice(&[2, 0, 0, 0, 2, 0]);
+    assert_eq!(
+        sections(&read_lanes(&[history()], &[lane])),
+        Err(UNREADABLE)
     );
 }

@@ -89,10 +89,23 @@ fn guide_count(payload: &[u8], count: usize) -> Option<usize> {
     Some(declared)
 }
 
-/// The operands of the loft whose name record is at `start`: those of the
-/// first section-shaped operand before `bound` that the two section counts
-/// precede. The object ends at the first name record after that operand,
-/// `next_name`.
+/// Whether a non-zero u32 and a u16 of the same value end at `at`.
+fn counts_before(payload: &[u8], at: usize) -> bool {
+    let (Some(wide), Some(count)) = (
+        at.checked_sub(SECTION_COUNT)
+            .and_then(|start| View::u32_le_at(payload, start)),
+        at.checked_sub(COUNT)
+            .and_then(|start| View::u16_le_at(payload, start)),
+    ) else {
+        return false;
+    };
+    count != 0 && wide == u32::from(count)
+}
+
+/// The operands of the loft whose name record is at `start`: those that
+/// begin at the first section-shaped operand before `bound` that two equal
+/// section counts precede. The object ends at the first name record after
+/// that operand, `next_name`.
 fn read_operands(
     payload: &[u8],
     start: usize,
@@ -100,9 +113,9 @@ fn read_operands(
     next_name: impl Fn(usize) -> usize,
 ) -> Option<Operands> {
     let scoped = payload.get(..bound.min(payload.len()))?;
-    (start.checked_add(SECTION_COUNT)?..scoped.len())
-        .filter(|&at| section_at(scoped, at).is_some())
-        .find_map(|first| operands_at(scoped, first, &next_name))
+    let first = (start.checked_add(SECTION_COUNT)?..scoped.len())
+        .find(|&at| counts_before(scoped, at) && section_at(scoped, at).is_some())?;
+    operands_at(scoped, first, next_name)
 }
 
 /// The operands whose first section operand is at `first`.
@@ -172,34 +185,37 @@ fn consensus(
         if !names.has_candidate(feature) {
             continue;
         }
-        let reading = names
-            .of(feature)
-            .filter(|name| {
-                name.object_id
+        let reading = match names.of(feature) {
+            Some(name)
+                if name
+                    .object_id
                     .and_then(ObjectId::value)
-                    .is_none_or(|id| id == source)
-            })
-            .and_then(|name| usize::try_from(name.offset).ok())
-            .and_then(|start| {
-                let bound = next_name(lane, start, |id| {
-                    id.is_none_or(|id| id > source || !held.contains(&id))
-                });
-                read_operands(&lane.native_payload, start, bound, |first| {
-                    next_name(lane, first, |_| true)
+                    .is_some_and(|id| id != source) =>
+            {
+                Err("its name record names another object")
+            }
+            name => name
+                .and_then(|name| usize::try_from(name.offset).ok())
+                .and_then(|start| {
+                    let bound = next_name(lane, start, |id| {
+                        id.is_none_or(|id| id > source || !held.contains(&id))
+                    });
+                    read_operands(&lane.native_payload, start, bound, |first| {
+                        next_name(lane, first, |_| true)
+                    })
                 })
-            });
+                .ok_or("its section records are unreadable"),
+        };
         votes.push(reading);
     }
     let Some(first) = votes.first() else {
         return Err(Unread::Absent);
     };
-    let Some(first) = first.clone() else {
-        return Err(Unread::Reason("its section records are unreadable"));
-    };
-    if votes.iter().any(|reading| {
+    let first = first.clone().map_err(Unread::Reason)?;
+    if !votes.iter().all(|reading| {
         reading
             .as_ref()
-            .is_none_or(|reading| reading.sections != first.sections)
+            .is_ok_and(|reading| reading.sections == first.sections)
     }) {
         return Err(Unread::Reason(
             "its configurations do not agree on its section records",
