@@ -253,9 +253,6 @@ pub(crate) fn operands<'a>(
     }
     let control =
         enumeration(5, PmDcFeatureEnumFamily::Auxiliary, 3).ok_or(NativeReason::Slot(5))?;
-    if !matches!(control, 0..=2) {
-        return Err(NativeReason::Direction(control));
-    }
     for (slot, expected) in [(10, true), (12, false)] {
         if !matches!(&property(slot).ok_or(NativeReason::Slot(slot))?.kind, PmDcFeaturePropertyKind::Boolean { value, .. } if *value == expected)
         {
@@ -330,11 +327,10 @@ pub(crate) fn operands<'a>(
     };
     let extent_value =
         enumeration(3, PmDcFeatureEnumFamily::Extent, extent_type).ok_or(NativeReason::Slot(3))?;
-    if control == 2 && extent_value != 1 {
-        return Err(NativeReason::Direction(control));
-    }
     let travel = match extent_value {
+        REVOLVE_EXTENT_FULL if control > 1 => return Err(NativeReason::Slot(5)),
         REVOLVE_EXTENT_FULL => std::f64::consts::TAU,
+        1 if control > 2 => return Err(NativeReason::Direction(control)),
         1 if control == 1
             && (angle_value.get() - std::f64::consts::TAU).abs() <= EPS_FULL_TURN_ANGLE =>
         {
