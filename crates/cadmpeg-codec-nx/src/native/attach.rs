@@ -105,7 +105,7 @@ fn attach_container_payloads(
     let annotation_stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
     for (ordinal, entry) in scan.container.entries.iter().enumerate() {
         let content = entry.content();
-        if !content.retains_opaque_payload()
+        if !content.retains_opaque_payload_at(typed_native == TypedNative::ContainerOnly)
             || (typed_native == TypedNative::Available
                 && content == EntryContent::SaveToggleInfo
                 && has_complete_saved_toggle_stream(&scan.container))
@@ -921,8 +921,83 @@ fn last_color_definitions(
         .collect()
 }
 
-/// Transfer each independently validated JPEG preview with its exact bounded
-/// container bytes. Invalid entries remain absent from the neutral asset arena.
+/// The JPEG streams of one container family: the part preview, or the images
+/// of the saved model views.
+#[derive(Clone, Copy)]
+enum JpegFamily {
+    Preview,
+    ModelView,
+}
+
+impl JpegFamily {
+    fn content(self) -> EntryContent {
+        match self {
+            Self::Preview => EntryContent::PreviewImage,
+            Self::ModelView => EntryContent::ModelViewImage,
+        }
+    }
+
+    fn id(self, ordinal: usize) -> UnknownId {
+        match self {
+            Self::Preview => {
+                IdScope::container().id(&cadmpeg_ir::identity_component!("jpeg-preview"), ordinal)
+            }
+            Self::ModelView => IdScope::container()
+                .id(&cadmpeg_ir::identity_component!("jpeg-model-view"), ordinal),
+        }
+    }
+
+    fn notes(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Preview => ("JPEG_PREVIEW_INVALID", "JPEG_PREVIEW_ASSET"),
+            Self::ModelView => ("JPEG_MODEL_VIEW_INVALID", "JPEG_MODEL_VIEW_ASSET"),
+        }
+    }
+
+    fn retain_labels(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Preview => (
+                "retain NX invalid JPEG preview",
+                "retain NX JPEG preview asset",
+            ),
+            Self::ModelView => (
+                "retain NX invalid JPEG model view",
+                "retain NX JPEG model-view asset",
+            ),
+        }
+    }
+
+    /// The asset name of the family's `ordinal`th image, stored at `path`. A
+    /// model view that repeats an earlier view's name takes its ordinal too.
+    fn asset_name(
+        self,
+        ordinal: usize,
+        path: &str,
+        taken: &mut BTreeSet<String>,
+    ) -> Result<String, CodecError> {
+        let name = match self {
+            Self::Preview if ordinal == 0 => "preview.jpg".to_string(),
+            Self::Preview => format!("preview-{ordinal}.jpg"),
+            Self::ModelView => {
+                let view = crate::container::model_view_name(path).ok_or_else(|| {
+                    CodecError::malformed(format_args!("NX model-view stream {path} names no view"))
+                })?;
+                let name = format!("model-view-{view}.jpg");
+                if taken.contains(&name) {
+                    format!("model-view-{view}-{ordinal}.jpg")
+                } else {
+                    name
+                }
+            }
+        };
+        taken.insert(name.clone());
+        Ok(name)
+    }
+}
+
+/// Transfer each independently validated JPEG preview and model-view image with
+/// its exact bounded container bytes. Invalid entries remain absent from the
+/// neutral asset arena.
 fn attach_jpeg_preview_assets(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -933,12 +1008,29 @@ fn attach_jpeg_preview_assets(
     if ctx.container_only() {
         return Ok(());
     }
+    for family in [JpegFamily::Preview, JpegFamily::ModelView] {
+        attach_jpeg_family(ctx, ir, scan, annotations, unknowns, family)?;
+    }
+    Ok(())
+}
+
+fn attach_jpeg_family(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    scan: &Scan,
+    annotations: &mut AnnotationBuilder,
+    unknowns: &mut Vec<UnknownRecord>,
+    family: JpegFamily,
+) -> Result<(), CodecError> {
     let stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
+    let (invalid_note, asset_note) = family.notes();
+    let (invalid_label, asset_label) = family.retain_labels();
+    let mut taken = BTreeSet::new();
     for (ordinal, entry) in scan
         .container
         .entries
         .iter()
-        .filter(|entry| entry.content() == EntryContent::PreviewImage)
+        .filter(|entry| entry.content() == family.content())
         .enumerate()
     {
         let Some((source_offset, source_byte_len)) = entry.file_span() else {
@@ -956,19 +1048,13 @@ fn attach_jpeg_preview_assets(
         else {
             continue;
         };
-        let preview: UnknownId =
-            IdScope::container().id(&cadmpeg_ir::identity_component!("jpeg-preview"), ordinal);
+        let preview = family.id(ordinal);
         if crate::decode::jpeg::jpeg_dimensions(bytes).is_none() {
-            annotations.note(
-                &preview,
-                &stream,
-                source_offset,
-                Some("JPEG_PREVIEW_INVALID"),
-            );
+            annotations.note(&preview, &stream, source_offset, Some(invalid_note));
             annotations.exactness(&preview, Exactness::ByteExact);
             ctx.retain_bytes(
                 cadmpeg_core::decode::u64_from_index(bytes.len()),
-                "retain NX invalid JPEG preview",
+                invalid_label,
             )?;
             push_native_unknown(
                 ctx,
@@ -979,9 +1065,9 @@ fn attach_jpeg_preview_assets(
         }
         let id: AssetId = extended_id(preview.as_str(), &cadmpeg_ir::identity_key!("asset"))
             .ok_or_else(|| {
-                CodecError::malformed(format_args!("NX JPEG preview id is not an identity"))
+                CodecError::malformed(format_args!("NX JPEG image id is not an identity"))
             })?;
-        annotations.note(&id, &stream, source_offset, Some("JPEG_PREVIEW_ASSET"));
+        annotations.note(&id, &stream, source_offset, Some(asset_note));
         annotations.exactness(&id, Exactness::ByteExact);
         annotations
             .derived(&id, "id")
@@ -995,16 +1081,12 @@ fn attach_jpeg_preview_assets(
 
         ctx.retain_bytes(
             cadmpeg_core::decode::u64_from_index(bytes.len()),
-            "retain NX JPEG preview asset",
+            asset_label,
         )?;
         ir.model.assets.push(
             Asset::try_new(
                 id,
-                Some(if ordinal == 0 {
-                    "preview.jpg".to_string()
-                } else {
-                    format!("preview-{ordinal}.jpg")
-                }),
+                Some(family.asset_name(ordinal, &entry.name, &mut taken)?),
                 Some("image/jpeg".to_string()),
                 AssetContent::Embedded {
                     data: cadmpeg_ir::assets::AssetData::new(bytes.to_vec()).ok_or_else(|| {
