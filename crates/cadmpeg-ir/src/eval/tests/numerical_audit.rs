@@ -342,6 +342,7 @@ fn numerical_audit_polar_derivatives_are_independent_of_radial_scale() {
                 &super::super::decode::Scratch::new(ctx),
                 &curve,
                 crate::scalar::FiniteReal::HALF,
+                crate::eval::PcurveOrder::Differential,
             )
             .unwrap();
             assert!((result.point.unwrap().u - 0.5).abs() <= 8.0 * f64::EPSILON);
@@ -355,6 +356,7 @@ fn numerical_audit_polar_derivatives_are_independent_of_radial_scale() {
             &super::super::decode::Scratch::new(ctx),
             &curve,
             crate::scalar::FiniteReal::HALF,
+            crate::eval::PcurveOrder::Differential,
         )
         .unwrap();
         let (sin, cos) = 0.5_f64.sin_cos();

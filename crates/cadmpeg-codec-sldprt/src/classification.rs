@@ -294,7 +294,9 @@ pub(crate) fn native_object_class(name: &str) -> NativeClassKind {
         "moSelectionSetFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::SelectionSets),
         "moSensorFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::Sensors),
         "moSolidBodyFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::SolidBodies),
-        "moSurfaceBodyFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::SurfaceBodies),
+        "moSurfaceBodyFolder_c" | "moFeatSurfaceBodyFolder_c" => {
+            NativeClassKind::TreeNode(TreeNodeRole::SurfaceBodies)
+        }
         "moTableFolder_c" | "moConfigTableFolder_c" => {
             NativeClassKind::TreeNode(TreeNodeRole::Tables)
         }
