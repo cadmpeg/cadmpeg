@@ -1127,6 +1127,14 @@ option `2`, and side extents `[1, 0]`.
 
 **Need.** A writer must store the extents, the radius, and the target. The displayed tessellation of the body, projected on the view plane, against the extents would settle the rule.
 
+### DR-1163. `AssetSettings` slot separator
+
+**Question.** What does the byte between the named-view slot and the lighting slot of the `AssetSettings` record state, and which fields form the six-byte run that the 494-byte form stores there?
+
+**Known.** `f3d.md` §3.1 "**`AssetSettings` forms.**" gives the reference, slot, and separator forms. The separator byte is `0` or `1`. The decoder selects the forms by closure: one choice of unit-system reference, slot, and separator forms puts the three values `1.8` at the scene scale. Where that choice gives no two agreeing pairs of a stored form, it reads the offsets of the 494-byte form and keeps two agreeing pairs of a stored form. A record can store, between the two slots, a zero byte, a plain reference, four zero bytes, and a second plain reference; the decoder reports that record with `settings.up-axis-record-unreadable`.
+
+**Need.** Saves that differ in one view or display setting, compared at the separator, and the type registrations of the two references of the long run.
+
 ### DR-914. Layout of the OGS display scene
 
 **Question.** What is the layout of the members of `OGS.BlobFolder/OGS/DefaultScene/` (`world`, `stream_mesh_<n>`, `Fusion_mesh_<n>`), and what selects the numbers `<n>` in their names?
@@ -3654,13 +3662,13 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 ### DR-620. Partial Sweep sections and controls
 
-**Question.** What assigns section semantics to the role-`0x43` group, and what distinguishes a profile carrier from its separate selection group? Which source controls encode tangent propagation and linearization?
+**Question.** What assigns section semantics to the role-`0x43` group, and what distinguishes a profile carrier from its separate selection group? Which source control encodes linearization?
 
-**Known.** Sweep scopes carry a role-`0x43` group before a path group, or a profile carrier with a path and guide-face group without a separate selection group. Scalar owner ordinals zero through five independently identify the two path fractions, two rail fractions, twist and taper. Complete homogeneous output bindings establish the result family when the source operation is known.
+**Known.** Sweep scopes carry a role-`0x43` group before a path group, or a profile carrier with a path and guide-face group without a separate selection group. Complete homogeneous output bindings establish the result family when the source operation is known.
 
-**Need.** Controlled changes of the section representation, region membership, tangent propagation and linearization, with the remaining selections and scalar values held fixed.
+**Need.** Controlled changes of the section representation, region membership and linearization, with the remaining selections and scalar values held fixed.
 
-**Note.** Remaining native definitions project as partial Sweeps. The design states no operation for a Sweep without a decoded construction, with `feature.native-value-omitted`. A missing section, path or target of a decoded construction carries `feature.design-operand-omitted`. Result-family inference carries `feature.sweep-result-mode-inferred` and preserves a known Boolean operation.
+**Note.** Remaining native definitions project as partial Sweeps. The path group stores the expanded selection and no record stores a tangent setting. The design states no operation for a Sweep without a decoded construction, with `feature.native-value-omitted`. A missing section, path or target of a decoded construction carries `feature.design-operand-omitted`. Result-family inference carries `feature.sweep-result-mode-inferred` and preserves a known Boolean operation.
 
 ### DR-621. Zero marker in the compact Sweep prefix
 

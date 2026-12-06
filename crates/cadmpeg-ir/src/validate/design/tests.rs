@@ -180,7 +180,7 @@ fn planes() -> Vec<Feature> {
 }
 
 fn findings(ir: &CadIr) -> Vec<Finding> {
-    let report = crate::validate::validate_neutral(ir, Vec::new()).unwrap();
+    let report = crate::validate::validate_neutral(ir).unwrap();
     report.findings
 }
 

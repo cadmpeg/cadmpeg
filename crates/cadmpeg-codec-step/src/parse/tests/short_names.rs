@@ -12,7 +12,7 @@ fn parser_resolves_short_entity_names_in_simple_and_complex_instances() {
         exchange.records()[&id]
             .partials
             .iter()
-            .map(|partial| partial.name.clone())
+            .map(|partial| partial.name.to_string())
             .collect()
     };
     assert_eq!(names(1), ["CARTESIAN_POINT"]);

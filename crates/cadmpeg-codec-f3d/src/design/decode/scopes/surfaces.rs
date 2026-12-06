@@ -88,7 +88,7 @@ pub(super) fn surface_extend_loss(
             )),
         );
     }
-    (operation.extension() == cadmpeg_ir::features::surface_inputs::SurfaceExtension::Unresolved).then(|| {
+    (operation.extension() == crate::records::feature::surface_ops::SurfaceExtension::Unresolved).then(|| {
         crate::loss::F3dLossCode::FeatureSurfaceExtendMethodUnresolved.note(
             match operation.method_code {
                 Some(code) => format!(

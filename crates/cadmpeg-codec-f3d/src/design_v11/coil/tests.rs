@@ -2,6 +2,7 @@
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ops::shared::RadialDimension;
 use cadmpeg_ir::design::ops::swept::{
     Apex, HelicalSection, HelicalSweep, HelixLaw, HelixShape, HelixStart, HelixTaper,
@@ -11,7 +12,6 @@ use cadmpeg_ir::design::options::{Boolean, BooleanOp, Hand, Targets};
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::Picks;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
-use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FiniteReal;
 

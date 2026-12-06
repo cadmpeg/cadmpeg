@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use cadmpeg_ir::features::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::AnnotationBuilder;
 
 use crate::decode::feature_record::FeatureRecord;
@@ -15,8 +15,8 @@ use super::super::dimensions::{
     transfer_feature_dimensions,
 };
 
-fn layout_key() -> cadmpeg_ir::sketches::SketchId {
-    cadmpeg_ir::sketches::SketchId::mint("creo:model:sketch#917".to_string())
+fn layout_key() -> cadmpeg_ir::design::ids::SketchId {
+    cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#917".to_string())
         .expect("valid test identity")
 }
 
