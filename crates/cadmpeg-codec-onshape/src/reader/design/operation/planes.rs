@@ -71,7 +71,11 @@ fn construction(
 
 fn roles(kind: &str, operands: &[&str]) -> Reading<Vec<(Vec<usize>, Relation)>> {
     if kind == "THREE_POINT" && operands == ["point", "point", "point"] {
-        return Ok(vec![(vec![0, 1, 2], Relation::Coincident)]);
+        return Ok(vec![
+            (vec![0], Relation::Coincident),
+            (vec![1], Relation::Coincident),
+            (vec![2], Relation::Coincident),
+        ]);
     }
     if kind == "MID_PLANE" && operands == ["plane", "plane"] {
         return Ok(vec![(vec![0, 1], Relation::Midway)]);

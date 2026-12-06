@@ -641,7 +641,7 @@ fn construction_plane_constraints_resolve_stored_entity_kinds() {
         (
             "THREE_POINT",
             vec!["point-a", "point-b", "point-c"],
-            vec!["coincident"],
+            vec!["coincident", "coincident", "coincident"],
         ),
         ("MID_PLANE", vec!["plane-a", "plane-b"], vec!["midway"]),
     ] {
@@ -681,5 +681,6 @@ fn construction_plane_constraints_resolve_stored_entity_kinds() {
             assert_eq!(input["reference"]["kind"], "picks");
         }
         assert!(plane.get("resolved").is_none());
+        crate::test_support::review::validate(crate::test_support::review::decode(&bytes));
     }
 }
