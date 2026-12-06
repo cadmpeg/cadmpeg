@@ -84,6 +84,118 @@ fn design_projection_gaps(native: &F3dNative) -> DesignProjectionGaps {
 }
 
 #[test]
+fn design_projection_gaps_count_native_equal_relations_of_two_ellipses() {
+    use crate::design::sketches::{
+        SketchConstraint, SketchConstraintDefinition, SketchEntity, SketchGeometry,
+    };
+    use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
+    use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+    use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::scalar::PositiveLength;
+    use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
+
+    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let id = |name: &str| SketchEntityId::mint(&format!("synthetic:test:id#{name}")).unwrap();
+    let ellipse = |name: &str| {
+        SketchEntity::new(
+            id(name),
+            sketch.clone(),
+            SketchGeometry::Curve(PlanarCurve::Ellipse {
+                center: FinitePoint2::new(Point2::new(0.0, 0.0)).unwrap(),
+                major: UnitVector2::new([1.0, 0.0]).unwrap(),
+                radii: [
+                    PositiveLength::new(4.0).unwrap(),
+                    PositiveLength::new(2.0).unwrap(),
+                ],
+                range: None,
+            }),
+        )
+    };
+    let mut sketches = Sketches::default();
+    sketches.entities.push(ellipse("first"));
+    sketches.entities.push(ellipse("second"));
+    sketches.entities.push(SketchEntity::new(
+        id("line"),
+        sketch.clone(),
+        SketchGeometry::Curve(PlanarCurve::Line {
+            start: FinitePoint2::new(Point2::new(0.0, 0.0)).unwrap(),
+            end: FinitePoint2::new(Point2::new(1.0, 0.0)).unwrap(),
+        }),
+    ));
+    for (index, (kind, members)) in [
+        ("equal", ["first", "second"]),
+        ("equal", ["first", "line"]),
+        ("equal", ["first", "first"]),
+        ("tangent", ["first", "second"]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        sketches.constraints.push(SketchConstraint {
+            id: SketchConstraintId::mint(&format!("synthetic:test:id#constraint-{index}"))
+                .unwrap(),
+            sketch: sketch.clone(),
+            definition: SketchConstraintDefinition::Native {
+                native_kind: cadmpeg_core::text::NonBlankString::new(kind).unwrap(),
+                native_state: None,
+                native_properties: std::collections::BTreeMap::new(),
+                entities: members.map(id).to_vec(),
+                parameter: None,
+                operands: Vec::new(),
+            },
+            driving: None,
+            native_ref: Some("native:sketch-relation".into()),
+        });
+    }
+    let mut native = F3dNative::default();
+    native.sketch_relations.push(
+        SketchRelation::try_new(crate::records::sketch_relations::SketchRelationDraft {
+            id: "native:sketch-relation".into(),
+            record_index: 1,
+            class_tag: crate::records::references::DesignClassTag::try_from("000".to_owned())
+                .unwrap(),
+            byte_offset: 0,
+            state_offset: 0,
+            owner_reference: 1,
+            owner_entity_id: Some(cadmpeg_core::text::NonBlankString::new("0_1").unwrap()),
+            auxiliary_references: crate::records::identity::ReferenceRun::located(Vec::new()),
+            rectangular_counted_reference_count: None,
+            members: (Vec::new()).try_into().expect("uniform member resolution"),
+            owner_reference_offset: 0,
+            definition: crate::records::sketch_relations::SketchRelationDefinition::new(0, None)
+                .expect("valid relation definition"),
+            entity_genesis: None,
+            return_members: (Vec::new()).try_into().expect("uniform member resolution"),
+            raw_bytes: vec![0; 160],
+        })
+        .unwrap(),
+    );
+    let gaps = super::super::design_projection_gaps(&native, &sketches).unwrap();
+    assert_eq!(gaps.native_sketch_relations, 4);
+    assert_eq!(gaps.native_equal_ellipses, 1);
+    let mut report = cadmpeg_ir::codec::DecodeBody::new(
+        cadmpeg_ir::report::decode::DecodeTransfer::at(
+            cadmpeg_core::decode::DecodeDepth::Design,
+            true,
+        ),
+    );
+    super::super::report_design_projection_gaps(
+        &mut report,
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        &native,
+        &sketches,
+    )
+    .unwrap();
+    let named = report
+        .losses
+        .iter()
+        .filter(|loss| loss.code == crate::loss::F3dLossCode::SketchEqualEllipsesNative.kind())
+        .collect::<Vec<_>>();
+    assert_eq!(named.len(), 1);
+    assert!(named[0].message.starts_with("1 equal relation(s) of two ellipses"));
+}
+
+#[test]
 fn fixture_text_style_gaps_have_a_distinct_loss_count() {
     for case in crate::test_support::sketch_text::text_fixture_records() {
         let mut native = F3dNative::default();
@@ -337,6 +449,7 @@ fn design_projection_gaps_count_each_retained_selection_family() {
             unresolved_parameter_owners: 1,
             untyped_parameter_units: 1,
             native_sketch_relations: 1,
+            native_equal_ellipses: 0,
             native_dimensions: 1,
             unprojected_sketch_placements: 1,
             unprojected_sketch_points: 1,
