@@ -101,6 +101,13 @@ impl WorkProfile {
     }
 }
 
+/// The kind of item a slice of a pass measures.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum ItemKind {
+    Face,
+    Edge,
+}
+
 /// The work allowance of one measurement pass.
 pub(crate) struct PassAllowance {
     allowance: usize,
@@ -175,6 +182,19 @@ impl PassAllowance {
 
     pub(crate) fn edge_slice(&self) -> ItemBudget<'_> {
         self.slice(self.edge_limit)
+    }
+
+    /// Per-item slice cap of this pass for `kind`.
+    pub(crate) const fn limit(&self, kind: ItemKind) -> usize {
+        match kind {
+            ItemKind::Face => self.face_limit,
+            ItemKind::Edge => self.edge_limit,
+        }
+    }
+
+    /// The slice of one item of `kind`.
+    pub(crate) fn item_slice(&self, kind: ItemKind) -> ItemBudget<'_> {
+        self.slice(self.limit(kind))
     }
 
     fn slice(&self, limit: usize) -> ItemBudget<'_> {

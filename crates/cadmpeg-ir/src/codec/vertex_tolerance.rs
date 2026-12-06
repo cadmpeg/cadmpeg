@@ -117,10 +117,11 @@ fn widen_measuring(
     let measured = DecodeContext::from_root_bytes_limit(&[], &arena, policy)
         .map_err(CodecError::from)
         .and_then(|(ctx, _)| {
-            let first = measure(&ctx, ir, &read)?;
+            let mut distances = CarrierDistances::default();
+            let first = measure(&ctx, ir, &read, &mut distances)?;
             let current = settle(ir.geometry.vertices.len(), first, |widened| {
                 raise(&mut ir.geometry, widened, &mut stored);
-                measure(&ctx, ir, &read)
+                measure(&ctx, ir, &read, &mut distances)
             })?;
             let mut states = StateWidening::new(&current.widened, measured);
             let stopped = visit_resolved_states(&ctx, ir, &mut |state| {
@@ -409,10 +410,11 @@ impl<'w> StateWidening<'w> {
             return Ok(None);
         }
         let mut stored = HashMap::new();
-        let first = measure(ctx, &alone, read)?;
+        let mut distances = CarrierDistances::default();
+        let first = measure(ctx, &alone, read, &mut distances)?;
         let settled = settle(alone.geometry.vertices.len(), first, |widened| {
             raise(&mut alone.geometry, widened, &mut stored);
-            measure(ctx, &alone, read)
+            measure(ctx, &alone, read, &mut distances)
         })?;
         Ok(Some((alone.geometry, settled, stored)))
     }
@@ -448,7 +450,7 @@ impl<'w> StateWidening<'w> {
             };
             let mut alone = self.alone(ir, state, topology);
             raise(&mut alone.geometry, widened, &mut stored);
-            let mut measured = measure(ctx, &alone, read)?;
+            let mut measured = measure(ctx, &alone, read, &mut CarrierDistances::default())?;
             measured.retain(|vertex, _| vertices.contains(vertex.as_str()));
             geometry = alone.geometry;
             Ok(Some(measured))
@@ -618,13 +620,36 @@ fn computed(annotations: &Annotations, id: &str) -> bool {
     })
 }
 
+/// The distance of each vertex from each carrier it was measured from, by
+/// vertex id and the carrier's address. A pass raises the tolerances of one
+/// document between its measures and moves no vertex and no carrier, so a
+/// distance holds for each measure of the document.
+#[derive(Default)]
+struct CarrierDistances(HashMap<String, Vec<(CarrierAddress, Option<f64>)>>);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CarrierAddress {
+    Curve(usize),
+    Surface(usize),
+}
+
+impl From<ComparedCarrier<'_>> for CarrierAddress {
+    fn from(carrier: ComparedCarrier<'_>) -> Self {
+        match carrier {
+            ComparedCarrier::Curve(curve) => Self::Curve(std::ptr::from_ref(curve).addr()),
+            ComparedCarrier::Surface(surface) => Self::Surface(std::ptr::from_ref(surface).addr()),
+        }
+    }
+}
+
 /// The tolerance each vertex of `ir`'s geometry states after one measure,
 /// for the vertices it widens, measuring only between the records `read`
-/// admits.
+/// admits. `distances` holds the distances of earlier measures of `ir`.
 fn measure(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
     read: &dyn Fn(&str) -> bool,
+    distances: &mut CarrierDistances,
 ) -> Result<BTreeMap<String, f64>, ResourceLimit> {
     let index = ModelIndex::new_model_only(ir);
     // Each vertex read from the source, with its position.
@@ -674,10 +699,21 @@ fn measure(
         let Some(&position) = vertices.get(vertex) else {
             continue;
         };
+        let known = distances.0.entry(vertex.to_owned()).or_default();
         for &(distance, carrier) in &misses {
-            let carrier = match carrier {
-                ComparedCarrier::Curve(curve) => curve_distance(ctx, curve, position)?,
-                ComparedCarrier::Surface(surface) => surface_distance(ctx, surface, position)?,
+            let address = CarrierAddress::from(carrier);
+            let carrier = match known.iter().find(|(seen, _)| *seen == address) {
+                Some(&(_, measure)) => measure,
+                None => {
+                    let measure = match carrier {
+                        ComparedCarrier::Curve(curve) => curve_distance(ctx, curve, position)?,
+                        ComparedCarrier::Surface(surface) => {
+                            surface_distance(ctx, surface, position)?
+                        }
+                    };
+                    known.push((address, measure));
+                    measure
+                }
             };
             if carrier.is_none_or(|carrier| distance > CARRIER_DISTANCE_FACTOR * carrier) {
                 continue 'vertices;

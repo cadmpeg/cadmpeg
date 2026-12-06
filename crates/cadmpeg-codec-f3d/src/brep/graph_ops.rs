@@ -396,7 +396,8 @@ impl Brep {
         namespace: &str,
         body: &BodyId,
     ) -> Result<BodyId, CodecError> {
-        BodyId::mint(qualified_id(format, namespace, body.as_str())).map_err(CodecError::malformed)
+        BodyId::mint(Qualifier::new(format, namespace).id(body.as_str()))
+            .map_err(CodecError::malformed)
     }
 
     /// Qualify identity fields while preserving ordinary text and numeric payloads.
@@ -406,7 +407,8 @@ impl Brep {
         format: IdFormat,
         namespace: &str,
     ) -> Result<(), CodecError> {
-        let mut map = IdentityMap::new(|source: &str| Ok(qualified_id(format, namespace, source)));
+        let qualifier = Qualifier::new(format, namespace);
+        let mut map = IdentityMap::new(|source: &str| Ok(qualifier.id(source)));
         let source = std::mem::take(self);
         let rewritten = source.rewrite_identities(ctx, &mut map);
         map.finish()?;
@@ -445,8 +447,8 @@ impl Brep {
             });
         }
         if let Some(namespace) = namespace {
-            let mut map =
-                IdentityMap::new(|source: &str| Ok(qualified_id(ID_FORMAT, namespace, source)));
+            let qualifier = Qualifier::new(ID_FORMAT, namespace);
+            let mut map = IdentityMap::new(|source: &str| Ok(qualifier.id(source)));
             let rewritten = withheld.rewrite_identities(ctx, &mut map);
             map.finish()?;
             withheld = rewritten?;
@@ -462,11 +464,31 @@ impl Brep {
     }
 }
 
-/// The id `source` takes in the BREP graph of blob `namespace`.
-fn qualified_id(format: IdFormat, namespace: &str, source: &str) -> String {
-    let prefix = format!("{format}:");
-    let suffix = source.strip_prefix(prefix.as_str()).unwrap_or(source);
-    format!("{format}:brep/{namespace}/{suffix}")
+/// What gives each id of the BREP graph of one blob the id it takes in the
+/// graph of that blob's namespace.
+pub(crate) struct Qualifier {
+    /// The text that opens an id of the format.
+    format: String,
+    /// The text that opens a qualified id.
+    qualified: String,
+}
+
+impl Qualifier {
+    pub(crate) fn new(format: IdFormat, namespace: &str) -> Self {
+        Self {
+            format: format!("{format}:"),
+            qualified: format!("{format}:brep/{namespace}/"),
+        }
+    }
+
+    /// The id `source` takes.
+    pub(crate) fn id(&self, source: &str) -> String {
+        let suffix = source.strip_prefix(self.format.as_str()).unwrap_or(source);
+        let mut id = String::with_capacity(self.qualified.len() + suffix.len());
+        id.push_str(&self.qualified);
+        id.push_str(suffix);
+        id
+    }
 }
 
 impl RewriteIdentities for Brep {

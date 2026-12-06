@@ -27,6 +27,8 @@ use crate::brep::Brep;
 use crate::decode::geometry_admission::{self, Note};
 use crate::history_records::{AsmDeltaState, AsmEntityChangeKind};
 
+pub(crate) mod patch;
+mod table;
 #[cfg(test)]
 mod tests;
 
@@ -95,12 +97,26 @@ pub(crate) struct Want {
 }
 
 /// The records of one stored state.
+#[cfg_attr(test, derive(Debug))]
 pub(crate) struct StateRecords {
     pub(crate) records: Topology,
     /// The native records of the state that its records leave undecoded.
     pub(crate) unknowns: Vec<UnknownRecord>,
     /// What the admission of its records leaves unstated.
     pub(crate) notes: Vec<Note>,
+    /// The number of the records among those the read decodes, the head
+    /// first.
+    pub(crate) sequence: u64,
+    /// The records that may differ from those decoded before them.
+    pub(crate) dirty: Option<patch::Dirty>,
+}
+
+#[cfg(test)]
+impl StateRecords {
+    /// What a state's records state, without how they were decoded.
+    fn stated(self) -> (Topology, Vec<UnknownRecord>, Vec<Note>) {
+        (self.records, self.unknowns, self.notes)
+    }
 }
 
 /// The head of one history that a timeline's states use.
@@ -118,8 +134,9 @@ pub(crate) struct Read {
 /// What takes the records of the head of a history and of its wanted
 /// states as the walk reads them.
 pub(crate) trait Sink {
-    /// Takes the records of the head that the current bodies reach.
-    fn head(&mut self, records: Topology);
+    /// Takes the records of the head that the current bodies reach, and
+    /// their sequence number.
+    fn head(&mut self, records: Topology, sequence: u64);
     /// Takes the wanted state `want`, or why it is not read.
     fn state(&mut self, want: &Want, records: Result<StateRecords, String>);
 }
@@ -183,6 +200,13 @@ impl StateReader {
             archive: &archive,
             tolerances: &self.tolerances,
             budget: &self.work,
+            table: std::cell::RefCell::default(),
+            patch: std::cell::RefCell::default(),
+            sequence: std::cell::Cell::new(0),
+            #[cfg(test)]
+            last: std::cell::RefCell::default(),
+            #[cfg(test)]
+            shadow: std::cell::Cell::new(None),
         };
         let mut head = None::<Result<(i64, Head), String>>;
         let mut stopped = None::<String>;
@@ -199,15 +223,22 @@ impl StateReader {
                 }
                 if let Some(later) = undone.replace(index) {
                     ambiguous.undo(&states[later]);
+                    decoder.table.borrow_mut().undo(&states[later]);
                 }
                 let state_id = states[index].state_id;
                 if head.is_none() {
                     match task(ctx, "its head", |ctx| {
+                        #[cfg(test)]
+                        decoder.check_state(ctx, |ctx| {
+                            Ok(decoder
+                                .head(ctx, versions, current, keys)?
+                                .map(|(head, records)| (head, records.stated())))
+                        });
                         decoder.head(ctx, versions, current, keys)
                     }) {
                         Ok(found) => {
                             head = Some(found.map(|(found, records)| {
-                                sink.head(records);
+                                sink.head(records.records, records.sequence);
                                 (state_id, found)
                             }));
                         }
@@ -232,6 +263,12 @@ impl StateReader {
                         continue;
                     }
                     match task(ctx, "its record table", |ctx| {
+                        #[cfg(test)]
+                        decoder.check_state(ctx, |ctx| {
+                            Ok(decoder
+                                .state(ctx, versions, current, found, &want.consumed)?
+                                .map(StateRecords::stated))
+                        });
                         decoder.state(ctx, versions, current, found, &want.consumed)
                     }) {
                         Ok(records) => {
@@ -267,6 +304,7 @@ impl StateReader {
 }
 
 /// The head of a history.
+#[cfg_attr(test, derive(Debug, PartialEq))]
 struct Head {
     bodies: BTreeSet<BodyId>,
     /// Its body of each consumed body-map key that selects one.
@@ -285,6 +323,39 @@ struct StateDecoder<'a> {
     archive: &'a super::HistoricalRecordArchive,
     tolerances: &'a Tolerances,
     budget: &'a WorkBudget,
+    /// The record table of the last state the walk decoded.
+    table: std::cell::RefCell<table::RecordTable>,
+    /// What the records of the last decoded state leave for the next.
+    patch: std::cell::RefCell<Option<patch::Patch>>,
+    /// The sequence number of the next records.
+    sequence: std::cell::Cell<u64>,
+    /// The records of the last decoded state.
+    #[cfg(test)]
+    last: std::cell::RefCell<Option<Topology>>,
+    /// How [`StateDecoder::check_state`] decodes a table, while it runs.
+    #[cfg(test)]
+    shadow: std::cell::Cell<Option<Decode>>,
+}
+
+/// What decodes one record table of a history.
+#[cfg(test)]
+type DecodeTable = fn(
+    &DecodeContext<'_>,
+    &[cadmpeg_asm::sab::Record],
+    &[u8],
+    &cadmpeg_asm::kernel_header::KernelHeader,
+    &cadmpeg_asm::brep::carriers::StreamCarriers<'_>,
+    &str,
+) -> Result<Brep, CodecError>;
+
+/// How a test decodes a record table.
+#[cfg(test)]
+#[derive(Clone, Copy)]
+enum Decode {
+    /// As the model decode does.
+    Model,
+    /// As stored states are decoded.
+    State,
 }
 
 impl StateDecoder<'_> {
@@ -296,7 +367,7 @@ impl StateDecoder<'_> {
         versions: &super::binding::FastMap<i64, i64>,
         current: &BTreeSet<BodyId>,
         consumed: &BTreeSet<u64>,
-    ) -> Result<Result<(Head, Topology), String>, CodecError> {
+    ) -> Result<Result<(Head, StateRecords), String>, CodecError> {
         let brep = match self.brep(ctx, versions)? {
             Ok(brep) => brep,
             Err(reason) => return Ok(Err(format!("its head is not read ({reason})"))),
@@ -345,7 +416,7 @@ impl StateDecoder<'_> {
                     consumed: keyed,
                     unnamed,
                 },
-                records.records,
+                records,
             )
         }))
     }
@@ -399,16 +470,40 @@ impl StateDecoder<'_> {
         ctx: &DecodeContext<'_>,
         versions: &super::binding::FastMap<i64, i64>,
     ) -> Result<Result<Brep, String>, CodecError> {
-        if !self.budget.charge_by(versions.len()) {
+        #[cfg(test)]
+        let (charged, decode): (bool, DecodeTable) = match self.shadow.get() {
+            None => (true, crate::brep::decode_state),
+            Some(Decode::Model) => (false, crate::brep::decode_state_as_model),
+            Some(Decode::State) => (false, crate::brep::decode_state),
+        };
+        #[cfg(not(test))]
+        let (charged, decode) = (true, crate::brep::decode_state);
+        if charged && !self.budget.charge_by(versions.len()) {
             return Ok(Err("the state work bound is reached".to_owned()));
         }
-        let Some(table) = super::history_bodies::materialize_hashed_table(versions, self.archive)
-        else {
+        let mut patched = self.table.borrow_mut();
+        let table = patched.records(versions, self.archive);
+        #[cfg(test)]
+        let fresh = super::history_bodies::materialize_hashed_table(versions, self.archive);
+        #[cfg(test)]
+        assert_eq!(
+            table.map(|table| table.iter().map(table::Identity::of).collect::<Vec<_>>()),
+            fresh
+                .as_ref()
+                .map(|fresh| fresh.iter().map(table::Identity::of).collect()),
+            "a patched record table differs from the table of its revisions"
+        );
+        #[cfg(test)]
+        let table = match self.shadow.get() {
+            Some(Decode::Model) => fresh.as_deref(),
+            _ => table,
+        };
+        let Some(table) = table else {
             return Ok(Err("its record table is incomplete".to_owned()));
         };
-        let decoded = crate::brep::decode_state(
+        let decoded = decode(
             ctx,
-            &table,
+            table,
             self.blob.bytes,
             self.header,
             &self.carriers,
@@ -425,12 +520,84 @@ impl StateDecoder<'_> {
 
     /// The topology records of `brep` that its bodies `kept` reach, with the
     /// ids of the model blob, as the model geometry admits them, and the
-    /// native records they leave undecoded.
+    /// native records they leave undecoded. The records are patched from
+    /// those of the last decoded state where the patch fits the decode;
+    /// otherwise they are decoded fresh.
     fn records(
+        &self,
+        ctx: &DecodeContext<'_>,
+        brep: Brep,
+        kept: &[BodyId],
+    ) -> Result<Result<StateRecords, String>, CodecError> {
+        let sequence = self.sequence.get();
+        #[cfg(test)]
+        if let Some(how) = self.shadow.get() {
+            return match how {
+                Decode::Model => self.fresh(ctx, brep, kept, sequence),
+                Decode::State => {
+                    let mut patch = self.patch.borrow().clone().unwrap_or_default();
+                    match self.patched(ctx, &mut patch, &brep, kept, sequence) {
+                        Some(patched) => Ok(Ok(patch.commit(brep, patched))),
+                        None => self.fresh(ctx, brep, kept, sequence),
+                    }
+                }
+            };
+        }
+        self.sequence.set(sequence + 1);
+        let mut patch = self.patch.take().unwrap_or_default();
+        let records = match self.patched(ctx, &mut patch, &brep, kept, sequence) {
+            Some(patched) => {
+                let records = patch.commit(brep, patched);
+                *self.patch.borrow_mut() = Some(patch);
+                Ok(Ok(records))
+            }
+            None => self.fresh(ctx, brep, kept, sequence),
+        };
+        #[cfg(test)]
+        if let Ok(Ok(records)) = &records {
+            let mut last = self.last.borrow_mut();
+            if let (Some(dirty), Some(before)) = (&records.dirty, last.as_ref()) {
+                patch::verify(dirty, before, &records.records);
+            }
+            *last = Some(records.records.clone());
+        }
+        records
+    }
+
+    /// The records of `brep` that `patch` gives on a checkpoint of `ctx`,
+    /// with their charges committed to `ctx`; none where the patch fails,
+    /// refuses or does not fit `ctx`.
+    fn patched(
+        &self,
+        ctx: &DecodeContext<'_>,
+        patch: &mut patch::Patch,
+        brep: &Brep,
+        kept: &[BodyId],
+        sequence: u64,
+    ) -> Option<patch::Patched> {
+        let arena = DecodeArena::new();
+        let attempt = ctx.checkpoint().resume(&arena);
+        let patched = patch.records(
+            &attempt,
+            brep,
+            kept,
+            self.blob.namespace,
+            self.tolerances,
+            sequence,
+        );
+        let patched = patched
+            .ok()
+            .filter(|_| attempt.resource_refusal().is_none())?;
+        ctx.accept_trace(&attempt.take_trace()).then_some(patched)
+    }
+
+    /// The records of [`Self::records`], decoded fresh.
+    fn fresh(
         &self,
         ctx: &DecodeContext<'_>,
         mut brep: Brep,
         kept: &[BodyId],
+        sequence: u64,
     ) -> Result<Result<StateRecords, String>, CodecError> {
         brep.retain_bodies(ctx, kept)?;
         if let Some(namespace) = self.blob.namespace {
@@ -455,10 +622,40 @@ impl StateDecoder<'_> {
                 records: scratch.geometry,
                 unknowns,
                 notes,
+                sequence,
+                dirty: None,
             })),
             Err(error @ CodecError::ResourceLimit(_)) => Err(error),
             Err(error) => Ok(Err(format!("its records do not transfer: {error}"))),
         }
+    }
+}
+
+#[cfg(test)]
+impl StateDecoder<'_> {
+    /// Decodes a table with `decode` as the model decode builds the graph
+    /// and as stored states are decoded, each on a checkpoint of `ctx`, and
+    /// asserts that both give the same result, charges and refusal.
+    fn check_state<T: PartialEq + std::fmt::Debug>(
+        &self,
+        ctx: &DecodeContext<'_>,
+        decode: impl Fn(&DecodeContext<'_>) -> Result<Result<T, String>, CodecError>,
+    ) {
+        let run = |how| {
+            self.shadow.set(Some(how));
+            let arena = DecodeArena::new();
+            let local = ctx.checkpoint().resume(&arena);
+            let out = decode(&local).map_err(|error| error.to_string());
+            self.shadow.set(None);
+            let refused = local.resource_refusal().is_some();
+            (refused, (!refused).then(|| (out, local.usage())))
+        };
+        let model = run(Decode::Model);
+        let state = run(Decode::State);
+        assert_eq!(
+            model, state,
+            "a stored state decodes unlike the model decode"
+        );
     }
 }
 
