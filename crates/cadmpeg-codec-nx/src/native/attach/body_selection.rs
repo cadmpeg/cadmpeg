@@ -1,4 +1,4 @@
-use super::{BTreeMap, BodyId, BodyOperand, BodyWriterHistory, Definition, FeatureId};
+use super::{BTreeMap, BodyId, BodyOperand, Definition};
 
 /// Identity namespace used to prove that two Boolean selections are disjoint.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -237,28 +237,22 @@ pub(super) fn atomic_disjoint_body_selections(
     }
 }
 
-/// Resolve one Boolean participant through the namespace selected by the
-/// complete Boolean definition. Native integer identity is used only when the
-/// definition did not establish one exact offset-store selection.
+/// Register a Boolean's target in the namespace established by its complete
+/// target selection. An offset-store target must not create a native writer
+/// Find the preceding writer in the namespace of a Boolean operand.
 pub(super) fn boolean_participant_writer<'a>(
     operand: &BodyOperand,
     object_index: u32,
     offset_store_body_blocks: Option<&BTreeMap<u32, String>>,
     body_alias_roots: &BTreeMap<u32, u32>,
-    history: &'a BodyWriterHistory,
-) -> Option<&'a FeatureId> {
-    let offset_store_selection = matches!(
-        operand,
-        BodyOperand::Local { bodies, .. }
-            if !bodies.is_empty()
-                && bodies
-                    .iter()
-                    .all(|body| offset_store_identity(body).is_some())
-    );
+    history: &'a crate::native::history::BodyWriterHistory,
+) -> Option<&'a cadmpeg_ir::design::ids::FeatureId> {
+    let offset_store_selection = matches!(operand, BodyOperand::Local { bodies, .. }
+        if !bodies.is_empty() && bodies.iter().all(|body| offset_store_identity(body).is_some()));
     if offset_store_selection {
         return offset_store_body_blocks
             .and_then(|blocks| blocks.get(&object_index))
-            .and_then(|data_block| history.offset_store_writer(data_block));
+            .and_then(|block| history.offset_store_writer(block));
     }
     history.native_writer(
         body_alias_roots
@@ -268,8 +262,6 @@ pub(super) fn boolean_participant_writer<'a>(
     )
 }
 
-/// Register a Boolean's target in the namespace established by its complete
-/// target selection. An offset-store target must not create a native writer
 /// for the same integer object index.
 pub(super) fn boolean_target_writer(
     definition: &Definition,

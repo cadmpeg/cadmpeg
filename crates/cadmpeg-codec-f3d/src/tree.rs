@@ -284,6 +284,16 @@ pub(crate) fn parent_ids_in_members(
         .collect()
 }
 
+/// The final segment of an occurrence identity: the element that names the
+/// occurrence in an operand `occurrence_path`.
+pub(crate) fn identity_segment(identity: &OccurrenceId) -> &str {
+    identity
+        .as_str()
+        .rsplit(['#', ':'])
+        .next()
+        .unwrap_or_default()
+}
+
 /// Whether the identity of `child` extends that of `parent`.
 fn extends(child: &OccurrenceId, parent: &OccurrenceId) -> bool {
     child
@@ -369,6 +379,7 @@ pub(crate) fn own_once(
     ctx: &DecodeContext<'_>,
     ir: &mut cadmpeg_ir::CadIr,
     joints: &mut Vec<ScopeJoint>,
+    scopes: &mut [crate::records::feature::scope::DesignParameterScope],
     instance_scopes: &BTreeMap<OccurrenceId, String>,
 ) -> Result<Vec<LossNote>, CodecError> {
     use crate::records::feature::assembly_features::DesignComponentOccurrence;
@@ -686,6 +697,31 @@ pub(crate) fn own_once(
             definitions[kept].id.as_str().to_owned(),
         );
     }
+    let mut scope_placements = BTreeMap::new();
+    let mut ambiguous_scope_placements = Vec::new();
+    for scope in scopes {
+        let Some(placed) = &mut scope.placed_occurrences else {
+            continue;
+        };
+        let mapped = placed
+            .occurrences
+            .iter()
+            .map(|id| {
+                identity_map.get(id.as_str()).map_or_else(
+                    || Ok(id.clone()),
+                    |target| OccurrenceId::mint(target.clone()).map_err(CodecError::malformed),
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        if mapped.iter().collect::<BTreeSet<_>>().len() != mapped.len() {
+            ambiguous_scope_placements.push(scope.id.clone());
+            continue;
+        }
+        if mapped != placed.occurrences {
+            placed.occurrences = mapped;
+            scope_placements.insert(scope.id.clone(), placed.clone());
+        }
+    }
     let renamed = |id: &str| identity_map.get(id).map_or(id, String::as_str).to_owned();
 
     let mut product_definitions = Vec::with_capacity(definitions.len());
@@ -707,11 +743,6 @@ pub(crate) fn own_once(
             for body in &placing.bodies {
                 if !definition.bodies.contains(body) {
                     definition.bodies.push(body.clone());
-                }
-            }
-            for sketch in &placing.sketches {
-                if !definition.sketches.contains(sketch) {
-                    definition.sketches.push(sketch.clone());
                 }
             }
             definition.occurrences = listed(from);
@@ -789,7 +820,7 @@ pub(crate) fn own_once(
             source
                 .native_ref
                 .as_ref()
-                .and_then(|id| native_keys.get(id))
+                .and_then(|id| native_keys.get(id.as_str()))
                 .cloned()
                 .or_else(|| {
                     let parent = nodes[at].parent.map(|p| &occurrences[nodes[p].occurrence]);
@@ -831,10 +862,11 @@ pub(crate) fn own_once(
                 .rev()
                 .map(|at| {
                     let key = native_key(nodes[at].canonical)?;
+                    let identity = &identities[&nodes[at].canonical];
                     let target = keyed
                         .get(&(definition_id(nodes[at].owner), key.to_ascii_lowercase()))
                         .and_then(Option::as_ref);
-                    (target == Some(&identities[&nodes[at].canonical])).then_some(key)
+                    (target == Some(identity)).then(|| identity_segment(identity).to_owned())
                 })
                 .collect::<Option<Vec<_>>>();
             if let Some(keys) = keys {
@@ -879,7 +911,34 @@ pub(crate) fn own_once(
     ir.model.product_definitions = product_definitions;
     ir.model.occurrences = stated;
 
+    if !scope_placements.is_empty() && ir.native.namespace("f3d").is_some() {
+        let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("f3d"));
+        if let Some((_, arena)) = namespace
+            .arenas_mut()
+            .iter_mut()
+            .find(|(name, _)| name.as_str() == "design_parameter_scopes")
+        {
+            for record in arena {
+                let Some(placed) = scope_placements.get(record.id()) else {
+                    continue;
+                };
+                let mut fields = record.copy_fields(ctx)?;
+                fields.insert(
+                    "placed_occurrences".to_owned(),
+                    cadmpeg_core::serde_erase::json::to_value(placed)
+                        .map_err(CodecError::malformed)?,
+                );
+                let id = cadmpeg_ir::ids::Identity::new(record.id().to_owned())
+                    .map_err(CodecError::malformed)?;
+                *record = cadmpeg_ir::native::NativeRecord::new(id, fields)?;
+            }
+        }
+    }
+
     let mut notes = Vec::new();
+    for scope in ambiguous_scope_placements {
+        notes.push(F3dLossCode::FeatureOccurrencePathUnresolved.note(format!("{scope}: multiple placed occurrence references fold to one occurrence; the scope keeps its original references")));
+    }
     if losses.partial != 0 {
         notes.push(F3dLossCode::PlacementChildrenDiffer.note(format!(
             "{} nested occurrence(s) are held by only some placements of the definition that owns them; the definition owns each once, so every placement shows it",
@@ -1240,7 +1299,7 @@ pub(crate) fn stated(
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let policy = cadmpeg_core::decode::DecodePolicy::default();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-    own_once(&ctx, &mut ir, &mut Vec::new(), &BTreeMap::new()).expect("own once");
+    own_once(&ctx, &mut ir, &mut Vec::new(), &mut [], &BTreeMap::new()).expect("own once");
     ir.model
 }
 

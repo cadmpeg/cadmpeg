@@ -271,7 +271,13 @@ fn assert_compact_slider(
         let placed = model
             .occurrences
             .iter()
-            .find(|occurrence| occurrence.native_ref.as_ref() == Some(&occurrences[0].id))
+            .find(|occurrence| {
+                occurrence
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+                    == Some(occurrences[0].id.as_str())
+            })
             .unwrap();
         assert!((placed.transform.unwrap().rows()[0][3] - 40.0).abs() < f64::EPSILON);
     }
@@ -303,7 +309,7 @@ fn assert_compact_slider(
             ProductDefinitionId::mint("f3d:model:product-definition#1").unwrap(),
             Some(Transform::identity()),
         );
-        occurrence.native_ref = Some(carrier.id.clone());
+        occurrence.native_ref = cadmpeg_ir::native::native_record_id(carrier.id.clone());
         occurrence
     });
     let project = |motions: &[DesignJointMotion], projected: &[Occurrence]| {
@@ -599,7 +605,13 @@ fn rigid_group_operand_in_the_root_component_takes_its_current_pose() {
         let x = model
             .occurrences
             .iter()
-            .find(|occurrence| occurrence.native_ref.as_ref() == Some(&occurrences[0].id))
+            .find(|occurrence| {
+                occurrence
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+                    == Some(occurrences[0].id.as_str())
+            })
             .unwrap()
             .transform
             .unwrap()
@@ -1170,6 +1182,111 @@ fn ordinary_rigid_group_tail_checks_its_references_and_zero_fields() {
 }
 
 #[test]
+fn ordinary_rigid_group_tail_takes_a_null_slot_and_a_flagged_two_byte_field() {
+    use crate::layout::assembly_rigid_as_built_scope as canonical;
+    use crate::layout::ordinary_rigid_group_null_tail_77 as null;
+    #[derive(Clone, Copy, PartialEq)]
+    enum Slot {
+        Absent,
+        Null,
+        Present,
+    }
+    let parse = |bytes: &[u8]| {
+        let records = crate::design::decode::sketch::IndexedRecordOffsets::build(bytes);
+        let class = "405".to_owned().try_into().unwrap();
+        crate::design::decode::scopes::parameter_scope::parse_parameter_scope(
+            bytes, &records, 10, &class, 0,
+        )
+        .unwrap()
+    };
+    for (slot, field, tail_length, history_at) in [
+        (
+            Slot::Null,
+            &[0_u8, 0][..],
+            null::LEN,
+            null::PREVIOUS_HISTORY_STATE_ID,
+        ),
+        (
+            Slot::Null,
+            &[1, 1],
+            null::LEN,
+            null::PREVIOUS_HISTORY_STATE_ID,
+        ),
+        (Slot::Null, &[1, 0, 0], 78, null::PREVIOUS_HISTORY_STATE_ID),
+        (Slot::Absent, &[1, 0, 0], 77, 30),
+        (Slot::Present, &[1, 0, 0], 88, 41),
+        (Slot::Absent, &[1, 1], 76, 30),
+        (Slot::Present, &[1, 1], 87, 41),
+    ] {
+        let mut tail = Vec::new();
+        tail.extend_from_slice(&1_u32.to_le_bytes());
+        tail.extend_from_slice(&[0; 15]);
+        push_marked(&mut tail, 80);
+        match slot {
+            Slot::Absent => {}
+            Slot::Null => tail.push(0),
+            Slot::Present => push_marked(&mut tail, 83),
+        }
+        assert_eq!(tail.len(), history_at);
+        tail.extend_from_slice(&5_u32.to_le_bytes());
+        tail.extend_from_slice(&4_u32.to_le_bytes());
+        tail.extend_from_slice(&0.5_f64.to_le_bytes());
+        tail.extend_from_slice(&4_u32.to_le_bytes());
+        push_marked(&mut tail, 81);
+        let field_at = tail.len();
+        tail.extend_from_slice(field);
+        let final_reference = tail.len();
+        push_marked(&mut tail, 82);
+        tail.extend_from_slice(&[0; 2]);
+        assert_eq!(tail.len(), tail_length);
+        if slot == Slot::Null && field.len() == 2 {
+            assert_eq!(
+                (field_at, final_reference, final_reference + 11),
+                (
+                    null::REFERENCE_PREFIX,
+                    null::THIRD_REFERENCE,
+                    null::ZERO_TAIL
+                )
+            );
+        }
+        let mut bytes = rigid_as_built_stream();
+        bytes.splice(canonical::SCOPE_TAIL..canonical::LEN, tail);
+        let tail_at = canonical::SCOPE_TAIL;
+        let scope = parse(&bytes).unwrap();
+        assert_eq!(
+            scope.frame_length(),
+            u64::try_from(tail_at + tail_length).unwrap()
+        );
+        assert_eq!(
+            scope.previous_history_state_id_offset(),
+            Some(u64::try_from(tail_at + history_at).unwrap())
+        );
+        assert_eq!(scope.previous_history_state_id(), Some(5));
+        assert!(crate::design::assembly::RigidGroupLayout::for_scope(&scope).is_some());
+        let mut mutations = vec![field_at, final_reference, final_reference + 11];
+        if slot == Slot::Null {
+            mutations.push(null::NULL_REFERENCE);
+        }
+        for at in mutations {
+            let mut bad = bytes.clone();
+            bad[tail_at + at] ^= 2;
+            assert!(
+                parse(&bad).is_none(),
+                "tail length {tail_length}, mutation {at}"
+            );
+        }
+        if field.len() == 3 {
+            let mut bad = bytes.clone();
+            bad[tail_at + field_at] = 0;
+            assert!(
+                parse(&bad).is_none(),
+                "tail length {tail_length}, tag 0 with three bytes"
+            );
+        }
+    }
+}
+
+#[test]
 fn unadmitted_rigid_group_frames_emit_a_loss() {
     use crate::design::decode::scopes::parameter_scope::{
         decode_parameter_scopes, ParameterScopeSources,
@@ -1178,6 +1295,7 @@ fn unadmitted_rigid_group_frames_emit_a_loss() {
     for (frame, tail, prologue_mutation, nonempty_properties) in [
         (257, 76, None, false),
         (258, 77, None, false),
+        (259, 78, None, false),
         (268, 87, None, false),
         (269, 88, None, false),
         (273, 88, Some(prefix::LEADING_BLOCK_PRESENCE), false),
@@ -1214,8 +1332,18 @@ fn unadmitted_rigid_group_frames_emit_a_loss() {
             }
         } else {
             let mut replacement = Vec::new();
-            push_ordinary_tail(&mut replacement, tail >= 87, tail == 77 || tail == 88);
-            replacement[if tail < 80 { 61 } else { 72 }] = 2;
+            push_ordinary_tail(&mut replacement, tail >= 87, tail != 76 && tail != 87);
+            if tail == 78 {
+                replacement.insert(
+                    crate::layout::ordinary_rigid_group_null_tail_77::NULL_REFERENCE,
+                    0,
+                );
+            }
+            replacement[match tail {
+                76 | 77 => 61,
+                78 => 62,
+                _ => 72,
+            }] = 2;
             bytes.splice(181..257, replacement);
         }
         assert_eq!(

@@ -125,8 +125,8 @@ fn follows(samples: &[[f64; 3]], curve: impl Fn(f64) -> [f64; 3]) -> bool {
 }
 
 fn assert_valid(result: &DecodeResult) {
-    let report = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let report =
+        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(report.is_ok(), "findings: {:#?}", report.findings);
 }
 

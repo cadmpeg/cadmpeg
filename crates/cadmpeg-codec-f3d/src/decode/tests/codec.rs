@@ -167,7 +167,7 @@ fn generated_f3d_rewrites_binaryfile4_geometry() {
     let (mut edited, _, fidelity) = decoded.into_parts();
     let moved = edited.geometry.points[0].position().get();
     edited.geometry.points[0].set_position(
-        cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             moved.x + 2.5,
             moved.y,
             moved.z,
@@ -923,4 +923,55 @@ fn kernel_tolerance_invalid_values_keep_defaults_and_the_other_field() {
         super::super::admit_kernel_tolerances(None, None).unwrap(),
         default
     );
+}
+
+#[test]
+fn historyless_interned_brep_transfers_geometry() {
+    use cadmpeg_core::decode::test_support::desktop_decode_context;
+    let original = synthetic_geometry_smbh();
+    let start = asm_header::record_stream_start(&original).unwrap();
+    let limit = asm_header::solved_record_limit(&original).unwrap();
+    let session = desktop_decode_context();
+    let records = cadmpeg_asm::sab::frame(
+        &session,
+        &original,
+        start,
+        limit,
+        cadmpeg_asm::kernel_header::RefWidth::Eight,
+        None,
+    )
+    .unwrap();
+    let mut bytes = crate::test_support::smbh_header_fixture::with_save_format(
+        original[..start].to_vec(),
+        2200,
+    );
+    bytes[39..47].copy_from_slice(&2_u64.to_le_bytes());
+    let mut name_id = 0_u32;
+    for record in &records {
+        let mut name_end = record.offset;
+        loop {
+            let tag = original[name_end];
+            let length = usize::from(original[name_end + 1]);
+            bytes.push(tag);
+            bytes.push(u8::try_from(length + 5).unwrap());
+            bytes.extend_from_slice(&original[name_end + 2..name_end + 2 + length]);
+            bytes.push(b'%');
+            bytes.extend_from_slice(&name_id.to_le_bytes());
+            name_id += 1;
+            name_end += length + 2;
+            if tag == 0x0d {
+                break;
+            }
+        }
+        bytes.extend_from_slice(&original[name_end..record.offset + record.len]);
+    }
+    let decoded = F3dCodec
+        .decode(
+            &mut Cursor::new(f3d_with_smbh(&bytes)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    assert!(decoded.report().geometry_transferred());
+    assert_eq!(decoded.ir().geometry.bodies.len(), 1);
+    assert_eq!(decoded.ir().geometry.faces.len(), 1);
 }

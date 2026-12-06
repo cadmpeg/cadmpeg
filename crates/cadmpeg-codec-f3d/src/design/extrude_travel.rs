@@ -2,7 +2,7 @@
 //! The travel of an extrusion, by the records of its scope.
 
 use crate::design::face_resolve::design_angle;
-use crate::design::feature_project::design_length;
+use crate::design::parameters::design_length;
 use crate::records::feature::extrude::{
     DesignExtrudeExtent, DesignExtrudeMeasurement, DesignExtrudeOperation, DesignExtrudePrologue,
     DesignExtrudeStart,
@@ -330,7 +330,8 @@ pub(crate) fn read<'a>(
             if one == 0.0 && two == 0.0 {
                 TravelSides::Unread
             } else if one == 0.0 {
-                reversed = reversed.map(|_| true);
+                // A positive `AgainstDistance` travels against the normal.
+                reversed = reversed.map(|_| two > 0.0);
                 TravelSides::One(distance(Some(two), drafts[1]))
             } else if two == 0.0 {
                 TravelSides::One(first())

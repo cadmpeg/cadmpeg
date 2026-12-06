@@ -64,7 +64,7 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Question.** Which sense relation, distance band and bounded support domain admit an unchecked offset with negative support sense, a distance within model resolution or a partially typed support graph?
 
-**Known.** `sldprt.md` §7.5 defines the validity-check state, unused logical, support, distance and nullable scale. A complete node graph with unique positively sensed supports carries the unchecked offset equation through typed analytic, NURBS and swept supports. The node reader resolves canonical pointer indexes. Unchecked transfer requires a distance beyond model resolution. Negative support sense, opaque support dependencies and bounded faces with intersection-chart trims retain unresolved validity.
+**Known.** `sldprt.md` §7.5 defines the validity-check state, unused logical, support, distance and nullable scale. A complete node graph with unique positively sensed supports carries the unchecked offset equation through typed analytic, NURBS and swept supports. The node reader resolves canonical pointer indexes. A valid (`V`) offset at zero distance has the support surface, parameterization and normal for either support sense. Unchecked transfer requires a distance beyond model resolution. The loss `geometry.offset-validity-unresolved` names offset claims whose validity remains unresolved. Unchecked negative support sense, opaque support dependencies and bounded faces with intersection-chart trims retain unresolved validity.
 
 **Need.** Resolve negative support orientation against the neutral carrier normal, the validity of offsets within model resolution, and the selected parameter domain when the support graph contains an opaque dependency.
 
@@ -548,6 +548,14 @@ Each omitted owner-qualified construction circle can have its own current or ext
 **Conflict.** In the version-word form, the named sketch can have no decoded profile and a decoded plane that differs from the plane of the compressed-body profile in the same feature-input lane that otherwise binds as the cross-section. A neighboring sketch does not replace an explicit reference whose child form is unsupported.
 
 **Note.** A complete post-contact path source after a u32 header word supplies the path sketch with `feature.sweep-path-header-assumed`.
+
+### EV-246. Sweep control fields
+
+**Question.** Which fields select guide curves, orientation, twist, thin-wall thickness and end caps for `moSweep_c` and `moSweepCut_c`?
+
+**Known.** The pre-contact general-curve reference selects the section and the post-contact reference selects the path. The path component-reference suffix precedes a 105-byte options record. Its circular-section selector is a u16 at +86, its section word is a u16 at +88, and its diameter is an f64 at +90 in metres. Selector `1` with section word `0` and a positive finite diameter supplies a generated circular section. The other option bytes remain native. The typed sweep retains its section and path and reports `feature.sweep-options-retained` for the control fields.
+
+**Need.** Save boss and cut sweeps with the same section and path. Change one guide curve, orientation mode, twist angle, wall thickness or cap setting per save. Compare the references and options records.
 
 ### DI-29. Composite sweep path identity
 
@@ -1187,7 +1195,7 @@ In the first form, reverse byte `0` gives the right-handed turn about the stored
 
 **Question.** What do the endpoint and centre indices of a sketch curve record select when bit 0 of its selector (+37) is set, and when bit 0 is clear and its locus (+23) is `05 00 01 00`?
 
-**Known.** The selector takes the values `4`, `5`, `12`, `13`, `68`, `69`, `132` and `133`. Selectors `68` and `132` mark the compact legacy link-bearing forms of `sldprt.md` §2. With bit 0 clear and a locus other than `05 00 01 00`, the indices select point records of the same `sgSketch` object (`sldprt.md` §2.3 "In a curve record whose selector (+37) has bit 0 clear"). With bit 0 clear and locus `05 00 01 00`, the current-prefix 92-byte selector-4 line that `sldprt.md` §2 reads takes each endpoint value plus one as the object index of a point marker. The decoder reads the indices of the other such records as point-record positions and charges `sketch.point-record-index-basis-assumed`. With bit 0 set, the centre index of a full circle can select the centre of a cylindrical face of the stored solid while its endpoint index selects a point record that is not on that face. In a rectangular profile, a 92-byte line record with an identity trailer at +88 reads as the bottom line under the one-based ordinal rule and as the top line under zero-based endpoint indices; the stored solid has a top face and the decoded profile has none.
+**Known.** The selector takes the values `4`, `5`, `12`, `13`, `68`, `69`, `132` and `133`. Selectors `68` and `132` mark the compact legacy link-bearing forms of `sldprt.md` §2. With bit 0 clear and a locus other than `05 00 01 00`, the indices select point records of the same `sgSketch` object (`sldprt.md` §2.3 "In a curve record whose selector (+37) has bit 0 clear"). With bit 0 clear and locus `05 00 01 00`, the current-prefix 92-byte selector-4 line of a framed `sgSketch` object selects point records by zero-based position: in corner-rectangle profiles with no, one and four filleted corners, positions close the profile on the corners of the stored solid. The decoder reads the indices of every such record as point-record positions and charges `sketch.point-record-index-basis-assumed`. With bit 0 set, the centre index of a full circle can select the centre of a cylindrical face of the stored solid while its endpoint index selects a point record that is not on that face.
 
 **Need.** The field or list that gives such a record's curve, checked against the faces its feature produces.
 
@@ -1269,7 +1277,7 @@ In the first form, reverse byte `0` gives the right-handed turn about the stored
 
 **Question.** Which profile line sweeps a side face whose local identifier no `+84` value of the profile names, and what do the entries of a blend edge's component path name for a producer other than an extrusion?
 
-**Known.** `sldprt.md` §5 gives the join from the local identifier of an extrusion side face to its profile line, and the order of a component path's entries for an extrusion. A line record whose u32 at marker +80 is nonzero stores zero at +84 in two profiles. A side identifier of 1 cannot be told from the §2 direct-form selector, which stores u32 `1` at +84 with a nonzero identity at +88; the join states no face from such a record. In a seven-line profile, the closing line record has `00 00 02 00` at +80 and stores `1` at +84. In a rectangular profile, two of the four line records are line handles whose geometry is not read (EV-27), so the join states no sketch entity for their faces.
+**Known.** `sldprt.md` §5 gives the join from the local identifier of an extrusion side face to its profile line, and the order of a component path's entries for an extrusion. A line record whose u32 at marker +80 is nonzero stores zero at +84 in two profiles. A u32 `1` at +84 with a nonzero identity at +88 is both the §2 direct-form selector of the current-prefix direct profile line and the local identifier of side face 1: where the feature has side identifier 1 and no other +84 value of the profile is `1`, the join states side face 1 from such a record, and otherwise it states no face from it. A fillet path that lists faces 1 and 4 of a centre rectangle whose second record stores `1` this way rounds the corner of the third and fourth lines, which settles the reading, so the join charges no loss on the assignment. In a seven-line profile, the closing line record has `00 00 02 00` at +80 and stores `1` at +84. In a rectangular profile, the four line records are current-prefix selector-4 lines on locus `05 00 01 00`, whose endpoint indices the decoder reads as point-record positions (EV-27), so the join gives each record's face its line as the sketch entity that generates it, and the decoder charges `sketch.point-record-index-basis-assumed` on each of those records.
 
 **Need.** The identifier that a record with nonzero `+80` gives the next line; whether the closing record's `+84` names the first line's face where it is nonzero; and the entry order and entities of a component path for producers other than an extrusion.
 
@@ -1277,9 +1285,9 @@ In the first form, reverse byte `0` gives the right-handed turn about the stored
 
 **Question.** How does a `moCirPattern_c` whose angle is less than a full turn place its instances, and what does the byte after its axis tail select?
 
-**Known.** The byte follows the circular pattern's axis tail (`sldprt.md` §2.3) and takes the values `0` and `1`. With a full turn the instances lie evenly around the axis for both values. A pattern whose listed angle dimension is `D3` holds the full turn. A pattern whose listed angle dimension is `D2`, with value 90° and 4 instances, places its copies 90° apart, so its angle is the step between neighbours. The decoder reads `D2` below a full turn as that step and leaves `D3` below a full turn unread.
+**Known.** The byte follows the circular pattern's axis tail (`sldprt.md` §2.3) and takes the values `0` and `1`. With a full turn the instances lie evenly around the axis for both values, and the decoder states `Spacing::Fit`. A pattern whose listed angle dimension is `D3` holds the full turn. In one design, a pattern whose listed angle dimension is `D2`, with value 90° and 4 instances, places its copies 90° apart. One design does not establish that a `D2` angle below a full turn is the step between neighbours (Rule H1 of `cadir-v11.md` §3.1 needs three distinct designs), and no stored file holds a `D3` angle below a full turn. Not established: whether an angle below a full turn is the step between neighbours or the angle from the first instance to the last, for either dimension name, and what the byte selects below a full turn. The decoder does not compare the copies in the stored solid with the angle. Below a full turn, and where the angle is not read, it states `Spacing::Native("sldprt:circular_angle")` and keeps the count and the angle as native options under their dimension names (`sldprt:D1`, `sldprt:D2`).
 
-**Need.** Save one profile cut patterned circularly 4 times over 90°, once with equal spacing and once with the instance spacing, each with the pattern direction reversed and not reversed. Compare the angle parameter's name and value, the byte after the axis tail, and the angles of the copies in the stored solid.
+**Need.** Save one profile cut patterned circularly 4 times over 90°, once with equal spacing and once with the instance spacing, each with the pattern direction reversed and not reversed. Compare the angle parameter's name and value, the byte after the axis tail, and the angles of the copies in the stored solid. A reading stated without a check of the stored solid needs agreement in at least three distinct designs.
 
 ### EV-40. The word of a cut-list folder tail
 
@@ -1313,6 +1321,38 @@ In the first form, reverse byte `0` gives the right-handed turn about the stored
 
 **Need.** Save one boss with a draft of 10° inward and once outward, and one boss up to 2 mm from a face on each side of it. Compare the block of `moEndSpec_c` and the bytes after it, and the faces of the stored solid.
 
+### EV-55. The shortened face support block of a part of swVersion 10000
+
+**Question.** Which two fields does the face form of the in-context support sequence omit in some parts of `swVersion` 10000?
+
+**Known.** A later part writes, after the gap, eight zero bytes, a u32, twelve bytes (zero bytes, i32 `-1`, zero bytes), three i32 `-12345`, four zero bytes, the version u32 and twelve zero bytes, then four f64 (`sldprt.md` §2.3, `moEndSpec_c`). These parts write two i32 `-12345` and eight zero bytes after the version, eight bytes less. In some of them the twelve bytes after the u32 are zero bytes alone. The reader accepts both forms and keeps the u32 and the omitted fields unread.
+
+**Need.** Save a part of `swVersion` 10000 with an extrusion up to a face, and compare the block with the block of a part saved by a later version.
+
+### EV-56. The shortened handle block of a backed-up reference below 11000
+
+**Question.** Which field does the handle block of a sketch reference with a backed-up copy omit in some parts of `swVersion` 10000?
+
+**Known.** The block holds two i32 `-12345`, four zero bytes and the version u32, then sixteen zero bytes in later parts (`sldprt.md` §2.3). These parts write twelve zero bytes, and a non-zero word follows them. The reader accepts the form.
+
+**Need.** Save a part of `swVersion` 10000 with a sketch that references an edge of a face, and compare the block with the block of a part saved by a later version.
+
+### EV-57. The old form of a context component
+
+**Question.** What do the word after the pointers of a `moContextChainComponent_c` and the 25-byte lead of its referenced entity write in some parts of `swVersion` 10000?
+
+**Known.** A later part writes `00 00 04 00 01 00 00 00` (`05` in place of `04` in some) after the two pointers (`sldprt.md` §2, "In-context references"). Some parts of `swVersion` 10000 write a word of 70 or more in place of the 4. These parts write, after the identifier twice and the version, four zero bytes, u32 `1`, seventeen zero bytes and the object of the referenced entity in place, where a later part writes 24 bytes, sixteen `ff` bytes and 20 bytes. The reader keeps the word and the lead unread and reads the object; the bytes that follow the object of a `moVertexRef_c` are not read.
+
+**Need.** Save a part of `swVersion` 10000 with a sketch on a face of an inserted part, once with an edge and once with a vertex converted as the sketch's reference, and compare the component's word and the bytes after the object.
+
+### EV-47. The number of a chain component
+
+**Question.** What does the little-endian u32 that a `moChainComponent_c` object writes after its pointer to its `moReferenceChain_c` hold?
+
+**Known.** The object is written in place as the target of a `moHistoryCompItemData_c` item of a history folder. Its value is a small integer that differs between the items of one folder. The reader takes it as a number and keeps it.
+
+**Need.** A reader that ties a history component item to its object, and a writer that creates one, have to know the field. Compare it with the identifier of the object the chain names, in a part saved with one in-context reference and again with a second.
+
 ### EV-24. Bytes after the last top-level object
 
 **Question.** What owns the four zero bytes some `ResolvedFeatures` streams write after their last top-level object, and the two zero bytes an in-context part writes after a top-level `moProfileFeature_c` whose sketch plane is written in place?
@@ -1320,6 +1360,14 @@ In the first form, reverse byte `0` gives the right-handed turn about the stored
 **Known.** `sldprt.md` §2.2 gives the stream framing. The trailing bytes lie outside every top-level object. The specification gives no field that names them.
 
 **Need.** A writer that reemits the stream has to know whether to write them.
+
+### EV-247. Corner relief and hem control semantics
+
+**Question.** Which fields of the corner relief and hem records (`sldprt.md` §2.3) state the relief size and ratio, and which state the hem form, position and input edge?
+
+**Known.** In `corpus/solidworks-2023` S03a, the 64-byte `moCircularCornerReliefParameters_c` object stores f64 `0.002` at +8, u32 `0` at +16 and `2` at +20, u32 `8`, `1`, `1` and `2` at +32 to +44, f64 `0.0001` at +48 and f64 `0.004` at +56. In S04a, the hem's `HemBend` child is written as an object of an earlier-declared class whose bytes after the name follow the `moOneBend_c` layout of the edge flange's `EdgeBend1` child, and its `moHemEdgeChain_c` holds one `moHemEdgeChainElement_c`. The `HemBend` history feature states `D7` and `D8`. The corpus holds no `moRectangularCornerReliefParameters_c` or `moTearCornerReliefParameters_c` object.
+
+**Need.** One relief of each type on the same corner, then each saved again with only its size, ratio or corner changed. Closed, open, tear-drop and rolled hems on the same edge, then each saved again with only its length, gap, radius, angle, side or bend position changed. Compare the parameter records, the `HemBend` object's class declaration, the dimensions and the edge-chain references.
 
 ### GC-31. Mesh facet payload and ownership
 
@@ -1531,12 +1579,47 @@ The other axis-parallel support frames include the frames of those families whos
 
 **Need.** A part with a hole-wizard hole on a face of a boss extrusion, saved, with the marks of every record of the hole compared to the marks of the main line.
 
+### EV-70. Thin revolve wall placement and end controls
+
+**Question.** Which fields select the wall placement and end treatment of
+`Revolve-Thin` and `Cut-Revolve-Thin`?
+
+**Known.** The input classes are `moRevolutionThin_c` and `moRevCutThin_c`.
+The feature dimensions include angle `D1` and scalars `D3` and `D4`.
+The wall-length reading gives the latter scalars units of metres. A
+`moThinSpec_c` record holds two dimension display pointers, a little-endian
+u32, two little-endian f64 values, eight bytes, a third dimension display
+pointer and twelve zero bytes. The existing design wall form needs a thickness
+and its placement relative to the profile. The decoder retains the native
+operation and its dimensions with `feature.thin-revolve-retained`.
+
+**Need.** Save an additive thin revolve and a thin revolved cut of one open
+profile. Change one wall thickness at a time, then change one-sided,
+symmetric and two-sided placement. Change the end treatment separately.
+Compare the dimensions and `moThinSpec_c` fields after each save.
+
 ## 8. Edited parts
 
 ### DR-1062. The edits a stored part can hold
 
 **Question.** When the patch of an edited part and its synthesis without the SolidWorks history both refuse the document, which of its edits can the writer write into the stored part, and which edits must it keep as stored?
 
-**Known.** The decoder stamps one codec digest over each kind of record: the neutral features (`sldprt_neutral_feature_local_sha256`), the neutral parameters (`sldprt_neutral_parameter_local_sha256`), the neutral configurations (`sldprt_neutral_configuration_local_sha256`), the native feature-history records (`sldprt_native_history_sha256`) and the native parameter entries (`sldprt_native_parameter_sha256`). A moved digest isolates the kind of record that the edit changes. The retained source image, decoded again, isolates each changed record by its id. The patch writes each edit into the record of its feature and refuses the document as a whole. The refusal names a record for some edits and names no record for others. When both paths refuse, the writer writes the stored part and charges one `export:edit.dropped` loss per arena, which names each record that the document adds, removes or edits.
+**Known.** The retained source image, decoded again, isolates each changed record by its id. The patch writes each edit into the record of its feature and refuses the document as a whole. The refusal names a record for some edits and names no record for others. When both paths refuse, the writer writes the stored part and charges one `export:edit.dropped` loss per arena, which names each record that the document adds, removes or edits.
 
 **Need.** For each edit kind that the patch refuses, a write of the decoded source with that edit only and every other edit restored to its stored state, which shows whether the patch writes the other edits. A refusal that names the record which causes it lets the writer restore that record and write the rest.
+
+### EV-240. Hole placement support selection roles
+
+**Question.** Which surface selection identifies the entry face when a hole's placement sketch has multiple surface selections?
+
+**Known.** A `moHoleWzd_c` feature holds placement and profile sketches. Surface selections retain an owning feature reference, component-path entries and producer references. A single selection owned by the placement sketch supplies a candidate start face. The profile sketch supplies the bore shape. The decoder charges `design.hole-start-assumed` for the placement-support reading and `design.operand-native` when the candidate retains a native path.
+
+**Need.** Save a hole on a planar face with one placement point, then add an external face reference to the placement sketch. Compare the selection records and their roles. Repeat with a simple Hole and with a Hole Wizard hole on an offset datum plane.
+
+### EV-190. Linked sub-assembly storage
+
+**Question.** Which neutral storage form can retain the link to an unread sub-assembly and the child instances recorded by its parent?
+
+**Known.** The component instance tree joins `swModel/swFileRef` to `swFile/id`. `swFile/swPath` holds the document path and `swModel/swConfigurationName` holds its configuration. The model can own `swReference` children. The decoder retains the link in `native.sldprt/assembly_links`, keyed by product definition identity (`sldprt.md` §11.1). Neutral `Embedded` storage retains the child occurrences. One `assembly.document-link-native` loss reports the storage gap for all linked definitions. A sub-assembly without a readable path gets one `assembly.document-link-unread` loss. The root model and virtual component models get no link. Neutral `External` storage forbids child occurrences.
+
+**Need.** Save an assembly with two instances of a linked sub-assembly in different configurations. Change one configuration and compare the model links and child references. Define neutral storage that retains both without stating that the linked document was read.

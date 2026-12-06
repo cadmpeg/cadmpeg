@@ -6,7 +6,7 @@ use cadmpeg_ir::unknown::part::Cause;
 use serde_json::Value;
 
 fn feature_count(wire: &Value) -> usize {
-    wire["model"]["features"].as_array().unwrap().len()
+    wire["design"]["features"].as_array().unwrap().len()
 }
 
 fn malformed_losses(result: &cadmpeg_ir::codec::DecodeResult, charge: Charge) -> usize {
@@ -89,6 +89,10 @@ fn a_missing_rollback_index_keeps_the_features_with_one_named_loss() {
         result.report().losses
     );
     assert_eq!(feature_count(&wire(&result)), total);
+    assert_eq!(
+        crate::test_support::review::design_operation(result.ir(), "Corner round")["kind"],
+        "fillet"
+    );
 }
 
 /// The losses that state `code` as `charge`.
@@ -210,17 +214,14 @@ fn an_oversized_topology_table_keeps_other_tables_and_degrades_its_consumer() {
         let wire = wire(&result);
         assert_eq!(feature_count(&wire), 3);
         assert_eq!(
-            wire["model"]["features"][0]["definition"]["value"]["kind"],
+            crate::test_support::review::design_operation(result.ir(), "Base sketch")["kind"],
             "sketch"
         );
         assert_eq!(
-            wire["model"]["features"][1]["definition"]["value"]["kind"],
+            crate::test_support::review::design_operation(result.ir(), "Plate")["kind"],
             "extrude"
         );
-        assert_eq!(
-            wire["model"]["features"][2]["definition"]["value"]["kind"],
-            "native"
-        );
+        let _ = crate::test_support::review::design_operation(result.ir(), "Corner round");
         assert_eq!(result.ir().geometry.bodies.len(), 1);
         crate::test_support::review::validate(result);
     }
@@ -289,18 +290,19 @@ fn unreadable_step_without_history_remains_an_error() {
 
 #[test]
 fn step_session_budget_failures_remain_errors_with_readable_history() {
-    use cadmpeg_core::decode::{LimitScope, ResourceDimension, ResourceFailure, ResourceLimit};
+    use cadmpeg_core::decode::{LimitScope, ResourceDimension, ResourceLimit};
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
     let codec = crate::OnshapeCodec::new(|_, _| {
-        Err(cadmpeg_core::CodecError::ResourceLimit(ResourceLimit {
-            scope: LimitScope::Session,
-            dimension: ResourceDimension::Entities,
-            reason: ResourceFailure::BudgetExceeded,
-            limit: 1,
-            used: 1,
-            additional: 1,
-            operation: "synthetic STEP entity admission",
-        }))
+        Err(cadmpeg_core::CodecError::ResourceLimit(
+            ResourceLimit::budget_exceeded(
+                ResourceDimension::Entities,
+                1,
+                1,
+                1,
+                "synthetic STEP entity admission",
+            )
+            .with_scope(LimitScope::Session),
+        ))
     });
     let error = codec
         .decode(

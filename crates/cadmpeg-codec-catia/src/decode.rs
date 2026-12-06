@@ -295,7 +295,6 @@ fn finish_decode(
         &mut design_feature_transfer,
         &modeling_graph_scope,
     )?;
-    design_feature_transfer.write_arenas(&mut ir)?;
     let transferred_pmi_dimension_count = pmi::transfer_dimensions(
         ctx,
         &mut ir,
@@ -415,8 +414,7 @@ fn finish_decode(
             )),
         );
     }
-    let formula_transfer =
-        formula::transfer_parameters(ctx, &mut ir, &native, &modeling_graph_scope)?;
+    let formula_transfer = formula::transfer_parameters(ctx, &native, &modeling_graph_scope)?;
     let appearance_transfer = crate::appearance::transfer(
         ctx,
         &mut ir,
@@ -3423,14 +3421,6 @@ fn finish_decode(
             design_feature_transfer.operations.len(),
         ),
         (
-            crate::coverage::TRANSFERRED_FEATURE_PARENT_COUNT,
-            design_feature_transfer
-                .operations
-                .iter()
-                .filter(|record| record.owner.is_some())
-                .count(),
-        ),
-        (
             crate::coverage::TRANSFERRED_PARAMETER_COUNT,
             formula_transfer.parameters.len(),
         ),
@@ -3483,11 +3473,26 @@ fn finish_decode(
             transferred_pmi_dimension_count,
         );
     }
-    let untransferred_line_profile_count = native
-        .consolidated_line_profiles
-        .len()
-        .checked_sub(transferred_line_profile_count)
-        .map_or(0, |count| count);
+    let owned_bodies_complete = !ir.geometry.bodies.is_empty()
+        && ir.geometry.bodies.iter().all(|body| {
+            body.id.as_str().starts_with("catia:owned-patch:")
+                || body.id.as_str().starts_with("catia:owned-wire:")
+        })
+        && !report.losses.iter().any(|loss| {
+            matches!(
+                loss.code.local_code(),
+                "topology.b5-graph-unclosed" | "topology.owned-patch-subset"
+            )
+        });
+    let untransferred_line_profile_count = if owned_bodies_complete {
+        0
+    } else {
+        native
+            .consolidated_line_profiles
+            .len()
+            .checked_sub(transferred_line_profile_count)
+            .map_or(0, |count| count)
+    };
     if untransferred_line_profile_count > 0 {
         report.losses.push(
             (CatiaLossCode::GeometryLineProfileNotTransferred).note(format!(
@@ -3829,7 +3834,37 @@ fn decode_result(
     retained: (Annotations, Vec<UnknownRecord>, BTreeSet<ArenaClass>),
     given_up: Vec<GivenUpPart>,
 ) -> Result<Decoded, CodecError> {
-    let (annotations, unknowns, untyped) = retained;
+    let (mut annotations, unknowns, untyped) = retained;
+    // The BREP buffer is `MainDataStream` followed by `SurfacicReps`; a note
+    // that holds a record's position in it moves to the stream that holds the
+    // record, so the retained buffer starts at offset 0 of `MainDataStream`.
+    // Every other name is a decoder lane, not a stream of the file, so those
+    // notes are dropped; a record retained from the whole file has none.
+    let provenance = std::mem::take(&mut annotations.provenance);
+    let mut builder = cadmpeg_ir::AnnotationBuilder::resume(annotations);
+    if let (Some(main), Some(brep)) = (scan.main_data_stream(), scan.brep.as_ref()) {
+        let main_len = u64_from_index(main.len());
+        let brep_len = u64_from_index(brep.len());
+        for (key, note) in provenance {
+            if note.stream() != "catia:MainDataStream+SurfacicReps" {
+                continue;
+            }
+            let Some(offset) = note.offset.filter(|offset| *offset < brep_len) else {
+                continue;
+            };
+            let (name, offset) = if offset < main_len {
+                (cadmpeg_ir::stream_name!("catia:MainDataStream"), offset)
+            } else {
+                (
+                    cadmpeg_ir::stream_name!("catia:SurfacicReps"),
+                    offset - main_len,
+                )
+            };
+            let stream = cadmpeg_ir::annotations::StreamHandle::new(name);
+            builder.note(key, &stream, offset, note.tag.as_deref());
+        }
+    }
+    let annotations = builder.build();
     ir.state_root_definition(
         ctx,
         cadmpeg_ir::ids::ProductDefinitionId::compose(

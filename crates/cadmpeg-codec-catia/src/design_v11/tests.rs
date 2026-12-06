@@ -14,6 +14,7 @@ use cadmpeg_ir::design::ops::sketch::{SketchPlane, SketchRelation};
 use cadmpeg_ir::design::options::{Boolean, BooleanOp};
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::selection::{Anchor, MemberOrder, PickTarget, Picks, PrincipalEntity};
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::check::Check;
 use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::{CadIr, ReadOptions};
@@ -54,7 +55,7 @@ fn principal_plane_part(class: &str) -> Vec<u8> {
 }
 
 fn design_findings(result: &EditableDecodeResult) -> Vec<String> {
-    cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
+    cadmpeg_ir::validate_neutral(result.ir())
         .unwrap()
         .findings
         .iter()
@@ -87,7 +88,7 @@ fn a_part_with_parameters_states_one_scope_over_its_root_definition() {
         &DecodeOptions::default(),
     );
     let ir = result.ir();
-    assert_eq!(ir.model.parameters.len(), 2);
+    assert_eq!(ir.design.parameters.len(), 2);
     let [root] = ir.model.product_definitions.as_slice() else {
         panic!("one root definition");
     };
@@ -112,18 +113,11 @@ fn a_part_with_parameters_states_one_scope_over_its_root_definition() {
         .losses
         .iter()
         .any(|loss| loss.code == CatiaLossCode::HistoryFeaturesUnread.note("").code));
-    assert_eq!(
-        ir.design
-            .parameters
-            .iter()
-            .map(|parameter| (&parameter.id, &parameter.scope))
-            .collect::<Vec<_>>(),
-        ir.model
-            .parameters
-            .iter()
-            .map(|parameter| (&parameter.id, &root.id))
-            .collect::<Vec<_>>()
-    );
+    assert!(ir
+        .design
+        .parameters
+        .iter()
+        .all(|parameter| parameter.scope == root.id));
     assert!(ir.design.features.is_empty());
     assert!(ir.design.containers.is_empty());
     assert_eq!(design_findings(&result), Vec::<String>::new());
@@ -400,17 +394,14 @@ fn the_new_body_of_a_first_solid_feature_is_inferred() {
     ] {
         let result = part_listing(&[class, "Pad"]);
         let annotations = &result.source_fidelity().annotations;
-        let unresolved = cadmpeg_ir::validate::validate_neutral_with_annotations(
-            result.ir(),
-            annotations,
-            Vec::new(),
-        )
-        .unwrap()
-        .findings
-        .into_iter()
-        .filter(|finding| finding.check == Check::Annotations)
-        .map(|finding| finding.message)
-        .collect::<Vec<_>>();
+        let unresolved =
+            cadmpeg_ir::validate::validate_neutral_with_annotations(result.ir(), annotations)
+                .unwrap()
+                .findings
+                .into_iter()
+                .filter(|finding| finding.check == Check::Annotations)
+                .map(|finding| finding.message)
+                .collect::<Vec<_>>();
         assert_eq!(unresolved, Vec::<String>::new(), "{class}");
         let marks = result
             .ir()
@@ -1200,9 +1191,6 @@ fn a_tree_without_a_part_root_is_charged() {
 fn a_feature_no_read_set_lists_is_a_member_of_the_part_group() {
     let result = decode(principal_plane_part("xy-plane"), &DecodeOptions::default());
     let ir = result.ir();
-    let [legacy] = ir.model.features.as_slice() else {
-        panic!("one typed feature");
-    };
     assert_root_owns_every_body(ir);
     let [scope] = ir.design.scopes.as_slice() else {
         panic!("one design scope");
@@ -1219,14 +1207,13 @@ fn a_feature_no_read_set_lists_is_a_member_of_the_part_group() {
         panic!("one unordered group");
     };
     assert_eq!(*kind, UnorderedKind::Group);
-    assert_eq!(
-        members.iter().collect::<Vec<_>>(),
-        [&Member::Feature(legacy.id.clone())]
-    );
     let [feature] = ir.design.features.as_slice() else {
         panic!("one design feature");
     };
-    assert_eq!(feature.id, legacy.id);
+    assert_eq!(
+        members.iter().collect::<Vec<_>>(),
+        [&Member::Feature(feature.id.clone())]
+    );
     assert_eq!(
         origin_plane(&feature.definition.operation),
         (PrincipalEntity::XyPlane, Anchor::Current)
@@ -1234,7 +1221,7 @@ fn a_feature_no_read_set_lists_is_a_member_of_the_part_group() {
     assert!(feature.unstated.is_none());
     assert!(result.report().losses.iter().any(|loss| loss.code
         == CatiaLossCode::DesignFeaturesUngrouped.note("").code
-        && loss.message.contains(legacy.id.as_str())));
+        && loss.message.contains(feature.id.as_str())));
     assert_eq!(design_findings(&result), Vec::<String>::new());
     assert_design_survives_cadir(ir);
 }
@@ -1320,53 +1307,36 @@ fn a_tree_sketch_with_no_decoded_sketch_is_an_unresolved_sketch() {
 fn a_decoded_sketch_keeps_its_resolved_frame() {
     let result = decode(placed_sketch_catpart(), &DecodeOptions::default());
     let ir = result.ir();
-    let [legacy] = ir.model.sketches.as_slice() else {
-        panic!("one decoded sketch");
-    };
-    let (origin, normal, u_axis) = legacy.resolved_placement().unwrap();
     let [feature] = ir.design.features.as_slice() else {
         panic!("one design feature");
     };
-    assert_eq!(
-        feature.definition.operation,
-        FeatureOperation::Sketch(legacy.id.clone())
-    );
-    assert_eq!(feature.unstated, Some(Unstated::Members));
     let [sketch] = ir.design.sketches.as_slice() else {
         panic!("one design sketch");
     };
-    assert_eq!(sketch.id, legacy.id);
+    assert_eq!(
+        feature.definition.operation,
+        FeatureOperation::Sketch(sketch.id.clone())
+    );
+    assert_eq!(feature.unstated, Some(Unstated::Members));
     assert_eq!(sketch.owner, feature.id);
-    assert_eq!(sketch.native_ref, legacy.native_ref);
+    assert_eq!(sketch.native_ref, feature.native_ref);
     assert!(has_loss(
         &result,
         CatiaLossCode::DesignSketchEntitiesUnread,
-        legacy.id.as_str()
+        sketch.id.as_str()
     ));
     let plane = sketch_plane(sketch);
     assert!(plane.inputs.is_empty());
     let frame = plane.resolved.as_ref().unwrap();
-    let unit = |v: [f64; 3]| {
-        let length = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
-        v.map(|c| c / length)
-    };
-    let (u_axis, normal) = (u_axis.as_raw(), normal.as_raw());
-    let (x, z) = (
-        unit([u_axis.x, u_axis.y, u_axis.z]),
-        unit([normal.x, normal.y, normal.z]),
+    assert_eq!(*frame.origin.as_raw(), Point3::new(0.0, 0.0, 0.0));
+    assert_eq!(
+        [frame.x_axis, frame.y_axis, frame.z_axis].map(|axis| *axis.as_raw()),
+        [
+            Vector3::new(0.0, 1.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        ]
     );
-    let y = [
-        z[1] * x[2] - z[2] * x[1],
-        z[2] * x[0] - z[0] * x[2],
-        z[0] * x[1] - z[1] * x[0],
-    ];
-    assert_eq!(frame.origin, origin);
-    for (axis, expected) in [(&frame.x_axis, x), (&frame.y_axis, y), (&frame.z_axis, z)] {
-        let axis = axis.as_raw();
-        for (got, want) in [axis.x, axis.y, axis.z].into_iter().zip(expected) {
-            assert!((got - want).abs() < 1e-12, "{got} against {want}");
-        }
-    }
     assert_eq!(design_findings(&result), Vec::<String>::new());
     assert_design_survives_cadir(ir);
 }
@@ -1374,8 +1344,7 @@ fn a_decoded_sketch_keeps_its_resolved_frame() {
 /// A stored constraint is a `Native` relation `catia:<kind>` with one model
 /// operand. The operand's record is the pick's name. Each stored property
 /// is its own text option, and the operand's class and index are options
-/// beside that name (§6.1). A CADIR write states the arena constraint in
-/// part without its `definition` (§3.2).
+/// beside that name (§6.1).
 #[test]
 fn a_native_sketch_constraint_is_a_native_relation_of_its_sketch() {
     use cadmpeg_ir::design::dimension::Dimension;
@@ -1392,7 +1361,7 @@ fn a_native_sketch_constraint_is_a_native_relation_of_its_sketch() {
     let sketch = ir.design.sketches[0].id.clone();
     let feature = ir.design.sketches[0].owner.clone();
     let record = ConstraintRecord {
-        id: cadmpeg_ir::sketches::SketchConstraintId::mint(
+        id: cadmpeg_ir::design::ids::SketchConstraintId::mint(
             "catia:outer:sketch-constraint#0000000000-0000000009".to_owned(),
         )
         .unwrap(),
@@ -1411,29 +1380,27 @@ fn a_native_sketch_constraint_is_a_native_relation_of_its_sketch() {
         },
         native_ref: Some("catia:outer:entity-record#range".to_owned()),
     };
-    let (origin, normal, u_axis) = ir.model.sketches[0]
-        .resolved_placement()
-        .expect("a resolved sketch placement");
-    let native_ref = ir.design.sketches[0].native_ref.clone().unwrap();
+    let native_ref = ir.design.sketches[0]
+        .native_ref
+        .clone()
+        .unwrap()
+        .into_string();
     let operations = [Record {
         id: feature.clone(),
         native_ref: native_ref.clone(),
         ordinal: 0,
-        class: "Sketch".to_owned(),
         operation: Operation::Sketch(Box::new(SketchRecord {
             id: sketch.clone(),
             feature,
             native_ref,
             frame: Some(SketchFrame {
-                origin: *origin.as_raw(),
-                normal: *normal.as_raw(),
-                u_axis: *u_axis.as_raw(),
+                origin: Point3::new(0.0, 0.0, 0.0),
+                normal: Vector3::new(1.0, 0.0, 0.0),
+                u_axis: Vector3::new(0.0, 1.0, 0.0),
             }),
         })),
-        owner: None,
         parents: Vec::new(),
     }];
-    ir.model.sketch_constraints.push(record.arena());
     ir.design = cadmpeg_ir::document::Design::default();
     let mut losses = Vec::new();
     crate::test_support::with_service_context(|ctx| {
@@ -1458,7 +1425,10 @@ fn a_native_sketch_constraint_is_a_native_relation_of_its_sketch() {
     assert_eq!(constraint.sketch, sketch);
     assert!(constraint.active.is_none());
     assert_eq!(
-        constraint.native_ref.as_deref(),
+        constraint
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
         Some("catia:outer:entity-record#range")
     );
     let SketchRelation::Native {
@@ -1515,14 +1485,7 @@ fn a_native_sketch_constraint_is_a_native_relation_of_its_sketch() {
         panic!("an index option");
     };
     assert_eq!(*index, 3);
-    assert_eq!(
-        design_read_back(&ir),
-        [format!(
-            "the cadir write does not represent model arena `sketch_constraints`: \
-             1 record(s) stated in part: {} (definition)",
-            constraint.id.as_str()
-        )]
-    );
+    assert_design_survives_cadir(&ir);
 }
 
 /// An operand with neither a record nor an index is unread. Its class stays
@@ -1530,9 +1493,9 @@ fn a_native_sketch_constraint_is_a_native_relation_of_its_sketch() {
 #[test]
 fn an_operand_with_neither_record_nor_index_is_unread() {
     use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::ids::SketchConstraintId;
     use cadmpeg_ir::design::ops::sketch::Operand;
     use cadmpeg_ir::design::options::NativeOption;
-    use cadmpeg_ir::sketches::SketchConstraintId;
 
     use crate::sketch::record::{ConstraintOperand, ConstraintRecord};
 
@@ -1541,7 +1504,7 @@ fn an_operand_with_neither_record_nor_index_is_unread() {
             "catia:outer:sketch-constraint#0000000000-0000000009".to_owned(),
         )
         .unwrap(),
-        sketch: cadmpeg_ir::sketches::SketchId::mint(
+        sketch: cadmpeg_ir::design::ids::SketchId::mint(
             "catia:outer:sketch#0000000000-0000000001".to_owned(),
         )
         .unwrap(),
@@ -1592,9 +1555,8 @@ fn a_part_with_no_history_states_no_design_record() {
         &DecodeOptions::default(),
     );
     let ir = result.ir();
-    assert!(ir.model.features.is_empty());
-    assert!(ir.model.parameters.is_empty());
     assert!(ir.design.scopes.is_empty());
+    assert!(ir.design.features.is_empty());
     assert!(ir.design.parameters.is_empty());
     assert_root_owns_every_body(ir);
 }

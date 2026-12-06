@@ -78,10 +78,6 @@ pub(crate) enum SldprtLossCode {
     /// The imported-feature body streams of a configuration that is not
     /// active are not taken into its state.
     ConfigStateImportedBodiesNotTransferred,
-    /// A feature output on a body of a state that is not current, whose
-    /// feature no face name of that body in the state's evaluation names, is
-    /// not stated.
-    ConfigStateOutputsUnstated,
     /// Parameter lacks an evaluated scalar or a regenerable finite value.
     ParameterUnevaluated,
     /// Parameter records have empty, duplicate, or colliding names/ordinals.
@@ -157,8 +153,12 @@ pub(crate) enum SldprtLossCode {
     /// loops of the marker sketch that a sketch feature binds.
     SketchSecondReading,
     /// The marker sketch of a sketch feature stays unbound beside the
-    /// profile-stream circle bound to the feature.
+    /// profile-stream sketch bound to the feature.
     SketchMarkerReadingUnbound,
+    /// The marker sketch of a sketch feature stays unbound beside the
+    /// profile-stream sketch bound to the feature and is not read, because
+    /// one of its entities has no planar geometry.
+    SketchMarkerReadingDropped,
     /// A relation point marker whose record form reads a coordinate pair
     /// that holds a nonzero subnormal value gives no relation point.
     SketchPointCoordinatesSubnormal,
@@ -202,6 +202,8 @@ pub(crate) enum SldprtLossCode {
     SketchDimensionRepeated,
     /// Feature retains its native kind without a complete neutral operation.
     FeatureNativeKindRetained,
+    /// Thin revolve dimensions use the wall-length reading; wall controls remain native.
+    FeatureThinRevolveRetained,
     /// Native feature-input operation object does not bind uniquely to a feature.
     FeatureInputObjectUnbound,
     /// A solid-body transmit remains in its native feature-input or stock-body section.
@@ -219,6 +221,8 @@ pub(crate) enum SldprtLossCode {
     FeatureBlendMarkReferencesAssumed,
     /// Sweep path geometry keeps its native reference after an unreadable record.
     FeatureSweepPathRetained,
+    /// Sweep controls remain in the native feature record.
+    FeatureSweepOptionsRetained,
     /// Unframed spatial sweep path lines with an identifier trailer use their
     /// primary-point roster.
     FeatureSweepPathRosterAssumed,
@@ -494,6 +498,10 @@ pub(crate) enum SldprtLossCode {
     AssemblyEmbeddedDocumentsNotTransferred,
     /// An occurrence's exclusion from the bill of materials is not transferred.
     AssemblyBomExclusionNotTransferred,
+    /// A linked assembly keeps its document identity only in native records.
+    AssemblyDocumentLinkNative,
+    /// A linked assembly's document identity is not read.
+    AssemblyDocumentLinkUnread,
     /// Design features whose operation the decoder typed in its own records
     /// state their family without operands.
     DesignFeatureUnresolved,
@@ -502,8 +510,8 @@ pub(crate) enum SldprtLossCode {
     /// User datums state neither what they follow nor their geometry: the
     /// decoder reads neither from their records.
     DesignDatumUnresolved,
-    /// A feature folder whose members regeneration order does not keep in
-    /// one run is not stated.
+    /// A feature folder has no readable member run or its members do not
+    /// remain in one run in regeneration order.
     DesignFolderDropped,
     /// A stored producer falls outside the shared CADIR timeline position.
     DesignStateNameNative,
@@ -527,6 +535,9 @@ pub(crate) enum SldprtLossCode {
     /// bodies of its scope: a scope with no root container has no position
     /// for the stored state of a configuration that is not active.
     DesignConfigurationStateUnplaced,
+    /// A body outside the current state has no resolved configuration
+    /// evaluation and is retained as an unproduced scope body.
+    DesignConfigurationBodyUnplaced,
     /// Configurations that are not active state no suppression of their
     /// own: the decoder reads one suppression per feature, from the feature
     /// tree, which every configuration shares (DI-110).
@@ -535,6 +546,9 @@ pub(crate) enum SldprtLossCode {
     /// configuration states it. A part
     /// whose only lane is of such a configuration states its definitions.
     DesignConfigurationDefinitionUnstated,
+    /// A body's last modifying feature (`LAST_BODY_MODIFYING_FEATURE_ID`),
+    /// which no name of the body's faces states, is not stated.
+    DesignBodyModifierUnstated,
     /// A configuration parameter sample lacks a stated expression or identity.
     DesignConfigurationParameterUnread,
     /// Features under a feature-tree node outside the timeline (the
@@ -583,6 +597,8 @@ pub(crate) enum SldprtLossCode {
     DesignOperandUnread,
     /// Operands that a feature picks by a native name alone.
     DesignOperandNative,
+    /// Hole starts read from the sole surface selection of the placement sketch.
+    DesignHoleStartAssumed,
     /// Typed extrudes whose sketch holds no profile curve, so their `Sketch`
     /// pick takes no region.
     DesignExtrudeSketchEmpty,
@@ -641,9 +657,6 @@ pub(crate) enum SldprtLossCode {
     /// u-axis of their angular frame; offset planes on them can store
     /// another u-axis for it (open item DI-82).
     DesignDatumPlaneAxisAngled,
-    /// Circular patterns whose angle is no full turn: it is read as the angle
-    /// between neighbours.
-    DesignPatternAngleAssumed,
 }
 }
 
@@ -667,7 +680,6 @@ impl SldprtLossCode {
             Self::ConfigStateImportedBodiesNotTransferred => {
                 "config.state-imported-bodies-not-transferred"
             }
-            Self::ConfigStateOutputsUnstated => "config.state-outputs-unstated",
             Self::ParameterUnevaluated => "parameter.unevaluated",
             Self::ParameterAmbiguousIdentity => "parameter.ambiguous-identity",
             Self::PmiDimensionUnbound => "pmi.dimension-unbound",
@@ -707,6 +719,7 @@ impl SldprtLossCode {
             Self::SketchMarkerRecordUnread => "sketch.marker-record-unread",
             Self::SketchSecondReading => "sketch.second-reading",
             Self::SketchMarkerReadingUnbound => "sketch.marker-reading-unbound",
+            Self::SketchMarkerReadingDropped => "sketch.marker-reading-dropped",
             Self::SketchPointCoordinatesSubnormal => "sketch.point-coordinates-subnormal",
             Self::SketchRelationPointPlaceUnsettled => "sketch.relation-point-place-unsettled",
             Self::SketchPlaneBindingAssumed => "sketch.plane-binding-assumed",
@@ -717,12 +730,14 @@ impl SldprtLossCode {
             Self::SketchDimensionClassUnknown => "sketch.dimension-class-unknown",
             Self::SketchDimensionRepeated => "sketch.dimension-repeated",
             Self::FeatureNativeKindRetained => "feature.native-kind-retained",
+            Self::FeatureThinRevolveRetained => "feature.thin-revolve-retained",
             Self::FeatureInputObjectUnbound => "feature.input-object-unbound",
             Self::FeatureInputSolidBodyRetained => "feature.input-solid-body-retained",
             Self::FeatureInputArchiveWalkStopped => "feature.input-archive-walk-stopped",
             Self::FeatureBlendEdgeGeneratorUnstated => "feature.blend-edge-generator-unstated",
             Self::FeatureBlendMarkReferencesAssumed => "feature.blend-mark-references-assumed",
             Self::FeatureSweepPathRetained => "feature.sweep-path-retained",
+            Self::FeatureSweepOptionsRetained => "feature.sweep-options-retained",
             Self::FeatureSweepPathRosterAssumed => "feature.sweep-path-roster-assumed",
             Self::FeatureSweepPathHeaderAssumed => "feature.sweep-path-header-assumed",
             Self::FeatureSweepMergeAssumed => "feature.sweep-merge-assumed",
@@ -863,6 +878,8 @@ impl SldprtLossCode {
                 "assembly.embedded-documents-not-transferred"
             }
             Self::AssemblyBomExclusionNotTransferred => "assembly.bom-exclusion-not-transferred",
+            Self::AssemblyDocumentLinkNative => "assembly.document-link-native",
+            Self::AssemblyDocumentLinkUnread => "assembly.document-link-unread",
             Self::DesignFeatureUnresolved => "design.feature-unresolved",
             Self::DesignNativeValueOmitted => "design.native-value-omitted",
             Self::DesignDatumUnresolved => "design.datum-unresolved",
@@ -873,8 +890,10 @@ impl SldprtLossCode {
             Self::DesignParameterOwnerOutsideTimeline => "design.parameter-owner-outside-timeline",
             Self::DesignConfigurationActiveUnread => "design.configuration-active-unread",
             Self::DesignConfigurationStateUnplaced => "design.configuration-state-unplaced",
+            Self::DesignConfigurationBodyUnplaced => "design.configuration-body-unplaced",
             Self::DesignConfigurationSuppressionUnread => "design.configuration-suppression-unread",
             Self::DesignConfigurationParameterUnread => "design.configuration-parameter-unread",
+            Self::DesignBodyModifierUnstated => "design.body-modifier-unstated",
             Self::DesignConfigurationDefinitionUnstated => {
                 "design.configuration-definition-unstated"
             }
@@ -893,6 +912,7 @@ impl SldprtLossCode {
             Self::DesignExtrudeThroughNextUnmapped => "design.extrude-through-next-unmapped",
             Self::DesignOperandUnread => "design.operand-unread",
             Self::DesignOperandNative => "design.operand-native",
+            Self::DesignHoleStartAssumed => "design.hole-start-assumed",
             Self::DesignExtrudeSketchEmpty => "design.extrude-sketch-empty",
             Self::DesignExtrudeProfileUnchecked => "design.extrude-profile-unchecked",
             Self::DesignRevolveAxisLineInferred => "design.revolve-axis-line-inferred",
@@ -902,7 +922,6 @@ impl SldprtLossCode {
             Self::DesignRevolveSenseAssumed => "design.revolve-sense-assumed",
             Self::DesignDatumPlaneAxisConstructed => "design.datum-plane-axis-constructed",
             Self::DesignDatumPlaneAxisAngled => "design.datum-plane-axis-angled",
-            Self::DesignPatternAngleAssumed => "design.pattern-angle-assumed",
             Self::DesignSketchDimensionCircle => "design.sketch-dimension-circle",
             Self::DesignSketchLocusUnplaced => "design.sketch-locus-unplaced",
             Self::DesignSketchLocusAmbiguous => "design.sketch-locus-ambiguous",
@@ -976,7 +995,6 @@ impl SldprtLossCode {
             | Self::ConfigStateNotStored
             | Self::ConfigStatePresentationUnstated
             | Self::ConfigStateImportedBodiesNotTransferred
-            | Self::ConfigStateOutputsUnstated
             | Self::ParameterUnevaluated
             | Self::ParameterAmbiguousIdentity
             | Self::PmiDimensionUnbound
@@ -1001,6 +1019,7 @@ impl SldprtLossCode {
             | Self::SketchArcRecordConflict
             | Self::SketchMarkerRecordUnread
             | Self::SketchMarkerReadingUnbound
+            | Self::SketchMarkerReadingDropped
             | Self::SketchPointCoordinatesSubnormal
             | Self::SketchRelationPointPlaceUnsettled
             | Self::SketchPointRecordIndexBasisAssumed
@@ -1013,11 +1032,13 @@ impl SldprtLossCode {
             | Self::SketchDimensionClassUnknown
             | Self::SketchRelationMultiplyProjected
             | Self::FeatureNativeKindRetained
+            | Self::FeatureThinRevolveRetained
             | Self::FeatureInputSolidBodyRetained
             | Self::FeatureInputObjectUnbound
             | Self::FeatureInputArchiveWalkStopped
             | Self::FeatureBlendEdgeGeneratorUnstated
             | Self::FeatureBlendMarkReferencesAssumed
+            | Self::FeatureSweepOptionsRetained
             | Self::FeatureSweepPathRetained
             | Self::FeatureSweepPathRosterAssumed
             | Self::FeatureSweepPathHeaderAssumed
@@ -1087,6 +1108,7 @@ impl SldprtLossCode {
             | Self::AssemblyMateFlipAssumed
             | Self::AssemblyVirtualComponentsNotTransferred
             | Self::AssemblyEmbeddedDocumentsNotTransferred
+            | Self::AssemblyDocumentLinkUnread
             | Self::DesignFolderDropped
             | Self::DesignStateNameNative
             | Self::DesignParameterDisplayRounded
@@ -1094,8 +1116,10 @@ impl SldprtLossCode {
             | Self::DesignParameterOwnerOutsideTimeline
             | Self::DesignConfigurationActiveUnread
             | Self::DesignConfigurationStateUnplaced
+            | Self::DesignConfigurationBodyUnplaced
             | Self::DesignConfigurationSuppressionUnread
             | Self::DesignConfigurationDefinitionUnstated
+            | Self::DesignBodyModifierUnstated
             | Self::DesignConfigurationParameterUnread
             | Self::DesignFeatureOutsideTimeline
             | Self::DesignParameterReferenceUnbound
@@ -1112,6 +1136,7 @@ impl SldprtLossCode {
             | Self::DesignExtrudeThroughNextUnmapped
             | Self::DesignOperandUnread
             | Self::DesignOperandNative
+            | Self::DesignHoleStartAssumed
             | Self::DesignFeatureUnresolved
             | Self::DesignNativeValueOmitted
             | Self::DesignDatumUnresolved
@@ -1127,13 +1152,13 @@ impl SldprtLossCode {
             | Self::DesignRevolveProfileDiffers
             | Self::DesignRevolveSenseAssumed
             | Self::DesignDatumPlaneAxisConstructed
-            | Self::DesignDatumPlaneAxisAngled
-            | Self::DesignPatternAngleAssumed => Severity::Warning,
+            | Self::DesignDatumPlaneAxisAngled => Severity::Warning,
             Self::AssemblyStructureNotTransferred => Severity::Blocking,
             Self::AssemblyPlacementUnresolved => Severity::Error,
             Self::AssemblyComponentsExternal
             | Self::AssemblySuppressedComponentsOmitted
             | Self::AssemblyConfigurationsNotTransferred
+            | Self::AssemblyDocumentLinkNative
             | Self::AssemblyBomExclusionNotTransferred
             | Self::SketchSecondReading
             | Self::SketchDimensionRepeated
@@ -1205,9 +1230,9 @@ impl SldprtLossCode {
             Self::MetadataMassPropertiesNotCompared => LossTaxonomy::AttributesNotTransferred,
             Self::AssemblyComponentsExternal
             | Self::AssemblyVirtualComponentsNotTransferred
-            | Self::AssemblyEmbeddedDocumentsNotTransferred => {
-                LossTaxonomy::AssemblyComponentsExternal
-            }
+            | Self::AssemblyEmbeddedDocumentsNotTransferred
+            | Self::AssemblyDocumentLinkNative
+            | Self::AssemblyDocumentLinkUnread => LossTaxonomy::AssemblyComponentsExternal,
             Self::AssemblyStructureNotTransferred
             | Self::AssemblyMatesNotTransferred
             | Self::AssemblyMateUnread
@@ -1229,11 +1254,13 @@ impl SldprtLossCode {
             | Self::DesignConfigurationStateUnplaced
             | Self::DesignConfigurationSuppressionUnread
             | Self::DesignConfigurationDefinitionUnstated
+            | Self::DesignBodyModifierUnstated
             | Self::DesignConfigurationParameterUnread
             | Self::DesignFeatureOutsideTimeline
             | Self::DesignNativeValueOmitted
             | Self::DesignParameterReferenceUnbound => LossTaxonomy::ParametricRecordOmitted,
-            Self::DesignParameterDisplayRounded
+            Self::DesignConfigurationBodyUnplaced
+            | Self::DesignParameterDisplayRounded
             | Self::DesignParameterValueUnread
             | Self::DesignExtrudeDepthAssumed
             | Self::DesignParameterClassAssumed
@@ -1246,6 +1273,7 @@ impl SldprtLossCode {
             | Self::DesignExtrudeThroughNextUnmapped
             | Self::DesignOperandUnread
             | Self::DesignOperandNative
+            | Self::DesignHoleStartAssumed
             | Self::DesignExtrudeSketchEmpty
             | Self::DesignExtrudeProfileUnchecked
             | Self::DesignSketchDimensionCircle
@@ -1261,8 +1289,7 @@ impl SldprtLossCode {
             | Self::DesignRevolveProfileUnchecked
             | Self::DesignRevolveSenseAssumed
             | Self::DesignDatumPlaneAxisConstructed
-            | Self::DesignDatumPlaneAxisAngled
-            | Self::DesignPatternAngleAssumed => LossTaxonomy::DecodeDiagnostic,
+            | Self::DesignDatumPlaneAxisAngled => LossTaxonomy::DecodeDiagnostic,
             Self::TopologyBodyHierarchyDerived => LossTaxonomy::TopologyGaugeSubstituted,
             Self::TopologyOwnershipWithheld
             | Self::TopologyShellRoleUnstated
@@ -1333,7 +1360,6 @@ impl SldprtLossCode {
             | Self::ConfigStateNotStored
             | Self::ConfigStatePresentationUnstated
             | Self::ConfigStateImportedBodiesNotTransferred
-            | Self::ConfigStateOutputsUnstated
             | Self::ParameterUnevaluated
             | Self::ParameterAmbiguousIdentity
             | Self::PmiDimensionUnbound
@@ -1349,6 +1375,7 @@ impl SldprtLossCode {
             | Self::SketchMarkerRecordUnread
             | Self::SketchSecondReading
             | Self::SketchMarkerReadingUnbound
+            | Self::SketchMarkerReadingDropped
             | Self::SketchPointCoordinatesSubnormal
             | Self::SketchRelationPointPlaceUnsettled
             | Self::SketchPointRecordIndexBasisAssumed
@@ -1362,11 +1389,13 @@ impl SldprtLossCode {
             | Self::SketchDimensionRepeated
             | Self::SketchRelationMultiplyProjected
             | Self::FeatureNativeKindRetained
+            | Self::FeatureThinRevolveRetained
             | Self::FeatureInputSolidBodyRetained
             | Self::FeatureInputObjectUnbound
             | Self::FeatureInputArchiveWalkStopped
             | Self::FeatureBlendEdgeGeneratorUnstated
             | Self::FeatureBlendMarkReferencesAssumed
+            | Self::FeatureSweepOptionsRetained
             | Self::FeatureSweepPathRetained
             | Self::FeatureSweepPathRosterAssumed
             | Self::FeatureSweepPathHeaderAssumed
@@ -1582,7 +1611,6 @@ mod tests {
                 "config.state-not-stored",
                 "config.state-presentation-unstated",
                 "config.state-imported-bodies-not-transferred",
-                "config.state-outputs-unstated",
                 "parameter.unevaluated",
                 "parameter.ambiguous-identity",
                 "pmi.dimension-unbound",
@@ -1613,6 +1641,7 @@ mod tests {
                 "sketch.marker-record-unread",
                 "sketch.second-reading",
                 "sketch.marker-reading-unbound",
+                "sketch.marker-reading-dropped",
                 "sketch.point-coordinates-subnormal",
                 "sketch.relation-point-place-unsettled",
                 "sketch.plane-binding-assumed",
@@ -1626,12 +1655,14 @@ mod tests {
                 "sketch.dimension-class-unknown",
                 "sketch.dimension-repeated",
                 "feature.native-kind-retained",
+                "feature.thin-revolve-retained",
                 "feature.input-object-unbound",
                 "feature.input-solid-body-retained",
                 "feature.input-archive-walk-stopped",
                 "feature.blend-edge-generator-unstated",
                 "feature.blend-mark-references-assumed",
                 "feature.sweep-path-retained",
+                "feature.sweep-options-retained",
                 "feature.sweep-path-roster-assumed",
                 "feature.sweep-path-header-assumed",
                 "feature.sweep-merge-assumed",
@@ -1740,6 +1771,8 @@ mod tests {
                 "assembly.configurations-not-transferred",
                 "assembly.embedded-documents-not-transferred",
                 "assembly.bom-exclusion-not-transferred",
+                "assembly.document-link-native",
+                "assembly.document-link-unread",
                 "design.feature-unresolved",
                 "design.native-value-omitted",
                 "design.datum-unresolved",
@@ -1750,8 +1783,10 @@ mod tests {
                 "design.parameter-owner-outside-timeline",
                 "design.configuration-active-unread",
                 "design.configuration-state-unplaced",
+                "design.configuration-body-unplaced",
                 "design.configuration-suppression-unread",
                 "design.configuration-definition-unstated",
+                "design.body-modifier-unstated",
                 "design.configuration-parameter-unread",
                 "design.feature-outside-timeline",
                 "design.parameter-reference-unbound",
@@ -1768,6 +1803,7 @@ mod tests {
                 "design.extrude-through-next-unmapped",
                 "design.operand-unread",
                 "design.operand-native",
+                "design.hole-start-assumed",
                 "design.extrude-sketch-empty",
                 "design.extrude-profile-unchecked",
                 "design.sketch-dimension-circle",
@@ -1784,7 +1820,6 @@ mod tests {
                 "design.revolve-sense-assumed",
                 "design.datum-plane-axis-constructed",
                 "design.datum-plane-axis-angled",
-                "design.pattern-angle-assumed",
             ]
         );
     }

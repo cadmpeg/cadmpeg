@@ -5,22 +5,22 @@ use std::collections::BTreeMap;
 
 use cadmpeg_ir::design::construction::{kinds, AxisValue, Construction};
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Planar, PlanarCurve, SketchEntity};
 use cadmpeg_ir::design::ops::swept::Revolve;
-use cadmpeg_ir::design::options::NativeOptions;
+use cadmpeg_ir::design::options::{Boolean, NativeOptions, SolidOutput};
 use cadmpeg_ir::design::selection::PickTarget;
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveAngle};
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 use super::super::swept::Context;
 use super::super::typed::{listed, named, profile_differs, profile_unchecked};
 use super::picks::coincident;
 use super::sizes::ANGLE;
-use super::swept::Profiles;
+use super::swept::{source_boolean, Profiles, SourceBoolean};
 use super::Reader;
 use crate::brep::graph::LINEAR_RESOLUTION_MM;
 use crate::loss::SldprtLossCode;
@@ -141,37 +141,91 @@ pub(super) fn revolve(mut reader: Reader<'_>) -> FeatureOperation {
     let input = objects.revolutions.inputs.get(&record.id);
     let stored = input.and_then(RevolutionInput::turned_axis);
     let sensed = stored.is_some() && input.is_some_and(|input| input.sense.is_some());
-    let profile = context.read.profile(record);
-    let sketch = profile.and_then(|profile| reader.sketch_of(profile));
-    let solid = !reader.thin();
-    let picks = sketch
-        .as_ref()
-        .and_then(|sketch| reader.profile(sketch, solid, |out| &mut out.revolves.profiles));
+    let profile = reader.profile_record();
+    let sketch = reader.profile_sketch();
     let derived = match (&stored, profile, &sketch) {
         (None, Some(profile), Some(sketch)) => reader.derived_axis(profile, sketch),
         _ => None,
     };
+    let solid = !reader.thin();
+    let picks = sketch
+        .as_ref()
+        .and_then(|sketch| reader.profile(sketch, solid, |out| &mut out.revolves.profiles))
+        .or_else(|| reader.profile_feature());
     let axis = reader.axis(
         stored.as_ref().or(derived.as_ref()),
         stored.is_some(),
         sketch.as_ref(),
     );
-    let span = reader.turn(sensed);
+    let two_sided = record
+        .properties
+        .get("EndCondition")
+        .is_some_and(|condition| condition.eq_ignore_ascii_case("TwoSided"));
+    let has_second =
+        record.parameters.contains_key("Angle2") || record.parameters.contains_key("D2");
+    let symmetric = record
+        .properties
+        .get("EndCondition")
+        .is_some_and(|condition| condition.eq_ignore_ascii_case("Symmetric"));
+    let span = if symmetric {
+        reader.unread("the symmetric extent of a revolve");
+        None
+    } else if two_sided && sensed {
+        let second = reader
+            .named_size("Angle2", &ANGLE, |value| {
+                PositiveAngle::new(value).map(Angle::from)
+            })
+            .or_else(|| {
+                reader.named_size("D2", &ANGLE, |value| {
+                    PositiveAngle::new(value).map(Angle::from)
+                })
+            });
+        if second.is_none() {
+            reader.unread("the second direction of a revolve");
+        }
+        let end = if record.parameters.contains_key("Angle") || record.parameters.contains_key("D1")
+        {
+            match reader.turn(sensed) {
+                Some(Span::Between { end, .. }) => end,
+                _ => Box::new(Limit::Unread),
+            }
+        } else {
+            reader.unread("the angle of a revolve");
+            Box::new(Limit::Unread)
+        };
+        Some(Span::Between {
+            start: Box::new(second.map_or(Limit::Unread, Limit::Amount)),
+            end,
+        })
+    } else if two_sided || has_second {
+        reader.unread("the second direction of a revolve");
+        None
+    } else {
+        reader.turn(sensed)
+    };
     let adds = record.input_class.as_deref() == Some("moRevolution_c");
-    let op = objects.operations.get(&record.id);
+    let source_op = source_boolean(record);
+    let output = match source_op {
+        Some(SourceBoolean::NewBody) => SolidOutput {
+            body: reader.form(false),
+            boolean: Some(Boolean::NewBody),
+        },
+        Some(SourceBoolean::Apply(op)) => reader.output(false, Some(&op), adds),
+        None => reader.output(false, objects.operations.get(&record.id), adds),
+    };
     FeatureOperation::Revolve(Box::new(Revolve {
         profile: picks.unwrap_or_else(|| reader.unread_picks("the profile of a revolve")),
         loops: None,
         axis: Some(axis.unwrap_or_else(|| reader.unread_construction("the axis of a revolve"))),
         span,
         fit: None,
-        output: reader.output(false, op, adds),
+        output,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     }))
 }
 
-fn full_turn(angle: Option<PositiveAngle>) -> bool {
+pub(in crate::design_v11) fn full_turn(angle: Option<PositiveAngle>) -> bool {
     angle.is_some_and(|angle| (angle.get() - std::f64::consts::TAU).abs() <= EPS_REVOLVE_ANGLE_RAD)
 }
 

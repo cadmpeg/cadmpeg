@@ -2,9 +2,10 @@
 //! Read and write ZIP-packaged `FreeCAD` `.FCStd` documents.
 //!
 //! [`FcstdCodec`] implements [`cadmpeg_ir::codec::Codec`] and
-//! [`cadmpeg_ir::codec::write::Encoder`]. Retained writes preserve
-//! unedited persistence records and named side entries. Other target bands and
-//! edits without a lossless serializer are rejected explicitly.
+//! [`cadmpeg_ir::codec::write::Encoder`]. Decode reads `Document.xml` and side
+//! entries for schemas 2, 3, and 4 into [`CadIr`]. Retained writes patch
+//! `Document.xml` and repack side entries deterministically while keeping
+//! unedited XML records and named side entries intact.
 //!
 //! <!-- generated: capability fcstd -->
 //! Support: L5 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#freecad-fcstd)).
@@ -828,7 +829,6 @@ impl CodecBackend for FcstdCodec {
         });
         let mut source_fidelity = cadmpeg_ir::SourceFidelity::for_root(root);
         let mut geometry_transferred = false;
-        let mut arena_read = None;
         let mut design_native_losses = Vec::new();
         let mut gui_losses = Vec::new();
         let mut transfer_losses = Vec::new();
@@ -1004,7 +1004,6 @@ impl CodecBackend for FcstdCodec {
                 design::intermediate_payloads(&graph.objects, &graph.properties, &shape_payloads);
             let mut stored_sketches = design::v11::sketches::StoredSketches::default();
             let mut read_features = Vec::new();
-            let mut arena_copies = design::arenas::Copies::default();
             let mut read = design::FileParameters {
                 parameters: Vec::new(),
                 sheets: Vec::new(),
@@ -1017,7 +1016,6 @@ impl CodecBackend for FcstdCodec {
                     parameters: stated,
                     features,
                     native_losses,
-                    copies,
                 } = design::transfer(
                     ctx,
                     &ir,
@@ -1047,7 +1045,6 @@ impl CodecBackend for FcstdCodec {
                         .map(|intermediate| crate::native::id_key(&intermediate.payload.id))
                         .collect(),
                 );
-                arena_copies = copies;
             }
             let measurements = drawing_content::transfer(
                 ctx,
@@ -1211,6 +1208,9 @@ impl CodecBackend for FcstdCodec {
                 &graph.properties,
                 &mut transfer_losses,
             )?;
+            if ctx.depth() >= DecodeDepth::Design {
+                design::v11::omissions::charge(&ir, &read_features, &mut transfer_losses);
+            }
             // A persistent name binds the record of the current model it names;
             // the records of other states are not bound.
             let stated = design::v11::states::record_ids(&ir.geometry)
@@ -1298,13 +1298,6 @@ impl CodecBackend for FcstdCodec {
             ir.native
                 .namespace_mut(cadmpeg_ir::codec_id!("fcstd"))
                 .set_arena(ctx, "element_maps", &element_maps)?;
-            arena_read = Some(design::arenas::Read {
-                graph,
-                parameters: read,
-                features: read_features,
-                sketches: stored_sketches,
-                copies: arena_copies,
-            });
         } else if decode_document {
             let entry_records = container::entry_records(ctx, &scan, &[])?;
             let logical_ledger = container::opaque_ledger(&entry_records)?;
@@ -1370,18 +1363,14 @@ impl CodecBackend for FcstdCodec {
                 digest,
             );
         }
-        if let Some(read) = &arena_read {
-            design::arenas::fill(ctx, read, &mut ir)?;
-        }
-        let mut body = DecodeBody {
-            transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(
+        let mut body = {
+            let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
                 ctx.depth(),
                 geometry_transferred,
-            ),
-            coverage: cadmpeg_ir::report::decode::Coverage::default(),
-            losses,
-            notes: summary_notes,
-            transfer_ledger: cadmpeg_ir::report::decode::TransferLedger::default(),
+            ));
+            body.losses = losses;
+            body.notes = summary_notes;
+            body
         };
         if design_beyond_depth {
             body.source_holds(cadmpeg_core::decode::ArenaClass::Design);

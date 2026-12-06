@@ -17,8 +17,8 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
-use cadmpeg_ir::design::options::NativeOptions;
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::options::{BodyForm, NativeOptions};
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
@@ -83,6 +83,7 @@ pub(super) struct Source<'a> {
     quantities: BTreeMap<&'static str, f64>,
     pub(super) legacy: Option<Legacy>,
     pub(super) parameters: Vec<Parameter>,
+    pub(super) dependencies: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 /// The feature records of a Part Studio, in history order.
@@ -94,6 +95,16 @@ pub(super) struct Sources<'a> {
 }
 
 impl<'a> Source<'a> {
+    fn producer(&self, key: &str, selected: &str) -> Option<FeatureId> {
+        let owners = self.dependencies.get(key)?;
+        let value = owners.get(selected).or_else(|| {
+            let mut values = owners.values();
+            let first = values.next()?;
+            values.all(|other| other == first).then_some(first)
+        })?;
+        FeatureId::mint(super::id("feature", value)).ok()
+    }
+
     pub(super) fn read(
         id: String,
         name: &str,
@@ -114,6 +125,7 @@ impl<'a> Source<'a> {
             quantities: BTreeMap::new(),
             legacy: None,
             parameters: Vec::new(),
+            dependencies: BTreeMap::new(),
         };
         for &(key, _, dimension) in quantity_roles(record) {
             let Ok(row) = features::parameter(record, key) else {
@@ -152,6 +164,11 @@ impl<'a> Source<'a> {
                         | "shell"
                         | "hole"
                         | "booleanBodies"
+                        | "offsetSurface"
+                        | "extendSurface"
+                        | "fill"
+                        | "boundarySurface"
+                        | "ruledSurface"
                 )
             )
     }
@@ -298,6 +315,8 @@ fn quantity_roles(record: &Value) -> &'static [QuantityRole] {
             ("tipAngle", "TipAngle", Angle),
         ],
         Some("shell") => &[("thickness", "Thickness", Length)],
+        Some("offsetSurface") => &[("offset", "OffsetDistance", Length)],
+        Some("extendSurface") => &[("extendDistance", "ExtendDistance", Length)],
         Some("sweep") => &[
             ("angle", "TwistAngle", Angle),
             ("turns", "TwistTurns", Scalar),
@@ -383,7 +402,7 @@ impl Source<'_> {
 
     pub(super) fn prepare_quantities(&mut self, history: &History) -> Reading<()> {
         let native = super::text(self.record, "featureId")?;
-        let owner = parameter::owner(native)?;
+        parameter::owner(native)?;
         for &(key, role, dimension) in quantity_roles(self.record) {
             if features::parameter(self.record, key).is_err() || !self.quantity_active(key) {
                 continue;
@@ -398,15 +417,9 @@ impl Source<'_> {
                 } else {
                     role
                 };
-            if let Some(parameter) = features::formula(
-                self.record,
-                self.ordinal,
-                key,
-                role,
-                dimension,
-                history,
-                history.owned(Some(&owner)),
-            )? {
+            if let Some(parameter) =
+                features::formula(self.record, self.ordinal, key, role, dimension, history)?
+            {
                 self.parameters.push(parameter);
             }
         }
@@ -446,7 +459,7 @@ pub(super) fn project(
     let malformed = |reason: String| CodecError::malformed(reason);
     super::reserve_history(&mut ir.design.features, sources.features.len())
         .map_err(CodecError::from)?;
-    let sketched = sketches::project(ctx, ir, inputs)?;
+    let sketched = sketches::project(ctx, ir, inputs, sources)?;
     for (constraint, reason) in &sketched.native {
         note(
             notes,
@@ -468,7 +481,7 @@ pub(super) fn project(
         .iter()
         .map(|entity| (entity.id.as_str(), entity.sketch.as_str()))
         .collect();
-    let owned: BTreeMap<(&str, &str), &cadmpeg_ir::features::ParameterId> = history
+    let owned: BTreeMap<(&str, &str), &cadmpeg_ir::design::ids::ParameterId> = history
         .parameters
         .iter()
         .chain(
@@ -511,6 +524,11 @@ pub(super) fn project(
                     ..
                 }),
             ) => source.states(operation, *control),
+            (Ok((FeatureOperation::Revolve(revolve), _)), Some(legacy))
+                if OnshapeLossCode::HistoryNotSupported.matches(&legacy.note) =>
+            {
+                matches!(revolve.output.body, Some(BodyForm::Sheet))
+            }
             _ => false,
         };
         if let Some(legacy) = legacy.filter(|_| !restated) {

@@ -2,13 +2,17 @@ use super::super::{
     classed_offset_plane_sources, legacy_offset_plane_face_alias, offset_plane_reference_source,
     select_reference_plane_frame_source, structured_offset_plane_sources,
 };
+use crate::classification::PrincipalPlane;
 use crate::records::{Feature, FeatureInputLane, FeatureInputName, FeatureSource, ObjectId};
 use crate::resolved_features::curves::{sketch_plane_frames, SketchPlaneUAxisSource};
 use crate::resolved_features::datums::{Datums, Plane};
-use cadmpeg_ir::features::{FeatureDefinition, FeatureId, FeatureOperation, PrincipalPlane};
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
 use std::collections::{BTreeMap, HashSet};
+
+const EPS_VALUE: f64 = 1.0e-9;
+const EPS_COORD: f64 = 1.0e-9;
 
 #[test]
 fn legacy_offset_plane_face_alias_requires_the_complete_nested_record() {
@@ -182,7 +186,8 @@ fn frame_only_offset_plane_reference_does_not_use_feature_order() {
 fn top_offset_plane_frame(
     stored: Option<(&str, &str)>,
 ) -> Option<crate::resolved_features::curves::SketchPlaneFrame> {
-    use cadmpeg_ir::features::Feature as NeutralFeature;
+    use crate::design_read::nodes::{Node, Plane as NodePlane, PlaneReference, Role};
+    use crate::history::literals::parse_vector3;
 
     let native = |id: &str, source: &str| Feature {
         id: id.into(),
@@ -201,50 +206,34 @@ fn top_offset_plane_frame(
         text: None,
         content: Vec::new(),
     };
-    let neutral = |id: &str, native_ref: &str, definition| NeutralFeature {
-        product_definition: None,
-        id: FeatureId::mint(id).expect("identity grammar"),
-        ordinal: 0,
+    let plane_id = FeatureId::mint("synthetic:test:id#plane").expect("identity grammar");
+    let node = |id, native_ref: &str, role| Node {
+        id,
         name: None,
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::new(
-            definition,
-            cadmpeg_ir::features::selections::DistinctMembers::try_from(Vec::new()).unwrap(),
-        ),
-        native_ref: Some(native_ref.into()),
+        suppressed: false,
+        native_ref: native_ref.into(),
+        role,
+        component: None,
+        references: Vec::new(),
+        repeats: None,
     };
-    let mut offset = neutral(
-        "synthetic:test:id#offset",
-        "offset-native",
-        FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-            reference: Some(cadmpeg_ir::features::datums::DatumPlaneReference::Feature {
-                feature: FeatureId::mint("synthetic:test:id#plane").expect("identity grammar"),
-            }),
-            distance: Length::new(3.0).unwrap(),
-        }),
-    );
-    if let Some((normal, u_axis)) = stored {
-        offset
-            .source_properties
-            .insert(cadmpeg_core::nonblank_literal!("Normal"), normal.into());
-        offset
-            .source_properties
-            .insert(cadmpeg_core::nonblank_literal!("UAxis"), u_axis.into());
-    }
     let features = vec![
-        neutral(
-            "synthetic:test:id#plane",
+        node(
+            plane_id.clone(),
             "plane-native",
-            FeatureDefinition::Operation(FeatureOperation::DatumPrincipalPlane {
-                plane: PrincipalPlane::Top,
+            Role::Plane(NodePlane::Principal(PrincipalPlane::Top)),
+        ),
+        node(
+            FeatureId::mint("synthetic:test:id#offset").expect("identity grammar"),
+            "offset-native",
+            Role::Plane(NodePlane::Offset {
+                reference: Some(PlaneReference::Feature(plane_id)),
+                distance: Length::new(3.0).unwrap(),
+                stored: stored.and_then(|(normal, u_axis)| {
+                    Some((parse_vector3(normal)?, parse_vector3(u_axis)?))
+                }),
             }),
         ),
-        offset,
     ];
     let history = crate::records::FeatureHistory {
         id: "history".into(),
@@ -255,12 +244,9 @@ fn top_offset_plane_frame(
         features: vec![native("plane-native", "3"), native("offset-native", "549")],
     };
 
-    sketch_plane_frames(
-        &crate::test_support::design_read::nodes(&features),
-        &[history],
-    )
-    .get(&549)
-    .copied()
+    sketch_plane_frames(&features, &[history])
+        .get(&549)
+        .copied()
 }
 
 fn top_offset_frame_with_u_axis(
@@ -440,11 +426,11 @@ fn offset_plane_takes_the_distance_its_d1_object_stores() {
         let lane = offset_plane_lane([0.001, 0.002, -0.012_345], Some(0.012_345));
         let (plane, distance) = stored_offset_plane(lane, display, Some(unit));
         let stored = plane.d1.unwrap().get();
-        assert!((stored - 12.345).abs() <= 1e-9, "{display}");
-        assert!((distance - 12.345).abs() <= 1e-9, "{display}");
+        assert!((stored - 12.345).abs() <= EPS_VALUE, "{display}");
+        assert!((distance - 12.345).abs() <= EPS_VALUE, "{display}");
         assert!(!plane.displayed);
         let (point, normal) = plane.head.unwrap();
-        assert!((point.z + 12.345).abs() <= 1e-9 && (point.x - 1.0).abs() <= 1e-9);
+        assert!((point.z + 12.345).abs() <= EPS_COORD && (point.x - 1.0).abs() <= EPS_COORD);
         assert_eq!(normal, Vector3::new(0.0, 0.0, 1.0));
     }
 }
@@ -456,8 +442,8 @@ fn offset_plane_without_a_stored_distance_reads_its_display_in_the_document_unit
     let lane = offset_plane_lane([0.0, 0.0, 0.0127], None);
     let (plane, distance) =
         stored_offset_plane(lane, "0.5", Some(cadmpeg_ir::design::units::UnitSymbol::In));
-    assert!((plane.d1.unwrap().get() - 12.7).abs() <= 1e-9);
-    assert!((distance - 12.7).abs() <= 1e-9);
+    assert!((plane.d1.unwrap().get() - 12.7).abs() <= EPS_VALUE);
+    assert!((distance - 12.7).abs() <= EPS_VALUE);
     assert!(plane.displayed);
 }
 
@@ -468,7 +454,7 @@ fn offset_plane_rejects_a_stored_value_its_display_does_not_show() {
     let lane = offset_plane_lane([0.0, 0.0, 0.006], Some(0.02));
     let (plane, distance) =
         stored_offset_plane(lane, "6", Some(cadmpeg_ir::design::units::UnitSymbol::Mm));
-    assert!((plane.d1.unwrap().get() - 6.0).abs() <= 1e-9);
-    assert!((distance - 6.0).abs() <= 1e-9);
+    assert!((plane.d1.unwrap().get() - 6.0).abs() <= EPS_VALUE);
+    assert!((distance - 6.0).abs() <= EPS_VALUE);
     assert!(plane.displayed);
 }

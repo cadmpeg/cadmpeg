@@ -5,6 +5,7 @@ use super::{
     compact_radial_circle_index, dimensioned_relation_carrier,
     project_relation_point_dimensioned_circles, radial_dimension_radius, DimensionedCurveNative,
 };
+use crate::design_read::nodes::{Node, Role};
 use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
 use crate::design_read::sketches::{
     Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition, SketchPlacement,
@@ -16,11 +17,14 @@ use crate::records::{
     SketchInputEntity, SketchInputKind, SketchInputLink, SketchRelationKind,
 };
 use cadmpeg_core::decode::u64_from_index;
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation, ParameterId};
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use std::collections::{BTreeMap, HashMap};
+
+const EPS_RADIUS: f64 = 1.0e-9;
+const EPS_ANGLE: f64 = 1.0e-9;
 
 #[test]
 fn declared_entity_handle_precedes_generic_operand_resolution() {
@@ -1344,9 +1348,9 @@ fn transformed_dimensioned_arc_swaps_endpoint_identity_with_minor_geometry() {
     else {
         panic!("dimensioned carrier should remain an arc");
     };
-    assert!((radius.get() - arc.radius).abs() < 1.0e-9);
+    assert!((radius.get() - arc.radius).abs() < EPS_RADIUS);
     let sweep = (end_angle.get() - start_angle.get()).rem_euclid(std::f64::consts::TAU);
-    assert!(sweep <= std::f64::consts::PI + 1.0e-9);
+    assert!(sweep <= std::f64::consts::PI + EPS_ANGLE);
 }
 
 #[test]
@@ -1590,23 +1594,15 @@ fn point_dimension_projects_only_from_one_same_sketch_center_witness() {
             constructed_marker
         }],
     };
-    let feature = Feature {
-        product_definition: None,
+    let feature = Node {
         id: feature_id.clone(),
-        ordinal: 0,
         name: None,
-        suppressed: None,
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch_id.clone())),
-            }),
-        ),
-        native_ref: Some(feature_ref.into()),
+        suppressed: false,
+        native_ref: feature_ref.into(),
+        role: Role::Sketch(Some(sketch_id.clone())),
+        component: None,
+        references: Vec::new(),
+        repeats: None,
     };
     let parameter = Parameter {
         id: ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"),
@@ -1635,7 +1631,7 @@ fn point_dimension_projects_only_from_one_same_sketch_center_witness() {
 
     project_relation_point_dimensioned_circles(
         &mut entities,
-        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
+        std::slice::from_ref(&feature),
         std::slice::from_ref(&parameter),
         std::slice::from_ref(&lane),
     )
@@ -1663,7 +1659,7 @@ fn point_dimension_projects_only_from_one_same_sketch_center_witness() {
     );
     project_relation_point_dimensioned_circles(
         &mut ambiguous,
-        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
+        std::slice::from_ref(&feature),
         std::slice::from_ref(&parameter),
         std::slice::from_ref(&lane),
     )
@@ -1675,7 +1671,7 @@ fn point_dimension_projects_only_from_one_same_sketch_center_witness() {
     missing_lane.relation_instances[0].operands[0].entity_ref = None;
     project_relation_point_dimensioned_circles(
         &mut missing,
-        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
+        std::slice::from_ref(&feature),
         std::slice::from_ref(&parameter),
         std::slice::from_ref(&missing_lane),
     )
@@ -1751,7 +1747,7 @@ fn point_dimension_projects_only_from_one_same_sketch_center_witness() {
     .with_native_ref(Some("implicit-center".into()))];
     project_relation_point_dimensioned_circles(
         &mut implicit_entities,
-        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
+        std::slice::from_ref(&feature),
         std::slice::from_ref(&parameter),
         std::slice::from_ref(&implicit_lane),
     )

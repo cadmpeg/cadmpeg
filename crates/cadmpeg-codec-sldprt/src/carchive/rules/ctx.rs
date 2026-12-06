@@ -2,7 +2,10 @@
 //! chain it names, and the backed-up sketch geometry records.
 
 use super::super::reader::{bad, Reader, Res, V};
-use super::feature::isver;
+use super::feature::{isver, objat, ver_or};
+
+#[cfg(test)]
+mod tests;
 
 /// `xform`: u8 1, u8 0, a flag, 12 or 3 f64, f64 1, u8 0.
 pub(crate) fn xform(r: &mut Reader<'_>) -> Res<V> {
@@ -23,6 +26,28 @@ pub(crate) fn xform(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::List(m))
 }
 
+/// A context component of some parts below `swVersion` 11000 holds a word
+/// other than 4 and 5 after its pointers, and writes the object of the
+/// referenced entity in place of the 16 bytes `ff` (EV-57).
+mod context_old {
+    use super::{objat, ver_or, Reader};
+
+    pub(super) const WORD_VERSION: u32 = 11000;
+    /// Four zero bytes, u32 `1` and seventeen zero bytes.
+    pub(super) const LEAD_LEN: usize = 25;
+    const ONE_AT: usize = 4;
+    const ZEROS_AT: usize = 8;
+
+    /// Whether the lead and an object follow at the read position.
+    pub(super) fn reference_follows(r: &Reader<'_>) -> bool {
+        ver_or(r, 99999) < WORD_VERSION
+            && r.zeros(r.p, ONE_AT)
+            && r.eq(r.p + ONE_AT, &[1, 0, 0, 0])
+            && r.zeros(r.p + ZEROS_AT, LEAD_LEN - ZEROS_AT)
+            && objat(r, r.p + LEAD_LEN)
+    }
+}
+
 /// `moContextChainComponent_c`.
 pub(crate) fn contextcomp(r: &mut Reader<'_>) -> Res<V> {
     if r.u16()? != 2 {
@@ -30,7 +55,11 @@ pub(crate) fn contextcomp(r: &mut Reader<'_>) -> Res<V> {
     }
     let chain = r.ptr(None)?;
     let comp = r.ptr(None)?;
-    if !r.eq(r.p, &[0, 0, 4, 0, 1, 0, 0, 0]) && !r.eq(r.p, &[0, 0, 5, 0, 1, 0, 0, 0]) {
+    let word_open = ver_or(r, 99999) < context_old::WORD_VERSION
+        && r.zeros(r.p, 2)
+        && r.eq(r.p + 4, &[1, 0, 0, 0]);
+    let known_word = r.eq(r.p, &[0, 0, 4, 0, 1, 0, 0, 0]) || r.eq(r.p, &[0, 0, 5, 0, 1, 0, 0, 0]);
+    if !known_word && !word_open {
         return Err(bad("context 0 4 1 0"));
     }
     r.skip(8);
@@ -39,9 +68,14 @@ pub(crate) fn contextcomp(r: &mut Reader<'_>) -> Res<V> {
     let form = if r.pu32(r.p)? == cid {
         r.u32()?;
         r.u32()?;
-        r.skip(24);
-        r.expect_bytes(&[0xff; 16], "context ff")?;
-        r.skip(20);
+        if context_old::reference_follows(r) {
+            r.skip(context_old::LEAD_LEN);
+            r.ptr(None)?;
+        } else {
+            r.skip(24);
+            r.expect_bytes(&[0xff; 16], "context ff")?;
+            r.skip(20);
+        }
         "A"
     } else {
         xform(r)?;
@@ -76,6 +110,20 @@ pub(crate) fn contextcomp(r: &mut Reader<'_>) -> Res<V> {
         ("comp", V::from(comp)),
         ("id", V::from(cid)),
         ("form", V::from(form)),
+    ]))
+}
+
+/// `moChainComponent_c`: u16 `2`, the pointer to its `moReferenceChain_c` and a
+/// u32 whose meaning is open.
+pub(crate) fn chaincomp(r: &mut Reader<'_>) -> Res<V> {
+    if r.u16()? != 2 {
+        return Err(bad("chain component u16 2"));
+    }
+    let chain = r.ptr(Some(&["moReferenceChain_c"]))?;
+    let number = r.u32()?;
+    Ok(V::map([
+        ("chain", V::from(chain)),
+        ("number", V::from(number)),
     ]))
 }
 

@@ -11,18 +11,19 @@ use cadmpeg_ir::design::expr::{
 };
 use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::ids::ContainerId;
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
 use cadmpeg_ir::design::units::{Quantity, Unit, ValueKind};
-use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 
-use cadmpeg_ir::spreadsheets::CellAddress;
+use cadmpeg_ir::design::spreadsheet::CellAddress;
 
 use crate::design::cell_content::formula::{
     self, Kind, Origin, Path, Python, Reference, Scope, Unparsed, Value,
@@ -110,6 +111,24 @@ pub(super) fn project(
             Some((&parameter.id, owner))
         })
         .collect::<BTreeMap<_, _>>();
+    let stage_objects = super::multi_transform_stages(objects, properties);
+    let stage_features = objects
+        .iter()
+        .filter(|object| stage_objects.contains(object.id().as_str()))
+        .filter_map(|object| crate::design::feature_id(object).ok())
+        .collect::<BTreeSet<_>>();
+    for parameter in all().filter(|parameter| {
+        parameter
+            .owner
+            .as_ref()
+            .is_some_and(|owner| stage_features.contains(owner))
+            && !owners.contains_key(&parameter.id)
+    }) {
+        losses.push(FreecadLossCode::ParameterStageNotTransferred.note(format!(
+            "{}: composite pattern stage parameter is not stated in design",
+            parameter.id
+        )));
+    }
     let by_id = all()
         .filter(|parameter| owners.contains_key(&parameter.id))
         .map(|parameter| (&parameter.id, parameter))
@@ -223,7 +242,7 @@ pub(super) fn project(
             comment: None,
             native_options,
             source_settings,
-            native_ref: parameter.native_ref.clone(),
+            native_ref: parameter.native_ref.clone().and_then(native_record_id),
         });
     }
     projected.sort_by(|a, b| a.id.cmp(&b.id));
@@ -325,14 +344,12 @@ impl<'a> Catalog<'a> {
                     .refused
                     .insert((property.owner.as_str(), property.name.as_str()));
             }
-            let label = (property.name == "Label" && property.type_name == "App::PropertyString")
-                .then(|| property.values().iter().find(|value| value.tag == "String"))
-                .flatten()
-                .and_then(|value| value.attributes.get("value"));
-            if let (Some(label), Some(object)) = (label, ids.get(property.owner.as_str())) {
+            if let (Some(label), Some(object)) =
+                (property.label(), ids.get(property.owner.as_str()))
+            {
                 catalog
                     .labels
-                    .entry(label.as_str())
+                    .entry(label)
                     .and_modify(|found| *found = None)
                     .or_insert(Some(object));
             }

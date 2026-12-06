@@ -242,7 +242,7 @@ fn model() -> (cadmpeg_ir::CadIr, BTreeMap<String, OperationPose>) {
             representation: None,
             overrides: Vec::new(),
             name: None,
-            native_ref: Some(key.clone()),
+            native_ref: cadmpeg_ir::native::native_record_id(key.clone()),
         });
     }
     let body = frame(6, true);
@@ -606,7 +606,7 @@ fn operation_pose_conflict_preserves_an_independent_sibling_pose() {
     let mut sibling = ir.model.occurrences[0].clone();
     sibling.id = "f3d:model:occurrence#sibling".try_into().unwrap();
     let key = "f3d:xref:reference#1-occurrence-0".to_owned();
-    sibling.native_ref = Some(key.clone());
+    sibling.native_ref = cadmpeg_ir::native::native_record_id(key.clone());
     ir.model.occurrences.push(sibling);
     let pose = poses.values().next().unwrap().clone();
     poses.insert(key.clone(), pose);
@@ -638,4 +638,28 @@ fn operation_pose_conflict_preserves_an_independent_sibling_pose() {
     assert!(losses
         .iter()
         .any(|loss| loss.code == F3dLossCode::OperationPoseDisagrees.kind()));
+}
+
+#[test]
+fn direct_table_targets_follow_the_zero_run_of_each_version() {
+    let two = frame(2, true);
+    let six = frame(6, false);
+    assert_eq!(
+        direct_table_targets([(0, two.as_slice())]),
+        std::collections::HashSet::from([10])
+    );
+    for version in 1..=3 {
+        assert_eq!(
+            direct_table_targets([(version, six.as_slice())]),
+            std::collections::HashSet::from([10])
+        );
+        assert!(direct_table_targets([(version, two.as_slice())]).is_empty());
+    }
+    let four = path_ordinal_frame(&[10], 1, &[1]);
+    assert_eq!(
+        direct_table_targets([(4, four.as_slice())]),
+        std::collections::HashSet::from([10])
+    );
+    assert!(direct_table_targets([(4, six.as_slice()), (3, four.as_slice())]).is_empty());
+    assert!(direct_table_targets([(0, six.as_slice()), (5, six.as_slice())]).is_empty());
 }

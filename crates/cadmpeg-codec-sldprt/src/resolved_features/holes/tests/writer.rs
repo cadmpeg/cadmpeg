@@ -4,6 +4,11 @@
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::ops::dressup::{Hole, HoleHead, HolePositions, HoleShape};
+use cadmpeg_ir::design::ops::shared::Limit;
+use cadmpeg_ir::design::parameter::{ParameterOwner, ParameterValue};
 
 use crate::test_support::container::make_block;
 use crate::test_support::container::sldprt_with_body;
@@ -11,12 +16,51 @@ use crate::test_support::native::sldprt_native;
 use crate::test_support::parasolid::triangle_body;
 use crate::SldprtCodec;
 
+const EPS_VALUE: f64 = 1.0e-12;
+
+fn feature<'a>(ir: &'a cadmpeg_ir::CadIr, name: &str) -> &'a Feature {
+    ir.design
+        .features
+        .iter()
+        .find(|feature| feature.name.as_deref() == Some(name))
+        .unwrap()
+}
+
+fn hole<'a>(ir: &'a cadmpeg_ir::CadIr, name: &str) -> &'a Hole {
+    let FeatureOperation::Hole(hole) = &feature(ir, name).definition.operation else {
+        panic!("hole")
+    };
+    hole
+}
+
+fn parameter(
+    ir: &cadmpeg_ir::CadIr,
+    owner: &str,
+    name: &str,
+    value: f64,
+) -> cadmpeg_ir::design::ids::ParameterId {
+    let owner = &feature(ir, owner).id;
+    let parameter = ir
+        .design
+        .parameters
+        .iter()
+        .find(|parameter| {
+            parameter.owner.as_ref() == Some(&ParameterOwner::Feature(owner.clone()))
+                && parameter
+                    .name
+                    .as_ref()
+                    .is_some_and(|actual| actual.as_str() == name)
+        })
+        .unwrap();
+    assert!(
+        matches!(parameter.value, Some(ParameterValue::Number(actual)) if (actual.get() - value).abs() < EPS_VALUE),
+        "{parameter:?}"
+    );
+    parameter.id.clone()
+}
+
 #[test]
 fn decode_reads_typed_simple_blind_hole() {
-    use cadmpeg_ir::features::extents::LinearTermination;
-    use cadmpeg_ir::features::holes::HoleKind;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
@@ -26,28 +70,31 @@ fn decode_reads_typed_simple_blind_hole() {
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
-    assert!(matches!(
-        decoded.ir().model.features[0].evaluation.definition(), FeatureDefinition::Operation(FeatureOperation::Hole {
-            face: None,
-            ref placements,
-            shape,
-            extent: Some(LinearTermination::Blind {
-                length: actual_length,
-            }),
-            ..
-        }) if matches!((shape.construction(), &shape.diameter(),), (cadmpeg_ir::features::holes::HoleConstruction::Form {
-                kind: HoleKind::Simple,
-                ..
-            }, Some(actual_diameter),) if (placements.is_none()) && actual_diameter.get() == 6.35 && actual_length.get() == 12.0)));
+    let ir = decoded.ir();
+    let drill = hole(ir, "Drill");
+    let HoleShape::Bore(bore) = &drill.shape else {
+        panic!("bore")
+    };
+    assert_eq!(
+        bore.diameter,
+        Some(Dimension::Parameter(parameter(
+            ir, "Drill", "Diameter", 6.35
+        )))
+    );
+    assert_eq!(
+        drill.extent,
+        Some(Limit::Amount(Dimension::Parameter(parameter(
+            ir, "Drill", "Depth", 12.0
+        ))))
+    );
+    assert!(drill.start.is_none());
+    assert!(
+        matches!(&drill.positions, HolePositions::Points { points, .. } if matches!(points.picks, cadmpeg_ir::design::selection::Picks::Unread))
+    );
 }
 
 #[test]
 fn semantic_writer_retains_partial_native_hole_construction() {
-    use cadmpeg_ir::features::extents::LinearTermination;
-    use cadmpeg_ir::features::holes::HoleKind;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
@@ -68,36 +115,31 @@ fn semantic_writer_retains_partial_native_hole_construction() {
         )
         .unwrap();
     let mut decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
-    assert!(matches!(
-        decoded.ir().model.features[0].evaluation.definition(), FeatureDefinition::Operation(FeatureOperation::Hole {
-            shape,
-            extent: Some(LinearTermination::ThroughAll {}),
-            ..
-        }) if matches!((shape.construction(), &shape.diameter(),), (cadmpeg_ir::features::holes::HoleConstruction::Form {
-                kind: HoleKind::Simple,
-                ..
-            }, None,))));
-    assert!(matches!(
-        decoded.ir().model.features[1].evaluation.definition(), FeatureDefinition::Operation(FeatureOperation::Hole {
-            shape,
-            extent: Some(LinearTermination::ThroughAll {}),
-            ..
-        }) if matches!((shape.construction(), &shape.diameter(),), (cadmpeg_ir::features::holes::HoleConstruction::Form {
-                kind: HoleKind::PartialCounterbore(
-                    cadmpeg_ir::features::holes::PartialPair::First(actual_diameter),
-                ),
-                ..
-            }, Some(actual_diameter_2),) if actual_diameter.get() == 10.0 && actual_diameter_2.get() == 6.0)));
-    assert!(matches!(
-        decoded.ir().model.features[2].evaluation.definition(), FeatureDefinition::Operation(FeatureOperation::Hole {
-            ref placements,
-            shape,
-            extent: None,
-            ..
-        }) if matches!((shape.construction(), &shape.diameter(),), (cadmpeg_ir::features::holes::HoleConstruction::Form {
-                kind: HoleKind::Unresolved(None),
-                ..
-            }, Some(actual_diameter),) if (placements.is_none()) && actual_diameter.get() == 5.0)));
+    let unknown = hole(decoded.ir(), "Unknown diameter");
+    assert_eq!(unknown.extent, Some(Limit::ThroughAll));
+    assert!(matches!(&unknown.shape, HoleShape::Bore(bore) if bore.diameter.is_none()));
+    let partial = hole(decoded.ir(), "Partial counterbore");
+    assert_eq!(partial.extent, Some(Limit::ThroughAll));
+    let HoleShape::Bore(bore) = &partial.shape else {
+        panic!("bore")
+    };
+    assert_eq!(
+        bore.diameter,
+        Some(Dimension::Parameter(parameter(
+            decoded.ir(),
+            "Partial counterbore",
+            "Diameter",
+            6.0
+        )))
+    );
+    assert!(
+        matches!(&bore.head, Some(HoleHead::Counterbore { diameter: Some(Dimension::Parameter(id)), depth: None }) if *id == parameter(decoded.ir(), "Partial counterbore", "CounterboreDiameter", 10.0))
+    );
+    let conflict = hole(decoded.ir(), "Conflicting entry");
+    assert_eq!(conflict.extent, None);
+    assert!(
+        matches!(&conflict.shape, HoleShape::Bore(bore) if bore.head.is_none() && bore.diameter == Some(Dimension::Parameter(parameter(decoded.ir(), "Conflicting entry", "Diameter", 5.0))))
+    );
 
     for (index, feature) in decoded.ir_mut().design.features.iter_mut().enumerate() {
         feature.name = Some(format!("Renamed hole {}", index + 1));
@@ -115,10 +157,6 @@ fn semantic_writer_retains_partial_native_hole_construction() {
 
 #[test]
 fn decode_reads_hole_placement() {
-    use cadmpeg_ir::features::extents::LinearTermination;
-    use cadmpeg_ir::features::holes::HolePlacement;
-    use cadmpeg_ir::features::selections::FaceSelection;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
     use cadmpeg_ir::math::{Point3, Vector3};
 
     let mut source = sldprt_with_body(&triangle_body());
@@ -130,44 +168,36 @@ fn decode_reads_hole_placement() {
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
-    let FeatureDefinition::Operation(FeatureOperation::Hole {
-        face,
-        placements,
-        extent,
-        ..
-    }) = decoded.ir().model.features[0].evaluation.definition()
+    let ir = decoded.ir();
+    let placed = hole(ir, "Placed");
+    let cadmpeg_ir::design::selection::Picks::Named(faces) = &placed.start.as_ref().unwrap().picks
     else {
-        panic!("typed hole feature");
+        panic!("start face")
     };
-    assert_eq!(face, &Some(FaceSelection::Native("face:12".into())));
-    assert_eq!(
-        placements.as_deref(),
-        Some(
-            &[HolePlacement::Directed {
-                position: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
-                    1.0, 2.0, 3.0
-                ))
-                .unwrap(),
-                direction: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(
-                    0.0, 0.0, -1.0
-                ))
-                .unwrap(),
-            }][..]
-        )
+    assert!(
+        matches!(&faces.as_slice()[0].native.as_ref().unwrap().value, cadmpeg_ir::design::names::NativeNameValue::Text(name) if name.as_str() == "face:12")
     );
-    assert!(matches!(
-        extent,
-        Some(LinearTermination::Blind { length }) if length.get() == 10.0
-    ));
+    let HolePositions::Placed(positions) = &placed.positions else {
+        panic!("placed")
+    };
+    assert_eq!(
+        positions[0].resolved.unwrap().get(),
+        Point3::new(1.0, 2.0, 3.0)
+    );
+    assert_eq!(
+        Vector3::from(placed.direction.as_ref().unwrap().resolved.unwrap()),
+        Vector3::new(0.0, 0.0, -1.0)
+    );
+    assert_eq!(
+        placed.extent,
+        Some(Limit::Amount(Dimension::Parameter(parameter(
+            ir, "Placed", "Depth", 10.0
+        ))))
+    );
 }
 
 #[test]
 fn decode_reads_counterbore_and_countersink_holes() {
-    use cadmpeg_ir::features::extents::LinearTermination;
-    use cadmpeg_ir::features::holes::HoleKind;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
@@ -180,31 +210,30 @@ fn decode_reads_counterbore_and_countersink_holes() {
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
-    assert!(matches!(
-        decoded.ir().model.features[0].evaluation.definition(), FeatureDefinition::Operation(FeatureOperation::Hole {
-            shape,
-            extent: Some(LinearTermination::Blind {
-                length: actual_length,
-            }),
-            ..
-        }) if matches!((shape.construction(),), (cadmpeg_ir::features::holes::HoleConstruction::Form {
-                kind: HoleKind::Counterbore {
-                    diameter: actual_diameter,
-                    depth: actual_depth,
-                },
-                ..
-            },) if actual_diameter.get() == 10.0 && actual_depth.get() == 4.0 && actual_length.get() == 20.0)));
-    assert!(matches!(
-        decoded.ir().model.features[1].evaluation.definition(), FeatureDefinition::Operation(FeatureOperation::Hole {
-            shape,
-            extent: Some(LinearTermination::ThroughAll {}),
-            ..
-        }) if matches!((shape.construction(),), (cadmpeg_ir::features::holes::HoleConstruction::Form {
-                kind: HoleKind::Countersink {
-                    diameter: actual_diameter,
-                    angle: value,
-                },
-                ..
-            },) if ((value.get() - 82f64.to_radians()).abs() < 1.0e-12) && actual_diameter.get() == 9.0)));
+    let ir = decoded.ir();
+    let counterbore = hole(ir, "Counterbore");
+    assert_eq!(
+        counterbore.extent,
+        Some(Limit::Amount(Dimension::Parameter(parameter(
+            ir,
+            "Counterbore",
+            "Depth",
+            20.0
+        ))))
+    );
+    let HoleShape::Bore(bore) = &counterbore.shape else {
+        panic!("bore")
+    };
+    assert!(
+        matches!(&bore.head, Some(HoleHead::Counterbore { diameter: Some(Dimension::Parameter(diameter)), depth: Some(Dimension::Parameter(depth)) })
+        if *diameter == parameter(ir, "Counterbore", "CounterboreDiameter", 10.0) && *depth == parameter(ir, "Counterbore", "CounterboreDepth", 4.0))
+    );
+    let countersink = hole(ir, "Countersink");
+    assert_eq!(countersink.extent, Some(Limit::ThroughAll));
+    let HoleShape::Bore(bore) = &countersink.shape else {
+        panic!("bore")
+    };
+    assert!(
+        matches!(&bore.head, Some(HoleHead::Countersink(cone)) if cone.diameter == Some(Dimension::Parameter(parameter(ir, "Countersink", "CountersinkDiameter", 9.0))) && cone.angle == Some(Dimension::Parameter(parameter(ir, "Countersink", "CountersinkAngle", 82f64.to_radians()))))
+    );
 }

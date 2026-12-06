@@ -2,15 +2,23 @@
 //! The operations of surfaces and curves: thickens, offsets, extensions,
 //! knits, patches, ruled surfaces, and curve features.
 
+use cadmpeg_ir::design::construction::FrameValue;
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::dressup::{Offset, OffsetResult, OffsetSet, Thicken};
+use cadmpeg_ir::design::ops::shared::RadialDimension;
 use cadmpeg_ir::design::ops::surface::{
     CurveDefinition, CurveFeature, Extend, ExtendLimit, ImplicitSection, ImplicitSweep, Knit,
     Patch, PatchBounds, PatchEdge,
 };
 use cadmpeg_ir::design::ops::swept::{Helix, HelixLaw, HelixShape, HelixStart, SpineLimits};
-use cadmpeg_ir::design::options::{BodyForm, NativeOptions, SheetOutput, SolidOutput, Thickness};
+use cadmpeg_ir::design::options::{
+    BodyForm, Hand, NativeOptions, SheetOutput, SolidOutput, Thickness,
+};
+use cadmpeg_ir::math::{portable::Portable, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength, PositiveReal};
+use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::units::UnitVector3;
 
 use super::sizes::{ANGLE, LENGTH, REAL};
 use super::Reader;
@@ -154,7 +162,22 @@ pub(super) fn curve(mut reader: Reader<'_>) -> FeatureOperation {
 /// A helix: its pitch `D4` and its turns `D5`, or the height `D3` and the
 /// turns of a record without a pitch, and its start angle `D7`.
 fn helix(reader: &mut Reader<'_>) -> CurveDefinition {
-    let pitch = reader.named_size("D4", &LENGTH, PositiveLength::new);
+    let fit = reader
+        .context
+        .read
+        .objects
+        .helix_fits
+        .get(&reader.record.id)
+        .and_then(|fit| fitted_frame(fit).map(|frame| (fit.clone(), frame)));
+    let pitch = reader
+        .named_size("D4", &LENGTH, PositiveLength::new)
+        .or_else(|| {
+            let (fit, _) = fit.as_ref()?;
+            reader.inferred(
+                "definition.operation.value.definition.value.shape.value.law.value.pitch",
+            );
+            PositiveLength::new(fit.pitch.get().abs()).map(Dimension::Literal)
+        });
     let turns = reader.named_size("D5", &REAL, PositiveReal::new);
     let law = match pitch {
         Some(_) => HelixLaw::PitchTurns { pitch, turns },
@@ -163,17 +186,106 @@ fn helix(reader: &mut Reader<'_>) -> CurveDefinition {
             turns,
         },
     };
-    reader.unread("the radius and the hand of a helix");
+    let mut placement = reader.unread_construction("the frame of a helix");
+    let hand = fit.as_ref().map(|(fit, _)| {
+        reader.inferred("definition.operation.value.definition.value.hand");
+        Dimension::Literal(if fit.clockwise {
+            Hand::Left
+        } else {
+            Hand::Right
+        })
+    });
+    let radius = fit.map(|(fit, frame)| {
+        placement.resolved = Some(frame);
+        reader.inferred("definition.operation.value.definition.value.placement.resolved");
+        reader.inferred("definition.operation.value.definition.value.start.radius");
+        RadialDimension::Radius(Dimension::Literal(fit.radius))
+    });
+    if radius.is_none() {
+        reader.unread("the radius and the hand of a helix");
+    }
     CurveDefinition::Helix(Helix {
-        placement: reader.unread_construction("the frame of a helix"),
+        placement,
         start: Some(HelixStart::Radius {
-            radius: None,
+            radius,
             angle: reader.named_size("D7", &ANGLE, Angle::new),
         }),
         shape: HelixShape::Helix {
             law: Some(law),
             taper: None,
         },
-        hand: None,
+        hand,
     })
+}
+
+/// A frame whose axis advances the fitted curve, and whose x axis places its
+/// first point at the source's stated start angle.
+fn fitted_frame(fit: &crate::resolved_features::helix::Fit) -> Option<FrameValue> {
+    let axis = if fit.pitch.get() < 0.0 {
+        Vector3::new(-fit.axis.x, -fit.axis.y, -fit.axis.z)
+    } else {
+        fit.axis
+    };
+    let axis_unit = UnitVector3::normalized(axis)?;
+    let z_raw = *axis_unit.as_raw();
+    let radial = Vector3::new(
+        fit.first.x - fit.origin.x,
+        fit.first.y - fit.origin.y,
+        fit.first.z - fit.origin.z,
+    );
+    let along = radial.dot(z_raw);
+    let radial = UnitVector3::normalized(Vector3::new(
+        radial.x - along * z_raw.x,
+        radial.y - along * z_raw.y,
+        radial.z - along * z_raw.z,
+    ))?;
+    let radial_axis = *radial.as_raw();
+    let cross_axis = z_raw.cross(radial_axis);
+    let (sin, cos) = fit.start_angle.get().portable_sin_cos();
+    let start_axis = UnitVector3::normalized(Vector3::new(
+        radial_axis.x * cos - cross_axis.x * sin,
+        radial_axis.y * cos - cross_axis.y * sin,
+        radial_axis.z * cos - cross_axis.z * sin,
+    ))?;
+    let side_axis = UnitVector3::normalized(z_raw.cross(*start_axis.as_raw()))?;
+    Some(FrameValue {
+        origin: FinitePoint3::new(fit.origin)?,
+        x_axis: start_axis,
+        y_axis: side_axis,
+        z_axis: axis_unit,
+    })
+}
+
+#[cfg(test)]
+mod fitted_helix_tests {
+    use super::fitted_frame;
+    use crate::resolved_features::helix::Fit;
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::scalar::{Angle, NonZeroLength, PositiveLength};
+
+    const EPS_COORD: f64 = 1.0e-12;
+    const EPS_ORTHO: f64 = 1.0e-12;
+
+    #[test]
+    fn fitted_frame_places_the_first_point_at_the_stated_angle() {
+        for pitch in [2.0, -2.0] {
+            let fit = Fit {
+                origin: Point3::new(1.0, 2.0, 3.0),
+                axis: Vector3::new(0.0, 0.0, 1.0),
+                first: Point3::new(5.0, 2.0, 3.0),
+                radius: PositiveLength::new(4.0).unwrap(),
+                pitch: NonZeroLength::new(pitch).unwrap(),
+                start_angle: Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
+                clockwise: false,
+            };
+            let frame = fitted_frame(&fit).unwrap();
+            let x = Vector3::from(frame.x_axis);
+            let y = Vector3::from(frame.y_axis);
+            let z = Vector3::from(frame.z_axis);
+            assert!((y.x - 1.0).abs() < EPS_COORD);
+            assert!(y.y.abs() < EPS_COORD);
+            assert!((z.z - pitch.signum()).abs() < EPS_COORD);
+            assert!((x.cross(y).dot(z) - 1.0).abs() < EPS_ORTHO);
+        }
+    }
 }

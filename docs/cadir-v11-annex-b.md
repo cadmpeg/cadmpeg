@@ -24,8 +24,7 @@ Each type below is given by the JSON Schema of its wire form in the decode sidec
   },
   "additionalProperties": false,
   "required": [
-    "stream",
-    "offset"
+    "stream"
   ]
 }
 ```

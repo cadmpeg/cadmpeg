@@ -10,6 +10,7 @@
 
 /// Builds a [`serde_json::Value`] from a JSON literal, as `serde_json::json!`
 /// does.
+#[doc(hidden)]
 #[macro_export]
 macro_rules! json {
     ($($json:tt)+) => {

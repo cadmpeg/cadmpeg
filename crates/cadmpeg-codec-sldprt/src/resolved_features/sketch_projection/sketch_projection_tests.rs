@@ -4,9 +4,11 @@ use super::super::curves::{resolve_connected_marker_arcs, resolve_slot_marker_ar
 use super::super::LEGACY_EXTENDED_SKETCH_MARKER;
 use crate::design_read::sketches::{SketchGeometry, SketchGeometryDefinition};
 use crate::records::{SketchInputEntity, SketchInputKind};
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
+
+const EPS_ARC_CONNECT: f64 = 1.0e-9;
 
 #[test]
 fn indexed_arc_uses_its_consecutive_middle_point_as_center() {
@@ -36,7 +38,7 @@ fn indexed_arc_uses_its_consecutive_middle_point_as_center() {
         .with_endpoint_refs(vec!["native:100".into(), "native:300".into()]),
     ];
 
-    resolve_connected_marker_arcs(&mut entities, 1.0e-9);
+    resolve_connected_marker_arcs(&mut entities, EPS_ARC_CONNECT);
 
     assert_eq!(
         entities[3].geometry,
@@ -203,7 +205,7 @@ fn slot_cycle_supplies_the_missing_cap_endpoints_and_center() {
     let (payload, inputs, mut entities) = slot_cycle_fixture();
     let markers = inputs.iter().collect::<Vec<_>>();
 
-    resolve_slot_marker_arcs(&payload, &markers, &mut entities, 1.0e-9);
+    resolve_slot_marker_arcs(&payload, &markers, &mut entities, EPS_ARC_CONNECT);
 
     assert_eq!(
         entities[9].endpoint_refs,
@@ -223,7 +225,6 @@ fn slot_cycle_supplies_the_missing_cap_endpoints_and_center() {
 /// the face's diagonal sketch axes. The B-rep holds only the topology of
 /// the face's loops.
 fn face_with_an_unprojectable_loop(order: &[usize]) -> crate::brep::graph::Brep {
-    use cadmpeg_ir::features::geometry::FinitePoint3;
     use cadmpeg_ir::geometry::analytic::{LineCurve, PlaneSurface};
     use cadmpeg_ir::geometry::nurbs::NurbsCurve;
     use cadmpeg_ir::geometry::{
@@ -237,6 +238,7 @@ fn face_with_an_unprojectable_loop(order: &[usize]) -> crate::brep::graph::Brep 
         Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary, LoopRing, Point,
         Sense, Vertex,
     };
+    use cadmpeg_ir::units::FinitePoint3;
     let id = |kind: &str, n: u32| format!("sldprt:brep:{kind}#{n}");
     let surface = SurfaceId::mint(id("surf", 1)).unwrap();
     let face = FaceId::mint(id("face", 1)).unwrap();

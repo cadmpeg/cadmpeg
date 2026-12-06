@@ -2479,6 +2479,30 @@ pub(crate) mod component_face_flagged_operation_prefix {
     pub(crate) const COMPONENT_MARKER: usize = 68;
 }
 
+/// Byte offsets for the `component_face_shell_operation_prefix` record.
+///
+/// Spec §2. Record length 122 B.
+///
+/// ```text
+/// Offsets begin at the `moCompFace_c` body. The component-path entries follow the marker tail.
+/// ```
+pub(crate) mod component_face_shell_operation_prefix {
+    /// Offset of `component_marker` (`bytes[16]`). Spec §2.
+    pub(crate) const COMPONENT_MARKER: usize = 104;
+}
+
+/// Byte offsets for the `component_face_shell_extended_operation_prefix` record.
+///
+/// Spec §2. Record length 126 B.
+///
+/// ```text
+/// Offsets begin at the `moCompFace_c` body. The component-path entries follow the marker tail.
+/// ```
+pub(crate) mod component_face_shell_extended_operation_prefix {
+    /// Offset of `component_marker` (`bytes[16]`). Spec §2.
+    pub(crate) const COMPONENT_MARKER: usize = 108;
+}
+
 /// Byte offsets for the `temporary_axis_reference_nine_scalar` record.
 ///
 /// Spec §2. Record length 311 B.

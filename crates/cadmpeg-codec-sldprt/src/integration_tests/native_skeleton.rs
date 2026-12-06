@@ -7,8 +7,6 @@ use std::io::Cursor;
 
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-
 use cadmpeg_ir::design::feature::FeatureOperation as DesignOperation;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{
@@ -23,6 +21,12 @@ use crate::SldprtCodec;
 use cadmpeg_test_support::design::{
     self, cube_with_constrained_sketches, cube_with_extrusion, cube_with_sketches,
 };
+
+const EPS_COORD: f64 = 1.0e-9;
+const EPS_PARAMETER: f64 = 1.0e-9;
+const EPS_VALUE_E12: f64 = 1.0e-12;
+const EPS_VALUE_E9: f64 = 1.0e-9;
+const EPS_SAME_POINT: f64 = 1.0e-9;
 
 fn written_cube() -> Vec<u8> {
     let ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
@@ -55,7 +59,7 @@ fn generated_part_object_streams_walk_to_their_end() {
     let map = crate::archive::class_index_map(config, count, &ctx)
         .expect("class map")
         .expect("the Config-0 map reaches the ResolvedFeatures count");
-    let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, version)
+    let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, version, &[])
         .expect("walk")
         .expect("the Config-0 class map reaches the ResolvedFeatures count");
     assert_eq!(walk.status, crate::carchive::Status::End);
@@ -82,7 +86,7 @@ fn generated_part_decodes_its_default_tree_and_stored_body() {
         .losses
         .iter()
         .all(|loss| loss.code.local_code() != "feature.input-archive-walk-stopped"));
-    let features = &decoded.ir().model.features;
+    let features = &decoded.ir().design.features;
     let named = |name: &str| {
         features
             .iter()
@@ -93,8 +97,8 @@ fn generated_part_decodes_its_default_tree_and_stored_body() {
         named(plane);
     }
     assert!(matches!(
-        named("Imported1").evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::StoredGeometry {})
+        named("Imported1").definition.operation,
+        DesignOperation::Native { .. }
     ));
 }
 
@@ -130,7 +134,7 @@ fn walk(bytes: &[u8]) -> (crate::carchive::Walk, Vec<u8>) {
     let map = crate::archive::class_index_map(config, count, &ctx)
         .expect("class map")
         .expect("the Config-0 map reaches the ResolvedFeatures count");
-    let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, Some(14000))
+    let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, Some(14000), &[])
         .expect("walk")
         .expect("the class map reconciles");
     assert_eq!(walk.status, crate::carchive::Status::End);
@@ -153,16 +157,26 @@ fn loss<'a>(
 
 /// The model-space points of a decoded sketch entity's loci.
 fn model_points(ir: &cadmpeg_ir::CadIr, name: &str) -> Vec<[f64; 3]> {
-    use cadmpeg_ir::sketches::SketchGeometryDefinition;
+    use cadmpeg_ir::design::ops::sketch::SketchPlane;
+    let owner = ir
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.name.as_deref() == Some(name))
+        .unwrap_or_else(|| panic!("sketch feature {name} decodes"));
     let sketch = ir
-        .model
+        .design
         .sketches
         .iter()
-        .find(|sketch| sketch.name.as_deref() == Some(name))
+        .find(|sketch| sketch.owner == owner.id)
         .unwrap_or_else(|| panic!("sketch {name} decodes"));
-    let (origin, normal, u_axis) = sketch.resolved_placement().expect("placement");
-    let (origin, normal, u_axis) = (origin.get(), normal.get(), u_axis.get());
-    let v_axis = normal.cross(u_axis);
+    let SketchPlane::Placed(placement) = &sketch.plane else {
+        panic!("placed sketch")
+    };
+    let frame = placement.resolved.as_ref().expect("placement");
+    let origin = frame.origin.get();
+    let u_axis = frame.x_axis.as_raw();
+    let v_axis = frame.y_axis.as_raw();
     let lift = |u: f64, v: f64| {
         [
             origin.x + u * u_axis.x + v * v_axis.x,
@@ -172,29 +186,37 @@ fn model_points(ir: &cadmpeg_ir::CadIr, name: &str) -> Vec<[f64; 3]> {
     };
     let mut points = Vec::new();
     for entity in ir
-        .model
+        .design
         .sketch_entities
         .iter()
         .filter(|entity| entity.sketch == sketch.id)
     {
-        match entity.geometry.definition() {
-            SketchGeometryDefinition::Line { start, end } => {
+        let geometry = match &entity.definition {
+            EntityDefinition::Free(curve) => curve,
+            EntityDefinition::Defined {
+                solved: Some(curve),
+                ..
+            } => curve,
+            EntityDefinition::Defined { .. } => continue,
+        };
+        match geometry {
+            PlanarCurve::Line { start, end } => {
                 points.push(lift(start.get().u, start.get().v));
                 points.push(lift(end.get().u, end.get().v));
             }
-            SketchGeometryDefinition::Arc {
+            PlanarCurve::Arc {
                 center,
                 radius,
-                start_angle,
-                end_angle,
+                start,
+                end,
             } => {
                 let (c, r) = (center.get(), radius.get());
-                for angle in [start_angle.get(), end_angle.get()] {
+                for angle in [start.get(), end.get()] {
                     points.push(lift(c.u + r * angle.cos(), c.v + r * angle.sin()));
                 }
                 points.push(lift(c.u, c.v));
             }
-            SketchGeometryDefinition::Circle { center, .. } => {
+            PlanarCurve::Circle { center, .. } => {
                 points.push(lift(center.get().u, center.get().v));
             }
             _ => {}
@@ -231,7 +253,7 @@ fn generated_sketches_are_native_profile_features_that_decode_back() {
     let close = |left: &[f64; 3], right: &[f64; 3]| {
         left.iter()
             .zip(right)
-            .all(|(left, right)| (left - right).abs() < 1.0e-9)
+            .all(|(left, right)| (left - right).abs() < EPS_COORD)
     };
     let expect = |name: &str, expected: &[[f64; 3]]| {
         let points = model_points(decoded.ir(), name);
@@ -288,7 +310,6 @@ fn cstring_end(bytes: &[u8], text: &str, from: usize) -> usize {
 
 #[test]
 fn a_circle_about_the_origin_is_written_as_native_one_circle_sketches_hold_it() {
-    use cadmpeg_ir::sketches::SketchGeometryDefinition;
     let ir = cube_with_one_circle([0.0, 0.0]);
     let (bytes, losses) = write_with_losses(&ir);
     // The centre's coincidence with the origin point is written, and named.
@@ -407,19 +428,21 @@ fn a_circle_about_the_origin_is_written_as_native_one_circle_sketches_hold_it() 
         .all(|loss| loss.code.local_code() != "feature.input-archive-walk-stopped"));
     let circles = decoded
         .ir()
-        .model
+        .design
         .sketch_entities
         .iter()
-        .filter_map(|entity| match entity.geometry.definition() {
-            SketchGeometryDefinition::Circle { center, radius } => {
-                Some((center.get(), radius.get()))
-            }
+        .filter_map(|entity| match &entity.definition {
+            EntityDefinition::Free(PlanarCurve::Circle { center, radius })
+            | EntityDefinition::Defined {
+                solved: Some(PlanarCurve::Circle { center, radius }),
+                ..
+            } => Some((center.get(), radius.get())),
             _ => None,
         })
         .collect::<Vec<_>>();
     assert!(
         matches!(circles.as_slice(), [(centre, radius)]
-            if centre.u.abs() < 1.0e-9 && centre.v.abs() < 1.0e-9 && (radius - 5.0).abs() < 1.0e-9),
+            if centre.u.abs() < EPS_PARAMETER && centre.v.abs() < EPS_PARAMETER && (radius - 5.0).abs() < EPS_PARAMETER),
         "{circles:?}"
     );
 }
@@ -455,7 +478,7 @@ fn native_sketch_relations_decode_back_and_dimensions_hold_their_values() {
         assert!(
             values
                 .iter()
-                .any(|(read, value)| *read == name && (value - metres).abs() < 1.0e-12),
+                .any(|(read, value)| *read == name && (value - metres).abs() < EPS_VALUE_E12),
             "{name} in {values:?}"
         );
     }
@@ -502,7 +525,7 @@ fn native_sketch_relations_decode_back_and_dimensions_hold_their_values() {
     });
     for (read, written) in [(horizontal, [10.0, 0.0]), (vertical, [10.0, 6.0])] {
         assert!(
-            (read[0] - written[0]).hypot(read[1] - written[1]) < 1.0e-9,
+            (read[0] - written[0]).hypot(read[1] - written[1]) < EPS_SAME_POINT,
             "{read:?}"
         );
     }
@@ -576,7 +599,7 @@ fn a_blind_extrusion_is_a_native_feature_in_place_of_the_stored_body() {
     let map = crate::archive::class_index_map(config, count, &ctx)
         .expect("class map")
         .expect("the Config-0 map reaches the ResolvedFeatures count");
-    let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, Some(14000))
+    let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, Some(14000), &[])
         .expect("walk")
         .expect("the class map reconciles");
     assert_eq!(walk.status, crate::carchive::Status::End);
@@ -634,7 +657,7 @@ fn a_blind_extrusion_is_a_native_feature_in_place_of_the_stored_body() {
         .dimension_value(depth)
         .expect("the depth resolves")
         .expect("the depth has a value");
-    assert!((depth.get() - 10.0).abs() < 1.0e-9, "{depth:?}");
+    assert!((depth.get() - 10.0).abs() < EPS_VALUE_E9, "{depth:?}");
     let Picks::Named(picks) = &extrude.profile.picks else {
         panic!("a named profile: {extrude:?}");
     };

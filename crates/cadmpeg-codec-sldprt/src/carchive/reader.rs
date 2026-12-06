@@ -339,6 +339,7 @@ pub(crate) struct Reader<'b> {
     pub(crate) marks: Vec<MarkOwner>,
     /// The tag position of each object read, by its map index.
     pub(crate) positions: HashMap<u32, usize>,
+    pub(crate) profile_inputs: Vec<(String, String)>,
     /// The seed lists of the feature patterns read, in stream order.
     pub(crate) pattern_seeds: Vec<PatternSeedList>,
 }
@@ -388,6 +389,7 @@ pub(crate) struct Snapshot {
     profile_bodies: Vec<ProfileBody>,
     names: HashMap<usize, String>,
     marks: Vec<MarkOwner>,
+    profile_inputs: Vec<(String, String)>,
     pattern_seeds: usize,
 }
 
@@ -421,6 +423,7 @@ impl<'b> Reader<'b> {
             names: HashMap::new(),
             marks: Vec::new(),
             positions: HashMap::new(),
+            profile_inputs: Vec::new(),
             pattern_seeds: Vec::new(),
         }
     }
@@ -443,6 +446,7 @@ impl<'b> Reader<'b> {
             profile_bodies: self.profile_bodies.clone(),
             names: self.names.clone(),
             marks: self.marks.clone(),
+            profile_inputs: self.profile_inputs.clone(),
             pattern_seeds: self.pattern_seeds.len(),
         }
     }
@@ -466,6 +470,7 @@ impl<'b> Reader<'b> {
         self.marks = snapshot.marks;
         let counter = snapshot.counter;
         self.positions.retain(|index, _| *index < counter);
+        self.profile_inputs = snapshot.profile_inputs;
         self.pattern_seeds.truncate(snapshot.pattern_seeds);
     }
 

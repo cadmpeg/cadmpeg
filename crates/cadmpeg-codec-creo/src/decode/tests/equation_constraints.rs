@@ -13,9 +13,9 @@ use crate::decode::sketch_transfer::constraints::{
     section_equation_same_coordinate_constraints, section_equation_unsigned_distance_constraints,
 };
 use crate::feature::definitions::ScalarLane;
-use cadmpeg_ir::sketches::SketchEntityId;
+use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::{
-    features::ParameterId,
+    design::ids::ParameterId,
     scalar::{Angle, Length},
 };
 use std::collections::BTreeSet;
@@ -44,8 +44,8 @@ fn equation_native_fallback_retains_untyped_row_slots_and_activity() {
         saved_section: None,
         offset: 0,
     };
-    let sketch =
-        cadmpeg_ir::sketches::SketchId::mint("creo:model:sketch#40").expect("valid test fixture");
+    let sketch = cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#40")
+        .expect("valid test fixture");
     let constraints = section_equation_native_constraints(&definition, &sketch, &BTreeSet::new())
         .expect("section_equation_native_constraints admitted");
     assert_eq!(constraints.len(), 1);
@@ -58,34 +58,14 @@ fn equation_native_fallback_retains_untyped_row_slots_and_activity() {
     assert_eq!(constraint.active, Some(true));
     let SectionRelationKind::Native {
         native_kind,
-        native_state,
-        native_properties,
-        operands,
+        indexed,
         ..
     } = &constraint.kind
     else {
         panic!("equation fallback must be native");
     };
     assert_eq!(native_kind, "creo:equation:4");
-    assert_eq!(*native_state, Some(1));
-    assert_eq!(native_properties["equation_id"], "1");
-    assert_eq!(native_properties["function_id"], "4");
-    assert_eq!(native_properties["explicit_argument_count"], "3");
-    assert_eq!(native_properties["argument_slots"], "0:null,1:2,2:3");
-    assert_eq!(native_properties["null_argument_ordinals"], "0");
-    assert_eq!(operands.len(), 3);
-    assert_eq!(operands[0].native_kind, "eqtn_arr");
-    assert_eq!(operands[0].object_index, 1);
-    assert_eq!(
-        operands[1].field.as_ref().map(|field| field.name.as_str()),
-        Some("arguments[1]")
-    );
-    assert_eq!(operands[1].object_index, 2);
-    assert_eq!(
-        operands[2].field.as_ref().map(|field| field.name.as_str()),
-        Some("arguments[2]")
-    );
-    assert_eq!(operands[2].object_index, 3);
+    assert!(*indexed);
     assert!(
         (section_equation_native_constraints(&definition, &sketch, &BTreeSet::from([28])))
             .expect("section_equation_native_constraints admitted")
@@ -134,10 +114,6 @@ fn equation_native_fallback_retains_untyped_row_slots_and_activity() {
         section_equation_native_constraints(&disabled, &sketch, &BTreeSet::new())
             .expect("section_equation_native_constraints admitted");
     assert_eq!(disabled_constraints[0].0.active, Some(false));
-    let SectionRelationKind::Native { native_state, .. } = &disabled_constraints[0].0.kind else {
-        panic!("equation fallback must be native");
-    };
-    assert_eq!(*native_state, Some(0));
 }
 
 #[test]
@@ -214,8 +190,8 @@ fn equation_function_ten_transfers_axis_alignment_and_solves_missing_ordinate() 
         saved_section: None,
         offset: 0,
     };
-    let sketch =
-        cadmpeg_ir::sketches::SketchId::mint("creo:model:sketch#40").expect("valid test fixture");
+    let sketch = cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#40")
+        .expect("valid test fixture");
     let constraints = section_equation_same_coordinate_constraints(&definition, &sketch)
         .expect("section_equation_same_coordinate_constraints admitted");
     assert_eq!(constraints.len(), 1);
@@ -392,8 +368,8 @@ fn equation_function_two_emits_radius_dimension_constraint_with_incomplete_segme
         saved_section: None,
         offset: 0,
     };
-    let sketch =
-        cadmpeg_ir::sketches::SketchId::mint("creo:model:sketch#40").expect("valid test fixture");
+    let sketch = cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#40")
+        .expect("valid test fixture");
     let constraints = section_equation_radius_dimension_constraints(&definition, &sketch)
         .expect("section_equation_radius_dimension_constraints admitted");
     assert_eq!(constraints.len(), 1);
@@ -530,8 +506,8 @@ fn equation_function_zero_emits_polar_distance_constraint() {
         saved_section: None,
         offset: 0,
     };
-    let sketch =
-        cadmpeg_ir::sketches::SketchId::mint("creo:model:sketch#40").expect("valid test fixture");
+    let sketch = cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#40")
+        .expect("valid test fixture");
     let constraints = crate::decode::with_service_context(|ctx| {
         section_equation_polar_distance_constraints(ctx, &definition, &sketch)
     })
@@ -727,8 +703,8 @@ fn equation_function_six_emits_fixed_distance_constraint() {
         saved_section: None,
         offset: 0,
     };
-    let sketch =
-        cadmpeg_ir::sketches::SketchId::mint("creo:model:sketch#40").expect("valid test fixture");
+    let sketch = cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#40")
+        .expect("valid test fixture");
     let constraints = crate::decode::with_service_context(|ctx| {
         section_equation_function_six_distance_constraints(ctx, &definition, &sketch)
     })
@@ -863,8 +839,8 @@ fn equation_functions_thirty_one_and_forty_two_emit_coordinate_constraints() {
         body: Vec::new(),
         offset: usize::try_from(external_id).expect("fixture index fits usize"),
     };
-    let sketch =
-        cadmpeg_ir::sketches::SketchId::mint("creo:model:sketch#40").expect("valid test fixture");
+    let sketch = cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#40")
+        .expect("valid test fixture");
     let function_forty_two = crate::feature::definitions::FeatureDefinition {
         identity: crate::feature::definitions::DefinitionIdentity::Parsed {
             schema_id: std::num::NonZeroU32::new(40),
@@ -1210,8 +1186,8 @@ fn equation_function_thirty_three_emits_equal_distance_pairs() {
         saved_section: None,
         offset: 0,
     };
-    let sketch =
-        cadmpeg_ir::sketches::SketchId::mint("creo:model:sketch#40").expect("valid test fixture");
+    let sketch = cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#40")
+        .expect("valid test fixture");
     let constraints = section_equation_equal_distance_constraints(&definition, &sketch)
         .expect("section_equation_equal_distance_constraints admitted");
     assert_eq!(constraints.len(), 1);
@@ -1375,8 +1351,8 @@ fn equation_function_thirty_five_emits_point_on_line() {
         saved_section: None,
         offset: 0,
     };
-    let sketch =
-        cadmpeg_ir::sketches::SketchId::mint("creo:model:sketch#40").expect("valid test fixture");
+    let sketch = cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#40")
+        .expect("valid test fixture");
     let constraints = section_equation_point_on_line_constraints(&definition, &sketch)
         .expect("section_equation_point_on_line_constraints admitted");
     assert_eq!(constraints.len(), 1);
@@ -1554,8 +1530,8 @@ fn equation_function_three_emits_parameterized_coordinate_distance() {
         saved_section: None,
         offset: 0,
     };
-    let sketch =
-        cadmpeg_ir::sketches::SketchId::mint("creo:model:sketch#40").expect("valid test fixture");
+    let sketch = cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#40")
+        .expect("valid test fixture");
     let constraints = section_equation_unsigned_distance_constraints(&definition, &sketch)
         .expect("section_equation_unsigned_distance_constraints admitted");
     assert_eq!(constraints.len(), 1);
@@ -1726,8 +1702,8 @@ fn equation_function_forty_three_emits_parameterized_axis_distance() {
             saved_section: None,
             offset: 0,
         };
-    let sketch =
-        cadmpeg_ir::sketches::SketchId::mint("creo:model:sketch#40").expect("valid test fixture");
+    let sketch = cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#40")
+        .expect("valid test fixture");
     let horizontal = crate::decode::with_service_context(|ctx| {
         section_equation_axis_distance_constraints(ctx, &definition([10.0, 0.0], 10.0), &sketch)
     })
