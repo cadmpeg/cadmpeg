@@ -179,9 +179,15 @@ pub enum SolveState {
     Native(NonBlankString),
 }
 
+mod sealed {
+    pub trait Sealed {}
+    impl Sealed for super::Planar {}
+    impl Sealed for super::Spatial {}
+}
+
 /// The id, point, direction, and curve types of a sketch space. Each carries
 /// the wire traits, so every record generic over a space derives them.
-pub trait SketchSpace: PartialEq {
+pub trait SketchSpace: sealed::Sealed + PartialEq {
     /// The id of a sketch of the space.
     type Sketch: Debug + Clone + PartialEq + Serialize + DeserializeOwned;
     /// The id of an entity of the space.

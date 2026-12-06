@@ -312,14 +312,6 @@ pub(crate) fn admit_annotation_delta(
     Ok(Ok(filter_rules(report, allowed)))
 }
 
-/// Check source-product link grammar and distinct identities without validating the model.
-/// Raw images and link text remain borrowed throughout the scoped identity sort.
-pub fn validate_native_unknowns(
-    records: &[crate::unknown::UnknownRecord],
-) -> Result<(), crate::native::NativeConvertError> {
-    native_unknown_order(records).map(|_| ())
-}
-
 /// Positions of `records` in identity order, or the first grammar or
 /// duplicate-identity refusal.
 fn native_unknown_order(
