@@ -938,6 +938,7 @@ pub(super) fn label_definition(kind: &str, sources: LabelSources<'_>) -> Definit
         "POINT" => Definition::Datum(DatumKind::Point),
         "DATUM_CSYS" => Definition::Datum(DatumKind::CoordinateSystem),
         "BRIDGE_CURVE" => Definition::BridgeCurve,
+        "LINE" => Definition::AssociativeLine,
         "EXTRACT_BODY" => Definition::ExtractBody {
             source: BodyOperand::Unread,
         },
@@ -991,7 +992,6 @@ pub(super) fn label_definition(kind: &str, sources: LabelSources<'_>) -> Definit
             parameters: sources.native_parameters,
         },
         "ASSOCIATIVE_INTERSECTION" | "Intersection Curve" => Definition::IntersectionCurve,
-        "LINE" => Definition::AssociativeLine,
         "TEXT" => text_curve(sources),
         _ => Definition::Native {
             parameters: sources.native_parameters,
