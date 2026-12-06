@@ -6,7 +6,7 @@ use crate::native::{
     LinkTarget, LinkTargetWire, ObjectRecord, PropertyBody, PropertyFamily, PropertyRecord,
     RetainedXml,
 };
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::Cursor;
@@ -14,7 +14,7 @@ use std::io::Cursor;
 fn sections(
     owner: &str,
     properties: &[&PropertyRecord],
-    sketch_ids: &HashMap<&str, cadmpeg_ir::sketches::SketchId>,
+    sketch_ids: &HashMap<&str, cadmpeg_ir::design::ids::SketchId>,
     dependencies: &HashMap<(&str, &str), FeatureId>,
 ) -> Vec<ReadProfile> {
     Links {
@@ -255,7 +255,7 @@ fn profile_features_require_emitted_wire_outputs_and_preceding_dependencies() {
 
 #[test]
 fn external_section_links_do_not_alias_local_sketches_or_features() {
-    let sketch = cadmpeg_ir::sketches::SketchId::mint("fcstd:model:sketch#Section")
+    let sketch = cadmpeg_ir::design::ids::SketchId::mint("fcstd:model:sketch#Section")
         .expect("valid sketch identity");
     let feature =
         FeatureId::mint("fcstd:design:feature#SectionResult").expect("valid feature identity");
@@ -334,7 +334,7 @@ fn a_malformed_non_sketch_profile_frame_gives_up_the_frame_and_keeps_the_pocket(
         .design
         .features
         .iter()
-        .find(|feature| feature.name.as_deref() == Some("Pocket"))
+        .find(|feature| crate::test_support::of_object(feature, "Pocket"))
         .expect("pocket feature");
     let cadmpeg_ir::design::feature::FeatureOperation::Extrude(extrude) =
         &pocket.definition.operation

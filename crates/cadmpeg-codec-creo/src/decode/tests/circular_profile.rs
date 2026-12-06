@@ -16,17 +16,17 @@ use crate::decode::section::{SectionGeometry, SectionUse};
 use crate::decode::sketch_transfer::skamp_constraints::sketch_constraint_loci_compatible;
 use crate::decode::sweep::circular::circular_section_profile_from_cylinder;
 use crate::decode::sweep::profiles::connected_sketch_profile_vertices;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::geometry::analytic::CylinderSurface;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::scalar::NonZeroLength;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use std::collections::BTreeMap;
 
 #[test]
 fn circular_sweep_projects_profile_direction_and_extent() {
     let rows = [12, 13].map(|id| super::surface_row(id, 6, crate::surface::SurfaceKind::Cylinder));
-    let sweep = CircularSweepGeometry {
+    let mut sweep = CircularSweepGeometry {
         cylinder_rows: rows.iter().collect(),
         section_definition_id: None,
         direction: [0.0, 0.0, -1.0],
@@ -50,6 +50,7 @@ fn circular_sweep_projects_profile_direction_and_extent() {
             Some(true),
         ),
         Operation::Extrude(Extrude {
+            measured_from_section: false,
             profile: Profile::Sketch(
                 SketchId::mint("creo:model:sketch#917".to_string()).expect("valid test fixture")
             ),
@@ -59,6 +60,14 @@ fn circular_sweep_projects_profile_direction_and_extent() {
             solid: Some(true),
         })
     );
+    sweep.section_definition_id = Some(1);
+    assert!(matches!(
+        circular_sweep_operation(Profile::Unread, &sweep, Effect::Join, Some(true)),
+        Operation::Extrude(Extrude {
+            measured_from_section: true,
+            ..
+        })
+    ));
 }
 
 #[test]

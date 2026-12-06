@@ -61,7 +61,8 @@ pub fn transfer_inspection(
     mut brep: AsmBrep,
 ) -> Result<InspectionGeometry, CodecError> {
     let mut geometry = Topology::default();
-    transfer_geometry(ctx, &mut geometry, &mut brep)?;
+    let attributes = brep.attributes.len();
+    transfer_geometry(ctx, &mut geometry, &mut brep, attributes)?;
     Ok(InspectionGeometry {
         geometry,
         attributes: brep.attributes,
@@ -96,7 +97,8 @@ pub fn transfer_into_ir<'ir>(
         )));
     }
 
-    transfer_geometry(ctx, &mut ir.geometry, &mut brep)?;
+    let attributes = brep.attributes.len();
+    transfer_geometry(ctx, &mut ir.geometry, &mut brep, attributes)?;
     let AsmBrep {
         bodies: _,
         regions: _,
@@ -131,6 +133,7 @@ pub fn transfer_into_ir<'ir>(
         unbounded_faces,
         chain_order: _,
         withheld,
+        order: _,
     } = brep;
     ir.model.attributes.extend(attributes);
 
@@ -164,10 +167,23 @@ pub fn transfer_into_ir<'ir>(
     ))
 }
 
+/// Moves the geometry arenas of `brep` into `geometry` as
+/// [`transfer_into_ir`] does, where the graph carries `attributes`
+/// attributes that the caller transfers itself.
+pub fn transfer_state_geometry(
+    ctx: &DecodeContext<'_>,
+    geometry: &mut Topology,
+    brep: &mut AsmBrep,
+    attributes: usize,
+) -> Result<(), CodecError> {
+    transfer_geometry(ctx, geometry, brep, attributes)
+}
+
 fn transfer_geometry(
     ctx: &DecodeContext<'_>,
     geometry: &mut Topology,
     brep: &mut AsmBrep,
+    attributes: usize,
 ) -> Result<(), CodecError> {
     fn move_arena<T>(to: &mut Vec<T>, from: &mut Vec<T>) {
         let records = std::mem::take(from);
@@ -199,7 +215,7 @@ fn transfer_geometry(
         brep.pcurves.len(),
         brep.procedural_surfaces.len(),
         brep.procedural_curves.len(),
-        brep.attributes.len(),
+        attributes,
     ]
     .into_iter()
     .try_fold(0_u64, |total, count| {

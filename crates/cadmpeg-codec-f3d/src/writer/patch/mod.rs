@@ -500,7 +500,6 @@ pub(crate) fn write_semantic(
     let mut stated = target.clone();
     for document in [&mut supported_target, &mut stated] {
         document.design = cadmpeg_ir::document::Design::default();
-        document.model.drop_omitted_arenas();
     }
     if decode::document_local_sha256(ctx, &supported_target)?
         != decode::document_local_sha256(ctx, &stated)?
@@ -518,6 +517,35 @@ pub(crate) fn write_semantic(
         .and_then(|source| source.attributes.get("active_brep"));
     if active_brep.is_none() && baseline.ir().geometry != target.geometry {
         return Err(CodecError::malformed("F3D baseline has no active BREP"));
+    }
+    if baseline.ir().geometry != target.geometry {
+        let geometry = &baseline.ir().geometry;
+        let qualified = geometry
+            .points
+            .iter()
+            .any(|item| item.id.as_str().starts_with("f3d:brep/"))
+            || geometry
+                .curves
+                .iter()
+                .any(|item| item.id.as_str().starts_with("f3d:brep/"))
+            || geometry
+                .surfaces
+                .iter()
+                .any(|item| item.id.as_str().starts_with("f3d:brep/"))
+            || geometry
+                .bodies
+                .iter()
+                .any(|item| item.id.as_str().starts_with("f3d:brep/"));
+        if qualified
+            || matches!(
+                source.scan.kind,
+                crate::container::F3dContainerKind::MultiDocument { .. }
+            )
+        {
+            return Err(CodecError::NotImplemented(
+                "F3D geometry patching cannot address qualified or nested BREP records".into(),
+            ));
+        }
     }
     let positions = target
         .geometry

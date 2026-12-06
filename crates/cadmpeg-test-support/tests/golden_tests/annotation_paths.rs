@@ -83,14 +83,10 @@ fn golden_findings(selected: impl Fn(&Finding, &BTreeSet<&str>) -> bool) -> Vec<
                     path.display()
                 )
             });
-            let report = cadmpeg_ir::validate::validate_neutral_with_annotations(
-                &ir,
-                &annotations,
-                Vec::new(),
-            )
-            .unwrap_or_else(|error| {
-                panic!("{} at {pointer} does not validate: {error}", path.display())
-            });
+            let report = cadmpeg_ir::validate::validate_neutral_with_annotations(&ir, &annotations)
+                .unwrap_or_else(|error| {
+                    panic!("{} at {pointer} does not validate: {error}", path.display())
+                });
             validated += 1;
             kept.extend(
                 report

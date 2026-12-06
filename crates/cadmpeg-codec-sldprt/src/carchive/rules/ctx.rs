@@ -4,6 +4,9 @@
 use super::super::reader::{bad, Reader, Res, V};
 use super::feature::isver;
 
+#[cfg(test)]
+mod tests;
+
 /// `xform`: u8 1, u8 0, a flag, 12 or 3 f64, f64 1, u8 0.
 pub(crate) fn xform(r: &mut Reader<'_>) -> Res<V> {
     let a = r.u8()?;
@@ -76,6 +79,20 @@ pub(crate) fn contextcomp(r: &mut Reader<'_>) -> Res<V> {
         ("comp", V::from(comp)),
         ("id", V::from(cid)),
         ("form", V::from(form)),
+    ]))
+}
+
+/// `moChainComponent_c`: u16 `2`, the pointer to its `moReferenceChain_c` and a
+/// u32 whose meaning is open.
+pub(crate) fn chaincomp(r: &mut Reader<'_>) -> Res<V> {
+    if r.u16()? != 2 {
+        return Err(bad("chain component u16 2"));
+    }
+    let chain = r.ptr(Some(&["moReferenceChain_c"]))?;
+    let number = r.u32()?;
+    Ok(V::map([
+        ("chain", V::from(chain)),
+        ("number", V::from(number)),
     ]))
 }
 
@@ -181,6 +198,3 @@ pub(crate) fn linebackup(r: &mut Reader<'_>) -> Res<V> {
     let x = r.f64()?;
     Ok(V::List(vec![V::from(a), V::from(b), V::from(x)]))
 }
-
-#[cfg(test)]
-mod tests;

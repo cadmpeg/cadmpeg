@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `[f64; 3]` vector helpers shared by the b5 parse graph and IR transfer.
 
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
 pub(super) fn add(left: [f64; 3], right: [f64; 3]) -> [f64; 3] {

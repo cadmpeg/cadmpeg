@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::design::feature_project::sweep_loft::closed_spatial_sketch_profiles;
-use crate::design::feature_project::SPATIAL_PROFILE_SEARCH_WORK;
+use crate::design::sketch_project::SPATIAL_PROFILE_SEARCH_WORK;
 use crate::design::sketches::{SpatialSketchEntity, SpatialSketchGeometry};
 use cadmpeg_core::decode::WorkBudget;
+use cadmpeg_ir::design::ids::{SpatialSketchEntityId, SpatialSketchId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::{SpatialSketchEntityId, SpatialSketchId};
 
 const EPS_PROFILE_CLOSE: f64 = 1.0e-6;
 
