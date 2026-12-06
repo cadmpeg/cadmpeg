@@ -318,6 +318,19 @@ fn root_bodies(ir: &CadIr) -> BTreeSet<String> {
         .collect()
 }
 
+fn document_bodies(ir: &CadIr) -> BTreeSet<String> {
+    assert!(ir.model.product_definitions.iter().all(|definition| {
+        definition.is_root()
+            || matches!(definition.storage, cadmpeg_ir::products::Storage::Embedded)
+    }));
+    ir.model
+        .product_definitions
+        .iter()
+        .flat_map(|definition| &definition.bodies)
+        .map(|body| body.as_str().to_owned())
+        .collect()
+}
+
 fn feature(id: &str) -> Member {
     Member::Feature(cadmpeg_ir::design::ids::FeatureId::mint(id).unwrap())
 }
@@ -446,7 +459,14 @@ fn a_partdesign_body_is_an_ordered_body_container_at_its_tip() {
         current.at,
         Position::After(feature("fcstd:design:feature#Fillet"))
     );
-    assert_eq!(current.bodies, root.bodies);
+    let body_definition = ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|definition| definition.source_name.as_deref() == Some("Body"))
+        .expect("Body product definition");
+    assert_eq!(current.bodies, body_definition.bodies);
+    assert!(root.bodies.is_empty());
     assert!(current.bodies[0]
         .as_str()
         .starts_with("fcstd:model:body#Body:Shape:"));
@@ -524,7 +544,16 @@ fn a_geometry_decode_states_the_root_and_no_design() {
         .iter()
         .find(|definition| definition.is_root())
         .unwrap();
-    assert_eq!(root.bodies.len(), 1);
+    assert!(root.bodies.is_empty());
+    assert_eq!(document_bodies(ir).len(), 1);
+    assert!(ir.design.containers.is_empty());
+    assert!(ir.design.evaluations.is_empty());
+    let design = decode(DESIGN_HISTORY, DecodeDepth::Design);
+    assert_eq!(
+        ir.model.product_definitions,
+        design.model.product_definitions
+    );
+    assert_eq!(ir.model.occurrences, design.model.occurrences);
 }
 
 #[test]
@@ -923,8 +952,8 @@ fn a_scoped_root_owns_its_current_states_and_unproduced_shapes_at_every_depth() 
         .collect::<BTreeSet<_>>();
     assert!(!unproduced.is_empty());
     assert!(current.is_disjoint(&unproduced));
-    let root = root_bodies(&design);
-    assert_eq!(root, &current | &unproduced);
+    let owned = document_bodies(&design);
+    assert_eq!(owned, &current | &unproduced);
     // A Body member's shape is a state of its Body, which an evaluation
     // states, or the `Tip`'s repeat of the current state: no body of the
     // geometry (§5.4).
@@ -950,8 +979,8 @@ fn a_scoped_root_owns_its_current_states_and_unproduced_shapes_at_every_depth() 
         .iter()
         .all(|body| owners.contains(&body.id.as_str().to_owned())));
     assert_eq!(
-        root_bodies(&decode(CORE_OPERATIONS, DecodeDepth::Geometry)),
-        root
+        document_bodies(&decode(CORE_OPERATIONS, DecodeDepth::Geometry)),
+        owned
     );
 }
 

@@ -8,6 +8,7 @@ mod authored_drawing;
 mod authored_gui;
 mod authored_history;
 mod authored_operations;
+mod body_ownership;
 mod design_v11;
 mod distance_joints;
 mod geometry_topology;

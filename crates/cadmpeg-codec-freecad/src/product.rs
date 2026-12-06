@@ -593,6 +593,12 @@ fn linked_target<'a>(
 ) -> Option<crate::native::LinkTarget> {
     sole(
         stored(owned, name, |property| {
+            let (expected_type, root) =
+                if name == "LinkedObject" && property.type_name == "App::PropertyLink" {
+                    ("App::PropertyLink", "Link")
+                } else {
+                    (expected_type, root)
+                };
             Ok(single_link(property, expected_type, root, name)?.cloned())
         }),
         unreadable,
@@ -924,6 +930,15 @@ fn project(
             {
                 placed_objects.insert(name.as_str());
             }
+        }
+    }
+    for object in objects
+        .iter()
+        .filter(|object| object.type_name == "PartDesign::Body")
+    {
+        component_objects.push(object.id().as_str());
+        if parent_map.has_product_placement(object.id().as_str()) {
+            placed_objects.insert(object.id().as_str());
         }
     }
     for joint in joints {
