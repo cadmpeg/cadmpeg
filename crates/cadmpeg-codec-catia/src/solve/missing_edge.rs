@@ -206,7 +206,7 @@ fn compressed_visualization_point_bindings(
         Some((scalar_count, scalars))
     })()?;
 
-    let mut previous = None::<[u32; 3]>;
+    let mut previous = [0.0f32; 3].map(f32::to_bits);
     let mut scalar = 0usize;
     let mut bindings = HashMap::new();
     for index in 0..count {
@@ -223,16 +223,14 @@ fn compressed_visualization_point_bindings(
             scalar = scalar.checked_add(1)?;
             Some(View::f32_le_at(source, at)?.to_bits())
         };
-        let point = (|| {
-            Some(match (code, previous) {
-                (0, _) => [read_scalar()?, read_scalar()?, read_scalar()?],
-                (1, Some(previous)) => previous,
-                (2, Some(previous)) => [previous[0], previous[1], read_scalar()?],
-                (3, Some(previous)) => [previous[0], read_scalar()?, read_scalar()?],
-                _ => return None,
-            })
-        })()?;
-        previous = Some(point);
+        let point = match code {
+            0 => [read_scalar()?, read_scalar()?, read_scalar()?],
+            1 => previous,
+            2 => [previous[0], previous[1], read_scalar()?],
+            3 => [previous[0], read_scalar()?, read_scalar()?],
+            _ => return None,
+        };
+        previous = point;
         let handle = u32::try_from(index).ok()?;
         if terminal_handles.contains(&handle) {
             let &point = point_by_bits.get(&point)?;

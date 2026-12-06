@@ -402,7 +402,7 @@ fn extent<'a>(read: impl Iterator<Item = &'a ReadSegment>) -> f64 {
 fn record_of(exchange: &Exchange, id: u64) -> Result<&RawRecord, String> {
     exchange
         .records()
-        .get(&id)
+        .get(id)
         .ok_or_else(|| format!("#{id} is not an entity instance of the exchange"))
 }
 
