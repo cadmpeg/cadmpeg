@@ -51,6 +51,7 @@ mod loss;
 mod occurrence;
 mod orientation;
 mod owners;
+mod parallel;
 mod quadrature;
 pub mod reason;
 mod region;

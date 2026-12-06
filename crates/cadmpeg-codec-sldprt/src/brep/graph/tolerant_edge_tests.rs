@@ -161,6 +161,19 @@ fn an_sp_curve_on_a_spun_surface_is_emitted_as_its_fitted_curve() {
     };
     let mut out = Brep::default();
     attach(&mut out, &carrier, &HashMap::new());
+    out.losses.extend(out.approximations.take_notes());
+    assert_eq!(out.losses.len(), 1);
+    assert_eq!(
+        out.losses[0].code,
+        crate::loss::SldprtLossCode::GeometryCarrierApproximated.kind()
+    );
+    assert_eq!(
+        out.losses[0].message,
+        format!(
+            "1 fitted surface-parameter curve(s) use approximate carriers; largest sampled fit tolerance {} mm.",
+            crate::brep::fit::FIT_TOLERANCE_MM
+        )
+    );
     assert!(out.procedural_curves.is_empty());
     let CurveGeometry::Solved(fitted @ SolvedCurveGeometry::Nurbs(_)) = &out.curves[0].geometry
     else {
@@ -179,6 +192,62 @@ fn an_sp_curve_on_a_spun_surface_is_emitted_as_its_fitted_curve() {
             .get();
         assert!(at.distance(expected) < 1.0e-6, "t {t}: {at:?}");
     }
+}
+
+/// On an unemitted offset support the curve is its fitted B-curve and reports
+/// the fitted surface-parameter curve approximation.
+#[test]
+fn an_sp_curve_on_an_unemitted_offset_reports_its_fitted_approximation() {
+    use crate::brep::sp_curve::OffsetSupport;
+
+    let offset = OffsetSupport {
+        base: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+            CylinderSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                10.0,
+            )
+            .expect("a cylinder"),
+        )),
+        distance: 2.0,
+    };
+    let quarter = std::f64::consts::FRAC_PI_2;
+    let carrier = SurfaceCurveCarrier {
+        pcurve: PcurveGeometry::Line(
+            LinePcurve::try_new(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0))
+                .expect("a line pcurve"),
+        ),
+        parameter_range: [0.0, quarter],
+        points: [Point3::new(12.0, 0.0, 0.0), Point3::new(0.0, 12.0, 0.0)],
+        offset_support: Some(offset),
+        ..bounded(31, 200)
+    };
+    let mut out = Brep::default();
+    attach(&mut out, &carrier, &HashMap::new());
+    out.losses.extend(out.approximations.take_notes());
+    assert_eq!(out.losses.len(), 1);
+    assert_eq!(
+        out.losses[0].code,
+        crate::loss::SldprtLossCode::GeometryCarrierApproximated.kind()
+    );
+    assert_eq!(
+        out.losses[0].message,
+        format!(
+            "1 fitted surface-parameter curve(s) use approximate carriers; largest sampled fit tolerance {} mm.",
+            crate::brep::fit::FIT_TOLERANCE_MM
+        )
+    );
+    assert!(out.procedural_curves.is_empty());
+    let CurveGeometry::Solved(fitted @ SolvedCurveGeometry::Nurbs(_)) = &out.curves[0].geometry
+    else {
+        panic!("{:?}", out.curves[0].geometry);
+    };
+    let mid = cadmpeg_ir::eval::decode::curve_point_solved(&ctx(), fitted, 0.5 * quarter)
+        .expect("in the domain")
+        .get();
+    let expected = Point3::new(12.0 * 0.5_f64.sqrt(), 12.0 * 0.5_f64.sqrt(), 0.0);
+    assert!(mid.distance(expected) < 1.0e-5, "mid: {mid:?}");
 }
 
 #[test]

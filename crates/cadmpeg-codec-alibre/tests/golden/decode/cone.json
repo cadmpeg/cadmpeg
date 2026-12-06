@@ -398,7 +398,89 @@
           "name": "R1"
         }
       ],
-      "names": [],
+      "names": [
+        [
+          {
+            "kind": "face",
+            "value": "alibre:brep:entity#11"
+          },
+          {
+            "name": {
+              "kind": "generated",
+              "value": {
+                "feature": "alibre:step:feature#168",
+                "index": 2,
+                "kind": "face",
+                "role": {
+                  "kind": "other",
+                  "value": "alibre:LF"
+                }
+              }
+            },
+            "native": {
+              "codec": "alibre",
+              "value": {
+                "kind": "text",
+                "value": "#0"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "alibre:brep:entity#4"
+          },
+          {
+            "name": {
+              "kind": "generated",
+              "value": {
+                "feature": "alibre:step:feature#168",
+                "index": 3,
+                "kind": "face",
+                "role": {
+                  "kind": "other",
+                  "value": "alibre:LF"
+                }
+              }
+            },
+            "native": {
+              "codec": "alibre",
+              "value": {
+                "kind": "text",
+                "value": "#2"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "alibre:brep:entity#6"
+          },
+          {
+            "name": {
+              "kind": "generated",
+              "value": {
+                "feature": "alibre:step:feature#168",
+                "index": 1,
+                "kind": "face",
+                "role": {
+                  "kind": "other",
+                  "value": "alibre:LF"
+                }
+              }
+            },
+            "native": {
+              "codec": "alibre",
+              "value": {
+                "kind": "text",
+                "value": "#1"
+              }
+            }
+          }
+        ]
+      ],
       "parameters": [
         {
           "definition": {
@@ -1247,7 +1329,7 @@
         }
       ]
     },
-    "ir_version": "12",
+    "ir_version": "11",
     "model": {
       "appearance_bindings": [],
       "appearances": [],
@@ -2143,7 +2225,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "streams without a decoder: DESIGN_PARAMETER_DATA, AUTOGRAPH_DATA, PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
+        "message": "streams without a decoder: DESIGN_PARAMETER_DATA, PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
         "severity": "warning"
       },
       {
@@ -2493,7 +2575,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "62d8ecc28a33552a06862d641fe9bcbe2d56ebc372dab0fe1c62823b5bd79cf4",
+    "content_digest": "dfd804088dd2e1f95389ffb3e841cf818de0243cc833d2281b97d38756ac963c",
     "decode_digest": "280a3641d93431b621ae25c16ef4e3354dcdcc805991e68874cd75f46497eadd",
     "file_digests": {},
     "retained_records": {},

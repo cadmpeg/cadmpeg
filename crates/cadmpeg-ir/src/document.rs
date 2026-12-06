@@ -1210,6 +1210,16 @@ macro_rules! declare_document_arenas {
                     }
                 })*
                 self.native.hold_ids(&mut references);
+                self.names_of(references)
+            }
+
+            /// The names the records of the document hold of the ids
+            /// `references` counts or names, added to `references`, by the
+            /// walk its naming states (§3.3).
+            pub(crate) fn names_of(
+                &self,
+                mut references: crate::give_up::References,
+            ) -> crate::give_up::References {
                 $({
                     let arena = crate::give_up::Arena::Home {
                         home: stringify!($home),
@@ -1221,6 +1231,35 @@ macro_rules! declare_document_arenas {
                     self.native.add_holders(&mut references);
                 }
                 references
+            }
+
+            /// The number of records that hold `id`, as
+            /// [`Self::references_from`] counts them. Each arena is in
+            /// identity order.
+            pub(crate) fn copies_of(&self, id: &str) -> usize {
+                let mut copies = 0;
+                $({
+                    let arena = crate::give_up::Arena::Home {
+                        home: stringify!($home),
+                        field: stringify!($field),
+                    };
+                    if arena.identifies() {
+                        copies += crate::give_up::records(&self.$home.$field, id).len();
+                    }
+                })*
+                for records in self
+                    .native
+                    .0
+                    .values()
+                    .flat_map(|namespace| namespace.arenas().values())
+                {
+                    let start = records.partition_point(|record| record.id() < id);
+                    copies += records[start..]
+                        .iter()
+                        .take_while(|record| record.id() == id)
+                        .count();
+                }
+                copies
             }
 
             /// The holder the records of `id` in `arena` are, where they name
