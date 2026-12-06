@@ -85,7 +85,10 @@ fn a_step_adds_the_changed_and_new_records_and_removes_the_absent_ones() {
     let current = points(vec![point("3", 5.0)]);
     let mut delta = StateDelta::default();
     let versions = Versions::new(&head, &current);
-    step(&before, &after, &head, &current, &versions, &mut delta).expect("the step");
+    step(
+        &before, &after, &head, &current, &versions, None, &mut delta,
+    )
+    .expect("the step");
     assert_eq!(delta.records.points, [point("2", 2.0), point("3", 5.0)]);
     assert_eq!(delta.removed, [RecordRef::Point(point("4", 0.0).id)]);
 }
@@ -96,7 +99,10 @@ fn a_step_between_equal_states_is_empty() {
     let mut delta = StateDelta::default();
     let current = Topology::default();
     let versions = Versions::new(&state, &current);
-    step(&state, &state, &state, &current, &versions, &mut delta).expect("the step");
+    step(
+        &state, &state, &state, &current, &versions, None, &mut delta,
+    )
+    .expect("the step");
     assert_eq!(delta, StateDelta::default());
 }
 
@@ -515,12 +521,11 @@ fn walks(
             let head = heads[at].map(|state| want(state, &[]));
             let mut stepper = Stepper::new(
                 targets(head, wants, at),
-                Some(fixture.read.head),
                 current.records(),
                 &names,
                 &histories[at].space,
             );
-            stepper.head(fixture.head_records.clone());
+            stepper.head(fixture.head_records.clone(), 0);
             for (found, records) in &fixture.states {
                 let records = records
                     .as_ref()
@@ -529,6 +534,8 @@ fn walks(
                         records: records.records.clone(),
                         unknowns: records.unknowns.clone(),
                         notes: records.notes.clone(),
+                        sequence: 0,
+                        dirty: None,
                     });
                 stepper.state(found, records);
             }
@@ -556,6 +563,8 @@ fn records(records: Topology) -> StateRecords {
         records,
         unknowns: Vec::new(),
         notes: Vec::new(),
+        sequence: 0,
+        dirty: None,
     }
 }
 
@@ -1463,6 +1472,8 @@ fn surface_state(bytes: Vec<u8>) -> (Design, Vec<Result<HistoryRead, String>>, U
                 },
                 unknowns: vec![unknown.clone(), unreferenced],
                 notes: Vec::new(),
+                sequence: 0,
+                dirty: None,
             }),
         )],
     ))];

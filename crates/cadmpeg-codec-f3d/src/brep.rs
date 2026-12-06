@@ -18,7 +18,7 @@ use cadmpeg_ir::ids::BodyId;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-mod graph_ops;
+pub(crate) mod graph_ops;
 
 fn merge_brep_counts(target: &mut BTreeMap<String, usize>, source: BTreeMap<String, usize>) {
     for (kind, count) in source {
@@ -49,7 +49,7 @@ pub(crate) struct Brep {
 
 impl Brep {
     /// Wrap a decoded ASM graph and derive the Fusion attribute links.
-    fn from_asm(asm: AsmBrep) -> Result<Self, CodecError> {
+    pub(crate) fn from_asm(asm: AsmBrep) -> Result<Self, CodecError> {
         let mut sketch_curve_links = Vec::new();
         let mut persistent_design_links = Vec::new();
         let mut persistent_subentity_tags = Vec::new();
@@ -217,25 +217,45 @@ pub(crate) fn decode(
 }
 
 /// Decode the record table of one stored history state of the ASM stream
-/// `stream` into the IR B-rep graph, as the model is decoded.
+/// `stream` into the IR B-rep graph, as the model is decoded, with the
+/// `carriers` that the stream's states share.
 pub(crate) fn decode_state(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     records: &[Record],
     bytes: &[u8],
-    tables: (
-        &cadmpeg_asm::kernel_header::KernelHeader,
-        &cadmpeg_asm::nurbs::toks::SubtypeTable,
-    ),
+    header: &cadmpeg_asm::kernel_header::KernelHeader,
+    carriers: &cadmpeg_asm::brep::carriers::StreamCarriers<'_>,
     stream: &str,
 ) -> Result<Brep, CodecError> {
-    Brep::from_asm(cadmpeg_asm::brep::decode_with_table(
+    Brep::from_asm(cadmpeg_asm::brep::decode_with_carriers(
         ctx,
         records,
         bytes,
-        (Some(tables.0), tables.1),
+        Some(header),
+        carriers,
         stream,
         crate::ids::ID_FORMAT,
-        DecodePurpose::Model,
+    )?)
+}
+
+/// [`decode_state`] as the model decode builds the graph.
+#[cfg(test)]
+pub(crate) fn decode_state_as_model(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    records: &[Record],
+    bytes: &[u8],
+    header: &cadmpeg_asm::kernel_header::KernelHeader,
+    carriers: &cadmpeg_asm::brep::carriers::StreamCarriers<'_>,
+    stream: &str,
+) -> Result<Brep, CodecError> {
+    Brep::from_asm(cadmpeg_asm::brep::decode_model_with_carriers(
+        ctx,
+        records,
+        bytes,
+        Some(header),
+        carriers,
+        stream,
+        crate::ids::ID_FORMAT,
     )?)
 }
 

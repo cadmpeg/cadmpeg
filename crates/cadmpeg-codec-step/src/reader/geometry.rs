@@ -538,13 +538,13 @@ fn source_curve_parameter_scale_value(
     exchange: &Exchange,
     unit_scales: &UnitScales,
 ) -> CurveParameterStep {
-    let Some(record) = exchange.records().get(&id) else {
+    let Some(record) = exchange.records().get(id) else {
         return CurveParameterStep::Absent;
     };
     if record.partial("LINE").is_some() {
         let Some(magnitude) = named_parameter(record, "LINE", 2)
             .and_then(Value::reference)
-            .and_then(|vector| exchange.records().get(&vector))
+            .and_then(|vector| exchange.records().get(vector))
             .filter(|vector| vector.partial("VECTOR").is_some())
             .and_then(|vector| named_parameter(vector, "VECTOR", 2))
             .and_then(Value::number)
@@ -1048,7 +1048,7 @@ pub(super) fn decode(
         }
         let representation_id = named_parameter(record, "PCURVE", 2).and_then(Value::reference);
         let Some(items) = representation_id
-            .and_then(|representation| exchange.records().get(&representation))
+            .and_then(|representation| exchange.records().get(representation))
             .and_then(representation_items)
         else {
             continue;
@@ -1304,7 +1304,7 @@ pub(super) fn decode(
         if carrier_index.curves.contains_key(&id) {
             continue;
         }
-        let Some(record) = exchange.records().get(&id) else {
+        let Some(record) = exchange.records().get(id) else {
             continue;
         };
         if let Some(parent_reference_step) = record
@@ -1634,7 +1634,7 @@ pub(super) fn decode(
                 geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown {
                     record: exchange
                         .records()
-                        .get(&id)
+                        .get(id)
                         .map(|record| opaque_record_id(id, record))
                         .transpose()?,
                 }),
@@ -1689,7 +1689,7 @@ pub(super) fn decode(
                 geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown {
                     record: exchange
                         .records()
-                        .get(&id)
+                        .get(id)
                         .map(|record| opaque_record_id(id, record))
                         .transpose()?,
                 }),
@@ -1977,7 +1977,7 @@ pub(super) fn decode(
         if carrier_index.surfaces.contains_key(&id) {
             continue;
         }
-        let Some(record) = exchange.records().get(&id) else {
+        let Some(record) = exchange.records().get(id) else {
             continue;
         };
         let resolved = if record.partial("RECTANGULAR_TRIMMED_SURFACE").is_some() {
@@ -2331,7 +2331,7 @@ pub(super) fn decode(
                 geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
                     record: exchange
                         .records()
-                        .get(&id)
+                        .get(id)
                         .map(|record| opaque_record_id(id, record))
                         .transpose()?,
                 }),
@@ -2377,7 +2377,7 @@ pub(super) fn decode(
                 geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown {
                     record: exchange
                         .records()
-                        .get(&curve_step)
+                        .get(curve_step)
                         .map(|record| opaque_record_id(curve_step, record))
                         .transpose()?,
                 }),
@@ -2402,7 +2402,7 @@ pub(super) fn decode(
                 geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
                     record: exchange
                         .records()
-                        .get(&id)
+                        .get(id)
                         .map(|record| opaque_record_id(id, record))
                         .transpose()?,
                 }),
@@ -2434,7 +2434,7 @@ pub(super) fn decode(
                 geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
                     record: exchange
                         .records()
-                        .get(&surface_step)
+                        .get(surface_step)
                         .map(|record| opaque_record_id(surface_step, record))
                         .transpose()?,
                 }),
@@ -2462,7 +2462,7 @@ pub(super) fn decode(
             losses.push(why);
             return Ok(());
         }
-        let Some(record) = exchange.records().get(&id) else {
+        let Some(record) = exchange.records().get(id) else {
             return Ok(());
         };
         if !super::drop_with_lost_reference(exchange, id, record, ctx)? {
@@ -2506,7 +2506,7 @@ pub(super) fn decode(
         let surface_step = named_parameter(record, "PCURVE", 1).and_then(Value::reference);
         let representation = named_parameter(record, "PCURVE", 2)
             .and_then(Value::reference)
-            .and_then(|representation| exchange.records().get(&representation));
+            .and_then(|representation| exchange.records().get(representation));
         let curve_steps = representation
             .and_then(representation_items)
             .into_iter()
@@ -2733,7 +2733,7 @@ fn decode_tessellated_curve_sets(
             );
             continue;
         };
-        let Some(coordinates_record) = exchange.records().get(&coordinates_id) else {
+        let Some(coordinates_record) = exchange.records().get(coordinates_id) else {
             exchange.lost().give_up_for(
                 id,
                 Cause::Unreadable,
@@ -2870,7 +2870,7 @@ impl<'a> TessellatedContainers<'a> {
             return Ok(found.clone());
         }
         let _depth = ctx.enter_nested("step_tessellated_container_walk")?;
-        let local = match self.exchange.records().get(&id) {
+        let local = match self.exchange.records().get(id) {
             Some(record) if record.partial("REPOSITIONED_TESSELLATED_ITEM").is_some() => {
                 tessellation_placement(record)
                     .and_then(|placement| self.placements.get(&placement))
@@ -2975,7 +2975,7 @@ pub(super) fn associate_free_geometric_set_members(
         for member in members.iter().filter_map(Value::reference) {
             let name = exchange
                 .records()
-                .get(&member)
+                .get(member)
                 .and_then(representation_item_name)
                 .and_then(|value| {
                     super::decode_text(
@@ -3024,7 +3024,7 @@ pub(super) fn associate_free_representation_members(
 ) {
     for representation in exchange
         .matching_entity_ids(super::representation::is_representation_name)
-        .map(|id| &exchange.records()[&id])
+        .filter_map(|id| exchange.records().get(id))
     {
         let Some(items) = representation_items(representation) else {
             continue;
@@ -3032,7 +3032,7 @@ pub(super) fn associate_free_representation_members(
         for member in items {
             let source_name = exchange
                 .records()
-                .get(&member)
+                .get(member)
                 .and_then(representation_item_name)
                 .and_then(|value| {
                     super::decode_text(
@@ -3132,7 +3132,7 @@ fn associate_presentation_carrier(
 ) {
     let name = exchange
         .records()
-        .get(&target)
+        .get(target)
         .and_then(representation_item_name)
         .and_then(|value| {
             super::decode_text(
@@ -3704,7 +3704,7 @@ fn retained_surface_curve_ids(
         let Some(surface_curve) = edge_curve_geometry_reference(edge) else {
             continue;
         };
-        let Some(record) = exchange.records().get(&surface_curve) else {
+        let Some(record) = exchange.records().get(surface_curve) else {
             continue;
         };
         if !is_surface_curve_record(record) {
@@ -3738,7 +3738,7 @@ fn retained_surface_curve_ids(
 
     for representation in exchange
         .matching_entity_ids(super::representation::is_representation_name)
-        .map(|id| &exchange.records()[&id])
+        .filter_map(|id| exchange.records().get(id))
     {
         let Some(items) = representation_items(representation) else {
             continue;
@@ -3776,7 +3776,7 @@ fn retained_surface_curve_ids(
 }
 
 fn decoded_surface_curve(id: u64, exchange: &Exchange, index: &CarrierIndex) -> bool {
-    let Some(record) = exchange.records().get(&id) else {
+    let Some(record) = exchange.records().get(id) else {
         return false;
     };
     is_surface_curve_record(record)
@@ -3804,7 +3804,7 @@ fn surface_curve_supports<'a>(
         .filter_map(move |associated| {
             let surface = exchange
                 .records()
-                .get(&associated)
+                .get(associated)
                 .and_then(|record| named_parameter(record, "PCURVE", 1))
                 .and_then(Value::reference)
                 .or_else(|| {
@@ -3994,7 +3994,7 @@ pub(super) fn context_unit_scales(
     exchange: &Exchange,
     ctx: &DecodeContext<'_>,
 ) -> Result<(Option<PositiveReal>, Option<PositiveReal>), CodecError> {
-    let Some(context) = exchange.records().get(&id) else {
+    let Some(context) = exchange.records().get(id) else {
         return Ok((None, None));
     };
     let Some(units) = context
@@ -4032,7 +4032,7 @@ fn collect_unit_scope_members(
         let _nested = (current != id)
             .then(|| ctx.enter_nested("step_unit_scope_walk"))
             .transpose()?;
-        let Some(record) = exchange.records().get(&current) else {
+        let Some(record) = exchange.records().get(current) else {
             continue;
         };
         if is_unit_record(record) || is_representation_context_record(record) {
@@ -4056,7 +4056,7 @@ fn collect_unit_scope_members(
         {
             for reference in super::reference::references(parameter, ctx) {
                 let reference = reference?;
-                let Some(referenced) = exchange.records().get(&reference) else {
+                let Some(referenced) = exchange.records().get(reference) else {
                     continue;
                 };
                 if is_representation_record(referenced)
@@ -4161,7 +4161,7 @@ fn document_unit_scale(
         for id in units.iter().filter_map(Value::reference) {
             if exchange
                 .records()
-                .get(&id)
+                .get(id)
                 .is_some_and(|unit| unit.partial(dimension_partial).is_some())
             {
                 unit_ids.push(id);
@@ -4244,7 +4244,7 @@ fn stated_conversion_radians(
     let Some(factor_id) = unit.parameters.get(1).and_then(Value::reference) else {
         return Ok(None);
     };
-    let Some(factor) = exchange.records().get(&factor_id) else {
+    let Some(factor) = exchange.records().get(factor_id) else {
         return Ok(None);
     };
     let Some(value) = record_values(factor).find_map(ValueExt::typed_number) else {
@@ -4294,7 +4294,7 @@ pub(super) fn unit_scale_radians(
     }
     active.insert(id);
     let result = (|| -> Result<Option<f64>, CodecError> {
-        let Some(record) = exchange.records().get(&id) else {
+        let Some(record) = exchange.records().get(id) else {
             return Ok(None);
         };
         if let Some(unit) = record.partial("SI_UNIT") {
@@ -4335,7 +4335,7 @@ pub(super) fn unit_scale_mm(
     }
     active.insert(id);
     let result = (|| -> Result<Option<f64>, CodecError> {
-        let Some(record) = exchange.records().get(&id) else {
+        let Some(record) = exchange.records().get(id) else {
             return Ok(None);
         };
         if let Some(unit) = record.partial("SI_UNIT") {
@@ -4353,7 +4353,7 @@ pub(super) fn unit_scale_mm(
             let Some(factor_id) = unit.parameters.get(1).and_then(Value::reference) else {
                 return Ok(None);
             };
-            let Some(factor) = exchange.records().get(&factor_id) else {
+            let Some(factor) = exchange.records().get(factor_id) else {
                 return Ok(None);
             };
             let Some(value) = record_values(factor).find_map(ValueExt::typed_number) else {
@@ -4428,7 +4428,7 @@ fn context_length_uncertainties(
     let mut named_value = None;
     let mut unresolved = 0;
     for uncertainty_id in references.iter().filter_map(Value::reference) {
-        let Some(measure) = exchange.records().get(&uncertainty_id) else {
+        let Some(measure) = exchange.records().get(uncertainty_id) else {
             unresolved += 1;
             continue;
         };
@@ -4759,14 +4759,14 @@ fn line_parameter_scale(
         }
         let _depth = ctx.enter_nested("step_line_parameter_scale_walk")?;
         visiting.insert(curve);
-        let Some(record) = exchange.records().get(&curve) else {
+        let Some(record) = exchange.records().get(curve) else {
             visiting.remove(&curve);
             return Ok(length_scale);
         };
         let result = if record.partial("LINE").is_some() {
             if let Some(scale) = named_parameter(record, "LINE", 2)
                 .and_then(ValueExt::reference)
-                .and_then(|vector| exchange.records().get(&vector))
+                .and_then(|vector| exchange.records().get(vector))
                 .filter(|record| record.partial("VECTOR").is_some())
                 .and_then(|record| named_parameter(record, "VECTOR", 2))
                 .and_then(ValueExt::number)
@@ -4903,7 +4903,7 @@ fn composite_curve_dependencies<'a>(
         .into_iter()
         .flatten()
         .filter_map(Value::reference)
-        .filter_map(|segment| exchange.records().get(&segment))
+        .filter_map(|segment| exchange.records().get(segment))
         .filter_map(composite_curve_segment_parameters)
         .filter_map(|parameters| parameters.get(2).and_then(Value::reference))
         .filter_map(|curve| curve_carrier_record(curve, exchange))
@@ -4922,7 +4922,7 @@ fn composite_curve(
     for value in values {
         let segment = (|| {
             let id = value.reference()?;
-            let record = exchange.records().get(&id)?;
+            let record = exchange.records().get(id)?;
             let parameters = composite_curve_segment_parameters(record)?;
             let transition = match parameters.first()?.enumeration()? {
                 "DISCONTINUOUS" => CompositeCurveTransition::Discontinuous,
@@ -4978,17 +4978,17 @@ fn boundary_pcurve_steps(
 ) -> impl Iterator<Item = u64> + '_ {
     exchange
         .records()
-        .get(&boundary)
+        .get(boundary)
         .and_then(composite_curve_parameters)
         .and_then(|(parameters, offset)| parameters.get(offset))
         .and_then(Value::list)
         .into_iter()
         .flatten()
         .filter_map(Value::reference)
-        .filter_map(|segment| exchange.records().get(&segment))
+        .filter_map(|segment| exchange.records().get(segment))
         .filter_map(composite_curve_segment_parameters)
         .filter_map(|parameters| parameters.get(2).and_then(Value::reference))
-        .filter_map(|curve| exchange.records().get(&curve))
+        .filter_map(|curve| exchange.records().get(curve))
         .filter(|curve| {
             curve.partials.iter().any(|partial| {
                 matches!(
@@ -5001,7 +5001,7 @@ fn boundary_pcurve_steps(
         .filter(move |pcurve| {
             exchange
                 .records()
-                .get(pcurve)
+                .get(*pcurve)
                 .and_then(|record| named_parameter(record, "PCURVE", 1))
                 .and_then(Value::reference)
                 == Some(support)
@@ -5425,7 +5425,7 @@ fn decode_pcurve_geometry(
     let _depth = ctx.enter_nested("step_pcurve_geometry_walk")?;
     active.insert(id);
     let result = (|| -> Result<Option<_>, CodecError> {
-        let record = geometry_or_none!(exchange.records().get(&id));
+        let record = geometry_or_none!(exchange.records().get(id));
         let mut records = BTreeSet::new();
         records.insert(id);
         let geometry = if record.partials.iter().any(|partial| {
@@ -6387,7 +6387,7 @@ fn references(value: &Value) -> Option<Vec<u64>> {
 }
 
 pub(super) fn curve_carrier_record(id: u64, exchange: &Exchange) -> Option<u64> {
-    let record = exchange.records().get(&id)?;
+    let record = exchange.records().get(id)?;
     if record.partials.iter().any(|partial| {
         matches!(
             partial.name.as_str(),

@@ -2242,7 +2242,10 @@ fn nurbs_pcurve_differential_with(
     ))
 }
 
-fn nurbs_pcurve_differential_unsettled(
+/// The point at `t` of a possibly-rational B-spline over `count` planar
+/// poles, in the terms of [`nurbs_pcurve_differential_with`], which begins
+/// with this evaluation.
+fn nurbs_pcurve_point_with(
     scratch: &decode::Scratch<'_, '_>,
     degree: u32,
     knots: &[f64],
@@ -2250,10 +2253,36 @@ fn nurbs_pcurve_differential_unsettled(
     pole: impl Fn(usize) -> Option<FinitePoint3>,
     weights: Option<&[f64]>,
     t: FiniteReal,
-) -> Result<PcurveDifferential, EvaluationFailure<Point2>> {
-    let t = t.get();
+) -> Result<FinitePoint2, EvaluationFailure<Point2>> {
+    scratch.settle((|| {
+        let degree = usize::try_from(degree).map_err(|_| EvaluationFailure::NoValue)?;
+        let base = nurbs_pcurve_base(scratch, degree, knots, count, &pole, weights, t.get())?;
+        let [u, v, _] = base.point;
+        Ok(FinitePoint2::from_coordinates(u, v))
+    })())
+}
+
+/// A planar B-spline at a parameter: its span, its basis and its homogeneous
+/// base sum, with its finite point.
+struct NurbsPcurveBase {
+    span: usize,
+    basis: decode::SupportValues<f64>,
+    base: Homogeneous,
+    point: [FiniteReal; 3],
+}
+
+/// The span, basis, base sum and finite point of a planar B-spline at `t`,
+/// or why it has no finite point there.
+fn nurbs_pcurve_base(
+    scratch: &decode::Scratch<'_, '_>,
+    degree: usize,
+    knots: &[f64],
+    count: usize,
+    pole: &impl Fn(usize) -> Option<FinitePoint3>,
+    weights: Option<&[f64]>,
+    t: f64,
+) -> Result<NurbsPcurveBase, EvaluationFailure<Point2>> {
     let unreached = EvaluationFailure::NonFinite(Point2::new(f64::NAN, f64::NAN));
-    let degree = usize::try_from(degree).map_err(|_| EvaluationFailure::NoValue)?;
     let span = scratch
         .admit(basis::bspline_span(
             scratch.admission,
@@ -2270,6 +2299,42 @@ fn nurbs_pcurve_differential_unsettled(
     if !basis::all_finite(scratch, &basis).ok_or_else(|| scratch.failure(unreached))? {
         return Err(unreached);
     }
+    let base = homogeneous_curve_sum(
+        scratch,
+        &basis,
+        pole,
+        |index| weights.and_then(|weights| weights.get(index).copied()),
+        span - degree,
+    )
+    .ok_or(EvaluationFailure::NoValue)?;
+    let point = finite_lanes(base.project(base, &[]).ok_or(EvaluationFailure::NoValue)?)
+        .map_err(|[u, v, _]| EvaluationFailure::NonFinite(Point2::new(u, v)))?;
+    Ok(NurbsPcurveBase {
+        span,
+        basis,
+        base,
+        point,
+    })
+}
+
+fn nurbs_pcurve_differential_unsettled(
+    scratch: &decode::Scratch<'_, '_>,
+    degree: u32,
+    knots: &[f64],
+    count: usize,
+    pole: impl Fn(usize) -> Option<FinitePoint3>,
+    weights: Option<&[f64]>,
+    t: FiniteReal,
+) -> Result<PcurveDifferential, EvaluationFailure<Point2>> {
+    let t = t.get();
+    let unreached = EvaluationFailure::NonFinite(Point2::new(f64::NAN, f64::NAN));
+    let degree = usize::try_from(degree).map_err(|_| EvaluationFailure::NoValue)?;
+    let NurbsPcurveBase {
+        span,
+        basis,
+        base,
+        point,
+    } = nurbs_pcurve_base(scratch, degree, knots, count, &pole, weights, t)?;
     let sum = |values: &[f64]| {
         homogeneous_curve_sum(
             scratch,
@@ -2279,9 +2344,6 @@ fn nurbs_pcurve_differential_unsettled(
             span - degree,
         )
     };
-    let base = sum(&basis).ok_or(EvaluationFailure::NoValue)?;
-    let point = finite_lanes(base.project(base, &[]).ok_or(EvaluationFailure::NoValue)?)
-        .map_err(|[u, v, _]| EvaluationFailure::NonFinite(Point2::new(u, v)))?;
     let uv = |p: [FiniteReal; 3]| FinitePoint2::from_coordinates(p[0], p[1]);
     let point_only = |tangent| PcurveDifferential {
         point: uv(point),
@@ -8856,8 +8918,8 @@ pub fn pcurve_tangent<'ctx, 'arena: 'ctx>(
     let scratch = decode::Scratch::new(admission);
     let result = (|| {
         let t = FiniteReal::new(t).ok_or(EvaluationFailure::NoValue)?;
-        let evaluated =
-            pcurve_uv_differential(&scratch, geometry, t).ok_or(EvaluationFailure::NoValue)?;
+        let evaluated = pcurve_uv_differential(&scratch, geometry, t, PcurveOrder::Differential)
+            .ok_or(EvaluationFailure::NoValue)?;
         if let Some(refusal) = evaluated.refusal {
             return Err(refusal.into());
         }
@@ -9025,16 +9087,34 @@ fn reached_value(
     }
 }
 
+/// What a caller of [`pcurve_uv_differential`] reads beyond the point.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PcurveOrder {
+    /// The point and its refusal alone.
+    Point,
+    /// The point and its first two derivatives.
+    Differential,
+}
+
 /// Evaluate a pcurve carrier's point and its first two derivatives at `t`.
 /// `None` states that the carrier has no value at `t`.
 ///
 /// Each carrier frame enters the scratch admission's recursion policy.
 /// Nested placed, trimmed and offset carriers retain the same policy and
 /// preserve the original session refusal.
+///
+/// For [`PcurveOrder::Point`], a NURBS carrier reached through trims alone
+/// under an admission without a work slice evaluates no derivatives and
+/// states none. Its point, and every failure and refusal, are those of the
+/// full evaluation: that evaluation begins with the point, and the
+/// derivatives after it charge nothing and refuse nothing there. A
+/// placement and an offset form their point from the derivatives, and a work
+/// slice charges for them.
 fn pcurve_uv_differential(
     scratch: &decode::Scratch<'_, '_>,
     geometry: &PcurveGeometry,
     parameter: FiniteReal,
+    order: PcurveOrder,
 ) -> Option<PcurveEvaluation> {
     enum Wrapper<'a> {
         Transform(crate::transform::Transform2),
@@ -9058,7 +9138,12 @@ fn pcurve_uv_differential(
         wrappers.push((wrapper, depth));
         current = basis;
     }
-    let mut evaluated = pcurve_uv_unsettled(scratch, current, parameter);
+    let point_only = order == PcurveOrder::Point
+        && scratch.admission.work_slice().is_none()
+        && wrappers
+            .iter()
+            .all(|(wrapper, _)| matches!(wrapper, Wrapper::Trimmed));
+    let mut evaluated = pcurve_uv_unsettled(scratch, current, parameter, point_only);
     if let Some(refusal) = scratch.refused() {
         return Some(PcurveEvaluation::refused(refusal));
     }
@@ -9202,10 +9287,13 @@ fn offset_pcurve_evaluation(
     })
 }
 
+/// A pcurve carrier's evaluation at `parameter`; `point_only` lets a NURBS
+/// carrier state its point alone, as [`pcurve_uv_differential`] admits.
 fn pcurve_uv_unsettled(
     scratch: &decode::Scratch<'_, '_>,
     geometry: &PcurveGeometry,
     parameter: FiniteReal,
+    point_only: bool,
 ) -> Option<PcurveEvaluation> {
     let _depth = scratch.enter()?;
     let t = parameter.get();
@@ -9671,22 +9759,41 @@ fn pcurve_uv_unsettled(
                     Some(scratch.collect(points.iter().map(|pole| Some(pole.weight.get())))?)
                 }
             };
-            return match nurbs_pcurve_differential_with(
-                scratch,
-                nurbs.degree(),
-                nurbs.knots(),
-                poles.count(),
-                |index| match poles {
-                    crate::geometry::pcurve::PcurveNurbsPoles::Polynomial { points } => {
-                        points.get(index).copied().map(planar_pole)
-                    }
-                    crate::geometry::pcurve::PcurveNurbsPoles::Rational { points } => {
-                        points.get(index).map(|pole| planar_pole(pole.point))
-                    }
-                },
-                weights.as_deref(),
-                parameter,
-            ) {
+            let pole = |index: usize| match poles {
+                crate::geometry::pcurve::PcurveNurbsPoles::Polynomial { points } => {
+                    points.get(index).copied().map(planar_pole)
+                }
+                crate::geometry::pcurve::PcurveNurbsPoles::Rational { points } => {
+                    points.get(index).map(|pole| planar_pole(pole.point))
+                }
+            };
+            let evaluated = if point_only {
+                nurbs_pcurve_point_with(
+                    scratch,
+                    nurbs.degree(),
+                    nurbs.knots(),
+                    poles.count(),
+                    pole,
+                    weights.as_deref(),
+                    parameter,
+                )
+                .map(|point| PcurveDifferential {
+                    point,
+                    tangent: Err(EvaluationFailure::NoValue),
+                    acceleration: None,
+                })
+            } else {
+                nurbs_pcurve_differential_with(
+                    scratch,
+                    nurbs.degree(),
+                    nurbs.knots(),
+                    poles.count(),
+                    pole,
+                    weights.as_deref(),
+                    parameter,
+                )
+            };
+            return match evaluated {
                 Ok(differential) => Some(PcurveEvaluation::from(differential)),
                 // The quotient rule forms the derivatives from the finite
                 // point, so a point outside the finite range reaches none.
@@ -9703,15 +9810,25 @@ fn pcurve_uv_unsettled(
             };
         }
         PcurveGeometry::Transformed(placed) => {
-            let basis = pcurve_uv_differential(scratch, placed.basis(), parameter)?;
+            let basis = pcurve_uv_differential(
+                scratch,
+                placed.basis(),
+                parameter,
+                PcurveOrder::Differential,
+            )?;
             return Some(transform_pcurve_evaluation(*placed.transform(), basis));
         }
         PcurveGeometry::Trimmed(trimmed_pcurve) => {
             let basis = trimmed_pcurve.basis();
-            return pcurve_uv_differential(scratch, basis, parameter);
+            return pcurve_uv_differential(scratch, basis, parameter, PcurveOrder::Differential);
         }
         PcurveGeometry::Offset(offset_pcurve) => {
-            let basis = pcurve_uv_differential(scratch, offset_pcurve.basis(), parameter)?;
+            let basis = pcurve_uv_differential(
+                scratch,
+                offset_pcurve.basis(),
+                parameter,
+                PcurveOrder::Differential,
+            )?;
             return offset_pcurve_evaluation(offset_pcurve, basis);
         }
     };
