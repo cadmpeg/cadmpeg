@@ -2180,9 +2180,30 @@ pub(crate) fn project(
                 .is_some_and(|native| construction_unresolved.contains(native))
         })
         .count();
+    let raw_by_id = inventory
+        .entities
+        .iter()
+        .map(|record| (record.id(), record))
+        .collect::<HashMap<_, _>>();
+    let read_by_id = read_entities
+        .iter()
+        .map(|entity| (&entity.id, entity))
+        .collect::<HashMap<_, _>>();
     let read_constraints = relations
         .iter()
-        .map(|pending| read::design_constraint(pending, &read_entities, &parameter_kinds))
+        .map(|pending| {
+            let mut read = read::design_constraint(pending, &read_entities, &parameter_kinds);
+            read.center = read.center.filter(|binding| {
+                names_stored_center(
+                    binding,
+                    &pending.sketch,
+                    &read_by_id,
+                    &raw_by_id,
+                    &raw_entities,
+                )
+            });
+            read
+        })
         .collect();
     Ok(SketchProjection {
         reads: read::SketchReads {
@@ -3140,6 +3161,48 @@ fn arc_end_angle(center: [FiniteReal; 2], radius: f64, end: [FiniteReal; 2]) -> 
 
 fn neutral_point(value: [FiniteReal; 2]) -> Point2 {
     Point2::new(value[0].get() * 10.0, value[1].get() * 10.0)
+}
+
+/// Whether `binding` names the curve's stored center point, and both entities
+/// lie in `sketch`.
+fn names_stored_center(
+    binding: &read::CenterBinding,
+    sketch: &cadmpeg_ir::design::ids::SketchId,
+    read_by_id: &HashMap<&cadmpeg_ir::design::ids::SketchEntityId, &read::ReadEntity>,
+    raw_by_id: &HashMap<String, &PmDcSketchEntity>,
+    raw_entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
+) -> bool {
+    let (Some(curve), Some(point)) = (
+        read_by_id.get(&binding.curve),
+        read_by_id.get(&binding.point),
+    ) else {
+        return false;
+    };
+    if &curve.sketch != sketch || &point.sketch != sketch {
+        return false;
+    }
+    let stored = curve
+        .native_ref
+        .as_deref()
+        .and_then(|native| raw_by_id.get(native))
+        .and_then(|raw| stored_center_ref(raw, raw_entities));
+    stored.is_some() && stored.as_deref() == point.native_ref.as_deref()
+}
+
+/// The record id of the center point that a circle record names.
+fn stored_center_ref(
+    entity: &PmDcSketchEntity,
+    entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
+) -> Option<String> {
+    let PmDcSketchEntityKind::Circle { center, .. } = &entity.kind else {
+        return None;
+    };
+    let ordinal = center.index().checked_sub(1)?;
+    entities
+        .get(&(entity.identity.segment_token.as_str(), ordinal))
+        .copied()
+        .flatten()
+        .map(Located::id)
 }
 
 pub(crate) fn entity_endpoint_refs(
@@ -5584,6 +5647,7 @@ pub(crate) mod tests {
     mod axis_distance;
     mod box_member;
     mod carrier_conflict;
+    mod circle_center;
     mod circle_parameter;
     mod construction_flags;
     mod degenerate_line;

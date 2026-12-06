@@ -851,6 +851,27 @@ fn a_circle_center_record_states_the_center_role_of_its_point() {
         center("beside", "arc", "beside"),
         center("concentric", "circle", "arc"),
     ];
+    let held = ["arc", "beside", "center", "circle"]
+        .map(|name| format!("inventor:pmdc:entity#{name}"))
+        .into_iter()
+        .chain(
+            ["bound", "beside", "concentric"]
+                .map(|name| format!("inventor:pmdc:constraint#{name}")),
+        )
+        .chain(["inventor:pmdc:sketch#test".to_owned()])
+        .map(|native| {
+            cadmpeg_ir::native::NativeRecord::new(
+                cadmpeg_ir::ids::Identity::new(&native).expect("native id"),
+                serde_json::Map::new(),
+            )
+            .expect("native record")
+        })
+        .collect::<Vec<_>>();
+    ir.document
+        .native
+        .namespace_mut(cadmpeg_ir::codec_id!("inventor"))
+        .arenas_mut()
+        .insert(cadmpeg_core::nonblank_literal!("records"), held);
     let losses = project_reads(&mut ir, constraints, |_| {});
 
     let point = |name: &str| {
@@ -895,4 +916,12 @@ fn a_circle_center_record_states_the_center_role_of_its_point() {
             .count(),
         2
     );
+    let findings = cadmpeg_ir::validate::validate_neutral(&ir)
+        .expect("validation")
+        .findings
+        .into_iter()
+        .filter(|finding| finding.check == Check::Design)
+        .map(|finding| finding.message)
+        .collect::<Vec<_>>();
+    assert!(findings.is_empty(), "{findings:?}");
 }
