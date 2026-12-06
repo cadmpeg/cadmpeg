@@ -1761,6 +1761,7 @@ mod face_targets;
 mod parametric_face;
 mod plane_controls;
 mod surface;
+mod terminator;
 mod work_point;
 
 fn has_native_profile(operation: &Operation) -> bool {
