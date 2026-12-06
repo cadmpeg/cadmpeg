@@ -29,7 +29,7 @@ fn source_less_points_round_trip_across_target_versions() {
     let mut ir = CadIr::empty();
     ir.geometry.points.push(Point::new(
         PointId::mint("rhino:test:point#a").expect("identity grammar"),
-        cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(1.25, -2.5, 3.75))
+        cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.25, -2.5, 3.75))
             .expect("a finite position is a point"),
         None,
     ));
@@ -72,7 +72,7 @@ fn coarse_absolute_tolerance_writes_valid_independent_relative_tolerance() {
         cadmpeg_ir::scalar::PositiveLength::new(2.0).expect("positive finite tolerance");
     ir.geometry.points.push(Point::new(
         PointId::mint("rhino:test:point#coarse-tolerance").expect("identity grammar"),
-        cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
+        cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
             .expect("a finite position is a point"),
         None,
     ));
@@ -129,11 +129,10 @@ fn free_curve_without_a_3dm_form_is_omitted_and_named() {
                 .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.points.push(Point::new(
         PointId::mint("rhino:test:point#kept").expect("identity grammar"),
-        cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
+        cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
             .expect("a finite position is a point"),
         None,
     ));
@@ -166,7 +165,6 @@ fn source_less_circle_round_trips_with_its_frame() {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
     let mut bytes = Vec::new();
     RhinoCodec
@@ -221,7 +219,6 @@ fn rational_nurbs_curve_round_trips_homogeneous_poles() {
             .expect("valid rational curve"),
         )),
         source_object: None,
-        native_ref: None,
     });
     let mut bytes = Vec::new();
     RhinoCodec
@@ -278,7 +275,6 @@ fn free_plane_and_rational_nurbs_surface_round_trip() {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
         id: cadmpeg_ir::ids::SurfaceId::mint("rhino:test:surface#nurbs").expect("identity grammar"),
@@ -307,7 +303,6 @@ fn free_plane_and_rational_nurbs_surface_round_trip() {
             .expect("valid rational surface"),
         )),
         source_object: None,
-        native_ref: None,
     });
     ir.finalize();
     let expected = ir
@@ -640,7 +635,6 @@ fn free_vertex_body_preserves_point_cloud_grouping() {
             cadmpeg_ir::topology::Color::new(1.0, 0.0, 128.0 / 255.0, 1.0).expect("valid color"),
         ),
         visible: Some(false),
-        native_ref: None,
         unstated: None,
     });
     ir.geometry.regions.push(cadmpeg_ir::topology::Region::new(
@@ -661,11 +655,10 @@ fn free_vertex_body_preserves_point_cloud_grouping() {
             id: vertex,
             point: point.clone(),
             tolerance: None,
-            native_ref: None,
         });
         ir.geometry.points.push(cadmpeg_ir::topology::Point::new(
             point,
-            cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(
                 cadmpeg_core::convert::f64_from_index(index)
                     .expect("fixture index is exactly representable"),
                 cadmpeg_core::convert::f64_from_index(index)
@@ -708,7 +701,7 @@ fn supported_decoded_geometry_can_be_edited_and_rewritten() {
     let mut source = CadIr::empty();
     source.geometry.points.push(Point::new(
         PointId::mint("cadir:model:point#retained").expect("identity grammar"),
-        cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
+        cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
             .expect("a finite position is a point"),
         None,
     ));
@@ -727,7 +720,7 @@ fn supported_decoded_geometry_can_be_edited_and_rewritten() {
     let mut decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
     assert!(decoded.ir().native.namespace("rhino").is_some());
     decoded.ir_mut().geometry.points[0].set_position(
-        cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(4.0, 5.0, 6.0))
+        cadmpeg_ir::units::FinitePoint3::new(Point3::new(4.0, 5.0, 6.0))
             .expect("a finite position is a point"),
     );
 
@@ -754,7 +747,7 @@ fn unsupported_retained_native_records_are_omitted_and_named() {
     let mut source = CadIr::empty();
     source.geometry.points.push(Point::new(
         PointId::mint("cadir:model:point#retained").expect("identity grammar"),
-        cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
+        cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
             .expect("a finite position is a point"),
         None,
     ));
@@ -819,7 +812,6 @@ fn noncanonical_nurbs_periodicity_is_written_as_the_stored_knots_state() {
             .expect("valid periodic fixture"),
         )),
         source_object: None,
-        native_ref: None,
     });
     let (decoded, losses) = super::written(&ir);
     assert_eq!(decoded.geometry.curves.len(), 1);
@@ -901,7 +893,7 @@ fn standalone_support_points_and_curves_are_withheld_with_counted_export_loss() 
         "test:model:point#independent"
             .try_into()
             .expect("synthetic support fixture is admitted"),
-        cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
+        cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
             .expect("synthetic support fixture is admitted"),
         None,
     ));
@@ -909,7 +901,7 @@ fn standalone_support_points_and_curves_are_withheld_with_counted_export_loss() 
         "test:model:point#support"
             .try_into()
             .expect("synthetic support fixture is admitted"),
-        cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(4.0, 5.0, 6.0))
+        cadmpeg_ir::units::FinitePoint3::new(Point3::new(4.0, 5.0, 6.0))
             .expect("synthetic support fixture is admitted"),
         Some(support.clone()),
     ));
@@ -918,13 +910,12 @@ fn standalone_support_points_and_curves_are_withheld_with_counted_export_loss() 
             .try_into()
             .expect("synthetic support fixture is admitted"),
         geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(LineCurve::new(
-            cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                 .expect("synthetic support fixture is admitted"),
             cadmpeg_ir::units::UnitVector3::X_AXIS,
         ))),
         parameter_range: None,
         source_object: Some(support),
-        native_ref: None,
     });
     let plan = RhinoCodec
         .plan(EncodeInput::new(&ir, None))
@@ -968,7 +959,6 @@ fn free_curve_decodes_with_its_layer_and_display_and_rewrites() {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
     let write = |ir: &CadIr| {
         let mut bytes = Vec::new();
@@ -1052,7 +1042,6 @@ fn free_composite_of_lines(
                     .expect("a line"),
             )),
             source_object: None,
-            native_ref: None,
         })
         .collect::<Vec<_>>();
     let segments = curves
@@ -1071,7 +1060,6 @@ fn free_composite_of_lines(
             self_intersect: None,
         }),
         source_object: None,
-        native_ref: None,
     };
     let mut ir = CadIr::empty();
     ir.geometry.curves.extend(curves);

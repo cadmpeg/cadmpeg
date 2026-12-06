@@ -73,12 +73,17 @@ fn component_rows_place_external_children_under_the_root() {
             let Storage::External(document) = &prototype.storage else {
                 panic!("external prototype: {:?}", prototype.storage);
             };
-            assert!(document.object.is_none());
+            assert!(document.path.is_none());
             (
                 ordinal,
-                document.path.as_ref().expect("path").as_str().to_owned(),
+                document
+                    .object
+                    .as_ref()
+                    .expect("model name")
+                    .as_str()
+                    .to_owned(),
                 occurrence.transform.unwrap().affine_rows(),
-                occurrence.native_ref.clone(),
+                occurrence.id.as_str().to_owned(),
             )
         })
         .collect::<Vec<_>>();
@@ -87,33 +92,33 @@ fn component_rows_place_external_children_under_the_root() {
         [
             (
                 0,
-                "SUBASM.asm".to_owned(),
+                "SUBASM".to_owned(),
                 [
                     [1.0, 0.0, 0.0, 0.0],
                     [0.0, 1.0, 0.0, 0.0],
                     [0.0, 0.0, 1.0, 0.0]
                 ],
-                Some("NeuAsmSld:members:42".to_owned()),
+                "creo:model:occurrence#member-42".to_owned(),
             ),
             (
                 1,
-                "BRACKET.prt".to_owned(),
+                "BRACKET".to_owned(),
                 [
                     [1.0, 0.0, 0.0, 340.0],
                     [0.0, 0.0, -1.0, 408.0],
                     [0.0, 1.0, 0.0, 0.0]
                 ],
-                Some("NeuAsmSld:members:2575".to_owned()),
+                "creo:model:occurrence#member-2575".to_owned(),
             ),
             (
                 2,
-                "BRACKET.prt".to_owned(),
+                "BRACKET".to_owned(),
                 [
                     [0.0, -1.0, 0.0, -355.0],
                     [1.0, 0.0, 0.0, 2.5],
                     [0.0, 0.0, 1.0, 619.0]
                 ],
-                Some("NeuAsmSld:members:2576".to_owned()),
+                "creo:model:occurrence#member-2576".to_owned(),
             ),
         ]
     );
@@ -129,8 +134,7 @@ fn component_rows_place_external_children_under_the_root() {
         1
     );
     assert!(loss_messages(&result, CreoLossCode::AssemblyMemberTableIncomplete).is_empty());
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 
@@ -213,13 +217,36 @@ fn replace_once(bytes: &mut [u8], from: &[u8], to: &[u8]) {
 }
 
 #[test]
+fn a_repeated_component_identifier_keeps_both_occurrences() {
+    let mut table = members_table();
+    replace_once(&mut table, b"\x8a\x10\x02", b"\x8a\x0f\x02");
+    let result = decode(build_asm_with(table));
+    let ids = result
+        .ir()
+        .model
+        .occurrences
+        .iter()
+        .map(|occurrence| occurrence.id.as_str())
+        .collect::<Vec<_>>();
+    let [first, repeated, other] = ids[..] else {
+        panic!("three occurrences: {ids:?}");
+    };
+    assert_eq!(first, "creo:model:occurrence#member-2575");
+    assert!(
+        repeated.starts_with("creo:model:occurrence#member-2575@"),
+        "{ids:?}"
+    );
+    assert_eq!(other, "creo:model:occurrence#member-42");
+}
+
+#[test]
 fn a_frame_that_is_not_rigid_drops_its_occurrence() {
     let mut table = members_table();
     replace_once(&mut table, b"\x18\x10\x18\x2d", b"\x18\x0f\x18\x2d");
     let result = decode(build_asm_with(table));
     // The root definition owns the two component rows that stay.
     assert_eq!(result.ir().model.occurrences.len(), 2);
-    let dropped = "creo:model:occurrence#member-1";
+    let dropped = "creo:model:occurrence#member-2575";
     assert_eq!(unreadable_records(&result), [dropped.to_owned()]);
     let charges = result
         .report()
@@ -254,7 +281,7 @@ fn a_pinned_decode_refuses_a_frame_that_is_not_rigid() {
         .loss()
         .message
         .split_whitespace()
-        .any(|token| token == "creo:model:occurrence#member-1"));
+        .any(|token| token == "creo:model:occurrence#member-2575"));
 }
 
 /// Decodes the component table after `damage` changes the second row, which
@@ -379,8 +406,9 @@ fn a_family_instance_row_has_an_unresolved_prototype() {
                 .iter()
                 .any(|definition| {
                     definition.id == occurrence.prototype
-                        && definition.storage
-                            == Storage::External(cadmpeg_ir::products::ExternalDocument::default())
+                        && matches!(&definition.storage, Storage::External(document)
+                            if document.object.as_ref().is_some_and(|name| name.as_str() == "BRACKET"))
+                        && definition.unstated == Some(cadmpeg_ir::topology::Unstated::Members)
                 })
         })
         .count();

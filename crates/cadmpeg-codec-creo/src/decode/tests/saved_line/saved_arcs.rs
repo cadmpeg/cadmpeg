@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::super::section_segment_intersection_carrier;
+use crate::decode::section::SectionGeometry;
 use crate::decode::sketch::coordinates::{
     resolved_section_points, saved_section_coordinate_witnesses,
 };
@@ -13,7 +14,6 @@ use crate::decode::sketch::intersect::resolved_trim_vertex_coordinates;
 use crate::decode::sketch::radii::resolved_section_radii;
 use crate::decode::sketch_transfer::identity::semantic_saved_section_entities;
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::sketches::{SketchGeometry, SketchGeometryDefinition};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[test]
@@ -423,12 +423,12 @@ fn saved_arc_joins_through_order_table() {
             segment,
         ),
         Some(
-            SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-                center: cadmpeg_ir::math::Point2::new(0.0, 0.0),
-                radius: Length::new(2.0).expect("finite length fixture"),
-                start_angle: Angle::new(0.0).expect("finite angle fixture"),
-                end_angle: Angle::new(std::f64::consts::TAU).expect("finite angle fixture"),
-            })
+            SectionGeometry::arc(
+                cadmpeg_ir::math::Point2::new(0.0, 0.0),
+                Length::new(2.0).expect("finite length fixture"),
+                Angle::new(0.0).expect("finite angle fixture"),
+                Angle::new(std::f64::consts::TAU).expect("finite angle fixture")
+            )
             .expect("valid test fixture")
         )
     );

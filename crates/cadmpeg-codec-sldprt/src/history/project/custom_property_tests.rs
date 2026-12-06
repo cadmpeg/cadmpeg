@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Custom-property projection tests.
 
-use super::{custom_property_attributes, project_features};
+use super::custom_property_attributes;
 use crate::history::tests::feature;
 use crate::records::FeatureHistory;
 use cadmpeg_ir::attributes::AttributeValue;
@@ -22,9 +22,6 @@ fn custom_properties_are_document_attributes_not_model_features() {
         features: vec![property],
     };
 
-    assert!(project_features(std::slice::from_ref(&history))
-        .unwrap()
-        .is_empty());
     let attributes = custom_property_attributes(std::slice::from_ref(&history))
         .expect("custom-property projection");
     assert_eq!(attributes.len(), 1);

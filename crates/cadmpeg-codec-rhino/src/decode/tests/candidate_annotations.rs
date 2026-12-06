@@ -53,7 +53,6 @@ fn admission_findings() -> cadmpeg_ir::report::check::ValidationReport {
                 entity: None,
             },
         ],
-        losses: Vec::new(),
     }
 }
 

@@ -8,6 +8,8 @@
       "features": [],
       "names": [],
       "parameters": [],
+      "programs": [],
+      "publications": [],
       "scopes": [],
       "sheet_metal_rules": [],
       "sketch_constraints": [],
@@ -138,7 +140,6 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -172,17 +173,30 @@
         ]
       }
     },
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
     "scope": {
       "design": true,
-      "model": true
+      "model": true,
+      "process": false
     },
     "source": {
       "attributes": {
         "active_parasolid_block": "Contents/Config-0-Partition",
         "outer_version": "0x00000004",
         "parasolid_description": "partition body",
-        "parasolid_schema": "SCH_SW_33103_11000",
-        "sldprt_configuration_snapshot_synthesized": "sldprt:model:configuration#partition:0"
+        "parasolid_schema": "SCH_SW_33103_11000"
       },
       "identity": {
         "dialects": {
@@ -349,7 +363,7 @@
     ],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []
@@ -386,25 +400,10 @@
           "stream": "SWObjects",
           "tag": "moVisualProperties_c"
         },
-        "sldprt:brep:body#0": {
-          "offset": 0,
-          "stream": "Contents/Config-0-Partition",
-          "tag": "synthetic_grouping"
-        },
         "sldprt:brep:face#10": {
           "offset": 91,
           "stream": "Contents/Config-0-Partition",
           "tag": "00_0e"
-        },
-        "sldprt:brep:region#0": {
-          "offset": 0,
-          "stream": "Contents/Config-0-Partition",
-          "tag": "synthetic_grouping"
-        },
-        "sldprt:brep:shell#0": {
-          "offset": 0,
-          "stream": "Contents/Config-0-Partition",
-          "tag": "synthetic_grouping"
         },
         "sldprt:brep:surf#10": {
           "offset": 0,

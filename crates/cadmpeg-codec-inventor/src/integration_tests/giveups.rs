@@ -80,7 +80,7 @@ fn envelope_with_broken_property_set_stream() -> Vec<u8> {
 #[test]
 fn a_property_set_stream_that_does_not_open_is_one_unreadable_give_up() {
     let bytes = envelope_with_broken_property_set_stream();
-    for depth in [DecodeDepth::Full, DecodeDepth::Container] {
+    for depth in [DecodeDepth::Design, DecodeDepth::Container] {
         let mut options = DecodeOptions {
             depth,
             ..DecodeOptions::default()
@@ -151,7 +151,7 @@ fn named_property_set_headers_are_read_at_both_depths() {
         put_u32(&mut bytes, ENTRY + 116, 0);
         put_u32(&mut bytes, ENTRY + 120, size);
         put_u16(&mut bytes, MINI_STREAM, order);
-        for depth in [DecodeDepth::Full, DecodeDepth::Container] {
+        for depth in [DecodeDepth::Design, DecodeDepth::Container] {
             let options = DecodeOptions {
                 depth,
                 ..DecodeOptions::default()
@@ -276,7 +276,7 @@ fn physical_extent_precedes_the_named_property_set_cap() {
         (4, Cause::Unreadable, "shorter than declared"),
     ] {
         let bytes = oversized_property_set(tail);
-        for depth in [DecodeDepth::Full, DecodeDepth::Container] {
+        for depth in [DecodeDepth::Design, DecodeDepth::Container] {
             let options = DecodeOptions {
                 depth,
                 ..DecodeOptions::default()
@@ -319,7 +319,7 @@ fn a_damaged_property_section_keeps_its_readable_sibling() {
     put_u32(&mut set, 108, 37);
     let mut bytes = fixture_with_ufrx(&set);
     rename_root_stream(&mut bytes, "\u{5}Sections");
-    for depth in [DecodeDepth::Full, DecodeDepth::Container] {
+    for depth in [DecodeDepth::Design, DecodeDepth::Container] {
         let options = DecodeOptions {
             depth,
             ..DecodeOptions::default()
@@ -406,7 +406,7 @@ fn a_fragmented_property_set_above_available_retention_is_undecoded() {
         .arena_as::<crate::native::PropertySetRecord>("property_sets")
         .expect("property-set arena");
     assert_eq!(records.len(), 1);
-    for depth in [DecodeDepth::Full, DecodeDepth::Container] {
+    for depth in [DecodeDepth::Design, DecodeDepth::Container] {
         let mut options = DecodeOptions {
             depth,
             ..DecodeOptions::default()
@@ -507,7 +507,7 @@ fn individual_schema_and_instance_expansion_limits_keep_other_zip_members_at_bot
     }
     bytes[entry + 64..entry + 66].copy_from_slice(&16_u16.to_le_bytes());
 
-    for depth in [DecodeDepth::Full, DecodeDepth::Container] {
+    for depth in [DecodeDepth::Design, DecodeDepth::Container] {
         let mut options = DecodeOptions {
             depth,
             ..DecodeOptions::default()
@@ -590,7 +590,7 @@ fn a_failed_schema_does_not_hide_independent_instance_damage_or_limits() {
             assert_part_loss(losses, "part protein-member ", member, cause);
         }
     };
-    for depth in [DecodeDepth::Full, DecodeDepth::Container] {
+    for depth in [DecodeDepth::Design, DecodeDepth::Container] {
         let mut options = DecodeOptions {
             depth,
             ..DecodeOptions::default()
@@ -628,7 +628,7 @@ fn an_unsafe_protein_name_leaves_its_readable_siblings() {
         archive(&[schema, RawEntry::stored("../extra", b"x"), instance]),
         true,
     );
-    for depth in [DecodeDepth::Full, DecodeDepth::Container] {
+    for depth in [DecodeDepth::Design, DecodeDepth::Container] {
         let options = DecodeOptions {
             depth,
             ..DecodeOptions::default()
@@ -745,7 +745,7 @@ fn a_foreign_database_grammar_refusal_is_visible_at_each_depth_and_inspect() {
     let bytes =
         crate::test_support::test_fixtures::primary_envelope_fixture_with_unframed_foreign_database(
         );
-    for depth in [DecodeDepth::Full, DecodeDepth::Container] {
+    for depth in [DecodeDepth::Design, DecodeDepth::Container] {
         let options = DecodeOptions {
             depth,
             ..DecodeOptions::default()
@@ -772,7 +772,7 @@ fn a_foreign_database_grammar_refusal_is_visible_at_each_depth_and_inspect() {
 fn a_ufrx_stream_with_an_unallocated_start_is_given_up_once() {
     let mut bytes = fixture_with_ufrx(&[]);
     put_u32(&mut bytes, 512 + 3 * 128 + 116, 128);
-    for depth in [DecodeDepth::Full, DecodeDepth::Container] {
+    for depth in [DecodeDepth::Design, DecodeDepth::Container] {
         let options = DecodeOptions {
             depth,
             ..DecodeOptions::default()

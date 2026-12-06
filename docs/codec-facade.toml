@@ -10,10 +10,15 @@
 [[crate]]
 id = "catia"
 names = [
+    "CatiaBodyContainerKind",
+    "CatiaBodyMetadata",
     "CatiaCodec",
+    "CatiaPrtContBody",
     "V5DocumentKind",
     "V5OuterStreamView",
     "classify_v5_document",
+    "decode_v5_body_metadata",
+    "decode_v5_prtcont_bodies",
 ]
 fuzz = "required"
 
@@ -61,12 +66,6 @@ fuzz = "required"
 [[crate]]
 id = "nx"
 names = ["NxCodec"]
-hidden = [
-    "saved_body_census_evidence",
-    "BodyCensusEvaluation",
-    "FeatureBoundary",
-    "UnsupportedBodyCensusReason",
-]
 fuzz = "required"
 
 [[crate]]
@@ -97,7 +96,8 @@ fuzz_reason = "focused targets call SatCodec"
 
 [[crate]]
 id = "sldprt"
-names = ["SldprtCodec", "exact_ledger", "transmit"]
+names = ["SldprtCodec"]
+hidden = ["transmit"]
 fuzz = "required"
 
 [[crate]]

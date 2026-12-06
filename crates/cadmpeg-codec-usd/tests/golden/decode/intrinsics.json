@@ -8,6 +8,8 @@
       "features": [],
       "names": [],
       "parameters": [],
+      "programs": [],
+      "publications": [],
       "scopes": [],
       "sheet_metal_rules": [],
       "sketch_constraints": [],
@@ -2797,7 +2799,6 @@
         {
           "id": "usd:stage:occurrence#/World",
           "name": "World",
-          "native_ref": "/World",
           "overrides": [],
           "prototype": "usd:stage:definition#/World",
           "transform": [
@@ -2824,7 +2825,6 @@
         {
           "id": "usd:stage:occurrence#/World/Ball",
           "name": "Ball",
-          "native_ref": "/World/Ball",
           "overrides": [],
           "prototype": "usd:stage:definition#/World/Ball",
           "transform": [
@@ -2851,7 +2851,6 @@
         {
           "id": "usd:stage:occurrence#/World/Box",
           "name": "Box",
-          "native_ref": "/World/Box",
           "overrides": [],
           "prototype": "usd:stage:definition#/World/Box",
           "transform": [
@@ -2878,7 +2877,6 @@
         {
           "id": "usd:stage:occurrence#/World/Can",
           "name": "Can",
-          "native_ref": "/World/Can",
           "overrides": [],
           "prototype": "usd:stage:definition#/World/Can",
           "transform": [
@@ -2905,7 +2903,6 @@
         {
           "id": "usd:stage:occurrence#/World/Frustum",
           "name": "Frustum",
-          "native_ref": "/World/Frustum",
           "overrides": [],
           "prototype": "usd:stage:definition#/World/Frustum",
           "transform": [
@@ -2932,7 +2929,6 @@
         {
           "id": "usd:stage:occurrence#/World/Funnel",
           "name": "Funnel",
-          "native_ref": "/World/Funnel",
           "overrides": [],
           "prototype": "usd:stage:definition#/World/Funnel",
           "transform": [
@@ -2959,7 +2955,6 @@
         {
           "id": "usd:stage:occurrence#/World/Pill",
           "name": "Pill",
-          "native_ref": "/World/Pill",
           "overrides": [],
           "prototype": "usd:stage:definition#/World/Pill",
           "transform": [
@@ -2986,7 +2981,6 @@
         {
           "id": "usd:stage:occurrence#/World/Sheet",
           "name": "Sheet",
-          "native_ref": "/World/Sheet",
           "overrides": [],
           "prototype": "usd:stage:definition#/World/Sheet",
           "transform": [
@@ -3023,7 +3017,6 @@
           "id": "usd:stage:definition#/World",
           "instance_bodies": [],
           "kind": "group",
-          "native_ref": "/World",
           "occurrences": [
             "usd:stage:occurrence#/World/Box",
             "usd:stage:occurrence#/World/Ball",
@@ -3046,7 +3039,6 @@
           "id": "usd:stage:definition#/World/Ball",
           "instance_bodies": [],
           "kind": "group",
-          "native_ref": "/World/Ball",
           "occurrences": [],
           "source_name": "Ball",
           "storage": {
@@ -3061,7 +3053,6 @@
           "id": "usd:stage:definition#/World/Box",
           "instance_bodies": [],
           "kind": "group",
-          "native_ref": "/World/Box",
           "occurrences": [],
           "source_name": "Box",
           "storage": {
@@ -3076,7 +3067,6 @@
           "id": "usd:stage:definition#/World/Can",
           "instance_bodies": [],
           "kind": "group",
-          "native_ref": "/World/Can",
           "occurrences": [],
           "source_name": "Can",
           "storage": {
@@ -3091,7 +3081,6 @@
           "id": "usd:stage:definition#/World/Frustum",
           "instance_bodies": [],
           "kind": "group",
-          "native_ref": "/World/Frustum",
           "occurrences": [],
           "source_name": "Frustum",
           "storage": {
@@ -3106,7 +3095,6 @@
           "id": "usd:stage:definition#/World/Funnel",
           "instance_bodies": [],
           "kind": "group",
-          "native_ref": "/World/Funnel",
           "occurrences": [],
           "source_name": "Funnel",
           "storage": {
@@ -3121,7 +3109,6 @@
           "id": "usd:stage:definition#/World/Pill",
           "instance_bodies": [],
           "kind": "group",
-          "native_ref": "/World/Pill",
           "occurrences": [],
           "source_name": "Pill",
           "storage": {
@@ -3136,7 +3123,6 @@
           "id": "usd:stage:definition#/World/Sheet",
           "instance_bodies": [],
           "kind": "group",
-          "native_ref": "/World/Sheet",
           "occurrences": [],
           "source_name": "Sheet",
           "storage": {
@@ -3158,14 +3144,27 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": []
     },
     "native": {},
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
     "scope": {
       "design": true,
-      "model": true
+      "model": true,
+      "process": false
     },
     "source": {
       "attributes": {
@@ -3220,7 +3219,7 @@
     "notes": [],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []

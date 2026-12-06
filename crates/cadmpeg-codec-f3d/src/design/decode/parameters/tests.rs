@@ -25,11 +25,13 @@ use crate::test_support::lp_utf16;
 use crate::test_support::manifest_fixture::write_synthetic_manifests;
 use crate::test_support::zip_fixture::with_scan;
 
+mod class_287_form;
 mod comment_field;
 mod compact_null_owner;
 mod expression_flags;
 mod header_flag;
 mod registered_tail;
+mod standalone_thread;
 mod tail_forms;
 mod text_owner;
 mod unparsed_frames;
@@ -1317,15 +1319,23 @@ fn parameter_owner_uses_the_paired_same_index_header_as_its_boundary() {
     })
     .expect("a supported owner after an unsupported owner still decodes");
     assert_eq!(decoded.unparsed, [native_parameters[0].id.clone()]);
-    let projected = super::parameters_for_projection(&native_parameters, &decoded.unparsed);
-    assert_eq!(native_parameters.len(), 2);
-    assert_eq!(projected.len(), 1);
-    assert_eq!(projected[0].record_index, 55);
-    assert_eq!(projected[0].id, native_parameters[1].id);
-    assert!(matches!(
-        super::parameters_for_projection(&native_parameters, &[]),
-        std::borrow::Cow::Borrowed(_)
-    ));
+    let stated = crate::design::parameters::read(
+        &crate::design::parameters::Inputs {
+            parameters: &native_parameters,
+            owners: &decoded.owners,
+            ..Default::default()
+        },
+        &mut Vec::new(),
+    )
+    .unwrap();
+    assert!(stated.iter().any(|parameter| {
+        parameter.record == native_parameters[0].id
+            && native_parameters[0].owner_record_index()
+                == match parameter.owner {
+                    crate::design::parameters::Owner::Unresolved(record) => Some(record),
+                    _ => None,
+                }
+    }));
     assert_eq!(decoded.owners.len(), 1);
     assert_eq!(decoded.owners[0].record_index(), 54);
     assert_eq!(decoded.owners[0].parameter_record_index(), 55);

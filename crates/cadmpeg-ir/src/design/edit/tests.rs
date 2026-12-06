@@ -26,6 +26,7 @@ use crate::design::expr::{
     Neutral, Node,
 };
 use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
+use crate::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use crate::design::names::{NameEntry, NameKind, TopoName};
 use crate::design::ops::datum::{Datum, DatumElement};
 use crate::design::options::{NativeOption, NativeOptions};
@@ -37,21 +38,23 @@ use crate::design::refs::{ConfigurationRef, EntityRef, Evaluated, Member, Positi
 use crate::design::scope::{DesignScope, OccurrenceDesign};
 use crate::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};
 use crate::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
-use crate::features::geometry::FinitePoint3;
-use crate::features::{ConfigurationId, FeatureId, ParameterId};
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use crate::pmi::{
     FitZone, LimitsAndFits, PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind,
 };
 use crate::scalar::{FiniteReal, Length};
 use crate::topology::{Body, BodyKind, Region};
+use crate::units::FinitePoint3;
 use crate::CadIr;
 
 mod configuration_switch;
 mod configurations;
 mod contract;
+mod created_occurrences;
 mod held_errors;
+mod product_members;
 mod rollback;
+mod tessellations;
 
 fn id<T>(kind: &str, key: u32) -> T
 where
@@ -106,7 +109,7 @@ fn value_of(text: &str) -> Result<Value, EvalError> {
 
 fn number(text: &str) -> (f64, Quantity) {
     match value_of(text).unwrap() {
-        Value::Number { value, quantity } => (value, quantity),
+        Value::Number { value, quantity } => (value.get(), quantity),
         other => panic!("{text} is {other:?}"),
     }
 }
@@ -125,6 +128,7 @@ fn operation(key: u32, operation: FeatureOperation) -> Feature {
         },
         placement: None,
         component: None,
+        driven_by: None,
         native_ref: None,
     }
 }
@@ -160,12 +164,13 @@ fn parameter(
         owner: None,
         position: None,
         name: Some(NonBlankString::new(format!("p{key}")).unwrap()),
-        kind,
+        kind: Some(kind),
         unit: None,
         definition,
         value,
         display: None,
         tolerance: None,
+        decimals: None,
         comment: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
@@ -228,7 +233,6 @@ fn body(key: u32) -> Body {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
     }
 }
 
@@ -257,6 +261,7 @@ fn timeline() -> CadIr {
     let mut document = CadIr::empty();
     let container: crate::design::ids::ContainerId = id("container", 1);
     document.design.containers.push(Container::Ordered {
+        name: None,
         id: container.clone(),
         kind: OrderedKind::Timeline,
         members: (1..=3).map(|key| Member::Feature(feature(key))).collect(),
@@ -325,9 +330,9 @@ fn pmi_fit_cache_is_cleared_only_for_dependent_dimensions() {
     };
     let fit = |cached: FitDeviations| Tolerance::Fit {
         fit: LimitsAndFits {
-            form_variance: "H".into(),
+            form_variance: cadmpeg_core::text::NonBlankString::new("H").unwrap(),
             zone: FitZone::Hole,
-            grade: "7".into(),
+            grade: cadmpeg_core::text::NonBlankString::new("7").unwrap(),
             source: None,
         },
         mate: None,
@@ -338,6 +343,7 @@ fn pmi_fit_cache_is_cleared_only_for_dependent_dimensions() {
         dimension.nominal = Some(nominal);
         dimension.tolerance = Some(tolerance);
         PmiAnnotation {
+            unstated: None,
             id: id("pmi", key),
             name: None,
             visible: None,
@@ -463,13 +469,17 @@ fn operators_check_their_operands() {
         Err(EvalError::Type(_))
     ));
     assert!(matches!(value_of("1 / 0"), Err(EvalError::Domain(_))));
+    assert!(matches!(
+        value_of("1e308 * 1e308"),
+        Err(EvalError::Domain(_))
+    ));
     assert!(matches!(value_of("sqrt(-1)"), Err(EvalError::Domain(_))));
     assert!(matches!(value_of("mod(1, 0)"), Err(EvalError::Domain(_))));
     assert!(matches!(value_of("t"), Err(EvalError::Unbound(_))));
     assert_eq!(
         value_of("if(true, 1, 1 / 0)"),
         Ok(Value::Number {
-            value: 1.0,
+            value: real(1.0),
             quantity: Quantity::REAL
         })
     );
@@ -504,7 +514,7 @@ fn a_deep_tree_evaluates_on_a_small_thread() {
         (
             Ok(Type::Number(Quantity::LENGTH)),
             Ok(Value::Number {
-                value: 1.0,
+                value: real(1.0),
                 quantity: Quantity::LENGTH
             })
         )
@@ -1340,18 +1350,36 @@ fn set_parameter_expression_refuses_a_neutral_reference_to_a_native_kind() {
         ParameterDefinition::Expression(source(vec![ExpressionToken::Text("{1, 2}".into())])),
         None,
     ));
+    let mut unkinded = document.design.parameters.last().unwrap().clone();
+    unkinded.id = parameter_id(6);
+    unkinded.name = Some(NonBlankString::new("p6").unwrap());
+    unkinded.kind = None;
+    document.design.parameters.push(unkinded);
     let before = document.clone();
-    for text in ["$0", "$0 + 1[mm]", "if(true, $0, 1[mm])"] {
-        let refused = document
-            .edit(&crate::report::strictness::Strictness::default())
-            .unwrap()
-            .set_parameter_expression(&parameter_id(1), neutral(text, &[reference(5)], &[]));
-        assert!(
-            matches!(refused, Err(EditError::KindMismatch { .. })),
-            "{text} is refused: {refused:?}"
-        );
-        assert_eq!(document, before, "refusing {text} changes nothing");
+    for target in [5, 6] {
+        for text in ["$0", "$0 + 1[mm]", "if(true, $0, 1[mm])"] {
+            let refused = document
+                .edit(&crate::report::strictness::Strictness::default())
+                .unwrap()
+                .set_parameter_expression(
+                    &parameter_id(1),
+                    neutral(text, &[reference(target)], &[]),
+                );
+            assert!(
+                matches!(refused, Err(EditError::KindMismatch { .. })),
+                "{text} is refused: {refused:?}"
+            );
+            assert_eq!(document, before, "refusing {text} changes nothing");
+        }
     }
+    let refused = document
+        .edit(&crate::report::strictness::Strictness::default())
+        .unwrap()
+        .set_parameter_expression(&parameter_id(6), neutral("2", &[], &[]));
+    assert!(
+        matches!(refused, Err(EditError::KindMismatch { .. })),
+        "a parameter of no kind takes no neutral expression: {refused:?}"
+    );
     document
         .edit(&crate::report::strictness::Strictness::default())
         .unwrap()
@@ -1462,6 +1490,7 @@ fn insertion_takes_one_member_and_what_it_owns() {
     ));
     let mut nested = owning(4, 40);
     nested.containers.push(Container::Ordered {
+        name: None,
         id: id("container", 2),
         kind: OrderedKind::Body,
         members: vec![Member::Feature(feature(4))],
@@ -1744,6 +1773,7 @@ fn grouped() -> CadIr {
     let mut document = configured();
     document.design.evaluations.clear();
     document.design.containers[0] = Container::Unordered {
+        name: None,
         id: id("container", 1),
         kind: UnorderedKind::Group,
         members: (1..=3).map(|key| Member::Feature(feature(key))).collect(),
@@ -1797,7 +1827,6 @@ fn removing_an_unordered_member_removes_its_own_result() {
         target: body_target(2),
         name: "on two".to_owned(),
         values: Vec::new(),
-        native_ref: None,
     }];
     document.model.presentation_layers = vec![crate::presentation::PresentationLayer {
         id: id("layer", 1),

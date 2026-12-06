@@ -2,11 +2,11 @@
 //! Endpoint frames and fitted offset distance for sketch NURBS curves.
 
 use super::nurbs_pcurve_parameter_domain;
-use crate::features::geometry::FiniteVector3;
 use crate::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
 use crate::math::portable::Portable;
 use crate::math::{Point2, Vector3};
 use crate::scalar::FiniteReal;
+use crate::units::FiniteVector3;
 
 const EPS_EVAL_CLAMPED_NURBS_PCURVE_ENDPOINT_FRAMES_E12: f64 = 1.0e-12;
 const EPS_EVAL_FITTED_NURBS_OFFSET_CANDIDATE_E12: f64 = 1.0e-12;
@@ -148,8 +148,8 @@ mod tests {
 
     #[test]
     fn fitted_sketch_nurbs_offset_measures_the_frame_distance() {
-        let source = crate::sketches::SketchGeometry::nurbs(curve(0.0, Some(vec![1.0, 2.0, 1.0])));
-        let result = crate::sketches::SketchGeometry::nurbs(curve(1.0, None));
+        let source = curve(0.0, Some(vec![1.0, 2.0, 1.0]));
+        let result = curve(1.0, None);
         let ctx = cadmpeg_core::decode::test_support::service_decode_context();
         let distance =
             super::super::fitted_nurbs_offset_frame_distance(&source, &result, 0.0).unwrap();

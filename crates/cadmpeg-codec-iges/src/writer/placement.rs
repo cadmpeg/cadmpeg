@@ -13,7 +13,6 @@ use super::{
 use crate::loss::IgesLossCode;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::analytic::{
     CircleCurve, ConeSurface, CylinderSurface, DegenerateCurve, EllipseCurve, HyperbolaCurve,
     LineCurve, ParabolaCurve, PlaneSurface, SphereSurface, TorusSurface,
@@ -33,6 +32,7 @@ use cadmpeg_ir::topology::{
     ParameterInterval, PcurveUse, Sense, ShellMember,
 };
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::CadIr;
 use std::borrow::Cow;
@@ -2020,7 +2020,6 @@ fn mapped_pcurve(pcurve: &Pcurve, map: UvMap) -> Result<Pcurve, String> {
         id: pcurve.id.clone(),
         geometry: PcurveGeometry::Nurbs { nurbs },
         metadata: PcurveMetadata::general(None, Some(range), None),
-        native_ref: pcurve.native_ref.clone(),
     })
 }
 

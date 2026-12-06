@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{assert_no_dangling_reference, run, seed};
+use super::{assert_no_dangling_reference, lose, run, seed};
 use crate::topology::Unstated;
 use crate::CadIr;
 
@@ -15,6 +15,7 @@ fn a_scope_that_loses_a_root_keeps_its_other_roots() {
     use crate::validate::design::fixture::id;
 
     let group = |key: &str| Container::Unordered {
+        name: None,
         id: id("container", key),
         kind: UnorderedKind::Group,
         members: BTreeSet::new(),
@@ -35,7 +36,7 @@ fn a_scope_that_loses_a_root_keeps_its_other_roots() {
     ir.finalize();
     assert_no_dangling_reference(&ir);
 
-    let (outcome, _) = run(&mut ir, seed("design", "containers", &shown));
+    let outcome = lose(&mut ir, &seed("design", "containers", &shown));
     assert!(outcome.dropped.is_empty(), "{outcome:?}");
     assert_eq!(outcome.marked, BTreeSet::from([part.clone()]));
     let scope = ir
@@ -67,9 +68,9 @@ fn a_scope_that_loses_a_root_keeps_its_other_roots() {
         unstated: None,
     });
     ir.finalize();
-    let (outcome, _) = run(
+    let outcome = lose(
         &mut ir,
-        seed("design", "containers", &id::<String>("container", "other")),
+        &seed("design", "containers", &id::<String>("container", "other")),
     );
     assert!(outcome.dropped.is_empty(), "{outcome:?}");
     assert_eq!(outcome.marked, BTreeSet::from([other.clone()]));
@@ -84,7 +85,7 @@ fn a_scope_that_loses_a_root_keeps_its_other_roots() {
 
 /// The Error findings of `ir`.
 fn error_messages(ir: &CadIr) -> Vec<String> {
-    crate::validate::validate_neutral(ir, Vec::new())
+    crate::validate::validate_neutral(ir)
         .expect("validation runs")
         .findings
         .into_iter()
@@ -102,7 +103,7 @@ fn a_lost_configuration_marks_its_scope_and_the_configurations_it_is_the_parent_
     let mut ir = document();
     let before = ir.clone();
     let base: String = id("configuration", "base");
-    let (outcome, _) = run(&mut ir, seed("design", "configurations", &base));
+    let outcome = lose(&mut ir, &seed("design", "configurations", &base));
     assert_eq!(
         outcome.dropped,
         BTreeSet::from([id("evaluation", "after-extrude")])
@@ -182,5 +183,157 @@ fn a_lost_body_marks_its_definition_and_its_scope() {
         .product_definitions
         .iter()
         .any(|definition| definition.unstated.is_some() && definition.bodies.is_empty()));
+    assert_eq!(error_messages(&ir), Vec::<String>::new());
+}
+
+fn process_id<T>(kind: &str, key: &str) -> T
+where
+    T: TryFrom<String>,
+    T::Error: std::fmt::Debug,
+{
+    T::try_from(format!("test:process:{kind}#{key}")).unwrap()
+}
+
+/// A setup and a program that list an operation lose that step and keep the
+/// others when the operation is given up. The same mark drops an optional
+/// machine from each.
+#[test]
+fn a_setup_and_a_program_lose_a_listed_record() {
+    use crate::process::setup::{ProgramStep, Step};
+    use crate::validate::process::fixture::document;
+
+    let mill: crate::design::ids::OperationId = process_id("operation", "mill");
+    let mut ir = document();
+    ir.process.programs[0]
+        .steps
+        .push(ProgramStep::Operation(mill.clone()));
+    ir.finalize();
+    assert_eq!(error_messages(&ir), Vec::<String>::new());
+
+    let outcome = lose(&mut ir, &seed("process", "operations", mill.as_str()));
+    assert!(
+        !ir.process
+            .operations
+            .iter()
+            .any(|operation| operation.id.as_str() == mill.as_str()),
+        "{outcome:?}"
+    );
+    assert_eq!(
+        outcome.marked,
+        BTreeSet::from([
+            process_id::<String>("setup", "1"),
+            process_id::<String>("program", "1"),
+        ])
+    );
+    let setup = &ir.process.setups[0];
+    assert_eq!(setup.unstated, Some(Unstated::Members));
+    assert_eq!(
+        setup.steps,
+        vec![Step::Folder {
+            name: Some("holes".to_owned()),
+            steps: vec![Step::Operation(process_id("operation", "dogbone"))],
+        }]
+    );
+    let program = &ir.process.programs[0];
+    assert_eq!(program.unstated, Some(Unstated::Members));
+    assert_eq!(
+        program.steps,
+        vec![ProgramStep::Setup(process_id("setup", "1"))]
+    );
+    assert_eq!(error_messages(&ir), Vec::<String>::new());
+
+    let mut ir = document();
+    let machine: String = process_id("machine", "1");
+    let outcome = lose(&mut ir, &seed("process", "machines", &machine));
+    assert_eq!(
+        outcome.marked,
+        BTreeSet::from([
+            process_id::<String>("setup", "1"),
+            process_id::<String>("program", "1"),
+        ])
+    );
+    assert!(ir.process.machines.is_empty());
+    assert_eq!(ir.process.setups[0].machine, None);
+    assert_eq!(ir.process.setups[0].unstated, Some(Unstated::Members));
+    assert_eq!(ir.process.programs[0].machine, None);
+    assert_eq!(ir.process.programs[0].unstated, Some(Unstated::Members));
+    assert_eq!(error_messages(&ir), Vec::<String>::new());
+}
+
+/// A preset that loses its tool keeps its technology, and so does each
+/// operation that uses the preset.
+#[test]
+fn a_preset_loses_its_tool() {
+    use crate::process::technology::JetCut;
+    use crate::process::tool::ToolClass;
+    use crate::validate::process::fixture::document;
+
+    let tool: String = process_id("tool", "1");
+    let mut ir = document();
+    ir.process.tools[0].class = ToolClass::JetCutter;
+    let jet = crate::process::Choice {
+        value: Some(JetCut::Through),
+        parameters: BTreeSet::new(),
+    };
+    ir.process.presets[0].technology.jet_cut = Some(jet.clone());
+    ir.process.operations[2].technology.jet_cut = Some(jet);
+    assert_eq!(error_messages(&ir), Vec::<String>::new());
+    let mill = ir.process.operations[2].clone();
+    let mut preset = ir.process.presets[0].clone();
+
+    let outcome = lose(&mut ir, &seed("process", "tools", &tool));
+    assert!(outcome.marked.contains(preset.id.as_str()), "{outcome:?}");
+    preset.tool = None;
+    preset.unstated = Some(Unstated::Members);
+    assert_eq!(ir.process.presets, [preset]);
+    assert!(ir.process.operations.contains(&mill));
+    assert_eq!(error_messages(&ir), Vec::<String>::new());
+}
+
+/// A step that binds a lost parameter goes, and its setup and its program
+/// keep the others.
+#[test]
+fn a_step_that_binds_a_lost_parameter_goes() {
+    use crate::design::dimension::{Dimension, ParamRef};
+    use crate::process::groups::ProcessOwner;
+    use crate::process::setup::{FunctionStep, NcFunction, ProgramStep, Step};
+    use crate::validate::process::fixture::document;
+
+    let held = document();
+    let active: crate::design::ids::ProcessParameterId = process_id("parameter", "active");
+    let stop = FunctionStep {
+        function: NcFunction::Stop,
+        suppressed: Some(Dimension::Negated(ParamRef::Process(active.clone()))),
+        native_ref: None,
+    };
+    let mut ir = held.clone();
+    ir.process.setups[0]
+        .steps
+        .push(Step::Function(stop.clone()));
+    ir.process.programs[0]
+        .steps
+        .push(ProgramStep::Function(stop));
+    let mut record = held.process.parameters[0].clone();
+    record.id = active.clone();
+    record.owner = ProcessOwner::Setup(process_id("setup", "1"));
+    record.kind = Some(crate::design::units::ValueKind::Boolean);
+    record.value = Some(crate::design::parameter::ParameterValue::Boolean(true));
+    ir.process.parameters.push(record);
+    ir.finalize();
+    assert_eq!(error_messages(&ir), Vec::<String>::new());
+
+    let outcome = lose(&mut ir, &seed("process", "parameters", active.as_str()));
+    assert!(outcome.dropped.is_empty(), "{outcome:?}");
+    assert_eq!(
+        outcome.marked,
+        BTreeSet::from([
+            process_id::<String>("setup", "1"),
+            process_id::<String>("program", "1"),
+        ])
+    );
+    assert_eq!(ir.process.setups[0].steps, held.process.setups[0].steps);
+    assert_eq!(ir.process.setups[0].unstated, Some(Unstated::Members));
+    assert_eq!(ir.process.programs[0].steps, held.process.programs[0].steps);
+    assert_eq!(ir.process.programs[0].unstated, Some(Unstated::Members));
     assert_eq!(error_messages(&ir), Vec::<String>::new());
 }

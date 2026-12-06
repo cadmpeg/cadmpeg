@@ -3,9 +3,11 @@ use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::test_support::zip_fixture::f3d_with_work_axis;
 use cadmpeg_ir::codec::DecodeOptions;
 use cadmpeg_ir::design::construction::InputReference;
+use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::{Base64Bytes, NativeNameValue};
+use cadmpeg_ir::design::ops::datum::DatumElement;
+use cadmpeg_ir::design::parameter::ParameterOwner;
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
-use cadmpeg_ir::features::FeatureOperation;
 use cadmpeg_test_support::EditableDecodeResult;
 use std::io::Cursor;
 
@@ -25,18 +27,19 @@ fn work_axis_partial_evidence_and_literal_names_survive_real_f3z_merge() {
         .unwrap();
         let axis = first
             .ir()
-            .model
+            .design
             .features
             .iter()
             .find(|f| {
-                matches!(
-                    f.evaluation.definition().operation(),
-                    FeatureOperation::DatumAxis { .. }
-                )
+                matches!(&f.definition.operation, FeatureOperation::Datum(datum) if matches!(datum.element, DatumElement::Axis(_)))
             })
             .expect("literal synthetic carrier produces a datum axis");
         let feature_id = axis.id.as_str();
-        let literal = axis.native_ref.as_deref().expect("native scope owner");
+        let literal = axis
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
+            .expect("native scope owner");
         let component = f3d_with_work_axis(&smbh, literal, true, &[], false);
         let alone = EditableDecodeResult::from(
             crate::test_support::archive_session::decode(
@@ -66,14 +69,11 @@ fn work_axis_partial_evidence_and_literal_names_survive_real_f3z_merge() {
         );
         let axes = merged
             .ir()
-            .model
+            .design
             .features
             .iter()
             .filter(|f| {
-                matches!(
-                    f.evaluation.definition().operation(),
-                    FeatureOperation::DatumAxis { .. }
-                )
+                matches!(&f.definition.operation, FeatureOperation::Datum(datum) if matches!(datum.element, DatumElement::Axis(_)))
             })
             .collect::<Vec<_>>();
         assert_eq!(
@@ -82,18 +82,33 @@ fn work_axis_partial_evidence_and_literal_names_survive_real_f3z_merge() {
             "repeated placements share one member definition"
         );
         assert_ne!(axes[0].id.as_str(), feature_id);
-        assert_ne!(axes[0].native_ref.as_deref(), Some(literal));
-        let parameters = &merged.ir().model.parameters;
+        assert_ne!(
+            axes[0]
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str),
+            Some(literal)
+        );
+        let parameters = &merged.ir().design.parameters;
         assert_eq!(parameters.len(), 1);
-        assert_eq!(parameters[0].name, "Literal");
-        assert_eq!(parameters[0].expression, literal);
-        assert_eq!(parameters[0].owner.as_ref(), Some(&axes[0].id));
-
-        let FeatureOperation::DatumAxis { axis } = axes[0].evaluation.definition().operation()
-        else {
+        assert_eq!(
+            parameters[0]
+                .name
+                .as_ref()
+                .map(cadmpeg_core::text::NonBlankString::as_str),
+            Some("Literal")
+        );
+        assert_eq!(
+            parameters[0].owner,
+            Some(ParameterOwner::Feature(axes[0].id.clone()))
+        );
+        let FeatureOperation::Datum(datum) = &axes[0].definition.operation else {
             unreachable!()
         };
-        assert!(axis.geometry().is_some());
+        let DatumElement::Axis(axis) = &datum.element else {
+            unreachable!()
+        };
+        assert!(axis.resolved.is_some());
         let native = crate::native::F3dNative::load_inner(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             merged.ir().native.namespace("f3d").unwrap(),
@@ -102,7 +117,11 @@ fn work_axis_partial_evidence_and_literal_names_survive_real_f3z_merge() {
         assert!(native
             .design_parameter_scopes
             .iter()
-            .any(|scope| Some(scope.id.as_str()) == axes[0].native_ref.as_deref()));
+            .any(|scope| Some(scope.id.as_str())
+                == axes[0]
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)));
         assert_eq!(native.design_parameters.len(), 1);
         assert_eq!(native.design_parameters[0].expression(), literal);
         let names = native
@@ -159,18 +178,19 @@ fn distinct_work_axis_members_with_equal_local_ids_keep_their_owners_images_and_
     .unwrap();
     let source = seed
         .ir()
-        .model
+        .design
         .features
         .iter()
         .find(|feature| {
-            matches!(
-                feature.evaluation.definition().operation(),
-                FeatureOperation::DatumAxis { .. }
-            )
+            matches!(&feature.definition.operation, FeatureOperation::Datum(datum) if matches!(datum.element, DatumElement::Axis(_)))
         })
         .unwrap();
     let local_feature = source.id.as_str();
-    let local_native = source.native_ref.as_deref().unwrap();
+    let local_native = source
+        .native_ref
+        .as_ref()
+        .map(cadmpeg_ir::ids::Identity::as_str)
+        .unwrap();
     let prefix = |ordinal: usize| format!("f3d:{}@", ["first.f3d", "second.f3d"][ordinal]);
     let destination = format!(
         "{}{}",
@@ -210,18 +230,15 @@ fn distinct_work_axis_members_with_equal_local_ids_keep_their_owners_images_and_
     .unwrap();
     let axes = merged
         .ir()
-        .model
+        .design
         .features
         .iter()
         .filter(|feature| {
-            matches!(
-                feature.evaluation.definition().operation(),
-                FeatureOperation::DatumAxis { .. }
-            )
+            matches!(&feature.definition.operation, FeatureOperation::Datum(datum) if matches!(datum.element, DatumElement::Axis(_)))
         })
         .collect::<Vec<_>>();
     assert_eq!(axes.len(), 2);
-    assert_eq!(merged.ir().model.parameters.len(), 2);
+    assert_eq!(merged.ir().design.parameters.len(), 2);
     for (ordinal, literal) in [(0, local_feature), (1, destination.as_str())] {
         let expected_feature = format!(
             "{}{}",
@@ -237,21 +254,31 @@ fn distinct_work_axis_members_with_equal_local_ids_keep_their_owners_images_and_
             .iter()
             .find(|feature| feature.id.as_str() == expected_feature)
             .unwrap();
-        assert_eq!(axis.native_ref.as_deref(), Some(expected_native.as_str()));
-        let parameters = merged
-            .ir()
-            .model
-            .parameters
-            .iter()
-            .filter(|parameter| parameter.owner.as_ref() == Some(&axis.id))
-            .collect::<Vec<_>>();
+        assert_eq!(
+            axis.native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str),
+            Some(expected_native.as_str())
+        );
+        let parameters = merged.ir().design.parameters.iter()
+            .filter(|parameter| matches!(&parameter.owner, Some(ParameterOwner::Feature(owner)) if owner == &axis.id)).collect::<Vec<_>>();
         assert_eq!(parameters.len(), 1);
-        assert_eq!(parameters[0].expression, literal);
-        assert_eq!(parameters[0].name, "Literal");
+        assert_eq!(
+            parameters[0]
+                .name
+                .as_ref()
+                .map(cadmpeg_core::text::NonBlankString::as_str),
+            Some("Literal")
+        );
         let source_parameter = native
             .design_parameters
             .iter()
-            .find(|parameter| Some(parameter.id.as_str()) == parameters[0].native_ref.as_deref())
+            .find(|parameter| {
+                parameters[0]
+                    .native_ref
+                    .as_ref()
+                    .is_some_and(|id| id.as_str() == parameter.id)
+            })
             .unwrap();
         assert_eq!(source_parameter.expression(), literal);
         assert_eq!(source_parameter.record_index, 1701);
@@ -272,14 +299,15 @@ fn distinct_work_axis_members_with_equal_local_ids_keep_their_owners_images_and_
         );
         let candidate = &scope.work_axis_construction().unwrap().candidates[0];
         assert!(candidate.endpoints.is_empty());
-        let FeatureOperation::DatumAxis { axis: neutral } =
-            axis.evaluation.definition().operation()
-        else {
+        let FeatureOperation::Datum(datum) = &axis.definition.operation else {
+            panic!("datum")
+        };
+        let DatumElement::Axis(neutral) = &datum.element else {
             panic!("axis")
         };
-        assert!(neutral.geometry().is_some());
-        let [input] = neutral.inputs() else {
-            panic!("the cross-document input reference is one input")
+        assert!(neutral.resolved.is_some());
+        let [input] = neutral.inputs.as_slice() else {
+            panic!("the cross-document reference is one input")
         };
         let Some(InputReference::Picks(selection)) = &input.reference else {
             panic!("a selection")
@@ -344,18 +372,16 @@ fn distinct_work_axis_members_with_equal_local_ids_keep_their_owners_images_and_
         );
         for feature in merged
             .ir()
-            .model
+            .design
             .features
             .iter()
             .filter(|feature| feature.id.as_str().starts_with(&prefix(ordinal)))
         {
-            if let FeatureOperation::Sketch { sketch } = feature.evaluation.definition().operation()
-            {
-                let Some(sketch) = sketch.id() else { continue };
+            if let FeatureOperation::Sketch(sketch) = &feature.definition.operation {
                 assert!(sketch.as_str().starts_with(&prefix(ordinal)));
                 assert!(merged
                     .ir()
-                    .model
+                    .design
                     .sketches
                     .iter()
                     .any(|record| &record.id == sketch));

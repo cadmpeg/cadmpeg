@@ -3,11 +3,11 @@
 use super::super::{
     resolved_trim_vertex_coordinates, trimmed_section_segment_geometry_with_missing_line,
 };
+use crate::decode::section::SectionGeometry;
 use crate::decode::sketch::coordinates::resolved_section_points;
 use crate::decode::sketch::geometry::saved_section_missing_line_geometry;
 use crate::decode::tests::declared_solver_rows;
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::sketches::{SketchGeometry, SketchGeometryDefinition};
 use std::collections::BTreeMap;
 
 fn trimmed_section_segment_geometry(
@@ -15,7 +15,7 @@ fn trimmed_section_segment_geometry(
     points: &BTreeMap<u32, [f64; 2]>,
     trim_vertices: &BTreeMap<u32, [f64; 2]>,
     segment: &crate::feature::definitions::FeatureSegment,
-) -> Option<SketchGeometry> {
+) -> Option<SectionGeometry> {
     let missing_line = saved_section_missing_line_geometry(definition);
     let radii = crate::decode::with_service_context(|ctx| {
         crate::decode::sketch::radii::resolved_section_radii(ctx, definition)
@@ -143,10 +143,10 @@ fn trimmed_line_reconciles_carrier_and_solver_orientation() {
     assert_eq!(
         trimmed_section_segment_geometry(&definition, &BTreeMap::new(), &trim_vertices, &segment,),
         Some(
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: cadmpeg_ir::math::Point2::new(-2.0, 3.0),
-                end: cadmpeg_ir::math::Point2::new(4.0, 3.0),
-            })
+            SectionGeometry::line(
+                cadmpeg_ir::math::Point2::new(-2.0, 3.0),
+                cadmpeg_ir::math::Point2::new(4.0, 3.0)
+            )
             .expect("valid test fixture")
         )
     );
@@ -293,13 +293,12 @@ fn arc_carriers_use_trim_vertices() {
     assert_eq!(
         trimmed_section_segment_geometry(&definition, &points, &trim_vertices, &segment),
         Some(
-            SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-                center: cadmpeg_ir::math::Point2::new(0.0, 0.0),
-                radius: Length::new(2.0).expect("finite length fixture"),
-                start_angle: Angle::new(-std::f64::consts::FRAC_PI_2)
-                    .expect("finite angle fixture"),
-                end_angle: Angle::new(std::f64::consts::PI).expect("finite angle fixture"),
-            })
+            SectionGeometry::arc(
+                cadmpeg_ir::math::Point2::new(0.0, 0.0),
+                Length::new(2.0).expect("finite length fixture"),
+                Angle::new(-std::f64::consts::FRAC_PI_2).expect("finite angle fixture"),
+                Angle::new(std::f64::consts::PI).expect("finite angle fixture")
+            )
             .expect("valid test fixture")
         )
     );
@@ -398,13 +397,12 @@ fn arc_carriers_use_trim_vertices() {
             &var_segment,
         ),
         Some(
-            SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-                center: cadmpeg_ir::math::Point2::new(0.0, 0.0),
-                radius: Length::new(2.0).expect("finite length fixture"),
-                start_angle: Angle::new(-std::f64::consts::FRAC_PI_2)
-                    .expect("finite angle fixture"),
-                end_angle: Angle::new(std::f64::consts::PI).expect("finite angle fixture"),
-            })
+            SectionGeometry::arc(
+                cadmpeg_ir::math::Point2::new(0.0, 0.0),
+                Length::new(2.0).expect("finite length fixture"),
+                Angle::new(-std::f64::consts::FRAC_PI_2).expect("finite angle fixture"),
+                Angle::new(std::f64::consts::PI).expect("finite angle fixture")
+            )
             .expect("valid test fixture")
         )
     );

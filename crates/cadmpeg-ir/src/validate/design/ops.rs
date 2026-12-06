@@ -84,9 +84,10 @@ pub(super) fn check_unread(
     findings: &mut Vec<Finding>,
 ) {
     for record in held {
-        for (configured, operand) in &record.unread {
-            let marked = configured
-                .or(record.holder.feature())
+        for operand in &record.unread {
+            let marked = record
+                .holder
+                .feature()
                 .and_then(|feature| index.features.get(feature))
                 .is_some_and(|feature| feature.unstated.is_some());
             if !marked {
@@ -236,7 +237,7 @@ fn check_operation(
         FeatureOperation::Fillet(fillet) => dressup::check_fillet(site, fillet, findings),
         FeatureOperation::Chamfer(chamfer) => dressup::check_chamfer(site, chamfer, findings),
         FeatureOperation::Shell(shell) => dressup::check_shell(site, shell, findings),
-        FeatureOperation::Draft(draft) => dressup::check_draft(site, draft, findings),
+        FeatureOperation::Draft(draft) => dressup::check_draft(index, site, draft, findings),
         FeatureOperation::Thicken(thicken) => {
             dressup::check_thicken(index, site, thicken, findings);
         }
@@ -295,6 +296,7 @@ fn check_operation(
         | FeatureOperation::DeleteBodies(_)
         | FeatureOperation::Extract(_)
         | FeatureOperation::UnsewFaces(_)
+        | FeatureOperation::MaterialRemoval
         | FeatureOperation::Stored { .. }
         | FeatureOperation::Unresolved { .. }
         | FeatureOperation::Native { .. } => {}
@@ -318,6 +320,8 @@ fn check_feature(index: &DesignRecords<'_>, feature: &Feature, findings: &mut Ve
         _ => {}
     }
     assembly::check_component(index, feature, findings);
+    assembly::check_driven_by(index, feature, findings);
+    assembly::check_driven_definition(index, feature, findings);
 }
 
 fn error(findings: &mut Vec<Finding>, entity: &str, message: Ruled<'_>) {

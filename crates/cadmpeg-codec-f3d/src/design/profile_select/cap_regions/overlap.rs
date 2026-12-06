@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::design::sketches::{SketchEntity, SketchGeometry};
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use std::f64::consts::TAU;
 
 use super::{
@@ -7,10 +9,9 @@ use super::{
     MAX_SCANLINES,
 };
 use crate::design::geometry::sketch_geometry_point;
+use crate::design::profiles::SketchProfileRegion;
 use cadmpeg_core::{decode::DecodeContext, CodecError};
-use cadmpeg_ir::features::profiles::SketchProfileRegion;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::sketches::{SketchEntity, SketchGeometryDefinition};
 
 /// The sampled rings of each region, the exterior ring first. `None` when a
 /// region is not trimmed or a boundary use cannot be evaluated.
@@ -79,14 +80,14 @@ pub(in crate::design::profile_select) fn curve_enters_region_interior(
     tolerance: f64,
     ctx: &DecodeContext<'_>,
 ) -> Result<bool, CodecError> {
-    let [from, to] = match curve.geometry.definition() {
-        SketchGeometryDefinition::Line { .. } => [0.0, 1.0],
-        SketchGeometryDefinition::Circle { .. } => [0.0, TAU],
-        SketchGeometryDefinition::Arc {
-            start_angle,
-            end_angle,
+    let [from, to] = match &curve.geometry {
+        SketchGeometry::Curve(PlanarCurve::Line { .. }) => [0.0, 1.0],
+        SketchGeometry::Curve(PlanarCurve::Circle { .. }) => [0.0, TAU],
+        SketchGeometry::Curve(PlanarCurve::Arc {
+            start: start_angle,
+            end: end_angle,
             ..
-        } => [start_angle.get(), end_angle.get()],
+        }) => [start_angle.get(), end_angle.get()],
         _ => return Ok(false),
     };
     let Some(sampled) = sampled_rings(regions, entities, ctx)? else {

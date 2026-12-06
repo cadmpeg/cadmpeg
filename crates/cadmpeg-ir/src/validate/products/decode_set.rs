@@ -137,14 +137,11 @@ impl<'a> ComponentRecords<'a> {
         self.ids.insert(id);
     }
 
-    /// The bodies, sketches, and occurrences a definition of the file owns.
+    /// The bodies and occurrences a definition of the file owns.
     fn definition(&mut self, definition: &'a ProductDefinition) {
         for body in &definition.bodies {
             self.push(body.as_str());
             self.bodies.insert(body.as_str());
-        }
-        for sketch in &definition.sketches {
-            self.push(sketch.as_str());
         }
         for occurrence in &definition.occurrences {
             self.push(occurrence.as_str());
@@ -264,6 +261,20 @@ impl<'a> ComponentRecords<'a> {
             .chain(
                 design
                     .arrangements
+                    .iter()
+                    .filter(|row| row.scope == *definition)
+                    .map(|row| row.id.as_str()),
+            )
+            .chain(
+                design
+                    .publications
+                    .iter()
+                    .filter(|row| row.scope == *definition)
+                    .map(|row| row.id.as_str()),
+            )
+            .chain(
+                design
+                    .programs
                     .iter()
                     .filter(|row| row.scope == *definition)
                     .map(|row| row.id.as_str()),

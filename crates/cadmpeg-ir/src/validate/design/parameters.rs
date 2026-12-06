@@ -8,8 +8,8 @@ use crate::design::configuration::{
 };
 use crate::design::dimension::{ParameterRef, RefTarget};
 use crate::design::expr::{BinaryOp, Expression, ExpressionToken, Neutral, Node, UnaryOp};
+use crate::design::ids::ParameterId;
 use crate::design::parameter::{ParameterDefinition, ParameterValue};
-use crate::features::ParameterId;
 
 /// The Boolean value of `parameter` in the configuration whose chain,
 /// nearest first, is `chain`. `None` where no stated value and no in-IR
@@ -46,7 +46,9 @@ fn value_in(
     let record = index.parameters.get(parameter.as_str())?;
     let expression = match &record.definition {
         ParameterDefinition::Expression(expression) => Some(expression),
-        ParameterDefinition::Driven | ParameterDefinition::Unset => None,
+        ParameterDefinition::Driven
+        | ParameterDefinition::Assigned(_)
+        | ParameterDefinition::Unset => None,
     };
     if !reads_override(index, chain, parameter) {
         if let Some(value) = &record.value {
@@ -109,6 +111,14 @@ fn reads_override(
         Stated::of(chain),
         &|target| nearest_override(chain, target).is_some(),
         &|target| index.parameters.get(target.as_str()).copied(),
+        &|program| {
+            index
+                .ir
+                .design
+                .programs
+                .iter()
+                .find(|candidate| &candidate.id == program)
+        },
     )
 }
 

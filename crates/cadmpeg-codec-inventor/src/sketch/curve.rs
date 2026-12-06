@@ -5,8 +5,6 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::report::loss::LossNote;
-#[cfg(test)]
-use cadmpeg_ir::sketches::{SketchConstraintDefinitionInput, SketchEntity, SketchLocus};
 
 use super::{curve_ends, CurveEnds, PmDcSketchEntity, PmDcSketchEntityKind, SketchInventory};
 use crate::loss::InventorLossCode;
@@ -286,39 +284,6 @@ pub(crate) fn midpoint_supported(
             planar,
             Some(PlanarCurve::Line { .. } | PlanarCurve::Arc { .. })
         )
-}
-
-#[cfg(test)]
-pub(crate) fn midpoint_definition(
-    constraint: &super::PmDcSketchConstraint,
-    entity: crate::pmdc::PmDcReference,
-    point: crate::pmdc::PmDcReference,
-    point_entity: &SketchEntity,
-    curve_entity: &SketchEntity,
-    curve_planar: Option<&PlanarCurve>,
-) -> SketchConstraintDefinitionInput {
-    if midpoint_supported(constraint, curve_planar) {
-        return SketchConstraintDefinitionInput::Midpoint {
-            point: SketchLocus::Entity(point_entity.id().clone()),
-            entity: curve_entity.id().clone(),
-        };
-    }
-    SketchConstraintDefinitionInput::Native {
-        native_kind: cadmpeg_core::nonblank_literal!("midpoint"),
-        native_state: Some(u64::from(constraint.header.state.cast_unsigned())),
-        native_flags: Some(u64::from(constraint.header.content.flags)),
-        native_properties: BTreeMap::new(),
-        entities: vec![curve_entity.id().clone(), point_entity.id().clone()],
-        parameter: None,
-        operands: vec![
-            super::native_operand(
-                constraint,
-                cadmpeg_core::nonblank_literal!("entity"),
-                entity,
-            ),
-            super::native_operand(constraint, cadmpeg_core::nonblank_literal!("point"), point),
-        ],
-    }
 }
 
 pub(crate) fn relation_loss(inventory: &SketchInventory) -> Option<LossNote> {

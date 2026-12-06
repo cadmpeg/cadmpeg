@@ -14,12 +14,12 @@ use crate::design::evaluation::{
     CurrentState, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
 use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
+use crate::design::ids::FeatureId;
 use crate::design::parameter::{DesignParameter, ParameterDefinition};
 use crate::design::refs::{Evaluated, Member, Position};
 use crate::design::scope::DesignScope;
 use crate::design::units::ValueKind;
 use crate::document::CadIr;
-use crate::features::FeatureId;
 use crate::ids::BodyId;
 use crate::index::ModelIndex;
 use crate::products::{ProductDefinition, ProductDefinitionKind, Storage};
@@ -56,6 +56,7 @@ pub(crate) fn unresolved(key: &str, family: OperationFamily) -> Feature {
         },
         placement: None,
         component: None,
+        driven_by: None,
         native_ref: None,
     }
 }
@@ -135,12 +136,13 @@ pub(crate) fn parameter(key: &str, kind: ValueKind) -> DesignParameter {
         owner: None,
         position: None,
         name: Some(NonBlankString::new(key).unwrap()),
-        kind,
+        kind: Some(kind),
         unit: None,
         definition: ParameterDefinition::Driven,
         value: None,
         display: None,
         tolerance: None,
+        decimals: None,
         comment: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
@@ -180,6 +182,7 @@ pub(crate) fn document() -> CadIr {
         unstated: None,
     });
     design.containers.push(Container::Ordered {
+        name: None,
         id: id("container", "timeline"),
         kind: OrderedKind::Timeline,
         members: vec![

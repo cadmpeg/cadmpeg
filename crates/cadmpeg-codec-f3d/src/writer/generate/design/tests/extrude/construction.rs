@@ -58,7 +58,7 @@ fn a_region_pick_is_written_where_it_is_the_region_of_the_sketch() {
     assert!(!kinds(&decoded).contains(&"extrude"));
     let missing = loss(&report, EVALUATION_MISSING).join("\n");
     assert!(
-        missing.contains(EXTRUDE) && missing.contains("a part of its sketch's regions"),
+        missing.contains(EXTRUDE) && missing.contains("bounds no faces of the sketch"),
         "{missing}"
     );
 }

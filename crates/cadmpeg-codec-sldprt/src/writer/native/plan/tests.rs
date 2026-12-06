@@ -6,6 +6,7 @@ use cadmpeg_ir::design::configuration::{DesignConfiguration, Overrides};
 use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::ConfigurationId;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{
@@ -18,7 +19,6 @@ use cadmpeg_ir::design::parameter::ParameterDefinition;
 use cadmpeg_ir::design::selection::{
     BoundaryUse, Members, PickTarget, Picked, Picks, SketchRegion,
 };
-use cadmpeg_ir::features::ConfigurationId;
 use cadmpeg_ir::scalar::{Length, PositiveLength};
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::CadIr;
@@ -263,20 +263,24 @@ fn the_direction_follows_the_span_the_reversal_and_the_depth_sign() {
 }
 
 fn region(sketch: &str, entities: &[&str]) -> Picked {
-    Picked {
-        target: PickTarget::SketchRegion {
-            sketch: sketch_id(sketch),
-            region: SketchRegion {
-                outer: entities
-                    .iter()
-                    .map(|key| BoundaryUse {
-                        entity: entity_id(key),
-                        fragment: None,
-                    })
-                    .collect(),
-                holes: Vec::new(),
-            },
+    picked(PickTarget::SketchRegion {
+        sketch: sketch_id(sketch),
+        region: SketchRegion {
+            outer: entities
+                .iter()
+                .map(|key| BoundaryUse {
+                    entity: entity_id(key),
+                    fragment: None,
+                })
+                .collect(),
+            holes: Vec::new(),
         },
+    })
+}
+
+fn picked(target: PickTarget) -> Picked {
+    Picked {
+        target,
         context: None,
         native: None,
         domain: None,
@@ -303,6 +307,32 @@ fn the_regions_of_a_whole_sketch_extrude_as_the_sketch() {
         &arcs(vec![region("Arcs", &disc)]),
         "it extrudes a part of its sketch's regions",
     );
+
+    let curve = |key: &&str| picked(PickTarget::SketchEntity(entity_id(key)));
+    let all = [disc.as_slice(), &["Arcs-3"]].concat();
+    let whole = arcs(all.iter().map(curve).collect());
+    assert_eq!(extrusions(&Plan::of(&whole)).len(), 1);
+    assert_boss_left_out_because(
+        &arcs(disc.iter().map(curve).collect()),
+        "it extrudes a part of its sketch's regions",
+    );
+}
+
+/// A pick of another sketch or of a part of a region is not one of the
+/// sketch's regions.
+#[test]
+fn a_profile_outside_the_regions_of_its_sketch_is_left_out() {
+    let mut ir = cube_with_extrusion();
+    let profile = |picks| Picks::Named(Members::new(picks).expect("picks"));
+    design::extrude(&mut ir, "Boss").profile.picks = profile(vec![
+        picked(PickTarget::Sketch(sketch_id("Rectangle"))),
+        picked(PickTarget::Sketch(sketch_id("Arcs"))),
+    ]);
+    assert!(extrusions(&Plan::of(&ir)).is_empty());
+    design::extrude(&mut ir, "Boss").profile.picks = profile(vec![picked(
+        PickTarget::SketchEntity(entity_id("Rectangle-0")),
+    )]);
+    assert!(extrusions(&Plan::of(&ir)).is_empty());
 }
 
 #[test]
@@ -357,10 +387,8 @@ fn a_sketch_on_no_default_plane_is_named_with_its_records() {
         unreachable!("the sketch is placed");
     };
     placement.resolved.as_mut().expect("a frame").origin =
-        cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
-            0.0, 0.0, 5.0,
-        ))
-        .expect("a point");
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(0.0, 0.0, 5.0))
+            .expect("a point");
     assert_eq!(names(&Plan::of(&ir)), ["Arcs"]);
     assert_eq!(
         codes_naming(&ir, "synthetic:test:feature#Rectangle"),

@@ -253,6 +253,7 @@ fn pick_fits(index: &DesignIndex<'_>, relation: &Relation, pick: &Picked) -> boo
         | PickTarget::Feature(_)
         | PickTarget::FeatureResult(_)
         | PickTarget::ContainerResult(_)
+        | PickTarget::Publication(_)
         | PickTarget::TemplateInput { .. }
         | PickTarget::Component => true,
     }
@@ -323,6 +324,7 @@ fn may_be_point(index: &DesignIndex<'_>, pick: &Picked) -> bool {
         | PickTarget::Feature(_)
         | PickTarget::FeatureResult(_)
         | PickTarget::ContainerResult(_)
+        | PickTarget::Publication(_)
         | PickTarget::TemplateInput { .. } => true,
         PickTarget::SketchRegion { .. } | PickTarget::Component => false,
     };
@@ -373,6 +375,7 @@ pub(super) fn may_be_straight_edge(index: &DesignIndex<'_>, pick: &Picked) -> bo
         | PickTarget::Feature(_)
         | PickTarget::FeatureResult(_)
         | PickTarget::ContainerResult(_)
+        | PickTarget::Publication(_)
         | PickTarget::TemplateInput { .. } => true,
         PickTarget::SketchRegion { .. } | PickTarget::Component => false,
     };

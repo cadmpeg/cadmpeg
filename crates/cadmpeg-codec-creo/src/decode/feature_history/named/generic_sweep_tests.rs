@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{named_feature_definition, schema_feature_definition};
+use super::{named_operation, schema_operation};
+use crate::decode::operation::Operation;
 use crate::feature::operations::{
     FeatureOperation, FeatureRecipe, FeatureRecipeEffect, FeatureRecipeKind, OperationKind,
     OperationName, RecipeResolution,
 };
 use crate::feature::schema::SchemaClass;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation as IrOperation};
 
 #[test]
 fn generic_material_names_do_not_establish_a_sweep_family() {
@@ -16,7 +16,7 @@ fn generic_material_names_do_not_establish_a_sweep_family() {
     let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
     for kind in ["Protrusion", "Cut"] {
         let definition = crate::decode::with_service_context(|ctx| {
-            named_feature_definition(ctx, &scan, &ir, &carriers, 824, kind)
+            named_operation(ctx, &scan, &ir, &carriers, 824, kind)
         })
         .expect("generic name has no family authority");
         assert!(
@@ -36,13 +36,10 @@ fn generic_material_schema_without_a_recipe_remains_native() {
         (SchemaClass::Cut, "Cut"),
     ] {
         let definition = crate::decode::with_service_context(|ctx| {
-            schema_feature_definition(ctx, &scan, &ir, &carriers, 824, Some(class), kind)
+            schema_operation(ctx, &scan, &ir, &carriers, 824, Some(class), kind)
         })
         .expect("schema union has no sweep family");
-        assert!(matches!(
-            definition,
-            FeatureDefinition::Operation(IrOperation::Native { .. })
-        ));
+        assert!(matches!(definition, Operation::Native { .. }));
     }
 }
 
@@ -71,24 +68,18 @@ fn admitted_recipe_selects_the_generic_material_family() {
             offset: 1,
         });
         let named = crate::decode::with_service_context(|ctx| {
-            named_feature_definition(ctx, &scan, &ir, &carriers, 824, kind)
+            named_operation(ctx, &scan, &ir, &carriers, 824, kind)
         })
         .expect("admitted procedural family")
         .expect("owned family remains projected");
         let schema = crate::decode::with_service_context(|ctx| {
-            schema_feature_definition(ctx, &scan, &ir, &carriers, 824, Some(class), kind)
+            schema_operation(ctx, &scan, &ir, &carriers, 824, Some(class), kind)
         })
         .expect("admitted schema recipe");
         for definition in [named, schema] {
             match recipe.kind() {
-                FeatureRecipeKind::Extrude => assert!(matches!(
-                    definition,
-                    FeatureDefinition::Operation(IrOperation::Extrude { .. })
-                )),
-                FeatureRecipeKind::Revolve => assert!(matches!(
-                    definition,
-                    FeatureDefinition::Operation(IrOperation::Revolve { .. })
-                )),
+                FeatureRecipeKind::Extrude => assert!(matches!(definition, Operation::Extrude(_))),
+                FeatureRecipeKind::Revolve => assert!(matches!(definition, Operation::Revolve(_))),
             }
         }
     }
@@ -129,24 +120,22 @@ fn section_sweep_row_form_selects_the_generic_material_family() {
                 .rows
                 .push(section_sweep_row(class, &class_bytes, form));
             let named = crate::decode::with_service_context(|ctx| {
-                named_feature_definition(ctx, &scan, &ir, &carriers, 824, kind)
+                named_operation(ctx, &scan, &ir, &carriers, 824, kind)
             })
             .expect("row form family")
             .expect("row form projects the family");
             let schema = crate::decode::with_service_context(|ctx| {
-                schema_feature_definition(ctx, &scan, &ir, &carriers, 824, Some(class), kind)
+                schema_operation(ctx, &scan, &ir, &carriers, 824, Some(class), kind)
             })
             .expect("row form schema family");
             for definition in [named, schema] {
                 match family {
-                    FeatureRecipeKind::Extrude => assert!(matches!(
-                        definition,
-                        FeatureDefinition::Operation(IrOperation::Extrude { .. })
-                    )),
-                    FeatureRecipeKind::Revolve => assert!(matches!(
-                        definition,
-                        FeatureDefinition::Operation(IrOperation::Revolve { .. })
-                    )),
+                    FeatureRecipeKind::Extrude => {
+                        assert!(matches!(definition, Operation::Extrude(_)));
+                    }
+                    FeatureRecipeKind::Revolve => {
+                        assert!(matches!(definition, Operation::Revolve(_)));
+                    }
                 }
             }
         }
@@ -162,7 +151,7 @@ fn other_row_forms_and_disagreeing_recipes_select_no_family() {
         .rows
         .push(section_sweep_row(SchemaClass::Protrusion, &[0x83, 0x95], 4));
     let definition = crate::decode::with_service_context(|ctx| {
-        named_feature_definition(ctx, &scan, &ir, &carriers, 824, "Protrusion")
+        named_operation(ctx, &scan, &ir, &carriers, 824, "Protrusion")
     })
     .expect("unknown form");
     assert!(definition.is_none());
@@ -181,7 +170,7 @@ fn other_row_forms_and_disagreeing_recipes_select_no_family() {
         offset: 1,
     });
     let definition = crate::decode::with_service_context(|ctx| {
-        named_feature_definition(ctx, &scan, &ir, &carriers, 824, "Protrusion")
+        named_operation(ctx, &scan, &ir, &carriers, 824, "Protrusion")
     })
     .expect("disagreeing recipe");
     assert!(definition.is_none());

@@ -828,8 +828,7 @@ predicates (`decode_geometry` supported-class chain), while
 under `object.family-not-transferred` (omission notes at
 `decode.rs:2636-2646`). Current built-in records
 that reach that state include
-`ON_Text`, `ON_TextDot`, obsolete V2 text dots and annotation arrows, obsolete
-V5 text and leaders, instance references, the legacy `TL_Brep` alias, and
+obsolete V2 annotation arrows, instance references, the legacy `TL_Brep` alias, and
 ordinary `ON_Point`, `ON_LineCurve`, and `ON_ArcCurve` records. The V1 path
 also retains flat geometry typecodes `0x80400025`, `0x02000014`, `0x02000013`,
 `0x00400020`, `0x00200001`, `0x0200000f`, `0x00400010`, and `0x00800001`
@@ -842,21 +841,45 @@ add the missing typed reader or repair the failing reader. Ordinary point,
 line, arc, and Brep aliases must reach their owning geometry decoder and leave
 the retained state for every valid versioned payload.
 
-### AN-01. Annotation transfer loses text and style binding
+### AN-01. Annotation style binding
 
-**Question.** Which typed annotation state survives for text objects, text
-dots, leaders, arrows, and dimensions?
+**Question.** How can a dimension or a text state the style it takes its
+appearance from?
 
-**Known.** The text, text-dot, leader, and arrow classes listed in OF-01 remain
-opaque. Separately, `dimensions.rs:1618-1628` admits a dimension while emitting
-`dimension.style-unresolved` when its style UUID does not resolve to a decoded
-dimension-style record. The neutral annotation then lacks the source style
-binding.
+**Known.** Text, leader, text-dot, and dimension objects are PMI annotations
+(§18.1.1 and §20.3.1 of `rhino_3dm.md`). A dimension states its style
+reference as an option, and `dimension.style-unresolved` charges a modern
+style reference. A modern text states no text height or font, which its style
+gives. The horizontal direction of a text and its alignment stay in the native
+record.
 
-**Need.** Add typed transfers for the built-in annotation families and close
-dimension-style references against every versioned dimension-style table
-grammar. If a style cannot resolve, retain the serialized reference explicitly
-and do not present the annotation as fully styled neutral PMI.
+**Need.** Close dimension-style references against every versioned
+dimension-style table grammar, and state the text height, font, and number
+format that the style gives.
+
+### AN-02. Unit of a distance scale
+
+**Question.** Where the page unit is not the model unit, is the measurement of
+a page-space dimension, after its distance scale, in page units or in model
+units?
+
+**Known.** openNURBS multiplies the plane distance by the distance scale
+without a unit conversion, and the detail's page-per-model ratio is
+dimensionless. The decoder states no nominal length there.
+
+**Need.** The stored value of the distance scale beside the page-per-model
+ratio of the detail it measures, in a file whose two units differ.
+
+### AN-03. Annotations with no neutral shape
+
+**Question.** What neutral shape holds the direction of a page-space dimension
+that measures its sheet along neither sheet axis, a V2 annotation arrow, and an annotation of an instance definition?
+
+**Known.** `along` names a sheet axis or a model direction. A leader path needs a plane,
+and an arrow is two points in space. An annotation that is a member of an
+instance definition is retained.
+
+**Need.** A home for each, or a reason for its absence.
 
 ### MS-01. Mesh face topology is reduced during decode
 
@@ -907,21 +930,19 @@ native field and emit a field-specific loss for any channel that still has no
 owner. Cache data that is only derived acceleration state must be distinguished
 from symmetry and packing data that changes editing or parameterization.
 
-### CT-01. Hatch fill and detail-view construction state is passthrough only
+### CT-01. Hatch fill is passthrough only
 
 **Question.** Which hatch and detail-view semantics are represented by the
 neutral model?
 
 **Known.** `decode.rs:1260-1304` transfers hatch boundary curves but records
-the fill as native passthrough. `decode.rs:1424-1473` transfers a detail
-boundary and a native feature but records the detail view itself as not
-transferred. The resulting neutral geometry cannot reproduce hatch fill
-appearance or the detail's model-to-page view behavior.
+the fill as native passthrough. A detail object is a view of the sheet of its
+page, with its camera and scale (§18.3.1 of `rhino_3dm.md`); its border is a
+linked curve, and the display mode, layers, and clipping planes of its view
+record stay native.
 
 **Need.** Add typed hatch pattern, scale, rotation, base point, gradient, and
-loop-role state, and add a typed detail viewport with projection, clipping,
-display, and page/model ratio. The boundary curves alone are not equivalent to
-either source object.
+loop-role state, and the view state that a detail's view does not state.
 
 ### IN-01. Instance references are retained when expansion is incomplete
 

@@ -908,6 +908,38 @@ fn writer_omits_a_suppressed_occurrence_and_reports_it() {
 }
 
 #[test]
+fn an_instance_of_an_inactive_definition_is_written_as_a_suppressed_one() {
+    let written = |ir: &CadIr| {
+        let mut output = Vec::new();
+        let options = StepWriteOptions::default();
+        let report = write_step(ir, &mut output, StepSchema::Ap242Edition3, &options).unwrap();
+        (
+            String::from_utf8(output).unwrap(),
+            losses(&report, StepLossCode::OccurrenceSuppressedOmitted),
+        )
+    };
+    let placed = placed_subassembly();
+    let mut suppressed = placed.clone();
+    let component = suppressed
+        .model
+        .occurrences
+        .iter_mut()
+        .find(|occurrence| occurrence.id.as_str() == "test:model:occurrence#component")
+        .unwrap();
+    component.suppressed = Some(true);
+    let mut inactive = placed.clone();
+    inactive
+        .model
+        .product_definitions
+        .iter_mut()
+        .find(|definition| definition.id == component.prototype)
+        .unwrap()
+        .active = Some(false);
+    assert_ne!(written(&inactive), written(&placed));
+    assert_eq!(written(&inactive), written(&suppressed));
+}
+
+#[test]
 fn nested_override_reactivates_only_one_use_of_a_suppressed_child() {
     let mut ir = placed_subassembly();
     ir.model
