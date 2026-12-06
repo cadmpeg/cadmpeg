@@ -9,13 +9,6 @@
 //! the id they follow. A row equal to its match keeps the match's edges of
 //! the retention graph, its qualified row and its charges. Only the other
 //! rows are linked into the retention graph, qualified and serialized.
-//!
-//! The records, notes and charges that a patch gives are those of
-//! [`super::StateDecoder::fresh`] for the same graph. Rows that a graph
-//! keeps were qualified and serialized once at the depth at which the fresh
-//! decode qualifies and serializes them, so a patch refuses no depth that
-//! the fresh decode accepts. A patch that fails gives no records: the caller
-//! decodes the state fresh.
 
 use std::collections::hash_map::Entry;
 use std::rc::Rc;
@@ -1018,8 +1011,8 @@ impl Patch {
         })
     }
 
-    /// The records of the records of a graph that may differ from those of
-    /// the last graph.
+    /// The candidates of the records of a graph against those of the last
+    /// graph.
     fn dirty(&self, asm: &AsmBrep, matches: &AllMatches, kept: &AllKept) -> DirtyArenas {
         // A procedural surface or curve changes the record of its owner.
         let mut owners = (
@@ -1058,9 +1051,6 @@ impl Patch {
             vec![false; kept.coedges.rows.len()],
         );
         if !subsets.is_empty() {
-            for key in &subsets {
-                mark(&mut owners.1, *key, &matches.curves, &kept.curves);
-            }
             let on = |curve: Option<&CurveId>| {
                 curve
                     .and_then(|curve| self.graph.find(curve.as_str()))
