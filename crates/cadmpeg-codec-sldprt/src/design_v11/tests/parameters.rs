@@ -3,6 +3,9 @@
 
 use super::*;
 
+const EPS_VALUE: f64 = 1.0e-9;
+const EPS_ANGLE: f64 = 1.0e-12;
+
 fn parameter_readings(
     native: &crate::native::SldprtNative,
 ) -> Vec<crate::design_read::parameters::Parameter> {
@@ -39,6 +42,8 @@ fn parameter_named<'a>(
         })
         .unwrap()
 }
+
+mod thin_revolve;
 
 #[test]
 fn native_operation_keeps_properties_and_binds_dimensions() {
@@ -149,7 +154,7 @@ fn dimensions_and_global_variables_are_parameters_of_the_scope() {
     assert_eq!(expression_json(d3)["value"]["text"], "0.5[in]");
     assert!(matches!(
         d3.value,
-        Some(ParameterValue::Number(value)) if (value.get() - 12.7).abs() < 1.0e-9
+        Some(ParameterValue::Number(value)) if (value.get() - 12.7).abs() < EPS_VALUE
     ));
 
     let d4 = parameter_named(&ir, "D4");
@@ -158,7 +163,7 @@ fn dimensions_and_global_variables_are_parameters_of_the_scope() {
     assert!(matches!(
         d4.value,
         Some(ParameterValue::Number(value))
-            if (value.get() - std::f64::consts::FRAC_PI_2).abs() < 1.0e-12
+            if (value.get() - std::f64::consts::FRAC_PI_2).abs() < EPS_ANGLE
     ));
 
     let d2 = parameter_named(&ir, "D2");
@@ -587,7 +592,7 @@ fn a_length_display_is_a_literal_in_the_part_length_unit() {
             panic!("{feature} has no value");
         };
         assert!(
-            (value.get() - millimetres).abs() <= 1e-9 * millimetres,
+            (value.get() - millimetres).abs() <= EPS_VALUE * millimetres,
             "{feature}"
         );
     }
@@ -705,20 +710,20 @@ fn a_bare_display_takes_the_class_and_value_its_scalar_record_states() {
     let (_, parameters, notes) = read(Some(UnitSymbol::Mm));
     let d1 = named_in(&parameters, "D1");
     assert_eq!(d1.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
-    assert!((number(&d1).unwrap() - 17.0).abs() <= 1e-9);
+    assert!((number(&d1).unwrap() - 17.0).abs() <= EPS_VALUE);
     assert_eq!(expression_json(&d1)["value"]["text"], "17[mm]");
     let d3 = named_in(&parameters, "D3");
     assert_eq!(d3.kind, Some(ValueKind::Integer));
     assert_eq!(d3.value, Some(ParameterValue::Integer(6)));
     let d6 = named_in(&parameters, "D6");
     assert_eq!(d6.kind, Some(ValueKind::Quantity(Quantity::ANGLE)));
-    assert!((number(&d6).unwrap() - 30f64.to_radians()).abs() <= 1e-12);
+    assert!((number(&d6).unwrap() - 30f64.to_radians()).abs() <= EPS_ANGLE);
     let d7 = named_in(&parameters, "D7");
     assert_eq!(d7.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
-    assert!((number(&d7).unwrap() - 8.0).abs() <= 1e-9);
+    assert!((number(&d7).unwrap() - 8.0).abs() <= EPS_VALUE);
     let d8 = named_in(&parameters, "D8");
     assert_eq!(d8.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
-    assert!((number(&d8).unwrap() - 240.0).abs() <= 1e-9);
+    assert!((number(&d8).unwrap() - 240.0).abs() <= EPS_VALUE);
     for name in ["D2", "D4", "D5", "D9"] {
         assert!(unread(&named_in(&parameters, name)), "{name}");
     }
@@ -756,10 +761,10 @@ fn a_bare_display_takes_the_class_and_value_its_scalar_record_states() {
     let (_, parameters, notes) = read(None);
     let d1 = named_in(&parameters, "D1");
     assert_eq!(d1.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
-    assert!((number(&d1).unwrap() - 17.0).abs() <= 1e-9);
+    assert!((number(&d1).unwrap() - 17.0).abs() <= EPS_VALUE);
     assert_eq!(expression_json(&d1)["kind"], "source");
     let d2 = named_in(&parameters, "D2");
-    assert!((number(&d2).unwrap() - 26.0).abs() <= 1e-9);
+    assert!((number(&d2).unwrap() - 26.0).abs() <= EPS_VALUE);
     assert!(unread(&named_in(&parameters, "D7")));
     let note = note_of(
         &notes,
@@ -997,7 +1002,7 @@ fn a_bare_length_display_shows_its_scalar_at_the_part_length_precision() {
     let length = |millimetres: f64| Some((Quantity::LENGTH, millimetres));
     let close = |got: Option<(Quantity, f64)>, want: Option<(Quantity, f64)>| match (got, want) {
         (Some((got_kind, got)), Some((want_kind, want))) => {
-            got_kind == want_kind && (got - want).abs() <= 1e-9
+            got_kind == want_kind && (got - want).abs() <= EPS_VALUE
         }
         (got, want) => got.is_none() && want.is_none(),
     };
@@ -1102,7 +1107,10 @@ fn a_bound_scalar_shows_a_bare_length_display_at_the_part_length_precision() {
             .unwrap_or_else(|| panic!("{name}: {parameters:#?}"));
         match (&parameter.kind, &parameter.value) {
             (Some(ValueKind::Quantity(Quantity::LENGTH)), Some(ParameterValue::Number(value))) => {
-                assert!((value.get() - 6.418_3).abs() <= 1e-9, "{name}: {value:?}");
+                assert!(
+                    (value.get() - 6.418_3).abs() <= EPS_VALUE,
+                    "{name}: {value:?}"
+                );
                 true
             }
             (Some(ValueKind::Native(kind)), _) if kind.as_str() == "sldprt:dimension" => false,
@@ -1460,400 +1468,10 @@ fn a_bare_display_number_states_no_unit() {
     assert_eq!(bare_display_number("17/32\""), None);
 }
 
-/// The v11 parameters and notes of a part in millimetres, whose units table
-/// states the length precision `places`, whose equation manager stores the metres of `manager` (feature, dimension, metres) beside
-/// those dimensions, each confirmed by the line that drives it where
-/// `confirmed`, whose decoder bound the dimensions `pmi` (feature,
-/// dimension) to a PMI record, and the dimensions `contested` to a scalar
-/// whose class token the class sources name differently.
-fn parameters_with_manager(
-    keywords: &[u8],
-    manager: &[(&str, &str, f64)],
-    confirmed: bool,
-    pmi: &[(&str, &str)],
-    contested: &[(&str, &str)],
-    places: Option<u32>,
-) -> (
-    Vec<cadmpeg_ir::design::parameter::DesignParameter>,
-    Vec<cadmpeg_ir::report::loss::LossNote>,
-) {
-    use crate::design_read::parameters::{Pmi, PmiDimensionSubtype};
-
-    let ir = part_with_history(keywords, &[]);
-    let native = crate::test_support::native::load_under(
-        ir.native.namespace("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
-    let mut read = parameter_readings(&native);
-    let positions = read
-        .iter()
-        .enumerate()
-        .map(|(index, parameter)| ((parameter.owner.clone(), parameter.name.clone()), index))
-        .collect::<std::collections::HashMap<_, _>>();
-    let position =
-        |feature: &str, name: &str| positions[&(Some(owner(&native, feature)), name.to_owned())];
-    for (feature, name) in pmi {
-        read[position(feature, name)].pmi = Some(Pmi {
-            subtype: PmiDimensionSubtype::Linear,
-            precision: 2,
-            display_text: None,
-            basic: false,
-            inspection: false,
-            reference_only: false,
-            native_ref: "pmi-record".to_owned(),
-        });
-    }
-    for (feature, name) in contested {
-        let parameter = &mut read[position(feature, name)];
-        parameter.value = None;
-        parameter.native_ref = Some(format!("contested-{name}"));
-    }
-    let manager = manager
-        .iter()
-        .map(|(feature, name, metres)| (read[position(feature, name)].id.clone(), *metres))
-        .collect::<std::collections::HashMap<_, _>>();
-    let confirmed = if confirmed {
-        manager.keys().cloned().collect()
-    } else {
-        std::collections::HashSet::new()
-    };
-    let mut decoded = super::super::parameters::Decoded::new(
-        &read,
-        &[],
-        &crate::resolved_features::assembly::ConfigurationMaps::new(),
-    );
-    for (feature, name) in contested {
-        decoded.stated.insert(
-            read[position(feature, name)].native_ref.as_deref().unwrap(),
-            crate::resolved_features::parameter_classes::Statement::Contested,
-        );
-    }
-    let timeline = super::super::tree::timeline(&native.feature_histories).unwrap();
-    let (parameters, notes, _) = super::super::parameters::Entries::new(
-        &native.feature_histories,
-        &native.feature_histories,
-        &timeline,
-    )
-    .unwrap()
-    .parameters(
-        &ir.design.scopes[0].definition,
-        &super::super::parameters::Readings {
-            decoded,
-            length_unit: Some(cadmpeg_ir::design::units::UnitSymbol::Mm),
-            length_places: places,
-            bound: std::collections::HashMap::new(),
-            measured: std::collections::HashMap::new(),
-            driven: std::collections::HashSet::new(),
-            manager,
-            confirmed,
-        },
-    );
-    (parameters, notes)
-}
-
-/// The kind and number of the parameter named `name` among `parameters`.
-fn kind_and_number(
-    parameters: &[cadmpeg_ir::design::parameter::DesignParameter],
-    name: &str,
-) -> (Option<cadmpeg_ir::design::units::ValueKind>, Option<f64>) {
-    let parameter = parameters
-        .iter()
-        .find(|parameter| {
-            parameter
-                .name
-                .as_ref()
-                .map(cadmpeg_core::text::NonBlankString::as_str)
-                == Some(name)
-        })
-        .unwrap_or_else(|| panic!("{name}: {parameters:#?}"));
-    let number = match &parameter.value {
-        Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) => Some(value.get()),
-        _ => None,
-    };
-    (parameter.kind.clone(), number)
-}
-
-#[test]
-fn a_pmi_bound_dimension_takes_no_length_the_manager_stores_beside_its_display() {
-    use cadmpeg_ir::design::units::{Quantity, ValueKind};
-
-    let keywords = br#"<Keywords Name="Bracket">
-            <Feature Name="Sketch1" Type="ProfileFeature" id="7">
-                <Dimension Name="D1">44</Dimension>
-                <Dimension Name="D2">44</Dimension>
-            </Feature>
-        </Keywords>"#;
-    let (parameters, _) = parameters_with_manager(
-        keywords,
-        &[("Sketch1", "D1", 0.044), ("Sketch1", "D2", 0.044)],
-        false,
-        &[("Sketch1", "D2")],
-        &[],
-        None,
-    );
-    let (kind, number) = kind_and_number(&parameters, "D1");
-    assert_eq!(kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
-    assert!((number.unwrap() - 44.0).abs() < 1e-9, "{number:?}");
-    let (kind, number) = kind_and_number(&parameters, "D2");
-    assert!(
-        matches!(&kind, Some(ValueKind::Native(kind)) if kind.as_str() == "sldprt:dimension")
-            && number.is_none(),
-        "{kind:?} {number:?}"
-    );
-}
-
-#[test]
-fn a_pmi_bound_dimension_takes_no_length_its_line_gives() {
-    use cadmpeg_ir::design::units::{Quantity, ValueKind};
-
-    let keywords = br#"<Keywords Name="Bracket">
-            <Feature Name="Sketch1" Type="ProfileFeature" id="7">
-                <Dimension Name="D1">0.43</Dimension>
-                <Dimension Name="D2">0.43</Dimension>
-            </Feature>
-        </Keywords>"#;
-    let third = 0.0013 / 3.0;
-    let (parameters, _) = parameters_with_manager(
-        keywords,
-        &[("Sketch1", "D1", third), ("Sketch1", "D2", third)],
-        true,
-        &[("Sketch1", "D2")],
-        &[],
-        Some(2),
-    );
-    let (kind, number) = kind_and_number(&parameters, "D1");
-    assert_eq!(kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
-    assert!((number.unwrap() - 1.3 / 3.0).abs() < 1e-12, "{number:?}");
-    let (kind, number) = kind_and_number(&parameters, "D2");
-    assert!(
-        matches!(&kind, Some(ValueKind::Native(kind)) if kind.as_str() == "sldprt:dimension")
-            && number.is_none(),
-        "{kind:?} {number:?}"
-    );
-}
-
-#[test]
-fn a_line_confirms_a_rounded_length_only_at_the_stored_precision() {
-    use cadmpeg_ir::design::units::{Quantity, ValueKind};
-
-    // Every length display is a whole number, so a precision estimated from
-    // the displays would allow half a millimetre. `8` shows the 7.823 mm that
-    // D1's line gives at no decimal places; at two it shows 8.00.
-    let keywords = br#"<Keywords Name="Bracket">
-            <Feature Name="Sketch1" Type="ProfileFeature" id="7">
-                <Dimension Name="D1">8</Dimension>
-                <Dimension Name="D2">20</Dimension>
-            </Feature>
-        </Keywords>"#;
-    let manager = [("Sketch1", "D1", 0.007_823), ("Sketch1", "D2", 0.02)];
-    let (parameters, _) = parameters_with_manager(keywords, &manager, true, &[], &[], Some(0));
-    let (kind, number) = kind_and_number(&parameters, "D1");
-    assert_eq!(kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
-    assert!((number.unwrap() - 7.823).abs() < 1e-9, "{number:?}");
-
-    let (parameters, notes) = parameters_with_manager(keywords, &manager, true, &[], &[], Some(2));
-    let (kind, number) = kind_and_number(&parameters, "D2");
-    assert_eq!(kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
-    assert!((number.unwrap() - 20.0).abs() < 1e-9, "{number:?}");
-    let (kind, number) = kind_and_number(&parameters, "D1");
-    assert!(
-        matches!(&kind, Some(ValueKind::Native(kind)) if kind.as_str() == "sldprt:dimension")
-            && number.is_none(),
-        "{kind:?} {number:?}"
-    );
-    assert!(
-        notes.iter().any(|note| note
-            .message
-            .contains("than the document's length precision")),
-        "{notes:#?}"
-    );
-}
-
-#[test]
-fn a_kind_only_a_compound_lane_declaration_gives_is_named() {
-    use super::super::parameters::NamedScalar;
-    use crate::design_read::parameters::ParameterValue as Stored;
-    use crate::resolved_features::parameter_classes::{StatedParameter, Statement};
-    use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
-
-    // D1 and D2 are bound to scalars whose class a compound-file lane's own
-    // declarations alone give and that the lane states, respectively. D3's
-    // one scalar under its name is assumed; D4 has an assumed and a stated
-    // scalar that agree.
-    let keywords = br#"<Keywords Name="Bracket">
-            <Feature Name="Sketch1" Type="ProfileFeature" id="7">
-                <Dimension Name="D1">12</Dimension>
-                <Dimension Name="D2">14</Dimension>
-                <Dimension Name="D3">16</Dimension>
-                <Dimension Name="D4">18</Dimension>
-            </Feature>
-        </Keywords>"#;
-    let real = |value: f64| Stored::Real(value.try_into().unwrap());
-    let readings = [
-        ("Sketch1", "D1", real(0.012), Some("scalar-d1")),
-        ("Sketch1", "D2", real(0.014), Some("scalar-d2")),
-    ];
-    let stated = [
-        (
-            "scalar-d1",
-            Statement::Assumed(StatedParameter::Length(0.012)),
-        ),
-        (
-            "scalar-d2",
-            Statement::Parameter(StatedParameter::Length(0.014)),
-        ),
-    ];
-    let scalar = |statement| NamedScalar {
-        stated: Some(statement),
-        driving: true,
-    };
-    let named = [
-        (
-            "Sketch1",
-            "D3",
-            scalar(Statement::Assumed(StatedParameter::Length(0.016))),
-        ),
-        (
-            "Sketch1",
-            "D4",
-            scalar(Statement::Assumed(StatedParameter::Length(0.018))),
-        ),
-        (
-            "Sketch1",
-            "D4",
-            scalar(Statement::Parameter(StatedParameter::Length(0.018))),
-        ),
-    ];
-    let (_, parameters, notes) = parameters_with_scalars(
-        keywords,
-        &readings,
-        &[],
-        &stated,
-        &named,
-        Some(UnitSymbol::Mm),
-        None,
-    );
-    let id = |name: &str| {
-        let (kind, number) = kind_and_number(&parameters, name);
-        assert_eq!(kind, Some(ValueKind::Quantity(Quantity::LENGTH)), "{name}");
-        assert!(number.is_some(), "{name}");
-        parameters
-            .iter()
-            .find(|parameter| {
-                parameter
-                    .name
-                    .as_ref()
-                    .map(cadmpeg_core::text::NonBlankString::as_str)
-                    == Some(name)
-            })
-            .unwrap()
-            .id
-            .as_str()
-            .to_owned()
-    };
-    let ids = ["D1", "D2", "D3", "D4"].map(id);
-    for (name, number) in [("D1", 12.0), ("D2", 14.0), ("D3", 16.0), ("D4", 18.0)] {
-        let (_, value) = kind_and_number(&parameters, name);
-        assert!((value.unwrap() - number).abs() < 1e-9, "{name}: {value:?}");
-    }
-    let assumed = note_of(&notes, SldprtLossCode::DesignParameterClassAssumed)
-        .expect("the dimensions whose kind is assumed are named");
-    assert!(
-        assumed.message.starts_with("2 dimensions take their kind")
-            && assumed
-                .message
-                .ends_with(&format!(": {}, {}", ids[0], ids[2])),
-        "{}",
-        assumed.message
-    );
-}
-
-#[test]
-fn the_manager_length_decides_a_dimension_whose_classes_disagree() {
-    use cadmpeg_ir::design::units::{Quantity, ValueKind};
-
-    // The class sources of the scalars bound to D1, D2 and D3 name different
-    // classes. The equation manager stores D1's display as millimetres, and
-    // D3's display rounds the length D3's line gives at the document's
-    // precision; the length it stores beside D2 shows nothing D2 displays.
-    let keywords = br#"<Keywords Name="Bracket">
-            <Feature Name="Sketch1" Type="ProfileFeature" id="7">
-                <Dimension Name="D1">44</Dimension>
-                <Dimension Name="D2">12</Dimension>
-                <Dimension Name="D3">0.43</Dimension>
-            </Feature>
-        </Keywords>"#;
-    let dimensions = [("Sketch1", "D1"), ("Sketch1", "D2"), ("Sketch1", "D3")];
-    let (parameters, notes) = parameters_with_manager(
-        keywords,
-        &[
-            ("Sketch1", "D1", 0.044),
-            ("Sketch1", "D2", 0.5),
-            ("Sketch1", "D3", 0.0013 / 3.0),
-        ],
-        true,
-        &[],
-        &dimensions,
-        Some(2),
-    );
-    let (kind, number) = kind_and_number(&parameters, "D1");
-    assert_eq!(kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
-    assert!((number.unwrap() - 44.0).abs() < 1e-9, "{number:?}");
-    let (kind, number) = kind_and_number(&parameters, "D3");
-    assert_eq!(kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
-    assert!((number.unwrap() - 1.3 / 3.0).abs() < 1e-12, "{number:?}");
-    let (kind, number) = kind_and_number(&parameters, "D2");
-    assert!(
-        matches!(&kind, Some(ValueKind::Native(kind)) if kind.as_str() == "sldprt:dimension")
-            && number.is_none(),
-        "{kind:?} {number:?}"
-    );
-
-    let id = |name: &str| {
-        parameters
-            .iter()
-            .find(|parameter| {
-                parameter
-                    .name
-                    .as_ref()
-                    .map(cadmpeg_core::text::NonBlankString::as_str)
-                    == Some(name)
-            })
-            .unwrap()
-            .id
-            .as_str()
-            .to_owned()
-    };
-    let decided = note_of(&notes, SldprtLossCode::DesignParameterClassesDisagree)
-        .expect("the dimensions the manager decided are named");
-    assert!(
-        decided
-            .message
-            .starts_with("2 dimensions whose scalars' parameter classes")
-            && decided
-                .message
-                .ends_with(&format!(": {}, {}", id("D1"), id("D3"))),
-        "{}",
-        decided.message
-    );
-    let unvalued =
-        note_of(&notes, SldprtLossCode::DesignParameterValueUnread).expect("D2 has no value");
-    assert!(
-        unvalued.message.ends_with(&format!(
-            ": 1 whose scalars' parameter classes the decoder's class sources name differently \
-             ({})",
-            id("D2")
-        )),
-        "{}",
-        unvalued.message
-    );
-}
-
 mod display_rounded;
 mod enriched;
 mod outside_timeline;
+mod pmi_bounds;
 mod text;
 mod unread;
 

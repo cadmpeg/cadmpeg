@@ -21,6 +21,8 @@ use crate::test_support::parasolid::parasolid_with_body;
 use crate::test_support::parasolid::triangle_body;
 use crate::SldprtCodec;
 
+const EPS_COORD: f64 = 1.0e-12;
+
 #[test]
 fn decode_projects_nested_feature_input_profile_as_a_sketch() {
     use cadmpeg_ir::design::ops::sketch::{
@@ -757,8 +759,8 @@ fn decode_projects_full_ellipse_sketch_geometry() {
             &entity.definition,
             EntityDefinition::Free(PlanarCurve::Ellipse { center, major, radii, range: None })
                 if center.get() == cadmpeg_ir::math::Point2::new(0.0, 0.0)
-                    && major.get()[0].abs() < 1.0e-12
-                    && (major.get()[1] - 1.0).abs() < 1.0e-12
+                    && major.get()[0].abs() < EPS_COORD
+                    && (major.get()[1] - 1.0).abs() < EPS_COORD
                     && radii[0].get() == 2000.0 && radii[1].get() == 1000.0
         )));
 }

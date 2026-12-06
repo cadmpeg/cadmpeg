@@ -3709,7 +3709,12 @@ impl DesignParameterScope {
                         .checked_add(u64_from_index(*relative))
                         == Some(offset)
                 }) || (draft.history_state_id.is_some()
-                    && draft.previous_history_state_id.is_none())
+                    && draft.previous_history_state_id.is_none()
+                    && !(kind == "Hole"
+                        && ((!typed
+                            && draft.label.is_none()
+                            && matches!(tail, 98 | 108 | 109 | 119))
+                            || named_hole_history.is_some())))
                 {
                     return Err(fail(
                         "previous_history_state_id_offset/history_state_id/previous_history_state_id",
