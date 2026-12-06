@@ -2548,7 +2548,12 @@ Compact analytic records, `00 11` coedges, `00 12` vertex-uses, and `00 1d` poin
 `N`. The partition of the active configuration holds the document's current
 model. The partition of each other configuration holds that configuration's
 model, in a site namespace of its own (§3.2); its bodies belong to that
-configuration alone. `Contents/Config-<N>-StockBodies` holds source bodies for Insert Part
+configuration alone. A body that only the partitions of configurations
+that are not active hold is never current: the evaluation of its
+configuration states it (§5.4), and where no configuration record that the
+design states joins its partition, the body and the records only it
+reaches leave the geometry, and a `config.state-unstated` loss names the
+body and its partition. `Contents/Config-<N>-StockBodies` holds source bodies for Insert Part
 and Mirror Part features. The section name supplies the stock-body role.
 Both sections carry partition transmit headers and use independent site
 namespaces. Stock bodies remain derived-feature inputs. Configuration body

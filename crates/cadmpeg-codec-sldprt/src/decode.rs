@@ -2692,6 +2692,7 @@ fn build_ir(
         .is_some_and(|index| given_up_partitions.contains(&index));
     let (current_bodies, stored_bodies) =
         configuration_body_roles(&ir, &configuration_bodies, active_given_up);
+    let stored_partitions = stored_body_partitions(&configuration_bodies, &stored_bodies);
     if solid {
         assign_configuration_bodies(
             &mut read.configurations,
@@ -3239,6 +3240,15 @@ fn build_ir(
             &projection.retired,
             &mut pmi_losses,
         );
+        retired_states::drop_unstated(
+            ctx,
+            &mut ir,
+            &mut read.configurations,
+            &mut annotations,
+            &mut unknowns,
+            &stored_partitions,
+            &mut pmi_losses,
+        )?;
         return Ok((ir, read, annotations, unknowns, retention, pmi_losses));
     }
     finish_design_projection(
@@ -3247,6 +3257,15 @@ fn build_ir(
         &mut annotations,
         &mut unknowns,
         projection,
+        &mut pmi_losses,
+    )?;
+    retired_states::drop_unstated(
+        ctx,
+        &mut ir,
+        &mut read.configurations,
+        &mut annotations,
+        &mut unknowns,
+        &stored_partitions,
         &mut pmi_losses,
     )?;
     pmi_losses.extend(plane_bindings.note(&read.sketches));
@@ -3372,6 +3391,20 @@ fn stored_partition_bodies(
         .filter(|body| !current.contains(body))
         .cloned()
         .collect()
+}
+
+/// The partition of each body of `stored`: the first partition that holds it.
+fn stored_body_partitions(
+    configuration_bodies: &[(usize, Vec<cadmpeg_ir::ids::BodyId>)],
+    stored: &HashSet<cadmpeg_ir::ids::BodyId>,
+) -> HashMap<cadmpeg_ir::ids::BodyId, usize> {
+    let mut partitions = HashMap::new();
+    for (index, bodies) in configuration_bodies {
+        for body in bodies.iter().filter(|body| stored.contains(*body)) {
+            partitions.entry(body.clone()).or_insert(*index);
+        }
+    }
+    partitions
 }
 
 /// The index of the active Parasolid partition, where the decode holds
