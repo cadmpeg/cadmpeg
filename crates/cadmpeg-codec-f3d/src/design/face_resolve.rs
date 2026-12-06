@@ -1985,7 +1985,9 @@ pub(super) fn sketch_curve_is_spatial(curve: &SketchCurveIdentity) -> bool {
         }) => {
             !(planar_point(center.as_raw())
                 && major_direction.as_raw().z.abs() <= EPS_FACE_RESOLVE_SKETCH_CURVE_IS_SPATIAL_E9
-                && minor_direction.as_raw().z.abs() <= EPS_FACE_RESOLVE_SKETCH_CURVE_IS_SPATIAL_E9)
+                && minor_direction.as_raw().z.abs() <= EPS_FACE_RESOLVE_SKETCH_CURVE_IS_SPATIAL_E9
+                && sketch_normal_sign(&major_direction.as_raw().cross(*minor_direction.as_raw()))
+                    .is_some())
         }
         Some(SketchCurveGeometry::Nurbs { geometry, .. }) => {
             geometry.poles().points().any(|point| !planar_point(point))
@@ -2069,6 +2071,7 @@ pub(crate) fn direct_face_selection<'a>(
 
 #[cfg(test)]
 pub(crate) mod tests {
+    mod ellipse_planarity;
     mod extrude;
 
     use super::{

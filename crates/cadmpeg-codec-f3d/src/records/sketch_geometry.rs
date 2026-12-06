@@ -2133,7 +2133,8 @@ impl Serialize for SketchCurveGeometry {
 const EPS_SKETCH_LINE_FRAME: f64 = 1.0e-9;
 const EPS_SKETCH_ARC_FRAME: f64 = 1.0e-9;
 const EPS_SKETCH_ARC_SWEEP: f64 = 1.0e-12;
-const EPS_SKETCH_ELLIPSE_FRAME: f64 = 1.0e-9;
+const EPS_SKETCH_ELLIPSE_AXES: f64 = 1.0e-9;
+const EPS_SKETCH_ELLIPSE_TURN: f64 = 1.0e-9;
 const EPS_SKETCH_ELLIPSE_SWEEP: f64 = 1.0e-12;
 
 impl SketchCurveGeometry {
@@ -2249,15 +2250,15 @@ impl SketchCurveGeometry {
             .as_raw()
             .dot(*minor_direction.as_raw())
             .abs()
-            > EPS_SKETCH_ELLIPSE_FRAME
+            > EPS_SKETCH_ELLIPSE_AXES
         {
             return Err("ellipse axis directions are not perpendicular".into());
         }
         if minor_radius.get() > major_radius.get() {
             return Err("ellipse minor radius exceeds its major radius".into());
         }
-        if start_parameter.get().abs() > std::f64::consts::TAU + EPS_SKETCH_ELLIPSE_FRAME
-            || end_parameter.get().abs() > std::f64::consts::TAU + EPS_SKETCH_ELLIPSE_FRAME
+        if start_parameter.get().abs() > std::f64::consts::TAU + EPS_SKETCH_ELLIPSE_TURN
+            || end_parameter.get().abs() > std::f64::consts::TAU + EPS_SKETCH_ELLIPSE_TURN
             || (end_parameter.get() - start_parameter.get()).abs() < EPS_SKETCH_ELLIPSE_SWEEP
         {
             return Err("ellipse parameter range is outside the source domain".into());

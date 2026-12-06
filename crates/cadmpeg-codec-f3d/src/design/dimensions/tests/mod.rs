@@ -6,6 +6,7 @@
     clippy::uninlined_format_args
 )]
 
+mod ellipse_relations;
 mod linear;
 mod offset;
 mod offset_binding;

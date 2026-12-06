@@ -790,7 +790,7 @@ pub(super) fn patch_sketch_relations(
 
 #[cfg(test)]
 mod tests {
-    use super::patch_material_assignments;
+    use super::{patch_material_assignments, patch_sketch_curves};
     use crate::records::references::DesignMaterialAssignment;
     use cadmpeg_core::serde_erase::json;
 
@@ -841,5 +841,31 @@ mod tests {
         );
         assert_eq!(&bytes[ENTITY_ID_AT..VISUAL_GUID_AT], &utf16("0_985")[..]);
         assert_eq!(&bytes[SUFFIX_AT..SUFFIX_AT + 8], &985u64.to_le_bytes()[..]);
+    }
+
+    #[test]
+    fn a_sketch_ellipse_edit_is_refused_and_leaves_the_bytes() {
+        let geometry = crate::records::sketch_geometry::SketchCurveGeometry::ellipse(
+            cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
+            [
+                cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+                cadmpeg_ir::math::Vector3::new(0.0, 1.0, 0.0),
+            ],
+            [20.0, 10.0],
+            [0.0, 1.0],
+        )
+        .unwrap();
+        let mut bytes = vec![0; 256];
+        let error = patch_sketch_curves(
+            &mut bytes,
+            &[crate::writer::patch::edits::SketchCurveEdit {
+                offset: 0,
+                geometry_offset: 133,
+                geometry,
+            }],
+        )
+        .expect_err("ellipse edits have no writer");
+        assert!(matches!(error, cadmpeg_core::CodecError::NotImplemented(_)));
+        assert!(bytes.iter().all(|byte| *byte == 0));
     }
 }

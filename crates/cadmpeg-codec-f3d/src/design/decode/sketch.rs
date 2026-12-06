@@ -4553,6 +4553,7 @@ fn decode_sketch_curve_identities_with_frames(
     let groups = collect_sketch_geometry_groups(bytes, meta, stream, frames)?;
     let mut unlisted = Vec::new();
     let mut short_tails = 0usize;
+    let mut ellipses = 0usize;
     let mut out = Vec::new();
     for frame in frames {
         let payload = &bytes[frame.start..frame.end];
@@ -4637,6 +4638,9 @@ fn decode_sketch_curve_identities_with_frames(
         if planar_tail.is_some_and(|tail| tail.short) {
             short_tails += 1;
         }
+        if matches!(geometry, Some(SketchCurveGeometry::Ellipse { .. })) {
+            ellipses += 1;
+        }
         let tail_marker = planar_tail.map(|tail| tail.marker);
         let analytic = match geometry.as_ref() {
             Some(SketchCurveGeometry::Line { .. }) => geometry_offset
@@ -4695,6 +4699,11 @@ fn decode_sketch_curve_identities_with_frames(
         });
     }
     push_unlisted_group_member_loss(losses, stream, "curve", &unlisted);
+    if ellipses != 0 {
+        losses.push(F3dLossCode::SketchEllipseConstructionAssumed.note(format!(
+            "{ellipses} elliptical sketch curve(s) in {stream} keep their tail unread; each is read as profile geometry."
+        )));
+    }
     if short_tails != 0 {
         losses.push(F3dLossCode::SketchCurveTailMarkerAssumed.note(format!(
             "{short_tails} planar sketch curve(s) in {stream} store two opaque bytes in the tail; the byte before the u32 lane is read as the tail marker."

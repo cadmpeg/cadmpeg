@@ -710,7 +710,10 @@ fn the_ellipse_class_reads_a_referenced_analytic_wrapper() {
         .expect("ellipse admission")
         .expect("typed referenced ellipse");
     assert_eq!(parsed.geometry_offset, 144);
-    assert!(matches!(parsed.geometry, SketchCurveGeometry::Ellipse { .. }));
+    assert!(matches!(
+        parsed.geometry,
+        SketchCurveGeometry::Ellipse { .. }
+    ));
 }
 
 #[test]
@@ -759,8 +762,8 @@ fn an_ellipse_payload_outside_the_class_rules_has_no_geometry() {
 fn ellipse_center_overflow_is_malformed() {
     let mut values = CLOCKWISE_FULL_ELLIPSE;
     values[0] = f64::MAX;
-    let error = decode_elliptical_arc(&ellipse_payload(values), 17)
-        .expect_err("scaled center must fit");
+    let error =
+        decode_elliptical_arc(&ellipse_payload(values), 17).expect_err("scaled center must fit");
     assert!(matches!(error, cadmpeg_core::CodecError::Malformed(_)));
     assert!(error.to_string().contains("byte 17"));
 }
@@ -770,8 +773,67 @@ fn ellipse_radius_overflow_is_malformed() {
     let mut values = CLOCKWISE_FULL_ELLIPSE;
     values[9] = f64::MAX;
     values[10] = f64::MAX;
-    let error = decode_elliptical_arc(&ellipse_payload(values), 17)
-        .expect_err("scaled radii must fit");
+    let error =
+        decode_elliptical_arc(&ellipse_payload(values), 17).expect_err("scaled radii must fit");
     assert!(matches!(error, cadmpeg_core::CodecError::Malformed(_)));
     assert!(error.to_string().contains("byte 17"));
+}
+
+#[test]
+fn an_ellipse_record_reads_its_geometry_and_names_its_unread_tail() {
+    use crate::design::test_support::{design_type, primary_record};
+    use crate::test_support::lp_ascii;
+
+    let mut bytes = Vec::new();
+    lp_ascii(&mut bytes, "256");
+    bytes.extend_from_slice(&9u32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 9]);
+    bytes.push(1);
+    bytes.extend_from_slice(&2u32.to_le_bytes());
+    for (name, value) in [("crv_primary_id", 9u64), ("crv_secondary_id", 0)] {
+        lp_ascii(&mut bytes, name);
+        lp_ascii(&mut bytes, "IntrinsicMetaTypeuint64");
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    for value in CLOCKWISE_FULL_ELLIPSE {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    let meta = crate::metastream::MetaStream {
+        types: vec![design_type(
+            SKETCH_ELLIPSE_TYPE.0,
+            None,
+            SKETCH_ELLIPSE_TYPE.1,
+            SKETCH_ELLIPSE_TYPE.2,
+            vec![9],
+        )],
+        records: vec![primary_record(9, 0)],
+        secondary_records: Vec::new(),
+    };
+    let mut losses = Vec::new();
+    let mut given_up = Vec::new();
+    let curves = super::super::decode_sketch_curve_identities_from_stream(
+        &bytes,
+        &meta,
+        "Design/BulkStream.dat",
+        &mut losses,
+        &mut given_up,
+    )
+    .unwrap();
+    assert!(given_up.is_empty());
+    let [curve] = curves.as_slice() else {
+        panic!("one curve");
+    };
+    assert!(matches!(
+        curve.geometry,
+        Some(SketchCurveGeometry::Ellipse { .. })
+    ));
+    assert_eq!(curve.construction, None);
+    let codes = losses
+        .iter()
+        .map(|loss| loss.code.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        codes,
+        [crate::loss::F3dLossCode::SketchEllipseConstructionAssumed.kind()]
+    );
 }

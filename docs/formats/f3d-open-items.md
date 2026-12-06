@@ -1079,6 +1079,14 @@ option `2`, and side extents `[1, 0]`.
 
 **Need.** A writer must choose the form of each reference it writes. The field that holds each fifteen-byte reference, and the segment it names against the segments of the design, would settle it.
 
+### DR-1240. Tail of an elliptical sketch curve
+
+**Question.** What do the fields after the thirteen f64 values of an elliptical sketch curve (`FF23079A-D99C-47AB-940E-2F4E18F022AB`, version `2`) encode, and which of them marks construction geometry?
+
+**Known.** `f3d.md` §3.1 gives the thirteen values. A run of nullable references follows them: each slot is one zero byte or an 11-byte marked reference, and a zero slot can lie between two references. In a full ellipse with its two axis lines, two of the references name those lines. The decoder reads no tail field and reads each elliptical curve as profile geometry with `sketch.ellipse-construction-assumed`.
+
+**Need.** Saves of one ellipse and one elliptical arc, each as profile and as construction geometry, would name the record each slot refers to and locate the construction flag.
+
 ### DR-917. Variable fields of a sketch dimension frame
 
 **Question.** What selects the relation ordinal of a dimension frame's null locus, the fourth point of a linear measurement, the origin and the axis signs of the text frame, the byte before the text frame, the style values of a frame with style byte `0`, the two f64 values of the linear kind block, the flag byte of a diameter measurement, the second quadrant word of an angular measurement, the order of the two point positions of each line of an angular measurement, the number of decimals and the unit of a driven dimension's text, and the family discriminator of a dimension's parameter? Which boundary combination does a linear dimension between two circular curves measure, and which dimensions do the kind masks `0x1000000` and `0x800000000` name?
