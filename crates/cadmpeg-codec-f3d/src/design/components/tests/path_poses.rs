@@ -1847,8 +1847,10 @@ fn a_prefix_one_object_snapshot_that_no_path_names_keeps_its_closing_matrix_in_a
 
 #[test]
 fn a_prefix_one_object_snapshot_without_proof_stays_native_with_its_subtree() {
-    let (mut carriers, components) = fixture(1);
+    let (mut carriers, mut components) = fixture(1);
     module_with_prefix_one(&mut carriers);
+    // A path record of the stream that no path form keeps.
+    components.get_mut(STREAM).unwrap().stored_paths = 1;
     let projection = project(&carriers, &components, &[]);
     assert!(module_is_unplaced(&projection, &carriers));
     let leaf = instance(
