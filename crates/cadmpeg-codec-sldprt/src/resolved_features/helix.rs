@@ -3,6 +3,153 @@
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::{power_of_two_bound, scale_power_of_two, Point3, Vector3};
+use std::collections::HashMap;
+
+/// A helix fitted to the one control-vertex stream owned by its record.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Fit {
+    pub(crate) origin: Point3,
+    pub(crate) axis: Vector3,
+    pub(crate) first: Point3,
+    pub(crate) radius: cadmpeg_ir::scalar::PositiveLength,
+    /// The signed advance per turn along `axis`.
+    pub(crate) pitch: cadmpeg_ir::scalar::NonZeroLength,
+    pub(crate) start_angle: cadmpeg_ir::scalar::Angle,
+    /// The turn sense about the direction in which the fitted curve advances.
+    pub(crate) clockwise: bool,
+}
+
+/// Fit the native-axis helices whose owning lane holds one control stream.
+pub(crate) fn fitted(
+    ctx: &DecodeContext<'_>,
+    histories: &[crate::records::FeatureHistory],
+    lanes: &[crate::records::FeatureInputLane],
+) -> Result<HashMap<String, Fit>, CodecError> {
+    use crate::classification::{classify, FeatureClass};
+    use crate::history::literals::{
+        parse_angle_rad, parse_dimension_length_mm, parse_length_mm, parse_point3_mm,
+        parse_positive_length_mm, parse_vector3, valid_direction,
+    };
+    use crate::resolved_features::scalars::{FeatureObjectNames, FeatureObjectStarts};
+
+    if !histories
+        .iter()
+        .flat_map(|history| &history.features)
+        .any(|record| classify(record) == Some(FeatureClass::Helix))
+    {
+        return Ok(HashMap::new());
+    }
+    let lane_objects = lanes
+        .iter()
+        .map(|lane| {
+            let names = FeatureObjectNames::new(&lane.names);
+            let starts = FeatureObjectStarts::new(histories, &names);
+            (lane, names, starts)
+        })
+        .collect::<Vec<_>>();
+    let mut fitted = HashMap::new();
+    for record in histories
+        .iter()
+        .flat_map(|history| &history.features)
+        .filter(|record| classify(record) == Some(FeatureClass::Helix))
+    {
+        let parameters = &record.parameters;
+        let explicit = (|| {
+            parse_point3_mm(record.properties.get("AxisOrigin")?)?;
+            valid_direction(parse_vector3(record.properties.get("AxisDirection")?)?)
+                .then_some(())?;
+            parse_positive_length_mm(parameters.get("Radius")?)?;
+            cadmpeg_ir::scalar::NonZeroLength::try_from(parse_length_mm(parameters.get("Pitch")?)?)
+                .ok()?;
+            cadmpeg_ir::scalar::PositiveReal::new(
+                parameters.get("Revolutions")?.trim().parse().ok()?,
+            )?;
+            if let Some(angle) = parameters.get("StartAngle") {
+                parse_angle_rad(angle)?;
+            }
+            Some(())
+        })()
+        .is_some();
+        if explicit {
+            continue;
+        }
+        let Some((rise, revolutions, start_angle)) = (|| {
+            let rise = parse_dimension_length_mm(parameters.get("D3")?)?;
+            parse_dimension_length_mm(parameters.get("D4")?)?;
+            let turns =
+                cadmpeg_ir::scalar::PositiveReal::new(parameters.get("D5")?.trim().parse().ok()?)?;
+            let angle = parse_angle_rad(parameters.get("D7")?)?;
+            Some((rise, turns, angle))
+        })() else {
+            continue;
+        };
+        let clockwise = record
+            .properties
+            .get("Clockwise")
+            .is_some_and(|value| matches!(value.as_str(), "1" | "true" | "True"));
+        let mut meshes = Vec::new();
+        for (lane, names, starts) in &lane_objects {
+            let Some(name) = names.of(record) else {
+                continue;
+            };
+            let end = starts.end(name.offset, lane.native_payload.len());
+            let Some(object) = usize::try_from(name.offset)
+                .ok()
+                .and_then(|start| lane.native_payload.get(start..end))
+            else {
+                continue;
+            };
+            for stream in crate::parasolid::extract_streams_with_offsets(object, ctx)?.streams {
+                if let Some(points) = crate::parasolid::control_vertices::control_vertices(
+                    ctx,
+                    &stream.payload,
+                    &stream.header,
+                )? {
+                    meshes.push(points);
+                }
+            }
+        }
+        let [points] = meshes.as_slice() else {
+            continue;
+        };
+        let Some((origin, mut axis, radius, fitted_rise)) =
+            fit_helix_polyline(ctx, points, revolutions, clockwise)?
+        else {
+            continue;
+        };
+        let flip_axis = fitted_rise * rise.get() < 0.0;
+        if flip_axis {
+            axis = Vector3::new(-axis.x, -axis.y, -axis.z);
+        }
+        let (Some(first), Some(last)) = (points.first(), points.last()) else {
+            continue;
+        };
+        let displacement = Vector3::new(last.x - first.x, last.y - first.y, last.z - first.z);
+        let length = cadmpeg_ir::scalar::Length::new(displacement.dot(axis) / revolutions.get())
+            .ok_or_else(|| {
+                CodecError::Malformed("SolidWorks projected length must be finite".into())
+            })?;
+        let Ok(pitch) = cadmpeg_ir::scalar::NonZeroLength::try_from(length) else {
+            continue;
+        };
+        let radius = cadmpeg_ir::scalar::PositiveLength::new(radius).ok_or_else(|| {
+            CodecError::Malformed("SolidWorks projected length must be finite".into())
+        })?;
+        fitted.insert(
+            record.id.clone(),
+            Fit {
+                origin,
+                axis,
+                first: *first,
+                radius,
+                pitch,
+                start_angle,
+                clockwise: clockwise ^ flip_axis ^ (pitch.get() < 0.0),
+            },
+        );
+    }
+    Ok(fitted)
+}
 
 // Mesh coordinates are an approximation of the analytic helix. This fixed
 // relative bound is the decoder's promotion policy, not a value inferred from
@@ -244,6 +391,13 @@ fn solve_four(mut matrix: [[f64; 4]; 4], mut rhs: [[f64; 3]; 4]) -> Option<[[f64
 
 #[cfg(test)]
 mod tests {
+
+    const EPS_COORD_E12: f64 = 1.0e-12;
+    const EPS_COORD_E9: f64 = 1.0e-9;
+    const EPS_COORD_E6: f64 = 1.0e-6;
+    const EPS_RADIUS: f64 = 1.0e-9;
+    const EPS_VALUE: f64 = 1.0e-9;
+
     fn revolutions(value: f64) -> cadmpeg_ir::scalar::PositiveReal {
         cadmpeg_ir::scalar::PositiveReal::new(value).expect("positive revolutions")
     }
@@ -331,14 +485,14 @@ mod tests {
             super::fit_helix_polyline(&ctx, &points, revolutions(0.25), false)
                 .unwrap()
                 .unwrap();
-        assert!((origin.x - 10.0).abs() < 1.0e-9);
-        assert!((origin.y - 20.0).abs() < 1.0e-9);
-        assert!((origin.z - 30.0).abs() < 1.0e-9);
-        assert!(axis.x.abs() < 1.0e-9);
-        assert!((axis.y + 1.0).abs() < 1.0e-12);
-        assert!(axis.z.abs() < 1.0e-9);
-        assert!((radius - 3.5).abs() < 1.0e-9);
-        assert!((rise - 3.2).abs() < 1.0e-9);
+        assert!((origin.x - 10.0).abs() < EPS_COORD_E9);
+        assert!((origin.y - 20.0).abs() < EPS_COORD_E9);
+        assert!((origin.z - 30.0).abs() < EPS_COORD_E9);
+        assert!(axis.x.abs() < EPS_COORD_E9);
+        assert!((axis.y + 1.0).abs() < EPS_COORD_E12);
+        assert!(axis.z.abs() < EPS_COORD_E9);
+        assert!((radius - 3.5).abs() < EPS_RADIUS);
+        assert!((rise - 3.2).abs() < EPS_VALUE);
     }
 
     #[test]
@@ -373,7 +527,7 @@ mod tests {
                 .unwrap();
         assert!(axis.x > 3.0e-5 && axis.x < 5.0e-5, "{axis:?}");
         assert!(axis.y < -0.999_999_99, "{axis:?}");
-        assert!(axis.z.abs() < 1.0e-6, "{axis:?}");
+        assert!(axis.z.abs() < EPS_COORD_E6, "{axis:?}");
         assert!((radius - 3.5).abs() < 1.0e-5);
     }
 }

@@ -30,23 +30,22 @@ fn work_point_plane_follows_the_placed_profile_and_reversed_travel() {
             ],
             |_| {},
             |source, label, index, projected| {
-                let definition = projected.expect("projected").evaluation.definition();
-                let FeatureDefinition::Operation(FeatureOperation::Extrude {
-                    extent: ExtrudeExtent::OneSided { side },
-                    ..
-                }) = definition
-                else {
-                    panic!("extrusion");
+                let definition = projected.expect("projected");
+                let (extent, _) = extrude_definition(definition);
+                let Extent::One(side) = extent else {
+                    panic!("extrusion")
                 };
-                let LinearTermination::ToPlane { plane, native, .. } = &side.termination else {
-                    panic!("plane");
+                let Termination::ToPlane(target) = &side.termination else {
+                    panic!("plane")
                 };
-                assert_eq!(plane.origin().get(), Point3::new(40.0, 50.0, z * 10.0));
+                let plane = &target.plane;
+                let native = &target.native;
+                assert_eq!(plane.origin.get(), Point3::new(40.0, 50.0, z * 10.0));
                 assert_eq!(
-                    plane.normal().get(),
+                    plane.normal.get(),
                     Vector3::new(0.0, 0.0, if reverse { -1.0 } else { 1.0 })
                 );
-                assert_eq!(plane.u_axis().get(), Vector3::new(0.0, 1.0, 0.0));
+                assert_eq!(plane.u_axis.get(), Vector3::new(0.0, 1.0, 0.0));
                 assert_eq!(native.as_str(), work_point(24, [4.0, 5.0, z]).id().as_str());
                 assert!(operands_state(index, source, label, definition));
             },
@@ -85,7 +84,7 @@ fn work_point_refuses_changed_operands() {
                     index,
                     &source,
                     label,
-                    projected.expect("projected").evaluation.definition()
+                    projected.expect("projected")
                 ));
             },
         );
@@ -110,7 +109,7 @@ fn work_point_extent_accept_each_value_count() {
         payload.save_version_major = version;
         let point = Located::new(payload, record.identity.type_id.clone(), segment(), 24);
         let feature = extent_extrusion(7, false, &POINT_SLOTS, vec![point]).expect("point extent");
-        let ExtrudeExtent::OneSided { side } = extrude_definition(&feature).0 else {
+        let Extent::One(side) = extrude_definition(&feature).0 else {
             panic!("one-sided");
         };
         assert_to_plane(
@@ -205,7 +204,7 @@ fn work_point_extent_keep_the_opposite_side() {
         ],
     )
     .expect("two-sided point extent");
-    let ExtrudeExtent::TwoSided { first, second } = extrude_definition(&feature).0 else {
+    let Extent::Two { first, second } = extrude_definition(&feature).0 else {
         panic!("two-sided");
     };
     assert_to_plane(
@@ -215,9 +214,7 @@ fn work_point_extent_keep_the_opposite_side() {
         [1.0, 0.0, 0.0],
         &work_point(24, [0.0, 0.0, 2.5]).id(),
     );
-    assert!(
-        matches!(second.termination, LinearTermination::Blind { length } if length.get() == 3.0)
-    );
+    assert!(matches!(second.termination, Termination::Blind(length) if length.get() == 3.0));
 }
 
 #[test]

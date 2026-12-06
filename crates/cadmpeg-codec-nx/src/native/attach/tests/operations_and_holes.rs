@@ -589,73 +589,27 @@ fn nx_named_operation_families_preserve_unresolved_semantics() {
 #[test]
 fn nx_extract_string_projects_as_history_only_without_semantic_lanes() {
     let object_indices = [None; 4];
-    let source_properties = BTreeMap::from([
-        ("object_index.0".to_string(), "null".to_string()),
-        ("object_index.1".to_string(), "null".to_string()),
-        ("object_index.2".to_string(), "null".to_string()),
-        ("object_index.3".to_string(), "null".to_string()),
-        ("operation_record".to_string(), "record".to_string()),
-        (
-            "operation_terminal_frame".to_string(),
-            "terminal".to_string(),
-        ),
-    ]);
     assert_eq!(
-        non_modeling_history_definition(
-            "EXTRACT_STRING",
-            &object_indices,
-            &[],
-            0,
-            0,
-            0,
-            &source_properties,
-        ),
+        non_modeling_history_definition("EXTRACT_STRING", &object_indices, &[], 0, 0, 0, true,),
         Some(Definition::HistoryNode)
     );
 
     let rejected = [
-        (
-            [Some(7), None, None, None],
-            Vec::new(),
-            0,
-            0,
-            0,
-            source_properties.clone(),
-        ),
+        ([Some(7), None, None, None], Vec::new(), 0, 0, 0, true),
         (
             object_indices,
             vec![BodyId::mint("test:model:entity#body").expect("identity grammar")],
             0,
             0,
             0,
-            source_properties.clone(),
+            true,
         ),
-        (
-            object_indices,
-            Vec::new(),
-            1,
-            0,
-            0,
-            source_properties.clone(),
-        ),
-        (
-            object_indices,
-            Vec::new(),
-            0,
-            1,
-            0,
-            source_properties.clone(),
-        ),
-        (
-            object_indices,
-            Vec::new(),
-            0,
-            0,
-            1,
-            source_properties.clone(),
-        ),
+        (object_indices, Vec::new(), 1, 0, 0, true),
+        (object_indices, Vec::new(), 0, 1, 0, true),
+        (object_indices, Vec::new(), 0, 0, 1, true),
     ];
-    for (object_indices, outputs, body_references, body_operands, strings, properties) in rejected {
+    for (object_indices, outputs, body_references, body_operands, strings, record_only) in rejected
+    {
         assert!(non_modeling_history_definition(
             "EXTRACT_STRING",
             &object_indices,
@@ -663,13 +617,11 @@ fn nx_extract_string_projects_as_history_only_without_semantic_lanes() {
             body_references,
             body_operands,
             strings,
-            &properties,
+            record_only,
         )
         .is_none());
     }
 
-    let mut extra_property = source_properties.clone();
-    extra_property.insert("input_block.0".into(), "block".into());
     assert!(non_modeling_history_definition(
         "EXTRACT_STRING",
         &object_indices,
@@ -677,7 +629,7 @@ fn nx_extract_string_projects_as_history_only_without_semantic_lanes() {
         0,
         0,
         0,
-        &extra_property,
+        false,
     )
     .is_none());
 }
@@ -1118,10 +1070,8 @@ fn nx_sphere_projection_requires_one_complete_spherical_body() {
             Some((
                 body.clone(),
                 Sphere {
-                    center: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
-                        1., 2., 3.
-                    ))
-                    .expect("literal sphere center is finite"),
+                    center: cadmpeg_ir::units::FinitePoint3::new(Point3::new(1., 2., 3.))
+                        .expect("literal sphere center is finite"),
                     radius: cadmpeg_ir::scalar::PositiveLength::new(f64::EPSILON)
                         .expect("the sphere radius is positive")
                 }
@@ -1132,10 +1082,8 @@ fn nx_sphere_projection_requires_one_complete_spherical_body() {
             Some((
                 body.clone(),
                 Sphere {
-                    center: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
-                        1., 2., 3.
-                    ))
-                    .expect("literal sphere center is finite"),
+                    center: cadmpeg_ir::units::FinitePoint3::new(Point3::new(1., 2., 3.))
+                        .expect("literal sphere center is finite"),
                     radius: cadmpeg_ir::scalar::PositiveLength::new(f64::EPSILON)
                         .expect("the sphere radius is positive")
                 }

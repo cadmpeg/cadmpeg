@@ -2,6 +2,7 @@
 //! Freeform decode route composing a5a8 and consolidated NURBS record carriers.
 
 pub(in crate::families) mod owner_pcurves;
+pub(in crate::families) mod standard_carriers;
 pub(in crate::families) mod weighted_edges;
 mod weighted_plane;
 
@@ -10,7 +11,6 @@ use cadmpeg_core::decode::{u64_from_index, WorkBudget};
 
 use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
@@ -32,6 +32,7 @@ use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, Face, FaceLoops, Loop, LoopBoundary, LoopRing, PcurveUse, Point,
     Region, Sense, Shell, Vertex,
 };
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::OrthonormalFrame3;
 use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_ir::Exactness;
@@ -563,6 +564,7 @@ pub(super) fn try_decode_freeform_surfaces(
             && b2_line_profile_count == 0
             && resolved_consolidated_revolution_count == 0
             && !planar_two_edge_candidate
+            && !owned_patch::has_sheet_group_root(&scan.data, &consolidated_records)
         {
             return None;
         }
@@ -701,8 +703,11 @@ pub(super) fn try_decode_freeform_surfaces(
             &mut admission,
         )));
         let body_selection = admitted!(container::body_selection::read(ctx, scan, &sources));
-        let owned_patch_loss = if topology_transferred {
-            None
+        let owned_patch_outcome = if topology_transferred {
+            owned_patch::OwnedPatchOutcome {
+                loss: None,
+                complete_exact: false,
+            }
         } else {
             admitted!(owned_patch::append(
                 &mut ir,
@@ -718,6 +723,39 @@ pub(super) fn try_decode_freeform_surfaces(
                 &mut admission,
             ))
         };
+        let owned_patch_loss = owned_patch_outcome.loss;
+        let owned_patch_complete =
+            owned_patch_outcome.complete_exact && census_face_object_ids.is_empty();
+        if owned_patch_complete {
+            let referenced_surfaces = ir
+                .geometry
+                .faces
+                .iter()
+                .map(|face| face.surface.clone())
+                .collect::<std::collections::BTreeSet<_>>();
+            ir.geometry.surfaces.retain(|surface| {
+                if referenced_surfaces.contains(&surface.id) {
+                    true
+                } else {
+                    annotations.remove_entity(surface.id.as_str());
+                    false
+                }
+            });
+            let referenced_curves = ir
+                .geometry
+                .edges
+                .iter()
+                .filter_map(|edge| edge.carrier.curve().cloned())
+                .collect::<std::collections::BTreeSet<_>>();
+            ir.geometry.curves.retain(|curve| {
+                if referenced_curves.contains(&curve.id) {
+                    true
+                } else {
+                    annotations.remove_entity(curve.id.as_str());
+                    false
+                }
+            });
+        }
         if planar_two_edge_candidate {
             if let Err(error) = append_planar_two_edge_pool(
                 &mut ir,
@@ -730,23 +768,26 @@ pub(super) fn try_decode_freeform_surfaces(
                 return Some(Err(error));
             }
         }
-        let line_profiles = admitted!(consolidated_line_profiles(
-            &scan.data,
-            &consolidated_records
-        ));
         let mut standalone_wires = Vec::new();
-        for profile in &line_profiles {
-            let id = profile.curve.id.clone();
-            standalone_wires.push((id, profile.range, profile.pos));
+        if !owned_patch_complete {
+            let line_profiles = admitted!(consolidated_line_profiles(
+                &scan.data,
+                &consolidated_records
+            ));
+            for profile in &line_profiles {
+                let id = profile.curve.id.clone();
+                standalone_wires.push((id, profile.range, profile.pos));
+            }
+            if let Err(error) = append_consolidated_line_profiles(
+                &mut ir,
+                &mut annotations,
+                line_profiles,
+                &mut admission,
+            ) {
+                return Some(Err(error));
+            }
         }
-        if let Err(error) = append_consolidated_line_profiles(
-            &mut ir,
-            &mut annotations,
-            line_profiles,
-            &mut admission,
-        ) {
-            return Some(Err(error));
-        }
+        if !owned_patch_complete {
         for curve in b2_nurbs_curves {
             let id = admitted!(crate::resource::compose_index_id(
                 &cadmpeg_ir::identity_namespace!("catia", "b2", "nurbs-curve"),
@@ -842,6 +883,7 @@ pub(super) fn try_decode_freeform_surfaces(
             });
             standalone_wires.push((id, parameter_range, circle.pos));
         }
+        }
         let wire_topology_transferred = if !topology_transferred
             && ir.geometry.surfaces.is_empty()
             && standalone_wires.len() == ir.geometry.curves.len()
@@ -871,7 +913,7 @@ pub(super) fn try_decode_freeform_surfaces(
         };
         let mut losses = Vec::new();
         let mut given_up = Vec::new();
-        if !wire_topology_transferred {
+        if !wire_topology_transferred && !owned_patch_complete {
             if topology_transferred {
                 losses.push((CatiaLossCode::TopologyB5GaugeSubstituted).note(format!(
                 "B5 topology was transferred. Its carrier-relative face-sense choices \
@@ -1140,13 +1182,12 @@ pub(super) fn try_decode_freeform_surfaces(
         }
         Some(Ok(FamilyOutput {
             ir,
-            report: DecodeBody {
-                transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(cadmpeg_core::decode::DecodeDepth::Design, true),
-                coverage,
-                losses,
-                notes: Vec::new(),
-                transfer_ledger: cadmpeg_ir::report::decode::TransferLedger::default(),
-            },
+            report: {
+let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(cadmpeg_core::decode::DecodeDepth::Design, true));
+body.coverage = coverage;
+body.losses = losses;
+body
+},
             annotations,
             unknowns,
             given_up,
@@ -1260,7 +1301,7 @@ fn attach_standalone_wires(
             annotations,
             &key,
             "consolidated_curve_wire",
-            0,
+            None,
             "standalone_wire_owner",
             Exactness::Inferred,
         )?;
@@ -1536,7 +1577,7 @@ fn consolidated_line_profiles(
             cadmpeg_ir::geometry::analytic::LineCurve::new(line.origin, line.direction.into());
         profiles.push(ConsolidatedLineProfile {
             curve: Curve {
-                parameter_range: None,
+                parameter_range: Some(line.range),
                 id,
                 geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(payload)),
                 source_object: Some(cgm_source_key(
@@ -2428,7 +2469,7 @@ struct ConsolidatedStandardFaceBinding {
 }
 
 impl ConsolidatedCarrierChart<'_> {
-    fn point(&self, [u, v]: [f64; 2]) -> [f64; 2] {
+    pub(super) fn point(&self, [u, v]: [f64; 2]) -> [f64; 2] {
         match self {
             Self::Identity => [u, v],
             Self::Cylinder { radius } => [u / radius, v],
@@ -4299,8 +4340,7 @@ mod tests {
         );
         ir.finalize();
         cadmpeg_ir::examples::add_document_root(&mut ir);
-        let validation =
-            cadmpeg_ir::validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
+        let validation = cadmpeg_ir::validate_neutral(&ir).expect("validate the neutral model");
         assert!(validation.is_ok(), "{:?}", validation.findings);
     }
 
@@ -4380,8 +4420,7 @@ mod tests {
         }
         ir.finalize();
         cadmpeg_ir::examples::add_document_root(&mut ir);
-        let validation =
-            cadmpeg_ir::validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
+        let validation = cadmpeg_ir::validate_neutral(&ir).expect("validate the neutral model");
         assert!(validation.is_ok(), "{:?}", validation.findings);
     }
 
@@ -4736,7 +4775,7 @@ mod tests {
             ir.geometry.points.push(Point::new(
                 PointId::mint(format!("catia:test:point#point%23{index}"))
                     .expect("identity grammar"),
-                cadmpeg_ir::features::geometry::FinitePoint3::new(position)
+                cadmpeg_ir::units::FinitePoint3::new(position)
                     .expect("a finite position is a point"),
                 None,
             ));
@@ -5099,7 +5138,7 @@ mod tests {
             ir.geometry.points.push(Point::new(
                 PointId::mint(format!("catia:test:point#point%23{index}"))
                     .expect("identity grammar"),
-                cadmpeg_ir::features::geometry::FinitePoint3::new(position)
+                cadmpeg_ir::units::FinitePoint3::new(position)
                     .expect("a finite position is a point"),
                 None,
             ));
@@ -5229,7 +5268,7 @@ mod tests {
             ir.geometry.points.push(Point::new(
                 PointId::mint(format!("catia:test:point#point%23{index}"))
                     .expect("identity grammar"),
-                cadmpeg_ir::features::geometry::FinitePoint3::new(position)
+                cadmpeg_ir::units::FinitePoint3::new(position)
                     .expect("a finite position is a point"),
                 None,
             ));

@@ -6,8 +6,8 @@ use cadmpeg_core::decode::ContentScope;
 
 use crate::appearance::{Appearance, AppearanceBinding, AppearancePrecedence, AppearanceTarget};
 use crate::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
+use crate::design::ids::ParameterId;
 use crate::examples::unit_cube;
-use crate::features::ParameterId;
 use crate::ids::{AppearanceId, AttributeId};
 use crate::report::check::Check;
 use crate::validate::validate_neutral;
@@ -56,7 +56,7 @@ fn binding(target: AppearanceTarget) -> AppearanceBinding {
 
 /// The messages of the design findings on `entity`.
 fn design_findings(ir: &CadIr, entity: &str) -> Vec<String> {
-    validate_neutral(ir, Vec::new())
+    validate_neutral(ir)
         .unwrap()
         .findings
         .into_iter()
@@ -108,12 +108,12 @@ fn each_target_arm_names_a_record_of_its_kind() {
             id("point"),
         ),
         (
-            AttributeTarget::Feature(crate::features::FeatureId::mint(id("feature")).unwrap()),
+            AttributeTarget::Feature(crate::design::ids::FeatureId::mint(id("feature")).unwrap()),
             "feature",
             id("feature"),
         ),
         (
-            AttributeTarget::Sketch(crate::sketches::SketchId::mint(id("sketch")).unwrap()),
+            AttributeTarget::Sketch(crate::design::ids::SketchId::mint(id("sketch")).unwrap()),
             "sketch",
             id("sketch"),
         ),
@@ -244,7 +244,7 @@ fn an_unresolved_binding_states_what_the_decoder_read_and_no_instance() {
             binding.target.state = Some(crate::design::refs::StateRef {
                 configuration: None,
                 of: crate::design::refs::Evaluated::Tool(
-                    crate::features::FeatureId::mint("test:design:feature#1").unwrap(),
+                    crate::design::ids::FeatureId::mint("test:design:feature#1").unwrap(),
                 ),
             });
         }),
@@ -258,11 +258,11 @@ fn a_binding_native_ref_resolves() {
     ir.native.namespace_mut(crate::codec_id!("native"));
     ir.model.appearances.push(appearance());
     let mut assigned = binding(AppearanceTarget::Body(ir.geometry.bodies[0].id.clone()));
-    assigned.native_ref = Some("native:missing#2".into());
+    assigned.native_ref = Some(crate::ids::Identity::new("test:native:missing#2").unwrap());
     ir.model.appearance_bindings.push(assigned);
     assert_eq!(
         design_findings(&ir, BINDING),
-        ["native_ref `native:missing#2` does not resolve"]
+        ["native_ref `test:native:missing#2` does not resolve"]
     );
 }
 
@@ -284,9 +284,11 @@ fn an_attribute_on_a_design_record_or_reading_a_parameter_needs_the_design_class
     ];
     for target in [
         AttributeTarget::Feature(
-            crate::features::FeatureId::mint("test:design:feature#1").unwrap(),
+            crate::design::ids::FeatureId::mint("test:design:feature#1").unwrap(),
         ),
-        AttributeTarget::Sketch(crate::sketches::SketchId::mint("test:design:sketch#1").unwrap()),
+        AttributeTarget::Sketch(
+            crate::design::ids::SketchId::mint("test:design:sketch#1").unwrap(),
+        ),
         AttributeTarget::Parameter(mass.clone()),
     ] {
         assert_eq!(scoped(target, Vec::new()), violation);
@@ -424,7 +426,7 @@ fn two_bindings_of_one_target_with_different_appearances_are_a_warning() {
     second.id = "test:model:appearance-binding#2".try_into().unwrap();
     second.appearance = other.id;
     ir.model.appearance_bindings.extend([first, second]);
-    let findings = validate_neutral(&ir, Vec::new()).unwrap().findings;
+    let findings = validate_neutral(&ir).unwrap().findings;
     let warned: Vec<_> = findings
         .iter()
         .filter(|finding| {
@@ -449,7 +451,7 @@ fn two_unresolved_bindings_with_different_appearances_name_no_one_target() {
     second.source_entity_id = Some("#20".into());
     second.appearance = other.id;
     ir.model.appearance_bindings.extend([first, second]);
-    let findings = validate_neutral(&ir, Vec::new()).unwrap().findings;
+    let findings = validate_neutral(&ir).unwrap().findings;
     assert!(
         findings
             .iter()

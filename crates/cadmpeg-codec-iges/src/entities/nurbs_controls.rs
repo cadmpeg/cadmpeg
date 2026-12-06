@@ -4,13 +4,13 @@ use cadmpeg_core::{
     decode::{index_from_u32, DecodeContext},
     CodecError,
 };
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::nurbs::bezier::HomogeneousBezierSpan;
 use cadmpeg_ir::geometry::nurbs::{
     NurbsCurve, NurbsPoles3, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes,
 };
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::{NonZeroReal, PositiveReal};
+use cadmpeg_ir::units::FinitePoint3;
 
 /// Control-point blends that one Bézier extraction, split, or degree
 /// elevation of a curve may perform.

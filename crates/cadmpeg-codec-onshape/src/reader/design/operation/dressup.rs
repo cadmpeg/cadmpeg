@@ -21,7 +21,9 @@ use super::{bound, signed, Context};
 use crate::reader::design::Source;
 use crate::reader::features;
 use crate::reader::refusal::{Cause, Reading, Refusal};
+use crate::reader::topology::InputState;
 use serde_json::Value;
+use std::collections::BTreeSet;
 
 /// The assumption a chamfer with two setbacks states: the first lies on
 /// the face whose loop runs along the edge's own direction (§6.4), swapped
@@ -40,6 +42,30 @@ fn controls() -> BlendControls {
         keep_features: None,
         round_corners: None,
     }
+}
+
+/// Refuse an edge selection of the blend `kind` that repeats an id, or that
+/// names an edge the loaded rollback state `input` does not hold.
+fn stored_edges(kind: &str, ids: &[&str], input: Option<&InputState>) -> Reading<()> {
+    let refuse = |reason: String| Refusal::new(Cause::Parameter("entities".into()), reason);
+    let mut distinct = BTreeSet::new();
+    if !ids.iter().all(|id| distinct.insert(*id)) {
+        return Err(refuse("a deterministic selection repeats an id".into()));
+    }
+    let Some(state) = input else {
+        return Ok(());
+    };
+    let missing: Vec<_> = distinct
+        .into_iter()
+        .filter(|id| !state.edges.contains(*id))
+        .collect();
+    if missing.is_empty() {
+        return Ok(());
+    }
+    Err(refuse(format!(
+        "{kind} edges are absent at this feature's rollback index: {}",
+        missing.join(", ")
+    )))
 }
 
 pub(super) fn fillet(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {
@@ -89,7 +115,8 @@ pub(super) fn fillet(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<
     }
     let input = context.state(source);
     let ids = picks::ids(source, "entities")?;
-    let seeds = picks::edge_picks(&ids, input.as_deref())?;
+    stored_edges("fillet", &ids, input.as_deref())?;
+    let seeds = picks::edge_picks(source, "entities", &ids, input.as_deref())?;
     if seeds.is_empty() {
         return Err(Refusal::new(
             Cause::Parameter("entities".into()),
@@ -228,6 +255,7 @@ pub(super) fn chamfer(
             "entities names no edges",
         ));
     }
+    stored_edges("chamfer", &ids, input.as_deref())?;
     let tangent = source.flag("tangentPropagation")?;
     let flip = sided && source.flag("oppositeDirection")?;
     let overridden = if sided && features::parameter(source.record, "directionOverrides").is_ok() {
@@ -240,7 +268,7 @@ pub(super) fn chamfer(
         .copied()
         .filter(|id| tangent || !overridden.contains(id))
         .collect();
-    let overrides = picks::edge_picks(&overridden, input.as_deref())?;
+    let overrides = picks::edge_picks(source, "entities", &overridden, input.as_deref())?;
     let set = |edges, flip| ChamferSet {
         edges,
         size: Some(size.clone()),
@@ -250,7 +278,7 @@ pub(super) fn chamfer(
     };
     let mut sets = Vec::new();
     if !base.is_empty() {
-        let base = picks::edge_picks(&base, input.as_deref())?;
+        let base = picks::edge_picks(source, "entities", &base, input.as_deref())?;
         let edges = if tangent || features::parameter(source.record, "tangentPropagation").is_ok() {
             picks::blend(
                 base,
@@ -275,6 +303,8 @@ pub(super) fn chamfer(
             &mut native_options,
             "chamfer_seed_order",
             NativeOption::OrderedSelection(picks::selection(picks::edge_picks(
+                source,
+                "entities",
                 &ids,
                 input.as_deref(),
             )?)?),
@@ -502,7 +532,7 @@ pub(super) fn hole(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<Fe
             }
             Targets::unread(Anchor::Input)
         } else {
-            Targets::Selected(picks::named_ids(ids)?)
+            Targets::Selected(picks::owned_ids(source, "scope", ids)?)
         }
     } else {
         Targets::unread(Anchor::Input)
@@ -659,5 +689,53 @@ fn standard(
             ))
         }
         _ => Err("the hole standard is outside the clearance and tapped forms".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state(edges: &[&str]) -> InputState {
+        InputState {
+            bodies: Vec::new(),
+            samples: Vec::new(),
+            edges: edges.iter().map(|edge| (*edge).to_owned()).collect(),
+        }
+    }
+
+    #[test]
+    fn absent_edges_are_named_once_on_the_entities_parameter() {
+        let refusal = stored_edges(
+            "chamfer",
+            &["upright", "unavailable-b", "unavailable-a"],
+            Some(&state(&["upright"])),
+        )
+        .unwrap_err();
+        assert_eq!(
+            refusal,
+            Refusal::new(
+                Cause::Parameter("entities".into()),
+                "chamfer edges are absent at this feature's rollback index: unavailable-a, unavailable-b",
+            )
+        );
+    }
+
+    #[test]
+    fn a_repeated_id_is_refused_on_the_entities_parameter() {
+        for input in [None, Some(state(&["upright"]))] {
+            assert_eq!(
+                stored_edges("fillet", &["upright", "upright"], input.as_ref()).unwrap_err(),
+                Refusal::new(
+                    Cause::Parameter("entities".into()),
+                    "a deterministic selection repeats an id",
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn an_unloaded_state_admits_every_distinct_edge() {
+        assert_eq!(stored_edges("fillet", &["upright", "other"], None), Ok(()));
     }
 }

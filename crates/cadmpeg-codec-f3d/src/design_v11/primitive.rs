@@ -14,8 +14,11 @@ use crate::design::datum::Frame;
 use crate::design::primitive::{self, Shape, Size};
 
 pub(super) fn primitive(source: &mut Source<'_>) -> Option<FeatureOperation> {
-    // The timeline charges the losses of the read.
-    let stored = primitive::read(source.scope, source.read.index.placements, &mut Vec::new())?;
+    let stored = primitive::read(
+        source.scope,
+        source.read.index.placements,
+        &mut source.assumed,
+    )?;
     let mut size = |size: Size, operand| {
         let value = size.value * MM_PER_CM;
         let length = PositiveLength::new(value)

@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::json;
 use serde_json::Value;
 
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::EllipseAxes;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 use super::intersection::ROUNDOFF_FACTOR;
 use super::selection::{Profile, RingUse, TrimmedRegion};

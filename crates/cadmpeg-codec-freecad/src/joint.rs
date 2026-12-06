@@ -515,7 +515,7 @@ pub(crate) mod tests {
                 .design
                 .features
                 .iter()
-                .find(|feature| feature.name.as_deref() == Some("Joint"))
+                .find(|feature| crate::test_support::of_object(feature, "Joint"))
                 .expect("design joint");
             let cadmpeg_ir::design::feature::FeatureOperation::Joint(joint) =
                 &feature.definition.operation

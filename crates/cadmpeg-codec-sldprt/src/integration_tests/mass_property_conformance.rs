@@ -12,6 +12,8 @@ use cadmpeg_measure::{MeasureInput, MeasureOptions, Measurer, Selection};
 
 use crate::test_support::nist::{ftc_06, ftc_08};
 
+const EPS_MASS_PROPERTY: f64 = 1.0e-8;
+
 fn findings(ir: &CadIr) -> Vec<Finding> {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let findings = cadmpeg_measure::declared_findings(&ctx, ir, MeasureOptions::default())
@@ -68,29 +70,45 @@ fn assert_close(actual: f64, expected: f64, tolerance: f64) {
 }
 
 fn assert_active_body_target(ir: &CadIr, measure: &DeclaredMeasure) {
+    let scope = &ir.design.scopes[0];
     let mut active = ir
-        .model
+        .design
         .configurations
         .iter()
-        .filter(|config| config.active);
+        .filter(|config| Some(&config.id) == scope.active_configuration.as_ref());
     let configuration = active.next().expect("active configuration");
     assert!(active.next().is_none(), "one active configuration");
+    let native = crate::test_support::native::sldprt_native(ir);
+    let record = native
+        .feature_histories
+        .iter()
+        .flat_map(|history| &history.configurations)
+        .find(|record| {
+            configuration
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some(record.id.as_str())
+        })
+        .expect("native configuration");
     assert!(
-        configuration.source_index.is_some(),
+        record.partition_index().is_some(),
         "configuration source index"
     );
-    let bodies = configuration
-        .bodies
-        .as_ref()
-        .expect("configuration body set");
-    let [body] = bodies.as_slice() else {
-        panic!("one active configuration body")
+    let [body] = ir.geometry.bodies.as_slice() else {
+        panic!("one current body")
     };
-    assert_eq!(ir.geometry.bodies.len(), 1, "one document body");
+    let definition = ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|definition| definition.id == scope.definition)
+        .unwrap();
+    assert_eq!(definition.bodies.as_slice(), std::slice::from_ref(&body.id));
     assert_eq!(
         measure.target,
         DeclaredTarget::Bodies {
-            bodies: vec![body.clone()]
+            bodies: vec![body.id.clone()]
         }
     );
 }
@@ -99,11 +117,11 @@ fn assert_volume(measure: &DeclaredMeasure, value: f64, precision: f64) {
     let DeclaredQuantity::Volume { value: actual } = &measure.quantity else {
         panic!("volume declaration")
     };
-    assert_close(actual.get(), value, 1.0e-8);
+    assert_close(actual.get(), value, EPS_MASS_PROPERTY);
     assert_close(
         measure.precision.expect("source precision").get(),
         precision,
-        1.0e-8,
+        EPS_MASS_PROPERTY,
     );
 }
 
@@ -111,11 +129,11 @@ fn assert_area(measure: &DeclaredMeasure, value: f64, precision: f64) {
     let DeclaredQuantity::SolidArea { value: actual } = &measure.quantity else {
         panic!("solid-area declaration")
     };
-    assert_close(actual.get(), value, 1.0e-8);
+    assert_close(actual.get(), value, EPS_MASS_PROPERTY);
     assert_close(
         measure.precision.expect("source precision").get(),
         precision,
-        1.0e-8,
+        EPS_MASS_PROPERTY,
     );
 }
 

@@ -15,8 +15,8 @@ use crate::records::{parameters::DesignParameterOwner, sketch_relations::SketchR
 use crate::design::sketches::{
     SketchAxis, SketchConstraintDefinition, SketchEntity, SketchGeometry,
 };
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use std::collections::HashSet;
 
 #[test]
@@ -212,7 +212,7 @@ fn dimension_null_locus_pair_preserves_null_and_typed_roles() {
         SketchId::mint("f3d:model:sketch#axis-angle").unwrap(),
         SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(1.0, 1.0)).unwrap(),
     );
-    let parameter = cadmpeg_ir::features::ParameterId::mint("f3d:model:parameter#angle")
+    let parameter = cadmpeg_ir::design::ids::ParameterId::mint("f3d:model:parameter#angle")
         .expect("identity grammar");
     assert!(matches!(
         null_locus_dimension_definition(&axis_pair, &entity, "Angular Dimension-2", std::f64::consts::FRAC_PI_4, parameter.clone(), TEST_LINEAR_TOLERANCE),

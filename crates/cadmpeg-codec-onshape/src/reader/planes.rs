@@ -38,7 +38,7 @@ pub(super) fn map(
         distance: Length::new(distance).ok_or("the plane offset is not finite")?,
     };
     staged.plane = Some(plane);
-    Ok(Operation::OffsetPlane(plane))
+    Ok(Operation::OffsetPlane)
 }
 
 const FACE_ORIENTATION_UNPROVEN: &str = "the offset support face orientation and in-plane axis need a stored attachment proof (ONSHAPE-009)";

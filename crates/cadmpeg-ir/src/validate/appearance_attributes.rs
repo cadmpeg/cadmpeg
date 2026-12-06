@@ -337,7 +337,7 @@ fn check_native_refs(ir: &CadIr, ids: &ModelIndex<'_>, findings: &mut Vec<Findin
         let Some(target) = binding.native_ref.as_ref() else {
             continue;
         };
-        if !ids.native_record_owns(target) {
+        if !ids.native_record_owns(target.as_str()) {
             error(
                 findings,
                 binding.id.as_str(),

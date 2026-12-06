@@ -10,11 +10,11 @@ use std::collections::BTreeMap;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
-use cadmpeg_ir::features::FeatureId;
-use cadmpeg_ir::sketches::SketchId;
 
-use crate::decode::feature_record::{FeatureRecord, RowClass};
+use crate::decode::feature_record::FeatureRecord;
 use crate::decode::operation::{Operation, TreeNode};
 
 use super::names::Names;
@@ -109,12 +109,10 @@ pub(super) fn operation(
 ) -> Result<Projected, CodecError> {
     let mut options = options::options(record, stated.names, stated.owners)?;
     Ok(match &record.operation {
-        Operation::Sketch(_) | Operation::Section(_) => {
-            match stated.owners.listed_sketch(&record.id) {
-                Some(sketch) => Projected::whole(FeatureOperation::Sketch(sketch.clone())),
-                None => unresolved(OperationFamily::Sketch, options),
-            }
-        }
+        Operation::Sketch(_) => match stated.owners.listed_sketch(&record.id) {
+            Some(sketch) => Projected::whole(FeatureOperation::Sketch(sketch.clone())),
+            None => unresolved(OperationFamily::Sketch, options),
+        },
         Operation::DatumPlane(frame) => datums::plane(frame.as_ref(), options),
         Operation::CoordinateSystem(frame) => datums::frame(frame.as_ref(), options),
         Operation::StoredGeometry => native("stored_geometry", options)?,
@@ -151,10 +149,8 @@ pub(super) fn operation(
             curves::equation(frame.as_ref(), record.native_ref.as_deref(), options)
         }
         Operation::Native { .. } => match &record.class {
-            RowClass::One(class) => native(&class.to_string(), options)?,
-            RowClass::Unstated | RowClass::Several(_) => {
-                native(record.family.as_deref().unwrap_or("feature"), options)?
-            }
+            Some(class) => native(&class.to_string(), options)?,
+            None => native(record.family.as_deref().unwrap_or("feature"), options)?,
         },
     })
 }
