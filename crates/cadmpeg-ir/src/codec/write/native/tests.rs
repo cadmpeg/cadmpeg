@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use super::{NativeDisposition, NativeDispositions};
 use crate::codec::write::target::{DialectFree, TargetRequest};
@@ -16,11 +15,17 @@ struct NativeEncoder(NativeDispositions);
 impl EncoderBackend for NativeEncoder {
     const FORMAT: FormatId = FormatId::new("test");
     const NAME: &'static str = "test";
-    const REQUEST: DecodeDepth = DecodeDepth::Full;
+    const REQUEST: DecodeDepth = DecodeDepth::Design;
+    const REUSES_SOURCE: bool = false;
     type Target = DialectFree;
     const TARGET: DialectFree = DialectFree;
 
-    fn plan_resolved(&self, input: EncodeInput<'_>, (): ()) -> Result<ExportBody, CodecError> {
+    fn plan_resolved(
+        &self,
+        _: &cadmpeg_core::decode::DecodeContext<'_>,
+        input: EncodeInput<'_>,
+        (): (),
+    ) -> Result<ExportBody, CodecError> {
         Ok(ExportBody::synthesized(
             Vec::new(),
             input.ir,
@@ -62,7 +67,7 @@ fn document() -> CadIr {
 fn omissions(native: NativeDispositions) -> Vec<LossNote> {
     let ir = document();
     let plan = NativeEncoder(native)
-        .plan(EncodeInput::new(&ir, None), TargetRequest::Inherit)
+        .plan(EncodeInput::new(&ir, None).with_target(TargetRequest::Inherit))
         .unwrap();
     plan.report()
         .losses

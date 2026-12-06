@@ -1,19 +1,31 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Reads `IronCAD` scene files.
+//! Read-only decoder for `IronCAD` scene files (`.ics`) into
+//! [`cadmpeg_ir::CadIr`].
+//!
+//! [`IronCadCodec`] detects `IronCAD` compound containers, inflates framed
+//! streams, extracts ACIS and Parasolid bodies from `Brep Data`, and places
+//! decoded parts into the scene as product occurrences.
 //!
 //! <!-- generated: capability ironcad -->
-//! Support: L0 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#ironcad-ics)).
+//! Support: L3 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#ironcad-ics)).
 //! <!-- /generated: capability ironcad -->
 
 mod acis;
+mod binding;
 mod container;
 mod decode;
 mod dialect;
 mod frame;
+#[doc(hidden)]
+pub mod fuzz;
 mod kernel;
 mod layout;
 mod loss;
+mod parasolid;
+mod placement;
+mod shape_contents;
 mod tree;
+mod units;
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -25,7 +37,7 @@ use cadmpeg_ir::ContainerSummary;
 pub struct IronCadCodec;
 
 impl CodecBackend for IronCadCodec {
-    const FORMAT: FormatId = FormatId::new(dialect::FORMAT);
+    const FORMAT: FormatId = FormatId::new(dialect::registry_ids::FORMAT);
 
     fn detect_impl(
         &self,

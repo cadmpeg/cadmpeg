@@ -58,7 +58,9 @@ fn a_reversed_support_context_traverses_each_pcurve_as_minus_t() {
     let reversed = context.reversed_about_zero().expect("reversible pcurves");
 
     assert_eq!(reversed.parameter_range().endpoints(), [-2.0, 1.0]);
-    let discontinuities = crate::scalar::FiniteReal::raw_lanes(reversed.discontinuities());
+    let discontinuities = crate::scalar::FiniteReal::raw_lanes(
+        reversed.discontinuities().expect("stated discontinuities"),
+    );
     assert_eq!(discontinuities, [vec![-1.5, 0.5], vec![], vec![-0.0]]);
 
     let nurbs = &reversed.sides()[0]

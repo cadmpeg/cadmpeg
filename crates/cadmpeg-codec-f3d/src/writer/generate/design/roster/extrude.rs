@@ -309,6 +309,9 @@ pub(super) fn losses(
                 records.selection.regions
             ));
     }
+    if plan.open_curve {
+        entries.push(super::swept::open_curve_entry(records.selection.regions));
+    }
     let arcs = plan.profile.iter().any(|profile_loop| {
         profile_loop.entries.iter().any(|entry| {
             ctx.sketches

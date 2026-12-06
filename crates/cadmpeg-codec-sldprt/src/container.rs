@@ -22,7 +22,7 @@ use cadmpeg_core::decode::{
 use cadmpeg_core::dialect::DialectLayers;
 use cadmpeg_core::{CodecError, ContainerEntry};
 use cadmpeg_ir::hash::sha256_hex;
-use cadmpeg_ir::unknown::part::{DecodeParts, GivenUpPart, Part};
+use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::ContainerSummary;
 
 mod configuration_bindings;
@@ -40,6 +40,7 @@ pub(crate) const MARKER: [u8; 6] = block_hdr::MARKER_VALUE;
 const NATIVE_VERSION: u32 = 4;
 
 /// Resource ceiling on the expansion of one native block.
+// resource-cap: MAX_UNCOMP = 2
 const MAX_UNCOMP: usize = 512 * 1024 * 1024;
 
 /// Classified decompressed payload signature.
@@ -325,6 +326,20 @@ impl<'a> Section<'a> {
         Some(self.payload())
     }
 
+    /// Whether this is the feature history that earlier cadmpeg releases wrote
+    /// into a part: `Contents/Keywords` or `Contents/Keywords-<n>`.
+    pub(crate) fn holds_generated_summary(self) -> bool {
+        self.source_stream()
+            .as_str()
+            .strip_prefix("Contents/Keywords")
+            .is_some_and(|rest| {
+                rest.is_empty()
+                    || rest.strip_prefix('-').is_some_and(|index| {
+                        !index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit())
+                    })
+            })
+    }
+
     pub(crate) fn ps_streams(self) -> &'a [crate::parasolid::ExtractedStream] {
         match self {
             Self::Block(block) => &block.ps_streams,
@@ -359,6 +374,30 @@ pub(crate) fn contains_ascii_case_insensitive(haystack: &str, needle: &str) -> b
         .any(|window| window.eq_ignore_ascii_case(needle.as_bytes()))
 }
 
+/// Test whether the directory paths of a compound document name a part
+/// file. The `ISolidWorksInformation` stream identifies one. A document without
+/// that stream is identified by the root `Header2` stream together with a
+/// `Contents/*-ResolvedFeatures` stream.
+pub(crate) fn compound_paths_are_sldprt<'a>(paths: impl IntoIterator<Item = &'a str>) -> bool {
+    let mut header = false;
+    let mut resolved_features = false;
+    for path in paths {
+        let (parent, name) = path.rsplit_once('/').unwrap_or(("", path));
+        if name.eq_ignore_ascii_case("ISolidWorksInformation") {
+            return true;
+        }
+        header |= parent.is_empty() && name.eq_ignore_ascii_case("Header2");
+        resolved_features |= parent.eq_ignore_ascii_case("Contents")
+            && name.len() > RESOLVED_FEATURES_SUFFIX.len()
+            && name
+                .get(name.len() - RESOLVED_FEATURES_SUFFIX.len()..)
+                .is_some_and(|tail| tail.eq_ignore_ascii_case(RESOLVED_FEATURES_SUFFIX));
+    }
+    header && resolved_features
+}
+
+const RESOLVED_FEATURES_SUFFIX: &str = "-ResolvedFeatures";
+
 /// Test whether a prefix contains the container marker after its outer header.
 ///
 /// This structural check does not validate block framing or CRC-32.
@@ -368,18 +407,9 @@ pub(crate) fn looks_like_sldprt(
 ) -> Result<bool, CodecError> {
     if prefix.starts_with(&COMPOUND_FILE_MAGIC) {
         let probe = CompoundPrefixProbe::inspect(ctx, View::over_retained(prefix))?;
-        if let Some(paths) = probe.paths() {
-            for path in paths {
-                if path
-                    .rsplit('/')
-                    .next()
-                    .is_some_and(|name| name.eq_ignore_ascii_case("ISolidWorksInformation"))
-                {
-                    return Ok(true);
-                }
-            }
-        }
-        return Ok(false);
+        return Ok(probe
+            .paths()
+            .is_some_and(|paths| compound_paths_are_sldprt(paths.iter().map(String::as_str))));
     }
     if prefix.len() < outer_hdr::LEN + MARKER.len() {
         return Ok(false);
@@ -427,12 +457,15 @@ fn completed_scan<'a>(
         noncanonical,
     };
     let solidworks = scan_solidworks_envelopes(
-        scan.sections().filter_map(|section| {
-            section
-                .xml_payload()
-                .map(|payload| (section.name(), payload))
-        }),
-        &ScanAdmission::Decode(ctx),
+        scan.sections()
+            .filter(|section| !section.holds_generated_summary())
+            .filter_map(|section| {
+                section
+                    .xml_payload()
+                    .map(|payload| (section.name(), payload))
+            }),
+        ctx,
+        "SLDPRT envelope XML tree",
     )?;
     scan.solidworks = solidworks;
     Ok(scan)
@@ -440,11 +473,6 @@ fn completed_scan<'a>(
 
 /// Every marker hit is tried as a block first (the CRC gate is effectively
 /// false-positive-free), then as a cache cell, then as a directory entry.
-enum ScanAdmission<'a, 'ctx> {
-    Probe,
-    Decode(&'ctx DecodeContext<'a>),
-}
-
 #[derive(Default)]
 struct NativeMarkers {
     blocks: Vec<Block>,
@@ -459,6 +487,9 @@ pub(crate) const COMPOUND_STREAM_PART: &str = "compound-stream";
 pub(crate) const NATIVE_BLOCK_PART: &str = "native-block";
 /// The part the Parasolid streams of one owner are: extracted together.
 pub(crate) const PARASOLID_STREAMS_PART: &str = "parasolid-streams";
+/// The part one ZLB-wrapped zlib member of an owner is: inflated to its
+/// declared size.
+pub(crate) const WRAPPED_MEMBER_PART: &str = "wrapped-member";
 
 /// The classes of content a `SolidWorks` section's bytes can hold.
 const SECTION_HOLDS: [ArenaClass; 2] = [ArenaClass::Model, ArenaClass::Design];
@@ -491,7 +522,9 @@ fn walk_native_markers(
             Ok(None) => {}
             Err(error) => {
                 if let Some((_, _, end)) = read_block_frame(bytes, i) {
-                    given_up.push(ctx.give_up_part(native_block_part(bytes, i, end), error)?);
+                    let cause = cadmpeg_ir::unknown::part::Cause::Unreadable.of(&error);
+                    let part = native_block_part(bytes, i, end);
+                    given_up.push(ctx.give_up_part(part, cause, error)?);
                     i = end;
                     continue;
                 }
@@ -528,6 +561,7 @@ fn walk_native_markers(
         given_up_end = end;
         given_up.push(ctx.give_up_part(
             native_block_part(bytes, offset, end),
+            Cause::Unreadable,
             CodecError::malformed(
                 "declared native local member failed DEFLATE, size or CRC validation",
             ),
@@ -566,24 +600,50 @@ fn native_block_part(bytes: &[u8], offset: usize, end: usize) -> Part<'_> {
     }
 }
 
-/// The Parasolid streams `payload` holds for its owner `section`. Where they
-/// cannot be extracted, `part`, the source bytes that hold them, is given up
-/// and the owner holds none.
+/// The Parasolid streams `payload`, the content of the stream `stream`,
+/// holds for its owner `section`. Where they cannot be extracted, `part`, the
+/// source bytes that hold them, is given up and the owner holds none. Each
+/// wrapped member that does not inflate is given up as its own part.
 fn extract_streams_for_owner(
     ctx: &DecodeContext<'_>,
     payload: &[u8],
+    stream: &cadmpeg_ir::StreamName,
     section: Option<&str>,
     part: Part<'_>,
     given_up: &mut Vec<GivenUpPart>,
 ) -> Result<crate::parasolid::ExtractedStreams, CodecError> {
     match ctx.run_part(|| crate::parasolid::extract_streams_in_section(payload, section, ctx))? {
-        Ok(streams) => Ok(streams),
+        Ok(streams) => {
+            for span in &streams.unread {
+                let mut member = Part::at(
+                    "sldprt",
+                    WRAPPED_MEMBER_PART,
+                    u64_from_index(span.start),
+                    &payload[span.clone()],
+                    SECTION_HOLDS,
+                )
+                .in_stream(stream.clone())
+                .digest_only();
+                if let Some(section) = section {
+                    member = member.named(section);
+                }
+                given_up.push(ctx.give_up_part(
+                    member,
+                    Cause::Unreadable,
+                    CodecError::malformed(
+                        "the ZLB-wrapped frames from this offset do not read: a zlib member \
+                         does not inflate to its declared size or passes the frame ceiling, a \
+                         frame runs past its section, or bytes after the frames are neither a \
+                         frame nor zero padding",
+                    ),
+                )?);
+            }
+            Ok(streams)
+        }
         Err(error) => {
-            given_up.push(ctx.give_up_part(part, error)?);
-            Ok(crate::parasolid::ExtractedStreams {
-                streams: Vec::new(),
-                probe_capped: false,
-            })
+            let cause = cadmpeg_ir::unknown::part::Cause::Unreadable.of(&error);
+            given_up.push(ctx.give_up_part(part, cause, error)?);
+            Ok(crate::parasolid::ExtractedStreams::of(Vec::new(), false))
         }
     }
 }
@@ -603,7 +663,8 @@ fn compound_stream(
         .named(path)
         .in_stream(stream.clone())
         .digest_only();
-    let extracted = extract_streams_for_owner(ctx, semantic_payload, Some(path), part, given_up)?;
+    let extracted =
+        extract_streams_for_owner(ctx, semantic_payload, &stream, Some(path), part, given_up)?;
     Ok(CompoundStream {
         path: stream,
         directory_id,
@@ -711,7 +772,10 @@ fn compound_streams(
                         bytes.len()
                     ));
                 }
-                compound.given_up.push(ctx.give_up_part(part, error)?);
+                let cause = cadmpeg_ir::unknown::part::Cause::Unreadable.of(&error);
+                compound
+                    .given_up
+                    .push(ctx.give_up_part(part, cause, error)?);
                 continue;
             }
         };
@@ -884,7 +948,12 @@ fn block_from_inflated(
     if let Some(name) = &section {
         part = part.named(name.as_str());
     }
-    let extracted = extract_streams_for_owner(ctx, &inflated, section.as_deref(), part, given_up)?;
+    let stream = section
+        .as_ref()
+        .and_then(|name| cadmpeg_ir::StreamName::try_from(name.clone()).ok())
+        .unwrap_or_else(|| cadmpeg_ir::stream_name!("block@").with_suffix(off));
+    let extracted =
+        extract_streams_for_owner(ctx, &inflated, &stream, section.as_deref(), part, given_up)?;
     let family = if extracted.streams.is_empty() {
         payload_family(&inflated)
     } else {
@@ -1153,6 +1222,7 @@ pub(crate) fn has_parasolid_body_stream(scan: &ContainerScan) -> bool {
 }
 
 /// One selected Parasolid partition stream and its source site.
+#[derive(Clone, Copy)]
 pub(crate) struct ActiveParasolidSite<'a> {
     pub(crate) section: Section<'a>,
     /// Offset of the stream in its section's semantic payload.
@@ -1271,7 +1341,10 @@ pub(crate) fn unread_active_partition_sections<'s>(scan: &'s ContainerScan<'_>) 
         .filter(|part| {
             matches!(
                 part.kind(),
-                COMPOUND_STREAM_PART | NATIVE_BLOCK_PART | PARASOLID_STREAMS_PART
+                COMPOUND_STREAM_PART
+                    | NATIVE_BLOCK_PART
+                    | PARASOLID_STREAMS_PART
+                    | WRAPPED_MEMBER_PART
             )
         })
         .filter_map(GivenUpPart::name)
@@ -1511,32 +1584,30 @@ impl ManifestActiveConfiguration {
     }
 }
 
+/// Scans the `swSolidWorks` envelopes of `sections`, each parsed in the
+/// session `ctx` under `operation`. A resource refusal ends the scan; a
+/// section that does not parse holds no envelope.
 fn scan_solidworks_envelopes<'a>(
     sections: impl IntoIterator<Item = (Option<&'a str>, &'a [u8])>,
-    admission: &ScanAdmission<'_, '_>,
+    ctx: &DecodeContext<'_>,
+    operation: &'static str,
 ) -> Result<SolidWorksEnvelopeScan, CodecError> {
     let mut scan = SolidWorksEnvelopeScan::default();
     for (section, payload) in sections {
         let Some(text) = xml_text(payload) else {
             continue;
         };
-        let document = match admission {
-            ScanAdmission::Decode(ctx) => match ctx.parse_xml(&text, "SLDPRT envelope XML tree") {
-                Ok(tree) => tree,
-                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                Err(_) => continue,
-            },
-            ScanAdmission::Probe => match roxmltree::Document::parse(&text) {
-                Ok(document) => document,
-                Err(_) => continue,
-            },
+        let document = match ctx.parse_xml(&text, operation) {
+            Ok(tree) => tree,
+            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+            Err(_) => continue,
         };
         let root = document.root_element();
         if is_features_manifest_name(section) && root.tag_name().name() == "swSolidWorks" {
-            scan.configuration_bindings.record_features(&document);
+            scan.configuration_bindings.record_features(document.tree());
         }
         if root.tag_name().name().contains("Keywords") {
-            scan.configuration_bindings.record_keywords(&document);
+            scan.configuration_bindings.record_keywords(document.tree());
             for configuration in document
                 .descendants()
                 .filter(|node| node.is_element() && node.tag_name().name() == "Configuration")
@@ -1624,16 +1695,23 @@ fn scan_solidworks_envelopes<'a>(
     Ok(scan)
 }
 
-/// Returns the first parsed `swSolidWorks` envelope even if an attribute is absent.
+/// Returns the first parsed `swSolidWorks` envelope of `payloads` even if
+/// an attribute is absent, each payload parsed in the session `ctx`.
+///
+/// # Errors
+///
+/// Returns [`CodecError::ResourceLimit`] where a parse meets a ceiling of
+/// `ctx`.
 pub(crate) fn first_solidworks_envelope<'a>(
+    ctx: &DecodeContext<'_>,
     payloads: impl IntoIterator<Item = &'a [u8]>,
-) -> Option<SolidWorksEnvelope> {
-    scan_solidworks_envelopes(
+) -> Result<Option<SolidWorksEnvelope>, CodecError> {
+    Ok(scan_solidworks_envelopes(
         payloads.into_iter().map(|payload| (None, payload)),
-        &ScanAdmission::Probe,
-    )
-    .ok()
-    .and_then(|scan| scan.first)
+        ctx,
+        "SLDPRT retained envelope XML tree",
+    )?
+    .first)
 }
 
 pub(crate) fn solidworks_envelope<'a>(

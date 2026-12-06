@@ -57,11 +57,26 @@ pub(crate) fn rewrite_reference(
 /// Native link fields preserve their string wire shape while owning identity semantics.
 pub(crate) trait FullFidelityReference: Sized {
     fn rewrite(self, map: &mut IdentityMap<'_>) -> Result<Self, CodecError>;
+
+    /// Visits no typed reference: the link names a native record, which the
+    /// checks of the records that hold one resolve.
+    fn visit(
+        &self,
+        _visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
+    ) -> Result<(), CodecError> {
+        Ok(())
+    }
 }
 
 impl FullFidelityReference for String {
     fn rewrite(self, map: &mut IdentityMap<'_>) -> Result<Self, CodecError> {
         map.identity(&self)
+    }
+}
+
+impl FullFidelityReference for crate::ids::Identity {
+    fn rewrite(self, map: &mut IdentityMap<'_>) -> Result<Self, CodecError> {
+        map.identity_value(self.as_str())
     }
 }
 

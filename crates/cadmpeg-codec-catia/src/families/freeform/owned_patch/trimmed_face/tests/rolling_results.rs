@@ -79,7 +79,6 @@ fn with_carrier<T>(
                 cache: None,
             },
             source_object: None,
-            native_ref: None,
         });
         carriers.insert(records[1].byte_offset(), 0);
     }

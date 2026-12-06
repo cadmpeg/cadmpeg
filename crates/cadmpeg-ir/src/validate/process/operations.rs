@@ -9,6 +9,7 @@ use cadmpeg_core::text::NonBlankString;
 
 use super::records::ProcessRecords;
 use crate::design::dimension::{Dimension, ParamRef, ParameterRef, RefTarget};
+use crate::design::ids::ToolId;
 use crate::design::names::NameKind;
 use crate::design::parameter::ParameterValue;
 use crate::design::selection::{Ordered, Picks, PrincipalEntity, Selection};
@@ -22,7 +23,7 @@ use crate::process::operation::{
 use crate::process::settings::{LineTurn, PlungeKind};
 use crate::process::stock::{Wcs, WcsOrientation, WcsOrigin};
 use crate::process::technology::{StepRule, TabPlacement, Technology};
-use crate::process::tool::ToolClass;
+use crate::process::tool::{Preset, ToolClass};
 use crate::process::toolpath::{Motion, ToolpathContent};
 use crate::process::Choice;
 use crate::process::ProcessDimension;
@@ -38,17 +39,128 @@ pub(super) fn check_operations(records: &ProcessRecords<'_>, findings: &mut Vec<
     for operation in &process.operations {
         check_operation(records, operation, findings);
     }
+    for tool in &process.tools {
+        check_tool(tool, findings);
+    }
     for preset in &process.presets {
-        let tool = records
-            .tools
-            .get(preset.tool.as_str())
-            .map(|tool| &tool.class);
-        check_technology(preset.id.as_str(), &preset.technology, tool, findings);
+        let jet = preset_may_cut_by_jet(records, preset);
+        check_technology(preset.id.as_str(), &preset.technology, jet, findings);
     }
     for toolpath in &process.toolpaths {
         if let ToolpathContent::Motions { motions, .. } = &toolpath.content {
             check_motions(toolpath.id.as_str(), motions, findings);
         }
+    }
+}
+
+fn check_tool(tool: &crate::process::tool::Tool, findings: &mut Vec<Finding>) {
+    let id = tool.id.as_str();
+    let cutter = &tool.cutter;
+    for (name, value, zero_allowed) in [
+        ("cutter.diameter", cutter.diameter.as_ref(), false),
+        ("cutter.corner_radius", cutter.corner_radius.as_ref(), true),
+        ("cutter.flute_length", cutter.flute_length.as_ref(), false),
+        (
+            "cutter.overall_length",
+            cutter.overall_length.as_ref(),
+            false,
+        ),
+        (
+            "cutter.shank_diameter",
+            cutter.shank_diameter.as_ref(),
+            false,
+        ),
+        ("cutter.tip_diameter", cutter.tip_diameter.as_ref(), true),
+        ("cutter.thread_pitch", cutter.thread_pitch.as_ref(), false),
+    ] {
+        check_tool_length(id, name, value, zero_allowed, findings);
+    }
+    if matches!(cutter.flutes, Some(Dimension::Literal(0))) {
+        super::error(
+            findings,
+            id,
+            crate::rule!(
+                "process.tool-flute-count-positive",
+                "tool's flute count is zero"
+            ),
+        );
+    }
+    if let Some(insert) = &tool.insert {
+        for (name, value, valid) in [
+            ("shape", insert.shape, "ABCDEHKLMOPRSTVW"),
+            ("relief", insert.relief, "ABCDEFGNOP"),
+            ("tolerance", insert.tolerance, "ACEFGHJKLMNU"),
+            ("cross_section", insert.cross_section, "ABCFGHJMNQRTUWX"),
+        ] {
+            if value.is_some_and(|letter| !valid.contains(letter)) {
+                super::error(
+                    findings,
+                    id,
+                    crate::rule!(
+                        "process.insert-designation-letter",
+                        "insert's {name} is not an ISO 1832 letter"
+                    ),
+                );
+            }
+        }
+        for (name, value, zero_allowed) in [
+            (
+                "insert.inscribed_diameter",
+                insert.inscribed_diameter.as_ref(),
+                false,
+            ),
+            ("insert.thickness", insert.thickness.as_ref(), false),
+            ("insert.corner_radius", insert.corner_radius.as_ref(), true),
+            ("insert.width", insert.width.as_ref(), false),
+            ("insert.thread_pitch", insert.thread_pitch.as_ref(), false),
+        ] {
+            check_tool_length(id, name, value, zero_allowed, findings);
+        }
+        for (name, duplicated) in [
+            (
+                "corner_radius",
+                cutter.corner_radius.is_some() && insert.corner_radius.is_some(),
+            ),
+            (
+                "thread_pitch",
+                cutter.thread_pitch.is_some() && insert.thread_pitch.is_some(),
+            ),
+            (
+                "tip_angle",
+                cutter.tip_angle.is_some() && insert.tip_angle.is_some(),
+            ),
+        ] {
+            if duplicated {
+                super::error(
+                    findings,
+                    id,
+                    crate::rule!(
+                        "process.insert-cutter-dimension-repeated",
+                        "tool states {name} in both its cutter and insert"
+                    ),
+                );
+            }
+        }
+    }
+}
+
+fn check_tool_length(
+    id: &str,
+    name: &str,
+    value: Option<&ProcessDimension<Length>>,
+    zero_allowed: bool,
+    findings: &mut Vec<Finding>,
+) {
+    if matches!(value, Some(Dimension::Literal(length)) if length.get() < 0.0 || (!zero_allowed && length.get() == 0.0))
+    {
+        super::error(
+            findings,
+            id,
+            crate::rule!(
+                "process.tool-dimension-range",
+                "tool's {name} is outside its allowed range"
+            ),
+        );
     }
 }
 
@@ -349,15 +461,31 @@ fn check_operation(
     if let Some(frame) = &operation.tool_frame {
         check_wcs(id, frame, findings);
     }
-    let tool = match &operation.tooling {
-        Some(Tooling::Tool(tool)) => records.tools.get(tool.as_str()),
+    let jet = match &operation.tooling {
+        Some(Tooling::Tool(tool)) => is_jet_cutter(records, tool),
         Some(Tooling::Preset(preset)) => records
             .presets
             .get(preset.as_str())
-            .and_then(|preset| records.tools.get(preset.tool.as_str())),
-        None => None,
+            .is_some_and(|preset| preset_may_cut_by_jet(records, preset)),
+        None => operation.unstated.is_some(),
     };
-    check_technology(id, technology, tool.map(|tool| &tool.class), findings);
+    check_technology(id, technology, jet, findings);
+}
+
+fn is_jet_cutter(records: &ProcessRecords<'_>, tool: &ToolId) -> bool {
+    records
+        .tools
+        .get(tool.as_str())
+        .is_some_and(|tool| matches!(tool.class, ToolClass::JetCutter))
+}
+
+/// Whether the preset's tool is a jet cutter, or is one that the document does
+/// not state.
+fn preset_may_cut_by_jet(records: &ProcessRecords<'_>, preset: &Preset) -> bool {
+    match &preset.tool {
+        Some(tool) => is_jet_cutter(records, tool),
+        None => preset.unstated.is_some(),
+    }
 }
 
 /// A profile curve whose carrier is a line, a parabola, or a hyperbola, or a
@@ -367,7 +495,7 @@ fn check_profile_ranges(operation: &Operation, findings: &mut Vec<Finding>) {
         .geometry
         .iter()
         .filter_map(|geometry| match &geometry.source {
-            GeometrySource::Profile { curves, .. } => Some(curves),
+            GeometrySource::Profile(profile) => Some(&profile.curves),
             _ => None,
         })
         .flatten()
@@ -492,7 +620,7 @@ fn check_leads(
         else {
             continue;
         };
-        if let Dimension::Literal(angle) = angle {
+        if let Some(Dimension::Literal(angle)) = angle.as_ref() {
             if !(0.0..=std::f64::consts::FRAC_PI_2).contains(&angle.get()) {
                 super::error(
                     findings,
@@ -752,13 +880,8 @@ fn check_wcs(holder: &str, wcs: &Wcs, findings: &mut Vec<Finding>) {
 }
 
 /// The literal ranges of a technology; `ConstantEngagement` only in
-/// `stepover_rule`; `jet_cut` only with a jet cutter.
-fn check_technology(
-    holder: &str,
-    technology: &Technology,
-    tool: Option<&ToolClass>,
-    findings: &mut Vec<Finding>,
-) {
+/// `stepover_rule`; `jet_cut` only with a jet cutter (`jet`).
+fn check_technology(holder: &str, technology: &Technology, jet: bool, findings: &mut Vec<Finding>) {
     let negative =
         |d: &ProcessDimension<Length>| matches!(d, Dimension::Literal(v) if v.get() < 0.0);
     let not_positive =
@@ -779,11 +902,11 @@ fn check_technology(
             "a literal `roughing_pass_count` is 0",
         ),
         (
-            tabs.is_some_and(|tabs| not_positive(&tabs.height)),
+            tabs.is_some_and(|tabs| tabs.height.as_ref().is_some_and(not_positive)),
             "a literal `tabs.height` is not positive",
         ),
         (
-            tabs.is_some_and(|tabs| not_positive(&tabs.width)),
+            tabs.is_some_and(|tabs| tabs.width.as_ref().is_some_and(not_positive)),
             "a literal `tabs.width` is not positive",
         ),
         (
@@ -802,7 +925,7 @@ fn check_technology(
             technology
                 .chamfer
                 .as_ref()
-                .is_some_and(|chamfer| negative(&chamfer.width)),
+                .is_some_and(|chamfer| chamfer.width.as_ref().is_some_and(negative)),
             "a literal `chamfer.width` is negative",
         ),
     ];
@@ -829,7 +952,7 @@ fn check_technology(
             ),
         );
     }
-    if technology.jet_cut.is_some() && !matches!(tool, Some(ToolClass::JetCutter)) {
+    if technology.jet_cut.is_some() && !jet {
         super::error(
             findings,
             holder,

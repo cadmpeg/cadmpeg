@@ -12,8 +12,9 @@
 //! tree is one reference or the document's values confirm it. Any other
 //! text is a `Source` expression in the `SolidWorks` dialect, its references
 //! to parameters as reference tokens. A value is the cache the file stores:
-//! the literal, the dimension's stored `Value`, or the value the decoder
-//! read from a record that stores it in a stated unit.
+//! the value of the scalar record the dimension is bound to where it is the
+//! literal's number, else the literal, the dimension's stored `Value`, or the
+//! value the decoder read from a record that stores it in a stated unit.
 //!
 //! Keywords displays a dimension's number in the document's length unit or
 //! in degrees, with no unit (`docs/formats/sldprt.md`). Where the root
@@ -42,6 +43,14 @@
 //! stores, as a `Native` kind holds it (§5.12). The
 //! `design.parameter-value-unread` note names each dimension whose text is a
 //! bare number and that still has no value.
+//!
+//! A dimension that the history does not name and that the decoder read from
+//! another record (a `ResolvedFeatures` scalar, a PMI dimension, a Move Face
+//! translation) is a parameter of its feature under the decoder's id, its
+//! literal the stored value (§5.12). A parameter of a feature-tree node
+//! outside the timeline (the annotations node, a detail folder) has no owner
+//! that §5.12 types; the `design.parameter-owner-outside-timeline` note names
+//! it. Interim reading until the specification types that owner.
 
 use std::collections::{HashMap, HashSet};
 use std::num::NonZeroI8;
@@ -52,29 +61,35 @@ use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{
     Expression, ExpressionDialect, ExpressionToken, Neutral, Node, UnaryOp,
 };
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::parameter::{
     DesignParameter, DimensionDisplay, ParameterDefinition, ParameterOwner, ParameterValue,
 };
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
-use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
 
 use super::tree::Timeline;
+use crate::design_read::parameters::Parameter;
 use crate::history::literals::dimension_display;
 use crate::history::parameters::eval::exact_integer_f64;
 use crate::history::parameters::{
     expression_identifier_tokens, native_parameter_is_length, parse_native_parameter_literal,
 };
-use crate::history::project::{neutral_parameter_id, projected_parameter_names};
-use crate::loss::{NamedCount, SldprtLossCode};
+use crate::history::project::{
+    neutral_feature_id, neutral_parameter_id, projected_parameter_names,
+};
+use crate::loss::{NamedCount, SldprtLossCode, NAMED_INSTANCES_PER_NOTE};
 use crate::records::{
-    ArchiveParameterClass, Feature, FeatureHistory, FeatureInputLane, FeatureInputScalarRole,
+    ArchiveParameterClass, Feature, FeatureContent, FeatureHistory, FeatureInputLane,
+    FeatureInputScalarRole, HistoryFeatures,
 };
 use crate::resolved_features::assembly::ConfigurationMaps;
 use crate::resolved_features::parameter_classes::{stated_parameters, StatedParameter, Statement};
+use crate::resolved_features::relation_geometry::is_reference_relation_parameter;
 
 /// The kind of a dimension whose quantity the decoder has not read: a bare
 /// number, or an expression over other parameters, that no stored record
@@ -98,7 +113,7 @@ const MM_PER_M: f64 = 1000.0;
 /// states of its parameter, and the scalars each history feature holds under
 /// each name.
 pub(super) struct Decoded<'a> {
-    pub(super) parameters: HashMap<&'a str, &'a cadmpeg_ir::features::parameters::DesignParameter>,
+    pub(super) parameters: HashMap<&'a str, &'a Parameter>,
     pub(super) classes: HashMap<&'a str, Option<ArchiveParameterClass>>,
     pub(super) stated: HashMap<&'a str, Statement>,
     pub(super) named: HashMap<(&'a str, &'a str), Vec<NamedScalar>>,
@@ -114,7 +129,7 @@ pub(super) struct NamedScalar {
 
 impl<'a> Decoded<'a> {
     pub(super) fn new(
-        parameters: &'a [cadmpeg_ir::features::parameters::DesignParameter],
+        parameters: &'a [Parameter],
         lanes: &'a [FeatureInputLane],
         configuration_maps: &ConfigurationMaps,
     ) -> Self {
@@ -187,7 +202,7 @@ impl<'a> Decoded<'a> {
         unit: Option<UnitSymbol>,
         places: Option<u32>,
     ) -> Result<Option<Typed>, Unvalued> {
-        use cadmpeg_ir::features::parameters::ParameterValue as V10;
+        use crate::design_read::parameters::ParameterValue as Stored;
         let Some(parameter) = self.parameter(id, name) else {
             return Ok(None);
         };
@@ -211,10 +226,10 @@ impl<'a> Decoded<'a> {
         let assumed = assumed && archive.is_none() && stated.is_some();
         let class = archive.or(stated.map(StatedParameter::class));
         let kind = match (class, &parameter.value) {
-            (Some(ArchiveParameterClass::Length), _) | (None, Some(V10::Length(_))) => {
+            (Some(ArchiveParameterClass::Length), _) | (None, Some(Stored::Length(_))) => {
                 ValueKind::Quantity(Quantity::LENGTH)
             }
-            (Some(ArchiveParameterClass::Angle), _) | (None, Some(V10::Angle(_))) => {
+            (Some(ArchiveParameterClass::Angle), _) | (None, Some(Stored::Angle(_))) => {
                 ValueKind::Quantity(Quantity::ANGLE)
             }
             (Some(ArchiveParameterClass::Integer), _) => ValueKind::Integer,
@@ -318,18 +333,18 @@ impl<'a> Decoded<'a> {
         name: &str,
         display: Option<f64>,
     ) -> Option<ParameterValue> {
-        use cadmpeg_ir::features::parameters::ParameterValue as V10;
+        use crate::design_read::parameters::ParameterValue as Stored;
         let parameter = self.parameter(id, name)?;
         match parameter
             .value
             .as_ref()
             .filter(|_| stored(parameter, display))?
         {
-            V10::Real(real) => FiniteReal::new(real.get()).map(ParameterValue::Number),
-            V10::Integer(integer) => Some(ParameterValue::Integer(*integer)),
-            V10::Boolean(flag) => Some(ParameterValue::Boolean(*flag)),
-            V10::String(text) => Some(ParameterValue::Text(text.clone())),
-            V10::Length(_) | V10::Angle(_) => None,
+            Stored::Real(real) => FiniteReal::new(real.get()).map(ParameterValue::Number),
+            Stored::Integer(integer) => Some(ParameterValue::Integer(*integer)),
+            Stored::Boolean(flag) => Some(ParameterValue::Boolean(*flag)),
+            Stored::String(text) => Some(ParameterValue::Text(text.clone())),
+            Stored::Length(_) | Stored::Angle(_) => None,
         }
     }
 
@@ -341,12 +356,33 @@ impl<'a> Decoded<'a> {
             .is_some_and(|parameter| parameter.pmi.is_some())
     }
 
-    /// The decoder's parameter of id `id` named `name`.
-    fn parameter(
+    /// The cache the scalar record bound to the decoder's parameter of id
+    /// `id` named `name` stores for a parameter of `kind`, where it is the
+    /// number `literal` of the dimension's literal text: the stored value
+    /// (§5.12).
+    fn bound_cache(
         &self,
         id: &ParameterId,
         name: &str,
-    ) -> Option<&'a cadmpeg_ir::features::parameters::DesignParameter> {
+        kind: &ValueKind,
+        literal: &ParameterValue,
+    ) -> Option<ParameterValue> {
+        let parameter = self
+            .parameter(id, name)
+            .filter(|parameter| parameter.native_ref.is_some())?;
+        let cache = typed_cache(kind, parameter.value.clone()?)?;
+        match (&cache, literal) {
+            (ParameterValue::Number(stored), ParameterValue::Number(read))
+                if same_stored(stored.get(), read.get()) =>
+            {
+                Some(cache)
+            }
+            _ => None,
+        }
+    }
+
+    /// The decoder's parameter of id `id` named `name`.
+    fn parameter(&self, id: &ParameterId, name: &str) -> Option<&'a Parameter> {
         self.parameters
             .get(id.as_str())
             .copied()
@@ -366,10 +402,7 @@ struct Typed {
 /// Whether a stored record gave the value of the decoder's `parameter`: a
 /// bound scalar, or a value that is no reading of the dimension's bare
 /// display `display`.
-fn stored(
-    parameter: &cadmpeg_ir::features::parameters::DesignParameter,
-    display: Option<f64>,
-) -> bool {
+fn stored(parameter: &Parameter, display: Option<f64>) -> bool {
     parameter.native_ref.is_some()
         || display.is_some_and(|display| {
             parameter
@@ -560,17 +593,17 @@ fn typed(stated: StatedParameter) -> Option<(ValueKind, ParameterValue)> {
 
 /// Whether the decoder's `value` is the display's number read in a unit the
 /// display does not state: as millimetres, metres, or radians, or as itself.
-fn reads_display(value: &cadmpeg_ir::features::parameters::ParameterValue, display: f64) -> bool {
-    use cadmpeg_ir::features::parameters::ParameterValue as V10;
+fn reads_display(value: &crate::design_read::parameters::ParameterValue, display: f64) -> bool {
+    use crate::design_read::parameters::ParameterValue as Stored;
     let number = match value {
-        V10::Length(length) => length.get(),
-        V10::Angle(angle) => angle.get(),
-        V10::Real(real) => real.get(),
-        V10::Integer(integer) => match exact_integer_f64(*integer) {
+        Stored::Length(length) => length.get(),
+        Stored::Angle(angle) => angle.get(),
+        Stored::Real(real) => real.get(),
+        Stored::Integer(integer) => match exact_integer_f64(*integer) {
             Some(number) => number,
             None => return false,
         },
-        V10::Boolean(_) | V10::String(_) => return false,
+        Stored::Boolean(_) | Stored::String(_) => return false,
     };
     let close = |reading: f64| {
         (number - reading).abs() <= EPS_DISPLAY_READING * number.abs().max(reading.abs()).max(1.0)
@@ -580,20 +613,23 @@ fn reads_display(value: &cadmpeg_ir::features::parameters::ParameterValue, displ
 
 /// The cache of the decoder's `value` for a parameter of `kind`, or `None`
 /// where the value is not of that kind.
-fn typed_cache(
+pub(super) fn typed_cache(
     kind: &ValueKind,
-    value: cadmpeg_ir::features::parameters::ParameterValue,
+    value: crate::design_read::parameters::ParameterValue,
 ) -> Option<ParameterValue> {
-    use cadmpeg_ir::features::parameters::ParameterValue as V10;
+    use crate::design_read::parameters::ParameterValue as Stored;
     let number = |value: f64| FiniteReal::new(value).map(ParameterValue::Number);
     match (kind, value) {
-        (ValueKind::Quantity(Quantity::LENGTH), V10::Length(length)) => number(length.get()),
-        (ValueKind::Quantity(Quantity::ANGLE), V10::Angle(angle)) => number(angle.get()),
-        (ValueKind::Quantity(Quantity::REAL), V10::Real(real)) => number(real.get()),
-        (ValueKind::Quantity(Quantity::REAL), V10::Integer(integer)) => {
+        (ValueKind::Quantity(Quantity::LENGTH), Stored::Length(length)) => number(length.get()),
+        (ValueKind::Quantity(Quantity::ANGLE), Stored::Angle(angle)) => number(angle.get()),
+        (ValueKind::Quantity(Quantity::REAL), Stored::Real(real)) => number(real.get()),
+        (ValueKind::Quantity(Quantity::REAL), Stored::Integer(integer)) => {
             number(exact_integer_f64(integer)?)
         }
-        (ValueKind::Integer, V10::Integer(integer)) => Some(ParameterValue::Integer(integer)),
+        (ValueKind::Integer, Stored::Integer(integer)) => Some(ParameterValue::Integer(integer)),
+        (ValueKind::Boolean, Stored::Boolean(flag)) => Some(ParameterValue::Boolean(flag)),
+        (ValueKind::Text, Stored::String(text)) => Some(ParameterValue::Text(text)),
+        (ValueKind::Native(_), Stored::Real(real)) => number(real.get()),
         _ => None,
     }
 }
@@ -646,11 +682,16 @@ struct Entry<'a> {
     owner: Option<FeatureId>,
     name: NonBlankString,
     id: ParameterId,
+    /// The parameter's place in its feature's dimension list.
+    position: Option<u32>,
     text: &'a str,
+    /// The history names no such dimension: the decoder's own readings of
+    /// the feature's records hold it, and `text` is the decoder's rendering.
+    added: bool,
 }
 
 /// What the decoder read beside a parameter's text: its own parameters and
-/// scalar classes, the definition's length unit, and the quantity of each
+/// scalar classes, the definition's length unit, and the kind of each
 /// dimension that binds a parameter.
 pub(super) struct Readings<'a> {
     pub(super) decoded: Decoded<'a>,
@@ -658,7 +699,7 @@ pub(super) struct Readings<'a> {
     /// The number of decimal places at which the part shows lengths, where
     /// its units tables state one (the largest, where they differ).
     pub(super) length_places: Option<u32>,
-    pub(super) bound: HashMap<ParameterId, Quantity>,
+    pub(super) bound: HashMap<ParameterId, ValueKind>,
     /// The parameters a radius or diameter dimension binds, by what it
     /// measures: such a parameter states no display of that measure.
     pub(super) measured: HashMap<ParameterId, DimensionDisplay>,
@@ -672,20 +713,62 @@ pub(super) struct Readings<'a> {
     pub(super) confirmed: HashSet<ParameterId>,
 }
 
+impl<'a> Readings<'a> {
+    /// What the decoder read before an operand binds a parameter.
+    pub(super) fn new(
+        decoded: Decoded<'a>,
+        length_unit: Option<UnitSymbol>,
+        length_places: Option<u32>,
+        manager: HashMap<ParameterId, f64>,
+    ) -> Self {
+        Self {
+            decoded,
+            length_unit,
+            length_places,
+            bound: HashMap::new(),
+            measured: HashMap::new(),
+            driven: HashSet::new(),
+            manager,
+            confirmed: HashSet::new(),
+        }
+    }
+}
+
 /// The parameters of the timeline's features and of the equations folders,
 /// before their expressions are read.
 pub(super) struct Entries<'a> {
     list: Vec<Entry<'a>>,
+    /// The decoder's parameters of the features outside the timeline that
+    /// are no equations folder.
+    outside: Vec<Outside>,
     by_owner: HashMap<(FeatureId, String), ParameterId>,
     ids: HashSet<ParameterId>,
+    /// The kind of each parameter before an operand binds it, and its value
+    /// where it is a number.
+    held: HashMap<ParameterId, (ValueKind, Option<f64>)>,
+    pub(super) length_unit: Option<UnitSymbol>,
+    /// Dimensions seen only in another configuration have no active value.
+    configuration_only: HashSet<ParameterId>,
+}
+
+/// A decoder's parameter of a feature outside the timeline that is no
+/// equations folder.
+struct Outside {
+    id: ParameterId,
+    /// The feature lies under a tree node that is no member.
+    beneath: bool,
 }
 
 impl<'a> Entries<'a> {
+    /// The parameters of `parameter_histories`, the copy of `histories`
+    /// whose features also hold the dimensions the decoder read from other
+    /// records.
     pub(super) fn new(
         histories: &'a [FeatureHistory],
+        parameter_histories: &'a [FeatureHistory],
         timeline: &Timeline,
     ) -> Result<Self, CodecError> {
-        let entries = entries(histories, timeline)?;
+        let (entries, outside) = entries(histories, parameter_histories, timeline)?;
         let by_owner = entries
             .iter()
             .filter_map(|entry| {
@@ -698,9 +781,135 @@ impl<'a> Entries<'a> {
         let ids = entries.iter().map(|entry| entry.id.clone()).collect();
         Ok(Self {
             list: entries,
+            outside,
             by_owner,
             ids,
+            held: HashMap::new(),
+            length_unit: None,
+            configuration_only: HashSet::new(),
         })
+    }
+
+    pub(super) fn mark_configuration_only(
+        &mut self,
+        active: Option<&cadmpeg_ir::design::ids::ConfigurationId>,
+        samples: &crate::history::configuration::ConfigurationSamples,
+        decoded: &Decoded<'_>,
+        lanes: &[FeatureInputLane],
+    ) {
+        let Some(active) = active else { return };
+        let other = samples
+            .iter()
+            .filter(|(configuration, _)| *configuration != active)
+            .flat_map(|(_, observed)| observed.iter())
+            .collect::<HashSet<_>>();
+        let global = lanes
+            .iter()
+            .filter(|lane| lane.configuration.is_none())
+            .flat_map(|lane| {
+                let names = lane
+                    .names
+                    .iter()
+                    .map(|name| (name.id.as_str(), name.value.as_str()))
+                    .collect::<HashMap<_, _>>();
+                lane.scalars.iter().filter_map(move |scalar| {
+                    Some((
+                        scalar.feature_ref.as_deref(),
+                        *names.get(scalar.name.as_str())?,
+                    ))
+                })
+            })
+            .collect::<HashSet<_>>();
+        for entry in &self.list {
+            if !entry.added
+                || samples
+                    .get(active)
+                    .is_some_and(|observed| observed.contains(&entry.id))
+                || !other.contains(&entry.id)
+                || decoded
+                    .parameter(&entry.id, entry.name.as_str())
+                    .is_some_and(|parameter| parameter.pmi.is_some())
+            {
+                continue;
+            }
+            if !global.contains(&(Some(entry.feature.id.as_str()), entry.name.as_str()))
+                && !global.contains(&(None, entry.name.as_str()))
+            {
+                self.configuration_only.insert(entry.id.clone());
+            }
+        }
+    }
+
+    /// Read each parameter from `readings`, which hold what no operand states.
+    pub(super) fn hold(&mut self, readings: &Readings<'_>) {
+        self.length_unit = readings.length_unit;
+        let aliases = Aliases::new(&self.list);
+        let held = self.list.iter().map(|entry| {
+            let reading = read(entry, &aliases, readings, None);
+            let value = (!self.configuration_only.contains(&entry.id))
+                .then_some(reading.value)
+                .flatten()
+                .and_then(|value| match value {
+                    ParameterValue::Number(number) => Some(number.get()),
+                    ParameterValue::Integer(integer) => exact_integer_f64(integer),
+                    _ => None,
+                });
+            (entry.id.clone(), (reading.kind, value))
+        });
+        self.held = held.collect();
+    }
+
+    /// What `parameter` holds before an operand binds it.
+    pub(super) fn held(&self, parameter: &ParameterId) -> Option<&(ValueKind, Option<f64>)> {
+        self.held.get(parameter)
+    }
+
+    /// The notes naming the decoder's parameters, of `decoded`, that a
+    /// feature-tree node outside the timeline owns, or a feature under such
+    /// a node, which no design feature states: §5.12 gives such an owner no
+    /// home.
+    pub(super) fn outside(&self, decoded: &[Parameter]) -> Vec<LossNote> {
+        let decoded = decoded
+            .iter()
+            .map(|parameter| &parameter.id)
+            .collect::<HashSet<_>>();
+        let mut nodes = Vec::new();
+        let mut under = Vec::new();
+        for outside in self
+            .outside
+            .iter()
+            .filter(|outside| decoded.contains(&outside.id))
+        {
+            let named = if outside.beneath {
+                &mut under
+            } else {
+                &mut nodes
+            };
+            named.push(outside.id.as_str());
+        }
+        let mut notes = Vec::new();
+        for names in nodes.chunks(NAMED_INSTANCES_PER_NOTE) {
+            notes.push(
+                SldprtLossCode::DesignParameterOwnerOutsideTimeline.note(format!(
+                    "{} model parameters whose owner is a feature-tree node outside the timeline \
+                 state no design parameter: {}",
+                    names.len(),
+                    names.join(", ")
+                )),
+            );
+        }
+        for names in under.chunks(NAMED_INSTANCES_PER_NOTE) {
+            notes.push(
+                SldprtLossCode::DesignParameterOwnerOutsideTimeline.note(format!(
+                    "{} model parameters whose owner is a feature under a feature-tree node \
+                 outside the timeline state no design parameter: no design feature states \
+                 their owner: {}",
+                    names.len(),
+                    names.join(", ")
+                )),
+            );
+        }
+        notes
     }
 
     /// The parameter of `owner` named `name`.
@@ -713,11 +922,62 @@ impl<'a> Entries<'a> {
         self.ids.contains(id)
     }
 
-    /// The parameters, their expressions read, the note naming those whose
-    /// literal is a rounded display, the note naming the dimensions whose
-    /// text is a bare number and that have no value, and the parameters whose
-    /// text is one reference to a parameter whose kind differs or is not read,
-    /// kept as text for `equations::bare_references`.
+    /// Names equation values the source did not cache after configuration samples are applied.
+    pub(super) fn uncached_equations(
+        &self,
+        parameters: &[DesignParameter],
+        readings: &Readings<'_>,
+        values: &crate::design_read::ConfigurationValues,
+    ) -> Vec<LossNote> {
+        let aliases = Aliases::new(&self.list);
+        let mut uncached = NamedCount::default();
+        let mut refused = NamedCount::default();
+        let unvalued = parameters
+            .iter()
+            .filter(|parameter| parameter.value.is_none())
+            .map(|parameter| &parameter.id)
+            .collect::<HashSet<_>>();
+        for entry in &self.list {
+            if !unvalued.contains(&entry.id)
+                || !source_tokens(entry.text, entry.owner.as_ref(), &aliases)
+                    .iter()
+                    .any(|token| matches!(token, ExpressionToken::Reference(_)))
+            {
+                continue;
+            }
+            let cached = readings.manager.contains_key(&entry.id)
+                || readings
+                    .decoded
+                    .named
+                    .get(&(entry.feature.id.as_str(), entry.name.as_str()))
+                    .is_some_and(|scalars| !scalars.is_empty())
+                || readings
+                    .decoded
+                    .parameters
+                    .get(entry.id.as_str())
+                    .is_some_and(|parameter| parameter.value.is_some() && stored(parameter, None))
+                || values.values().any(|state| state.contains_key(&entry.id));
+            if cached {
+                refused.push(entry.id.as_str());
+            } else {
+                uncached.push(entry.id.as_str());
+            }
+        }
+        let mut losses = Vec::new();
+        if !uncached.is_empty() {
+            losses.push(SldprtLossCode::DesignParameterValueUnread.note(format!(
+                "{} parameters have no value: the value follows from an equation the source does not cache: {uncached}", uncached.count()
+            )));
+        }
+        if !refused.is_empty() {
+            losses.push(SldprtLossCode::DesignParameterValueUnread.note(format!(
+                "{} equation parameters have a source value whose kind or cache could not be read: {refused}", refused.count()
+            )));
+        }
+        losses
+    }
+
+    /// The parameters and their expressions, with notes on unread values.
     pub(super) fn parameters(
         &self,
         scope: &ProductDefinitionId,
@@ -743,7 +1003,10 @@ impl<'a> Entries<'a> {
         let mut rounded = NamedCount::default();
         let mut assumed = NamedCount::default();
         let mut decided = NamedCount::default();
-        let mut unvalued = Unvalued::ALL.map(|reason| (reason, NamedCount::default()));
+        let mut configuration_only = NamedCount::default();
+        let mut unread_added = Vec::new();
+        let mut untyped_values = Vec::new();
+        let mut unvalued = Unvalued::ALL.map(|reason| (reason, Vec::new()));
         let parameters = self
             .list
             .iter()
@@ -758,16 +1021,54 @@ impl<'a> Entries<'a> {
                 if reading.decided {
                     decided.push(entry.id.as_str());
                 }
-                if let Some((_, named)) = unvalued
+                if matches!(&reading.kind, ValueKind::Native(kind) if kind.as_str() == UNREAD_KIND)
+                    && reading.value.is_some()
+                {
+                    untyped_values.push(entry.id.as_str());
+                }
+                if entry.added && reading.value.is_none() {
+                    unread_added.push(entry.id.as_str());
+                } else if let Some((_, named)) = unvalued
                     .iter_mut()
                     .find(|(reason, _)| Some(*reason) == reading.unvalued)
                 {
                     named.push(entry.id.as_str());
                 }
-                parameter(entry, reading, scope, readings)
+                let mut parameter = parameter(entry, reading, scope, readings);
+                if self.configuration_only.contains(&entry.id) {
+                    configuration_only.push(entry.id.as_str());
+                    parameter.definition = ParameterDefinition::Expression(Expression::Source {
+                        dialect: ExpressionDialect::SolidWorks,
+                        tokens: Vec::new(),
+                        unplaced: Vec::new(),
+                    });
+                    parameter.value = None;
+                    parameter.native_ref = None;
+                }
+                parameter
             })
             .collect();
         let mut losses = Vec::new();
+        for names in unread_added.chunks(NAMED_INSTANCES_PER_NOTE) {
+            losses.push(SldprtLossCode::DesignParameterValueUnread.note(format!(
+                "{} parameters have no readable source value: {}",
+                names.len(),
+                names.join(", ")
+            )));
+        }
+        for names in untyped_values.chunks(NAMED_INSTANCES_PER_NOTE) {
+            losses.push(SldprtLossCode::DesignParameterValueUnread.note(format!(
+                "{} parameters retain a source number whose dimension kind is unread: {}",
+                names.len(),
+                names.join(", ")
+            )));
+        }
+        if !configuration_only.is_empty() {
+            losses.push(SldprtLossCode::DesignParameterValueUnread.note(format!(
+                "{} parameters are stated only by other configuration lanes; their active values and definitions are unread: {configuration_only}",
+                configuration_only.count()
+            )));
+        }
         if !rounded.is_empty() {
             losses.push(SldprtLossCode::DesignParameterDisplayRounded.note(format!(
                 "{} parameters hold their dimension's displayed number, rounded to the display \
@@ -793,37 +1094,98 @@ impl<'a> Entries<'a> {
                 decided.count()
             )));
         }
-        let unvalued = unvalued
-            .into_iter()
-            .filter(|(_, named)| !named.is_empty())
-            .map(|(reason, named)| format!("{} {} ({named})", named.count(), reason.why()))
-            .collect::<Vec<_>>();
-        if !unvalued.is_empty() {
+        let max_unvalued = unvalued
+            .iter()
+            .map(|(_, names)| names.len())
+            .max()
+            .unwrap_or(0);
+        for start in (0..max_unvalued).step_by(NAMED_INSTANCES_PER_NOTE) {
+            let groups = unvalued
+                .iter()
+                .filter_map(|(reason, names)| {
+                    let chunk =
+                        names.get(start..names.len().min(start + NAMED_INSTANCES_PER_NOTE))?;
+                    (!chunk.is_empty())
+                        .then(|| format!("{} {} ({})", chunk.len(), reason.why(), chunk.join(", ")))
+                })
+                .collect::<Vec<_>>();
             losses.push(SldprtLossCode::DesignParameterValueUnread.note(format!(
                 "Parameters whose dimension text is a bare number hold no value: {}",
-                unvalued.join("; ")
+                groups.join("; ")
             )));
         }
         (parameters, losses, as_text)
     }
 }
 
+/// The entries of the features of `parameter_histories`, each id the
+/// decoder's own (its ordinal among the enriched feature's names), and the
+/// ids of the parameters of the features outside the timeline that are no
+/// equations folder and no member of the sketches' `Group`. A dimension the
+/// history names keeps the history's feature and text: each enriched
+/// feature is paired with the feature of the same record in `histories`.
 fn entries<'a>(
     histories: &'a [FeatureHistory],
+    parameter_histories: &'a [FeatureHistory],
     timeline: &Timeline,
-) -> Result<Vec<Entry<'a>>, CodecError> {
+) -> Result<(Vec<Entry<'a>>, Vec<Outside>), CodecError> {
+    let under = timeline
+        .skipped
+        .iter()
+        .map(|(record, _)| record.as_str())
+        .collect::<HashSet<_>>();
     let mut entries = Vec::new();
+    let mut outside = Vec::new();
     let mut user_names = HashSet::new();
-    for feature in histories.iter().flat_map(|history| &history.features) {
-        let owner = match timeline.features_by_record.get(&feature.id) {
+    let raw = HistoryFeatures::new(histories);
+    let enriched = HistoryFeatures::new(parameter_histories);
+    for enriched in enriched.iter() {
+        let feature = raw.get(&enriched.id);
+        let owner = match timeline.features_by_record.get(&enriched.id) {
             Some(owner) => Some(owner.clone()),
-            None if timeline.equation_records.contains(&feature.id) => None,
-            None => continue,
+            None if timeline.equation_records.contains(&enriched.id) => None,
+            None => match neutral_feature_id(&enriched.id)
+                .ok()
+                .filter(|id| timeline.grouped.contains(id))
+            {
+                Some(grouped) => Some(grouped),
+                None => {
+                    for (ordinal, name) in
+                        projected_parameter_names(enriched).into_iter().enumerate()
+                    {
+                        if enriched.parameters.contains_key(name.as_str()) {
+                            outside.push(Outside {
+                                id: neutral_parameter_id(enriched, ordinal)?,
+                                beneath: under.contains(enriched.id.as_str()),
+                            });
+                        }
+                    }
+                    continue;
+                }
+            },
         };
-        for (ordinal, name) in projected_parameter_names(feature).into_iter().enumerate() {
-            let Some(text) = feature.parameters.get(name.as_str()) else {
-                continue;
-            };
+        let listed_feature = feature.unwrap_or(enriched);
+        let listed = listed_feature
+            .content
+            .iter()
+            .filter_map(|content| match content {
+                FeatureContent::Dimension(name) => listed_feature
+                    .parameters
+                    .contains_key(name.as_str())
+                    .then_some(name.as_str()),
+                _ => None,
+            })
+            .collect::<HashSet<_>>()
+            .len();
+        for (ordinal, name) in projected_parameter_names(enriched).into_iter().enumerate() {
+            let (text, added) =
+                match feature.and_then(|feature| feature.parameters.get(name.as_str())) {
+                    Some(text) => (text, false),
+                    None => match enriched.parameters.get(name.as_str()) {
+                        Some(text) => (text, true),
+                        None => continue,
+                    },
+                };
             if owner.is_none() && !user_names.insert(name.clone()) {
                 continue;
             }
@@ -831,15 +1193,36 @@ fn entries<'a>(
                 continue;
             };
             entries.push(Entry {
-                feature,
+                feature: feature.unwrap_or(enriched),
                 owner: owner.clone(),
                 name: key,
-                id: neutral_parameter_id(feature, ordinal)?,
+                id: neutral_parameter_id(enriched, ordinal)?,
+                position: (ordinal < listed)
+                    .then(|| u32::try_from(ordinal).ok())
+                    .flatten(),
                 text,
+                added,
             });
         }
     }
-    Ok(entries)
+    let mut lists = HashMap::<Option<&FeatureId>, HashSet<&str>>::new();
+    for entry in &entries {
+        lists
+            .entry(entry.owner.as_ref())
+            .or_default()
+            .insert(entry.feature.id.as_str());
+    }
+    let merged = lists
+        .into_iter()
+        .filter(|(_, features)| features.len() > 1)
+        .map(|(owner, _)| owner.cloned())
+        .collect::<HashSet<_>>();
+    for entry in &mut entries {
+        if merged.contains(&entry.owner) {
+            entry.position = None;
+        }
+    }
+    Ok((entries, outside))
 }
 
 fn parameter(
@@ -852,8 +1235,9 @@ fn parameter(
         id: entry.id.clone(),
         scope: scope.clone(),
         owner: entry.owner.clone().map(ParameterOwner::Feature),
+        position: entry.position,
         name: Some(entry.name.clone()),
-        kind: reading.kind,
+        kind: Some(reading.kind),
         unit: None,
         definition: if readings.driven.contains(&entry.id) {
             ParameterDefinition::Driven
@@ -867,7 +1251,11 @@ fn parameter(
         comment: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
-        native_ref: None,
+        native_ref: readings
+            .decoded
+            .parameter(&entry.id, entry.name.as_str())
+            .and_then(|parameter| parameter.native_ref.clone())
+            .and_then(native_record_id),
     }
 }
 
@@ -960,10 +1348,16 @@ fn read(
     readings: &Readings<'_>,
     places: Option<u32>,
 ) -> Reading {
+    if entry.added {
+        return added(entry, readings);
+    }
     let decoded = &readings.decoded;
     let user = entry.owner.is_none();
     let (feature, name, text) = (entry.feature, entry.name.as_str(), entry.text);
     if let Some((node, kind, value)) = literal(text, user) {
+        let value = decoded
+            .bound_cache(&entry.id, name, &kind, &value)
+            .unwrap_or(value);
         return Reading {
             kind,
             expression: Expression::Neutral(Neutral(node)),
@@ -1010,11 +1404,15 @@ fn read(
     let parsed = parsed.filter(|value| {
         user || !matches!(
             value,
-            cadmpeg_ir::features::parameters::ParameterValue::Integer(_)
-                | cadmpeg_ir::features::parameters::ParameterValue::Real(_)
+            crate::design_read::parameters::ParameterValue::Integer(_)
+                | crate::design_read::parameters::ParameterValue::Real(_)
         )
     });
-    let bound = readings.bound.get(&entry.id).copied();
+    let bound = readings.bound.get(&entry.id);
+    let count = bare
+        .filter(|_| bound == Some(&ValueKind::Integer))
+        .and_then(cadmpeg_core::convert::truncate_f64_to_u32)
+        .map(i64::from);
     let managed = readings
         .manager
         .get(&entry.id)
@@ -1023,8 +1421,14 @@ fn read(
     let mut assumed = false;
     let mut decided = false;
     let (kind, value) = match parsed.and_then(cache) {
-        Some((kind, value)) => (kind, Some(value)),
+        Some((kind, value)) => {
+            let value = decoded
+                .bound_cache(&entry.id, name, &kind, &value)
+                .unwrap_or(value);
+            (kind, Some(value))
+        }
         None if user => (ValueKind::Quantity(Quantity::REAL), None),
+        None if count.is_some() => (ValueKind::Integer, count.map(ParameterValue::Integer)),
         None => match decoded
             .dimension(
                 &entry.id,
@@ -1052,7 +1456,11 @@ fn read(
             unvalued => {
                 unread = unvalued.and_then(Result::err);
                 let manager = shown
-                    .filter(|_| !references && bound.is_none_or(|q| q == Quantity::LENGTH))
+                    .filter(|_| {
+                        !references
+                            && bound
+                                .is_none_or(|kind| *kind == ValueKind::Quantity(Quantity::LENGTH))
+                    })
                     .zip(managed)
                     .and_then(|(shown, stored)| {
                         manager_length(shown.number, *stored, readings.length_unit)
@@ -1062,8 +1470,8 @@ fn read(
                     (ValueKind::Quantity(Quantity::LENGTH), Some(value))
                 } else if native_parameter_is_length(feature, name, Some(text)) {
                     (ValueKind::Quantity(Quantity::LENGTH), None)
-                } else if let Some(quantity) = bound {
-                    (ValueKind::Quantity(quantity), None)
+                } else if let Some(kind) = bound {
+                    (kind.clone(), None)
                 } else {
                     (
                         ValueKind::Native(cadmpeg_core::nonblank_const!(UNREAD_KIND)),
@@ -1102,10 +1510,10 @@ fn read(
     let display = display
         .filter(|_| kind == ValueKind::Quantity(Quantity::LENGTH))
         .map(|display| match display {
-            cadmpeg_ir::features::parameters::DimensionDisplay::Diameter => {
+            crate::design_read::parameters::DimensionDisplay::Diameter => {
                 DimensionDisplay::Diameter
             }
-            cadmpeg_ir::features::parameters::DimensionDisplay::Radius => DimensionDisplay::Radius,
+            crate::design_read::parameters::DimensionDisplay::Radius => DimensionDisplay::Radius,
         })
         .filter(|display| readings.measured.get(&entry.id) != Some(display));
     let number = bare.filter(|_| !user && !references);
@@ -1137,6 +1545,7 @@ fn read(
         expression: Expression::Source {
             dialect: ExpressionDialect::SolidWorks,
             tokens,
+            unplaced: Vec::new(),
         },
         value,
         display,
@@ -1144,6 +1553,233 @@ fn read(
         assumed,
         decided,
         unvalued,
+    }
+}
+
+/// The reading of a dimension that only the decoder's own readings hold:
+/// the kind and value of the decoder's parameter of the same id and name, a
+/// real typed by the archive class of the scalar it is bound to, as a
+/// literal (§5.12). A value whose kind no record states keeps its number
+/// under a `Native` kind, and a parameter with no value states none, each
+/// with a `Source` expression from which nothing was read (§3.3).
+fn added(entry: &Entry<'_>, readings: &Readings<'_>) -> Reading {
+    use crate::design_read::parameters::ParameterValue as Stored;
+    let name = entry.name.as_str();
+    let decoded = readings.decoded.parameter(&entry.id, name);
+    let mut assumed = false;
+    let typed = decoded
+        .and_then(|parameter| parameter.value.clone())
+        .and_then(|value| match value {
+            Stored::Real(real) => {
+                match readings
+                    .decoded
+                    .dimension(&entry.id, name, None, readings.length_unit, None)
+                {
+                    Ok(Some(Typed {
+                        kind,
+                        value: Some(value),
+                        assumed: from_lane,
+                    })) => {
+                        assumed = from_lane;
+                        Some((kind, value))
+                    }
+                    _ => Some((
+                        ValueKind::Native(cadmpeg_core::nonblank_const!(UNREAD_KIND)),
+                        ParameterValue::Number(FiniteReal::new(real.get())?),
+                    )),
+                }
+            }
+            Stored::Integer(integer) => {
+                Some((ValueKind::Integer, ParameterValue::Integer(integer)))
+            }
+            value => cache(value),
+        })
+        .or_else(|| {
+            let Typed {
+                kind,
+                value: Some(value),
+                assumed: from_lane,
+            } = readings
+                .decoded
+                .dimension(&entry.id, name, None, readings.length_unit, None)
+                .ok()??
+            else {
+                return None;
+            };
+            assumed = from_lane;
+            Some((kind, value))
+        });
+    let unread = || Expression::Source {
+        dialect: ExpressionDialect::SolidWorks,
+        tokens: Vec::new(),
+        unplaced: Vec::new(),
+    };
+    let (kind, expression, value) = match typed {
+        Some((kind, value)) => {
+            let expression = stored_literal(&kind, &value, readings.length_unit)
+                .map_or_else(unread, |node| Expression::Neutral(Neutral(node)));
+            (kind, expression, Some(value))
+        }
+        None => (
+            ValueKind::Native(cadmpeg_core::nonblank_const!(UNREAD_KIND)),
+            unread(),
+            None,
+        ),
+    };
+    let display = decoded
+        .and_then(|parameter| parameter.display)
+        .filter(|_| kind == ValueKind::Quantity(Quantity::LENGTH))
+        .map(|display| match display {
+            crate::design_read::parameters::DimensionDisplay::Diameter => {
+                DimensionDisplay::Diameter
+            }
+            crate::design_read::parameters::DimensionDisplay::Radius => DimensionDisplay::Radius,
+        })
+        .filter(|display| readings.measured.get(&entry.id) != Some(display));
+    Reading {
+        kind,
+        expression,
+        value,
+        display,
+        rounded: false,
+        assumed,
+        decided: false,
+        unvalued: None,
+    }
+}
+
+/// States in `stated`, for each reference-dimension parameter of `decoded`
+/// that no parameter of `stated` states, a `Driven` parameter of its owner,
+/// where that owner is a feature of `features` and the parameter's record
+/// stores a length, an angle or a real: a model parameter that no dimension
+/// binds is legal (§5.12). Its value is the stored value, with the radius or
+/// diameter display its record states, and its name the record's where no
+/// other parameter of the owner has it. Returns the note naming, with its
+/// stored expression, each other one.
+pub(super) fn references_unbound(
+    decoded: &[Parameter],
+    stated: &mut Vec<DesignParameter>,
+    features: &HashSet<&FeatureId>,
+    scope: &ProductDefinitionId,
+) -> Option<LossNote> {
+    use crate::design_read::parameters::DimensionDisplay as Stored;
+    let ids = stated
+        .iter()
+        .map(|parameter| parameter.id.clone())
+        .collect::<HashSet<_>>();
+    let mut unbound = NamedCount::default();
+    for parameter in decoded.iter().filter(|parameter| {
+        is_reference_relation_parameter(&parameter.properties) && !ids.contains(&parameter.id)
+    }) {
+        let owner = parameter
+            .owner
+            .as_ref()
+            .filter(|owner| features.contains(owner));
+        let (Some(owner), Some(quantity)) = (owner, parameter.quantity()) else {
+            unbound.push(&format!("{} = {}", parameter.id, parameter.expression));
+            continue;
+        };
+        let owned = ParameterOwner::Feature(owner.clone());
+        let name = NonBlankString::new(parameter.name.clone()).filter(|name| {
+            stated.iter().all(|other| {
+                other.owner.as_ref() != Some(&owned) || other.name.as_ref() != Some(name)
+            })
+        });
+        let mut driven =
+            super::driven::parameter(&parameter.id, Some(parameter), quantity, scope, owner, name);
+        driven.display = parameter
+            .display
+            .filter(|_| quantity == Quantity::LENGTH)
+            .map(|display| match display {
+                Stored::Diameter => DimensionDisplay::Diameter,
+                Stored::Radius => DimensionDisplay::Radius,
+            });
+        stated.push(driven);
+    }
+    (!unbound.is_empty()).then(|| {
+        SldprtLossCode::DesignParameterReferenceUnbound.note(format!(
+            "{} reference-dimension parameters state no design parameter: no sketch dimension \
+             of the design binds them, and their owner is no design feature or their record \
+             stores no length, angle or real: {unbound}",
+            unbound.count()
+        ))
+    })
+}
+
+/// Whether two caches are one value at [`LITERAL_DIGITS`] significant
+/// digits.
+pub(super) fn same_value(left: &ParameterValue, right: &ParameterValue) -> bool {
+    match (left, right) {
+        (ParameterValue::Number(left), ParameterValue::Number(right)) => {
+            significant(left.get()) == significant(right.get())
+        }
+        _ => left == right,
+    }
+}
+
+/// The literal of the canonical `value` in the unit of `expression`, where
+/// that expression is one signed number literal.
+pub(super) fn literal_like(
+    expression: &Expression,
+    value: &ParameterValue,
+) -> Option<Node<ParameterRef>> {
+    let Expression::Neutral(Neutral(node)) = expression else {
+        return None;
+    };
+    let node = match node {
+        Node::Unary {
+            op: UnaryOp::Negate,
+            operand,
+        } => operand.as_ref(),
+        node => node,
+    };
+    let Node::Number { unit, .. } = node else {
+        return None;
+    };
+    let symbol = match unit.0.as_slice() {
+        [] => None,
+        [UnitFactor { symbol, power }] if power.get() == 1 => Some(*symbol),
+        _ => return None,
+    };
+    let (number, scale) = match (value, symbol) {
+        (ParameterValue::Number(number), Some(symbol)) => (number.get(), canonical(symbol)?.1),
+        (ParameterValue::Number(number), None) => (number.get(), 1.0),
+        (ParameterValue::Integer(integer), None) => (exact_integer_f64(*integer)?, 1.0),
+        _ => return None,
+    };
+    number_node(significant(number / scale)?, symbol)
+}
+
+/// The literal of the canonical `value` of a parameter of kind `kind` that
+/// a record stores with no text: a length in the definition's length unit
+/// `length_unit`, else in metres, the unit the records store it in; an angle
+/// in degrees; a real or a count with no unit; a flag or a text as itself.
+/// Its number is the value in that unit to 15 significant digits (§5.12).
+pub(super) fn stored_literal(
+    kind: &ValueKind,
+    value: &ParameterValue,
+    length_unit: Option<UnitSymbol>,
+) -> Option<Node<ParameterRef>> {
+    match (kind, value) {
+        (ValueKind::Quantity(quantity), ParameterValue::Number(number)) => {
+            let symbol = match *quantity {
+                Quantity::LENGTH => Some(length_unit.unwrap_or(UnitSymbol::M)),
+                Quantity::ANGLE => Some(UnitSymbol::Deg),
+                Quantity::REAL => None,
+                _ => return None,
+            };
+            let scale = match symbol {
+                Some(symbol) => canonical(symbol)?.1,
+                None => 1.0,
+            };
+            number_node(significant(number.get() / scale)?, symbol)
+        }
+        (ValueKind::Integer, ParameterValue::Integer(integer)) => {
+            number_node(exact_integer_f64(*integer)?, None)
+        }
+        (ValueKind::Boolean, ParameterValue::Boolean(flag)) => Some(Node::Boolean(*flag)),
+        (ValueKind::Text, ParameterValue::Text(text)) => Some(Node::Text(text.clone())),
+        _ => None,
     }
 }
 
@@ -1189,6 +1825,7 @@ fn link_bare_references(
             Expression::Source {
                 dialect: ExpressionDialect::SolidWorks,
                 tokens: vec![ExpressionToken::Text(entry.text.to_owned())],
+                unplaced: Vec::new(),
             }
         };
     }
@@ -1312,9 +1949,9 @@ pub(super) fn number_node(signed: f64, symbol: Option<UnitSymbol>) -> Option<Nod
 /// bare number reaches here only for a global variable, which has no
 /// declared quantity, so a whole number is a dimensionless real.
 fn cache(
-    value: cadmpeg_ir::features::parameters::ParameterValue,
+    value: crate::design_read::parameters::ParameterValue,
 ) -> Option<(ValueKind, ParameterValue)> {
-    use cadmpeg_ir::features::parameters::ParameterValue as Parsed;
+    use crate::design_read::parameters::ParameterValue as Parsed;
     let number = |quantity, value: f64| {
         Some((
             ValueKind::Quantity(quantity),
@@ -1433,6 +2070,28 @@ fn source_tokens(
     owner: Option<&FeatureId>,
     aliases: &Aliases,
 ) -> Vec<ExpressionToken<ParameterRef>> {
+    // A plain phrase is not an expression merely because one word happens
+    // to be another parameter's name. A whole bare name can still be a link.
+    if is_text(text) {
+        let name = text.trim();
+        let Some(parameter) = aliases.resolve(name, owner) else {
+            return vec![ExpressionToken::Text(text.to_owned())];
+        };
+        let start = text.len() - text.trim_start().len();
+        let end = start + name.len();
+        let mut tokens = Vec::new();
+        if start != 0 {
+            tokens.push(ExpressionToken::Text(text[..start].to_owned()));
+        }
+        tokens.push(ExpressionToken::Reference(ParameterRef {
+            target: RefTarget::Parameter(parameter.clone()),
+            through: None,
+        }));
+        if end != text.len() {
+            tokens.push(ExpressionToken::Text(text[end..].to_owned()));
+        }
+        return tokens;
+    }
     let mut tokens = Vec::new();
     let mut cursor = 0;
     for identifier in expression_identifier_tokens(text).unwrap_or_default() {
@@ -1491,6 +2150,32 @@ impl Aliases {
         };
         for entry in entries {
             let name = entry.name.as_str().to_owned();
+            if let Some(alias) = entry
+                .feature
+                .dimension_properties
+                .get(&name)
+                .and_then(|properties| properties.get("EquationId"))
+            {
+                if alias.contains('@') {
+                    insert(&mut aliases.qualified, alias.clone(), &entry.id);
+                } else {
+                    if !entry.feature.name.is_empty() {
+                        insert(
+                            &mut aliases.qualified,
+                            format!("{alias}@{}", entry.feature.name),
+                            &entry.id,
+                        );
+                    }
+                    match &entry.owner {
+                        Some(owner) => insert(
+                            &mut aliases.local,
+                            (owner.clone(), alias.clone()),
+                            &entry.id,
+                        ),
+                        None => insert(&mut aliases.global, alias.clone(), &entry.id),
+                    }
+                }
+            }
             match &entry.owner {
                 Some(owner) => {
                     if !entry.feature.name.is_empty() {

@@ -121,9 +121,10 @@ impl Walk for Convert {
             rips,
             bend,
             keep_solid: _,
-            rule: _,
+            rule,
         } = self;
-        thickness.walk(into)?;
+        rule.walk(into)?;
+        into.operand(thickness.as_ref(), "Convert.thickness")?;
         bend.walk(into)?;
         body.walk(into)?;
         fixed.walk(into)?;
@@ -157,7 +158,7 @@ impl Walk for ConvertFrom {
 impl Walk for ConvertRip {
     fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
         let Self { path, gap } = self;
-        gap.walk(into)?;
+        into.operand(gap.as_ref(), "ConvertRip.gap")?;
         path.walk(into)?;
         Ok(())
     }
@@ -171,11 +172,12 @@ impl Walk for Flange {
             angle,
             width,
             bend,
-            rule: _,
+            rule,
             height_datum: _,
             position: _,
             outline,
         } = self;
+        rule.walk(into)?;
         angle.walk(into)?;
         bend.walk(into)?;
         edges.walk(into)?;
@@ -205,20 +207,26 @@ impl Walk for FlangeWidth {
                 from,
                 offset,
                 width,
-                reversed: _,
+                reversed,
             } => {
-                offset.walk(into)?;
-                width.walk(into)?;
+                into.operand(reversed.as_ref(), "FlangeWidth::FromReference.reversed")?;
+                into.operand(offset.as_ref(), "FlangeWidth::FromReference.offset")?;
+                into.operand(width.as_ref(), "FlangeWidth::FromReference.width")?;
                 from.walk(into)
             }
-            Self::Centered { width } => width.walk(into),
+            Self::Centered { width } => into.operand(width.as_ref(), "FlangeWidth::Centered.width"),
             Self::FromEnds { first, second } => {
-                first.walk(into)?;
-                second.walk(into)?;
+                into.operand(first.as_ref(), "FlangeWidth::FromEnds.first")?;
+                into.operand(second.as_ref(), "FlangeWidth::FromEnds.second")?;
                 Ok(())
             }
-            Self::PerEdge(f0) => f0.walk(into),
-            Self::CenteredPerEdge(f0) => f0.walk(into),
+            Self::PerEdge(f0) => f0
+                .iter()
+                .flatten()
+                .try_for_each(|entry| into.operand(entry.as_ref(), "FlangeWidth::PerEdge")),
+            Self::CenteredPerEdge(f0) => f0
+                .iter()
+                .try_for_each(|entry| into.operand(entry.as_ref(), "FlangeWidth::CenteredPerEdge")),
             Self::Full => Ok(()),
         }
     }
@@ -231,8 +239,9 @@ impl Walk for Hem {
             form,
             side: _,
             position: _,
-            rule: _,
+            rule,
         } = self;
+        rule.walk(into)?;
         form.walk(into)?;
         edges.walk(into)?;
         Ok(())
@@ -243,13 +252,13 @@ impl Walk for HemForm {
     fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
         match self {
             Self::Flat { length, gap } => {
-                length.walk(into)?;
+                into.operand(length.as_ref(), "HemForm::Flat.length")?;
                 gap.walk(into)?;
                 Ok(())
             }
             Self::Open { length, gap } => {
-                length.walk(into)?;
-                gap.walk(into)?;
+                into.operand(length.as_ref(), "HemForm::Open.length")?;
+                into.operand(gap.as_ref(), "HemForm::Open.gap")?;
                 Ok(())
             }
             Self::Teardrop {
@@ -257,14 +266,14 @@ impl Walk for HemForm {
                 length,
                 gap,
             } => {
-                radius.walk(into)?;
-                length.walk(into)?;
-                gap.walk(into)?;
+                into.operand(radius.as_ref(), "HemForm::Teardrop.radius")?;
+                into.operand(length.as_ref(), "HemForm::Teardrop.length")?;
+                into.operand(gap.as_ref(), "HemForm::Teardrop.gap")?;
                 Ok(())
             }
             Self::Rolled { radius, angle } => {
-                radius.walk(into)?;
-                angle.walk(into)?;
+                into.operand(radius.as_ref(), "HemForm::Rolled.radius")?;
+                into.operand(angle.as_ref(), "HemForm::Rolled.angle")?;
                 Ok(())
             }
             Self::Native(_) => Ok(()),
@@ -349,7 +358,7 @@ impl Walk for RipPath {
 impl Walk for RipWidth {
     fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
         match self {
-            Self::Gap { gap, side: _ } => gap.walk(into),
+            Self::Gap { gap, side: _ } => into.operand(gap.as_ref(), "RipWidth::Gap.gap"),
             Self::Tear => Ok(()),
         }
     }
@@ -372,13 +381,17 @@ impl Walk for SheetMetal {
 impl Walk for SheetMetalKind {
     fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
         match self {
-            Self::ApplyRule { rule: _, bodies } => bodies.walk(into),
+            Self::ApplyRule { rule, bodies } => {
+                rule.walk(into)?;
+                bodies.walk(into)
+            }
             Self::Wall {
                 profile,
                 thickness,
                 side: _,
-                rule: _,
+                rule,
             } => {
+                rule.walk(into)?;
                 thickness.walk(into)?;
                 profile.walk(into)
             }
@@ -390,8 +403,9 @@ impl Walk for SheetMetalKind {
                 thickness,
                 bend,
                 vertex_bends,
-                rule: _,
+                rule,
             } => {
+                rule.walk(into)?;
                 thickness.walk(into)?;
                 bend.walk(into)?;
                 profile.walk(into)?;
@@ -434,7 +448,7 @@ impl Walk for SheetMetalKind {
                 size,
                 shape: _,
             } => {
-                size.walk(into)?;
+                into.operand(size.as_ref(), "SheetMetalKind::BreakCorner.size")?;
                 corners.walk(into)
             }
             Self::ExtendWall { edge, to } => {
@@ -447,29 +461,29 @@ impl Walk for SheetMetalKind {
                 entry,
                 height,
                 root_fillet,
-                rule: _,
+                rule,
             } => {
-                height.walk(into)?;
+                rule.walk(into)?;
+                into.operand(height.as_ref(), "SheetMetalKind::ExtrudedHole.height")?;
                 root_fillet.walk(into)?;
                 bore.walk(into)?;
                 entry.walk(into)?;
                 Ok(())
             }
-            Self::Stamp {
-                entry,
-                form,
-                rule: _,
-            } => {
+            Self::Stamp { entry, form, rule } => {
+                rule.walk(into)?;
                 entry.walk(into)?;
                 form.walk(into)?;
                 Ok(())
             }
             Self::ToolForm {
-                tool: _,
+                tool,
                 placement,
                 constraints,
-                rule: _,
+                rule,
             } => {
+                rule.walk(into)?;
+                tool.walk(into)?;
                 placement.walk(into)?;
                 constraints.walk(into)?;
                 Ok(())
@@ -490,7 +504,7 @@ impl Walk for SheetMetalRule {
     fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
         let Self {
             id: _,
-            scope: _,
+            scope,
             name: _,
             thickness,
             bend,
@@ -499,6 +513,7 @@ impl Walk for SheetMetalRule {
             source_settings,
             native_ref: _,
         } = self;
+        into.scope(scope);
         thickness.walk(into)?;
         bend.walk(into)?;
         allowance.walk(into)?;
@@ -518,8 +533,8 @@ impl Walk for StampForm {
                 rim_radius,
                 floor_radius,
             } => {
-                height.walk(into)?;
-                wall_angle.walk(into)?;
+                into.operand(height.as_ref(), "StampForm::Raised.height")?;
+                into.operand(wall_angle.as_ref(), "StampForm::Raised.wall_angle")?;
                 rim_radius.walk(into)?;
                 floor_radius.walk(into)?;
                 outline.walk(into)
@@ -534,10 +549,10 @@ impl Walk for StampForm {
                 floor_radius,
                 relief_length,
             } => {
-                height.walk(into)?;
-                wall_angle.walk(into)?;
-                length.walk(into)?;
-                width.walk(into)?;
+                into.operand(height.as_ref(), "StampForm::Bridge.height")?;
+                into.operand(wall_angle.as_ref(), "StampForm::Bridge.wall_angle")?;
+                into.operand(length.as_ref(), "StampForm::Bridge.length")?;
+                into.operand(width.as_ref(), "StampForm::Bridge.width")?;
                 rim_radius.walk(into)?;
                 floor_radius.walk(into)?;
                 relief_length.walk(into)?;
@@ -551,9 +566,9 @@ impl Walk for StampForm {
                 wall_angle,
                 rim_radius,
             } => {
-                depth.walk(into)?;
-                flap_angle.walk(into)?;
-                wall_angle.walk(into)?;
+                into.operand(depth.as_ref(), "StampForm::Louver.depth")?;
+                into.operand(flap_angle.as_ref(), "StampForm::Louver.flap_angle")?;
+                into.operand(wall_angle.as_ref(), "StampForm::Louver.wall_angle")?;
                 rim_radius.walk(into)?;
                 profile.walk(into)?;
                 open_edge.walk(into)?;
@@ -565,9 +580,9 @@ impl Walk for StampForm {
                 section_radius,
                 end_radius,
             } => {
-                height.walk(into)?;
-                section_radius.walk(into)?;
-                end_radius.walk(into)?;
+                into.operand(height.as_ref(), "StampForm::Bead.height")?;
+                into.operand(section_radius.as_ref(), "StampForm::Bead.section_radius")?;
+                into.operand(end_radius.as_ref(), "StampForm::Bead.end_radius")?;
                 path.walk(into)
             }
             Self::StiffeningRib {
@@ -578,10 +593,13 @@ impl Walk for StampForm {
                 wall_angle,
                 rim_radius,
             } => {
-                length.walk(into)?;
-                bottom_radius.walk(into)?;
-                wall_angle.walk(into)?;
-                rim_radius.walk(into)?;
+                into.operand(length.as_ref(), "StampForm::StiffeningRib.length")?;
+                into.operand(
+                    bottom_radius.as_ref(),
+                    "StampForm::StiffeningRib.bottom_radius",
+                )?;
+                into.operand(wall_angle.as_ref(), "StampForm::StiffeningRib.wall_angle")?;
+                into.operand(rim_radius.as_ref(), "StampForm::StiffeningRib.rim_radius")?;
                 bend.walk(into)?;
                 at.walk(into)?;
                 Ok(())
@@ -595,7 +613,7 @@ impl Walk for StampOutline {
         match self {
             Self::Profile(f0) => f0.walk(into),
             Self::Circle { center, diameter } => {
-                diameter.walk(into)?;
+                into.operand(diameter.as_ref(), "StampOutline::Circle.diameter")?;
                 center.walk(into)
             }
         }
@@ -609,7 +627,7 @@ impl Walk for VertexBend {
             radius,
             radius_side: _,
         } = self;
-        radius.walk(into)?;
+        into.operand(radius.as_ref(), "VertexBend.radius")?;
         vertex.walk(into)?;
         Ok(())
     }

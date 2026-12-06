@@ -33,11 +33,7 @@ fn every_curve_arrangement_joins_collinear_runs_and_t_junctions() {
         SketchEntity::new(
             SketchEntityId::mint(id).unwrap(),
             sketch_id.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: Point2::new(start.0, start.1),
-                end: Point2::new(end.0, end.1),
-            })
-            .unwrap(),
+            SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1)).unwrap(),
         )
     };
     let entities = vec![
@@ -58,15 +54,14 @@ fn every_curve_arrangement_joins_collinear_runs_and_t_junctions() {
     let sketch = Sketch {
         id: sketch_id.clone(),
         name: None,
-        configuration: None,
         visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        frame: crate::design::sketches::SketchFrame::new(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::try_from(vec![outline]).unwrap(),
+        profiles: vec![outline],
         native_ref: None,
     };
     let work = super::local_profile_work();

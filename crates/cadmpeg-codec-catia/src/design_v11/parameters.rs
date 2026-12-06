@@ -12,51 +12,53 @@ use cadmpeg_core::decode::{unique_index, DecodeContext};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
-use cadmpeg_ir::design::edit::{evaluate, Value};
+use cadmpeg_ir::design::edit::{evaluate, Value as Evaluated};
 use cadmpeg_ir::design::expr::{
     self, Expression, ExpressionDialect, ExpressionToken, Neutral, Node, UnaryOp,
 };
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
-use cadmpeg_ir::design::projection::fields::{ModelParameterField, ParameterField};
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
-use cadmpeg_ir::features::parameters::{
-    DesignParameter as LegacyParameter, ParameterValue as LegacyValue,
-};
-use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
 use cadmpeg_ir::CadIr;
 
+use crate::formula::record::{Parameter, Value};
 use crate::loss::{identity_statement, CatiaLossCode};
 
 /// The relative difference within which a formula's tree reproduces the
 /// value the source stores for the formula.
 const STORED_VALUE_AGREEMENT: f64 = 1e-9;
 
-/// Restate every user parameter the decoder transferred as a parameter of
-/// `scope`, and add to `losses` the note naming those that drop an input.
-/// The decoder files no CATIA parameter under a feature; one it did would
-/// need its owner stated, and is left out.
+/// State every parameter the decoder admitted as a parameter of `scope`,
+/// and add to `losses` the note naming those that drop an input. Each takes
+/// its rank in the stored order as its position, where those ranks are
+/// distinct.
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
+    parameters: &[Parameter],
     scope: &ProductDefinitionId,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let user = ir
-        .model
-        .parameters
+    let user = parameters
         .iter()
-        .filter(|parameter| parameter.owner.is_none())
         .map(|parameter| (&parameter.id, parameter))
         .collect::<BTreeMap<_, _>>();
+    let ranked = user
+        .values()
+        .map(|parameter| parameter.ordinal)
+        .collect::<std::collections::BTreeSet<_>>()
+        .len()
+        == user.len();
     let mut projected = Vec::with_capacity(user.len());
     let mut dropped = Vec::new();
     for parameter in user.values() {
         ctx.charge_entities(1, "project a CATIA v11 parameter")?;
         let kind = kind(parameter)?;
-        let expression = expression(parameter, &user, &kind);
+        let expression = expression(parameter, &user, kind.as_ref());
         let lost = dropped_inputs(parameter, &expression);
         if !lost.is_empty() {
             dropped.push(format!(
@@ -72,8 +74,9 @@ pub(super) fn project(
             id: parameter.id.clone(),
             scope: scope.clone(),
             owner: None,
+            position: ranked.then_some(parameter.ordinal),
             name: NonBlankString::new(parameter.name.clone()),
-            value: value(parameter.value.as_ref(), &kind),
+            value: value(parameter.value.as_ref(), kind.as_ref()),
             definition: ParameterDefinition::Expression(expression),
             kind,
             unit: None,
@@ -83,7 +86,7 @@ pub(super) fn project(
             comment: None,
             native_options: BTreeMap::default(),
             source_settings: BTreeMap::default(),
-            native_ref: parameter.native_ref.clone(),
+            native_ref: parameter.native_ref.clone().and_then(native_record_id),
         });
     }
     if !dropped.is_empty() {
@@ -101,10 +104,7 @@ pub(super) fn project(
 
 /// The inputs the decoder resolved for `parameter` that `expression` holds no
 /// reference to.
-fn dropped_inputs<'a>(
-    parameter: &'a LegacyParameter,
-    expression: &Expression,
-) -> Vec<&'a ParameterId> {
+fn dropped_inputs<'a>(parameter: &'a Parameter, expression: &Expression) -> Vec<&'a ParameterId> {
     let held = match expression {
         Expression::Neutral(Neutral(tree)) => {
             expr::print(tree).map_or_else(|_| Vec::new(), |wire| wire.refs)
@@ -128,53 +128,7 @@ fn dropped_inputs<'a>(
         .collect()
 }
 
-/// The model parameter fields [`project`] reads to build `field`. The kind
-/// is the signature's `value_type` property; a literal's tree is its stored
-/// value where the stored expression restates that value.
-#[deny(clippy::wildcard_enum_match_arm)]
-pub(super) fn inputs(field: ParameterField) -> &'static [ModelParameterField] {
-    match field {
-        ParameterField::Name => &[ModelParameterField::Name],
-        ParameterField::Kind => &[ModelParameterField::Properties],
-        ParameterField::Definition => &[
-            ModelParameterField::ExpressionText,
-            ModelParameterField::Dependencies,
-            ModelParameterField::Value,
-            ModelParameterField::Properties,
-        ],
-        ParameterField::Value => &[ModelParameterField::Value, ModelParameterField::Properties],
-        ParameterField::NativeRef => &[ModelParameterField::NativeRef],
-        ParameterField::Scope
-        | ParameterField::Owner
-        | ParameterField::Unit
-        | ParameterField::Display
-        | ParameterField::Tolerance
-        | ParameterField::Decimals
-        | ParameterField::Comment
-        | ParameterField::NativeOptions
-        | ParameterField::SourceSettings => &[],
-    }
-}
-
-/// The projected parameters whose signature declares no kind.
-pub(super) fn defaulted_kinds(ir: &CadIr) -> Vec<&ParameterId> {
-    let projected = ir
-        .design
-        .parameters
-        .iter()
-        .map(|parameter| parameter.id.as_str())
-        .collect::<std::collections::BTreeSet<_>>();
-    ir.model
-        .parameters
-        .iter()
-        .filter(|parameter| {
-            projected.contains(parameter.id.as_str()) && property(parameter, "value_type").is_none()
-        })
-        .map(|parameter| &parameter.id)
-        .collect()
-}
-
-fn property<'a>(parameter: &'a LegacyParameter, key: &str) -> Option<&'a str> {
+fn property<'a>(parameter: &'a Parameter, key: &str) -> Option<&'a str> {
     parameter
         .properties
         .iter()
@@ -182,43 +136,48 @@ fn property<'a>(parameter: &'a LegacyParameter, key: &str) -> Option<&'a str> {
         .map(|(_, value)| value.as_str())
 }
 
-/// The quantity the parameter's CATIA signature declares.
-fn kind(parameter: &LegacyParameter) -> Result<ValueKind, CodecError> {
-    Ok(match property(parameter, "value_type") {
-        Some("LENGTH") => ValueKind::Quantity(Quantity::LENGTH),
-        Some("ANGLE") => ValueKind::Quantity(Quantity::ANGLE),
-        Some("Real" | "R") | None => ValueKind::Quantity(Quantity::REAL),
-        Some("Integer" | "I") => ValueKind::Integer,
-        Some("Boolean") => ValueKind::Boolean,
-        Some("String") => ValueKind::Text,
-        Some(other) => ValueKind::Native(
+/// The quantity the parameter's CATIA signature declares, or the quantity of
+/// its value where the signature declares none.
+fn kind(parameter: &Parameter) -> Result<Option<ValueKind>, CodecError> {
+    let Some(declared) = property(parameter, "value_type") else {
+        return Ok(parameter.value.as_ref().map(|value| match value {
+            Value::Length(_) => ValueKind::Quantity(Quantity::LENGTH),
+            Value::Angle(_) => ValueKind::Quantity(Quantity::ANGLE),
+            Value::Real(_) => ValueKind::Quantity(Quantity::REAL),
+            Value::Integer(_) => ValueKind::Integer,
+            Value::Boolean(_) => ValueKind::Boolean,
+            Value::String(_) => ValueKind::Text,
+        }));
+    };
+    Ok(Some(match declared {
+        "LENGTH" => ValueKind::Quantity(Quantity::LENGTH),
+        "ANGLE" => ValueKind::Quantity(Quantity::ANGLE),
+        "Real" | "R" => ValueKind::Quantity(Quantity::REAL),
+        "Integer" | "I" => ValueKind::Integer,
+        "Boolean" => ValueKind::Boolean,
+        "String" => ValueKind::Text,
+        other => ValueKind::Native(
             NonBlankString::new(format!("catia:{other}"))
                 .ok_or_else(|| CodecError::malformed("CATIA v11 parameter kind is blank"))?,
         ),
-    })
+    }))
 }
 
 /// The stored value, where its variant is the one the kind declares.
-fn value(value: Option<&LegacyValue>, kind: &ValueKind) -> Option<ParameterValue> {
-    match (kind, value?) {
-        (ValueKind::Quantity(quantity), LegacyValue::Length(value))
-            if *quantity == Quantity::LENGTH =>
-        {
+fn value(value: Option<&Value>, kind: Option<&ValueKind>) -> Option<ParameterValue> {
+    match (kind?, value?) {
+        (ValueKind::Quantity(quantity), Value::Length(value)) if *quantity == Quantity::LENGTH => {
             FiniteReal::new(value.get()).map(ParameterValue::Number)
         }
-        (ValueKind::Quantity(quantity), LegacyValue::Angle(value))
-            if *quantity == Quantity::ANGLE =>
-        {
+        (ValueKind::Quantity(quantity), Value::Angle(value)) if *quantity == Quantity::ANGLE => {
             FiniteReal::new(value.get()).map(ParameterValue::Number)
         }
-        (ValueKind::Quantity(quantity), LegacyValue::Real(value))
-            if *quantity == Quantity::REAL =>
-        {
+        (ValueKind::Quantity(quantity), Value::Real(value)) if *quantity == Quantity::REAL => {
             Some(ParameterValue::Number(*value))
         }
-        (ValueKind::Integer, LegacyValue::Integer(value)) => Some(ParameterValue::Integer(*value)),
-        (ValueKind::Boolean, LegacyValue::Boolean(value)) => Some(ParameterValue::Boolean(*value)),
-        (ValueKind::Text, LegacyValue::String(value)) => Some(ParameterValue::Text(value.clone())),
+        (ValueKind::Integer, Value::Integer(value)) => Some(ParameterValue::Integer(*value)),
+        (ValueKind::Boolean, Value::Boolean(value)) => Some(ParameterValue::Boolean(*value)),
+        (ValueKind::Text, Value::String(value)) => Some(ParameterValue::Text(value.clone())),
         _ => None,
     }
 }
@@ -226,9 +185,9 @@ fn value(value: Option<&LegacyValue>, kind: &ValueKind) -> Option<ParameterValue
 /// A literal parameter holds its stored value as a one-literal expression;
 /// a formula output holds its formula text.
 fn expression(
-    parameter: &LegacyParameter,
-    parameters: &BTreeMap<&ParameterId, &LegacyParameter>,
-    kind: &ValueKind,
+    parameter: &Parameter,
+    parameters: &BTreeMap<&ParameterId, &Parameter>,
+    kind: Option<&ValueKind>,
 ) -> Expression {
     let stored = parameter.value.as_ref();
     if parameter.dependencies.is_empty() {
@@ -243,14 +202,14 @@ fn expression(
     formula(parameter, parameters, kind)
 }
 
-fn literal(value: &LegacyValue) -> Option<Node<ParameterRef>> {
+fn literal(value: &Value) -> Option<Node<ParameterRef>> {
     match value {
-        LegacyValue::Length(value) => number(value.get(), Some(UnitSymbol::Mm)),
-        LegacyValue::Angle(value) => number(value.get(), Some(UnitSymbol::Rad)),
-        LegacyValue::Real(value) => number(value.get(), None),
-        LegacyValue::Integer(value) => number(f64::from(i32::try_from(*value).ok()?), None),
-        LegacyValue::Boolean(value) => Some(Node::Boolean(*value)),
-        LegacyValue::String(value) => Some(Node::Text(value.clone())),
+        Value::Length(value) => number(value.get(), Some(UnitSymbol::Mm)),
+        Value::Angle(value) => number(value.get(), Some(UnitSymbol::Rad)),
+        Value::Real(value) => number(value.get(), None),
+        Value::Integer(value) => number(f64::from(i32::try_from(*value).ok()?), None),
+        Value::Boolean(value) => Some(Node::Boolean(*value)),
+        Value::String(value) => Some(Node::Text(value.clone())),
     }
 }
 
@@ -356,9 +315,9 @@ fn number_end(bytes: &[u8], start: usize) -> Option<usize> {
 /// arithmetic operators, and parentheses, and the tree evaluates to the
 /// declared kind and to the stored value where every input stores one.
 fn formula(
-    parameter: &LegacyParameter,
-    parameters: &BTreeMap<&ParameterId, &LegacyParameter>,
-    kind: &ValueKind,
+    parameter: &Parameter,
+    parameters: &BTreeMap<&ParameterId, &Parameter>,
+    kind: Option<&ValueKind>,
 ) -> Expression {
     let inputs = parameter
         .dependencies
@@ -465,6 +424,7 @@ fn formula(
     Expression::Source {
         dialect: ExpressionDialect::Catia,
         tokens,
+        unplaced: Vec::new(),
     }
 }
 
@@ -477,8 +437,8 @@ fn formula(
 fn whole_reference(
     reference: &ParameterRef,
     text: &str,
-    kind: &ValueKind,
-    parameters: &BTreeMap<&ParameterId, &LegacyParameter>,
+    kind: Option<&ValueKind>,
+    parameters: &BTreeMap<&ParameterId, &Parameter>,
 ) -> Expression {
     let input_kind = match &reference.target {
         RefTarget::Parameter(id) => parameters.get(id).copied().and_then(kind_of),
@@ -486,14 +446,15 @@ fn whole_reference(
     };
     if matches!(
         kind,
-        ValueKind::Boolean | ValueKind::Integer | ValueKind::Text
-    ) && input_kind.as_ref() == Some(kind)
+        Some(ValueKind::Boolean | ValueKind::Integer | ValueKind::Text)
+    ) && input_kind.as_ref() == kind
     {
         return Expression::Neutral(Neutral(Node::Reference(reference.clone())));
     }
     Expression::Source {
         dialect: ExpressionDialect::Catia,
         tokens: vec![ExpressionToken::Text(text.to_owned())],
+        unplaced: Vec::new(),
     }
 }
 
@@ -501,9 +462,9 @@ fn whole_reference(
 /// where every input stores a value.
 fn agrees(
     tree: &Node<ParameterRef>,
-    parameter: &LegacyParameter,
-    parameters: &BTreeMap<&ParameterId, &LegacyParameter>,
-    kind: &ValueKind,
+    parameter: &Parameter,
+    parameters: &BTreeMap<&ParameterId, &Parameter>,
+    kind: Option<&ValueKind>,
 ) -> bool {
     let mut complete = true;
     let mut lookup = |reference: &ParameterRef| {
@@ -512,25 +473,24 @@ fn agrees(
         };
         let input = parameters.get(id)?;
         let kind = kind_of(input)?;
-        let stored = value(input.value.as_ref(), &kind);
+        let stored = value(input.value.as_ref(), Some(&kind));
         if stored.is_none() {
             complete = false;
         }
         Some(match (kind, stored) {
-            (ValueKind::Quantity(quantity), Some(ParameterValue::Number(value))) => Value::Number {
-                value: value.get(),
+            (ValueKind::Quantity(quantity), Some(ParameterValue::Number(value))) => {
+                Evaluated::Number { value, quantity }
+            }
+            (ValueKind::Quantity(quantity), _) => Evaluated::Number {
+                value: FiniteReal::new(1.0)?,
                 quantity,
             },
-            (ValueKind::Quantity(quantity), _) => Value::Number {
-                value: 1.0,
-                quantity,
-            },
-            (ValueKind::Integer, Some(ParameterValue::Integer(value))) => Value::Number {
-                value: f64::from(i32::try_from(value).ok()?),
+            (ValueKind::Integer, Some(ParameterValue::Integer(value))) => Evaluated::Number {
+                value: FiniteReal::new(f64::from(i32::try_from(value).ok()?))?,
                 quantity: Quantity::REAL,
             },
-            (ValueKind::Integer, _) => Value::Number {
-                value: 1.0,
+            (ValueKind::Integer, _) => Evaluated::Number {
+                value: FiniteReal::new(1.0)?,
                 quantity: Quantity::REAL,
             },
             _ => return None,
@@ -539,14 +499,14 @@ fn agrees(
     let Ok(result) = evaluate(tree, &mut lookup) else {
         return false;
     };
-    let Value::Number {
+    let Evaluated::Number {
         value: result,
         quantity,
     } = result
     else {
         return false;
     };
-    let ValueKind::Quantity(declared) = kind else {
+    let Some(ValueKind::Quantity(declared)) = kind else {
         return false;
     };
     if quantity != *declared {
@@ -554,14 +514,15 @@ fn agrees(
     }
     match value(parameter.value.as_ref(), kind) {
         Some(ParameterValue::Number(stored)) if complete => {
-            (result - stored.get()).abs() <= STORED_VALUE_AGREEMENT * stored.get().abs().max(1.0)
+            (result.get() - stored.get()).abs()
+                <= STORED_VALUE_AGREEMENT * stored.get().abs().max(1.0)
         }
         _ => true,
     }
 }
 
-fn kind_of(parameter: &LegacyParameter) -> Option<ValueKind> {
-    kind(parameter).ok()
+fn kind_of(parameter: &Parameter) -> Option<ValueKind> {
+    kind(parameter).ok().flatten()
 }
 
 #[cfg(test)]

@@ -109,7 +109,6 @@ pub fn check(bundle: &Bundle) -> Vec<Finding> {
             &InputCatalog::with_builtins(),
             &bundle.document,
             None,
-            Vec::new(),
             WorkProfile::Desktop,
         )?;
         ctx.finish_session()?;

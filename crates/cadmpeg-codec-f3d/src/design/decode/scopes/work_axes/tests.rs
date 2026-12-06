@@ -1,7 +1,42 @@
 use super::*;
 use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
 use crate::test_support::{indexed_header, lp_ascii, push_marked_reference};
-use cadmpeg_ir::features::{FeatureOperation, UnresolvedFamily};
+
+/// CADIR §3.3: each give-up states its own cause. A nonfinite scalar breaks
+/// the frame, and the adjacent form without a reading conforms to it.
+#[test]
+fn work_axis_failures_of_different_causes_stay_separate() {
+    let mut bytes = f64::NAN.to_le_bytes().to_vec();
+    bytes.extend_from_slice(&[0; 8]);
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, source) = DecodeContext::from_root_bytes(
+        &bytes,
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::service(),
+    )
+    .unwrap();
+    let mut reader = Reader::new(source, 0, bytes.len()).unwrap();
+    assert_eq!(reader.real(), ReadField::Unread);
+    reader.tail(
+        8,
+        Cause::Undecoded,
+        "WorkAxis carrier has an unreadable class tail",
+    );
+    let spans = reader
+        .failures
+        .iter()
+        .map(|failure| (failure.start, failure.end, failure.cause))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        spans,
+        [(0, 8, Cause::Unreadable), (8, 16, Cause::Undecoded)]
+    );
+    assert!(matches!(
+        reader.failures[1].error,
+        CodecError::NotImplemented(_)
+    ));
+    ctx.finish_session().unwrap();
+}
 
 #[test]
 fn work_axis_damaged_reference_counts_preserve_each_readable_prefix_occurrence() {
@@ -196,46 +231,14 @@ fn work_axis_legacy_discovery_retains_registered_siblings_and_actual_unsupported
                 panic!("axis payload")
             };
             *slot = Some(evidence);
-            let scopes = std::slice::from_ref(&scope);
-            let timelines = crate::design::test_support::synthetic_feature_timelines(scopes);
-            let projected =
-                crate::design::feature_project::project_parameter_design_with_edge_identities(
-                    &ctx,
-                    &crate::design::feature_project::ProjectInputs {
-                        scopes,
-                        timelines: &timelines,
-                        ..Default::default()
-                    },
-                )
-                .unwrap();
-            let operation = projected.features[0].evaluation.definition().operation();
+            let axis = crate::design::datum::axis::read(&ctx, &scope, &mut Vec::new()).unwrap();
             if sibling {
-                assert!(matches!(
-                    operation,
-                    FeatureOperation::Unresolved {
-                        family: UnresolvedFamily::DatumAxis
-                    }
-                ));
-                assert!(projected
-                    .projection_losses
-                    .iter()
-                    .any(|loss| loss.code.to_string()
-                        == "f3d/feature.work-axis-candidates-unresolved"));
+                assert!(axis.line.is_none());
             } else {
-                assert!(
-                    matches!(operation, FeatureOperation::DatumAxis { axis } if axis.geometry().is_some())
-                );
+                assert!(axis.line.is_some());
                 if unsupported {
-                    assert!(projected
-                        .projection_losses
-                        .iter()
-                        .any(|loss| loss.code.to_string()
-                            == "f3d/feature.work-axis-unsupported-version-legacy-layout-assumed"));
-                    let FeatureOperation::DatumAxis { axis } = operation else {
-                        panic!("axis")
-                    };
                     assert!(axis
-                        .inputs()
+                        .inputs
                         .iter()
                         .all(|input| input.role.is_none() && input.reference.is_some()));
                 }

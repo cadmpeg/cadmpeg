@@ -73,6 +73,15 @@ def Scope "Looks"
 }
 "#;
 
+fn texture_asset(texture: &cadmpeg_ir::appearance::TextureRef) -> &str {
+    match &texture.asset_guid {
+        cadmpeg_ir::appearance::TextureAssetId::Asset(id) => id.as_str(),
+        cadmpeg_ir::appearance::TextureAssetId::Guid(_) => {
+            panic!("a USD texture names a document asset")
+        }
+    }
+}
+
 fn files() -> Files {
     Files(vec![("wood.png", b"wood"), ("orm.png", b"orm")])
 }
@@ -90,7 +99,7 @@ fn textures(
             let asset = model
                 .assets
                 .iter()
-                .find(|asset| asset.id.as_str() == texture.asset_guid)
+                .find(|asset| asset.id.as_str() == texture_asset(texture))
                 .expect("the texture's asset");
             let file = match &asset.content {
                 AssetContent::External { uri } => uri.to_string(),
@@ -99,7 +108,7 @@ fn textures(
             (
                 texture.slot.clone(),
                 file,
-                texture.mapping.u_scale.get(),
+                texture.mapping.u_scale.expect("scale").get(),
                 texture
                     .mapping
                     .coordinates
@@ -157,6 +166,35 @@ fn coordinates_and_textures_are_read_and_written_back() {
 }
 
 #[test]
+fn a_mapping_that_states_nothing_writes_no_mapping_input() {
+    let mut ir = decode_with(QUAD, &files()).ir().clone();
+    for texture in &mut ir.model.appearances[0].textures {
+        let mapping = &mut texture.mapping;
+        (mapping.u_offset, mapping.v_offset) = (None, None);
+        (mapping.u_scale, mapping.v_scale) = (None, None);
+        (mapping.rotation, mapping.repeat_u, mapping.repeat_v) = (None, None, None);
+    }
+    let (written, _) = encode(&ir);
+    assert!(written.contains("UsdUVTexture"), "{written}");
+    for input in [
+        "UsdTransform2d",
+        "inputs:wrapS",
+        "inputs:wrapT",
+        "addressmode",
+        "uvtiling",
+        "uvoffset",
+    ] {
+        assert!(!written.contains(input), "{input}: {written}");
+    }
+    for texture in &mut ir.model.appearances[0].textures {
+        texture.mapping.rotation = cadmpeg_ir::scalar::Angle::new(std::f64::consts::PI);
+    }
+    let (written, _) = encode(&ir);
+    assert!(written.contains("inputs:rotation = 180"), "{written}");
+    assert!(!written.contains("inputs:translation"), "{written}");
+}
+
+#[test]
 fn a_package_embeds_the_images_of_its_textures() {
     let source = crate::usdz::package(&[
         ("root.usda", QUAD.as_bytes()),
@@ -206,7 +244,7 @@ fn textures_that_name_one_package_member_share_its_asset() {
     let asset = model
         .assets
         .iter()
-        .find(|asset| asset.id.as_str() == first.asset_guid)
+        .find(|asset| asset.id.as_str() == texture_asset(first))
         .expect("the texture's asset");
     assert!(
         matches!(&asset.content, AssetContent::Embedded { data } if data.as_bytes() == b"wood")
@@ -229,8 +267,9 @@ fn a_package_holds_the_images_that_its_asset_source_reads() {
     let write = |assets: &Files| {
         let plan = crate::UsdCodec
             .plan(
-                EncodeInput::new(first.ir(), None).with_assets(assets),
-                TargetRequest::Explicit("usdz"),
+                EncodeInput::new(first.ir(), None)
+                    .with_assets(assets)
+                    .with_target(TargetRequest::Explicit("usdz")),
             )
             .expect("plan the write");
         let mut bytes = Vec::new();

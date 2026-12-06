@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 
 use std::io::Cursor;
@@ -140,8 +139,8 @@ fn decode_classifies_and_bounds_all_standard_conic_arc_families() {
             (geometry, _) => panic!("unexpected form {form} geometry {geometry:?}"),
         }
         assert!(result.report().losses.is_empty(), "form {form}");
-        let validation = cadmpeg_ir::validate_neutral(result.ir(), Vec::new())
-            .expect("validate the neutral model");
+        let validation =
+            cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
         assert!(
             validation.is_ok(),
             "form {form}: {:#?}",
@@ -194,13 +193,15 @@ fn decode_brackets_conic_endpoint_agreement_at_the_global_resolution() {
         if decoded {
             assert!(result.report().losses.is_empty(), "{point_name}");
         } else {
-            assert_eq!(result.report().losses.len(), 2, "{point_name}");
-            assert_eq!(
-                result.report().losses[0].code,
-                IgesLossCode::GeometryNotProjected.kind(),
+            assert_eq!(result.report().losses.len(), 1, "{point_name}");
+            assert!(
+                crate::test_support::reports(
+                    &result.report().losses[0],
+                    IgesLossCode::GeometryNotProjected
+                ),
                 "{point_name}"
             );
-            crate::test_support::assert_given_up(&result.report().losses[1], ("entity", 1));
+            crate::test_support::assert_given_up(&result.report().losses[0], ("entity", 1));
         }
     }
 }
@@ -215,12 +216,12 @@ fn decode_rejects_a_conic_endpoint_at_exact_global_resolution() {
         .unwrap();
 
     assert!(result.ir().geometry.curves.is_empty());
-    assert_eq!(result.report().losses.len(), 2);
-    assert_eq!(
-        result.report().losses[0].code,
-        IgesLossCode::GeometryNotProjected.kind()
-    );
-    crate::test_support::assert_given_up(&result.report().losses[1], ("entity", 1));
+    assert_eq!(result.report().losses.len(), 1);
+    assert!(crate::test_support::reports(
+        &result.report().losses[0],
+        IgesLossCode::GeometryNotProjected
+    ));
+    crate::test_support::assert_given_up(&result.report().losses[0], ("entity", 1));
 }
 
 #[test]
@@ -236,7 +237,7 @@ fn a_given_up_conic_is_the_part_of_its_directory_entry_pair() {
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .unwrap();
 
-    let loss = &result.report().losses[1];
+    let loss = &result.report().losses[0];
     crate::test_support::assert_given_up(loss, ("entity", 1));
     assert!(
         loss.message
@@ -343,15 +344,15 @@ fn decode_applies_the_scale_relative_standard_position_gate() {
         if decoded {
             assert!(result.report().losses.is_empty());
         } else {
-            assert_eq!(result.report().losses.len(), 2);
-            assert_eq!(
-                result.report().losses[0].code,
-                IgesLossCode::GeometryNotProjected.kind()
-            );
+            assert_eq!(result.report().losses.len(), 1);
+            assert!(crate::test_support::reports(
+                &result.report().losses[0],
+                IgesLossCode::GeometryNotProjected
+            ));
             assert!(result.report().losses[0]
                 .message
                 .contains("standard position"));
-            crate::test_support::assert_given_up(&result.report().losses[1], ("entity", 1));
+            crate::test_support::assert_given_up(&result.report().losses[0], ("entity", 1));
         }
     }
 }
@@ -375,8 +376,7 @@ fn decode_canonicalizes_ellipse_arc_seam_noise() {
         Some(0.0)
     );
     assert!(result.report().losses.is_empty());
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -431,7 +431,7 @@ fn parabola_projection_preserves_common_large_coefficient_scale() {
         };
         assert_eq!(parabola.focal_distance().get(), 0.25);
         assert!(result.report().losses.is_empty());
-        assert!(cadmpeg_ir::validate_neutral(result.ir(), Vec::new())
+        assert!(cadmpeg_ir::validate_neutral(result.ir())
             .expect("validate the neutral model")
             .is_ok());
     }

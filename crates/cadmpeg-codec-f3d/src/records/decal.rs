@@ -108,6 +108,18 @@ pub(crate) enum DesignDecalScopeLayout {
     TypedExtended,
 }
 
+/// Decal source fields retained when the image definition is unavailable.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignDecalPrefix {
+    pub(crate) layout: DesignDecalScopeLayout,
+    pub(crate) asset_record_index: u32,
+    pub(crate) scope_code: u8,
+    pub(crate) target_group_record_index: u32,
+}
+
+rewrite_native_scalar!(DesignDecalPrefix);
+
 impl DesignDecalScopeLayout {
     pub(crate) const ALL: [Self; 4] = [
         Self::Compact,

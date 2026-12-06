@@ -48,6 +48,7 @@ pub(crate) struct Drive {
     pub(crate) target_velocity: Option<f64>,
     pub(crate) stiffness: Option<f64>,
     pub(crate) damping: Option<f64>,
+    /// `None` where the force is unlimited.
     pub(crate) max_force: Option<f64>,
 }
 
@@ -78,6 +79,8 @@ pub(crate) struct JointData {
     pub(crate) rotations: [[f64; 4]; 2],
     /// `X`, `Y`, or `Z`.
     pub(crate) axis: char,
+    /// The authored axis that the cone of a spherical joint is around.
+    pub(crate) cone_axis: Option<&'static str>,
     pub(crate) lower: Option<f64>,
     pub(crate) upper: Option<f64>,
     pub(crate) min_distance: Option<f64>,
@@ -85,6 +88,8 @@ pub(crate) struct JointData {
     pub(crate) enabled: bool,
     pub(crate) drives: Vec<Drive>,
     pub(crate) limits: Vec<Limit>,
+    pub(crate) real_options: Vec<(String, f64)>,
+    pub(crate) bool_options: Vec<(String, bool)>,
     /// The coupling ratio of a gear or rack-and-pinion joint: a pure ratio
     /// for a gear, degrees per length unit for a rack and pinion.
     pub(crate) ratio: Option<f64>,
@@ -118,7 +123,6 @@ const COUPLING_PROPERTIES: &[&str] = &[
     "physics:hinge1",
     "physics:hinge",
     "physics:prismatic",
-    "physics:excludeFromArticulation",
 ];
 
 /// A finite scalar, or `None` for an absent or infinite value.
@@ -128,12 +132,17 @@ fn finite(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option<f64> {
         .filter(|value| value.is_finite())
 }
 
-/// A limit bound scalar, keeping finite and infinite values for lock detection
-/// and reporting `NaN` as malformed.
-fn bound(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option<f64> {
+/// A limit bound or force limit, keeping finite and infinite values. A `NaN`
+/// value joins `unread`.
+fn bound(
+    prim: &Prim<'_>,
+    name: &str,
+    issues: &mut Issues,
+    unread: &mut Vec<String>,
+) -> Option<f64> {
     let value = vector(prim, name, 1, issues)?.first().copied()?;
     if value.is_nan() {
-        issues.malformed(prim, name, "expected a numeric bound, not NaN");
+        unread.push(format!("{name} (NaN)"));
         return None;
     }
     Some(value)
@@ -157,6 +166,7 @@ fn single_target(prim: &Prim<'_>, name: &str) -> Option<String> {
 
 /// Reads a joint prim.
 pub(crate) fn joint(prim: &Prim<'_>, kind: JointType, issues: &mut Issues) -> JointData {
+    let mut unread = Vec::new();
     let mut drives = Vec::new();
     for schema in prim.api_schemas() {
         let Some(instance) = schema.strip_prefix("PhysicsDriveAPI:") else {
@@ -170,7 +180,8 @@ pub(crate) fn joint(prim: &Prim<'_>, kind: JointType, issues: &mut Issues) -> Jo
             target_velocity: finite(prim, &name("targetVelocity"), issues),
             stiffness: finite(prim, &name("stiffness"), issues),
             damping: finite(prim, &name("damping"), issues),
-            max_force: finite(prim, &name("maxForce"), issues),
+            max_force: bound(prim, &name("maxForce"), issues, &mut unread)
+                .filter(|value| *value != f64::INFINITY),
         });
     }
     let mut limits = Vec::new();
@@ -180,12 +191,28 @@ pub(crate) fn joint(prim: &Prim<'_>, kind: JointType, issues: &mut Issues) -> Jo
         };
         limits.push(Limit {
             instance: instance.to_owned(),
-            low: bound(prim, &format!("limit:{instance}:physics:low"), issues),
-            high: bound(prim, &format!("limit:{instance}:physics:high"), issues),
+            low: bound(
+                prim,
+                &format!("limit:{instance}:physics:low"),
+                issues,
+                &mut unread,
+            ),
+            high: bound(
+                prim,
+                &format!("limit:{instance}:physics:high"),
+                issues,
+                &mut unread,
+            ),
         });
     }
     let instances: Vec<String> = drives.iter().map(|drive| drive.instance.clone()).collect();
     let coupling = matches!(kind, JointType::Gear | JointType::RackPinion);
+    let authored_axis = token(prim, "physics:axis", issues).and_then(|axis| match axis.as_str() {
+        "X" => Some("X"),
+        "Y" => Some("Y"),
+        "Z" => Some("Z"),
+        _ => None,
+    });
     let schemas = prim.api_schemas();
     let carried = |name: &str| {
         schemas.iter().any(|schema| {
@@ -193,7 +220,7 @@ pub(crate) fn joint(prim: &Prim<'_>, kind: JointType, issues: &mut Issues) -> Jo
             crate::schema::physx::find(base, instance, name).is_some()
         })
     };
-    let dropped = prim
+    let mut dropped: Vec<String> = prim
         .property_names()
         .into_iter()
         .filter(|name| {
@@ -201,7 +228,8 @@ pub(crate) fn joint(prim: &Prim<'_>, kind: JointType, issues: &mut Issues) -> Jo
                 .strip_prefix("drive:")
                 .and_then(|rest| rest.split_once(':'))
                 .is_some_and(|(instance, _)| instances.iter().any(|known| known == instance));
-            !JOINT_PROPERTIES.contains(name)
+            (!JOINT_PROPERTIES.contains(name)
+                || (name == &"physics:axis" && kind == JointType::Spherical))
                 && (!coupling || !COUPLING_PROPERTIES.contains(name))
                 && !drive
                 && name.contains("physics:")
@@ -209,6 +237,7 @@ pub(crate) fn joint(prim: &Prim<'_>, kind: JointType, issues: &mut Issues) -> Jo
         })
         .map(str::to_owned)
         .collect();
+    dropped.append(&mut unread);
     JointData {
         kind,
         bodies: [
@@ -223,10 +252,10 @@ pub(crate) fn joint(prim: &Prim<'_>, kind: JointType, issues: &mut Issues) -> Jo
             tuple(prim, "physics:localRot0", issues).unwrap_or([1.0, 0.0, 0.0, 0.0]),
             tuple(prim, "physics:localRot1", issues).unwrap_or([1.0, 0.0, 0.0, 0.0]),
         ],
-        axis: token(prim, "physics:axis", issues)
+        axis: authored_axis
             .and_then(|axis| axis.chars().next())
-            .filter(|axis| matches!(axis, 'X' | 'Y' | 'Z'))
             .unwrap_or('X'),
+        cone_axis: authored_axis.filter(|_| kind == JointType::Spherical),
         lower: finite(prim, "physics:lowerLimit", issues),
         upper: finite(prim, "physics:upperLimit", issues),
         min_distance: finite(prim, "physics:minDistance", issues).filter(|value| *value >= 0.0),
@@ -234,6 +263,24 @@ pub(crate) fn joint(prim: &Prim<'_>, kind: JointType, issues: &mut Issues) -> Jo
         enabled: boolean(prim, "physics:jointEnabled", issues).unwrap_or(true),
         drives,
         limits,
+        real_options: [
+            "physics:breakForce",
+            "physics:breakTorque",
+            "physics:coneAngle0Limit",
+            "physics:coneAngle1Limit",
+        ]
+        .into_iter()
+        .filter(|name| prim.property_names().contains(name))
+        .filter_map(|name| finite(prim, name, issues).map(|value| (name.to_owned(), value)))
+        .collect(),
+        bool_options: [
+            "physics:collisionEnabled",
+            "physics:excludeFromArticulation",
+        ]
+        .into_iter()
+        .filter(|name| prim.property_names().contains(name))
+        .filter_map(|name| boolean(prim, name, issues).map(|value| (name.to_owned(), value)))
+        .collect(),
         ratio: match kind {
             JointType::Gear => finite(prim, "physics:gearRatio", issues),
             JointType::RackPinion => finite(prim, "physics:ratio", issues),

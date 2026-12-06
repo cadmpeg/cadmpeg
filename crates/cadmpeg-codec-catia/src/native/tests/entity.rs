@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native-namespace tests over synthetic CATPart streams.
 
-#![allow(clippy::doc_markdown, clippy::unwrap_used)]
+#![allow(clippy::doc_markdown)]
 
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::serde_erase::json;
@@ -11,8 +11,6 @@ use cadmpeg_test_support::wire;
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::Annotations;
 
 use crate::test_support::test_bytes::be32;
 use crate::test_support::test_container::standard_catpart;
@@ -882,7 +880,7 @@ fn definition_chain_values_transfer_only_as_explicit_formula_inputs() {
             &DecodeOptions::default(),
         )
         .expect("decode standalone definition-chain value");
-    assert!(decoded.ir().model.parameters.is_empty());
+    assert!(decoded.ir().design.parameters.is_empty());
     assert_eq!(
         wire::coverage_count(
             decoded.report(),
@@ -921,20 +919,17 @@ fn definition_chain_values_transfer_only_as_explicit_formula_inputs() {
             },
         ),
     );
-    let mut relation_ir = CadIr::empty();
     let relation_transfer = crate::test_support::with_service_context(|ctx| {
         crate::formula::transfer_parameters(
             ctx,
-            &mut relation_ir,
             &native,
-            &mut Annotations::default(),
             &crate::decode::ModelingGraphScope::Unscoped,
         )
     })
     .expect("valid exactness fields");
     assert_eq!(relation_transfer.definition_chain_parameter_count, 1);
     assert_eq!(relation_transfer.relation_program_parameter_count, 1);
-    let [parameter] = relation_ir.model.parameters.as_slice() else {
+    let [parameter] = relation_transfer.parameters.as_slice() else {
         panic!("expected the consumed definition-chain input");
     };
     assert_eq!(parameter.name, "Parameter#1");

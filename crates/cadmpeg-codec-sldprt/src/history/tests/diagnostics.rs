@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Keywords duplicate and inferred-state diagnostics.
-#![allow(clippy::unwrap_used)]
 
 use crate::test_support::container::{make_block, outer_header};
 
@@ -8,7 +7,7 @@ use crate::test_support::container::{make_block, outer_header};
 fn duplicate_ids_retain_spans_in_diagnostics() {
     let payload = br#"<Keywords Name="Part"><Extrusion Name="A" Type="BossExtrude" id="7"/><Extrusion Name="B" Type="CutExtrude" id="7"/></Keywords>"#;
     let mut source = outer_header();
-    source.extend(make_block(0x43, "Contents/Keywords", payload));
+    source.extend(make_block(0x43, "swXmlContents/KeyWords", payload));
     let scan = crate::test_support::container::scan(&source);
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
@@ -45,10 +44,10 @@ fn duplicate_ids_retain_spans_in_diagnostics() {
 }
 
 #[test]
-fn unsaved_dependencies_carry_an_inferred_marker() {
+fn unresolved_dependencies_remain_on_the_native_record() {
     let payload = br#"<Keywords Name="Part"><Extrusion Name="Boss" Type="BossExtrude" id="9" Dependencies="7,8"/></Keywords>"#;
     let mut source = outer_header();
-    source.extend(make_block(0x43, "Contents/Keywords", payload));
+    source.extend(make_block(0x43, "swXmlContents/KeyWords", payload));
     let scan = crate::test_support::container::scan(&source);
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
@@ -62,22 +61,9 @@ fn unsaved_dependencies_carry_an_inferred_marker() {
     let histories =
         crate::history::histories(&ctx, &scan, &mut annotations, &mut losses, &mut Vec::new())
             .unwrap();
-    let projection = crate::history::project::project_feature_model(&histories).unwrap();
-    let feature = projection
-        .features
-        .iter()
-        .find(|feature| {
-            feature
-                .native_ref
-                .as_deref()
-                .is_some_and(|reference| reference.ends_with(":0"))
-        })
-        .expect("one projected feature");
+    assert_eq!(histories[0].features[0].properties["Dependencies"], "7,8");
     assert_eq!(
-        feature
-            .source_properties
-            .get("dependencies_decoded")
-            .map(String::as_str),
-        Some("false")
+        crate::history::project::incomplete_history_reference_features(&histories).unwrap(),
+        1
     );
 }

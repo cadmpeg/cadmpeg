@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use cadmpeg_test_support::{wire, EditableDecodeResult};
 
@@ -7,7 +6,13 @@ use crate::test_support::allfeatur_row;
 use crate::test_support::assert_annotation;
 use crate::test_support::build_prt;
 use crate::test_support::push_generated_scalar;
+use crate::test_support::test_design as design;
+use crate::test_support::test_design::Value;
 use crate::test_support::visibgeom_payload;
+use cadmpeg_ir::design::ids::FeatureId as IrFeatureId;
+use cadmpeg_ir::design::options::{Boolean, BooleanOp};
+use cadmpeg_ir::design::parameter::ParameterOwner;
+use cadmpeg_ir::design::selection::{PickTarget, Picked, Picks};
 use std::collections::BTreeSet;
 use std::io::Cursor;
 
@@ -53,24 +58,8 @@ fn decode_keeps_differing_complete_round_carriers_unresolved() {
     let result = CreoCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
-    let feature = result
-        .ir()
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.id.as_str() == "creo:model:feature#4")
-        .expect("round feature");
-    assert!(matches!(
-        feature.evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Fillet {
-            ref groups,
-        }) if matches!(groups.as_slice(), [cadmpeg_ir::features::edge_treatments::FilletGroup {
-            radius: cadmpeg_ir::features::edge_treatments::RadiusSpec::Unresolved {
-                form: None
-            },
-            ..
-        }])
-    ));
+    let feature = design::feature(result.ir(), 4);
+    design::assert_unread_round(feature);
 
     let mixed = build_prt(
         "c",
@@ -83,14 +72,7 @@ fn decode_keeps_differing_complete_round_carriers_unresolved() {
     let mixed = CreoCodec
         .decode(&mut Cursor::new(mixed), &DecodeOptions::default())
         .expect("decode");
-    assert!(matches!(
-        mixed.ir().model.features[0].evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Fillet {
-            ref groups,
-        }) if matches!(groups.as_slice(), [cadmpeg_ir::features::edge_treatments::FilletGroup {
-            radius: cadmpeg_ir::features::edge_treatments::RadiusSpec::Unresolved { form: None }, ..
-        }])
-    ));
+    design::assert_unread_round(&mixed.ir().design.features[0]);
 }
 
 #[test]
@@ -125,24 +107,13 @@ fn decode_transfers_strong_parents_as_ordered_dependencies() {
     let result = CreoCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
-    let feature = result
-        .ir()
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.id.as_str() == "creo:model:feature#4")
-        .expect("feature 4");
-    assert!(result.ir().model.feature_parent(&feature.id).is_none());
+    let feature = design::feature(result.ir(), 4);
+
     assert_eq!(
-        feature
-            .dependencies
-            .iter()
-            .map(cadmpeg_ir::FeatureId::as_str)
-            .collect::<Vec<_>>(),
-        vec!["creo:model:feature#1", "creo:model:feature#2"]
+        design::parents(feature),
+        ["creo:model:feature#1", "creo:model:feature#2"]
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 
@@ -178,23 +149,12 @@ fn decode_resolves_feature_dependencies_independently_of_storage_order() {
     let result = CreoCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
-    let feature = result
-        .ir()
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.id.as_str() == "creo:model:feature#4")
-        .expect("feature 4");
+    let feature = design::feature(result.ir(), 4);
     assert_eq!(
-        feature
-            .dependencies
-            .iter()
-            .map(cadmpeg_ir::FeatureId::as_str)
-            .collect::<Vec<_>>(),
-        vec!["creo:model:feature#1", "creo:model:feature#2"]
+        design::parents(feature),
+        ["creo:model:feature#1", "creo:model:feature#2"]
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 
@@ -205,23 +165,21 @@ fn decode_retains_recipe_proven_revolution_with_unresolved_operands() {
     let result = CreoCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
-    let feature = result
-        .ir()
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.id.as_str() == "creo:model:feature#40")
-        .expect("revolution feature");
+    let feature = design::feature(result.ir(), 40);
 
-    assert!(matches!(
-        feature.evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Revolve {
-            construction,
-            op: cadmpeg_ir::features::operation_settings::BooleanOp::Cut,
-        }) if construction.profile().is_none()
-            && construction.axis().is_none()
-            && construction.extent().is_none()
-    ));
+    {
+        let revolve = design::revolve(feature);
+        let settings = cadmpeg_core::serde_erase::json::to_value(&revolve.source_settings).unwrap();
+        assert_eq!(settings["creo:recipe"]["value"]["value"], "cutrevolve");
+        design::assert_unread_revolve(revolve);
+        assert!(matches!(
+            revolve.output.boolean,
+            Some(Boolean::Apply {
+                op: BooleanOp::Cut,
+                ..
+            })
+        ));
+    }
 }
 
 #[test]
@@ -231,33 +189,21 @@ fn decode_retains_recipe_proven_extrusion_with_unresolved_operands() {
     let result = CreoCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
-    let feature = result
-        .ir()
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.id.as_str() == "creo:model:feature#40")
-        .expect("extrusion feature");
+    let feature = design::feature(result.ir(), 40);
 
-    assert!(matches!(
-        feature.evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::Extrude {
-                profile: cadmpeg_ir::features::profiles::ProfileRef::Planar(
-                    cadmpeg_ir::features::profiles::PlanarProfileRef::Unresolved(_)
-                ),
-                direction: cadmpeg_ir::features::extents::ExtrudeDirection::ProfileNormal {},
-                extent: cadmpeg_ir::features::extents::ExtrudeExtent::OneSided {
-                    side: cadmpeg_ir::features::extents::ExtrudeSide {
-                        termination: cadmpeg_ir::features::extents::LinearTermination::Unresolved {},
-                        ..
-                    }
-                },
-                op: cadmpeg_ir::features::operation_settings::BooleanOp::Cut,
+    {
+        let extrude = design::extrude(feature);
+        let settings = cadmpeg_core::serde_erase::json::to_value(&extrude.source_settings).unwrap();
+        assert_eq!(settings["creo:recipe"]["value"]["value"], "cutextrude");
+        design::assert_unread_extrude(extrude);
+        assert!(matches!(
+            extrude.output.boolean,
+            Some(Boolean::Apply {
+                op: BooleanOp::Cut,
                 ..
-            }
-        )
-    ));
+            })
+        ));
+    }
 }
 
 #[test]
@@ -267,34 +213,20 @@ fn decode_recipe_supplies_reference_backed_extrusion_boolean_effect() {
     let result = CreoCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
-    let feature = result
-        .ir()
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.id.as_str() == "creo:model:feature#40")
-        .expect("reference-backed extrusion feature");
+    let feature = design::feature(result.ir(), 40);
 
     assert_eq!(feature.name.as_deref(), Some("Extrude 1 id 40"));
-    assert!(matches!(
-        feature.evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::Extrude {
-                profile: cadmpeg_ir::features::profiles::ProfileRef::Planar(
-                    cadmpeg_ir::features::profiles::PlanarProfileRef::Unresolved(_)
-                ),
-                direction: cadmpeg_ir::features::extents::ExtrudeDirection::ProfileNormal {},
-                extent: cadmpeg_ir::features::extents::ExtrudeExtent::OneSided {
-                    side: cadmpeg_ir::features::extents::ExtrudeSide {
-                        termination: cadmpeg_ir::features::extents::LinearTermination::Unresolved {},
-                        ..
-                    }
-                },
-                op: cadmpeg_ir::features::operation_settings::BooleanOp::Cut,
+    {
+        let extrude = design::extrude(feature);
+        design::assert_unread_extrude(extrude);
+        assert!(matches!(
+            extrude.output.boolean,
+            Some(Boolean::Apply {
+                op: BooleanOp::Cut,
                 ..
-            }
-        )
-    ));
+            })
+        ));
+    }
 }
 
 #[test]
@@ -435,91 +367,40 @@ fn decode_transfers_feature_dimensions_as_owned_parameters() {
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
 
-    assert_eq!(result.ir().model.parameters.len(), 3);
-    let parameter = result
-        .ir()
-        .model
-        .parameters
-        .iter()
-        .find(|parameter| parameter.name == "d917_42_1")
-        .expect("first repeated dimension");
-    let repeated = result
-        .ir()
-        .model
-        .parameters
-        .iter()
-        .find(|parameter| parameter.name == "d917_42_2")
-        .expect("second repeated dimension");
-    let relation = result
-        .ir()
-        .model
-        .parameters
-        .iter()
-        .find(|parameter| parameter.name == "result")
-        .expect("relation parameter");
-    assert_eq!(
-        parameter.owner.as_ref().unwrap().as_str(),
-        "creo:model:sketch_feature#917"
-    );
-    assert_eq!(parameter.name, "d917_42_1");
-    assert_eq!(repeated.name, "d917_42_2");
+    assert_eq!(result.ir().design.parameters.len(), 3);
+    let parameter = design::parameter(result.ir(), "d917_42_1");
+    let repeated = design::parameter(result.ir(), "d917_42_2");
+    let relation = design::parameter(result.ir(), "result");
+    let owner = ParameterOwner::Feature(IrFeatureId::mint("creo:model:feature#40").unwrap());
+    assert_eq!(parameter.owner, Some(owner.clone()));
+    assert_eq!(repeated.owner, Some(owner));
+    assert_eq!(design::name(parameter), "d917_42_1");
+    assert_eq!(design::name(repeated), "d917_42_2");
     assert_ne!(parameter.id, repeated.id);
-    assert_eq!(parameter.expression, "1");
+
+    assert_eq!(design::value(parameter), Some(Value::Angle(1.0)));
+    assert!(design::inputs(relation).is_empty());
+    assert_eq!(design::text(relation), "d42+1[deg]");
     assert_eq!(
-        parameter.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Angle(
-            cadmpeg_ir::scalar::Angle::new(1.0).unwrap()
-        ))
+        design::value(relation),
+        Some(Value::Angle(1.0 + 1.0f64.to_radians()))
     );
-    assert!(relation.dependencies.is_empty());
-    assert_eq!(relation.properties["external_dependencies"], "d42");
-    assert_eq!(
-        relation.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Angle(
-            cadmpeg_ir::scalar::Angle::new(1.0 + 1.0f64.to_radians()).unwrap()
-        ))
-    );
-    let model_feature = result
-        .ir()
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.id.as_str() == "creo:model:feature#40")
-        .expect("model feature");
-    assert!(matches!(
-        model_feature.evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Extrude {
-            profile: cadmpeg_ir::features::profiles::ProfileRef::Planar(cadmpeg_ir::features::profiles::PlanarProfileRef::Native(profile)),
-            extent: cadmpeg_ir::features::extents::ExtrudeExtent::OneSided {
-                side: cadmpeg_ir::features::extents::ExtrudeSide {
-                    termination: cadmpeg_ir::features::extents::LinearTermination::Unresolved {},
-                    ..
-                }
-            },
-            op: cadmpeg_ir::features::operation_settings::BooleanOp::Unresolved,
-            ..
-        }) if profile == "creo:featdefs:sketch#917"
-    ));
-    assert_eq!(
-        model_feature.source_properties["native_parameter.dimension_count"],
-        "2"
-    );
-    let sketch_feature = result
-        .ir()
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.id.as_str() == "creo:model:sketch_feature#917")
-        .expect("sketch feature");
-    assert_eq!(
-        (&*sketch_feature.source_content),
-        [
-            cadmpeg_ir::features::FeatureSourceContent::Parameter(parameter.id.clone()),
-            cadmpeg_ir::features::FeatureSourceContent::Parameter(repeated.id.clone()),
-        ]
-    );
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let model_feature = design::feature(result.ir(), 40);
+    {
+        let extrude = design::extrude(model_feature);
+        let Picks::Named(picks) = &extrude.profile.picks else {
+            panic!("profile names no sketch: {:?}", extrude.profile.picks);
+        };
+        assert!(matches!(
+            picks.as_slice(),
+            [Picked { target: PickTarget::Sketch(sketch), .. }]
+                if sketch.as_str() == "creo:model:sketch#917"
+        ));
+        assert_eq!(extrude.span, None);
+        assert_eq!(extrude.output.boolean, None);
+    }
+
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 
@@ -550,14 +431,14 @@ fn decode_transfers_decoded_dimensions_from_an_incomplete_table() {
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode incomplete dimension table");
 
-    assert_eq!(result.ir().model.parameters.len(), 2);
+    assert_eq!(result.ir().design.parameters.len(), 2);
+    let owner = ParameterOwner::Feature(IrFeatureId::mint("creo:model:feature#40").unwrap());
     assert!(result
         .ir()
-        .model
+        .design
         .parameters
         .iter()
-        .all(|parameter| parameter.owner.as_ref().unwrap().as_str()
-            == "creo:model:sketch_feature#917"));
+        .all(|parameter| parameter.owner.as_ref() == Some(&owner)));
     let coverage = result.report();
     assert_eq!(
         wire::coverage_count(
@@ -664,19 +545,9 @@ fn decode_retains_bounded_unresolved_dimension_value_tokens() {
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode dimensions");
 
-    let parameters = &result.ir().model.parameters;
+    let parameters = &result.ir().design.parameters;
     assert_eq!(parameters.len(), 3);
-    assert_eq!(parameters[1].properties["value_state"], "unresolved");
-    assert_eq!(
-        parameters[1].properties["value_encoding"],
-        "three_byte_placeholder"
-    );
-    assert_eq!(parameters[1].properties["value_token"], "0004a6");
-    assert_eq!(
-        parameters[2].properties["value_encoding"],
-        "four_byte_placeholder"
-    );
-    assert_eq!(parameters[2].properties["value_token"], "0104fef2");
+    assert_eq!(design::value(&parameters[1]), None);
 
     let sketches = &result.ir().native.namespace("creo").unwrap().arenas()["sketches"];
     let sketch_fields = sketches[0].fields().unwrap();
@@ -765,8 +636,7 @@ fn decode_retains_bounded_unresolved_dimension_value_tokens() {
                  scalar encodings remain unresolved",
             )
     }));
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 
@@ -819,23 +689,22 @@ fn decode_retains_dimensions_from_repeated_feature_definition_ids() {
         .iter()
         .all(|id| id.starts_with("creo:featdefs:sketch#offset:")));
 
-    assert_eq!(result.ir().model.parameters.len(), 2);
+    assert_eq!(result.ir().design.parameters.len(), 2);
     assert_ne!(
-        result.ir().model.parameters[0].id,
-        result.ir().model.parameters[1].id
+        result.ir().design.parameters[0].id,
+        result.ir().design.parameters[1].id
     );
     assert_ne!(
-        result.ir().model.parameters[0].native_ref,
-        result.ir().model.parameters[1].native_ref
+        result.ir().design.parameters[0].native_ref,
+        result.ir().design.parameters[1].native_ref
     );
-    assert!(result.ir().model.parameters.iter().all(|parameter| {
-        parameter.value
-            == Some(cadmpeg_ir::features::parameters::ParameterValue::Length(
-                cadmpeg_ir::scalar::Length::new(1.0).unwrap(),
-            ))
-    }));
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    assert!(result
+        .ir()
+        .design
+        .parameters
+        .iter()
+        .all(|parameter| { design::value(parameter) == Some(Value::Length(1.0)) }));
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 
@@ -1015,13 +884,7 @@ fn decode_promotes_unnamed_depdb_recipe_into_feature_history() {
             .decode(&mut Cursor::new(data), &DecodeOptions::default())
             .expect("decode"),
     );
-    let feature = result
-        .ir()
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.id.as_str() == "creo:model:feature#8053")
-        .expect("recipe feature");
+    let feature = design::feature(result.ir(), 8053);
     let rows = &result.ir().native.namespace("creo").unwrap().arenas()["depdb_recipe_rows"];
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].fields().unwrap()["owner_feature_id"], 8053);
@@ -1034,26 +897,10 @@ fn decode_promotes_unnamed_depdb_recipe_into_feature_history() {
         Some(scan.features.depdb_recipe_rows[0].body.len())
     );
     assert_eq!(feature.name, None);
+    assert_eq!(design::parents(feature), ["creo:model:feature#8051"]);
     assert_eq!(
-        result
-            .ir()
-            .model
-            .feature_parent(&feature.id)
-            .map(cadmpeg_ir::features::FeatureId::as_str),
-        Some("creo:model:feature#8051")
-    );
-    assert_eq!(
-        feature
-            .dependencies
-            .iter()
-            .map(cadmpeg_ir::features::FeatureId::as_str)
-            .collect::<Vec<_>>(),
-        ["creo:model:feature#8051"]
-    );
-    assert_eq!(feature.source_tag.as_deref(), Some("protextrude"));
-    assert_eq!(
-        feature.source_properties.get("recipe").map(String::as_str),
-        Some("protextrude")
+        design::extrude(feature).output.boolean,
+        Some(Boolean::NewBody)
     );
     assert_annotation(
         &result.source_fidelity().annotations,
@@ -1062,6 +909,17 @@ fn decode_promotes_unnamed_depdb_recipe_into_feature_history() {
         cadmpeg_core::decode::u64_from_index(operation.offset),
         "feature_recipe",
         Exactness::ByteExact,
+    );
+    let note = &result.source_fidelity().annotations.exactness()["creo:model:feature#8053"];
+    assert_eq!(
+        note.fields()
+            .iter()
+            .map(|(field, mark)| (field.as_str(), *mark))
+            .collect::<Vec<_>>(),
+        [(
+            "definition.operation.value.output.boolean",
+            Exactness::Inferred
+        )]
     );
 }
 
@@ -1094,12 +952,7 @@ fn decode_retains_conflicting_recipe_candidates_without_projecting_one() {
     let result = CreoCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
-    assert!(result
-        .ir()
-        .model
-        .features
-        .iter()
-        .all(|feature| feature.id.as_str() != "creo:model:feature#8053"));
+    assert!(design::find_feature(result.ir(), 8053).is_none());
     let operation_states =
         &result.ir().native.namespace("creo").unwrap().arenas()["feature_operation_states"];
     assert_eq!(operation_states.len(), 2);
@@ -1148,5 +1001,5 @@ fn decode_preserves_unowned_depdb_section_instances_with_unique_native_ids() {
     assert!(positional_ids
         .iter()
         .all(|id| id.starts_with("creo:featdefs:feature_definition#offset:")));
-    assert!(result.ir().model.features.is_empty());
+    assert!(result.ir().design.features.is_empty());
 }

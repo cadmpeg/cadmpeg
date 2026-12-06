@@ -3,7 +3,7 @@
 
 use super::fillets::{
     mirror_operand_recipe_admitted, revolve_axis_recipe_kind_admitted,
-    revolve_face_group_role_admitted,
+    revolve_face_group_role_admitted, revolve_profile_face_admitted,
 };
 use super::operand_groups::{recipe_program_operand_length, recipe_reference_frames_match};
 use super::{design_stream, push_constant_finding, Ctx};
@@ -417,7 +417,12 @@ pub(super) fn validate_face_operands<'a>(
                             Some(design::DesignFeatureFamily::Revolve) => {
                                 group.is_some_and(|group| {
                                     revolve_face_group_role_admitted(group.role())
-                                }) && revolve_axis_recipe_kind_admitted(operand.recipe_kind)
+                                        && revolve_axis_recipe_kind_admitted(operand.recipe_kind)
+                                        || revolve_profile_face_admitted(
+                                            group.role(),
+                                            operand.recipe_kind,
+                                        )
+                                })
                             }
                             Some(
                                 design::DesignFeatureFamily::RectangularPattern
@@ -586,6 +591,11 @@ pub(super) fn validate_face_operands<'a>(
                 operand.preceding_candidate_faces == expected.preceding_candidate_faces
                     && operand.changed_candidate_faces == expected.changed_candidate_faces
                     && operand.historical_support_contexts == expected.historical_support_contexts
+                    && operand.first_reference_support_contexts
+                        == expected.first_reference_support_contexts
+                    && operand.tangent_boundary_edge_slots == expected.tangent_boundary_edge_slots
+                    && operand.undetermined_continuity_edge_slots
+                        == expected.undetermined_continuity_edge_slots
             }))
             && recipe.is_some_and(|recipe| {
                 design_stream(&recipe.id) == native_stream

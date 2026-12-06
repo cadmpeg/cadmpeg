@@ -1,17 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-#![allow(clippy::unwrap_used)]
 #![allow(clippy::default_trait_access)]
 
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::patterns::PatternKind;
-use cadmpeg_ir::features::selections::DistinctMembers;
-use cadmpeg_ir::features::SketchFeatureBinding::Unresolved;
-use cadmpeg_ir::features::{
-    Feature, FeatureDefinition, FeatureId, FeatureOperation, UnresolvedFamily,
-};
 
 use cadmpeg_core::decode::ResourceDimension;
 
@@ -59,7 +50,6 @@ use crate::test_support::test_streams::two_support_charted_intersection_curve_st
 use crate::test_support::test_streams::two_support_charted_intersection_curve_stream_with_second_plane_axis;
 
 use crate::decode::build::{rmfastload_allows_terminal_lineage, topology_body_node_ids};
-use crate::decode::feature_completeness::output_free_local_body_construction;
 
 use crate::framing::node_kind::NodeKind;
 use std::{collections::BTreeSet, io::Cursor};
@@ -73,17 +63,9 @@ use cadmpeg_ir::geometry::{
     SurfaceGeometry,
 };
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::report::loss::LossCategory;
 use cadmpeg_ir::Exactness;
 
 use crate::NxCodec;
-
-fn append_design_intent_losses(
-    ir: &cadmpeg_ir::document::CadIr,
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) {
-    crate::decode::report::append_design_intent_losses(ir, losses).unwrap();
-}
 
 #[test]
 fn decode_emits_both_intersection_support_pcurves() {
@@ -102,11 +84,9 @@ fn decode_emits_both_intersection_support_pcurves() {
     assert!(context.sides()[0].pcurve.is_some());
     assert!(context.sides()[1].surface.is_some());
     assert!(context.sides()[1].pcurve.is_some());
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -139,11 +119,9 @@ fn decode_discards_serialized_support_uv_lane_that_misses_chart() {
         Some(&Point2::new(0.0, 10.0))
     );
     assert!(nurbs.control_points().iter().all(|point| point.u == 0.0));
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -192,11 +170,9 @@ fn decode_retains_uncharted_intersection_without_inventing_a_range() {
         .iter()
         .filter(|edge| edge.curve() == Some(owner))
         .all(|edge| edge.param_range().is_none()));
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -235,11 +211,9 @@ fn terminal_plane_intersection_without_a_direct_carrier_remains_unresolved() {
         .find(|edge| edge.curve() == result.ir().geometry.procedural_curve_owner(&procedural.id))
         .expect("carrying edge");
     assert_eq!(edge.param_range(), None);
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -272,11 +246,9 @@ fn terminal_cylinder_generator_without_a_direct_carrier_remains_unresolved() {
     else {
         panic!("unresolved tolerant intersection");
     };
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 
     let second_point = stream
         .windows(4)
@@ -328,11 +300,9 @@ fn terminal_cone_generator_without_a_direct_carrier_remains_unresolved() {
     else {
         panic!("unresolved tolerant intersection");
     };
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -394,11 +364,9 @@ fn terminal_sphere_and_torus_meridians_without_a_direct_carrier_remain_unresolve
             })
             .expect("carrying edge");
         assert_eq!(edge.param_range(), None);
-        assert!(
-            cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-                .expect("validate the neutral model")
-                .is_ok()
-        );
+        assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+            .expect("validate the neutral model")
+            .is_ok());
     }
 }
 
@@ -441,11 +409,9 @@ fn decode_emits_topology_when_record_xmt_uses_extended_encoding() {
     assert_eq!(result.ir().geometry.faces.len(), 1);
     assert_eq!(result.ir().geometry.edges.len(), 1);
     assert_eq!(result.ir().geometry.vertices.len(), 1);
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -565,11 +531,9 @@ fn decode_preserves_primary_bspline_surface_with_unselected_deltas() {
         json::to_value((&result.ir().geometry, &result.ir().model)).unwrap(),
         json::to_value((&baseline.ir().geometry, &baseline.ir().model)).unwrap()
     );
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -590,11 +554,9 @@ fn decode_preserves_primary_bspline_curve_with_unselected_deltas() {
         json::to_value((&result.ir().geometry, &result.ir().model)).unwrap(),
         json::to_value((&baseline.ir().geometry, &baseline.ir().model)).unwrap()
     );
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -613,11 +575,9 @@ fn decode_uses_partner_fin_vertex_for_edge_endpoint() {
         Some([0.25, 0.75])
     );
     assert_eq!(result.ir().geometry.coedges.len(), 2);
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -630,11 +590,9 @@ fn decode_resolves_forward_trimmed_curve_chain() {
         edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
         Some([0.25, 0.75])
     );
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -660,11 +618,9 @@ fn decode_retains_a_curve_when_its_trim_range_misses_edge_vertices() {
         CurveGeometry::Solved(SolvedCurveGeometry::Line(_))
     ));
     assert_eq!(edge.param_range(), None);
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -679,11 +635,9 @@ fn decode_omits_overflowing_line_trim_range() {
     let mut cur = Cursor::new(prt_with_partition(&stream));
     let result = NxCodec.decode(&mut cur, &DecodeOptions::default()).unwrap();
     assert_eq!(result.ir().geometry.edges[0].param_range(), None);
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -717,11 +671,9 @@ fn decode_tracks_extended_face_reference_shift() {
         result.ir().geometry.faces[0].surface,
         result.ir().geometry.surfaces[0].id
     );
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -765,11 +717,9 @@ fn decode_tracks_all_extended_topology_reference_shifts() {
         Some(0.1)
     );
     assert_eq!(result.ir().geometry.points[0].position().get().x, 10.0);
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -819,11 +769,9 @@ fn decode_tracks_geometry_envelope_escape_shift() {
         result.ir().geometry.curves[0].geometry,
         CurveGeometry::Solved(SolvedCurveGeometry::Line(_))
     ));
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -989,25 +937,14 @@ fn decode_retains_every_rmfastload_active_body() {
 
     assert_eq!(result.ir().geometry.bodies.len(), 2);
     assert_eq!(result.ir().geometry.faces.len(), 100);
-    assert_eq!(
-        result
-            .ir()
-            .source
-            .as_ref()
-            .and_then(|source| source.attributes.get("rmfastload_active_body_count"))
-            .map(String::as_str),
-        Some("2")
-    );
     assert!(result
         .report()
         .losses
         .iter()
         .all(|loss| !loss.message.contains("sub-body partition")));
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -1049,11 +986,9 @@ fn decode_preselection_retains_skipped_rmfastload_stream_as_unknown() {
         .unwrap()
         .iter()
         .any(|unknown| unknown.id.as_str() == "nx:container:parasolid#1"));
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -1064,34 +999,14 @@ fn decode_resolves_all_terminal_feature_bodies_without_active_selection() {
     let result = NxCodec.decode(&mut cur, &DecodeOptions::default()).unwrap();
 
     assert_eq!(result.ir().geometry.bodies.len(), 2);
-    assert_eq!(
-        result
-            .ir()
-            .source
-            .as_ref()
-            .and_then(|source| source.attributes.get("active_body_selector"))
-            .map(String::as_str),
-        Some("terminal_feature_body_lineage")
-    );
-    assert_eq!(
-        result
-            .ir()
-            .source
-            .as_ref()
-            .and_then(|source| source.attributes.get("feature_terminal_body_count"))
-            .map(String::as_str),
-        Some("2")
-    );
     assert!(result
         .report()
         .losses
         .iter()
         .all(|loss| !loss.message.contains("sub-body partition")));
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -1110,11 +1025,9 @@ fn decode_selects_active_shell_when_body_record_is_absent() {
         .losses
         .iter()
         .all(|loss| !loss.message.contains("sub-body partition")));
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -1123,11 +1036,6 @@ fn decode_keeps_bodies_when_rmfastload_overlap_is_weak() {
     let result = NxCodec.decode(&mut cur, &DecodeOptions::default()).unwrap();
 
     assert_eq!(result.ir().geometry.bodies.len(), 2);
-    assert!(result
-        .ir()
-        .source
-        .as_ref()
-        .is_none_or(|source| !source.attributes.contains_key("active_body_selector")));
     assert!(result
         .report()
         .losses
@@ -1153,8 +1061,8 @@ fn container_only_does_not_decode_bounded_object_model_records() {
     let result = NxCodec.decode(&mut cur, &opts).unwrap();
 
     assert_eq!(result.ir().entity_count(), 0);
-    assert!(result.ir().model.features.is_empty());
-    assert!(result.ir().model.sketches.is_empty());
+    assert!(result.ir().design.features.is_empty());
+    assert!(result.ir().design.sketches.is_empty());
     assert!(result
         .ir()
         .native_unknowns("nx")
@@ -1273,11 +1181,9 @@ fn decode_retains_unsupported_named_stream_payloads() {
             .iter()
             .any(|loss| loss.message.contains(name)));
     }
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -1308,11 +1214,9 @@ fn decode_typed_saved_toggle_stream_is_not_retained_as_opaque() {
         .losses
         .iter()
         .all(|loss| loss.code != crate::loss::NxLossCode::ContainerStreamOpaque.kind()));
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -1352,624 +1256,6 @@ fn container_only_retains_typed_saved_toggle_payload() {
         .losses
         .iter()
         .any(|loss| loss.code == crate::loss::NxLossCode::ContainerStreamOpaque.kind()));
-}
-
-#[test]
-fn design_intent_losses_distinguish_native_and_sketch_gaps() {
-    use cadmpeg_ir::document::CadIr;
-    use cadmpeg_ir::features::operation_settings::BooleanOp;
-    use cadmpeg_ir::features::parameters::DesignConfiguration;
-    use cadmpeg_ir::features::ConfigurationId;
-
-    let mut ir = CadIr::empty();
-    for (ordinal, kind) in ["DELETE", "DELETE"].into_iter().enumerate() {
-        ir.model.features.push(Feature {
-            product_definition: None,
-            id: FeatureId::mint(format!("test:test:feature#{ordinal}")).expect("identity grammar"),
-            ordinal: cadmpeg_core::decode::u64_from_index(ordinal),
-            name: None,
-            suppressed: None,
-            dependencies: Default::default(),
-            source_properties: Default::default(),
-            source_tag: None,
-            source_text: None,
-            source_content: Default::default(),
-
-            evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-                FeatureOperation::Native {
-                    kind: kind.into(),
-                    parameters: Default::default(),
-                },
-            )),
-            native_ref: None,
-        });
-    }
-    ir.model.features.push(Feature {
-        product_definition: None,
-        id: FeatureId::mint("test:test:feature#sketch").expect("identity grammar"),
-        ordinal: 3,
-        name: None,
-        suppressed: None,
-        dependencies: Default::default(),
-        source_properties: Default::default(),
-        source_tag: None,
-        source_text: None,
-        source_content: Default::default(),
-
-        evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-            FeatureOperation::Sketch { sketch: Unresolved },
-        )),
-        native_ref: None,
-    });
-    ir.model.features.push(Feature {
-        product_definition: None,
-        id: FeatureId::mint("test:test:feature#incomplete-delete").expect("identity grammar"),
-        ordinal: 10,
-        name: None,
-        suppressed: Some(false),
-        dependencies: Default::default(),
-        source_properties: Default::default(),
-        source_tag: None,
-        source_text: None,
-        source_content: Default::default(),
-
-        evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-            FeatureOperation::DeleteBody {
-                bodies: cadmpeg_ir::features::selections::BodySelection::Unresolved,
-                mode: cadmpeg_ir::features::operation_settings::BodyRetentionMode::DeleteSelected,
-            },
-        )),
-        native_ref: None,
-    });
-    for (ordinal, definition) in [
-        FeatureDefinition::Operation(FeatureOperation::Unresolved {
-            family: UnresolvedFamily::DatumPlane,
-        }),
-        FeatureDefinition::Operation(FeatureOperation::Unresolved {
-            family: UnresolvedFamily::DatumCoordinateSystem,
-        }),
-        FeatureDefinition::Operation(FeatureOperation::Unresolved {
-            family: UnresolvedFamily::Loft,
-        }),
-        FeatureDefinition::Operation(FeatureOperation::Unresolved {
-            family: UnresolvedFamily::FreeformSurface,
-        }),
-        FeatureDefinition::Operation(FeatureOperation::Unresolved {
-            family: UnresolvedFamily::Loft,
-        }),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        ir.model.features.push(Feature {
-            product_definition: None,
-            id: FeatureId::mint(format!("test:test:feature#unresolved-{ordinal}"))
-                .expect("identity grammar"),
-            ordinal: cadmpeg_core::decode::u64_from_index(ordinal) + 4,
-            name: None,
-            suppressed: None,
-            dependencies: Default::default(),
-            source_properties: Default::default(),
-            source_tag: None,
-            source_text: None,
-            source_content: Default::default(),
-
-            evaluation: FeatureEvaluation::from_definition(definition),
-            native_ref: None,
-        });
-    }
-    ir.model.features.push(Feature {
-        product_definition: None,
-        id: FeatureId::mint("test:test:feature#incomplete-block").expect("identity grammar"),
-        ordinal: 9,
-        name: None,
-        suppressed: None,
-        dependencies: Default::default(),
-        source_properties: Default::default(),
-        source_tag: None,
-        source_text: None,
-        source_content: Default::default(),
-
-        evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-            FeatureOperation::Block {
-                dimensions: None,
-                placement: None,
-                op: BooleanOp::Unresolved,
-            },
-        )),
-        native_ref: None,
-    });
-    ir.model.features.push(Feature {
-        product_definition: None,
-        id: FeatureId::mint("test:test:feature#incomplete-sweep").expect("identity grammar"),
-        ordinal: 11,
-        name: None,
-        suppressed: None,
-        dependencies: Default::default(),
-        source_properties: Default::default(),
-        source_tag: None,
-        source_text: None,
-        source_content: Default::default(),
-
-        evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-            FeatureOperation::Sweep {
-                shape: cadmpeg_ir::features::sweeps::SweepShape::sheet_sections(
-                    cadmpeg_ir::features::sweeps::SweepMode::Unresolved {},
-                    cadmpeg_ir::features::sweeps::SweepSection::Unresolved,
-                    Vec::new(),
-                ),
-
-                path: None,
-                path_extent: None,
-                guide_rail: None,
-                taper: None,
-
-                orientation: None,
-                transition: None,
-                transformation: None,
-                path_tangent: false,
-                linearize: false,
-                twist: None,
-                scale: None,
-                allow_multi_profile_faces: None,
-            },
-        )),
-        native_ref: None,
-    });
-    ir.model.configurations.extend([
-        DesignConfiguration {
-            id: ConfigurationId::mint("test:test:configuration#0").expect("identity grammar"),
-            ordinal: 0,
-            active: true,
-            source_index: Some(0),
-            name: Some("Model".to_string()),
-            material: None,
-            properties: Default::default(),
-            parameter_overrides: Default::default(),
-            bodies: Some(Default::default()),
-            parameter_values: Default::default(),
-            feature_states: Default::default(),
-            native_ref: None,
-        },
-        DesignConfiguration {
-            id: ConfigurationId::mint("test:test:configuration#1").expect("identity grammar"),
-            ordinal: 1,
-            active: false,
-            source_index: Some(1),
-            name: Some("Arrangement".to_string()),
-            material: None,
-            properties: Default::default(),
-            parameter_overrides: Default::default(),
-            bodies: None,
-            parameter_values: Default::default(),
-            feature_states: Default::default(),
-            native_ref: None,
-        },
-    ]);
-
-    let mut losses = Vec::new();
-    append_design_intent_losses(&ir, &mut losses);
-
-    assert_eq!(losses.len(), 7);
-    assert_eq!(losses[0].code.category(), LossCategory::DesignIntent);
-    assert!(losses[0]
-        .message
-        .contains("10 NX feature history operation"));
-    assert_eq!(losses[1].code.category(), LossCategory::DesignIntent);
-    assert!(losses[1].message.contains("2 NX arrangement(s)"));
-    assert_eq!(losses[2].code.category(), LossCategory::DesignIntent);
-    assert!(losses[2].message.contains("DELETE (2)"));
-    assert_eq!(losses[3].code.category(), LossCategory::DesignIntent);
-    assert!(losses[3].message.contains("datum coordinate system (1)"));
-    assert!(losses[3].message.contains("datum plane (1)"));
-    assert!(losses[3].message.contains("freeform surface (1)"));
-    assert!(losses[3].message.contains("loft (2)"));
-    assert_eq!(losses[4].code.category(), LossCategory::DesignIntent);
-    assert!(losses[4].message.contains("block (1)"));
-    assert!(losses[4].message.contains("sweep (1)"));
-    assert_eq!(losses[5].code.category(), LossCategory::DesignIntent);
-    assert!(losses[5].message.contains("delete body (1)"));
-    assert!(losses[5].message.contains("sketch (1)"));
-    assert_eq!(losses[6].code.category(), LossCategory::DesignIntent);
-    assert!(losses[6].message.contains("1 NX sketch history feature"));
-    assert!(losses[6].message.contains("1 have no neutral sketch graph"));
-
-    let sketch_id = cadmpeg_ir::sketches::SketchId::mint("test:test:sketch#0").unwrap();
-    ir.model.sketches.push(cadmpeg_ir::sketches::Sketch {
-        id: sketch_id.clone(),
-        name: None,
-        configuration: None,
-        visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
-            cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-            cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
-            cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-        profiles: Default::default(),
-        native_ref: None,
-    });
-    ir.model.features[2]
-        .evaluation
-        .set_definition(FeatureDefinition::Operation(FeatureOperation::Sketch {
-            sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch_id)),
-        }));
-    losses.clear();
-    append_design_intent_losses(&ir, &mut losses);
-
-    assert_eq!(losses.len(), 6);
-    assert!(losses[4].message.contains("block (1)"));
-    assert!(!losses[5].message.contains("sketch"));
-}
-
-#[test]
-fn design_intent_losses_ignore_unresolved_suppression_outside_active_closure() {
-    let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
-    let body = ir.geometry.bodies[0].id.clone();
-    ir.model.features.extend([
-        Feature {
-            product_definition: None,
-            id: FeatureId::mint("test:test:feature#active").expect("identity grammar"),
-            ordinal: 0,
-            name: Some("active".into()),
-            suppressed: Some(false),
-            dependencies: Default::default(),
-            source_properties: Default::default(),
-            source_tag: None,
-            source_text: None,
-            source_content: Default::default(),
-
-            evaluation: FeatureEvaluation::new(
-                FeatureDefinition::Operation(FeatureOperation::DatumPoint {
-                    position: FinitePoint3::new(cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0))
-                        .unwrap(),
-                    construction: None,
-                }),
-                DistinctMembers::try_from(vec![body]).unwrap(),
-            ),
-            native_ref: None,
-        },
-        Feature {
-            product_definition: None,
-            id: FeatureId::mint("test:test:feature#inactive").expect("identity grammar"),
-            ordinal: 1,
-            name: Some("inactive".into()),
-            suppressed: None,
-            dependencies: Default::default(),
-            source_properties: Default::default(),
-            source_tag: None,
-            source_text: None,
-            source_content: Default::default(),
-
-            evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-                FeatureOperation::DatumPoint {
-                    position: FinitePoint3::new(cadmpeg_ir::math::Point3::new(1.0, 0.0, 0.0))
-                        .unwrap(),
-                    construction: None,
-                },
-            )),
-            native_ref: None,
-        },
-        Feature {
-            product_definition: None,
-            id: FeatureId::mint("test:test:feature#inactive-native").expect("identity grammar"),
-            ordinal: 2,
-            name: Some("inactive-native".into()),
-            suppressed: None,
-            dependencies: Default::default(),
-            source_properties: Default::default(),
-            source_tag: None,
-            source_text: None,
-            source_content: Default::default(),
-
-            evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-                FeatureOperation::Native {
-                    kind: "DELETE".into(),
-                    parameters: Default::default(),
-                },
-            )),
-            native_ref: None,
-        },
-        Feature {
-            product_definition: None,
-            id: FeatureId::mint("test:test:feature#inactive-datum-csys").expect("identity grammar"),
-            ordinal: 3,
-            name: Some("inactive-datum-csys".into()),
-            suppressed: None,
-            dependencies: Default::default(),
-            source_properties: Default::default(),
-            source_tag: None,
-            source_text: None,
-            source_content: Default::default(),
-
-            evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-                FeatureOperation::Unresolved {
-                    family: UnresolvedFamily::DatumCoordinateSystem,
-                },
-            )),
-            native_ref: None,
-        },
-        Feature {
-            product_definition: None,
-            id: FeatureId::mint("test:test:feature#inactive-sketch").expect("identity grammar"),
-            ordinal: 4,
-            name: Some("inactive-sketch".into()),
-            suppressed: None,
-            dependencies: Default::default(),
-            source_properties: Default::default(),
-            source_tag: None,
-            source_text: None,
-            source_content: Default::default(),
-
-            evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-                FeatureOperation::Sketch { sketch: Unresolved },
-            )),
-            native_ref: None,
-        },
-    ]);
-
-    let mut losses = Vec::new();
-    append_design_intent_losses(&ir, &mut losses);
-    assert!(losses.is_empty());
-}
-
-#[test]
-fn design_intent_losses_do_not_scope_to_retained_base_feature_alone() {
-    use cadmpeg_ir::features::selections::BodySelection;
-
-    let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
-    let body = ir.geometry.bodies[0].id.clone();
-    ir.model.features.extend([
-        Feature {
-            product_definition: None,
-            id: FeatureId::mint("test:test:feature#retained-input").expect("identity grammar"),
-            ordinal: 0,
-            name: Some("Retained history input".into()),
-            suppressed: Some(false),
-            dependencies: Default::default(),
-            source_properties: Default::default(),
-            source_tag: None,
-            source_text: None,
-            source_content: Default::default(),
-
-            evaluation: FeatureEvaluation::new(
-                FeatureDefinition::Operation(FeatureOperation::BaseFeature {
-                    bodies: BodySelection::Resolved {
-                        bodies: DistinctMembers::try_from(vec![body.clone()])
-                            .expect("distinct bodies"),
-                        native: "nx:segment-body-bindings".into(),
-                    },
-                }),
-                DistinctMembers::try_from(vec![body.clone()]).unwrap(),
-            ),
-            native_ref: None,
-        },
-        Feature {
-            product_definition: None,
-            id: FeatureId::mint("test:test:feature#unresolved").expect("identity grammar"),
-            ordinal: 1,
-            name: Some("unresolved".into()),
-            suppressed: None,
-            dependencies: Default::default(),
-            source_properties: Default::default(),
-            source_tag: None,
-            source_text: None,
-            source_content: Default::default(),
-
-            evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-                FeatureOperation::Native {
-                    kind: "DELETE".into(),
-                    parameters: Default::default(),
-                },
-            )),
-            native_ref: None,
-        },
-    ]);
-
-    let mut losses = Vec::new();
-    append_design_intent_losses(&ir, &mut losses);
-
-    assert_eq!(losses.len(), 2);
-    assert!(losses[0]
-        .message
-        .contains("Suppression state remains unresolved for 1 NX feature history operation"));
-    assert!(losses[0]
-        .message
-        .contains("no admitted operation-to-state-object-to-typed-value relation is present"));
-    assert!(losses[1].message.contains("DELETE (1)"));
-}
-
-#[test]
-fn design_intent_losses_accept_output_free_local_body_operations() {
-    use cadmpeg_ir::document::CadIr;
-
-    let mut ir = CadIr::empty();
-    let mut source_properties = std::collections::BTreeMap::new();
-    source_properties.insert(
-        "primary_body_reference".to_string(),
-        "reference".to_string(),
-    );
-    ir.model.features.push(Feature {
-        product_definition: None,
-        id: FeatureId::mint("test:test:feature#local-pattern").expect("identity grammar"),
-        ordinal: 0,
-        name: Some("Pattern Geometry".into()),
-        suppressed: Some(false),
-        dependencies: Default::default(),
-        source_properties: cadmpeg_core::text::named_entries(
-            "test:test:feature#local-pattern",
-            source_properties,
-        )
-        .expect("the fixture states named properties"),
-        source_tag: Some("Pattern Geometry".into()),
-        source_text: None,
-        source_content: Default::default(),
-
-        evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-            FeatureOperation::Pattern {
-                seeds: Vec::new(),
-                pattern: PatternKind::UNRESOLVED,
-            },
-        )),
-        native_ref: None,
-    });
-
-    let mut losses = Vec::new();
-    append_design_intent_losses(&ir, &mut losses);
-
-    assert_eq!(losses.len(), 1);
-    assert!(losses[0]
-        .message
-        .contains("incomplete neutral construction fields"));
-    assert!(losses[0].message.contains("pattern (1)"));
-}
-
-#[test]
-fn design_intent_losses_accept_pattern_construction_without_body_reference() {
-    let feature = Feature {
-        product_definition: None,
-        id: FeatureId::mint("test:test:feature#pattern-construction").expect("identity grammar"),
-        ordinal: 0,
-        name: Some("Pattern Geometry".into()),
-        suppressed: Some(false),
-        dependencies: Default::default(),
-        source_properties: Default::default(),
-        source_tag: Some("Pattern Geometry".into()),
-        source_text: None,
-        source_content: Default::default(),
-
-        evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-            FeatureOperation::Pattern {
-                seeds: Vec::new(),
-                pattern: PatternKind::UNRESOLVED,
-            },
-        )),
-        native_ref: None,
-    };
-    let mut ir = cadmpeg_ir::document::CadIr::empty();
-    ir.model.features.push(feature);
-
-    let mut losses = Vec::new();
-    append_design_intent_losses(&ir, &mut losses);
-
-    assert_eq!(losses.len(), 1);
-    assert!(losses[0]
-        .message
-        .contains("incomplete neutral construction fields"));
-    assert!(losses[0].message.contains("pattern (1)"));
-
-    ir.model.features[0].source_properties.insert(
-        cadmpeg_core::nonblank_literal!("body_reference.0"),
-        "42".into(),
-    );
-    losses.clear();
-    append_design_intent_losses(&ir, &mut losses);
-    assert_eq!(losses.len(), 1);
-    assert!(losses[0]
-        .message
-        .contains("output lineage is missing, duplicated"));
-}
-
-#[test]
-fn design_intent_losses_accept_unbound_trim_surface_construction() {
-    use cadmpeg_ir::features::profiles::PathRef;
-    use cadmpeg_ir::features::selections::FaceSelection;
-    use cadmpeg_ir::features::surface_inputs::TrimRegion;
-
-    let mut ir = cadmpeg_ir::document::CadIr::empty();
-    ir.model.features.push(Feature {
-        product_definition: None,
-        id: FeatureId::mint("test:test:feature#construction-trim").expect("identity grammar"),
-        ordinal: 0,
-        name: Some("TRIMMED_SH".into()),
-        suppressed: Some(false),
-        dependencies: Default::default(),
-        source_properties: Default::default(),
-        source_tag: Some("TRIMMED_SH".into()),
-        source_text: None,
-        source_content: Default::default(),
-
-        evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-            FeatureOperation::TrimSurface {
-                faces: FaceSelection::Faces(vec![cadmpeg_ir::ids::FaceId::mint(
-                    "test:model:entity#face",
-                )
-                .expect("identity grammar")]),
-                tool: PathRef::Edges(vec![cadmpeg_ir::ids::EdgeId::mint(
-                    "test:model:entity#edge",
-                )
-                .expect("identity grammar")]),
-                keep: TrimRegion::Inside,
-            },
-        )),
-        native_ref: None,
-    });
-
-    let mut losses = Vec::new();
-    append_design_intent_losses(&ir, &mut losses);
-    assert!(losses.is_empty());
-
-    ir.model.features[0].source_properties.insert(
-        cadmpeg_core::nonblank_literal!("body_reference.0"),
-        "42".into(),
-    );
-    append_design_intent_losses(&ir, &mut losses);
-    assert_eq!(losses.len(), 1);
-    assert!(losses[0]
-        .message
-        .contains("output lineage is missing, duplicated"));
-}
-
-#[test]
-fn output_free_local_body_construction_requires_unbound_primary_body() {
-    let mut source_properties = std::collections::BTreeMap::new();
-    source_properties.insert(
-        "primary_body_reference".to_string(),
-        "reference".to_string(),
-    );
-    let mut feature = Feature {
-        product_definition: None,
-        id: FeatureId::mint("test:test:feature#local-pattern").expect("identity grammar"),
-        ordinal: 0,
-        name: Some("Pattern Geometry".into()),
-        suppressed: Some(false),
-        dependencies: Default::default(),
-        source_properties: cadmpeg_core::text::named_entries(
-            "test:test:feature#local-pattern",
-            source_properties,
-        )
-        .expect("the fixture states named properties"),
-        source_tag: Some("Pattern Geometry".into()),
-        source_text: None,
-        source_content: Default::default(),
-
-        evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-            FeatureOperation::Pattern {
-                seeds: Vec::new(),
-                pattern: PatternKind::UNRESOLVED,
-            },
-        )),
-        native_ref: None,
-    };
-
-    assert!(output_free_local_body_construction(&feature));
-
-    feature.source_properties.remove("primary_body_reference");
-    feature.source_properties.insert(
-        cadmpeg_core::nonblank_literal!("body_reference.0"),
-        "42".to_string(),
-    );
-    assert!(!output_free_local_body_construction(&feature));
-
-    feature.source_properties.insert(
-        cadmpeg_core::nonblank_literal!("primary_body_reference"),
-        "reference".to_string(),
-    );
-    feature.source_properties.insert(
-        cadmpeg_core::nonblank_literal!("primary_body_segment_use"),
-        "segment-use".to_string(),
-    );
-    assert!(!output_free_local_body_construction(&feature));
 }
 
 mod body_membership;

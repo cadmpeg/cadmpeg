@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The semantic writer omits the part stub of a quarantined record and names it.
-#![allow(clippy::unwrap_used)]
 
 use crate::IgesVersion;
 use cadmpeg_ir::codec::write::target::TargetRequest;
@@ -55,8 +54,9 @@ fn a_quarantined_record_stub_is_written_as_an_omitted_native_record() {
 
     let plan = IgesCodec
         .plan(
-            EncodeInput::new(decoded.ir(), None),
-            TargetRequest::Explicit(IgesVersion::V5_3.descriptor().id.as_str()),
+            EncodeInput::new(decoded.ir(), None).with_target(TargetRequest::Explicit(
+                IgesVersion::V5_3.descriptor().id.as_str(),
+            )),
         )
         .unwrap();
     assert!(matches!(

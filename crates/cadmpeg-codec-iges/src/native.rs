@@ -20,7 +20,7 @@ use crate::graph::{ParameterResolver, ReferenceEdge, ReferenceKind};
 use crate::parameter::{
     connect_node_layout, signal_string_layout, text_node_layout, DefaultTailCount, MacroDataError,
     OverdeclaredCount, ParameterRecord, ResolvedGroups, TextNodeLayout, Token, TokenValue,
-    TrailingPointerAnalysis,
+    TrailingPointerAnalysis, TrailingPointers,
 };
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
@@ -32,7 +32,9 @@ use std::collections::{BTreeMap, BTreeSet};
 mod annotations;
 mod fem;
 
+// resource-cap: MAX_PRODUCT_OCCURRENCES = 4
 pub(crate) const MAX_PRODUCT_OCCURRENCES: usize = 100_000;
+// resource-cap: MAX_PRODUCT_OCCURRENCE_DEPTH = 4
 pub(crate) const MAX_PRODUCT_OCCURRENCE_DEPTH: usize = 64;
 const DEFAULT_DIMENSION_DISPLAY_CHARACTER_SET: i64 = 1;
 const DEFAULT_DIMENSION_DISPLAY_WITNESS_LINE_ANGLE_RAD: f64 = std::f64::consts::FRAC_PI_2;
@@ -72,12 +74,13 @@ impl Serialize for CardId {
 
 impl Serialize for NativeCard<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        // Members follow canonical record order, `id` and then ascending keys.
         #[derive(Serialize)]
         struct Wire<'a> {
             id: CardId,
+            line_ending: NativeBytes<&'a [u8]>,
             offset: u64,
             payload: NativeBytes<&'a [u8]>,
-            line_ending: NativeBytes<&'a [u8]>,
             section: Option<Section>,
             sequence: Option<u32>,
         }
@@ -1814,33 +1817,6 @@ struct OccurrenceDefinition {
     transform: Transform,
 }
 
-struct NativeParameterRecordSlot<'a>(Option<&'a ParameterRecord>);
-
-impl Serialize for NativeParameterRecordSlot<'_> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct Wire<'a> {
-            parameter_line_start: Option<u32>,
-            parameter_line_end: Option<u32>,
-            parameter_bytes: NativeBytes<&'a [u8]>,
-            parameters: &'a [Token],
-            comment: NativeBytes<&'a [u8]>,
-        }
-        let record = self.0;
-        Wire {
-            parameter_line_start: record.map(|record| record.line_range.start),
-            parameter_line_end: record.map(|record| record.line_range.end),
-            parameter_bytes: NativeBytes::from(
-                record.map_or(&[][..], |record| record.bytes.as_slice()),
-            ),
-            parameters: record.map_or(&[], ParameterRecord::tokens),
-            comment: NativeBytes::from(record.map_or(&[][..], |record| record.comment.as_slice())),
-        }
-        .serialize(serializer)
-    }
-}
-
-#[derive(Serialize)]
 struct NativeEntity<'a> {
     id: String,
     directory_sequence: u32,
@@ -1854,19 +1830,94 @@ struct NativeEntity<'a> {
     view: Option<i64>,
     transform: i64,
     label_display: Option<i64>,
-    #[serde(flatten)]
     status: SourceStatus,
     line_weight: Option<i64>,
     color: Option<i64>,
     reserved: [NativeBytes<[u8; 8]>; 2],
     label: NativeBytes<[u8; 8]>,
     subscript: Option<i64>,
-    #[serde(flatten)]
-    parameter_record: NativeParameterRecordSlot<'a>,
+    parameter_record: Option<&'a ParameterRecord>,
     association_links: Vec<String>,
     property_links: Vec<String>,
     links: Vec<String>,
     references: Vec<ReferenceEdge>,
+}
+
+impl Serialize for NativeEntity<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        // Members follow canonical record order, `id` and then ascending keys,
+        // so the canonical writer stores the text without reordering it.
+        #[derive(Serialize)]
+        struct Wire<'a> {
+            id: &'a str,
+            association_links: &'a [String],
+            blank_status: u8,
+            color: Option<i64>,
+            comment: NativeBytes<&'a [u8]>,
+            directory_sequence: u32,
+            entity_type: i64,
+            form: i64,
+            hierarchy_status: u8,
+            label: &'a NativeBytes<[u8; 8]>,
+            label_display: Option<i64>,
+            level: Option<i64>,
+            line_font: Option<i64>,
+            line_weight: Option<i64>,
+            links: &'a [String],
+            parameter_bytes: NativeBytes<&'a [u8]>,
+            parameter_line_count: i64,
+            parameter_line_end: Option<u32>,
+            parameter_line_start: Option<u32>,
+            parameter_start: i64,
+            parameters: &'a [Token],
+            property_links: &'a [String],
+            references: &'a [ReferenceEdge],
+            reserved: &'a [NativeBytes<[u8; 8]>; 2],
+            structure: i64,
+            subordinate_status: u8,
+            subscript: Option<i64>,
+            transform: i64,
+            use_flag: u8,
+            view: Option<i64>,
+        }
+        let record = self.parameter_record;
+        let [blank_status, subordinate_status, use_flag, hierarchy_status] = self.status.codes();
+        Wire {
+            id: &self.id,
+            association_links: &self.association_links,
+            blank_status,
+            color: self.color,
+            comment: NativeBytes::from(record.map_or(&[][..], |record| record.comment.as_slice())),
+            directory_sequence: self.directory_sequence,
+            entity_type: self.entity_type,
+            form: self.form,
+            hierarchy_status,
+            label: &self.label,
+            label_display: self.label_display,
+            level: self.level,
+            line_font: self.line_font,
+            line_weight: self.line_weight,
+            links: &self.links,
+            parameter_bytes: NativeBytes::from(
+                record.map_or(&[][..], |record| record.bytes.as_slice()),
+            ),
+            parameter_line_count: self.parameter_line_count,
+            parameter_line_end: record.map(|record| record.line_range.end),
+            parameter_line_start: record.map(|record| record.line_range.start),
+            parameter_start: self.parameter_start,
+            parameters: record.map_or(&[], ParameterRecord::tokens),
+            property_links: &self.property_links,
+            references: &self.references,
+            reserved: &self.reserved,
+            structure: self.structure,
+            subordinate_status,
+            subscript: self.subscript,
+            transform: self.transform,
+            use_flag,
+            view: self.view,
+        }
+        .serialize(serializer)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -2143,7 +2194,7 @@ pub(crate) struct NativeStoreInputs<'a, 'b> {
     pub(crate) scan: &'a CardScan<'b>,
     pub(crate) directory: &'a [DirectoryEntry],
     pub(crate) parameters: &'a [ParameterRecord],
-    pub(crate) trailing_pointer_analysis: &'a BTreeMap<u32, TrailingPointerAnalysis>,
+    pub(crate) trailing: &'a TrailingPointers,
     pub(crate) structure_admitted: Option<&'a crate::entities::geometry::Projection>,
     pub(crate) sequences: &'a crate::entities::geometry::SourceSequences,
     pub(crate) boundary_vertex_derivations: &'a [BoundaryVertexDerivation],
@@ -2192,11 +2243,12 @@ pub(crate) fn store(
         scan,
         directory,
         parameters,
-        trailing_pointer_analysis,
+        trailing,
         structure_admitted,
         sequences,
         boundary_vertex_derivations,
     } = inputs;
+    let trailing_pointer_analysis = &trailing.analysis;
     ctx.charge_entities(
         cadmpeg_core::decode::u64_from_index(scan.lines.len()),
         "iges_native_entities",
@@ -2456,7 +2508,7 @@ pub(crate) fn store(
                 reserved: entry.reserved.map(NativeBytes::from),
                 label: NativeBytes::from(entry.label),
                 subscript: entry.subscript,
-                parameter_record: NativeParameterRecordSlot(parameters),
+                parameter_record: parameters,
                 association_links,
                 property_links,
                 // Populate these once, after native resolution appends all
@@ -4557,20 +4609,6 @@ pub(crate) fn store(
             })
         },
     )?;
-    let mut property_owners: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
-    for sequence in by_directory.keys() {
-        let Some(TrailingPointerAnalysis::Unambiguous(groups)) =
-            trailing_pointer_analysis.get(sequence)
-        else {
-            continue;
-        };
-        for property in groups.properties() {
-            let owners = property_owners.entry(*property).or_default();
-            if owners.last() != Some(sequence) {
-                owners.push(*sequence);
-            }
-        }
-    }
     let product_properties = collect_native_items(
         directory
             .iter()
@@ -4589,7 +4627,8 @@ pub(crate) fn store(
                     .and_then(|record| record.string(2))
                     .map(|bytes| NativeBytes::from(bytes.to_vec())),
                 owners: native_entity_ids(
-                    property_owners
+                    trailing
+                        .property_owners
                         .get(&entry.sequence)
                         .into_iter()
                         .flatten()
@@ -4924,7 +4963,8 @@ pub(crate) fn store(
             form: entry.form,
             declared_value_count: record.integer(1),
             owners: native_entity_ids(
-                property_owners
+                trailing
+                    .property_owners
                     .get(&entry.sequence)
                     .into_iter()
                     .flatten()
@@ -4943,7 +4983,8 @@ pub(crate) fn store(
             let end = record.map_or(0, |record| clamped_primary_end(entry.sequence, record));
             let count = overdeclared_counts.counted_tail(entry.sequence, record, end, 1, 3);
             let owners = native_entity_ids(
-                property_owners
+                trailing
+                    .property_owners
                     .get(&entry.sequence)
                     .into_iter()
                     .flatten()

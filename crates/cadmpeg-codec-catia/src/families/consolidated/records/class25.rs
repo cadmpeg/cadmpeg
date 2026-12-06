@@ -19,9 +19,8 @@ impl TryFrom<u16> for Class25Selector {
 
     fn try_from(value: u16) -> Result<Self, Self::Error> {
         match value {
-            0x0d87 | 0x0d86 | 0x0d85 | 0x0d84 | 0x0585 | 0x1587 | 0x1586 | 0x1585 | 0x1584 => {
-                Ok(Self(value))
-            }
+            0x0001 | 0x0003 | 0x0005 | 0x0d87 | 0x0d86 | 0x0d85 | 0x0d84 | 0x0585 | 0x1587
+            | 0x1586 | 0x1585 | 0x1584 => Ok(Self(value)),
             _ => Err("unobserved class-25 selector"),
         }
     }
@@ -39,7 +38,7 @@ pub(crate) struct Class25Operand {
     pub(crate) encoding: AllocationReferenceEncoding,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[serde(tag = "closure", rename_all = "snake_case")]
 pub(crate) enum Class25Accuracy {
     Fitted {
@@ -51,8 +50,11 @@ pub(crate) enum Class25Accuracy {
     },
 }
 
+// resource-cap: MAX_SAMPLE_PAIRS = 2
 const MAX_SAMPLE_PAIRS: usize = 32;
+// resource-cap: MAX_B_SAMPLE_PAIRS = 1
 const MAX_B_SAMPLE_PAIRS: usize = 12;
+// resource-cap: MAX_A_PAYLOAD_BYTES = 2
 const MAX_A_PAYLOAD_BYTES: usize = 1024;
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -125,7 +127,7 @@ impl TryFrom<SamplePairsWire> for Class25SamplePairs {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum Class25SourceRelation {
     Absent,
@@ -185,7 +187,13 @@ fn parse_with_limit(
     let mut view = View::over_retained(payload.get(at + 3..)?);
     let target_range = IncreasingParameterInterval::new([view.f64_le()?, view.f64_le()?])?;
     let signed = FiniteReal::new(view.f64_le()?)?;
-    let source = match selector.0 >> 8 {
+    let source_kind = match selector.0 {
+        0x0001 => 5,
+        0x0003 => 13,
+        0x0005 => 21,
+        other => other >> 8,
+    };
+    let source = match source_kind {
         5 => Class25SourceRelation::Absent,
         13 => {
             let range = IncreasingParameterInterval::new([view.f64_le()?, view.f64_le()?])?;
@@ -247,7 +255,11 @@ fn parse_with_limit(
             .contains(&parameter.get())
             .then_some(parameter)
     };
-    let sites = match selector.0 & 0xff {
+    let sites_kind = match selector.0 {
+        0x0001 | 0x0003 | 0x0005 => 0x84,
+        other => other & 0xff,
+    };
+    let sites = match sites_kind {
         0x87 => TargetSites::Absent,
         0x86 => TargetSites::Lower {
             parameter: read_site(&mut view)?,

@@ -180,7 +180,8 @@ fn point_records_supply_points() {
             })
             .unwrap(),
             endpoints: None,
-            construction: false,
+            center: None,
+            construction: None,
             outside_profile: false,
             index_basis_loss: None,
         }))
@@ -499,7 +500,7 @@ fn selector_bit_three_marks_construction() {
             let entity = read(&sample.payload, offset, &millimetres)
                 .and_then(Result::ok)
                 .expect("curve record reads");
-            assert_eq!(entity.construction, construction);
+            assert_eq!(entity.construction, Some(construction));
         }
     }
 }
@@ -698,19 +699,20 @@ fn geometry_locus_arcs_and_circles_keep_point_record_readings_with_a_loss() {
     assert!(point_record_index_basis_loss(&sample.payload, sample.line).is_none());
 }
 
+/// A framed 92-byte selector-4 line on locus `05 00 01 00` reads by
+/// point-record position whether or not a record head follows it: the four
+/// lines of a corner rectangle are such records, and only positions close
+/// the rectangle on the corners of the solid extruded from it.
 #[test]
-fn current_prefix_92_byte_selector_four_geometry_locus_line_uses_object_indices() {
+fn current_prefix_92_byte_selector_four_geometry_locus_line_uses_point_record_positions() {
     let mut sample = sample();
     sample.payload.drain(sample.line + 92..sample.line + 94);
     sample.payload[sample.line + head::LOCUS..sample.line + head::LOCUS + 4]
         .copy_from_slice(&OBJECT_INDEX_LOCUS);
-    assert!(
-        super::super::endpoints::wide_indexed_curve_endpoint_indices(&sample.payload, sample.line)
-            .is_some()
+    assert_eq!(
+        curve_form(&sample.payload, sample.line),
+        Some(CurveForm::Line { start: 1, end: 2 })
     );
-    assert!(curve_stays_unresolved(&sample.payload, sample.line));
-    assert!(geometry(&sample, sample.line).is_none());
-    assert!(point_record_index_basis_loss(&sample.payload, sample.line).is_none());
     sample.payload.truncate(sample.line + 92);
     assert_eq!(
         curve_form(&sample.payload, sample.line),

@@ -7,9 +7,9 @@ use super::identity::Located;
 use super::references::DesignClassTag;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::AssetId;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::FinitePoint3;
 use serde::{Deserialize, Serialize};
 
 pub(crate) const MESH_GUID_TYPE_GUID: &str = "A8338A26-5436-433C-8BAC-C3CF024AD595";
@@ -1096,7 +1096,7 @@ impl DesignMeshPlacement {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[serde(tag = "form", rename_all = "snake_case")]
 pub(crate) enum DesignMeshBodyWords {
     Plain { body_word: u32 },
@@ -1953,6 +1953,7 @@ impl DesignMeshCollection {
             }
         } else {
             record.frame_length() == length
+                || (body_count != 0 && record.frame_length() == length + 4)
         };
         if !valid_length {
             return Err("bodies count must match collection record length and entries".into());
