@@ -18,7 +18,7 @@ use cadmpeg_ir::ids::BodyId;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-mod graph_ops;
+pub(crate) mod graph_ops;
 
 fn merge_brep_counts(target: &mut BTreeMap<String, usize>, source: BTreeMap<String, usize>) {
     for (kind, count) in source {
@@ -49,7 +49,7 @@ pub(crate) struct Brep {
 
 impl Brep {
     /// Wrap a decoded ASM graph and derive the Fusion attribute links.
-    fn from_asm(asm: AsmBrep) -> Result<Self, CodecError> {
+    pub(crate) fn from_asm(asm: AsmBrep) -> Result<Self, CodecError> {
         let mut sketch_curve_links = Vec::new();
         let mut persistent_design_links = Vec::new();
         let mut persistent_subentity_tags = Vec::new();
@@ -217,8 +217,9 @@ pub(crate) fn decode(
 }
 
 /// Decode the record table of one stored history state of the ASM stream
-/// `stream` into the IR B-rep graph, as the model is decoded, with the
-/// `carriers` that the stream's states share.
+/// `stream` into its ASM graph, as the model is decoded, with the
+/// `carriers` that the stream's states share. Fails where
+/// [`Brep::from_asm`] fails on the graph.
 pub(crate) fn decode_state(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     records: &[Record],
@@ -226,8 +227,8 @@ pub(crate) fn decode_state(
     header: &cadmpeg_asm::kernel_header::KernelHeader,
     carriers: &cadmpeg_asm::brep::carriers::StreamCarriers<'_>,
     stream: &str,
-) -> Result<Brep, CodecError> {
-    Brep::from_asm(cadmpeg_asm::brep::decode_with_carriers(
+) -> Result<AsmBrep, CodecError> {
+    let asm = cadmpeg_asm::brep::decode_with_carriers(
         ctx,
         records,
         bytes,
@@ -235,7 +236,32 @@ pub(crate) fn decode_state(
         carriers,
         stream,
         crate::ids::ID_FORMAT,
-    )?)
+    )?;
+    check_links(&asm.attributes)?;
+    Ok(asm)
+}
+
+/// [`decode_state`] as the model decode builds the graph.
+#[cfg(test)]
+pub(crate) fn decode_state_as_model(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    records: &[Record],
+    bytes: &[u8],
+    header: &cadmpeg_asm::kernel_header::KernelHeader,
+    carriers: &cadmpeg_asm::brep::carriers::StreamCarriers<'_>,
+    stream: &str,
+) -> Result<AsmBrep, CodecError> {
+    let asm = cadmpeg_asm::brep::decode_model_with_carriers(
+        ctx,
+        records,
+        bytes,
+        Some(header),
+        carriers,
+        stream,
+        crate::ids::ID_FORMAT,
+    )?;
+    check_links(&asm.attributes)?;
+    Ok(asm)
 }
 
 /// Decode a parsed text stream ([`cadmpeg_asm::sat`]) into the IR B-rep graph.
@@ -419,6 +445,26 @@ fn attribute_family(attribute: &SourceAttribute, family: &str) -> Option<usize> 
         }
     }
     None
+}
+
+/// Whether `attribute` stores the sketch-curve link that
+/// [`Brep::from_asm`] derives from it.
+fn stores_sketch_curve_link(attribute: &SourceAttribute) -> bool {
+    attribute_family(attribute, "sketch_attrib_def")
+        .and_then(|family| sketch_link_payload(&attribute.values[family + 1..]))
+        .is_some()
+}
+
+/// Fails where [`Brep::from_asm`] fails on a graph that holds
+/// `attributes`.
+pub(crate) fn check_links<'a>(
+    attributes: impl IntoIterator<Item = &'a SourceAttribute>,
+) -> Result<(), CodecError> {
+    for attribute in attributes {
+        persistent_design_links(attribute)?;
+        persistent_subentity_tags(attribute)?;
+    }
+    Ok(())
 }
 
 fn sketch_curve_link(attribute: &SourceAttribute) -> Option<SketchCurveLink> {

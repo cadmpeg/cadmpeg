@@ -731,3 +731,132 @@ fn history_reaches_cacheless_helix_constructions_from_face_and_wire_edges() {
         ));
     }
 }
+
+fn token_record(index: usize, name: &str, tokens: Vec<Token>) -> Record {
+    Record {
+        index,
+        name: name.into(),
+        tokens: tokens.into(),
+        offset: 0,
+        len: 0,
+    }
+}
+
+/// The pcurve of record `pcurve` that a walk of `faces` decodes.
+fn walked_pcurve(
+    records: &[Record],
+    faces: &[i64],
+    pcurve: i64,
+) -> cadmpeg_ir::geometry::pcurve::PcurveGeometry {
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &[],
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::default(),
+    )
+    .expect("test decode context");
+    let by_index = records
+        .iter()
+        .map(|record| {
+            (
+                i64::try_from(record.index).expect("test value fits"),
+                record,
+            )
+        })
+        .collect::<std::collections::HashMap<_, _>>();
+    let table = nurbs::toks::SubtypeTable::from_records(records);
+    let mut carriers = Carriers::default();
+    let mut reach = Reachable {
+        faces: faces.iter().copied().collect::<HashSet<_>>(),
+        ..Reachable::default()
+    };
+    walk_reachable_topology(
+        TopologyContext {
+            ctx: &ctx,
+            by_index: &by_index,
+            token_table: &table,
+            shared: None,
+            purpose: DecodePurpose::Model,
+            format: crate::asm_format!("f3d"),
+        },
+        &mut AsmBrep::default(),
+        &mut carriers,
+        &mut reach,
+    )
+    .expect("generated topology is within resource limits");
+    carriers
+        .pcurve_geo
+        .remove(&crate::brep::PcurveRecordIndex(pcurve))
+        .expect("the shared pcurve decodes")
+}
+
+#[test]
+fn a_pcurve_reached_from_two_faces_takes_the_chart_of_the_later_face() {
+    // Faces 0 and 1 each hold one loop of one coedge; both coedges use
+    // pcurve 6. Face 1 lies on a plane whose native lengths are twice the
+    // neutral ones, so the two faces give the pcurve different poles.
+    let (pcurve, plane) = (6, 7);
+    let face = |index: usize, surface: i64| {
+        let lp = i64::try_from(index).expect("test value fits") + 2;
+        ref_record(index, "face", &[-1, -1, -1, -1, lp, -1, -1, surface])
+    };
+    let lp = |index: usize, face: i64| ref_record(index, "loop", &[-1, -1, -1, -1, face + 4, face]);
+    let coedge = |index: usize, owner: i64| {
+        let this = i64::try_from(index).expect("test value fits");
+        ref_record(
+            index,
+            "coedge",
+            &[-1, -1, -1, this, -1, -1, -1, -1, owner, pcurve],
+        )
+    };
+    let mut pcurve_tokens = vec![
+        Token::Ref(-1),
+        Token::Long(-1),
+        Token::Ref(-1),
+        Token::Long(0),
+        Token::True,
+        Token::SubtypeOpen,
+        Token::Ident("exp_par_cur".into()),
+        Token::Ident("nubs".into()),
+        Token::Long(1),
+        Token::Enum(0),
+        Token::Long(2),
+        Token::Double(0.0),
+        Token::Long(1),
+        Token::Double(1.0),
+        Token::Long(1),
+    ];
+    pcurve_tokens.extend([0.5, 0.25, 1.5, 0.75].map(Token::Double));
+    pcurve_tokens.push(Token::SubtypeClose);
+    let records = [
+        face(0, -1),
+        face(1, plane),
+        lp(2, 0),
+        lp(3, 1),
+        coedge(4, 2),
+        coedge(5, 3),
+        token_record(6, "pcurve", pcurve_tokens),
+        token_record(
+            7,
+            "plane",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Position([0.0, 0.0, 0.0]),
+                Token::Vector3([0.0, 0.0, 1.0]),
+                Token::Vector3([2.0, 0.0, 0.0]),
+                Token::False,
+                Token::False,
+                Token::False,
+                Token::False,
+                Token::False,
+            ],
+        ),
+    ];
+    let later = walked_pcurve(&records, &[1], pcurve);
+    assert_ne!(walked_pcurve(&records, &[0], pcurve), later);
+    for _ in 0..16 {
+        assert_eq!(walked_pcurve(&records, &[0, 1], pcurve), later);
+    }
+}
