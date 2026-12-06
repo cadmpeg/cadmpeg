@@ -2,16 +2,16 @@
 
 use crate::sketch::read::{frame_value, CurveUse, ReadCurve, ReadEntity, ReadSketch, SketchAxes};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::Angle;
-use cadmpeg_ir::sketches::SketchEntityId;
 use cadmpeg_ir::units::FinitePoint2;
 
 use super::*;
 
-fn sketch_id() -> cadmpeg_ir::sketches::SketchId {
-    cadmpeg_ir::sketches::SketchId::mint("test:model:sketch#islands").expect("sketch id")
+fn sketch_id() -> cadmpeg_ir::design::ids::SketchId {
+    cadmpeg_ir::design::ids::SketchId::mint("test:model:sketch#islands").expect("sketch id")
 }
 
 fn point(value: (f64, f64)) -> FinitePoint2 {
@@ -80,7 +80,8 @@ fn sketch(profiles: Vec<Vec<CurveUse>>) -> ReadSketch {
     .expect("placement");
     ReadSketch {
         id: sketch_id(),
-        owner: cadmpeg_ir::features::FeatureId::mint("test:design:feature#sketch").expect("owner"),
+        owner: cadmpeg_ir::design::ids::FeatureId::mint("test:design:feature#sketch")
+            .expect("owner"),
         name: None,
         frame: frame_value(axes.origin, axes.normal, axes.u_axis),
         axes,

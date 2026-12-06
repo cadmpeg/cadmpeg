@@ -10,7 +10,7 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::{de::Visitor, Deserializer, Serializer};
 
 /// Serializes bytes as a standard, padded base64 string.
-pub fn serialize<S>(bytes: &[u8], serializer: S) -> Result<S::Ok, S::Error>
+pub(crate) fn serialize<S>(bytes: &[u8], serializer: S) -> Result<S::Ok, S::Error>
 where
     S: Serializer,
 {
@@ -36,7 +36,7 @@ impl fmt::Display for Base64Text<'_> {
 }
 
 /// Deserializes a standard, padded base64 string into bytes.
-pub fn deserialize<'de, D>(deserializer: D) -> Result<Vec<u8>, D::Error>
+pub(crate) fn deserialize<'de, D>(deserializer: D) -> Result<Vec<u8>, D::Error>
 where
     D: Deserializer<'de>,
 {

@@ -226,7 +226,7 @@ fn seed(active_cell: bool) -> CadIr {
     ir
 }
 
-fn authored_width(ir: &mut CadIr, rename: bool) -> cadmpeg_ir::features::ParameterId {
+fn authored_width(ir: &mut CadIr, rename: bool) -> cadmpeg_ir::design::ids::ParameterId {
     let definition = ir
         .model
         .product_definitions
@@ -496,12 +496,13 @@ fn generator_updates_the_existing_test_entry_from_an_unbound_parameter_cell() {
     }
 }
 
-fn add_height(ir: &mut CadIr) -> cadmpeg_ir::features::ParameterId {
+fn add_height(ir: &mut CadIr) -> cadmpeg_ir::design::ids::ParameterId {
     use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterValue};
     use cadmpeg_ir::scalar::FiniteReal;
 
     let mut parameter = ir.design.parameters[0].clone();
-    parameter.id = cadmpeg_ir::features::ParameterId::mint("test:model:parameter#height").unwrap();
+    parameter.id =
+        cadmpeg_ir::design::ids::ParameterId::mint("test:model:parameter#height").unwrap();
     parameter.name = Some(cadmpeg_core::nonblank_literal!("Height"));
     parameter.value = FiniteReal::new(3.0).map(ParameterValue::Number);
     parameter.definition =
@@ -606,7 +607,7 @@ fn generator_writes_a_new_record_that_a_column_names() {
     let mut ir = seed(false);
     let width = authored_width(&mut ir, false);
     let mut depth = ir.design.parameters[0].clone();
-    depth.id = cadmpeg_ir::features::ParameterId::mint("test:design:parameter#depth").unwrap();
+    depth.id = cadmpeg_ir::design::ids::ParameterId::mint("test:design:parameter#depth").unwrap();
     depth.native_ref = None;
     depth.name = Some(cadmpeg_core::nonblank_literal!("Depth"));
     ir.design.parameters.push(depth.clone());

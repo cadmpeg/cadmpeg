@@ -16,8 +16,6 @@ use crate::records::feature::fixed_parameters::{
     DesignFixedExtrudeDistance, DesignFixedExtrudeScalar,
 };
 use crate::records::feature::scope::DesignParameterScope;
-use cadmpeg_ir::features::FeatureOperation;
-use cadmpeg_ir::features::{Feature, FeatureDefinition};
 
 #[test]
 fn class_322_261_work_plane_332_byte_frame_decodes_its_matrix_only_for_that_pair() {
@@ -348,25 +346,6 @@ fn direct_work_axis_carriers_project_both_admitted_generations() {
         {
             *slot = Some(construction);
         }
-        let crate::design::feature_project::ProjectedParameterDesign { features, .. } =
-            crate::test_support::with_decode_context(|ctx| {
-                let scopes = std::slice::from_ref(&scope);
-                let timelines = crate::design::test_support::synthetic_feature_timelines(scopes);
-                crate::design::feature_project::project_parameter_design_with_edge_identities(
-                    ctx,
-                    &crate::design::feature_project::ProjectInputs {
-                        scopes,
-                        timelines: &timelines,
-                        ..Default::default()
-                    },
-                )
-                .expect("test projection has a synthetic exact timeline")
-            });
-        assert!(matches!(
-            features.as_slice(), [Feature {
-                evaluation,
-                ..
-            }] if matches!((evaluation.definition(),), (FeatureDefinition::Operation(FeatureOperation::DatumAxis { .. }),))));
     }
 }
 

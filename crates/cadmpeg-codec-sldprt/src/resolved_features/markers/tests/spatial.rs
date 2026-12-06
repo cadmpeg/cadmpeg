@@ -29,7 +29,7 @@ use crate::resolved_features::markers::reference_cells;
 use crate::resolved_features::markers::relation_bindings;
 use crate::resolved_features::markers::sketch_input_entities;
 use crate::resolved_features::markers::spatial_sketches;
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::math::Point3;
 use std::collections::BTreeMap;
 
@@ -72,9 +72,9 @@ fn reference_cells_bind_reused_lane_local_tokens_to_their_declared_class() {
         feature_ref: None,
         ordinal: 0,
         offset: 100,
-        object_id: 1,
+        object_id: Some(1),
         name: "name".into(),
-        value: cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite test scalar"),
+        value: Some(cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite test scalar")),
         role: FeatureInputScalarRole::Driving,
         operands: vec![reference(143), reference(287)],
         archive_class: None,
@@ -118,9 +118,9 @@ fn reference_cells_copy_operand_identity() {
         feature_ref: None,
         ordinal: 0,
         offset: 100,
-        object_id: 1,
+        object_id: Some(1),
         name: "name".into(),
-        value: cadmpeg_ir::scalar::FiniteReal::new(1.0).unwrap(),
+        value: Some(cadmpeg_ir::scalar::FiniteReal::new(1.0).unwrap()),
         role: FeatureInputScalarRole::Driving,
         operands: vec![FeatureInputOperand {
             offset: 143,
@@ -684,9 +684,9 @@ fn relation_binding_requires_family_operand_signature() {
         feature_ref: Some("sketch".into()),
         ordinal: 0,
         offset: 20,
-        object_id: 1,
+        object_id: Some(1),
         name: "name".into(),
-        value: cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite test scalar"),
+        value: Some(cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite test scalar")),
         role: FeatureInputScalarRole::Driving,
         operands: vec![operand(kind, 0), operand(kind, 1)],
         archive_class: None,
@@ -738,9 +738,9 @@ fn relation_binding_with_ambiguous_declarations_is_withheld() {
         feature_ref: Some("sketch".into()),
         ordinal: 0,
         offset: 30,
-        object_id: 1,
+        object_id: Some(1),
         name: "name".into(),
-        value: cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite test scalar"),
+        value: Some(cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite test scalar")),
         role: FeatureInputScalarRole::Driving,
         operands: vec![operand(0), operand(1)],
         archive_class: None,
@@ -779,9 +779,9 @@ fn scoped_relation_binding_does_not_cross_feature_interval() {
         feature_ref: Some("second".into()),
         ordinal: 0,
         offset: 120,
-        object_id: 1,
+        object_id: Some(1),
         name: "name".into(),
-        value: cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite test scalar"),
+        value: Some(cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite test scalar")),
         role: FeatureInputScalarRole::Driving,
         operands: vec![operand(0), operand(1)],
         archive_class: None,
@@ -1368,10 +1368,8 @@ fn spatial_vertex_record_decodes_model_coordinates() {
     assert_eq!(
         crate::resolved_features::markers::spatial_vertex_coordinates(&payload),
         vec![
-            cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
-                1.25, -2.5, 3.75
-            ))
-            .expect("finite spatial vertex")
+            cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(1.25, -2.5, 3.75))
+                .expect("finite spatial vertex")
         ]
     );
     payload[7 + 43] = 0x1e;
@@ -1399,9 +1397,9 @@ fn reference_cells_index_classes_by_parent_and_offset() {
         feature_ref: None,
         ordinal: 0,
         offset: 100,
-        object_id: 1,
+        object_id: Some(1),
         name: "name".into(),
-        value: cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite test scalar"),
+        value: Some(cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite test scalar")),
         role: FeatureInputScalarRole::Driving,
         operands,
         archive_class: None,

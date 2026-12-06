@@ -89,8 +89,11 @@ fn finish(
     operations::project(
         ctx,
         ir,
-        &features.features,
-        &features.properties,
+        operations::Records {
+            features: &features.features,
+            patterns: &features.pattern_features,
+            properties: &features.properties,
+        },
         parameters,
         reads,
         losses,
@@ -271,6 +274,7 @@ fn project_history(
         }
         roots.push(id.clone());
         ir.design.containers.push(Container::Ordered {
+            name: None,
             id,
             kind: OrderedKind::Timeline,
             members,
@@ -291,6 +295,7 @@ fn project_history(
             .map_err(CodecError::malformed)?;
         roots.push(id.clone());
         ir.design.containers.push(Container::Unordered {
+            name: None,
             id,
             kind: UnorderedKind::Group,
             members: unplaced,

@@ -11,7 +11,6 @@ use locations::{Located, Locations};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::geometry::nurbs::NurbsError;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::pcurve::{PcurveMetadata, PcurveNurbsPoles, WeightedPole2};
@@ -38,6 +37,7 @@ use cadmpeg_ir::topology::{
 use cadmpeg_ir::transform::{Transform, Transform2};
 use cadmpeg_ir::units::NonzeroPoint2;
 use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::SourceObjectAssociation;
 
 use crate::brep::{
@@ -241,23 +241,26 @@ fn keep_first_from<T: PartialEq>(
 ) {
     let mut stated = HashMap::new();
     let mut repeated = Vec::new();
-    let mut kept = Vec::with_capacity(arena.len());
-    for (index, record) in arena.drain(..).enumerate() {
-        if index >= start {
-            match stated.get(id(&record)) {
-                Some(&first) if kept[first] == record => {
-                    repeated.push(id(&record).to_owned());
-                    continue;
-                }
-                Some(_) => {}
-                None => {
-                    stated.insert(id(&record).to_owned(), kept.len());
-                }
+    let appended = if start == 0 {
+        let records = std::mem::take(arena);
+        *arena = Vec::with_capacity(records.len());
+        records
+    } else {
+        arena.split_off(start)
+    };
+    for record in appended {
+        match stated.get(id(&record)) {
+            Some(&first) if arena[first] == record => {
+                repeated.push(id(&record).to_owned());
+                continue;
+            }
+            Some(_) => {}
+            None => {
+                stated.insert(id(&record).to_owned(), arena.len());
             }
         }
-        kept.push(record);
+        arena.push(record);
     }
-    *arena = kept;
     for id in repeated {
         losses.push(FreecadLossCode::TopologyRecordRepeated.note(format!(
             "shape payload {} lists one shape twice at one location: {id} is stated once and its later copy is not stated",
@@ -2334,7 +2337,7 @@ fn uniform_scale(transform: Transform) -> Result<cadmpeg_ir::scalar::PositiveRea
         CodecError::Malformed("B-rep location is not a finite similarity transform".into())
     })?;
     let lengths = columns.map(|column| column.norm());
-    let units = columns.map(cadmpeg_ir::features::geometry::FiniteVector3::unit_nonzero);
+    let units = columns.map(cadmpeg_ir::units::FiniteVector3::unit_nonzero);
     if lengths.iter().any(|length| {
         !length.is_finite()
             || (*length / scale.get() - 1.0).abs() > EPS_TOPOLOGY_TRANSFER_DEGENERATE

@@ -18,12 +18,12 @@ use crate::records::{
 use crate::records::{SketchInputKind, SketchInputLink, SketchRelationKind};
 use crate::resolved_features::stream_readings::SolidEdges;
 use crate::resolved_features::transforms::tests::marker;
-use cadmpeg_ir::features::{ConfigurationId, FeatureId};
+use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::ids::{PointId, VertexId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::topology::{Point as BrepPoint, Vertex};
 use std::collections::BTreeMap;
 
@@ -479,10 +479,8 @@ impl Readings {
                     let point = PointId::mint(format!("synthetic:test:id#point-{index}")).unwrap();
                     points.push(BrepPoint::new(
                         point.clone(),
-                        cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
-                            place.u, place.v, 0.0,
-                        ))
-                        .unwrap(),
+                        cadmpeg_ir::units::FinitePoint3::new(Point3::new(place.u, place.v, 0.0))
+                            .unwrap(),
                         None,
                     ));
                     vertices.push(Vertex {

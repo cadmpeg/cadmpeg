@@ -27,3 +27,24 @@ fn captured_manifest_admission_bounds_paths_and_nesting() {
         "{segment}attachments/manifest.json"
     )));
 }
+
+#[test]
+fn admitted_json_trees_are_reused_without_reparsing() {
+    use super::Bundle;
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    let bytes = crate::test_support::fixture("plate-fillet");
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+    let bundle = Bundle::open(&ctx, root).unwrap();
+    for path in [
+        "manifest.json",
+        "partstudios/studio/features.json",
+        "partstudios/studio/bodydetails/2.json",
+    ] {
+        assert!(std::ptr::eq(
+            bundle.json(path).unwrap(),
+            bundle.json(path).unwrap()
+        ));
+    }
+}

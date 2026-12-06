@@ -129,7 +129,7 @@ fn distinguishes_absent_and_malformed_shape_binder_carriers() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap()
             .definition
             .operation;
@@ -152,7 +152,7 @@ fn distinguishes_absent_and_malformed_shape_binder_carriers() {
         .design
         .features
         .iter()
-        .find(|feature| feature.name.as_deref() == Some("ShapeBind"))
+        .find(|feature| crate::test_support::of_object(feature, "ShapeBind"))
         .unwrap();
     let FeatureOperation::Stored { native_options, .. } = &shape.definition.operation else {
         panic!("shape binder")
@@ -190,7 +190,7 @@ fn distinguishes_absent_and_malformed_shape_binder_carriers() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some("SubBind"))
+            .find(|feature| crate::test_support::of_object(feature, "SubBind"))
             .unwrap();
         let FeatureOperation::Stored {
             native_options,
@@ -375,7 +375,7 @@ fn transfers_shape_and_subshape_binder_construction() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap()
     };
     let FeatureOperation::Stored {

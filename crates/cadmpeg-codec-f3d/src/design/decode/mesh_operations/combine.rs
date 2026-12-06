@@ -4,6 +4,8 @@ use crate::layout::mesh_operation_scope_prefix as prefix;
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
 
+pub(crate) const SOURCE_KIND: &str = "MeshCombine";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CombineReference<'a> {
     Null,
