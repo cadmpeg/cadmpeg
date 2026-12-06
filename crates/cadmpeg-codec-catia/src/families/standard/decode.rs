@@ -4327,6 +4327,12 @@ fn standard_limit_curve_point_parameter(
     LimitCurvePointSearch::new(curve, tolerance).map_or(Ok(None), |search| search.parameter(point))
 }
 
+/// Relative margin on the whole-curve box test. A span box lies inside the
+/// curve box, so the curve box rejects a point only when every span box would;
+/// the margin keeps rounding in the two distances from rejecting a point that
+/// a span box accepts.
+const LIMIT_CURVE_BOX_REJECT_MARGIN: f64 = 1.0e-9;
+
 /// One quintic limit curve prepared for point searches at one tolerance.
 struct LimitCurvePointSearch {
     /// Each span's controls, parameter range and control box.
@@ -4405,9 +4411,8 @@ impl LimitCurvePointSearch {
     }
 
     fn parameter(&self, point: Point3) -> Result<Option<f64>, SearchBounded> {
-        // A span box lies inside the curve box, so its distance is at least the
-        // curve box distance; the margin absorbs rounding in that comparison.
-        if box_distance(self.bounds, point) > self.tolerance * (1.0 + 1e-9) {
+        if box_distance(self.bounds, point) > self.tolerance * (1.0 + LIMIT_CURVE_BOX_REJECT_MARGIN)
+        {
             return Ok(None);
         }
         let mut parameters = Vec::new();
