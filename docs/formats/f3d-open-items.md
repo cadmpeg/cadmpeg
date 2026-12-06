@@ -1121,7 +1121,7 @@ option `2`, and side extents `[1, 0]`.
 
 ### DR-896. Fitted extents of the `HOME` camera
 
-**Question.** What rule gives the view extents `w0`, `w1` of the `HOME` camera and the scene radius at offset 426 of the `AssetSettings` record (offset 447 in the 515-byte form), and what centre does the camera use in a design with more than one result body?
+**Question.** What rule gives the view extents `w0`, `w1` of the `HOME` camera and the scene radius at offset 426 of the `AssetSettings` record (field `scene_radius` of layout record `asset_settings_v18` in the 515-byte form), and what centre does the camera use in a design with more than one result body?
 
 **Known.** `f3d.md` §3.1 "**Named views.**" and "**`AssetSettings`.**" give the camera layout, the target, the view direction `(1, -1, 1)` in a Z-up document and `(1, 1, 1)` in a Y-up document, the up direction `(0, 0, 1)` or `(0, 1, 0)` respectively, the field of view `2 atan(0.2)`, and the eye distance `2.5 max(w0, w1)`. `w0` is between 1.08 and 1.11 times the height, and `w1` between 1.07 and 1.09 times the width, of the body's bounding box projected on the view plane. The scene radius is between 1.0002 and 1.0044 times half the diagonal of that box. In a design with three result bodies, the target is not the centre of the union of the body boxes.
 
@@ -1131,7 +1131,7 @@ option `2`, and side extents `[1, 0]`.
 
 **Question.** What does the byte between the named-view slot and the lighting slot of the `AssetSettings` record state, which fields form the six-byte run that the 494-byte form stores there, and what do the two records that the long run references encode?
 
-**Known.** `f3d.md` §3.1 "**`AssetSettings` forms.**" gives the reference, slot, and separator forms. The separator byte is `0` or `1`. The decoder selects the forms by closure: one choice of unit-system reference, slot, and separator forms puts the three values `1.8` at the scene scale. Where that choice gives no two agreeing pairs of a stored form, it reads the offsets of the 494-byte form and keeps two agreeing pairs of a stored form. The long run, which type version `18` stores, closes in the same way.
+**Known.** `f3d.md` §3.1 "**`AssetSettings` forms.**" gives the reference, slot, and separator forms. The separator byte is `0` or `1`. The decoder selects the forms by closure: one choice of unit-system reference, slot, and separator forms puts the three values `1.8` at the scene scale. Where that choice gives no two agreeing pairs of a stored form, it reads the offsets of the 494-byte form and keeps two agreeing pairs of a stored form. The long run closes in the same way.
 
 **Need.** Saves that differ in one view or display setting, compared at the separator and at the two records that the long run references.
 

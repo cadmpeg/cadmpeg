@@ -16,6 +16,7 @@ use cadmpeg_ir::up_axis::UpAxis;
 use crate::bytes::{local_reference_target, TYPED_LOCAL_REFERENCE_LEN};
 use crate::container::ContainerScan;
 use crate::design::decode::sketch::IndexedRecordOffsets;
+use crate::layout::asset_settings_v18 as long_form;
 use crate::layout::base_feature_asset_settings as settings;
 use crate::loss::F3dLossCode;
 
@@ -29,7 +30,7 @@ pub(crate) const SCENE_SCALE_VALUE: [f64; 3] = [1.8; 3];
 const WIDE_SEPARATOR_LEN: usize = settings::LIGHTING - settings::NAMED_VIEWS - PLAIN_REFERENCE_LEN;
 /// Byte length of the long run between the two slots: a zero byte, a plain
 /// reference, a zero `u32`, and a second plain reference.
-const LONG_SEPARATOR_LEN: usize = 1 + PLAIN_REFERENCE_LEN + 4 + PLAIN_REFERENCE_LEN;
+const LONG_SEPARATOR_LEN: usize = long_form::LIGHTING - long_form::ZERO_E;
 /// Byte length of the widest form: a typed unit-system reference, two typed
 /// slots, and one separator byte.
 const WIDEST_FORM_LEN: usize =
@@ -131,12 +132,12 @@ fn long_separator(record: &[u8], at: usize) -> bool {
             .is_some()
     };
     record.get(at) == Some(&0)
-        && plain(1)
+        && plain(long_form::SETTINGS_REFERENCE - long_form::ZERO_E)
         && at
-            .checked_add(1 + PLAIN_REFERENCE_LEN)
+            .checked_add(long_form::ZERO_F - long_form::ZERO_E)
             .and_then(|word| View::u32_le_at(record, word))
             == Some(0)
-        && plain(1 + PLAIN_REFERENCE_LEN + 4)
+        && plain(long_form::SETTINGS_REFERENCE_B - long_form::ZERO_E)
 }
 
 /// The stored form that `pair` is.

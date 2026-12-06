@@ -56128,6 +56128,318 @@ source = "spec"
 anchor = "`base_feature_asset_settings`"
 
 [[record]]
+name = "asset_settings_v18"
+kind = "byte"
+section = "Records of a Base Feature design"
+anchor = "`asset_settings_v18`"
+size = 515
+note = "Record 0 with the long run between the named-view slot and the lighting slot, as the committed designs that register AssetSettings at type version 18 store it."
+
+[[record.field]]
+name = "header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "`asset_settings_v18`"
+
+[[record.field]]
+name = "zero_a"
+offset = 11
+type = "bytes[4]"
+value = [0, 0, 0, 0]
+source = "spec"
+anchor = "`asset_settings_v18`"
+
+[[record.field]]
+name = "key"
+offset = 15
+type = "bytes[17]"
+value = [13, 0, 0, 0, 65, 115, 115, 101, 116, 83, 101, 116, 116, 105, 110, 103, 115]
+source = "spec"
+anchor = "`asset_settings_v18`"
+
+[[record.field]]
+name = "zero_b"
+offset = 32
+type = "bytes[6]"
+value = [0, 0, 0, 0, 0, 0]
+source = "spec"
+anchor = "`asset_settings_v18`"
+
+[[record.field]]
+name = "unit_system"
+offset = 38
+type = "bytes[11]"
+source = "spec"
+anchor = "`asset_settings_v18`"
+
+[[record.field]]
+name = "word_a"
+offset = 49
+type = "u32"
+value = 2
+source = "spec"
+anchor = "`asset_settings_v18`"
+
+[[record.field]]
+name = "zero_c"
+offset = 53
+type = "bytes[5]"
+value = [0, 0, 0, 0, 0]
+source = "spec"
+anchor = "`asset_settings_v18`"
+
+[[record.field]]
+name = "view_a_extent_0"
+offset = 58
+type = "f64"
+source = "spec"
+anchor = "`asset_settings_v18`"
+
+[[record.field]]
+name = "view_a_extent_1"
+offset = 66
+type = "f64"
+source = "spec"
+anchor = "`asset_settings_v18`"
+
+[[record.field]]
+name = "view_a_eye"
+offset = 74
+type = "f64[3]"
+source = "spec"
+anchor = "`asset_settings_v18`"
+
+[[record.field]]
+name = "view_a_marker"
+offset = 98
+type = "u32"
+value = 1
+source = "spec"
+anchor = "`asset_settings_v18`"
+
+[[record.field]]
+name = "view_a_target"
+offset = 102
+type = "f64[3]"
+source = "spec"
+anchor = "`asset_settings_v18`"
+
+[[record.field]]
+name = "view_a_up"
+offset = 126
+type = "f64[3]"
+source = "spec"
+anchor = "`asset_settings_v18`"
+
+[[record.field]]
+name = "view_count"
+offset = 150
+type = "u32"
+value = 1
+source = "spec"
+anchor = "`asset_settings_v18`"
+
+[[record.field]]
+name = "view_b_extent_0"
+offset = 154
+type = "f64"
+source = "spec"
+anchor = "`asset_settings_v18`"
+
+[[record.field]]
+name = "view_b_extent_1"
+offset = 162
+type = "f64"
+source = "spec"
+anchor = "`asset_settings_v18`"
+
+[[record.field]]
+name = "view_b_eye"
+offset = 170
+type = "f64[3]"
+source = "spec"
+anchor = "`asset_settings_v18`"
+
+[[record.field]]
+name = "view_b_marker"
+offset = 194
+type = "u32"
+value = 1
+source = "spec"
+anchor = "`asset_settings_v18`"
+
+[[record.field]]
+name = "view_b_target"
+offset = 198
+type = "f64[3]"
+source = "spec"
+anchor = "`asset_settings_v18`"
+
+[[record.field]]
+name = "view_b_up"
+offset = 222
+type = "f64[3]"
+source = "spec"
+anchor = "`asset_settings_v18`"
+
+[[record.field]]
+name = "front_a"
+offset = 246
+type = "f64[3]"
+source = "spec"
+anchor = "`asset_settings_v18`"
+
+[[record.field]]
+name = "up_a"
+offset = 270
+type = "f64[3]"
+source = "spec"
+anchor = "`asset_settings_v18`"
+
+[[record.field]]
+name = "flag_a"
+offset = 294
+type = "u8"
+value = 0
+source = "spec"
+anchor = "`asset_settings_v18`"
+
+[[record.field]]
+name = "flag_b"
+offset = 295
+type = "u8"
+value = 1
+source = "spec"
+anchor = "`asset_settings_v18`"
+
+[[record.field]]
+name = "grid"
+offset = 296
+type = "f64"
+value = 1.8
+source = "spec"
+anchor = "`asset_settings_v18`"
+
+[[record.field]]
+name = "zero_d"
+offset = 304
+type = "bytes[37]"
+value = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+source = "spec"
+anchor = "`asset_settings_v18`"
+
+[[record.field]]
+name = "grid_scale"
+offset = 341
+type = "f64"
+value = 1.0
+source = "spec"
+anchor = "`asset_settings_v18`"
+
+[[record.field]]
+name = "null_slot"
+offset = 349
+type = "u8"
+value = 0
+source = "spec"
+anchor = "`asset_settings_v18`"
+
+[[record.field]]
+name = "named_views"
+offset = 350
+type = "bytes[11]"
+source = "spec"
+anchor = "`asset_settings_v18`"
+
+[[record.field]]
+name = "zero_e"
+offset = 361
+type = "u8"
+value = 0
+source = "spec"
+anchor = "`asset_settings_v18`"
+
+[[record.field]]
+name = "settings_reference"
+offset = 362
+type = "bytes[11]"
+source = "spec"
+anchor = "`asset_settings_v18`"
+
+[[record.field]]
+name = "zero_f"
+offset = 373
+type = "u32"
+value = 0
+source = "spec"
+anchor = "`asset_settings_v18`"
+
+[[record.field]]
+name = "settings_reference_b"
+offset = 377
+type = "bytes[11]"
+source = "spec"
+anchor = "`asset_settings_v18`"
+
+[[record.field]]
+name = "lighting"
+offset = 388
+type = "bytes[11]"
+source = "spec"
+anchor = "`asset_settings_v18`"
+
+[[record.field]]
+name = "scene_centre"
+offset = 399
+type = "f64[3]"
+source = "spec"
+anchor = "`asset_settings_v18`"
+
+[[record.field]]
+name = "scene_scale"
+offset = 423
+type = "f64[3]"
+source = "spec"
+anchor = "`asset_settings_v18`"
+
+[[record.field]]
+name = "scene_radius"
+offset = 447
+type = "f64"
+source = "spec"
+anchor = "`asset_settings_v18`"
+
+[[record.field]]
+name = "front_b"
+offset = 455
+type = "f64[3]"
+source = "spec"
+anchor = "`asset_settings_v18`"
+
+[[record.field]]
+name = "up_b"
+offset = 479
+type = "f64[3]"
+source = "spec"
+anchor = "`asset_settings_v18`"
+
+[[record.field]]
+name = "marker"
+offset = 503
+type = "u8"
+value = 1
+source = "spec"
+anchor = "`asset_settings_v18`"
+
+[[record.field]]
+name = "record_2"
+offset = 504
+type = "bytes[11]"
+source = "spec"
+anchor = "`asset_settings_v18`"
+
+[[record]]
 name = "base_feature_browser_entry"
 kind = "byte"
 section = "Records of a Base Feature design"

@@ -304,19 +304,35 @@ fn the_long_run_needs_three_plain_references() {
     );
     unmarked[settings::NAMED_VIEWS + PLAIN + 1 + PLAIN + 4] = 2;
     assert_eq!(read_stream(&unmarked), Some(UpAxisRead::RecordUnreadable));
+    for (at, value) in [(0, 1), (1, 2), (1 + 5, 1), (1 + PLAIN + 4 + 5, 1)] {
+        let mut run = long_run(0);
+        run[at] = value;
+        assert_eq!(
+            read_stream(&plain_form(&run)),
+            Some(UpAxisRead::RecordUnreadable),
+            "run byte {at} = {value}"
+        );
+    }
+}
+
+/// A Y-up record with three plain references and `separator` between the
+/// slots.
+fn plain_form(separator: &[u8]) -> Vec<u8> {
+    settings_form(
+        Reference::Plain,
+        Reference::Plain,
+        separator,
+        Reference::Plain,
+    )
 }
 
 #[test]
-fn the_long_run_form_is_515_bytes_with_its_second_pair_at_455() {
-    let bytes = settings_form(
-        Reference::Plain,
-        Reference::Plain,
-        &long_run(0),
-        Reference::Plain,
-    );
-    assert_eq!(bytes.len(), 515);
+fn the_long_run_form_has_the_offsets_of_its_layout_record() {
+    use crate::layout::asset_settings_v18 as long_form;
+    let bytes = plain_form(&long_run(0));
+    assert_eq!(bytes.len(), long_form::LEN);
     let mut second = bytes;
-    second[455 + 8..455 + 16].copy_from_slice(&0.5f64.to_le_bytes());
+    second[long_form::FRONT_B + 8..long_form::FRONT_B + 16].copy_from_slice(&0.5f64.to_le_bytes());
     assert_eq!(
         read_stream(&second),
         Some(UpAxisRead::Unrecognized {
