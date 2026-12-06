@@ -2,10 +2,10 @@
 
 use std::io::Cursor;
 
+use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::{
     DefiningRole, EntityDefinition, Operand, PlanarCurve, SketchRelation,
 };
-use cadmpeg_ir::sketches::SketchEntityId;
 use cadmpeg_ir::{Codec, DecodeOptions, DecodeResult};
 
 use crate::test_support::test_archive::{archive, assert_valid_document};
