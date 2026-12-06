@@ -39,6 +39,7 @@ use cadmpeg_ir::topology::{
 };
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::Exactness;
+use cadmpeg_parasolid::records::PrimaryRecords;
 
 use super::attrib;
 use super::blend::BlendSupportRef;
@@ -1564,6 +1565,7 @@ fn closed_edge_start(
     let [low, high] = carrier
         .parameter_range
         .map_or(domain, cadmpeg_ir::units::FiniteVector::get);
+    let [low, high] = [low.min(high), low.max(high)];
     if carrier.parameter_range.is_some() {
         let full = match geometry {
             SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_) => {
@@ -2123,11 +2125,15 @@ fn attach_surface_curve(
             breaks,
         )?;
         let (geometry, note, exactness) = match fitted {
-            Some(fitted) => (
-                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(fitted)),
-                fitted_note,
-                Exactness::Derived,
-            ),
+            Some(fitted) => {
+                out.approximations
+                    .surface_curve(super::fit::FIT_TOLERANCE_MM);
+                (
+                    CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(fitted)),
+                    fitted_note,
+                    Exactness::Derived,
+                )
+            }
             None => (
                 CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
                 "unknown_curve",
@@ -2715,7 +2721,37 @@ pub(crate) fn decode_bodies_with_solves(
     stream: &cadmpeg_ir::StreamName,
     solves: Option<&ReplaySolves>,
 ) -> Result<Brep, cadmpeg_core::CodecError> {
-    let mut site = scan_site(ctx, bodies)?;
+    decode_site(ctx, bodies, None, stream, solves)
+}
+
+/// Decode one partition transmit, the stream of `records`, a node sequence
+/// that reaches its terminator.
+pub(crate) fn decode_records_with_solves(
+    ctx: &DecodeContext<'_>,
+    records: &PrimaryRecords<'_>,
+    header: &StreamHeader,
+    stream: &cadmpeg_ir::StreamName,
+    solves: Option<&ReplaySolves>,
+) -> Result<Brep, cadmpeg_core::CodecError> {
+    decode_site(
+        ctx,
+        &[(records.source(), header)],
+        Some(records),
+        stream,
+        solves,
+    )
+}
+
+/// Decode the streams of one site. `sequence` is the node sequence of the
+/// only stream, where the caller has read it.
+fn decode_site(
+    ctx: &DecodeContext<'_>,
+    bodies: &[(&[u8], &StreamHeader)],
+    sequence: Option<&PrimaryRecords<'_>>,
+    stream: &cadmpeg_ir::StreamName,
+    solves: Option<&ReplaySolves>,
+) -> Result<Brep, cadmpeg_core::CodecError> {
+    let mut site = scan_site(ctx, bodies, sequence)?;
     let mut decoded = decode_graph(
         ctx,
         &mut site.carriers,
@@ -2746,11 +2782,14 @@ struct SiteState {
     typed_facts: typed::Facts,
 }
 
-/// Read the streams of one site into one record state.
+/// Read the streams of one site into one record state. `sequence` is the
+/// node sequence of the only stream, where the caller has read it.
 fn scan_site(
     ctx: &DecodeContext<'_>,
     bodies: &[(&[u8], &StreamHeader)],
+    sequence: Option<&PrimaryRecords<'_>>,
 ) -> Result<SiteState, cadmpeg_core::CodecError> {
+    debug_assert!(sequence.is_none() || bodies.len() == 1);
     let mut carriers = CarrierIndex::default();
     let mut tables = topology::Tables::default();
     let mut facts = entity::Facts::default();
@@ -2796,50 +2835,51 @@ fn scan_site(
     for (((payload, header), stream), deltas) in
         ordered.iter().zip(&entity_streams).zip(&deltas_records)
     {
-        let primary = (!stream.prefixed)
-            .then(|| topology::nodes::sequence(payload))
-            .flatten();
-        if primary
-            .as_ref()
-            .is_some_and(|records| records.is_terminated() && records.records().is_empty())
+        let parsed;
+        let primary = if stream.prefixed {
+            None
+        } else if let Some(records) = sequence {
+            Some(records)
+        } else {
+            parsed = topology::nodes::sequence(payload);
+            parsed.as_ref()
+        };
+        if primary.is_some_and(|records| records.is_terminated() && records.records().is_empty())
             && empty_backward_partition(&entity_streams, &deltas_records)
         {
             return Ok(SiteState::default());
         }
         let node_stream = primary.and_then(|records| {
-            mesh_bodies.extend(super::mesh::bodies(&records));
-            let tables = topology::nodes::tables(&records, payload, header.body_offset)?;
+            mesh_bodies.extend(super::mesh::bodies(records));
+            let tables = topology::nodes::tables(records, payload, header.body_offset)?;
             let mut lane_refusals = Vec::new();
             let splines =
-                super::spline::nodes::carriers(&records, header.body_offset, &mut lane_refusals);
+                super::spline::nodes::carriers(records, header.body_offset, &mut lane_refusals);
             if splines.is_none() {
                 lane_refusals.clear();
             }
             let analytic =
-                super::carrier_nodes::analytic(&records, header.body_offset, &mut lane_refusals);
+                super::carrier_nodes::analytic(records, header.body_offset, &mut lane_refusals);
             let sp_curves = splines.as_ref().and_then(|splines| {
-                super::sp_curve::from_nodes(&records, header.body_offset, &splines.pcurves)
+                super::sp_curve::from_nodes(records, header.body_offset, &splines.pcurves)
             });
             Some((
-                typed::nodes::facts(&records, header.body_offset)?,
+                typed::nodes::facts(records, header.body_offset)?,
                 (
-                    attrib::Records::from_nodes(&records),
-                    entity::NodeEntities::from_nodes(&records, header.body_offset),
+                    attrib::Records::from_nodes(records),
+                    entity::NodeEntities::from_nodes(records, header.body_offset),
                 ),
                 (
                     tables,
                     Some(NodeCarriers {
                         analytic,
                         splines,
-                        offsets: super::offset::from_nodes(&records, header.body_offset),
-                        blends: super::blend::from_nodes(&records, header.body_offset),
-                        sweeps: super::sweep::from_nodes(&records, header.body_offset),
+                        offsets: super::offset::from_nodes(records, header.body_offset),
+                        blends: super::blend::from_nodes(records, header.body_offset),
+                        sweeps: super::sweep::from_nodes(records, header.body_offset),
                         sp_curves,
-                        bounded: super::subset::from_nodes(&records, header.body_offset),
-                        intersections: super::intersection::from_nodes(
-                            &records,
-                            header.body_offset,
-                        ),
+                        bounded: super::subset::from_nodes(records, header.body_offset),
+                        intersections: super::intersection::from_nodes(records, header.body_offset),
                         lane_refusals,
                     }),
                 ),
@@ -5008,6 +5048,7 @@ fn decode_graph_inner(
                                     [first, second],
                                     blend.signed_radius,
                                     &vertices,
+                                    &carriers.solved_spines,
                                 )? {
                                     Ok(fit) => Some(blend_surface::BlendCache {
                                         surface: fit.surface,
@@ -5038,7 +5079,8 @@ fn decode_graph_inner(
                                 Some(mut cache) => {
                                     let branch = blend.signed_radius.abs()
                                         * BLEND_VERTEX_MISS_RADIUS_FRACTION;
-                                    match blend_surface::vertex_miss(
+                                    match ReplaySolves::vertex_miss(
+                                        solves,
                                         ctx,
                                         &cache,
                                         &spine.carrier().geometry,
@@ -5079,10 +5121,12 @@ fn decode_graph_inner(
                             if ReplaySolves::covers(solves, ctx, cache, spine, &boundary, allowed)?
                                 == Some(false)
                             {
-                                let vertex = blend_surface::vertex_miss(ctx, cache, spine, &vertices)?
-                                    .unwrap_or(0.0);
-                                let edge = blend_surface::vertex_miss(ctx, cache, spine, &boundary)?
-                                    .unwrap_or(0.0);
+                                let vertex =
+                                    ReplaySolves::vertex_miss(solves, ctx, cache, spine, &vertices)?
+                                        .unwrap_or(0.0);
+                                let edge =
+                                    ReplaySolves::vertex_miss(solves, ctx, cache, spine, &boundary)?
+                                        .unwrap_or(0.0);
                                 let (miss, at) = if vertex >= edge {
                                     (vertex, "a face vertex")
                                 } else {
@@ -11865,3 +11909,6 @@ mod approximation_loss_tests;
 
 #[cfg(test)]
 mod spherical_meridian_tests;
+
+#[cfg(test)]
+mod ring_admission_tests;

@@ -15,6 +15,8 @@ use crate::loss::AlibreLossCode;
 pub(crate) const SAB_STREAM: &str = "SAB_DATA";
 /// Stream holding the Alibre feature model as STEP text.
 pub(crate) const STEP_STREAM: &str = "STEP_DATA";
+/// The stream of the names of the faces and the topology signatures.
+pub(crate) const AUTOGRAPH_STREAM: &str = "AUTOGRAPH_DATA";
 const PROPERTIES_STREAM: &str = "PROP_DATA";
 const VERSION_STREAM: &str = "VERSION";
 
@@ -78,7 +80,9 @@ impl<'a> AlibreContainer<'a> {
                 CompoundEntry::Storage(_) => None,
             })
             .filter(|name| {
-                !name.eq_ignore_ascii_case(SAB_STREAM) && !name.eq_ignore_ascii_case(STEP_STREAM)
+                [SAB_STREAM, STEP_STREAM, AUTOGRAPH_STREAM]
+                    .iter()
+                    .all(|read| !name.eq_ignore_ascii_case(read))
             })
             .collect();
         (!names.is_empty()).then(|| {

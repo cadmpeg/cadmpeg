@@ -241,23 +241,26 @@ fn keep_first_from<T: PartialEq>(
 ) {
     let mut stated = HashMap::new();
     let mut repeated = Vec::new();
-    let mut kept = Vec::with_capacity(arena.len());
-    for (index, record) in arena.drain(..).enumerate() {
-        if index >= start {
-            match stated.get(id(&record)) {
-                Some(&first) if kept[first] == record => {
-                    repeated.push(id(&record).to_owned());
-                    continue;
-                }
-                Some(_) => {}
-                None => {
-                    stated.insert(id(&record).to_owned(), kept.len());
-                }
+    let appended = if start == 0 {
+        let records = std::mem::take(arena);
+        *arena = Vec::with_capacity(records.len());
+        records
+    } else {
+        arena.split_off(start)
+    };
+    for record in appended {
+        match stated.get(id(&record)) {
+            Some(&first) if arena[first] == record => {
+                repeated.push(id(&record).to_owned());
+                continue;
+            }
+            Some(_) => {}
+            None => {
+                stated.insert(id(&record).to_owned(), arena.len());
             }
         }
-        kept.push(record);
+        arena.push(record);
     }
-    *arena = kept;
     for id in repeated {
         losses.push(FreecadLossCode::TopologyRecordRepeated.note(format!(
             "shape payload {} lists one shape twice at one location: {id} is stated once and its later copy is not stated",
