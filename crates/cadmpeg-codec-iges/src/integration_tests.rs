@@ -53,6 +53,7 @@ use crate::test_support::test_surface_fixtures::{
 
 mod global_attributes;
 mod measured_geometry;
+mod shell_groups;
 mod truncated_fixed_ascii;
 
 fn assert_valid(result: &EditableDecodeResult) {
