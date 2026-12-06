@@ -17,7 +17,7 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
-use cadmpeg_ir::design::options::NativeOptions;
+use cadmpeg_ir::design::options::{BodyForm, NativeOptions};
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
@@ -524,6 +524,11 @@ pub(super) fn project(
                     ..
                 }),
             ) => source.states(operation, *control),
+            (Ok((FeatureOperation::Revolve(revolve), _)), Some(legacy))
+                if OnshapeLossCode::HistoryNotSupported.matches(&legacy.note) =>
+            {
+                matches!(revolve.output.body, Some(BodyForm::Sheet))
+            }
             _ => false,
         };
         if let Some(legacy) = legacy.filter(|_| !restated) {

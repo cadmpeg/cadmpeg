@@ -915,7 +915,13 @@ fn studio_in(
                     let note = report.notes.pop();
                     if !matches!(
                         feature.get("featureType").and_then(Value::as_str),
-                        Some("offsetSurface" | "extendSurface")
+                        Some(
+                            "offsetSurface"
+                                | "extendSurface"
+                                | "fill"
+                                | "boundarySurface"
+                                | "ruledSurface"
+                        )
                     ) {
                         legacy = note.map(|note| design::Legacy { note, cause });
                     }

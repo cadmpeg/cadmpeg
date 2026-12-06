@@ -80,7 +80,17 @@ fn surface_network_and_ruled_controls_keep_native_parameters_with_named_loss() {
             ]),
         ));
         let op = review::design_operation(result.ir(), "Corner round");
-        assert_eq!(op["kind"], "native");
+        if kind == "fill" {
+            assert_eq!(op["kind"], "unresolved");
+            assert_eq!(op["value"]["family"], "patch");
+        } else {
+            assert_eq!(op["kind"], "native");
+        }
+        assert!(!result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code.to_string() == "onshape/history.not-supported"));
         assert!(result
             .report()
             .losses
@@ -115,6 +125,11 @@ fn full_surface_revolve_keeps_sheet_output() {
     let op = review::design_operation(result.ir(), "Ring");
     assert_eq!(op["kind"], "revolve");
     assert_eq!(op["value"]["output"]["body"]["kind"], "sheet");
+    assert!(!result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.to_string() == "onshape/history.not-supported"));
     review::validate(result);
 }
 

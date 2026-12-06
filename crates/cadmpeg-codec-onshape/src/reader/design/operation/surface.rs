@@ -129,7 +129,7 @@ pub(super) fn native(source: &Source<'_>) -> Fallback {
         _ => OnshapeLossCode::RuledFrameUnsupported,
     };
     Fallback {
-        operation: super::native(source, source.stored()),
+        operation: super::family_operation(source, source.kind().and_then(super::family)),
         refusal: Some(Box::new((reason.into(), code))),
     }
 }
