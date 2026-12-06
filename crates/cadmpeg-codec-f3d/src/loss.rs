@@ -720,6 +720,7 @@ pub(crate) enum F3dLossCode {
     FeatureScaleMatrixWordAssumed,
     FeatureScaleUnlistedGroupsAssumed,
     FeatureWorkAxisRuleUnassigned,
+    FeatureWorkAxisNormalAtPointRolesAssumed,
     FeatureWorkAxisEndpointToleranceAssumed,
     FeatureWorkAxisNonzeroParametersSolvedAssumed,
     FeatureWorkAxisPartialCarrierSolvedAssumed,
@@ -1641,6 +1642,9 @@ impl F3dLossCode {
             Self::FeatureScaleMatrixWordAssumed => "feature.scale-matrix-word-assumed",
             Self::FeatureScaleUnlistedGroupsAssumed => "feature.scale-unlisted-groups-assumed",
             Self::FeatureWorkAxisRuleUnassigned => "feature.work-axis-rule-unassigned",
+            Self::FeatureWorkAxisNormalAtPointRolesAssumed => {
+                "feature.work-axis-normal-at-point-roles-assumed"
+            }
             Self::FeatureWorkAxisNonzeroParametersSolvedAssumed => {
                 "feature.work-axis-nonzero-parameters-solved-assumed"
             }
@@ -2340,6 +2344,7 @@ impl F3dLossCode {
             | Self::FeatureScaleMatrixWordAssumed
             | Self::FeatureScaleUnlistedGroupsAssumed
             | Self::FeatureWorkAxisRuleUnassigned
+            | Self::FeatureWorkAxisNormalAtPointRolesAssumed
             | Self::FeatureWorkAxisEndpointToleranceAssumed
             | Self::FeatureWorkAxisNonzeroParametersSolvedAssumed
             | Self::FeatureWorkAxisPartialCarrierSolvedAssumed
@@ -2860,6 +2865,7 @@ impl F3dLossCode {
             | Self::FeatureScaleMatrixWordAssumed
             | Self::FeatureScaleUnlistedGroupsAssumed
             | Self::FeatureWorkAxisRuleUnassigned
+            | Self::FeatureWorkAxisNormalAtPointRolesAssumed
             | Self::FeatureWorkAxisEndpointToleranceAssumed
             | Self::FeatureWorkAxisNonzeroParametersSolvedAssumed
             | Self::FeatureWorkAxisPartialCarrierSolvedAssumed
@@ -3514,6 +3520,7 @@ mod tests {
                 "feature.scale-matrix-word-assumed",
                 "feature.scale-unlisted-groups-assumed",
                 "feature.work-axis-rule-unassigned",
+                "feature.work-axis-normal-at-point-roles-assumed",
                 "feature.work-axis-endpoint-tolerance-assumed",
                 "feature.work-axis-nonzero-parameters-solved-assumed",
                 "feature.work-axis-partial-carrier-solved-assumed",
