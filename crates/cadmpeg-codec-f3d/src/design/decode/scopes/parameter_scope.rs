@@ -835,6 +835,19 @@ pub(crate) fn decode_parameter_scopes_for(
                     &scope,
                     parameter_owners,
                 )?;
+                if let Some(stored) = &construction {
+                    let linked = records
+                        .frames(stored.axis_record_index)
+                        .any(|(start, end)| {
+                            end.checked_sub(start)
+                                == Some(crate::layout::circular_pattern_linked_axis_record::LEN)
+                        });
+                    if linked {
+                        losses.push(crate::loss::F3dLossCode::FeatureCircularPatternAxisLinksNative.note(
+                            format!("scope {} retains auxiliary axis selection links in its native bytes", scope.id),
+                        ));
+                    }
+                }
                 if let scope::DesignScopePayloadMut::CPattern(slot)
                 | scope::DesignScopePayloadMut::CircularPattern(slot) = scope.payload_mut()
                 {

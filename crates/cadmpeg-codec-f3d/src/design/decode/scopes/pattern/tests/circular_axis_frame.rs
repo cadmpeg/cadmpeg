@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The 221-byte circular-pattern axis frame and the circular-pattern payload.
+//! Circular-pattern axis frames and the circular-pattern payload.
 
 use super::{rectangular_pattern_direction_frame, spacing_direction_frame};
 use crate::design::decode::scopes::pattern::select_circular_pattern_axis;
@@ -266,4 +266,37 @@ fn circular_pattern_payload_reads_its_suppressed_instance_keys() {
             "{keys:?}"
         );
     }
+}
+
+#[test]
+fn circular_pattern_axis_reads_linked_spacing_frame() {
+    let mut bytes = spacing_direction_frame();
+    let mut links = Vec::new();
+    push_marked_reference(&mut links, 60);
+    push_marked_reference(&mut links, 70);
+    bytes.splice(133..135, links);
+    let parse = |bytes: &[u8]| {
+        super::super::exact_extended_circular_pattern_axis(bytes, 0, 241, 20, 23, 10)
+    };
+    let axis = parse(&bytes).expect("linked circular axis");
+    let expected = super::super::exact_extended_circular_pattern_axis(
+        &spacing_direction_frame(),
+        0,
+        221,
+        20,
+        23,
+        10,
+    )
+    .unwrap();
+    assert_eq!(axis, expected);
+    assert!(
+        super::super::exact_rectangular_pattern_direction(&bytes, 0, 241, 20, 23, 10).is_none()
+    );
+    for offset in [93, 133, 144, 230] {
+        let mut broken = bytes.clone();
+        broken[offset] = u8::from(offset == 93);
+        assert!(parse(&broken).is_none());
+    }
+    bytes[49..73].fill(0);
+    assert!(parse(&bytes).is_none());
 }
