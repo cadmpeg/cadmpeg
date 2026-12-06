@@ -107,6 +107,19 @@ fn project_over(
     operations: &BTreeMap<String, operation::Operation>,
     reads: super::super::Reads<'_>,
 ) -> Vec<LossNote> {
+    project_patterns_over(ir, records, &[], properties, parameters, operations, reads)
+}
+
+/// [`project_over`] with the rectangular-pattern and mirror records `patterns`.
+fn project_patterns_over(
+    ir: &mut Fixture,
+    records: &[crate::feature::PmDcFeature],
+    patterns: &[crate::feature::PmDcPatternFeature],
+    properties: &[crate::feature::PmDcFeatureProperty],
+    parameters: &[crate::design::PmDcParameter],
+    operations: &BTreeMap<String, operation::Operation>,
+    reads: super::super::Reads<'_>,
+) -> Vec<LossNote> {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
@@ -124,8 +137,11 @@ fn project_over(
     project(
         &ctx,
         &mut ir.ir,
-        records,
-        properties,
+        Records {
+            features: records,
+            patterns,
+            properties,
+        },
         parameters,
         reads,
         &mut losses,
@@ -1764,6 +1780,7 @@ fn an_extrude_to_a_native_face_projects_a_geometry_limit_and_validates() {
     assert_eq!(neutral.error_count(), 0, "{:?}", neutral.findings);
 }
 
+mod pattern_pitches;
 mod review;
 
 #[test]
@@ -1804,8 +1821,11 @@ fn source_boolean_controls_are_stated_on_the_design_operation() {
     project(
         &ctx,
         &mut fixture.ir,
-        &[record],
-        &properties,
+        Records {
+            features: &[record],
+            patterns: &[],
+            properties: &properties,
+        },
         &[],
         reads,
         &mut Vec::new(),
