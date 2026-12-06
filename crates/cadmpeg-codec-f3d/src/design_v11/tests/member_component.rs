@@ -174,6 +174,7 @@ fn a_group_scope_with_its_own_bodies_is_retained() {
 
 #[test]
 fn a_root_group_excludes_unplaced_member_bodies() {
+    use cadmpeg_ir::design::feature::{Feature, FeatureDefinition};
     let mut ir = cadmpeg_ir::CadIr::empty();
     let root = crate::tree::file_root_id();
     ir.model.product_definitions = vec![
@@ -184,7 +185,6 @@ fn a_root_group_excludes_unplaced_member_bodies() {
             &["f3d:member.f3d@brep:entity#1"],
         ),
     ];
-    use cadmpeg_ir::design::feature::{Feature, FeatureDefinition};
     let feature = Feature {
         id: FeatureId::mint("f3d:model:feature#sketch").unwrap(),
         name: None,

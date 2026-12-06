@@ -170,7 +170,7 @@ fn stepper_keeps_the_first_targets_head_revisions_across_steps() {
     let names = HashSet::new();
     let want = |state| Want {
         state,
-        consumed: Default::default(),
+        consumed: std::collections::BTreeSet::default(),
     };
     let mut stepper = Stepper::new(
         vec![Some(want(9)), Some(want(8)), Some(want(7))],
