@@ -110,11 +110,10 @@ pub(super) fn project<'a>(
         .iter()
         .map(|entity| &entity.id)
         .collect::<HashSet<_>>();
+    let generators = SideGenerators::derive(stated, read.histories, read.lanes)
+        .retain_stated(|id| designed.contains(id));
     let names = Names::new(persistent, read.histories, &timeline.features_by_record)
-        .with_generators(
-            SideGenerators::derive(stated, read.histories, read.lanes)
-                .into_stated(|id| designed.contains(id)),
-        );
+        .with_generators(generators.clone().into_stated(|_| true));
     let order = timeline
         .features
         .iter()
@@ -236,6 +235,13 @@ pub(super) fn project<'a>(
     let state_construction = state_construction(&sketches.outside_profile);
     let dimension_circles = dimension_circles(&sketches.dimension_circles);
     let mut notes = operations.notes();
+    crate::resolved_features::projections::note_blend_edge_generators(
+        &timeline.features,
+        read.lanes,
+        read.histories,
+        &generators,
+        &mut notes,
+    );
     if scope.configured.is_empty() && !operations.configuration_conflicts.is_empty() {
         let mut conflicts = operations
             .configuration_conflicts
