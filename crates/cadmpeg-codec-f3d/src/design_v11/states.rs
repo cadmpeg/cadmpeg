@@ -85,7 +85,7 @@ use crate::records::bodies::DesignBodyBinding;
 use crate::records::feature::scope::DesignScopeTailFlags;
 
 use super::records::Records;
-use super::Walk;
+use super::Walk as Inputs;
 use crate::ids::document_prefix;
 
 #[cfg(test)]
@@ -146,7 +146,7 @@ pub(super) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     records: &Records,
-    walk: &Walk<'_>,
+    walk: &Inputs<'_>,
     scope: &Scope,
     tails: &Tails<'_>,
     losses: &mut Vec<LossNote>,

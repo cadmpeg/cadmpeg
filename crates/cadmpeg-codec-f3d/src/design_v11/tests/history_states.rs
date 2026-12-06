@@ -154,6 +154,7 @@ fn a_scope_whose_states_the_walk_does_not_reach_charges_a_loss() {
 #[test]
 fn an_archive_reads_a_combine_of_its_root_scope_in_the_history_that_the_scope_binds() {
     use crate::loss::F3dLossCode;
+    use crate::records::feature::combine::BooleanKind;
     use crate::records::feature::combine::{
         DesignCombineBodySelection, DesignCombineDestination, DesignCombineForm,
         DesignCombineOperation, DesignCombineTools,
@@ -161,7 +162,6 @@ fn an_archive_reads_a_combine_of_its_root_scope_in_the_history_that_the_scope_bi
     use crate::records::feature::scope::DesignScopePayloadMut;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
     use cadmpeg_ir::design::options::BooleanOp;
-    use cadmpeg_ir::features::operation_settings::BooleanKind;
 
     let mut combine = scope(STREAM, DesignFeatureKind::Combine, 30);
     let DesignScopePayloadMut::Combine(slot) = combine.payload_mut() else {
