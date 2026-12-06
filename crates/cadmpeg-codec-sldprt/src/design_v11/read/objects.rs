@@ -17,6 +17,7 @@ use crate::resolved_features::component_paths::adjacent_extrusion_profiles;
 use crate::resolved_features::direct_edits::{move_body_translations, move_face_directions};
 use crate::resolved_features::drafts::{draft_operands_of, DraftOperands};
 use crate::resolved_features::holes::{self, HolePositionSketches};
+use crate::resolved_features::lofts::{self, LoftOperands};
 use crate::resolved_features::operations::{
     extrusion_lane_operation_of, extrusion_operation_of, revolution_operation_of,
     split_line_projections, sweep_joins,
@@ -62,6 +63,8 @@ pub(in crate::design_v11) struct Objects<'a> {
     /// sketch where one is established.
     pub(in crate::design_v11) split_lines: HashMap<String, Option<String>>,
     pub(in crate::design_v11) sweeps: HashMap<String, SweepOperands>,
+    /// The section and guide operands that the lanes of each loft store.
+    pub(in crate::design_v11) lofts: HashMap<String, LoftOperands>,
     /// Component-reference paths and the history records they name.
     pub(in crate::design_v11) sweep_paths: HashMap<String, SweepReferencePath>,
     /// The sweeps whose lanes state that they join.
@@ -90,6 +93,7 @@ impl<'a> Objects<'a> {
         }
         let mut sweeps = HashMap::new();
         let mut joined_sweeps = HashSet::new();
+        let mut loft_operands = HashMap::new();
         let mut operations = HashMap::new();
         let mut lane_operations = HashMap::new();
         let mut held = HashSet::new();
@@ -128,6 +132,10 @@ impl<'a> Objects<'a> {
                 let position = positions.of(record);
                 hole_positions.extend(position.map(|position| (record.id.clone(), position)));
             }
+            if classify(record) == Some(FeatureClass::Loft) {
+                let operands = lofts::operands(record, histories, lanes);
+                loft_operands.extend(operands.map(|operands| (record.id.clone(), operands)));
+            }
             if classify(record) == Some(FeatureClass::Sweep) {
                 let operands = sweeps::operands(record, histories, lanes);
                 sweeps.extend(operands.map(|operands| (record.id.clone(), operands)));
@@ -155,6 +163,7 @@ impl<'a> Objects<'a> {
             witnessed,
             split_lines: split_line_projections(histories, lanes),
             sweeps,
+            lofts: loft_operands,
             sweep_paths: sweep_reference_paths(histories, lanes),
             joined_sweeps,
         })

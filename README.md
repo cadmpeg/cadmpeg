@@ -80,7 +80,7 @@ Each format carries an integer level on the support ladder (L0 to L9). Run `cadm
 | [STEP Part 21](docs/format-support.md#step-part-21)                                                           | L8    | Full document  | Yes   |
 | [FreeCAD `.FCStd`](docs/format-support.md#freecad-fcstd)                                                      | L5    | Shape complete | Yes   |
 | [Fusion 360 `.f3d`](docs/format-support.md#fusion-360-f3d)                                                    | L5    | Shape complete | Yes   |
-| [Alibre Design `.AD_PRT`](docs/format-support.md#alibre-design-ad_prt)                                        | L4    | Design records | No    |
+| [Alibre Design `.AD_PRT` and `.AD_ASM`](docs/format-support.md#alibre-design-ad_prt-and-ad_asm)               | L4    | Design records | No    |
 | [Onshape bundle](docs/format-support.md#onshape-bundle)                                                       | L4    | Design records | No    |
 | [SolidWorks `.sldprt`](docs/format-support.md#solidworks-sldprt)                                              | L4    | Design records | Yes   |
 | [ASM/ACIS bare `.sat`/`.smt`/`.smb`/`.sab` streams](docs/format-support.md#asmacis-bare-satsmtsmbsab-streams) | L3    | Model          | No    |
