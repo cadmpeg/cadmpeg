@@ -210,3 +210,41 @@ fn rectangular_pattern_pitches_stay_literal_without_a_unique_parameter() {
         }
     );
 }
+
+#[test]
+fn refused_rectangular_patterns_stay_unresolved_without_computation_assumption() {
+    for mode in [1, 2] {
+        let mut fixture = crate::feature::pattern::tests::projected_pattern(23, false, mode);
+        let operation::Operation::Pattern {
+            law: operation::PatternLaw::Linear { symmetric, .. },
+            ..
+        } = &mut fixture.operation
+        else {
+            panic!("linear pattern")
+        };
+        *symmetric = true;
+        let mut ir = part(&fixture.operation);
+        ir.node.record = fixture.source.id();
+        let operations = BTreeMap::from([(fixture.source.id(), fixture.operation.clone())]);
+        let reads = crate::design_v11::Reads {
+            parameters: &fixture.reads,
+            ..crate::design_v11::Reads::EMPTY
+        };
+        let losses = project_patterns_over(
+            &mut ir,
+            &[],
+            std::slice::from_ref(&fixture.source),
+            &fixture.properties,
+            &fixture.parameters,
+            &operations,
+            reads,
+        );
+        assert!(matches!(
+            ir.design.features[0].definition.operation,
+            FeatureOperation::Unresolved { .. }
+        ));
+        assert!(losses.iter().all(|loss| {
+            loss.code.local_code() != "feature.rectangular-pattern-computation-assumed"
+        }));
+    }
+}
