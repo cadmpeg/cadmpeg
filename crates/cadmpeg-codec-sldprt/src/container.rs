@@ -374,6 +374,43 @@ pub(crate) fn contains_ascii_case_insensitive(haystack: &str, needle: &str) -> b
         .any(|window| window.eq_ignore_ascii_case(needle.as_bytes()))
 }
 
+/// Test whether compound-document stream paths name an SLDPRT document.
+///
+/// A directory holding `ISolidWorksInformation` is one. A directory without it
+/// is one when it holds the root `Header2` stream and a
+/// `Contents/Config-<n>-Partition` stream.
+fn is_solidworks_directory(paths: &[String]) -> bool {
+    if paths.iter().any(|path| {
+        path.rsplit('/')
+            .next()
+            .is_some_and(|name| name.eq_ignore_ascii_case("ISolidWorksInformation"))
+    }) {
+        return true;
+    }
+    let header = paths
+        .iter()
+        .any(|path| path.eq_ignore_ascii_case("Header2"));
+    let partition = paths.iter().any(|path| {
+        path.split_once('/').is_some_and(|(storage, stream)| {
+            storage.eq_ignore_ascii_case("Contents") && is_partition_stream_name(stream)
+        })
+    });
+    header && partition
+}
+
+/// `Config-<n>-Partition`, `<n>` one or more ASCII digits.
+fn is_partition_stream_name(name: &str) -> bool {
+    const HEAD: &str = "Config-";
+    const TAIL: &str = "-Partition";
+    let bytes = name.as_bytes();
+    bytes.len() > HEAD.len() + TAIL.len()
+        && bytes[..HEAD.len()].eq_ignore_ascii_case(HEAD.as_bytes())
+        && bytes[bytes.len() - TAIL.len()..].eq_ignore_ascii_case(TAIL.as_bytes())
+        && bytes[HEAD.len()..bytes.len() - TAIL.len()]
+            .iter()
+            .all(u8::is_ascii_digit)
+}
+
 /// Test whether a prefix contains the container marker after its outer header.
 ///
 /// This structural check does not validate block framing or CRC-32.
@@ -383,18 +420,7 @@ pub(crate) fn looks_like_sldprt(
 ) -> Result<bool, CodecError> {
     if prefix.starts_with(&COMPOUND_FILE_MAGIC) {
         let probe = CompoundPrefixProbe::inspect(ctx, View::over_retained(prefix))?;
-        if let Some(paths) = probe.paths() {
-            for path in paths {
-                if path
-                    .rsplit('/')
-                    .next()
-                    .is_some_and(|name| name.eq_ignore_ascii_case("ISolidWorksInformation"))
-                {
-                    return Ok(true);
-                }
-            }
-        }
-        return Ok(false);
+        return Ok(probe.paths().is_some_and(is_solidworks_directory));
     }
     if prefix.len() < outer_hdr::LEN + MARKER.len() {
         return Ok(false);

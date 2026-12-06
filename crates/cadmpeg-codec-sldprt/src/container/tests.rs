@@ -258,6 +258,86 @@ fn compound_detection_distinguishes_solidworks_and_generic_signals() {
     );
 }
 
+/// A compound file whose directory holds `entries` as (name, object type,
+/// parent index) after the root, each storage's children chained through
+/// right siblings in directory order.
+fn synthetic_compound_with_entries(entries: &[(&str, u8, usize)]) -> Vec<u8> {
+    const FREE: u32 = 0xffff_ffff;
+    let mut file = synthetic_compound_with_storage("unused");
+    let directory = &mut file[512..1024];
+    for entry in directory.chunks_exact_mut(128) {
+        entry.fill(0);
+        entry[68..80].fill(0xff);
+    }
+    write_compound_directory_entry(directory, 0, "Root Entry", 5, FREE);
+    for (index, (name, object_type, _)) in entries.iter().enumerate() {
+        write_compound_directory_entry(directory, index + 1, name, *object_type, FREE);
+    }
+    let mut last_child = std::collections::BTreeMap::<usize, usize>::new();
+    for (index, (_, _, parent)) in entries.iter().enumerate() {
+        let id = index + 1;
+        let link = match last_child.insert(*parent, id) {
+            None => *parent * 128 + 76,
+            Some(previous) => previous * 128 + 72,
+        };
+        directory[link..link + 4].copy_from_slice(&u32::try_from(id).unwrap().to_le_bytes());
+    }
+    file
+}
+
+/// A compound file without `ISolidWorksInformation` is an SLDPRT document
+/// when it holds the root `Header2` stream and a
+/// `Contents/Config-<n>-Partition` stream (spec §1).
+#[test]
+fn compound_detection_reads_header_and_partition_streams() {
+    let confidence = |entries: &[(&str, u8, usize)]| {
+        cadmpeg_test_support::detection::confidence(
+            &SldprtCodec,
+            &synthetic_compound_with_entries(entries),
+        )
+    };
+    assert_eq!(
+        confidence(&[
+            ("Header2", 2, 0),
+            ("Contents", 1, 0),
+            ("Config-0-Partition", 2, 2),
+        ]),
+        Confidence::High
+    );
+    assert_eq!(
+        confidence(&[
+            ("Header2", 2, 0),
+            ("Contents", 1, 0),
+            ("Config-12-Partition", 2, 2),
+        ]),
+        Confidence::High
+    );
+    for refused in [
+        &[][..],
+        &[("Contents", 1, 0), ("Config-0-Partition", 2, 1)][..],
+        &[("Header2", 2, 0)][..],
+        &[("Header2", 2, 0), ("Config-0-Partition", 2, 0)][..],
+        &[("Header2", 2, 0), ("Contents", 1, 0), ("Config-0", 2, 2)][..],
+        &[
+            ("Header2", 2, 0),
+            ("Contents", 1, 0),
+            ("Config-x-Partition", 2, 2),
+        ][..],
+        &[
+            ("Header2", 2, 0),
+            ("Contents", 1, 0),
+            ("Config--Partition", 2, 2),
+        ][..],
+        &[
+            ("Header2", 2, 0),
+            ("Other", 1, 0),
+            ("Config-0-Partition", 2, 2),
+        ][..],
+    ] {
+        assert_eq!(confidence(refused), Confidence::No, "{refused:?}");
+    }
+}
+
 #[test]
 fn scan_classifies_blocks_cells_and_directory() {
     let f = synthetic_sldprt();

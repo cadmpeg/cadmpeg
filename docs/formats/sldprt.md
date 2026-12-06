@@ -11,7 +11,11 @@ Record offsets, field widths, and endianness are also maintained as a machine-ch
 SLDPRT uses two outer envelopes. The block envelope begins with the header and
 frames below. The compound-document envelope begins with the OLE2 magic
 `d0 cf 11 e0 a1 b1 1a e1`; its UTF-16LE directory contains the
-`ISolidWorksInformation` stream.
+`ISolidWorksInformation` stream. A directory without that stream identifies a
+SolidWorks document when it holds the root `Header2` stream and a
+`Contents/Config-<n>-Partition` stream, `<n>` one or more ASCII digits. Names
+compare without regard to ASCII case. A compound document with neither set,
+including one whose directory holds only the root entry, is not SLDPRT.
 
 The compound-document envelope uses Compound File Binary version 3 or 4. Its
 header sector is 512 or 4096 bytes respectively; regular sectors have the same
