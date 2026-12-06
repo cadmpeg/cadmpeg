@@ -5,18 +5,20 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::check::ValidationReport;
 use cadmpeg_measure::WorkProfile;
-use cadmpeg_registry::InputCatalog;
+use cadmpeg_registry::{GeometryFindings, InputCatalog};
 
 use super::document::LoadedDocument;
 use super::refusal::{ApplicationError, RefusalStage};
 
 /// Validate a loaded document under one session and retain check-stage
-/// refusals. `work` sets the allowance of the measurement findings pass.
+/// refusals. `work` sets the allowance of the measurement findings pass, and
+/// `geometry` the measurement findings it adds.
 pub(crate) fn validate_loaded(
     inputs: &InputCatalog,
     document: &LoadedDocument,
     policy: &DecodePolicy,
     work: WorkProfile,
+    geometry: GeometryFindings,
 ) -> Result<ValidationReport, ApplicationError> {
     let arena = DecodeArena::new();
     let result = (|| {
@@ -27,6 +29,7 @@ pub(crate) fn validate_loaded(
             &document.ir,
             document.fidelity(),
             work,
+            geometry,
         )?;
         ctx.finish_session()?;
         Ok::<_, CodecError>(report)
@@ -68,6 +71,7 @@ mod tests {
             &document,
             &policy,
             super::WorkProfile::Service,
+            super::GeometryFindings::All,
         )
         .expect_err("validation must admit the loaded input length");
         assert_eq!(error.exit_code(), 2);

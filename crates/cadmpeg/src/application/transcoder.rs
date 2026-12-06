@@ -37,6 +37,8 @@ pub(crate) struct SourceRequest<'a> {
     pub(crate) options: DecodeOptions,
     /// The work profile of the check's measurement findings.
     pub(crate) work: cadmpeg_measure::WorkProfile,
+    /// The measurement findings the check adds.
+    pub(crate) geometry: cadmpeg_registry::GeometryFindings,
 }
 
 /// Output format with an encoder already constructed at the CLI boundary.
@@ -474,7 +476,13 @@ pub(crate) fn prepare(
         spool.as_ref(),
     )?;
 
-    let validation = match validate_loaded(inputs, &loaded, &source.options.policy, source.work) {
+    let validation = match validate_loaded(
+        inputs,
+        &loaded,
+        &source.options.policy,
+        source.work,
+        source.geometry,
+    ) {
         Ok(report) => Validation::Complete(report),
         Err(error) if !policy.strictness.reject_errors && is_resource_limit(&error) => {
             Validation::Incomplete(error.to_string())
