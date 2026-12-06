@@ -326,61 +326,6 @@ fn decode_stream(
     (out, unbound)
 }
 
-/// The lock, suppression, and light-bulb bytes of a motion record that ends
-/// at `end` and whose freedom entries each store word `3` and π.
-fn activation(
-    bytes: &[u8],
-    freedoms: &[Located<u32>],
-    words: &[DesignJointFreedomWord],
-    end: usize,
-) -> Option<DesignJointActivation> {
-    if words
-        .iter()
-        .any(|word| word.word != 3 || word.zero_second_value)
-    {
-        return None;
-    }
-    let flag = |at: usize| {
-        let value = match bytes.get(at)? {
-            0 => false,
-            1 => true,
-            _ => return None,
-        };
-        Some(Located {
-            value,
-            offset: u64_from_index(at),
-        })
-    };
-    let mut locks = Vec::new();
-    let mut entries_end = 0;
-    for code in freedoms {
-        let entry_start = usize::try_from(code.offset)
-            .ok()?
-            .checked_sub(entry::CODE)?;
-        locks.push(flag(entry_start.checked_add(entry::LOCKED)?)?);
-        entries_end = entry_start.checked_add(entry::LEN)?;
-    }
-    let (&locked, rest) = locks.split_first()?;
-    let suffix_start = end.checked_sub(suffix::LEN)?;
-    let suffix = bytes.get(suffix_start..end)?;
-    if suffix_start < entries_end
-        || rest.iter().any(|lock| lock.value != locked.value)
-        || !suffix
-            .get(suffix::JOINT_TYPE)
-            .is_some_and(|joint_type| JOINT_TYPES.contains(joint_type))
-        || !suffix
-            .get(suffix::JOINT_TYPE + 1..suffix::LIGHT_BULB)
-            .is_some_and(|run| run.iter().all(|byte| *byte == 0))
-    {
-        return None;
-    }
-    Some(DesignJointActivation {
-        locked,
-        suppressed: flag(suffix_start + suffix::SUPPRESSED)?,
-        light_bulb: flag(suffix_start + suffix::LIGHT_BULB)?,
-    })
-}
-
 /// A record holding freedom entries: its header offset, end, and index.
 struct MotionRecord {
     start: usize,
@@ -529,6 +474,61 @@ fn joint_limits(
         values_offset: u64_from_index(values_at),
         rest,
         rest_malformed,
+    })
+}
+
+/// The lock, suppression, and light-bulb bytes of a motion record that ends
+/// at `end` and whose freedom entries each store word `3` and π.
+fn activation(
+    bytes: &[u8],
+    freedoms: &[Located<u32>],
+    words: &[DesignJointFreedomWord],
+    end: usize,
+) -> Option<DesignJointActivation> {
+    if words
+        .iter()
+        .any(|word| word.word != 3 || word.zero_second_value)
+    {
+        return None;
+    }
+    let flag = |at: usize| {
+        let value = match bytes.get(at)? {
+            0 => false,
+            1 => true,
+            _ => return None,
+        };
+        Some(Located {
+            value,
+            offset: u64_from_index(at),
+        })
+    };
+    let mut locks = Vec::new();
+    let mut entries_end = 0;
+    for code in freedoms {
+        let entry_start = usize::try_from(code.offset)
+            .ok()?
+            .checked_sub(entry::CODE)?;
+        locks.push(flag(entry_start.checked_add(entry::LOCKED)?)?);
+        entries_end = entry_start.checked_add(entry::LEN)?;
+    }
+    let (&locked, rest) = locks.split_first()?;
+    let suffix_start = end.checked_sub(suffix::LEN)?;
+    let suffix = bytes.get(suffix_start..end)?;
+    if suffix_start < entries_end
+        || rest.iter().any(|lock| lock.value != locked.value)
+        || !suffix
+            .get(suffix::JOINT_TYPE)
+            .is_some_and(|joint_type| JOINT_TYPES.contains(joint_type))
+        || !suffix
+            .get(suffix::JOINT_TYPE + 1..suffix::LIGHT_BULB)
+            .is_some_and(|run| run.iter().all(|byte| *byte == 0))
+    {
+        return None;
+    }
+    Some(DesignJointActivation {
+        locked,
+        suppressed: flag(suffix_start + suffix::SUPPRESSED)?,
+        light_bulb: flag(suffix_start + suffix::LIGHT_BULB)?,
     })
 }
 

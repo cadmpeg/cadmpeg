@@ -3128,26 +3128,6 @@ mod tests {
             [crate::loss::F3dLossCode::AssemblyJointActivationAssumed.kind()]
         );
 
-        let stated = |locked: bool, light_bulb: bool| {
-            let flag = |value, offset| crate::records::identity::Located { value, offset };
-            let mut stated = motion(&[2], [1, 1]);
-            stated.activation = Some(
-                crate::records::feature::joint_motion::DesignJointActivation {
-                    locked: flag(locked, 933),
-                    suppressed: flag(false, 974),
-                    light_bulb: flag(light_bulb, 979),
-                },
-            );
-            crate::test_support::loss_codes(&project(&[stated]).losses)
-        };
-        assert!(stated(false, true).is_empty());
-        for (locked, light_bulb) in [(true, true), (false, false)] {
-            assert_eq!(
-                stated(locked, light_bulb),
-                [crate::loss::F3dLossCode::AssemblyJointStateNative.kind()]
-            );
-        }
-
         for code in [1, 2, 8] {
             let mut zero_lane = motion(&[code], [1, 1]);
             zero_lane.entry_words.push(
@@ -3194,6 +3174,26 @@ mod tests {
             crate::test_support::loss_codes(&limited.losses),
             [crate::loss::F3dLossCode::AssemblyJointActivationAssumed.kind()]
         );
+
+        let stated = |locked: bool, light_bulb: bool| {
+            let flag = |value, offset| crate::records::identity::Located { value, offset };
+            let mut stated = motion(&[2], [1, 1]);
+            stated.activation = Some(
+                crate::records::feature::joint_motion::DesignJointActivation {
+                    locked: flag(locked, 933),
+                    suppressed: flag(false, 974),
+                    light_bulb: flag(light_bulb, 979),
+                },
+            );
+            crate::test_support::loss_codes(&project(&[stated]).losses)
+        };
+        assert!(stated(false, true).is_empty());
+        for (locked, light_bulb) in [(true, true), (false, false)] {
+            assert_eq!(
+                stated(locked, light_bulb),
+                [crate::loss::F3dLossCode::AssemblyJointStateNative.kind()]
+            );
+        }
 
         // Below the design depth, where no joint feature states it, an enabled
         // rest is charged; a rest value without the flag is not reported.
