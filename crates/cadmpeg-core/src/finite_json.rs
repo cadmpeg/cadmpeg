@@ -10,6 +10,7 @@
 //! through a `dyn Write` call of its own.
 
 use std::fmt::Display;
+use std::io::Write as _;
 
 use serde::ser::{Error as _, Serialize, SerializeMap as _, SerializeStruct as _, Serializer};
 use sha2::{Digest as _, Sha256};
@@ -76,8 +77,8 @@ impl std::io::Write for DigestWriter {
     }
 }
 
-/// The bytes a walk holds before it hands them to its writer, where the
-/// writer reads nothing but the bytes: the canonical JSON digest.
+/// The most bytes a walk holds before it hands them to its writer. A
+/// scalar whose text is longer reaches the writer as it is written.
 pub const DIGEST_BUFFER_BYTES: usize = 64 * 1024;
 
 /// Computes the SHA-256 of canonical pretty JSON for an erased value, keeping
@@ -180,6 +181,45 @@ enum Handoff {
     /// Once [`DIGEST_BUFFER_BYTES`] are held, and at the end.
     Full,
 }
+
+/// The bytes a walk holds, in front of its writer. Bytes past
+/// [`DIGEST_BUFFER_BYTES`] send what is held on to the writer, so that a long
+/// string is never held whole.
+struct Held<'a> {
+    held: &'a mut Vec<u8>,
+    writer: &'a mut dyn std::io::Write,
+}
+
+impl std::io::Write for Held<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.write_all(buf)?;
+        Ok(buf.len())
+    }
+
+    #[inline]
+    fn write_all(&mut self, buf: &[u8]) -> std::io::Result<()> {
+        if self.held.len() + buf.len() <= DIGEST_BUFFER_BYTES {
+            self.held.extend_from_slice(buf);
+            return Ok(());
+        }
+        let handed = self.writer.write_all(self.held);
+        self.held.clear();
+        handed?;
+        if buf.len() < DIGEST_BUFFER_BYTES {
+            self.held.extend_from_slice(buf);
+            Ok(())
+        } else {
+            self.writer.write_all(buf)
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// `serde_json`'s compact writer over the bytes a walk holds.
+type Json<'a> = serde_json::Serializer<Held<'a>>;
 
 /// The token `serde_json` names a stored raw JSON value's struct and field
 /// with.
@@ -380,13 +420,20 @@ impl<'c> Walk<'_, 'c, '_> {
         Ok(())
     }
 
+    fn json(&mut self) -> Json<'_> {
+        serde_json::Serializer::new(Held {
+            held: &mut self.held,
+            writer: &mut *self.writer,
+        })
+    }
+
     /// Completes a value with what `write` writes with `serde_json`.
     #[inline]
     fn written(
         &mut self,
-        write: impl FnOnce(&mut serde_json::Serializer<&mut Vec<u8>>) -> serde_json::Result<()>,
+        write: impl FnOnce(&mut Json<'_>) -> serde_json::Result<()>,
     ) -> Result<(), SerError> {
-        match write(&mut serde_json::Serializer::new(&mut self.held)) {
+        match write(&mut self.json()) {
             Ok(()) => {
                 self.done = true;
                 Ok(())
@@ -399,7 +446,7 @@ impl<'c> Walk<'_, 'c, '_> {
     #[inline]
     fn scalar(
         &mut self,
-        write: impl FnOnce(&mut serde_json::Serializer<&mut Vec<u8>>) -> serde_json::Result<()>,
+        write: impl FnOnce(&mut Json<'_>) -> serde_json::Result<()>,
     ) -> Result<(), SerError> {
         let _depth = self.enter()?;
         self.written(write)
@@ -408,15 +455,14 @@ impl<'c> Walk<'_, 'c, '_> {
     /// Writes `text` as a JSON string that is no value of its own: a
     /// struct field's key or a variant's tag.
     fn text(&mut self, text: &str) -> Result<(), SerError> {
-        serde::Serializer::serialize_str(&mut serde_json::Serializer::new(&mut self.held), text)
-            .map_err(|error| self.fail(error))
+        serde::Serializer::serialize_str(&mut self.json(), text).map_err(|error| self.fail(error))
     }
 
     /// Writes a scalar map key between quotes, as `serde_json` writes a
     /// number or boolean key.
     fn quoted(
         &mut self,
-        write: impl FnOnce(&mut serde_json::Serializer<&mut Vec<u8>>) -> serde_json::Result<()>,
+        write: impl FnOnce(&mut Json<'_>) -> serde_json::Result<()>,
     ) -> Result<(), SerError> {
         self.held.push(b'"');
         self.written(write)?;
@@ -552,7 +598,13 @@ impl<'c> Walk<'_, 'c, '_> {
                 return Err(self.fail(serde_json::Error::io(error)));
             }
         } else {
-            self.held.extend_from_slice(text.as_bytes());
+            let mut held = Held {
+                held: &mut self.held,
+                writer: &mut *self.writer,
+            };
+            if let Err(error) = held.write_all(text.as_bytes()) {
+                return Err(self.fail(serde_json::Error::io(error)));
+            }
         }
         self.done = true;
         Ok(())

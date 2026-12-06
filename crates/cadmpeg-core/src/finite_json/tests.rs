@@ -390,6 +390,47 @@ fn hands_on_the_text_before_each_struct_callback() {
     }
 }
 
+/// Text longer than a walk holds: strings with and without escapes, text
+/// written through `Display`, and a stored raw JSON value, beside short
+/// members.
+#[derive(Serialize)]
+struct Long {
+    plain: String,
+    escaped: String,
+    #[serde(serialize_with = "display")]
+    displayed: String,
+    raw: Box<serde_json::value::RawValue>,
+    short: Vec<u8>,
+}
+
+fn display<S: Serializer>(text: &str, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.collect_str(&format_args!("{text}"))
+}
+
+fn long() -> Long {
+    let size = 3 * super::DIGEST_BUFFER_BYTES;
+    Long {
+        plain: "a".repeat(size),
+        escaped: "\"q\"\n".repeat(size / 3),
+        displayed: "d".repeat(size + 1),
+        raw: serde_json::value::RawValue::from_string(format!("[{}0]", "0,".repeat(size))).unwrap(),
+        short: vec![1, 2, 3],
+    }
+}
+
+#[test]
+fn writes_text_longer_than_it_holds_as_serde_json_does() {
+    use sha2::Digest as _;
+    let long = long();
+    let expected = serde_json::to_string_pretty(&long).unwrap();
+    assert_eq!(written_with(JsonFloats::Canonical, &long), expected);
+    let digest = canonical_json_sha256_erased(None, &|adapter| long.serialize(adapter)).unwrap();
+    assert_eq!(
+        digest,
+        <[u8; 32]>::from(sha2::Sha256::digest(expected.as_bytes()))
+    );
+}
+
 #[test]
 fn digests_the_written_text() {
     use sha2::Digest as _;

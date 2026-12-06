@@ -29,7 +29,7 @@ impl KeyWalk<'_, '_, '_, '_> {
 
     fn scalar(
         &mut self,
-        write: impl FnOnce(&mut serde_json::Serializer<&mut Vec<u8>>) -> serde_json::Result<()>,
+        write: impl FnOnce(&mut super::Json<'_>) -> serde_json::Result<()>,
     ) -> Result<(), SerError> {
         let _depth = self.0.enter()?;
         self.0.quoted(write)
