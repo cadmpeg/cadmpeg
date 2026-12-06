@@ -63,6 +63,29 @@ The manifest can carry document identity, names, fetch time, API version,
 fetcher identity, request counts, member path labels and configuration
 selection text. The canonical member paths above bind the Part Studio.
 
+### FeatureScript snapshot
+
+The manifest label `files.featurescript` selects the optional Part Studio snapshot
+response. The canonical member is `partstudios/<id>/featurescript.json`. The
+response retains the POST FeatureScript REST envelope. Its `result` is a typed
+Map. Typed values have `typeName` and `value`. A Map value is an array of typed
+`key` and `value` pairs. An Array value is an array of typed values. Other types
+carry their payload in `value`.
+
+The result Map has `schemaVersion` equal to 1, `entityIds`, `entities`,
+`createdBy`, `variables` and `sketchPlanes`. Each entity has `ids` and
+`entityType` (`BODY`, `FACE`, `EDGE` or `VERTEX`). Optional fields carry `box`,
+`point`, `plane`, `surface`, `curve` and the body `name`. Coordinates use metres.
+`createdBy` maps feature identities to final entity identities from the
+created-by query. `variables` maps variable names to values. `sketchPlanes`
+maps feature identities to owner sketch planes, with origin, normal and x axis.
+The snapshot describes final topology. The rollback index continues to identify
+captured input states for consumed selections. The reader uses snapshot topology
+when the input rollback response is absent, created-by identities for producer
+resolution, variable values for stored quantities and owner planes for sketch
+placement. An unreadable or unsupported snapshot charges `snapshot.unreadable`
+and selects the legacy responses.
+
 ## 3. Features and consistency
 
 The feature response has a `features` array in timeline order and can have

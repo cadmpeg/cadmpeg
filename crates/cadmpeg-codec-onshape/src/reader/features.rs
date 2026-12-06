@@ -823,7 +823,8 @@ pub(super) fn map(
                     .and_then(|expression| {
                         super::expression::evaluate(expression, dimension, history).ok()
                     });
-            let cached = super::expression::stored(source, dimension);
+            let cached = super::expression::stored(source, dimension)
+                .or_else(|| inputs.variable_value(name, dimension));
             if !suppressed && evaluated.is_none() && cached.is_none() {
                 super::expression::evaluate(text(source, "expression")?, dimension, history)?;
             }
