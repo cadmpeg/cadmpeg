@@ -44,9 +44,9 @@ pub(crate) enum Value {
     /// Reference to an externally defined value instance.
     ExternalReference(u64),
     /// Reference to an EXPRESS entity constant.
-    ConstantEntity(String),
+    ConstantEntity(Text),
     /// Reference to an EXPRESS value constant.
-    ExpressValueConstant(String),
+    ExpressValueConstant(Text),
     /// Signed integer value.
     Integer(i64),
     /// Real value.
@@ -55,21 +55,133 @@ pub(crate) enum Value {
     /// with the cause of its defect.
     UninterpretedLiteral(Cause),
     /// Enumeration or logical name without delimiter dots.
-    Enumeration(String),
+    Enumeration(Text),
     /// Raw string-token bytes before Part 21 escape decoding.
-    String(Vec<u8>),
+    String(Box<[u8]>),
     /// Decoded binary literal and final-byte significant-bit boundary.
-    Binary(BinaryValue),
+    Binary(Box<BinaryValue>),
     /// Edition-3 resource value.
-    Resource(String),
+    Resource(Text),
     /// Omitted optional value `$`.
     Omitted,
     /// Derived value `*`.
     Derived,
     /// Ordered aggregate values.
-    List(Vec<Value>),
+    List(Box<[Value]>),
     /// Standard or user-defined type name and its single wrapped parameter.
-    Typed(String, Box<Value>),
+    Typed(TypeName, Box<Value>),
+}
+
+/// The text of a name, constant, enumeration or resource value, held at
+/// its exact length.
+#[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct Text(Box<str>);
+
+const _: () = assert!(std::mem::size_of::<Value>() == 24);
+
+impl Text {
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::ops::Deref for Text {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl PartialEq<str> for Text {
+    fn eq(&self, other: &str) -> bool {
+        *self.0 == *other
+    }
+}
+
+impl PartialEq<&str> for Text {
+    fn eq(&self, other: &&str) -> bool {
+        *self.0 == **other
+    }
+}
+
+impl From<String> for Text {
+    fn from(text: String) -> Self {
+        Self(text.into_boxed_str())
+    }
+}
+
+impl From<&str> for Text {
+    fn from(text: &str) -> Self {
+        Self(text.into())
+    }
+}
+
+impl fmt::Debug for Text {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(self.as_str(), output)
+    }
+}
+
+impl fmt::Display for Text {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        output.write_str(&self.0)
+    }
+}
+
+/// The type name of a typed parameter, behind one pointer so a [`Value`]
+/// stays three words long.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(crate) struct TypeName(Box<Text>);
+
+impl TypeName {
+    pub(crate) fn as_str(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+impl std::ops::Deref for TypeName {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl PartialEq<str> for TypeName {
+    fn eq(&self, other: &str) -> bool {
+        **self.0 == *other
+    }
+}
+
+impl PartialEq<&str> for TypeName {
+    fn eq(&self, other: &&str) -> bool {
+        **self.0 == **other
+    }
+}
+
+impl From<String> for TypeName {
+    fn from(name: String) -> Self {
+        Self(Box::new(name.into()))
+    }
+}
+
+impl From<&str> for TypeName {
+    fn from(name: &str) -> Self {
+        Self(Box::new(name.into()))
+    }
+}
+
+impl fmt::Debug for TypeName {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(self.as_str(), output)
+    }
+}
+
+impl fmt::Display for TypeName {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        output.write_str(self)
+    }
 }
 
 fn try_clone_value(value: &Value, budget: &DecodeContext<'_>) -> Result<Value, CodecError> {
@@ -93,7 +205,7 @@ fn try_clone_value(value: &Value, budget: &DecodeContext<'_>) -> Result<Value, C
             for value in values {
                 copied.push(try_clone_value(value, budget)?);
             }
-            Value::List(copied)
+            Value::List(copied.into())
         }
         Value::Typed(name, nested) => {
             Value::Typed(name.to_owned(), Box::new(try_clone_value(nested, budget)?))
@@ -108,8 +220,8 @@ fn node_payload(value: &Value) -> u64 {
         Value::ConstantEntity(text)
         | Value::ExpressValueConstant(text)
         | Value::Enumeration(text)
-        | Value::Resource(text)
-        | Value::Typed(text, _) => text.len(),
+        | Value::Resource(text) => text.len(),
+        Value::Typed(name, _) => name.len(),
         Value::String(bytes) => bytes.len(),
         Value::Binary(binary) => binary.data().len(),
         Value::Reference(_)
@@ -1450,7 +1562,7 @@ impl Parser<'_, '_, '_> {
             if record.partials.len() == 1 && omitted_entity_name(&record.partials[0]) {
                 let parameters = &mut record.partials[0].parameters;
 
-                parameters.prepend(Value::String(Vec::new()));
+                parameters.prepend(Value::String(Vec::new().into()));
                 match &mut self.omitted_entity_names {
                     Some((_, count)) => {
                         let Some(next) = count.checked_add(1) else {
@@ -1791,20 +1903,20 @@ impl Parser<'_, '_, '_> {
 
     fn value(&mut self) -> Result<Value, ParseError> {
         let value = if self.peek(&TokenKind::LParen) {
-            Value::List(self.parameter_nesting(Self::parameters_inner)?)
+            Value::List(self.parameter_nesting(Self::parameters_inner)?.into())
         } else {
             match self.next_kind()? {
                 TokenKind::Instance(v) => Value::Reference(v),
                 TokenKind::ValueInstance(v) => Value::ExternalReference(v),
-                TokenKind::ConstantEntity(name) => Value::ConstantEntity(name),
-                TokenKind::ConstantValue(name) => Value::ExpressValueConstant(name),
+                TokenKind::ConstantEntity(name) => Value::ConstantEntity(name.into()),
+                TokenKind::ConstantValue(name) => Value::ExpressValueConstant(name.into()),
                 TokenKind::Integer(v) => Value::Integer(v),
                 TokenKind::Real(v) => Value::Real(v),
                 TokenKind::UninterpretedLiteral(cause) => Value::UninterpretedLiteral(cause),
-                TokenKind::Enumeration(value) => Value::Enumeration(value),
-                TokenKind::String(value) => Value::String(value),
-                TokenKind::Binary(value) => Value::Binary(value),
-                TokenKind::Resource(value) => Value::Resource(value),
+                TokenKind::Enumeration(value) => Value::Enumeration(value.into()),
+                TokenKind::String(value) => Value::String(value.into()),
+                TokenKind::Binary(value) => Value::Binary(value.into()),
+                TokenKind::Resource(value) => Value::Resource(value.into()),
                 TokenKind::Omitted => Value::Omitted,
                 TokenKind::Derived => Value::Derived,
                 TokenKind::Name(name) => self.typed_parameter(name)?,
@@ -1841,7 +1953,7 @@ impl Parser<'_, '_, '_> {
             }
             parser.punct(&TokenKind::RParen)?;
 
-            Ok(Value::Typed(name, Box::new(value)))
+            Ok(Value::Typed(name.into(), Box::new(value)))
         })
     }
 
@@ -2296,7 +2408,7 @@ fn valid_schema_population(
         let Value::List(values) = identification else {
             return false;
         };
-        let [Value::String(address), time_stamp, digest] = values.as_slice() else {
+        let [Value::String(address), time_stamp, digest] = &values[..] else {
             return false;
         };
         if decoded_bytes(address, implementation_level).is_none()
@@ -2652,7 +2764,7 @@ fn valid_data_parameters(
     let [Value::String(section_name), Value::List(schema)] = parameters else {
         return invalid("DATA section parameters must contain a name and one schema");
     };
-    let [Value::String(schema_name)] = schema.as_slice() else {
+    let [Value::String(schema_name)] = &schema[..] else {
         return invalid("DATA section parameters must contain a name and one schema");
     };
     let Some(section_name) = decoded_bytes(section_name, implementation_level) else {
@@ -3044,7 +3156,7 @@ impl<'a, 'ctx, 'arena> AnchorResolver<'a, 'ctx, 'arena> {
                         .ok_or_else(Self::node_limit_error)?;
                     resolved.push(value);
                 }
-                Ok((Value::List(resolved), nodes, expanded_nodes))
+                Ok((Value::List(resolved.into()), nodes, expanded_nodes))
             }
             Value::Typed(name, nested) => {
                 if !stack.is_empty() {
@@ -3304,7 +3416,7 @@ impl<'a, 'ctx, 'arena> ReferenceResolver<'a, 'ctx, 'arena> {
                 for value in values {
                     resolved.push(self.resolve_value(value)?);
                 }
-                Ok(Value::List(resolved))
+                Ok(Value::List(resolved.into()))
             }
             Value::Typed(name, nested) => {
                 self.consume_materialized_node(value)?;

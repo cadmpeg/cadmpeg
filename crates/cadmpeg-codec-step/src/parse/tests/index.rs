@@ -104,13 +104,13 @@ fn anchor_node_limit_bounds_resource_expansion() {
     crate::test_support::with_service_context(b"", |_, ctx| {
         let anchors = BTreeMap::from([(
             "a".to_string(),
-            Value::List(vec![Value::Integer(1), Value::Integer(2)]),
+            Value::List(vec![Value::Integer(1), Value::Integer(2)].into()),
         )]);
         let mut resolver = AnchorResolver::new(&anchors, EXPANDED_PAYLOAD_BASE, ctx);
         resolver.remaining_nodes = 2;
 
         assert!(resolver
-            .resolve_root(&Value::Resource("#a".to_string()))
+            .resolve_root(&Value::Resource("#a".to_string().into()))
             .is_err());
     });
 }

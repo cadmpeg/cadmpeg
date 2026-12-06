@@ -149,7 +149,7 @@ fn product_representation(exchange: &Exchange, name: &str) -> u64 {
         .into_iter()
         .find(|&id| {
             parameters(exchange, id, "PRODUCT_DEFINITION")[0]
-                == Value::String(name.as_bytes().to_vec())
+                == Value::String(name.as_bytes().to_vec().into())
         })
         .expect("product definition");
     let shape = entities(exchange, "PRODUCT_DEFINITION_SHAPE")

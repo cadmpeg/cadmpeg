@@ -53,7 +53,8 @@ fn pmi_modifier_walk_refuses_depth_limit() {
     policy.limits.max_recursion_depth = 0;
     let (ctx, _) =
         DecodeContext::from_root_bytes(b"", &arena, &policy).expect("empty root fits depth policy");
-    let value = crate::parse::Value::List(vec![crate::parse::Value::Enumeration("ABC".into())]);
+    let value =
+        crate::parse::Value::List(vec![crate::parse::Value::Enumeration("ABC".into())].into());
     assert!(matches!(
         super::super::modifier_values(&value, &mut Vec::new(), &ctx),
         Err(CodecError::ResourceLimit(refusal))
@@ -69,7 +70,7 @@ fn pmi_datum_id_walk_refuses_depth_limit() {
     policy.limits.max_recursion_depth = 0;
     let (ctx, _) =
         DecodeContext::from_root_bytes(b"", &arena, &policy).expect("empty root fits depth policy");
-    let value = crate::parse::Value::List(vec![crate::parse::Value::Reference(1)]);
+    let value = crate::parse::Value::List(vec![crate::parse::Value::Reference(1)].into());
     assert!(matches!(
         super::super::visit_datum_ids(&value, &ctx, &mut |_| Ok(())),
         Err(CodecError::ResourceLimit(refusal))
