@@ -2,13 +2,13 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use crate::records::feature::combine::BooleanKind;
 use cadmpeg_core::decode::DecodeDepth;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{
     DefinitionRef, OccurrencePath, PathStep, PickContext, Picked, Picks, StepRef,
 };
-use cadmpeg_ir::features::operation_settings::BooleanKind;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;

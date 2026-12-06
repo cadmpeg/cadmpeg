@@ -69,7 +69,7 @@ fn compact_cycle_projection_orders_closed_cycle() {
 fn the_configuration_pass_reads_no_compact_sketch_beside_its_marker_sketch() {
     use crate::design_read::nodes::Role;
     use crate::design_read::sketches::{Sketch, SketchPlacement, SketchProfiles};
-    use cadmpeg_ir::sketches::SketchId;
+    use cadmpeg_ir::design::ids::SketchId;
 
     let (history, lane, feature) =
         super::detached_legacy_sketch_tests::compact_profile_projection_fixture();

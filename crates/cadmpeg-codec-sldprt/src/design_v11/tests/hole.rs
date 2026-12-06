@@ -3,6 +3,8 @@
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::ParameterId;
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ops::dressup::{
     Bore, CenterSource, DepthTo, Hole, HoleBottom, HoleHead, HolePositions, HoleShape, Thread,
     ThreadLength,
@@ -10,9 +12,7 @@ use cadmpeg_ir::design::ops::dressup::{
 use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
-use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::sketches::SketchId;
 
 use super::dressup::{dressed, named_natively, unread};
 use super::{
@@ -31,13 +31,27 @@ fn hole(
     children: &str,
     position: &[(&str, &str)],
     profile: &[(&str, &str)],
+    unit: Option<cadmpeg_ir::design::units::UnitSymbol>,
     check: impl FnOnce(&Hole, &dyn Fn(&str) -> ParameterId, [&SketchId; 2]),
 ) {
     let dimensions = |dimensions: &[(&str, &str)]| {
         dimensions
             .iter()
             .map(|(name, text)| {
-                [r#"<Dimension Name=""#, name, r#"">"#, text, "</Dimension>"].concat()
+                let suffix = if text.ends_with('°') || unit.is_some() {
+                    ""
+                } else {
+                    "mm"
+                };
+                [
+                    r#"<Dimension Name=""#,
+                    name,
+                    r#"">"#,
+                    text,
+                    suffix,
+                    "</Dimension>",
+                ]
+                .concat()
             })
             .collect::<String>()
     };
@@ -51,7 +65,7 @@ fn hole(
         "/></Keywords>",
     ]
     .concat();
-    let ir = part_with_history(
+    let mut ir = part_with_history(
         history.as_bytes(),
         &[
             ("moProfileFeature_c", "Sketch1", 7),
@@ -59,6 +73,14 @@ fn hole(
             ("moHoleWzd_c", "Hole1", 9),
         ],
     );
+    if let Some(length) = unit {
+        ir.model.product_definitions[0].units = Some(cadmpeg_ir::design::units::UnitSystem {
+            length,
+            angle: None,
+            mass: None,
+            time: None,
+        });
+    }
     let native = crate::test_support::native::load_under(
         ir.native.namespace("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
@@ -144,6 +166,7 @@ fn a_drilled_hole_states_its_profile_by_the_dimensions_of_the_sketch() {
         CHILDREN,
         &[("D1", "4")],
         &profile,
+        None,
         |hole, id, [position, _]| {
             let HolePositions::Points { points, centers } = &hole.positions else {
                 panic!("expected points")
@@ -173,6 +196,133 @@ fn a_drilled_hole_states_its_profile_by_the_dimensions_of_the_sketch() {
 }
 
 #[test]
+fn a_profile_uses_the_document_unit_when_its_lengths_have_no_scalar() {
+    let profile = [("D1", "&lt;MOD-DIAM&gt;0.2"), ("D2", "0.5"), ("D3", "118°")];
+    hole(
+        CHILDREN,
+        &[],
+        &profile,
+        Some(cadmpeg_ir::design::units::UnitSymbol::In),
+        |hole, id, _| {
+            assert_eq!(bore(hole).diameter, Some(Dimension::Parameter(id("D1"))));
+            assert_eq!(
+                hole.extent,
+                Some(Limit::Amount(Dimension::Parameter(id("D2"))))
+            );
+        },
+    );
+}
+
+#[test]
+fn a_serialized_successor_with_axial_geometry_supplies_the_hole_profile() {
+    use crate::design_read::nodes::Role;
+    use crate::design_read::sketches::{
+        Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition, SketchPlacement,
+        SketchProfiles,
+    };
+    use crate::records::{FeatureInputName, ObjectId};
+    use cadmpeg_ir::design::ids::SketchEntityId;
+    use cadmpeg_ir::math::Point2;
+
+    let ir = part_with_history(
+        br#"<Keywords><Feature Name="Hole" id="9"/><Sketch Name="Position" id="7"/><Sketch Name="Profile" id="8"><Dimension Name="Bore">&lt;MOD-DIAM&gt;10.541mm</Dimension><Dimension Name="Depth">31.75mm</Dimension><Dimension Name="Recess">&lt;MOD-DIAM&gt;15.875mm</Dimension><Dimension Name="RecessDepth">12.7mm</Dimension></Sketch></Keywords>"#,
+        &[("moHoleWzd_c", "Hole", 9), ("moProfileFeature_c", "Position", 7), ("moProfileFeature_c", "Profile", 8)],
+    );
+    let mut native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let lane = &mut native.feature_input_lanes[0];
+    lane.native_payload = vec![0; 300].into();
+    let trailer = 6 + "Hole".encode_utf16().count() * 2;
+    lane.native_payload[trailer..trailer + 8].copy_from_slice(&[0, 0, 0, 0, 0, 0, 0, 0x40]);
+    lane.native_payload[trailer + 8..trailer + 12].copy_from_slice(&9_u32.to_le_bytes());
+    lane.native_payload[trailer + 48..trailer + 50].copy_from_slice(&[0, 0xc0]);
+    lane.native_payload[trailer + 50..trailer + 54].copy_from_slice(&7_u32.to_le_bytes());
+    lane.names = [("Hole", 9, 0), ("Position", 7, 100), ("Profile", 8, 200)]
+        .into_iter()
+        .enumerate()
+        .map(|(ordinal, (name, id, offset))| FeatureInputName {
+            id: format!("name-{ordinal}"),
+            parent: lane.id.clone(),
+            ordinal: u32::try_from(ordinal).unwrap(),
+            offset,
+            value: name.into(),
+            object_id: ObjectId::from_value(id),
+        })
+        .collect();
+    let datums = crate::resolved_features::datums::Datums::default();
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let mut read = crate::design_read::DesignRead {
+        nodes: crate::design_read::nodes::read(
+            &native.feature_histories,
+            &datums,
+            &native.feature_input_lanes,
+        )
+        .unwrap(),
+        parameters: crate::history::parameters::project_parameters(&ctx, &native.feature_histories)
+            .unwrap(),
+        ..Default::default()
+    };
+    let mut profile_id = None;
+    for name in ["Position", "Profile"] {
+        let id = SketchId::mint(format!("synthetic:test:sketch#{name}")).unwrap();
+        read.nodes
+            .iter_mut()
+            .find(|node| node.name.as_deref() == Some(name))
+            .unwrap()
+            .role = Role::Sketch(Some(id.clone()));
+        read.sketches.push(Sketch {
+            id: id.clone(),
+            name: Some(name.into()),
+            configuration: None,
+            placement: SketchPlacement::Unresolved {},
+            profiles: SketchProfiles::default(),
+            native_ref: None,
+        });
+        if name == "Profile" {
+            profile_id = Some(id);
+        }
+    }
+    let profile_id = profile_id.unwrap();
+    for (index, (start, end)) in [
+        ((0.0, 7.9375), (-12.7, 7.9375)),
+        ((-12.7, 7.9375), (-12.7, 5.2705)),
+        ((-12.7, 5.2705), (-31.75, 5.2705)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let geometry = SketchGeometry::try_from(SketchGeometryDefinition::Line {
+            start: Point2::new(start.0, start.1),
+            end: Point2::new(end.0, end.1),
+        })
+        .unwrap();
+        read.sketch_entities.push(SketchEntity::new(
+            SketchEntityId::mint(format!("synthetic:test:entity#{index}")).unwrap(),
+            profile_id.clone(),
+            geometry,
+        ));
+    }
+    let objects = objects(&native.feature_histories, &native.feature_input_lanes);
+    let (timeline, _, _) = typed_timeline_with_read(&ir, &native, None, objects, &read);
+    let FeatureOperation::Hole(hole) = &timeline_feature(&timeline, "Hole").definition.operation
+    else {
+        panic!("hole")
+    };
+    assert!(matches!(hole.extent, Some(Limit::ThroughAll)));
+    assert!(matches!(
+        &hole.shape,
+        HoleShape::Bore(Bore {
+            head: Some(HoleHead::Counterbore { .. }),
+            ..
+        })
+    ));
+}
+
+#[test]
 fn a_threaded_profile_states_the_thread_beside_the_bore() {
     let profile = [
         ("D1", "&lt;MOD-DIAM&gt;4.2"),
@@ -181,7 +331,7 @@ fn a_threaded_profile_states_the_thread_beside_the_bore() {
         ("D4", "10"),
         ("D5", "118°"),
     ];
-    hole(CHILDREN, &[], &profile, |hole, id, _| {
+    hole(CHILDREN, &[], &profile, None, |hole, id, _| {
         assert_eq!(bore(hole).diameter, Some(Dimension::Parameter(id("D1"))));
         let thread = hole.thread.as_ref().unwrap();
         assert_eq!(thread.major_diameter, Some(Dimension::Parameter(id("D3"))));
@@ -203,7 +353,7 @@ fn a_counterdrilled_profile_states_the_cone_above_the_recess() {
         ("D6", "5.4"),
         ("D7", "&lt;MOD-DIAM&gt;9.95"),
     ];
-    hole(CHILDREN, &[], &profile, |hole, id, _| {
+    hole(CHILDREN, &[], &profile, None, |hole, id, _| {
         let bore = bore(hole);
         assert_eq!(
             bore.head,
@@ -225,7 +375,7 @@ fn a_profile_of_another_form_is_revolved() {
         ("D2", "&lt;MOD-DIAM&gt;9"),
         ("D3", "3"),
     ];
-    hole(CHILDREN, &[], &profile, |hole, _, [_, profile]| {
+    hole(CHILDREN, &[], &profile, None, |hole, _, [_, profile]| {
         let HoleShape::Revolved(picks) = &hole.shape else {
             panic!("expected a revolved profile")
         };
@@ -242,7 +392,7 @@ fn a_profile_of_another_form_is_revolved() {
 
 #[test]
 fn a_hole_of_no_established_sketch_leaves_its_positions_and_shape_unread() {
-    hole("", &[("D1", "4")], &[("D1", "6")], |hole, _, _| {
+    hole("", &[("D1", "4")], &[("D1", "6")], None, |hole, _, _| {
         let HolePositions::Points { points, centers } = &hole.positions else {
             panic!("expected points")
         };
@@ -633,7 +783,10 @@ fn a_cosmetic_thread_takes_the_diameter_that_its_holes_agree_on() {
                 ("D4", "10"),
                 ("D5", "118°"),
             ]
-            .map(|(name, text)| format!(r#"<Dimension Name="{name}">{text}</Dimension>"#))
+            .map(|(name, text)| {
+                let unit = if text.ends_with('°') { "" } else { "mm" };
+                format!(r#"<Dimension Name="{name}">{text}{unit}</Dimension>"#)
+            })
             .concat();
             format!(
                 r#"<Sketch Name="Sketch{source}" id="{source}">{dimensions}</Sketch><Feature Name="Hole{source}" id="{hole}" DissectableChildren="{source}"/>"#,
@@ -722,8 +875,8 @@ fn spatial_hole_positions_name_only_uniquely_owned_points() {
         SpatialSketch, SpatialSketchEntity, SpatialSketchGeometry, SpatialSketchGeometryDefinition,
     };
     use crate::records::{SketchInputEntity, SketchInputKind};
+    use cadmpeg_ir::design::ids::{SpatialSketchEntityId, SpatialSketchId};
     use cadmpeg_ir::math::Point3;
-    use cadmpeg_ir::sketches::{SpatialSketchEntityId, SpatialSketchId};
 
     fn positions(
         (missing, duplicate, other_configuration, indexed): (bool, bool, bool, bool),
@@ -960,4 +1113,80 @@ fn a_planar_hole_position_ignores_an_unindexed_anchor() {
     assert!(
         matches!(&points.picks, Picks::Named(picks) if matches!(&picks.as_slice()[0].target, PickTarget::Sketch(sketch) if sketch == &id))
     );
+}
+
+#[test]
+fn a_hole_uses_only_one_face_of_its_position_sketch() {
+    for count in [0, 1, 2] {
+        let ir = part_with_history(
+            br#"<Keywords Name="Part"><Sketch Name="Sketch1" id="7"/><Sketch Name="Sketch2" id="8"><Dimension Name="D1">&lt;MOD-DIAM&gt;5</Dimension></Sketch><Feature Name="Hole1" id="9" DissectableChildren="7,8"/></Keywords>"#,
+            &[
+                ("moProfileFeature_c", "Sketch1", 7),
+                ("moProfileFeature_c", "Sketch2", 8),
+                ("moHoleWzd_c", "Hole1", 9),
+            ],
+        );
+        let mut native = crate::test_support::native::load_under(
+            ir.native.namespace("sldprt").unwrap(),
+            cadmpeg_core::decode::ResourceLimits::default(),
+            ir.tolerances.linear,
+        )
+        .unwrap();
+        let history = &native.feature_histories[0];
+        let id = |name: &str| {
+            history
+                .features
+                .iter()
+                .find(|feature| feature.name == name)
+                .unwrap()
+                .id
+                .clone()
+        };
+        let position = id("Sketch1");
+        let profile = id("Sketch2");
+        let mut lane = EdgeLane::new().lane();
+        lane.surface_selections = (0..=count)
+            .map(|ordinal| FeatureInputSurfaceSelection {
+                id: format!("face:{ordinal}"),
+                parent: "lane".into(),
+                ordinal,
+                offset: u64::from(ordinal),
+                selector: 0,
+                kind: FeatureInputSurfaceSelectionKind::Component,
+                object_name_ref: "name".into(),
+                feature_ref: if ordinal == count {
+                    profile.clone()
+                } else {
+                    position.clone()
+                },
+                producer_feature_refs: Vec::new(),
+                terminal_feature_ref: None,
+                components: vec![FeatureInputComponentPathEntry {
+                    instance: Some(1),
+                    type_signature: [0; 12].into(),
+                    local_id: Some(7 + ordinal),
+                }],
+            })
+            .collect();
+        native.feature_input_lanes = vec![lane];
+        let (timeline, _, typed) = typed_timeline(&ir, &native);
+        let feature = timeline_feature(&timeline, "Hole1");
+        let FeatureOperation::Hole(hole) = &feature.definition.operation else {
+            panic!("hole")
+        };
+        assert_eq!(hole.start.is_some(), count == 1);
+        if let Some(start) = &hole.start {
+            let Picks::Named(picks) = &start.picks else {
+                panic!("start face")
+            };
+            assert_eq!(picks.as_slice().len(), 1);
+            assert!(matches!(
+                picks.as_slice()[0].target,
+                PickTarget::Native { .. }
+            ));
+            assert_eq!(named_natively(feature, &typed), 1);
+        } else {
+            assert!(unread(feature, &typed).contains("the start face of a hole"));
+        }
+    }
 }

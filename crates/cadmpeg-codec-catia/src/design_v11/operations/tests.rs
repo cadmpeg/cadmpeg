@@ -2,10 +2,10 @@
 //! The design operation of each kind of record (`catia.md` §7.3.2).
 
 use cadmpeg_ir::design::ids::ContainerId;
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::selection::Picks;
-use cadmpeg_ir::features::FeatureId;
-use cadmpeg_ir::sketches::SketchId;
 
 use super::*;
 use crate::design_v11::classes;

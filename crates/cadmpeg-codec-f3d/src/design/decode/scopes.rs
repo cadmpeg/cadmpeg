@@ -18,6 +18,7 @@ mod component_constructions;
 mod contour;
 mod copy_paste_bodies;
 mod derived_instance;
+pub(super) use derived_instance::group_relation;
 pub(crate) mod direct_face;
 pub(in crate::design) mod draft;
 mod edge_flange;

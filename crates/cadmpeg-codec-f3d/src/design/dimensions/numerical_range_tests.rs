@@ -5,8 +5,8 @@ use super::*;
 const SHORT_CHORD_LENGTH: f64 = 1e-6;
 use crate::design::sketches::{SketchConstraintDefinition, SketchLocus};
 use crate::design::sketches::{SketchEntity, SketchGeometry};
-use cadmpeg_ir::features::ParameterId;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::ids::ParameterId;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 
 fn entity(name: &str, definition: SketchGeometry) -> SketchEntity {
     SketchEntity::new(
@@ -73,8 +73,8 @@ fn numerical_0922_long_lines_keep_perpendicular_relation() {
 fn numerical_audit_midpoint_preserves_finite_large_origin() {
     {
         use crate::design::sketches::{SketchEntity, SketchGeometry};
+        use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
         use cadmpeg_ir::math::Point2;
-        use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
         for x in [0., 1e308] {
             let id = SketchId::mint("test:audit:sketch#1").unwrap();
             let line = SketchEntity::new(

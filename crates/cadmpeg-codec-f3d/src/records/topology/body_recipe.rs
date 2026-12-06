@@ -33,6 +33,7 @@ pub(crate) struct DesignBodyRecipeOperand {
     /// Byte offset of the context UUID's UTF-16LE code units.
     context_id_offset: u64,
     nested_index_delta: u32,
+    typed_nested_reference: bool,
     /// Serialization form after the fixed `u32 2`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     selector_tail: Option<Located<NativeBytes<[u8; 4]>>>,
@@ -77,6 +78,7 @@ impl Clone for DesignBodyRecipeOperand {
             context_id: self.context_id.clone(),
             context_id_offset: self.context_id_offset,
             nested_index_delta: self.nested_index_delta,
+            typed_nested_reference: self.typed_nested_reference,
             selector_tail: (self.selector_tail),
             references: self.references.clone(),
             recipe_id: self.recipe_id.clone(),
@@ -156,6 +158,14 @@ impl DesignBodyRecipeOperand {
                 .and_then(|bytes| bytes.checked_add(44))
                 .ok_or("references length overflows")?,
         )?;
+        let typed_nested_reference = match draft
+            .asset_id_offset
+            .checked_sub(draft.nested_record_index_offset)
+        {
+            Some(18) => false,
+            Some(58) => true,
+            _ => return Err("asset_id_offset disagrees with local reference width".into()),
+        };
         let value = Self {
             frame,
             id: draft.id,
@@ -166,6 +176,7 @@ impl DesignBodyRecipeOperand {
             context_id: draft.context_id,
             context_id_offset: draft.context_id_offset,
             nested_index_delta,
+            typed_nested_reference,
             selector_tail: draft.selector_tail.map(|tail| Located {
                 value: tail.value.into(),
                 offset: tail.offset,
@@ -232,7 +243,7 @@ impl DesignBodyRecipeOperand {
         self.frame.offset(0)
     }
     fn asset_id_offset(&self) -> u64 {
-        self.nested_record_index_offset() + 18
+        self.nested_record_index_offset() + if self.typed_nested_reference { 58 } else { 18 }
     }
     pub(crate) fn context_id_offset(&self) -> u64 {
         self.context_id_offset

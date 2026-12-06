@@ -23,7 +23,7 @@ fn binding_with_regions(
 ) -> (
     Vec<cadmpeg_ir::report::loss::LossNote>,
     crate::records::topology::construction::DesignConstructionOperandGroup,
-    cadmpeg_ir::sketches::SketchId,
+    cadmpeg_ir::design::ids::SketchId,
     Option<PlanarProfileRef>,
     Vec<crate::records::topology::entity_selection::DesignProfileCurveSelection>,
 ) {
@@ -144,6 +144,7 @@ fn binding_with_regions(
         profile: None,
         inferred: false,
         axis: None,
+        face_against: None,
     }];
     let losses = crate::test_support::zip_fixture::with_scan(&archive, |scan| {
         bind_loft_and_revolve_sketch_selections(

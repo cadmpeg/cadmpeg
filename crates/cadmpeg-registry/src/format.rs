@@ -2,6 +2,7 @@
 //! Writable formats and registry-owned CLI format words.
 
 use crate::registry::RegistryLoadError;
+use cadmpeg_core::dialect::DialectId;
 use cadmpeg_ir::codec::FormatId;
 
 /// An output format this build can write.
@@ -103,14 +104,14 @@ impl Format {
     /// The dialect that a filename extension of this format names,
     /// case-insensitively, for an extension that names one.
     #[must_use]
-    pub fn dialect_for_extension(self, extension: &str) -> Option<&'static str> {
+    pub fn dialect_for_extension(self, extension: &str) -> Option<DialectId> {
         let extension = extension.to_ascii_lowercase();
         self.descriptor()
             .1
             .extension_dialects
             .iter()
             .find(|(candidate, _)| *candidate == extension)
-            .map(|(_, dialect)| *dialect)
+            .map(|(_, dialect)| DialectId::from_static(*dialect))
     }
 
     /// The stable format id, which is also its canonical `--to` spelling.
@@ -190,6 +191,20 @@ mod tests {
             Format::from_name("ipt").expect("embedded registry loads"),
             None
         );
+    }
+
+    #[cfg(feature = "usd")]
+    #[test]
+    fn usd_extensions_select_encoder_dialect_ids() {
+        assert_eq!(
+            Format::Usd.dialect_for_extension("USDZ").unwrap().as_str(),
+            "usd:usdz"
+        );
+        assert_eq!(
+            Format::Usd.dialect_for_extension("usdc").unwrap().as_str(),
+            "usd:usdc-0.8.0"
+        );
+        assert_eq!(Format::Usd.dialect_for_extension("usda"), None);
     }
 
     #[test]

@@ -19,8 +19,7 @@ fn a_mirrored_then_removed_body_is_generated_by_the_extrude_that_made_it() {
             &DecodeOptions::default(),
         )
         .expect("decode the corpus file");
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone()).unwrap();
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     let wire = wire(result.ir());

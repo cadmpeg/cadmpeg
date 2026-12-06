@@ -10,8 +10,8 @@ use crate::test_support::{
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::options::NativeOption;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::scalar::Angle;
+use cadmpeg_ir::units::FinitePoint3;
 
 const HATCH_OBJECT_TYPE: i64 = 0x0001_0000;
 const GRADIENT_APPLICATION: [u8; 16] = [

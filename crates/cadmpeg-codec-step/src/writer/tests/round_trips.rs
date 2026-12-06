@@ -269,7 +269,7 @@ fn align_sheet_edge_to_pcurve(
             .find(|point| point.id == point_id)
             .expect("sheet edge point")
             .set_position(
-                cadmpeg_ir::features::geometry::FinitePoint3::new(position)
+                cadmpeg_ir::units::FinitePoint3::new(position)
                     .expect("a finite position is a point"),
             );
     }
@@ -797,8 +797,8 @@ pub(crate) fn writer_round_trips_edge_based_wire_bodies() {
         decoded.ir().geometry.bodies[0].color,
         Some(cadmpeg_ir::topology::Color::new(0.2, 0.4, 0.8, 1.0).expect("valid color"))
     );
-    let validation = cadmpeg_ir::validate_neutral(decoded.ir(), decoded.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -1631,8 +1631,8 @@ fn writer_orders_edge_loop_coedges_by_oriented_endpoints() {
         decoded.ir().geometry.faces.len(),
         source.geometry.faces.len()
     );
-    let validation = cadmpeg_ir::validate_neutral(decoded.ir(), decoded.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -1743,7 +1743,7 @@ fn disconnected_wire_edges_export_in_separate_connected_sets() {
     ir.geometry.shells[0].add_wire_edge(second.id.clone());
     ir.geometry.edges.push(second);
     cadmpeg_ir::examples::add_document_root(&mut ir);
-    assert!(cadmpeg_ir::validate_neutral(&ir, Vec::new())
+    assert!(cadmpeg_ir::validate_neutral(&ir)
         .expect("neutral validation")
         .is_ok());
     let mut output = Vec::new();
@@ -1762,7 +1762,7 @@ fn disconnected_wire_edges_export_in_separate_connected_sets() {
         .decode(&mut Cursor::new(output), &DecodeOptions::default())
         .expect("round trip");
     assert_eq!(decoded.ir().geometry.edges.len(), 2);
-    assert!(cadmpeg_ir::validate_neutral(decoded.ir(), Vec::new())
+    assert!(cadmpeg_ir::validate_neutral(decoded.ir())
         .expect("validation")
         .is_ok());
 }

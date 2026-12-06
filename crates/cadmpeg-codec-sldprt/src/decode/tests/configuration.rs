@@ -5,7 +5,7 @@ use crate::decode::append_design_losses;
 use crate::design_read::configurations::Configuration;
 use crate::design_read::parameters::{Parameter, ParameterValue};
 use crate::design_read::DesignRead;
-use cadmpeg_ir::features::{ConfigurationId, ParameterId};
+use cadmpeg_ir::design::ids::{ConfigurationId, ParameterId};
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::CadIr;
@@ -615,7 +615,7 @@ fn duplicate_configuration_partition_identities_are_reported() {
             name: Some(id.to_string()),
             material: None,
             properties: BTreeMap::new(),
-            bodies: Some(cadmpeg_ir::features::selections::DistinctMembers::default()),
+            bodies: Some(cadmpeg_ir::members::DistinctMembers::default()),
             native_ref: Some(format!("native:{id}")),
         });
     }
@@ -650,7 +650,7 @@ fn incomplete_configuration_names_are_reported() {
             name: Some(name.to_string()),
             material: None,
             properties: BTreeMap::new(),
-            bodies: Some(cadmpeg_ir::features::selections::DistinctMembers::default()),
+            bodies: Some(cadmpeg_ir::members::DistinctMembers::default()),
             native_ref: Some(format!("native:{position}")),
         });
     }
@@ -690,7 +690,7 @@ fn active_configuration_partition_disagreement_is_reported() {
         name: Some("Default".to_string()),
         material: None,
         properties: BTreeMap::new(),
-        bodies: Some(cadmpeg_ir::features::selections::DistinctMembers::default()),
+        bodies: Some(cadmpeg_ir::members::DistinctMembers::default()),
         native_ref: Some("native:configuration".into()),
     });
     let mut report = super::empty_report(true);
@@ -724,30 +724,31 @@ fn incoherent_configuration_bodies_are_reported() {
         bodies,
         native_ref: Some(format!("native:{id}")),
     };
-    ir.read.configurations =
-        vec![
-            configuration(
-                "synthetic:test:id#duplicate",
-                0,
-                Some(
-                    cadmpeg_ir::features::selections::DistinctMembers::try_from(vec![
-                        BodyId::mint("test:model:entity#another-missing-body").unwrap(),
-                    ])
-                    .unwrap(),
-                ),
+    ir.read.configurations = vec![
+        configuration(
+            "synthetic:test:id#duplicate",
+            0,
+            Some(
+                cadmpeg_ir::members::DistinctMembers::try_from(vec![BodyId::mint(
+                    "test:model:entity#another-missing-body",
+                )
+                .unwrap()])
+                .unwrap(),
             ),
-            configuration(
-                "synthetic:test:id#missing",
-                1,
-                Some(
-                    cadmpeg_ir::features::selections::DistinctMembers::try_from(vec![
-                        BodyId::mint("test:model:entity#missing-body").expect("identity grammar"),
-                    ])
-                    .unwrap(),
-                ),
+        ),
+        configuration(
+            "synthetic:test:id#missing",
+            1,
+            Some(
+                cadmpeg_ir::members::DistinctMembers::try_from(vec![BodyId::mint(
+                    "test:model:entity#missing-body",
+                )
+                .expect("identity grammar")])
+                .unwrap(),
             ),
-            configuration("synthetic:test:id#unresolved", 2, None),
-        ];
+        ),
+        configuration("synthetic:test:id#unresolved", 2, None),
+    ];
     let mut report = super::empty_report(true);
 
     append_design_losses(
@@ -789,7 +790,7 @@ fn configuration_values_complete_parameters_without_baseline_values() {
         name: Some("Default".to_string()),
         material: None,
         properties: BTreeMap::new(),
-        bodies: Some(cadmpeg_ir::features::selections::DistinctMembers::default()),
+        bodies: Some(cadmpeg_ir::members::DistinctMembers::default()),
         native_ref: Some("native:configuration".into()),
     });
     ir.read.values.insert(

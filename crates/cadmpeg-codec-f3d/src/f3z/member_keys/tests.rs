@@ -64,7 +64,6 @@ fn scope_findings(decoded: &EditableDecodeResult) -> Vec<String> {
     cadmpeg_ir::validate::validate_neutral_with_source_fidelity(
         decoded.ir(),
         decoded.source_fidelity(),
-        Vec::new(),
     )
     .unwrap()
     .findings

@@ -455,7 +455,7 @@ fn an_edit_beside_a_coarser_configuration_patches_the_active_partition() {
         let point = &mut ir.geometry.points[1];
         let at = point.position().get();
         point.set_position(
-            cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+            cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
                 at.x + 0.25,
                 at.y,
                 at.z,
