@@ -172,7 +172,11 @@ fn typed_result_bodies_require_matching_repeats_and_metadata() {
         .unwrap()
         .is_none());
     let mut moved_kind = scope.clone();
-    moved_kind.set_fixture_kind_offset(moved_kind.kind_offset() + 1);
+    moved_kind
+        .try_edit(|draft| {
+            draft.kind_offset += 1;
+        })
+        .unwrap();
     assert!(exact_base_feature_construction(&frame(0), &moved_kind)
         .unwrap()
         .is_none());
