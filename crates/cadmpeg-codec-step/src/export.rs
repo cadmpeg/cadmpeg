@@ -48,6 +48,7 @@ mod non_manifold;
 mod ownership;
 mod pmi;
 mod representations;
+mod validation_properties;
 mod wire;
 
 const EPS_IDENTITY: f64 = 1.0e-12;
@@ -824,6 +825,7 @@ impl<'a> Builder<'a> {
         self.emit_drawings(drawings, &placements, context);
         self.emit_layers();
         self.emit_layer_visibility();
+        self.emit_validation_properties(context);
     }
 
     /// Charges what the section [`Self::build`] wrote leaves out of the

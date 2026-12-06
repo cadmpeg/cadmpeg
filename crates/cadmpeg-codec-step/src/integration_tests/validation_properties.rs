@@ -1,0 +1,212 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Declared measures written as geometric validation properties and read
+//! back: the NIST MBE PMI STEP specimens in `corpus/nist-pmi/step`, and
+//! synthetic measures without a validation property form.
+
+use std::io::Cursor;
+use std::path::Path;
+
+use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_ir::declared_measures::{
+    DeclaredMeasure, DeclaredQuantity, DeclaredTarget, MeasureBasis,
+};
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::examples::unit_cube;
+use cadmpeg_ir::ids::DeclaredMeasureId;
+use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FiniteReal;
+
+use crate::export::write_step;
+use crate::loss::StepLossCode;
+use crate::{StepCodec, StepSchema, StepWriteOptions};
+
+const SPECIMENS: [&str; 8] = [
+    "nist_ctc_01_asme1_ap242-e1.stp",
+    "nist_ctc_02_asme1_ap242-e2.stp",
+    "nist_ctc_03_asme1_ap242-e2.stp",
+    "nist_ctc_04_asme1_ap242-e1.stp",
+    "nist_ctc_05_asme1_ap242-e1.stp",
+    "nist_ftc_06_asme1_ap242-e2.stp",
+    "nist_ftc_07_asme1_ap242-e2.stp",
+    "nist_ftc_10_asme1_ap242-e2.stp",
+];
+
+/// Two coordinates or values agree within this fraction of their size. A
+/// Part 21 real keeps the f64 to its last digits; the bound covers the
+/// rounding of the text form.
+const RELATIVE_TOLERANCE: f64 = 1.0e-12;
+
+fn read(bytes: Vec<u8>) -> CadIr {
+    StepCodec::default()
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("decode")
+        .ir()
+        .clone()
+}
+
+fn write(ir: &CadIr) -> (Vec<u8>, Vec<LossNote>) {
+    let mut output = Vec::new();
+    let report = write_step(
+        ir,
+        &mut output,
+        StepSchema::Ap242Edition3,
+        &StepWriteOptions::default(),
+    )
+    .expect("write");
+    (output, report.losses)
+}
+
+fn agree(left: f64, right: f64) -> bool {
+    (left - right).abs() <= RELATIVE_TOLERANCE * left.abs().max(right.abs()).max(1.0)
+}
+
+fn same_quantity(left: &DeclaredQuantity, right: &DeclaredQuantity) -> bool {
+    use DeclaredQuantity::{
+        SheetArea, SheetCentroid, SolidArea, SolidCentroid, Volume, WettedArea,
+    };
+    match (left, right) {
+        (Volume { value: a }, Volume { value: b })
+        | (SolidArea { value: a }, SolidArea { value: b })
+        | (WettedArea { value: a }, WettedArea { value: b })
+        | (SheetArea { value: a }, SheetArea { value: b }) => agree(a.get(), b.get()),
+        (SolidCentroid { value: a }, SolidCentroid { value: b })
+        | (SheetCentroid { value: a }, SheetCentroid { value: b }) => {
+            let (a, b) = (a.get(), b.get());
+            agree(a.x, b.x) && agree(a.y, b.y) && agree(a.z, b.z)
+        }
+        _ => false,
+    }
+}
+
+/// Whether `read` reads back as `written`: the same quantity, label and basis,
+/// and a target of the same kind over as many bodies.
+fn same_measure(written: &DeclaredMeasure, read: &DeclaredMeasure) -> bool {
+    let target = match (&written.target, &read.target) {
+        (DeclaredTarget::Definition { .. }, DeclaredTarget::Definition { .. }) => true,
+        (DeclaredTarget::Bodies { bodies: a }, DeclaredTarget::Bodies { bodies: b }) => {
+            a.len() == b.len()
+        }
+        _ => false,
+    };
+    target
+        && same_quantity(&written.quantity, &read.quantity)
+        && written.label == read.label
+        && written.basis == read.basis
+}
+
+/// Every declared measure of a specimen is either written and read back as
+/// the same measure, or named in one `validation.declared-measure-not-written`
+/// loss.
+#[test]
+fn the_validation_properties_of_each_specimen_read_back() {
+    let mut written_bodies = 0;
+    for name in SPECIMENS {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/nist-pmi/step")
+            .join(name);
+        let source = read(std::fs::read(&path).expect("read specimen"));
+        let (bytes, losses) = write(&source);
+        let not_written: Vec<&LossNote> = losses
+            .iter()
+            .filter(|loss| loss.code == StepLossCode::DeclaredMeasureNotWritten.kind())
+            .collect();
+        assert!(
+            !losses
+                .iter()
+                .any(|loss| loss.message.contains("`declared_measures`")),
+            "{name}: {losses:?}"
+        );
+        let mut reread = read(bytes).model.declared_measures;
+        let mut written = 0;
+        for measure in &source.model.declared_measures {
+            if not_written
+                .iter()
+                .any(|loss| loss.message.contains(measure.id.as_str()))
+            {
+                assert!(
+                    !matches!(measure.target, DeclaredTarget::Definition { .. }),
+                    "{name}: {} of a written product definition is not written",
+                    measure.id
+                );
+                continue;
+            }
+            written += 1;
+            if matches!(measure.target, DeclaredTarget::Bodies { .. }) {
+                written_bodies += 1;
+            }
+            let found = reread
+                .iter()
+                .position(|candidate| same_measure(measure, candidate))
+                .unwrap_or_else(|| panic!("{name}: {} is not read back", measure.id));
+            reread.remove(found);
+        }
+        assert!(reread.is_empty(), "{name}: extra measures {reread:?}");
+        assert_eq!(
+            written + not_written.len(),
+            source.model.declared_measures.len(),
+            "{name}"
+        );
+    }
+    assert!(written_bodies > 0);
+}
+
+fn measure(id: &str, target: DeclaredTarget, basis: Option<MeasureBasis>) -> DeclaredMeasure {
+    let measure = DeclaredMeasure::new(
+        DeclaredMeasureId::mint(id).expect("identity"),
+        target,
+        DeclaredQuantity::Volume {
+            value: FiniteReal::new(1.0).expect("finite"),
+        },
+    );
+    match basis {
+        Some(basis) => measure.with_basis(basis),
+        None => measure,
+    }
+}
+
+/// A measure whose basis or target has no validation property form stays
+/// out of the file and is named.
+#[test]
+fn a_measure_without_a_validation_property_form_is_named() {
+    let mut ir = unit_cube().expect("unit cube");
+    let body = ir.geometry.bodies[0].id.clone();
+    ir.model.declared_measures = vec![
+        measure(
+            "synthetic:test:declared_measure#cache",
+            DeclaredTarget::Bodies {
+                bodies: vec![body.clone()],
+            },
+            Some(MeasureBasis::Cache),
+        ),
+        measure(
+            "synthetic:test:declared_measure#none",
+            DeclaredTarget::Bodies { bodies: vec![body] },
+            None,
+        ),
+        measure(
+            "synthetic:test:declared_measure#unresolved",
+            DeclaredTarget::Unresolved,
+            Some(MeasureBasis::Validation),
+        ),
+    ];
+    let (bytes, losses) = write(&ir);
+    let mut named: Vec<&str> = losses
+        .iter()
+        .filter(|loss| loss.code == StepLossCode::DeclaredMeasureNotWritten.kind())
+        .map(|loss| loss.message.as_str())
+        .collect();
+    named.sort_unstable();
+    assert_eq!(
+        named,
+        [
+            "declared measure 'synthetic:test:declared_measure#cache' is not written as a \
+             geometric validation property: its basis is not a validation value",
+            "declared measure 'synthetic:test:declared_measure#none' is not written as a \
+             geometric validation property: its basis is not a validation value",
+            "declared measure 'synthetic:test:declared_measure#unresolved' is not written as \
+             a geometric validation property: its target does not resolve to bodies",
+        ]
+    );
+    let text = String::from_utf8(bytes).expect("UTF-8");
+    assert!(!text.contains("geometric validation property"));
+}

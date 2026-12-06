@@ -2406,6 +2406,29 @@ STEP has no layer hierarchy. The writer writes a sublayer as a top-level
 layer, hidden where it or a layer above it is hidden, and reports
 `layer.hierarchy-flattened`.
 
+The writer writes each declared measure whose basis is a validation value as
+a geometric validation property, in the form the reader reads: one
+`PROPERTY_DEFINITION` named `geometric validation property` whose
+description is the measure's label, linked by a
+`PROPERTY_DEFINITION_REPRESENTATION` to a `REPRESENTATION` in the model
+context that holds the one item. A volume is a `MEASURE_REPRESENTATION_ITEM`
+named `volume measure` with a `VOLUME_MEASURE` in a `DERIVED_UNIT` of the
+model's length unit cubed; the solid, wetted and sheet areas are
+`surface area measure`, `wetted area measure` and
+`independent surface area measure` with an `AREA_MEASURE` in that unit
+squared; the solid and sheet centroids are `CARTESIAN_POINT`s named
+`centre point` and `surface centre point` in the context's length unit. The
+property's definition is the `PRODUCT_DEFINITION_SHAPE` of a written product
+definition for a measure of that definition, and for a measure of bodies a
+`SHAPE_ASPECT` of the shape of the one written product definition that owns
+them all, which a `GEOMETRIC_ITEM_SPECIFIC_USAGE` relates to the items of
+the bodies in its shape representation, where each body is written without a
+placement. The writer reports each other measure with
+`validation.declared-measure-not-written`: a basis that is not a validation
+value, a state or unresolved target, a product definition that is not
+written, bodies of several product definitions, or a target body that is not
+written or is written in a placement.
+
 A shape representation contains at least one representation item. In a
 complex instance, its name, item list, and context use the populated
 `REPRESENTATION` partial; an empty inherited subtype partial does not replace
