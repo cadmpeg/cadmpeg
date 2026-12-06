@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 
 fn entity(name: &str, definition: SketchGeometryDefinition) -> SketchEntity {
     SketchEntity::new(

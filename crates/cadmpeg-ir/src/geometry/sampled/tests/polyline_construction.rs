@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-use crate::features::geometry::FinitePoint3;
 use crate::geometry::sampled::{PolylineCurve, PolylineSamples, PolylineVertex};
 use crate::math::Point3;
 use crate::scalar::{FiniteReal, NonNegativeReal};
+use crate::units::FinitePoint3;
 use cadmpeg_core::serde_erase::json;
 
 fn raw(parameters: Option<[f64; 3]>) -> PolylineSamples {

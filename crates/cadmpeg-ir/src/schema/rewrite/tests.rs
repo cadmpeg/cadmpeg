@@ -9,56 +9,6 @@ use serde::ser::SerializeSeq;
 use serde::{Serialize, Serializer};
 use std::collections::BTreeMap;
 
-#[test]
-fn thicken_boolean_targets_are_identity_references() {
-    use crate::features::operation_settings::{BooleanKind, SolidFeatureResult};
-    use crate::features::selections::{BodySelection, FaceSelection};
-    use crate::features::FeatureOperation;
-    let operation = FeatureOperation::Thicken {
-        faces: FaceSelection::Native("test:model:faces#source".into()),
-        thickness: None,
-        side: None,
-        result: Some(SolidFeatureResult::Boolean {
-            operation: BooleanKind::Cut,
-            targets: BodySelection::Bodies(
-                crate::features::selections::DistinctMembers::try_from(vec![
-                    crate::ids::BodyId::mint("test:model:body#target").unwrap(),
-                ])
-                .unwrap(),
-            ),
-        }),
-        tangent_chain: Some(true),
-    };
-    let rewritten = identities(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        operation,
-        |source| Ok(source.replace("test:model:", "test:occurrence:")),
-    )
-    .unwrap();
-    let FeatureOperation::Thicken {
-        faces,
-        result:
-            Some(SolidFeatureResult::Boolean {
-                targets: BodySelection::Bodies(targets),
-                ..
-            }),
-        tangent_chain,
-        ..
-    } = rewritten
-    else {
-        panic!("Thicken");
-    };
-    assert_eq!(
-        targets.as_slice()[0].as_str(),
-        "test:occurrence:body#target"
-    );
-    assert_eq!(
-        faces,
-        FaceSelection::Native("test:model:faces#source".into())
-    );
-    assert_eq!(tangent_chain, Some(true));
-}
-
 #[derive(Clone, Serialize)]
 struct Text(String);
 
@@ -245,17 +195,14 @@ fn a_serializer_cannot_swallow_a_rewrite_collision() {
 
 #[test]
 fn a_field_walk_cannot_swallow_a_callback_resource_refusal() {
-    let original = cadmpeg_core::decode::ResourceLimit {
-        scope: cadmpeg_core::decode::LimitScope::for_dimension(
-            cadmpeg_core::decode::ResourceDimension::RetainedBytes,
-        ),
-        dimension: cadmpeg_core::decode::ResourceDimension::RetainedBytes,
-        reason: cadmpeg_core::decode::ResourceFailure::AllocationFailed,
-        limit: 4096,
-        used: 128,
-        additional: 256,
-        operation: "test identity callback allocation",
-    };
+    let original = cadmpeg_core::decode::ResourceLimit::new(
+        cadmpeg_core::decode::ResourceDimension::RetainedBytes,
+        cadmpeg_core::decode::ResourceFailure::AllocationFailed,
+        4096,
+        128,
+        256,
+        "test identity callback allocation",
+    );
     let source = SwallowsElementErrors([id("a"), id("b")]);
     let calls = std::cell::Cell::new(0);
     let error = identities(

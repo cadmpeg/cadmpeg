@@ -180,7 +180,7 @@ fn planes() -> Vec<Feature> {
 }
 
 fn findings(ir: &CadIr) -> Vec<Finding> {
-    let report = crate::validate::validate_neutral(ir, Vec::new()).unwrap();
+    let report = crate::validate::validate_neutral(ir).unwrap();
     report.findings
 }
 
@@ -533,6 +533,7 @@ fn a_container_result_is_the_result_of_an_ordered_container() {
         panic!("an ordered container");
     };
     unordered.design.containers[0] = Container::Unordered {
+        name: None,
         id,
         kind: crate::design::container::UnorderedKind::Group,
         members: members.into_iter().collect(),

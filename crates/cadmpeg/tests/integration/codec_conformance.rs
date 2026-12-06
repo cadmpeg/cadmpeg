@@ -429,15 +429,20 @@ mod sketch_profiles {
                 )
                 .unwrap_or_else(|error| panic!("{profile}: sketch projection refused: {error}"));
             let design = &result.ir().design;
-            // The lines of sketch `name`, and each coincident constraint of
-            // it as the two (line index, role) pairs it joins.
+            // The lines of the sketch of object `name`, and each coincident
+            // constraint of it as the two (line index, role) pairs it joins.
             let joins = |name: &str| {
+                let object = format!("fcstd:native:object#{name}");
                 let sketch = design
                     .sketches
                     .iter()
                     .find(|sketch| {
                         design.features.iter().any(|feature| {
-                            feature.id == sketch.owner && feature.name.as_deref() == Some(name)
+                            feature.id == sketch.owner
+                                && feature
+                                    .native_ref
+                                    .as_ref()
+                                    .is_some_and(|native| native.as_str() == object)
                         })
                     })
                     .unwrap_or_else(|| panic!("{profile}: sketch {name} was dropped"));
@@ -783,8 +788,7 @@ mod product_roundtrip {
             .decode(&mut Cursor::new(step), &DecodeOptions::default())
             .expect("decode STEP");
         let validation =
-            cadmpeg_ir::validate_neutral(decoded.ir(), decoded.report().losses.clone())
-                .expect("validate the round-tripped model");
+            cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the round-tripped model");
         let errors = validation
             .findings
             .iter()
@@ -810,7 +814,6 @@ mod subset_carriers {
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
     use cadmpeg_ir::eval::admission::EvaluationAdmission;
     use cadmpeg_ir::eval::decode::curve_point;
-    use cadmpeg_ir::features::geometry::FinitePoint3;
     use cadmpeg_ir::geometry::analytic::{EllipseCurve, ParabolaCurve};
     use cadmpeg_ir::geometry::curve_payloads::SubsetCurveConstruction;
     use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
@@ -819,6 +822,7 @@ mod subset_carriers {
     use cadmpeg_ir::ids::ProceduralCurveId;
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::topology::ParameterInterval;
+    use cadmpeg_ir::units::FinitePoint3;
     use cadmpeg_ir::CadIr;
 
     #[derive(Clone, Copy, Debug)]
@@ -1060,7 +1064,7 @@ mod subset_carriers {
     }
 
     fn assert_valid(ir: &CadIr, label: &str) {
-        let validation = cadmpeg_ir::validate_neutral(ir, Vec::new()).unwrap();
+        let validation = cadmpeg_ir::validate_neutral(ir).unwrap();
         let errors = validation
             .findings
             .iter()
@@ -1075,7 +1079,7 @@ mod subset_carriers {
         for basis in [Basis::Ellipse, Basis::Parabola] {
             for sense in [true, false] {
                 let ir = cube(basis, sense);
-                let validation = cadmpeg_ir::validate_neutral(&ir, Vec::new()).unwrap();
+                let validation = cadmpeg_ir::validate_neutral(&ir).unwrap();
                 assert!(
                     validation
                         .findings

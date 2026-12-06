@@ -14,11 +14,11 @@ use std::f64::consts::{PI, TAU};
 use super::{
     distance, Arrangement, Bounds, Curve, Projected, EPS_RING_GAP_MM, EPS_USE_END_MM, UNREAD_CURVE,
 };
+use crate::design::ids::SketchEntityId;
 use crate::design::options::ProfileRef;
 use crate::design::selection::{BoundaryUse, Fragment, PickTarget, Picked, Picks, SketchRegion};
 use crate::math::portable::Portable;
 use crate::math::Point2;
-use crate::sketches::SketchEntityId;
 
 /// Most pieces of one sketch that its faces are made from. The face work of
 /// one sketch, done once per document, is at most the square of this number.
