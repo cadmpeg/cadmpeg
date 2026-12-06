@@ -1787,3 +1787,17 @@ fn a_scope_with_no_reference_records_still_reports_an_unstated_operation() {
     };
     assert!(loss.message.contains(feature_id.as_str()));
 }
+
+#[test]
+fn extrude_without_prologue_reports_its_unstated_controls() {
+    let stated = Document::new([scope(DesignFeatureKind::Extrude)]).stated();
+    assert!(matches!(
+        stated.operation,
+        FeatureOperation::Unresolved { .. }
+    ));
+    assert!(stated.lost("the Extrude prologue controls"));
+    assert!(!stated
+        .losses
+        .iter()
+        .any(|loss| { loss.code == F3dLossCode::FeatureNativeValueOmitted.kind() }));
+}
