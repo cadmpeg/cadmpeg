@@ -21,14 +21,15 @@ use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{
     Expression, ExpressionDialect, ExpressionToken, Neutral, Node, UnaryOp,
 };
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ops::sketch::{RadialMeasure, SketchRelation};
 use cadmpeg_ir::design::parameter::{
     DesignParameter, DimensionDisplay, ParameterDefinition, ParameterOwner, ParameterValue,
 };
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
 
@@ -52,7 +53,9 @@ const MILLIMETRES_PER_NANOMETRE: f64 = 1e-6;
 /// lengths are authored in `length_unit`, and adds to `losses` the note naming
 /// those whose text names a parameter of a cycle. A section dimension takes
 /// its row in its definition's dimension table as its position, where the
-/// section dimensions of its owner come from one table.
+/// section dimensions of its owner come from one table. Curve-program
+/// parameters keep the order of their assignments when they form the owner's
+/// only source list.
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -74,9 +77,18 @@ pub(super) fn project(
         .collect::<BTreeMap<_, _>>();
     let positions = positions(parameters, owners);
     let mut as_text = Vec::new();
+    let mut unread_kinds = Vec::new();
     for parameter in parameters {
         ctx.charge_entities(1, "project Creo v11 parameter")?;
         let mut design = project_parameter(parameter, owners, definition, length_unit, &targets);
+        if let ParameterSource::Dimension { dimension, .. } = &parameter.source {
+            if dimension.unit() == DimensionUnit::SchemaDefined {
+                unread_kinds.push(format!(
+                    "{} (type {})",
+                    parameter.id, dimension.dimension_type
+                ));
+            }
+        }
         design.position = positions.get(&parameter.id).copied();
         if let ParameterSource::Assignment { cyclic, .. } = &parameter.source {
             if !cyclic.is_empty() {
@@ -88,6 +100,12 @@ pub(super) fn project(
             }
         }
         ir.design.parameters.push(design);
+    }
+    for names in unread_kinds.chunks(NAMED_INSTANCES_PER_NOTE) {
+        losses.push(CreoLossCode::DesignParameterKindUnresolved.note(format!(
+            "Section dimension parameter kinds are unresolved; their stored type and values remain native: {}",
+            names.join(", ")
+        )));
     }
     if !as_text.is_empty() {
         let more = if as_text.len() > NAMED_INSTANCES_PER_NOTE {
@@ -117,12 +135,17 @@ struct Target<'a> {
 }
 
 /// The row of each section dimension of `parameters` in its definition's
-/// dimension table, where the section dimensions of its owner come from one
-/// table.
+/// dimension table, or the order of a curve program's parameter assignments,
+/// where the parameters of its owner come from one source list.
 fn positions<'a>(
     parameters: &'a [Parameter],
     owners: &Owners<'_>,
 ) -> BTreeMap<&'a ParameterId, u32> {
+    #[derive(PartialEq, Eq, PartialOrd, Ord)]
+    enum Table<'a> {
+        Dimension(u32),
+        Assignment(&'a str),
+    }
     let rows = parameters
         .iter()
         .filter_map(|parameter| match &parameter.source {
@@ -132,17 +155,49 @@ fn positions<'a>(
             ParameterSource::Assignment { .. } => None,
         })
         .collect::<Vec<_>>();
-    let mut tables = BTreeMap::<&FeatureId, BTreeSet<u32>>::new();
+    let mut tables = BTreeMap::<&FeatureId, BTreeSet<Table<'_>>>::new();
     for (parameter, table, _) in &rows {
         tables
             .entry(owners.stated(&parameter.owner))
             .or_default()
-            .insert(*table);
+            .insert(Table::Dimension(*table));
     }
-    rows.iter()
+    let mut assignments = BTreeMap::<(&FeatureId, &str), Vec<(&ParameterId, usize)>>::new();
+    for parameter in parameters {
+        let ParameterSource::Assignment { assignment, .. } = &parameter.source else {
+            continue;
+        };
+        let owner = owners.stated(&parameter.owner);
+        let table = parameter.native_ref.as_str();
+        tables
+            .entry(owner)
+            .or_default()
+            .insert(Table::Assignment(table));
+        assignments
+            .entry((owner, table))
+            .or_default()
+            .push((&parameter.id, assignment.offset));
+    }
+    let mut positions = rows
+        .iter()
         .filter(|(parameter, ..)| tables[owners.stated(&parameter.owner)].len() == 1)
         .map(|(parameter, _, row)| (&parameter.id, *row))
-        .collect()
+        .collect::<BTreeMap<_, _>>();
+    for ((owner, _), mut rows) in assignments {
+        if tables[owner].len() != 1 {
+            continue;
+        }
+        rows.sort_by_key(|(_, offset)| *offset);
+        if rows.windows(2).any(|pair| pair[0].1 == pair[1].1) {
+            continue;
+        }
+        for (index, (id, _)) in rows.into_iter().enumerate() {
+            if let Ok(index) = u32::try_from(index) {
+                positions.insert(id, index);
+            }
+        }
+    }
+    positions
 }
 
 /// Clears the presentation of a parameter whose binding radial dimension
@@ -228,7 +283,7 @@ fn project_parameter(
         comment: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
-        native_ref: Some(parameter.native_ref.clone()),
+        native_ref: native_record_id(parameter.native_ref.clone()),
     }
 }
 

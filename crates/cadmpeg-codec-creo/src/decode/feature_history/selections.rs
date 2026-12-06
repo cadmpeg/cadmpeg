@@ -10,8 +10,8 @@ use crate::container::ContainerScan;
 use crate::decode::operation::Edges;
 use crate::feature::rows::agreed_feature_affected_ids;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::ids::FeatureId as IrFeatureId;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::FeatureId as IrFeatureId;
 use cadmpeg_ir::ids::EdgeId;
 use std::collections::{BTreeMap, BTreeSet};
 

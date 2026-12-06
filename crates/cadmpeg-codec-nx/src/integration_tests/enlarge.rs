@@ -39,15 +39,18 @@ fn enlarge_pipeline_resolves_the_owning_class_without_inventing_face_roles() {
         cadmpeg_core::json!(["2ff0000000000000", "00", "00", "00"])
     );
     assert_eq!(wire["byte_len"], 63);
-    let feature = &result.ir().model.features[0];
-    let definition = json::to_value(feature.evaluation.definition()).unwrap();
-    assert_eq!(
-        definition,
-        cadmpeg_core::json!({"kind": "operation", "value": {"kind": "extend_surface", "value": {"faces":{"kind":"unresolved"}, "method":"unresolved"}}})
-    );
-    let (mut ir, report, fidelity) = result.into_parts();
-    let validation =
-        cadmpeg_ir::validate_neutral_with_source_fidelity(&ir, &fidelity, report.losses).unwrap();
+    let cadmpeg_ir::design::feature::FeatureOperation::Extend(extend) =
+        &result.ir().design.features[0].definition.operation
+    else {
+        panic!("extend operation")
+    };
+    assert!(matches!(
+        extend.edges.picks,
+        cadmpeg_ir::design::selection::Picks::Unread
+    ));
+    assert!(extend.method.is_none());
+    let (mut ir, _report, fidelity) = result.into_parts();
+    let validation = cadmpeg_ir::validate_neutral_with_source_fidelity(&ir, &fidelity).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     crate::test_support::with_decode_context(|ctx| {
         assert!(

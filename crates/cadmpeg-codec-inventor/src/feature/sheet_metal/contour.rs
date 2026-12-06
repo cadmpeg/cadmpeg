@@ -5,9 +5,8 @@
 use std::collections::{BTreeMap, HashSet};
 
 use cadmpeg_core::decode::{unique_index, DecodeContext};
-use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::scalar::{Length, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::units::UnitVector3;
 
@@ -621,8 +620,8 @@ pub(crate) fn children<'a>(
 /// One projected contour flange.
 pub(in crate::feature) struct Projected<'a> {
     pub(in crate::feature) result: FeatureResult,
-    /// The property copies of the arena feature.
-    pub(in crate::feature) properties: BTreeMap<NonBlankString, String>,
+    /// The flange and children that this feature's native construction names.
+    pub(in crate::feature) options: cadmpeg_ir::design::options::NativeOptions,
     /// The parent label: its name and participants describe the operation.
     pub(in crate::feature) label: &'a PmDcFeatureLabel,
     pub(in crate::feature) members: Members,
@@ -820,24 +819,41 @@ fn project<'a>(
         .refuse(ContourRefusal::Result)??;
     ctx.charge_entities(1, "project Inventor contour flange")?;
     index.note_operation(&children.plate.id(), operation);
-    let mut properties = BTreeMap::new();
-    for (name, value) in [
-        ("owning_flange", flange.id()),
-        ("bend", children.bend.id()),
-        ("corner", children.corner.id()),
-    ] {
-        properties.insert(
-            NonBlankString::new(name.to_owned())
-                .ok_or_else(|| CodecError::malformed("Inventor contour property key is blank"))?,
-            value,
-        );
-    }
     Ok(Projected {
         result,
-        properties,
+        options: source_options(flange, children)?,
         label,
         members,
     })
+}
+
+/// The native records represented by a contour-flange feature.
+fn source_options(
+    flange: &Flange,
+    children: Children<'_>,
+) -> Result<cadmpeg_ir::design::options::NativeOptions, CodecError> {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
+    let mut options = NativeOptions::new();
+    for (key, id) in [
+        (
+            cadmpeg_ir::codec_name!("inventor:contour_owning_flange"),
+            flange.id(),
+        ),
+        (
+            cadmpeg_ir::codec_name!("inventor:contour_bend"),
+            children.bend.id(),
+        ),
+        (
+            cadmpeg_ir::codec_name!("inventor:contour_corner"),
+            children.corner.id(),
+        ),
+    ] {
+        let id = cadmpeg_core::text::NonBlankString::new(id)
+            .ok_or_else(|| CodecError::malformed("Inventor contour source id is blank"))?;
+        options.insert(key, NativeOption::Text(Dimension::Literal(id)));
+    }
+    Ok(options)
 }
 
 /// The first refused check of each contour flange that stays native.

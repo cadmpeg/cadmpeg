@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::feature::node::NodeKind;
+use crate::feature::operation::Operation;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 
 use crate::loss::InventorLossCode;
 use crate::test_support::mirror::{pattern, refusal_cases, Fixture};
@@ -18,17 +19,11 @@ fn refused_mirror_operands_reach_the_feature_projection_loss_list() {
             .project_history(&ctx, source)
             .expect("history projection");
         let feature = projected
-            .features
+            .nodes
             .iter()
-            .find(|f| f.native_ref.as_deref() == Some(native.as_str()))
+            .find(|node| node.record == native)
             .expect("retained native mirror");
-        assert!(
-            matches!(
-                feature.evaluation.definition(),
-                FeatureDefinition::Operation(FeatureOperation::Native { .. })
-            ),
-            "{name}"
-        );
+        assert!(feature.native(&projected.operations).is_some(), "{name}");
         assert_eq!(projected.mirror_losses.len(), 1, "{name}");
         let expected = match crate::test_support::mirror::refusal_code(&name) {
             "feature.mirror-boolean-native" => InventorLossCode::FeatureMirrorBooleanNative,
@@ -65,16 +60,16 @@ fn admitted_mirror_modes_reach_the_history_with_ordered_seeds_and_results() {
             .project_history(&ctx, source)
             .expect("history projection");
         let feature = projected
-            .features
+            .nodes
             .iter()
-            .find(|f| f.native_ref.as_deref() == Some(native.as_str()))
+            .find(|node| node.record == native)
             .expect("neutral mirror");
-        assert!(matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Pattern { .. })
-        ));
-        assert_eq!(feature.dependencies.len(), if body { 0 } else { 2 });
-        assert_eq!(projected.result_topologies.len(), 1);
+        let Some(Operation::Pattern { seeds, .. }) = projected.operations.get(&feature.record)
+        else {
+            panic!("pattern")
+        };
+        assert_eq!(seeds.len(), if body { 1 } else { 2 });
+        assert_eq!(projected.results.len(), 1);
         assert!(projected.mirror_losses.is_empty());
     }
 }
@@ -112,7 +107,7 @@ fn mirrors_without_a_history_or_with_multiple_segments_keep_the_pinned_loss() {
                     .expect("segment key");
             inventory.pattern_features.push(source);
         }
-        let projected = crate::feature::tests::copies::project(
+        let projected = crate::feature::project(
             &ctx,
             &inventory,
             &design,
@@ -127,7 +122,7 @@ fn mirrors_without_a_history_or_with_multiple_segments_keep_the_pinned_loss() {
             },
         )
         .expect("native history");
-        assert!(projected.features.is_empty());
+        assert!(projected.nodes.is_empty());
         assert_eq!(projected.unresolved_features, count);
         assert_eq!(projected.mirror_losses.len(), count);
         assert!(projected
@@ -146,26 +141,24 @@ fn mirror_body_copy_reaches_history_with_the_generated_result_and_no_loss() {
         DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
     let projected = fixture.project_history(&ctx, source).expect("history");
     let feature = projected
-        .features
+        .nodes
         .iter()
-        .find(|feature| feature.native_ref.as_deref() == Some(native.as_str()))
+        .find(|feature| feature.record == native)
         .expect("mirror");
     assert!(matches!(
-        feature.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::MirrorShape { .. })
+        projected.operations.get(&feature.record),
+        Some(Operation::MirrorBodies { .. })
     ));
-    assert!(feature.dependencies.is_empty());
-    assert_eq!(projected.result_topologies.len(), 1);
+    assert_eq!(projected.results.len(), 1);
     assert_eq!(
-        projected.result_topologies[0].bodies()[0].as_str(),
+        projected.results[0].bodies[0].as_str(),
         fixture.properties.last().expect("output").id()
     );
     assert!(projected.mirror_losses.is_empty());
     assert!(!projected
-        .features
+        .nodes
         .iter()
-        .any(|feature| feature.native_ref.as_deref()
-            == Some(fixture.generated_features[0].id().as_str())));
+        .any(|feature| feature.record == fixture.generated_features[0].id()));
 }
 
 #[test]
@@ -185,7 +178,7 @@ fn mirror_unproved_generated_flags_emit_the_pinned_instance_map_loss() {
             .note("test")
             .code
     );
-    assert!(projected.result_topologies.is_empty());
+    assert!(projected.results.is_empty());
 }
 
 #[test]
@@ -197,24 +190,24 @@ fn replacement_reaches_history_with_the_selected_body_and_no_loss() {
         DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
     let projected = fixture.project_history(&ctx, source).expect("history");
     let feature = projected
-        .features
+        .nodes
         .iter()
-        .find(|feature| feature.native_ref.as_deref() == Some(native.as_str()))
+        .find(|feature| feature.record == native)
         .expect("replacement");
     assert!(matches!(
-        feature.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::MirrorShape { .. })
+        projected.operations.get(&feature.record),
+        Some(Operation::MirrorBodies { .. })
     ));
-    assert_eq!(projected.result_topologies.len(), 1);
+    assert_eq!(projected.results.len(), 1);
     assert_eq!(
-        projected.result_topologies[0].bodies()[0].as_str(),
+        projected.results[0].bodies[0].as_str(),
         fixture.properties[3].id()
     );
     assert!(projected.mirror_losses.is_empty());
 }
 
 #[test]
-fn mirror_plane_supplied_by_a_work_plane_reaches_history_as_a_dependency() {
+fn mirror_plane_supplied_by_a_work_plane_keeps_its_native_reference() {
     let (fixture, source) = crate::test_support::mirror::replacement_form();
     let supplied = fixture.with_supplying_plane();
     let native = source.id();
@@ -223,31 +216,21 @@ fn mirror_plane_supplied_by_a_work_plane_reaches_history_as_a_dependency() {
         DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
     let projected = supplied.project_history(&ctx, source).expect("history");
     let feature = projected
-        .features
+        .nodes
         .iter()
-        .find(|feature| feature.native_ref.as_deref() == Some(native.as_str()))
+        .find(|feature| feature.record == native)
         .expect("mirror");
-    let FeatureDefinition::Operation(FeatureOperation::MirrorShape {
-        plane_reference, ..
-    }) = feature.evaluation.definition()
-    else {
-        panic!("mirror shape")
-    };
-    assert_eq!(*plane_reference, None);
-    let plane = projected
-        .features
-        .iter()
-        .find(|candidate| candidate.native_ref.as_deref() == Some(supplied.planes[1].id().as_str()))
-        .expect("supplying work plane in the history");
     assert!(matches!(
-        plane.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::DatumPlane { .. })
+        projected.operations.get(&feature.record),
+        Some(Operation::MirrorBodies { plane: Some(_), .. })
     ));
+    let plane = projected
+        .nodes
+        .iter()
+        .find(|candidate| candidate.record == supplied.planes[1].id())
+        .expect("supplying work plane in the history");
+    assert!(matches!(plane.kind, NodeKind::WorkPlane(Some(_))));
     assert!(plane.ordinal < feature.ordinal);
-    assert_eq!(
-        feature.dependencies.iter().collect::<Vec<_>>(),
-        vec![&plane.id]
-    );
     assert!(projected.mirror_losses.is_empty());
 }
 
@@ -260,17 +243,13 @@ fn mirror_plane_without_a_proving_reference_has_no_plane_dependency() {
         DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
     let projected = fixture.project_history(&ctx, source).expect("history");
     let feature = projected
-        .features
+        .nodes
         .iter()
-        .find(|feature| feature.native_ref.as_deref() == Some(native.as_str()))
+        .find(|feature| feature.record == native)
         .expect("mirror");
-    assert!(feature.dependencies.is_empty());
     assert!(matches!(
-        feature.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::MirrorShape {
-            plane_reference: Some(cadmpeg_ir::features::selections::FaceSelection::Native(_)),
-            ..
-        })
+        projected.operations.get(&feature.record),
+        Some(Operation::MirrorBodies { plane: Some(_), .. })
     ));
 }
 
@@ -289,17 +268,13 @@ fn mirror_plane_supplied_by_an_unplaced_or_later_work_plane_stays_native() {
             DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
         let projected = fixture.project_history(&ctx, source).expect("history");
         let feature = projected
-            .features
+            .nodes
             .iter()
-            .find(|feature| feature.native_ref.as_deref() == Some(native.as_str()))
+            .find(|feature| feature.record == native)
             .expect("mirror");
-        assert!(feature.dependencies.is_empty());
         assert!(matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::MirrorShape {
-                plane_reference: Some(cadmpeg_ir::features::selections::FaceSelection::Native(_)),
-                ..
-            })
+            projected.operations.get(&feature.record),
+            Some(Operation::MirrorBodies { plane: Some(_), .. })
         ));
         assert!(projected.mirror_losses.is_empty());
     }

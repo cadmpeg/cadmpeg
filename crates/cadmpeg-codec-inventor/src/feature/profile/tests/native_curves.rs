@@ -15,24 +15,20 @@ fn source_native_curves_keep_the_whole_sketch_profile_incomplete() {
         )
     }));
     for native in [false, true] {
-        let geometry = if native {
-            SketchGeometry::native(cadmpeg_core::nonblank_literal!("spline"))
+        let curve = if native {
+            crate::sketch::read::ReadCurve::native(cadmpeg_core::nonblank_literal!("spline"))
         } else {
-            crate::sketch::project_geometry(&raw[2], &sources).expect("resolved cubic")
+            crate::sketch::read_geometry(&raw[2], &sources).expect("resolved cubic")
         };
-        let projected = [SketchEntity::new(
-            SketchEntityId::mint("inventor:design:sketch-entity#generated-7").expect("entity"),
-            SketchId::mint("inventor:design:sketch#generated-2").expect("sketch"),
-            geometry,
-        )
-        .with_native_ref(Some(raw[2].id()))];
-        let index = ProfileIndex::new(
-            &[],
-            &[],
-            &[],
-            &raw,
-            crate::test_support::sketches::entities(&projected),
-        );
+        let projected = [crate::sketch::read::ReadEntity {
+            id: SketchEntityId::mint("inventor:design:sketch-entity#generated-7").expect("entity"),
+            sketch: SketchId::mint("inventor:design:sketch#generated-2").expect("sketch"),
+            curve,
+            construction: false,
+            native_ref: Some(raw[2].id()),
+            endpoint_refs: Vec::new(),
+        }];
+        let index = ProfileIndex::new(&[], &[], &[], &raw, &projected);
         assert_eq!(
             index.incomplete_sketches.contains_key(&("generated", 2)),
             native

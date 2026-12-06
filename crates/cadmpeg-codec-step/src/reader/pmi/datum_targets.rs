@@ -112,23 +112,20 @@ pub(super) fn parameters(
     .filter_map(|(id, link)| {
         let property = link.parameter(0)?.reference()?;
         let used = link.parameter(1)?.reference()?;
-        let record = exchange.records().get(&property)?;
+        let record = exchange.records().get(property)?;
         let target = named_parameter(record, "PROPERTY_DEFINITION", 2)?.reference()?;
-        let mut partials = exchange.records().get(&target)?.partials.iter();
+        let mut partials = exchange.records().get(target)?.partials.iter();
         let represents = partials.any(|partial| is_datum_target_name(&partial.name));
         let parametric = exchange
             .records()
-            .get(&used)?
+            .get(used)?
             .partial("SHAPE_REPRESENTATION_WITH_PARAMETERS")
             .is_some();
         (represents && parametric).then_some((id, property, target, used))
     })
     .collect::<BTreeSet<_>>();
     for (link, property, target, used) in links {
-        let items = exchange
-            .records()
-            .get(&used)
-            .and_then(representation::items);
+        let items = exchange.records().get(used).and_then(representation::items);
         let mut complete = true;
         for item in items.into_iter().flatten() {
             let parameters = all.entry(target).or_default();
@@ -170,7 +167,7 @@ fn parameter(
     losses: &mut Vec<LossNote>,
     ctx: &DecodeContext<'_>,
 ) -> Result<Result<Settled, String>, CodecError> {
-    let Some(record) = exchange.records().get(&item) else {
+    let Some(record) = exchange.records().get(item) else {
         return Ok(Err("is no record".into()));
     };
     let name = named_parameter(record, "REPRESENTATION_ITEM", 0)
@@ -256,7 +253,7 @@ pub(super) fn state_coordinates(
         let PmiDefinition::DatumTarget { form, basis, .. } = &annotation.definition else {
             continue;
         };
-        let shape = exchange.records().get(&id);
+        let shape = exchange.records().get(id);
         let shape = shape.and_then(|record| shape_aspect_parameter(record, 2));
         let owner = shape
             .and_then(ValueExt::reference)

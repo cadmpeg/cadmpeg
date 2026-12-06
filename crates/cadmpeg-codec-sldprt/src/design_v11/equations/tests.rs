@@ -5,11 +5,11 @@ use std::io::Cursor;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{self as expr, Expression, ExpressionDialect, ExpressionToken};
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::report::Severity;
@@ -27,6 +27,9 @@ use crate::test_support::container::{make_block, native_envelope_fixture, sldprt
 use crate::test_support::history::resolved_feature_classes_with_ids;
 use crate::test_support::parasolid::triangle_body;
 use crate::SldprtCodec;
+
+const EPS_VALUE_E12: f64 = 1.0e-12;
+const EPS_VALUE_E9: f64 = 1.0e-9;
 
 /// The repeat token of the relation class in the synthesized managers.
 const RELATION_TOKEN: u16 = 0x8105;
@@ -556,7 +559,7 @@ fn messages(losses: &[LossNote], code: SldprtLossCode) -> Vec<&str> {
 }
 
 fn design_findings(ir: &CadIr) -> Vec<Finding> {
-    cadmpeg_ir::validate_neutral(ir, Vec::new())
+    cadmpeg_ir::validate_neutral(ir)
         .unwrap()
         .findings
         .into_iter()
@@ -929,9 +932,11 @@ fn a_part_that_states_no_design_names_its_equation_lines() {
 
 #[test]
 fn a_part_with_sketches_and_no_history_reads_its_equation_lines() {
-    let (mut ir, _) = crate::design_v11::tests::sketch_and_extrude();
-    let losses = crate::design_v11::tests::outside_history::project_with(
+    let (mut ir, read) = crate::design_v11::tests::state_zero::read_fixture(10.0);
+    let losses = crate::design_v11::tests::outside_history::project_from_read(
         &mut ir,
+        &read,
+        &[],
         &[],
         &[],
         managers(&[(0, Some(&["\"width\" = 4"]))]),
@@ -1267,8 +1272,8 @@ fn the_manager_types_a_length_in_a_part_in_inches() {
             other => panic!("{name}: {other:?}"),
         }
     };
-    assert!((millimetres("Lead") - 44.45).abs() < 1e-9);
-    assert!((millimetres("Half") - 22.225).abs() < 1e-9);
+    assert!((millimetres("Lead") - 44.45).abs() < EPS_VALUE_E9);
+    assert!((millimetres("Half") - 22.225).abs() < EPS_VALUE_E9);
     let lead = parameter(&ir, "Lead");
     assert_eq!(
         neutral_text(parameter(&ir, "Half")),
@@ -1378,7 +1383,10 @@ fn assert_takes_its_line(ir: &CadIr, losses: &[LossNote], name: &str, millimetre
     assert_eq!(target.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
     match &target.value {
         Some(ParameterValue::Number(value)) => {
-            assert!((value.get() - millimetres).abs() < 1e-9, "{value:?}");
+            assert!(
+                (value.get() - millimetres).abs() < EPS_VALUE_E9,
+                "{value:?}"
+            );
         }
         other => panic!("{other:?}"),
     }
@@ -1466,7 +1474,7 @@ fn a_length_that_holds_its_rounded_display_takes_the_length_its_line_gives() {
     let depth = parameter(&ir, "D1");
     assert_eq!(depth.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
     match &depth.value {
-        Some(ParameterValue::Number(value)) => assert!((value.get() - 0.43).abs() < 1e-12),
+        Some(ParameterValue::Number(value)) => assert!((value.get() - 0.43).abs() < EPS_VALUE_E12),
         other => panic!("a stored value the line does not give: {other:?}"),
     }
     let rounded = messages(&losses, SldprtLossCode::DesignParameterDisplayRounded);

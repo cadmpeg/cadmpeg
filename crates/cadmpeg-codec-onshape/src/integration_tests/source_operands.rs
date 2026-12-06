@@ -665,7 +665,7 @@ fn suppressed_variables_keep_their_owned_definition_and_derived_features_keep_th
         assert_eq!(operation["value"]["origin"]["kind"], "linked");
         let definition = &operation["value"]["origin"]["document"]["definition"];
         let (written, _) = cadir_round_trip(&result);
-        let wire = cadmpeg_test_support::wire::in_memory_json(&written);
+        let wire = cadmpeg_core::serde_erase::json::to_value(&written).unwrap();
         let external = wire["model"]["product_definitions"]
             .as_array()
             .unwrap()
