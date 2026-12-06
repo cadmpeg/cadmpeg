@@ -174,6 +174,16 @@ fn typed_result_bodies_require_matching_repeats_and_metadata() {
     let mut moved_kind = scope.clone();
     moved_kind
         .try_edit(|draft| {
+            // Validation fixes the kind relative to the typed reference table, so
+            // a kind-only edit cannot form a valid scope. Move the table too.
+            // Keep the typed tail and its previous-history offset unchanged.
+            draft.reference_count_offset += 1;
+            draft.reference_members = crate::records::identity::ReferenceRun::from_columns(
+                vec![401],
+                vec![draft.reference_count_offset + 5],
+                "reference_members",
+            )
+            .unwrap();
             draft.kind_offset += 1;
         })
         .unwrap();
