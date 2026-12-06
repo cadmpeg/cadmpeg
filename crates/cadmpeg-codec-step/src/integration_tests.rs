@@ -17,7 +17,6 @@ mod schema_module_edition;
 mod spindle_sheets;
 mod tessellated_parts;
 mod tolerance_zones;
-mod validation_properties;
 
 use cadmpeg_test_support::{wire, EditableDecodeResult};
 
@@ -84,6 +83,7 @@ use crate::{StepCodec, StepSchema, StepWriteOptions};
 
 mod measured_geometry;
 mod nist_pmi_conformance;
+mod validation_properties;
 
 fn assert_valid(result: &EditableDecodeResult) {
     let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
