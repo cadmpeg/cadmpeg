@@ -376,7 +376,7 @@ pub(crate) fn operands<'a>(
             && control == Some(1)
             && angle_value.get() < std::f64::consts::TAU =>
         {
-            axis.direction = FeatureDirection3::from(
+            axis.direction = NonzeroVector3::from(
                 cadmpeg_ir::units::UnitVector3::normalized(Vector3::new(
                     -span[0], -span[1], -span[2],
                 ))
