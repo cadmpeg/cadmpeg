@@ -37,6 +37,7 @@ use self::v11::sketches::{
     StoredSketches,
 };
 use crate::brep::ShapePayloadRecord;
+use crate::loss::FreecadLossCode;
 use crate::native::{malformed, EntryRecord, ObjectRecord, PropertyRecord};
 
 macro_rules! required {
