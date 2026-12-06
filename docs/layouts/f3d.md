@@ -16145,6 +16145,56 @@ Record 0. Values are stated where every design agrees; the view block and the sc
 | 482 | 1 | `marker` | `u8` | little | spec | `base_feature_asset_settings` · value `1` |
 | 483 | 11 | `record_2` | `bytes[11]` | little | spec | `base_feature_asset_settings` |
 
+## `asset_settings_v18`
+
+Spec §Records of a Base Feature design · layout: byte offsets · size: 515 B
+
+Record 0 with the long run between the named-view slot and the lighting slot, as the committed designs that register AssetSettings at type version 18 store it.
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `header` | `bytes[11]` | little | spec | `asset_settings_v18` |
+| 11 | 4 | `zero_a` | `bytes[4]` | little | spec | `asset_settings_v18` · value `[0, 0, 0, 0]` |
+| 15 | 17 | `key` | `bytes[17]` | little | spec | `asset_settings_v18` · value `[13, 0, 0, 0, 65, 115, 115, 101, 116, 83, 101, 116, 116, 105, 110, 103, 115]` |
+| 32 | 6 | `zero_b` | `bytes[6]` | little | spec | `asset_settings_v18` · value `[0, 0, 0, 0, 0, 0]` |
+| 38 | 11 | `unit_system` | `bytes[11]` | little | spec | `asset_settings_v18` |
+| 49 | 4 | `word_a` | `u32` | little | spec | `asset_settings_v18` · value `2` |
+| 53 | 5 | `zero_c` | `bytes[5]` | little | spec | `asset_settings_v18` · value `[0, 0, 0, 0, 0]` |
+| 58 | 8 | `view_a_extent_0` | `f64` | little | spec | `asset_settings_v18` |
+| 66 | 8 | `view_a_extent_1` | `f64` | little | spec | `asset_settings_v18` |
+| 74 | 24 | `view_a_eye` | `f64[3]` | little | spec | `asset_settings_v18` |
+| 98 | 4 | `view_a_marker` | `u32` | little | spec | `asset_settings_v18` · value `1` |
+| 102 | 24 | `view_a_target` | `f64[3]` | little | spec | `asset_settings_v18` |
+| 126 | 24 | `view_a_up` | `f64[3]` | little | spec | `asset_settings_v18` |
+| 150 | 4 | `view_count` | `u32` | little | spec | `asset_settings_v18` · value `1` |
+| 154 | 8 | `view_b_extent_0` | `f64` | little | spec | `asset_settings_v18` |
+| 162 | 8 | `view_b_extent_1` | `f64` | little | spec | `asset_settings_v18` |
+| 170 | 24 | `view_b_eye` | `f64[3]` | little | spec | `asset_settings_v18` |
+| 194 | 4 | `view_b_marker` | `u32` | little | spec | `asset_settings_v18` · value `1` |
+| 198 | 24 | `view_b_target` | `f64[3]` | little | spec | `asset_settings_v18` |
+| 222 | 24 | `view_b_up` | `f64[3]` | little | spec | `asset_settings_v18` |
+| 246 | 24 | `front_a` | `f64[3]` | little | spec | `asset_settings_v18` |
+| 270 | 24 | `up_a` | `f64[3]` | little | spec | `asset_settings_v18` |
+| 294 | 1 | `flag_a` | `u8` | little | spec | `asset_settings_v18` · value `0` |
+| 295 | 1 | `flag_b` | `u8` | little | spec | `asset_settings_v18` · value `1` |
+| 296 | 8 | `grid` | `f64` | little | spec | `asset_settings_v18` · value `1.8` |
+| 304 | 37 | `zero_d` | `bytes[37]` | little | spec | `asset_settings_v18` · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 341 | 8 | `grid_scale` | `f64` | little | spec | `asset_settings_v18` · value `1.0` |
+| 349 | 1 | `null_slot` | `u8` | little | spec | `asset_settings_v18` · value `0` |
+| 350 | 11 | `named_views` | `bytes[11]` | little | spec | `asset_settings_v18` |
+| 361 | 1 | `zero_e` | `u8` | little | spec | `asset_settings_v18` · value `0` |
+| 362 | 11 | `settings_reference` | `bytes[11]` | little | spec | `asset_settings_v18` |
+| 373 | 4 | `zero_f` | `u32` | little | spec | `asset_settings_v18` · value `0` |
+| 377 | 11 | `settings_reference_b` | `bytes[11]` | little | spec | `asset_settings_v18` |
+| 388 | 11 | `lighting` | `bytes[11]` | little | spec | `asset_settings_v18` |
+| 399 | 24 | `scene_centre` | `f64[3]` | little | spec | `asset_settings_v18` |
+| 423 | 24 | `scene_scale` | `f64[3]` | little | spec | `asset_settings_v18` |
+| 447 | 8 | `scene_radius` | `f64` | little | spec | `asset_settings_v18` |
+| 455 | 24 | `front_b` | `f64[3]` | little | spec | `asset_settings_v18` |
+| 479 | 24 | `up_b` | `f64[3]` | little | spec | `asset_settings_v18` |
+| 503 | 1 | `marker` | `u8` | little | spec | `asset_settings_v18` · value `1` |
+| 504 | 11 | `record_2` | `bytes[11]` | little | spec | `asset_settings_v18` |
+
 ## `base_feature_browser_entry`
 
 Spec §Records of a Base Feature design · layout: byte offsets · size: 115 B

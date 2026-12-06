@@ -13592,6 +13592,32 @@ pub(crate) mod base_feature_asset_settings {
     ];
 }
 
+/// Byte offsets for the `asset_settings_v18` record.
+///
+/// Spec §Records of a Base Feature design. Record length 515 B.
+///
+/// ```text
+/// Record 0 with the long run between the named-view slot and the lighting slot, as the committed designs that register AssetSettings at type version 18 store it.
+/// ```
+pub(crate) mod asset_settings_v18 {
+    /// Record length in bytes. Spec §Records of a Base Feature design.
+    #[cfg(test)]
+    pub(crate) const LEN: usize = 515;
+    /// Offset of `zero_e` (`u8`). Spec §Records of a Base Feature design.
+    pub(crate) const ZERO_E: usize = 361;
+    /// Offset of `settings_reference` (`bytes[11]`). Spec §Records of a Base Feature design.
+    pub(crate) const SETTINGS_REFERENCE: usize = 362;
+    /// Offset of `zero_f` (`u32`, little-endian). Spec §Records of a Base Feature design.
+    pub(crate) const ZERO_F: usize = 373;
+    /// Offset of `settings_reference_b` (`bytes[11]`). Spec §Records of a Base Feature design.
+    pub(crate) const SETTINGS_REFERENCE_B: usize = 377;
+    /// Offset of `lighting` (`bytes[11]`). Spec §Records of a Base Feature design.
+    pub(crate) const LIGHTING: usize = 388;
+    /// Offset of `front_b` (`f64[3]`, little-endian). Spec §Records of a Base Feature design.
+    #[cfg(test)]
+    pub(crate) const FRONT_B: usize = 455;
+}
+
 /// Byte offsets for the `base_feature_browser_entry` record.
 ///
 /// Spec §Records of a Base Feature design. Record length 115 B.

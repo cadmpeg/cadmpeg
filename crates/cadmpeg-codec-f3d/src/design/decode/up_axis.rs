@@ -16,6 +16,7 @@ use cadmpeg_ir::up_axis::UpAxis;
 use crate::bytes::{local_reference_target, TYPED_LOCAL_REFERENCE_LEN};
 use crate::container::ContainerScan;
 use crate::design::decode::sketch::IndexedRecordOffsets;
+use crate::layout::asset_settings_v18 as long_form;
 use crate::layout::base_feature_asset_settings as settings;
 use crate::loss::F3dLossCode;
 
@@ -27,6 +28,9 @@ const PLAIN_REFERENCE_LEN: usize = 11;
 pub(crate) const SCENE_SCALE_VALUE: [f64; 3] = [1.8; 3];
 /// Byte length of the zero run between the two slots of the 494-byte form.
 const WIDE_SEPARATOR_LEN: usize = settings::LIGHTING - settings::NAMED_VIEWS - PLAIN_REFERENCE_LEN;
+/// Byte length of the long run between the two slots: a zero byte, a plain
+/// reference, a zero `u32`, and a second plain reference.
+const LONG_SEPARATOR_LEN: usize = long_form::LIGHTING - long_form::ZERO_E;
 /// Byte length of the widest form: a typed unit-system reference, two typed
 /// slots, and one separator byte.
 const WIDEST_FORM_LEN: usize =
@@ -104,7 +108,7 @@ fn reference_widths(record: &[u8], at: usize, nullable: bool) -> impl Iterator<I
 
 /// The width of each separator form that fits at `at` between the two
 /// reference slots: one byte `0` or `1`, and, where `wide`, the six zero
-/// bytes of the 494-byte form.
+/// bytes of the 494-byte form and the long run.
 fn separator_widths(record: &[u8], at: usize, wide: bool) -> impl Iterator<Item = usize> {
     [
         matches!(record.get(at), Some(0 | 1)).then_some(1),
@@ -114,9 +118,26 @@ fn separator_widths(record: &[u8], at: usize, wide: bool) -> impl Iterator<Item 
                 .and_then(|end| record.get(at..end))
                 .is_some_and(|run| run.iter().all(|byte| *byte == 0)))
         .then_some(WIDE_SEPARATOR_LEN),
+        (wide && long_separator(record, at)).then_some(LONG_SEPARATOR_LEN),
     ]
     .into_iter()
     .flatten()
+}
+
+/// Whether the long run starts at `at`.
+fn long_separator(record: &[u8], at: usize) -> bool {
+    let plain = |offset: usize| {
+        at.checked_add(offset)
+            .and_then(|start| local_reference_target(record, start, false))
+            .is_some()
+    };
+    record.get(at) == Some(&0)
+        && plain(long_form::SETTINGS_REFERENCE - long_form::ZERO_E)
+        && at
+            .checked_add(long_form::ZERO_F - long_form::ZERO_E)
+            .and_then(|word| View::u32_le_at(record, word))
+            == Some(0)
+        && plain(long_form::SETTINGS_REFERENCE_B - long_form::ZERO_E)
 }
 
 /// The stored form that `pair` is.
@@ -147,9 +168,9 @@ fn fixed_offset_pairs(record: &[u8]) -> Option<(Pair, Pair)> {
 /// The two stored pairs of the record whose header starts at `at`, when the
 /// record holds the `AssetSettings` key and one choice of reference, slot,
 /// and separator forms puts the scene scale before the scene radius. The
-/// six-zero separator belongs to the form with three plain references. Where
-/// that choice states no axis, the offsets of the 494-byte form supply two
-/// pairs that state one.
+/// six-zero separator and the long run belong to the form with three plain
+/// references. Where that choice states no axis, the offsets of the 494-byte
+/// form supply two pairs that state one.
 fn pairs(bytes: &[u8], at: usize) -> Option<(Pair, Pair)> {
     let rest = bytes.get(at..)?;
     let record = rest.get(..WIDEST_FORM_LEN).unwrap_or(rest);
