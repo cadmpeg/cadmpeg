@@ -898,8 +898,8 @@ pub(crate) mod chamfer_set_equal {
 pub(crate) mod chamfer_set_two_distances {
     /// Record length in bytes. Spec §3.1.
     pub(crate) const LEN: usize = 93;
-    /// Offset of `flag` (`u8`). Spec §3.1.
-    pub(crate) const FLAG: usize = 21;
+    /// Offset of `tangent_chain` (`u8`). Spec §3.1.
+    pub(crate) const TANGENT_CHAIN: usize = 21;
     /// Offset of `distance_reversed` (`u8`). Spec §3.1.
     pub(crate) const DISTANCE_REVERSED: usize = 22;
     /// Offset of `first_distance_owner_reference` (`bytes[11]`). Spec §3.1.
@@ -928,8 +928,8 @@ pub(crate) mod chamfer_set_two_distances {
 pub(crate) mod chamfer_set_distance_angle {
     /// Record length in bytes. Spec §3.1.
     pub(crate) const LEN: usize = 93;
-    /// Offset of `flag` (`u8`). Spec §3.1.
-    pub(crate) const FLAG: usize = 21;
+    /// Offset of `tangent_chain` (`u8`). Spec §3.1.
+    pub(crate) const TANGENT_CHAIN: usize = 21;
     /// Offset of `distance_reversed` (`u8`). Spec §3.1.
     pub(crate) const DISTANCE_REVERSED: usize = 22;
     /// Offset of `angle_owner_reference` (`bytes[11]`). Spec §3.1.
