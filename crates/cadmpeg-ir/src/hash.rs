@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{DecodeContext, Spool};
 use cadmpeg_core::CodecError;
 
 use serde::Serialize;
@@ -90,29 +90,120 @@ pub fn content_digest(
     Ok(digest::Sha256Digest::from_bytes(bytes))
 }
 
-/// Returns [`content_digest`], and the records of `ir` past a bound of §2.5,
-/// found in the same walk. A refused walk returns what it found before the
-/// refusal.
+/// Returns the [`Rendering`] of [`content_digest`], and the records of `ir`
+/// past a bound of §2.5, found in the same walk. The walk restarts `spool`
+/// and appends the canonical JSON to it. A refused walk returns what it
+/// found before the refusal.
 pub(crate) fn measured_content_digest(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
+    spool: Option<&dyn Spool>,
+) -> (Result<Rendering, DigestError>, crate::bounds::Measured) {
+    let (rendering, measured) = measured_rendering(
+        finite_json::admission::CanonicalAdmission::limited(ctx, "walk document digest"),
+        ir,
+        spool,
+    );
+    (rendering.map_err(DigestError::from), measured)
+}
+
+/// [`measured_canonical_json`] appended to `spool` in place of a buffer.
+pub(crate) fn spooled_canonical_json(
+    ir: &CadIr,
+    spool: &dyn Spool,
+) -> Result<(Rendering, crate::bounds::Measured), CanonicalJsonError> {
+    let (rendering, measured) = measured_rendering(
+        finite_json::admission::CanonicalAdmission::unlimited(),
+        ir,
+        Some(spool),
+    );
+    Ok((rendering?, measured))
+}
+
+/// The walk of [`measured_content_digest`] under `admission`.
+fn measured_rendering(
+    admission: finite_json::admission::CanonicalAdmission<'_, '_>,
+    ir: &CadIr,
+    spool: Option<&dyn Spool>,
 ) -> (
-    Result<digest::Sha256Digest, DigestError>,
+    Result<Rendering, CanonicalJsonError>,
     crate::bounds::Measured,
 ) {
-    let mut sha = Sha256::new();
-    let mut measure = crate::bounds::Measure::new(&mut sha);
-    let admission =
-        finite_json::admission::CanonicalAdmission::limited(ctx, "walk document digest");
+    if let Some(spool) = spool {
+        spool.restart();
+    }
+    let mut rendered = Rendered {
+        sha: Sha256::new(),
+        spool,
+    };
+    let mut measure = crate::bounds::Measure::new(&mut rendered);
     let written =
         finite_json::write_canonical_json_erased(admission, &mut measure, &|serializer| {
             ir.serialize_pretty_erased(serializer, admission)
         });
     let measured = measure.finish();
-    let digest = written
-        .map_err(DigestError::from)
-        .map(|()| digest::Sha256Digest::from_bytes(sha.finalize().into()));
-    (digest, measured)
+    (written.map(|()| Rendering(rendered.sha)), measured)
+}
+
+/// The SHA-256 state after the canonical JSON of a document (§2.5).
+///
+/// A decode with a [`Spool`] returns the rendering it left in the spool
+/// ([`crate::DecodeResult::rendering`]); a CADIR plan given both writes the
+/// spooled bytes and does not render the document again.
+#[derive(Clone)]
+pub struct Rendering(Sha256);
+
+impl Rendering {
+    /// The rendering of `bytes`, appended to `spool` after a restart.
+    pub(crate) fn spooled(bytes: &[u8], spool: &dyn Spool) -> Self {
+        spool.restart();
+        spool.append(bytes);
+        Self(Sha256::new_with_prefix(bytes))
+    }
+
+    /// The SHA-256 of the canonical JSON: the document's `content_digest`.
+    #[must_use]
+    pub fn content_digest(&self) -> digest::Sha256Digest {
+        digest::Sha256Digest::from_bytes(self.0.clone().finalize().into())
+    }
+
+    /// The SHA-256 of the canonical JSON and the newline that ends a CADIR
+    /// file.
+    #[must_use]
+    pub fn payload_digest(&self) -> digest::Sha256Digest {
+        let mut sha = self.0.clone();
+        sha.update(b"\n");
+        digest::Sha256Digest::from_bytes(sha.finalize().into())
+    }
+}
+
+impl PartialEq for Rendering {
+    fn eq(&self, other: &Self) -> bool {
+        self.content_digest() == other.content_digest()
+    }
+}
+
+impl std::fmt::Debug for Rendering {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Rendering")
+            .field(&self.content_digest())
+            .finish()
+    }
+}
+
+/// A canonical JSON walk's destination: its SHA-256 and the caller's spool.
+struct Rendered<'s> {
+    sha: Sha256,
+    spool: Option<&'s dyn Spool>,
+}
+
+impl crate::bounds::Sink for Rendered<'_> {
+    fn take(&mut self, bytes: &[u8]) {
+        self.sha.update(bytes);
+        if let Some(spool) = self.spool {
+            spool.append(bytes);
+        }
+    }
 }
 
 /// Measures every record and outside value of `ir` past a bound of §2.5 in a
@@ -175,12 +266,6 @@ fn canonical_json_digest<T: Serialize + ?Sized>(
     )
     .map_err(digest_error_from_finite)?;
     Ok(digest::Sha256Digest::from_bytes(bytes))
-}
-
-impl crate::bounds::Sink for Sha256 {
-    fn take(&mut self, bytes: &[u8]) {
-        self.update(bytes);
-    }
 }
 
 fn digest_error_from_finite(error: cadmpeg_core::finite_json::FiniteJsonError) -> DigestError {
@@ -1684,9 +1769,12 @@ mod tests {
             },
         };
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-        let (digest, measured) = super::measured_content_digest(&ctx, &ir);
+        let (digest, measured) = super::measured_content_digest(&ctx, &ir, None);
         assert_eq!(
-            digest.expect("the walk admits the document").to_string(),
+            digest
+                .expect("the walk admits the document")
+                .content_digest()
+                .to_string(),
             sha256_hex(&parsed)
         );
         assert_eq!(measured.records, parsed_measured.records);
@@ -1709,7 +1797,7 @@ mod tests {
                 },
             };
             let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-            let (digest, measured) = super::measured_content_digest(&ctx, &ir);
+            let (digest, measured) = super::measured_content_digest(&ctx, &ir, None);
             assert!(digest.is_err(), "depth {depth} admits the document");
             let parsed_arena = DecodeArena::new();
             let (parsed_ctx, _) =
@@ -1819,7 +1907,7 @@ mod tests {
             .set_arena_records("items", vec![record])
             .unwrap();
         ir.finalize();
-        let (digest, measured) = super::measured_content_digest(&ctx, &ir);
+        let (digest, measured) = super::measured_content_digest(&ctx, &ir, None);
         digest.unwrap();
         assert!(measured.records.is_empty(), "{:?}", measured.records);
         assert!(measured.outside.is_empty(), "{:?}", measured.outside);

@@ -587,7 +587,7 @@ mod tests {
             )
             .unwrap()
         });
-        for (member, expected) in [("first", "NewComponent"), ("second", "Paste")] {
+        for (member, expected) in [("first", "NewComponent"), ("second", "CopyPasteBodies")] {
             let stream = format!("f3d:{member}@Design/BulkStream.dat");
             let types = ItemTypes::new(&types, &stream);
             assert_eq!(

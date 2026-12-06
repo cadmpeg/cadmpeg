@@ -67,8 +67,6 @@ pub(super) struct Stepper<'c> {
     /// The targets, the first one first, with no target equal to the one
     /// before it.
     targets: Vec<Option<Want>>,
-    /// The head state id of the history.
-    head: Option<i64>,
     current: &'c Topology,
     /// The ids of the named entities of the current state.
     names: &'c HashSet<&'c str>,
@@ -115,11 +113,10 @@ impl Sink for Stepper<'_> {
 }
 
 impl<'c> Stepper<'c> {
-    /// A stepper along `targets` of a history whose head is `head` and whose
-    /// record ids begin with `space`.
+    /// A stepper along `targets` of a history whose record ids begin with
+    /// `space`. The first target is the head of the history.
     pub(super) fn new(
         targets: Vec<Option<Want>>,
-        head: Option<i64>,
         current: &'c Topology,
         names: &'c HashSet<&'c str>,
         space: &'c str,
@@ -131,7 +128,6 @@ impl<'c> Stepper<'c> {
         let first = targets.first().cloned().flatten();
         Self {
             targets,
-            head,
             current,
             names,
             uses,
@@ -177,7 +173,7 @@ impl<'c> Stepper<'c> {
             let target = target.clone();
             let next = match &target {
                 None => Held::Empty,
-                Some(want) if Some(want.state) == self.head && want.consumed.is_empty() => {
+                Some(want) if self.targets.first().and_then(Option::as_ref) == Some(want) => {
                     Held::Head
                 }
                 Some(want) => match self.pending.remove(want) {

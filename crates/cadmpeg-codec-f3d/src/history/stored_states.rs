@@ -39,15 +39,12 @@ pub(crate) const MAX_STATE_WORK: usize = 1 << 22;
 /// with a history adds to [`MAX_STATE_WORK`].
 pub(crate) const STATE_WORK_PER_BYTE: usize = 4;
 
-/// The record-table entries that the stored states of one decode may
-/// decode.
-pub(crate) struct Budget(WorkBudget);
-
-impl Budget {
-    /// A budget of `work` table entries.
-    pub(crate) fn new(work: usize) -> Self {
-        Self(WorkBudget::new(work))
-    }
+/// What reads the stored states of the histories of one decode: the
+/// tolerances of the decode, and the record-table entries that its stored
+/// states may decode together.
+pub(crate) struct StateReader {
+    tolerances: Tolerances,
+    work: WorkBudget,
 }
 
 /// Runs `work` as a task of `ctx` and commits its charges to `ctx`. Where
@@ -138,164 +135,175 @@ pub(crate) struct HeadBodies<'a> {
     pub(crate) keys: &'a BTreeSet<u64>,
 }
 
-/// The states `wanted` of the history of `blob`, whose head holds the
-/// bodies `held`. The head and then each wanted state, newest first, go to
-/// `sink`. The outer error is a decode ceiling. The inner error says why
-/// the history gives no states. The decoded states charge `budget`.
-pub(crate) fn read(
-    ctx: &DecodeContext<'_>,
-    blob: &Blob<'_>,
-    held: &HeadBodies<'_>,
-    wanted: &BTreeSet<Want>,
-    tolerances: &Tolerances,
-    budget: &Budget,
-    sink: &mut dyn Sink,
-) -> Result<Result<Read, String>, CodecError> {
-    let HeadBodies {
-        current,
-        keys,
-        prefix,
-    } = *held;
-    let Some(header) = cadmpeg_asm::asm_header::parse(blob.bytes) else {
-        return Ok(Err("the blob has no ASM header".to_owned()));
-    };
-    let unbound = task(ctx, "the history and its record archive", |ctx| {
-        Ok(
-            super::decode_unbound(ctx, blob.bytes, blob.stream, blob.width)?
-                .ok_or_else(|| "the history or its record archive does not decode".to_owned()),
-        )
-    })?;
-    let (states, archive) = match unbound {
-        Ok(unbound) => unbound,
-        Err(reason) => return Ok(Err(reason)),
-    };
-    let Some(active_count) = super::archived_active_record_count(&states)?
-        .or_else(|| super::insert_only_active_record_count(&states))
-        .and_then(|count| i64::try_from(count).ok())
-    else {
-        return Ok(Err("the active record count is not stated".to_owned()));
-    };
-    let archived_ids = states
-        .iter()
-        .flat_map(|state| &state.records)
-        .filter_map(|record| record.revision_id)
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect::<Vec<_>>();
-    let subtypes =
-        super::history_bodies::archive_subtypes(&archive, header.metadata.save_format_version);
-    let decoder = StateDecoder {
-        blob,
-        prefix,
-        header: &header.metadata,
-        subtypes: &subtypes,
-        archive: &archive,
-        tolerances,
-        budget,
-    };
-    let mut revisions = BTreeSet::new();
-    let mut head = None::<Result<(i64, Head), String>>;
-    let mut stopped = None::<String>;
-    let mut failure = None::<CodecError>;
-    let mut undone = None::<usize>;
-    let mut ambiguous = Ambiguous::default();
-    let complete = super::walk_entity_versions_hashed(
-        &states,
-        active_count,
-        &archived_ids,
-        |index, versions| {
-            if failure.is_some() {
-                return;
-            }
-            if let Some(later) = undone.replace(index) {
-                ambiguous.undo(&states[later]);
-            }
-            let state_id = states[index].state_id;
-            if (head.is_none() || wanted.iter().any(|want| want.state == state_id))
-                && !revisions.contains(&state_id)
-            {
-                if !budget.0.charge_by(versions.len()) {
-                    let reason = "the state revision work bound is reached".to_owned();
-                    if head.is_none() {
-                        head = Some(Err(reason));
-                    } else {
-                        stopped = Some(reason.clone());
-                        for want in wanted.iter().filter(|want| want.state == state_id) {
-                            sink.state(want, Err(reason.clone()));
-                        }
-                    }
+impl StateReader {
+    /// A reader under `tolerances` whose states may decode `work` table
+    /// entries.
+    pub(crate) fn new(tolerances: Tolerances, work: usize) -> Self {
+        Self {
+            tolerances,
+            work: WorkBudget::new(work),
+        }
+    }
+
+    /// The states `wanted` of the history of `blob`, whose head holds the
+    /// bodies `current` of the current geometry and the consumed bodies of
+    /// the body-map `keys`. The head and then each wanted state, newest
+    /// first, go to `sink`. The outer error is a decode ceiling. The inner
+    /// error says why the history gives no states.
+    pub(crate) fn read(
+        &self,
+        ctx: &DecodeContext<'_>,
+        blob: &Blob<'_>,
+        held: &HeadBodies<'_>,
+        wanted: &BTreeSet<Want>,
+        sink: &mut dyn Sink,
+    ) -> Result<Result<Read, String>, CodecError> {
+        let HeadBodies {
+            current,
+            keys,
+            prefix,
+        } = *held;
+        let Some(header) = cadmpeg_asm::asm_header::parse(blob.bytes) else {
+            return Ok(Err("the blob has no ASM header".to_owned()));
+        };
+        let unbound = task(ctx, "the history and its record archive", |ctx| {
+            Ok(
+                super::decode_unbound(ctx, blob.bytes, blob.stream, blob.width)?
+                    .ok_or_else(|| "the history or its record archive does not decode".to_owned()),
+            )
+        })?;
+        let (states, archive) = match unbound {
+            Ok(unbound) => unbound,
+            Err(reason) => return Ok(Err(reason)),
+        };
+        let Some(active_count) = super::archived_active_record_count(&states)?
+            .or_else(|| super::insert_only_active_record_count(&states))
+            .and_then(|count| i64::try_from(count).ok())
+        else {
+            return Ok(Err("the active record count is not stated".to_owned()));
+        };
+        let archived_ids = states
+            .iter()
+            .flat_map(|state| &state.records)
+            .filter_map(|record| record.revision_id)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>();
+        let subtypes =
+            super::history_bodies::archive_subtypes(&archive, header.metadata.save_format_version);
+        let decoder = StateDecoder {
+            blob,
+            prefix,
+            header: &header.metadata,
+            carriers: cadmpeg_asm::brep::carriers::StreamCarriers::new(&subtypes),
+            archive: &archive,
+            tolerances: &self.tolerances,
+            budget: &self.work,
+        };
+        let mut revisions = BTreeSet::new();
+        let mut head = None::<Result<(i64, Head), String>>;
+        let mut stopped = None::<String>;
+        let mut failure = None::<CodecError>;
+        let mut undone = None::<usize>;
+        let mut ambiguous = Ambiguous::default();
+        let complete = super::walk_entity_versions_hashed(
+            &states,
+            active_count,
+            &archived_ids,
+            |index, versions| {
+                if failure.is_some() {
                     return;
                 }
-                revisions.insert(state_id);
-                sink.revisions(
-                    state_id,
-                    versions
-                        .iter()
-                        .map(|(&slot, &revision)| (slot, revision))
-                        .collect(),
-                );
-            }
-            if head.is_none() {
-                match task(ctx, "its head", |ctx| {
-                    decoder.head(ctx, versions, current, keys)
-                }) {
-                    Ok(found) => {
-                        head = Some(found.map(|(found, records)| {
-                            sink.head(records);
-                            (state_id, found)
-                        }));
-                    }
-                    Err(error) => {
-                        failure = Some(error);
-                        return;
-                    }
+                if let Some(later) = undone.replace(index) {
+                    ambiguous.undo(&states[later]);
                 }
-            }
-            let Some(Ok((_, found))) = &head else {
-                return;
-            };
-            for want in wanted.iter().filter(|want| want.state == state_id) {
-                if let Some(reason) = &stopped {
-                    sink.state(want, Err(reason.clone()));
-                    continue;
-                }
-                if let Some((slot, by)) = ambiguous.first() {
-                    let reason = format!("slot {slot} is updated twice by state {by}");
-                    stopped = Some(format!("a later state is not read ({reason})"));
-                    sink.state(want, Err(reason));
-                    continue;
-                }
-                match task(ctx, "its record table", |ctx| {
-                    decoder.state(ctx, versions, current, found, &want.consumed)
-                }) {
-                    Ok(records) => {
-                        if let Err(reason) = &records {
-                            stopped = Some(format!("a later state is not read ({reason})"));
+                let state_id = states[index].state_id;
+                if (head.is_none() || wanted.iter().any(|want| want.state == state_id))
+                    && !revisions.contains(&state_id)
+                {
+                    if !self.work.charge_by(versions.len()) {
+                        let reason = "the state revision work bound is reached".to_owned();
+                        if head.is_none() {
+                            head = Some(Err(reason));
+                        } else {
+                            stopped = Some(reason.clone());
+                            for want in wanted.iter().filter(|want| want.state == state_id) {
+                                sink.state(want, Err(reason.clone()));
+                            }
                         }
-                        sink.state(want, records);
-                    }
-                    Err(error) => {
-                        failure = Some(error);
                         return;
                     }
+                    revisions.insert(state_id);
+                    sink.revisions(
+                        state_id,
+                        versions
+                            .iter()
+                            .map(|(&slot, &revision)| (slot, revision))
+                            .collect(),
+                    );
                 }
-            }
-        },
-    );
-    if let Some(error) = failure {
-        return Err(error);
-    }
-    if !complete {
-        return Ok(Err("the walk of its states is incomplete".to_owned()));
-    }
-    match head {
-        Some(Ok((head, found))) => Ok(Ok(Read {
-            head,
-            head_consumed: found.consumed,
-            head_unnamed: found.unnamed,
-        })),
-        Some(Err(reason)) => Ok(Err(reason)),
-        None => Ok(Err("the history stores no state".to_owned())),
+                if head.is_none() {
+                    match task(ctx, "its head", |ctx| {
+                        decoder.head(ctx, versions, current, keys)
+                    }) {
+                        Ok(found) => {
+                            head = Some(found.map(|(found, records)| {
+                                sink.head(records);
+                                (state_id, found)
+                            }));
+                        }
+                        Err(error) => {
+                            failure = Some(error);
+                            return;
+                        }
+                    }
+                }
+                let Some(Ok((_, found))) = &head else {
+                    return;
+                };
+                for want in wanted.iter().filter(|want| want.state == state_id) {
+                    if let Some(reason) = &stopped {
+                        sink.state(want, Err(reason.clone()));
+                        continue;
+                    }
+                    if let Some((slot, by)) = ambiguous.first() {
+                        let reason = format!("slot {slot} is updated twice by state {by}");
+                        stopped = Some(format!("a later state is not read ({reason})"));
+                        sink.state(want, Err(reason));
+                        continue;
+                    }
+                    match task(ctx, "its record table", |ctx| {
+                        decoder.state(ctx, versions, current, found, &want.consumed)
+                    }) {
+                        Ok(records) => {
+                            if let Err(reason) = &records {
+                                stopped = Some(format!("a later state is not read ({reason})"));
+                            }
+                            sink.state(want, records);
+                        }
+                        Err(error) => {
+                            failure = Some(error);
+                            return;
+                        }
+                    }
+                }
+            },
+        );
+        if let Some(error) = failure {
+            return Err(error);
+        }
+        if !complete {
+            return Ok(Err("the walk of its states is incomplete".to_owned()));
+        }
+        match head {
+            Some(Ok((head, found))) => Ok(Ok(Read {
+                head,
+                head_consumed: found.consumed,
+                head_unnamed: found.unnamed,
+            })),
+            Some(Err(reason)) => Ok(Err(reason)),
+            None => Ok(Err("the history stores no state".to_owned())),
+        }
     }
 }
 
@@ -314,10 +322,11 @@ struct StateDecoder<'a> {
     prefix: &'a str,
     blob: &'a Blob<'a>,
     header: &'a cadmpeg_asm::kernel_header::KernelHeader,
-    subtypes: &'a cadmpeg_asm::nurbs::toks::SubtypeTable,
+    /// The carriers that the decoded states share.
+    carriers: cadmpeg_asm::brep::carriers::StreamCarriers<'a>,
     archive: &'a super::HistoricalRecordArchive,
     tolerances: &'a Tolerances,
-    budget: &'a Budget,
+    budget: &'a WorkBudget,
 }
 
 impl StateDecoder<'_> {
@@ -370,8 +379,8 @@ impl StateDecoder<'_> {
         let kept = current
             .iter()
             .filter_map(|body| graph.get(body).cloned())
-            .collect();
-        Ok(self.records(ctx, brep, kept)?.map(|records| {
+            .collect::<Vec<_>>();
+        Ok(self.records(ctx, brep, &kept)?.map(|records| {
             (
                 Head {
                     bodies,
@@ -414,7 +423,7 @@ impl StateDecoder<'_> {
                 kept.push(body.id.clone());
             }
         }
-        self.records(ctx, brep, kept)
+        self.records(ctx, brep, &kept)
     }
 
     /// The id that the body `body` of a decoded graph takes in the model
@@ -437,20 +446,23 @@ impl StateDecoder<'_> {
         ctx: &DecodeContext<'_>,
         versions: &super::binding::FastMap<i64, i64>,
     ) -> Result<Result<Brep, String>, CodecError> {
-        if !self.budget.0.charge_by(versions.len()) {
+        if !self.budget.charge_by(versions.len()) {
             return Ok(Err("the state work bound is reached".to_owned()));
         }
         let Some(table) = super::history_bodies::materialize_hashed_table(versions, self.archive)
         else {
             return Ok(Err("its record table is incomplete".to_owned()));
         };
-        let brep = match crate::brep::decode_state(
+        let decoded = crate::brep::decode_state(
             ctx,
             &table,
             self.blob.bytes,
-            (self.header, self.subtypes),
+            self.header,
+            &self.carriers,
             self.blob.stream,
-        ) {
+        );
+        self.carriers.end_table();
+        let brep = match decoded {
             Ok(brep) => brep,
             Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
             Err(error) => return Ok(Err(format!("its record table does not decode: {error}"))),
@@ -465,7 +477,7 @@ impl StateDecoder<'_> {
         &self,
         ctx: &DecodeContext<'_>,
         mut brep: Brep,
-        kept: Vec<BodyId>,
+        kept: &[BodyId],
     ) -> Result<Result<StateRecords, String>, CodecError> {
         brep.retain_bodies(ctx, kept)?;
         if let Some(namespace) = self.blob.namespace {
@@ -511,8 +523,8 @@ impl StateDecoder<'_> {
                     }
                 }
                 Ok(Ok(StateRecords {
-                    projected_ends,
                     records: scratch.geometry,
+                    projected_ends,
                     unknowns,
                     notes,
                 }))

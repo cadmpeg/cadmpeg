@@ -116,7 +116,7 @@ fn a_group_scope_excludes_unreachable_member_bodies() {
             "member.f3d@",
             vec![feature],
             &[],
-            &Default::default(),
+            &HashMap::default(),
             &mut projected,
             &mut Vec::new(),
         )
@@ -155,7 +155,7 @@ fn a_group_scope_with_its_own_bodies_is_retained() {
             "",
             Vec::new(),
             &[],
-            &Default::default(),
+            &HashMap::default(),
             &mut projected,
             &mut Vec::new(),
         )
@@ -184,14 +184,31 @@ fn a_root_group_excludes_unplaced_member_bodies() {
             &["f3d:member.f3d@brep:entity#1"],
         ),
     ];
+    use cadmpeg_ir::design::feature::{Feature, FeatureDefinition};
+    let feature = Feature {
+        id: FeatureId::mint("f3d:model:feature#sketch").unwrap(),
+        name: None,
+        suppressed: None,
+        definition: FeatureDefinition {
+            operation: FeatureOperation::unresolved(OperationFamily::Sketch),
+            assembly: None,
+            refine: None,
+            fuzzy_tolerance: None,
+        },
+        placement: None,
+        component: None,
+        driven_by: None,
+        native_ref: None,
+        unstated: None,
+    };
     let mut projected = super::super::timeline::Projected::default();
     crate::test_support::with_decode_context(|ctx| {
         super::super::sketch::hold(
             ctx,
             "",
-            Vec::new(),
+            vec![feature],
             &[],
-            &Default::default(),
+            &HashMap::default(),
             &mut projected,
             &mut Vec::new(),
         )

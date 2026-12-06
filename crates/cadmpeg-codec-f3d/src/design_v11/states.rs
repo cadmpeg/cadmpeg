@@ -1519,7 +1519,10 @@ impl<'r> Reader<'r, '_> {
             .ok_or_else(|| {
                 CodecError::malformed("F3D model blobs with a history exceed the state work range")
             })?;
-        let budget = stored_states::Budget::new(stored_states::MAX_STATE_WORK.max(scaled));
+        let reader = stored_states::StateReader::new(
+            self.ir.tolerances,
+            stored_states::MAX_STATE_WORK.max(scaled),
+        );
         let revision_work = std::rc::Rc::new(cadmpeg_core::decode::WorkBudget::new(
             stored_states::MAX_STATE_WORK.max(scaled),
         ));
@@ -1546,13 +1549,12 @@ impl<'r> Reader<'r, '_> {
             let keys = consumed[index].keys();
             let mut stepper = Stepper::new(
                 targets(head, wants, index),
-                heads[index],
                 current.records(),
                 &names,
                 &history.space,
             );
             stepper.set_revision_budget(revision_work.clone());
-            let read = match stored_states::read(
+            let read = match reader.read(
                 self.ctx,
                 &history.blob,
                 &stored_states::HeadBodies {
@@ -1561,8 +1563,6 @@ impl<'r> Reader<'r, '_> {
                     keys: &keys,
                 },
                 &wanted,
-                &self.ir.tolerances,
-                &budget,
                 &mut stepper,
             )? {
                 Ok(read) => read,
