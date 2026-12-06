@@ -57,7 +57,7 @@ pub(crate) struct Carrier<'t, 'ir> {
     pub(crate) index: &'t ModelIndex<'ir>,
     pub(crate) work: &'t WorkBudget,
     /// The admission each evaluation of the carrier runs under.
-    pub(crate) admission: EvaluationAdmission<'ir, 'ir>,
+    pub(crate) admission: EvaluationAdmission<'t, 't>,
     pub(crate) id: &'ir SurfaceId,
     /// The solved geometry, when the carrier has one.
     solved: Option<&'ir SolvedSurfaceGeometry>,
@@ -133,7 +133,7 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
     pub(crate) fn new(
         index: &'t ModelIndex<'ir>,
         work: &'t WorkBudget,
-        admission: EvaluationAdmission<'ir, 'ir>,
+        admission: EvaluationAdmission<'t, 't>,
         id: &'ir SurfaceId,
     ) -> Result<Self, Refusal> {
         let surface = index
@@ -358,7 +358,7 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
             let [u, v] = self.in_domain(uv);
             model_surface_point_by_id(admission, self.index, self.id, u, v)
         }))
-        .map(|point| point.map(cadmpeg_ir::features::geometry::FinitePoint3::get))
+        .map(|point| point.map(cadmpeg_ir::units::FinitePoint3::get))
         .map_err(resource)?;
         self.points.borrow_mut().insert(bits(uv), point);
         Ok(point)
@@ -597,7 +597,7 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
                 model_curve_point_by_id(admission, self.index, sweep.directrix, t)
             }))
             .map_err(resource)?;
-            let Some(on) = on.map(cadmpeg_ir::features::geometry::FinitePoint3::get) else {
+            let Some(on) = on.map(cadmpeg_ir::units::FinitePoint3::get) else {
                 continue;
             };
             let (gap, uv) = match sweep.motion {

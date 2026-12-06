@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Semantic writer tests.
 
-use cadmpeg_ir::features::geometry::FinitePoint3;
+use cadmpeg_ir::units::FinitePoint3;
 
 use cadmpeg_test_support::EditableDecodeResult;
 
@@ -553,8 +553,8 @@ fn semantic_writer_preserves_sheet_body_classification() {
         ))
         .expect("a finite position is a point"),
     );
-    let validation = cadmpeg_ir::validate::validate_neutral(decoded.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 
     let mut encoded = Vec::new();
@@ -929,8 +929,8 @@ fn semantic_writer_preserves_unbound_material_definition() {
         ))
         .expect("a finite position is a point"),
     );
-    let validation = cadmpeg_ir::validate::validate_neutral(decoded.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 
     let mut encoded = Vec::new();

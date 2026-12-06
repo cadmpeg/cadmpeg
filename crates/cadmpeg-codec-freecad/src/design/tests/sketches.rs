@@ -261,9 +261,7 @@ fn omits_external_cache_without_its_reserved_axis_prefix() {
             &entity.definition,
             cadmpeg_ir::design::ops::sketch::EntityDefinition::Defined { solved: None, .. }
         ));
-        assert!(cadmpeg_ir::validate_neutral(decoded.ir(), Vec::new())
-            .unwrap()
-            .is_ok());
+        assert!(cadmpeg_ir::validate_neutral(decoded.ir()).unwrap().is_ok());
     }
 }
 

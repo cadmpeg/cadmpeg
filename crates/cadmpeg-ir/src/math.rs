@@ -12,10 +12,13 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// Scaled planar intersections and exact orientation signs.
+#[doc(hidden)]
 pub mod planar;
+#[doc(hidden)]
 pub mod portable;
 
 /// Scaled least-squares solvers.
+#[doc(hidden)]
 pub mod solve;
 pub(crate) mod sum;
 
@@ -197,7 +200,7 @@ impl Vector3 {
         if self.norm() <= f64::EPSILON {
             return None;
         }
-        crate::features::geometry::FiniteVector3::new(self)?.unit_nonzero()
+        crate::units::FiniteVector3::new(self)?.unit_nonzero()
     }
 }
 
@@ -247,6 +250,7 @@ impl Point2 {
 /// of exponent headroom so only the final multiplication rounds to subnormal.
 /// A chunk that rounds the value to zero ends the downward chunks: the final
 /// factor is then finite and positive, so the product keeps the signed zero.
+#[doc(hidden)]
 pub fn scale_power_of_two(value: f64, exponent: i32) -> Option<FiniteReal> {
     let admitted = FiniteReal::new(value)?;
     if value == 0.0 {
@@ -301,12 +305,14 @@ pub(crate) fn normal_power_of_two(exponent: i32) -> Option<f64> {
 /// same significand: a normalisation by this exponent moves no bit of the data
 /// it normalises. `None` states a zero or non-finite value, which bounds no
 /// binade.
+#[doc(hidden)]
 pub fn power_of_two_bound(value: f64) -> Option<i32> {
     sum::scaled_finite(value).map(sum::ScaledValue::exponent)
 }
 
 /// Compute `left * right / denominator` without intermediate range loss.
 /// The denominator must be nonzero and the result finite.
+#[doc(hidden)]
 pub fn multiply_divide(
     left: FiniteReal,
     right: FiniteReal,
@@ -323,6 +329,7 @@ pub fn multiply_divide(
 /// Evaluate a quotient of products with up to four finite factors per side.
 /// A zero denominator or a nonfinite result returns `None`. Intermediate
 /// products keep their exponent range until the final division.
+#[doc(hidden)]
 pub fn product_quotient<const N: usize, const D: usize>(
     numerator: [f64; N],
     denominator: [f64; D],
@@ -347,6 +354,7 @@ pub fn product_quotient<const N: usize, const D: usize>(
 ///
 /// A product outside the finite range leaves the pair non-finite; it then
 /// carries the plain products.
+#[doc(hidden)]
 pub fn scaled_sinh_cosh(
     scale: FiniteReal,
     parameter: FiniteReal,
@@ -392,6 +400,7 @@ pub fn scaled_sinh_cosh(
 
 /// Interpolate between finite endpoints at a fraction in `[0, 1]`.
 /// The weighted sum does not form an overflowing endpoint difference.
+#[doc(hidden)]
 pub fn interpolate(start: f64, end: f64, fraction: f64) -> Option<FiniteReal> {
     if !(0.0..=1.0).contains(&fraction) {
         return None;
@@ -402,6 +411,7 @@ pub fn interpolate(start: f64, end: f64, fraction: f64) -> Option<FiniteReal> {
 /// The finite fraction `(parameter - start) / (end - start)`.
 /// Exact differences retain finite quotients across overflowing widths. Fractions
 /// outside `[0, 1]` are retained for exterior knots of unclamped curves.
+#[doc(hidden)]
 pub fn parameter_fraction(parameter: f64, start: f64, end: f64) -> Option<FiniteReal> {
     if ![parameter, start, end].into_iter().all(f64::is_finite) || start == end {
         return None;
@@ -427,6 +437,7 @@ pub fn parameter_fraction(parameter: f64, start: f64, end: f64) -> Option<Finite
 
 /// Whether a finite parameter lies in an ordered domain, allowing roundoff
 /// relative to its width. No absolute parameter-unit floor is imposed.
+#[doc(hidden)]
 pub fn parameter_in_domain(value: f64, domain: [f64; 2], relative_tolerance: f64) -> bool {
     if ![value, domain[0], domain[1], relative_tolerance]
         .into_iter()
@@ -446,6 +457,7 @@ pub fn parameter_in_domain(value: f64, domain: [f64; 2], relative_tolerance: f64
 
 /// Map a finite parameter into the half-open finite interval `[start, end)`.
 /// A period wider than f64's range is evaluated in a half-scale chart.
+#[doc(hidden)]
 pub fn wrap_parameter(parameter: f64, start: f64, end: f64) -> Option<FiniteReal> {
     let [Some(admitted_parameter), Some(admitted_start), Some(_)] =
         [parameter, start, end].map(FiniteReal::new)
@@ -487,6 +499,7 @@ pub fn wrap_parameter(parameter: f64, start: f64, end: f64) -> Option<FiniteReal
 /// Reflect a parameter about the midpoint of two bounds.
 /// The exact sum avoids overflow and cancellation in `start + end - parameter`.
 /// Returns `None` when the reflected result is non-finite.
+#[doc(hidden)]
 pub fn reflect_parameter(
     parameter: FiniteReal,
     start: FiniteReal,

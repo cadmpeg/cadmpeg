@@ -177,7 +177,7 @@ fn a_triangle_group_binding_names_a_group_of_its_tessellation() {
         decoded.model.appearance_bindings,
         ir.model.appearance_bindings
     );
-    let report = validate_neutral(&ir, Vec::new()).expect("validate");
+    let report = validate_neutral(&ir).expect("validate");
     assert!(
         !report
             .findings
@@ -187,7 +187,7 @@ fn a_triangle_group_binding_names_a_group_of_its_tessellation() {
         report.findings
     );
     ir.model.appearance_bindings[0] = binding("/Mesh/Back");
-    let report = validate_neutral(&ir, Vec::new()).expect("validate");
+    let report = validate_neutral(&ir).expect("validate");
     assert!(report
         .findings
         .iter()

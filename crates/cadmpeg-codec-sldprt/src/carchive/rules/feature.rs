@@ -1274,7 +1274,9 @@ pub(crate) fn compedge(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::from(e))
 }
 
-/// `moHistoryFeatItemData_c`.
+/// `moHistoryFeatItemData_c` and `moHistoryCompItemData_c`, which write the
+/// same fields: the pointer is to a `moCompFeature_c` or to a
+/// `moChainComponent_c`.
 pub(crate) fn histitem(r: &mut Reader<'_>) -> Res<V> {
     r.expect_bytes(&[0, 0], "")?;
     r.u32()?;
@@ -1290,7 +1292,10 @@ pub(crate) fn histfolder(r: &mut Reader<'_>) -> Res<V> {
     let n = feature(r, "moHistoryFolder_c")?;
     let k = r.u16()?;
     for _ in 0..k {
-        r.obj(Some(&["moHistoryFeatItemData_c"]))?;
+        r.obj(Some(&[
+            "moHistoryFeatItemData_c",
+            "moHistoryCompItemData_c",
+        ]))?;
     }
     Ok(n)
 }
