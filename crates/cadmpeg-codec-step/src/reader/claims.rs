@@ -21,12 +21,9 @@ impl SourceClaims for HashSet<u64> {
     }
 }
 
-/// Bits of the dense claim table allowed for each admitted claim. A name
-/// past that bound goes to the sparse set.
-const DENSE_BITS_PER_CLAIM: usize = 64;
-
-/// The claims of every stage. Instance names that fit the dense bound are one
-/// bit each; the others sit in a hash set.
+/// The claims of every stage. A name below 64 times the admitted claim count
+/// is one bit of the dense table, so the table holds at most one word for each
+/// claim; the other names sit in a hash set.
 #[derive(Default)]
 pub(super) struct ClaimSets {
     dense: Vec<u64>,
@@ -42,8 +39,12 @@ fn dense_bit(id: u64) -> Option<(usize, u64)> {
 
 impl ClaimSets {
     pub(super) fn admit(&mut self, claims: HashSet<u64>) {
-        self.admitted = self.admitted.saturating_add(claims.len());
-        let words = self.admitted.saturating_mul(DENSE_BITS_PER_CLAIM) / 64;
+        // A count past the address space keeps the old bound, which sends
+        // more names to the sparse set.
+        if let Some(admitted) = self.admitted.checked_add(claims.len()) {
+            self.admitted = admitted;
+        }
+        let words = self.admitted;
         for id in claims {
             match dense_bit(id).filter(|(word, _)| *word < words) {
                 Some((word, bit)) => {

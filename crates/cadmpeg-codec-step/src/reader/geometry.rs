@@ -3024,7 +3024,7 @@ pub(super) fn associate_free_representation_members(
 ) {
     for representation in exchange
         .matching_entity_ids(super::representation::is_representation_name)
-        .map(|id| &exchange.records()[&id])
+        .filter_map(|id| exchange.records().get(id))
     {
         let Some(items) = representation_items(representation) else {
             continue;
@@ -3738,7 +3738,7 @@ fn retained_surface_curve_ids(
 
     for representation in exchange
         .matching_entity_ids(super::representation::is_representation_name)
-        .map(|id| &exchange.records()[&id])
+        .filter_map(|id| exchange.records().get(id))
     {
         let Some(items) = representation_items(representation) else {
             continue;

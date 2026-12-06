@@ -1739,7 +1739,9 @@ fn byte_accounting(
     }
     claim_trivia(input, cursor..input.len(), &mut classes, draft)?;
 
-    Ok(classes.counts())
+    classes
+        .counts()
+        .ok_or_else(|| CodecError::malformed("STEP byte class counts exceed the address space"))
 }
 
 /// Mark every byte of `range` that no earlier claim took.

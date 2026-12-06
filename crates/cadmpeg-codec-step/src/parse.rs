@@ -641,7 +641,7 @@ impl Exchange {
             .get(name)
             .into_iter()
             .flatten()
-            .map(|id| (*id, &self.records[id]))
+            .filter_map(|id| self.records.get(*id).map(|record| (*id, record)))
     }
 
     /// The records with a partial named in `names`, in ascending id order.
@@ -650,7 +650,7 @@ impl Exchange {
         names: &[&str],
     ) -> impl Iterator<Item = (u64, &'a RawRecord)> + 'a {
         self.matching_entity_ids(|name| names.contains(&name))
-            .map(|id| (id, &self.records[&id]))
+            .filter_map(|id| self.records.get(id).map(|record| (id, record)))
     }
 }
 
@@ -1579,7 +1579,7 @@ impl Parser<'_, '_, '_> {
         reference_entries.shrink_to_fit();
         data.shrink_to_fit();
         signatures.shrink_to_fit();
-        let records = Records::from(records);
+        let records = Records::new(records, self.budget)?;
         let entity_ids = EntityIndex::build(&records);
         Ok((
             Exchange {

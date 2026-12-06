@@ -195,7 +195,9 @@ pub(super) fn read(
     let mut units = Vec::new();
     let mut in_callout = BTreeSet::new();
     for id in exchange.matching_entity_ids(is_callout_name) {
-        let record = &exchange.records()[&id];
+        let Some(record) = exchange.records().get(id) else {
+            continue;
+        };
         let members = contents(record)
             .into_iter()
             .filter(|member| exchange.records().contains_key(*member))
@@ -204,7 +206,12 @@ pub(super) fn read(
         units.push(Unit { id, members });
     }
     for id in exchange.matching_entity_ids(is_presentation_annotation) {
-        if !in_callout.contains(&id) && !is_callout(&exchange.records()[&id]) {
+        if !in_callout.contains(&id)
+            && exchange
+                .records()
+                .get(id)
+                .is_some_and(|record| !is_callout(record))
+        {
             units.push(Unit {
                 id,
                 members: vec![id],
@@ -934,8 +941,10 @@ impl Reader<'_, '_> {
             .and_then(ValueExt::list);
         if let Some(children) = children {
             let mut read = self.holds_set_name(item, walk.name);
-            let placement = exchange.records()[&item]
-                .partial("REPOSITIONED_TESSELLATED_ITEM")
+            let placement = exchange
+                .records()
+                .get(item)
+                .and_then(|record| record.partial("REPOSITIONED_TESSELLATED_ITEM"))
                 .map(|partial| partial.parameters.last().and_then(ValueExt::reference));
             if let Some(placement) = placement {
                 read &=

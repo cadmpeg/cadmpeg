@@ -98,22 +98,27 @@ impl ByteClasses {
         Some(())
     }
 
-    pub(super) fn counts(&self) -> ByteAccounting {
+    /// The bytes of each class, or `None` when a count does not fit `usize`.
+    pub(super) fn counts(&self) -> Option<ByteAccounting> {
         let mut counts = ByteAccounting::default();
         for word in &self.words {
             let low = word & LOW_BITS;
             let high = (word >> 1) & LOW_BITS;
-            counts.structural += count_ones(low & !high);
-            counts.typed += count_ones(high & !low);
-            counts.opaque += count_ones(low & high);
+            counts.structural = counts.structural.checked_add(count_ones(low & !high)?)?;
+            counts.typed = counts.typed.checked_add(count_ones(high & !low)?)?;
+            counts.opaque = counts.opaque.checked_add(count_ones(low & high)?)?;
         }
-        counts.unclassified = self.len - counts.structural - counts.typed - counts.opaque;
-        counts
+        counts.unclassified = self
+            .len
+            .checked_sub(counts.structural)?
+            .checked_sub(counts.typed)?
+            .checked_sub(counts.opaque)?;
+        Some(counts)
     }
 }
 
-fn count_ones(bits: u64) -> usize {
-    usize::try_from(bits.count_ones()).unwrap_or(usize::MAX)
+fn count_ones(bits: u64) -> Option<usize> {
+    usize::try_from(bits.count_ones()).ok()
 }
 
 #[cfg(test)]
@@ -147,7 +152,7 @@ mod tests {
             assert_eq!(classes.get(at), Some(expected), "byte {at}");
         }
         assert_eq!(classes.get(100), None);
-        let counts = classes.counts();
+        let counts = classes.counts().expect("counts fit usize");
         assert_eq!((counts.typed, counts.structural), (40, 60));
         assert_eq!((counts.opaque, counts.unclassified), (0, 0));
     }
@@ -162,7 +167,7 @@ mod tests {
         let mut classes = ByteClasses::new(33, &ctx, "test byte classes").expect("small table");
         assert_eq!(classes.claim(&(32..34), ByteClass::Opaque), None);
         assert_eq!(classes.claim(&(32..33), ByteClass::Opaque), Some(()));
-        let counts = classes.counts();
+        let counts = classes.counts().expect("counts fit usize");
         assert_eq!((counts.opaque, counts.unclassified), (1, 32));
         assert_eq!(classes.get(31), Some(ByteClass::Unclassified));
     }

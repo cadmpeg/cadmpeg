@@ -3,11 +3,14 @@
 
 use std::collections::BTreeMap;
 
+use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::CodecError;
+
 use super::RawRecord;
 
 /// Instance names may skip numbers; a direct slot table is kept while it
 /// costs at most this many slots per instance.
-const MAX_SLOTS_PER_RECORD: usize = 4;
+const SLOTS_PER_RECORD: usize = 4;
 
 /// DATA instances in ascending instance-name order.
 ///
@@ -86,32 +89,57 @@ impl Records {
     }
 }
 
-impl From<BTreeMap<u64, RawRecord>> for Records {
-    fn from(records: BTreeMap<u64, RawRecord>) -> Self {
+impl Records {
+    pub(crate) fn new(
+        records: BTreeMap<u64, RawRecord>,
+        ctx: &DecodeContext<'_>,
+    ) -> Result<Self, CodecError> {
         let entries = records.into_iter().collect::<Vec<_>>();
-        let lookup = slot_table(&entries).unwrap_or_default();
-        Self { entries, lookup }
+        let lookup = slot_table(&entries, ctx)?.unwrap_or_default();
+        Ok(Self { entries, lookup })
     }
 }
 
-fn slot_table(entries: &[(u64, RawRecord)]) -> Option<Lookup> {
-    let (first, _) = entries.first()?;
-    let (last, _) = entries.last()?;
-    let span = usize::try_from(last - first).ok()?.checked_add(1)?;
-    if span > entries.len().checked_mul(MAX_SLOTS_PER_RECORD)? {
-        return None;
-    }
-    let mut slots = vec![0_u32; span];
+/// The slot table of `entries`, or `None` when their names are too sparse
+/// for one or a position does not fit a slot.
+fn slot_table(
+    entries: &[(u64, RawRecord)],
+    ctx: &DecodeContext<'_>,
+) -> Result<Option<Lookup>, CodecError> {
+    let (Some((first, _)), Some((last, _))) = (entries.first(), entries.last()) else {
+        return Ok(None);
+    };
+    let Some(span) = usize::try_from(last - first)
+        .ok()
+        .and_then(|span| span.checked_add(1))
+        .filter(|&span| {
+            entries
+                .len()
+                .checked_mul(SLOTS_PER_RECORD)
+                .is_some_and(|limit| span <= limit)
+        })
+    else {
+        return Ok(None);
+    };
+    let mut slots = ctx.alloc_filled(span, 0_u32, "step record name slots")?;
     for (position, (id, _)) in entries.iter().enumerate() {
-        let offset = usize::try_from(id - first).ok()?;
-        slots[offset] = u32::try_from(position).ok()?.checked_add(1)?;
+        let (Ok(offset), Some(slot)) = (
+            usize::try_from(id - first),
+            u32::try_from(position)
+                .ok()
+                .and_then(|slot| slot.checked_add(1)),
+        ) else {
+            return Ok(None);
+        };
+        slots[offset] = slot;
     }
-    Some(Lookup::Slots {
+    Ok(Some(Lookup::Slots {
         first: *first,
         slots,
-    })
+    }))
 }
 
+#[cfg(test)]
 impl std::ops::Index<&u64> for Records {
     type Output = RawRecord;
 
@@ -135,6 +163,8 @@ mod tests {
     use super::Records;
     use crate::parse::partials::RecordPartials;
     use crate::parse::{PartialRecord, RawRecord};
+    use cadmpeg_core::decode::DecodeContext;
+    use cadmpeg_core::CodecError;
     use std::collections::BTreeMap;
 
     fn record(name: &str) -> RawRecord {
@@ -148,10 +178,21 @@ mod tests {
     }
 
     fn records(ids: &[u64]) -> Records {
-        ids.iter()
+        let records = ids
+            .iter()
             .map(|&id| (id, record(&format!("R{id}"))))
-            .collect::<BTreeMap<_, _>>()
-            .into()
+            .collect::<BTreeMap<_, _>>();
+        with_context(|ctx| Records::new(records, ctx))
+    }
+
+    fn with_context(
+        build: impl FnOnce(&DecodeContext<'_>) -> Result<Records, CodecError>,
+    ) -> Records {
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let policy = cadmpeg_core::decode::DecodePolicy::default();
+        let (ctx, _) = DecodeContext::from_root_bytes(b"", &arena, &policy)
+            .expect("empty root fits the test policy");
+        build(&ctx).expect("small record table")
     }
 
     #[test]
@@ -171,7 +212,7 @@ mod tests {
 
     #[test]
     fn empty_records_resolve_nothing() {
-        let records = Records::from(BTreeMap::new());
+        let records = with_context(|ctx| Records::new(BTreeMap::new(), ctx));
         assert!(records.is_empty());
         assert!(records.get(1).is_none());
         assert_eq!(records.iter().count(), 0);

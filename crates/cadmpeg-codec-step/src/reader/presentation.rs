@@ -257,7 +257,7 @@ pub(super) fn decode(
     }
     let mut overridden_styles = BTreeSet::new();
     for (id, _) in &styles {
-        if let Some(overridden) = overridden_style(&exchange.records()[id]) {
+        if let Some(overridden) = exchange.records().get(*id).and_then(overridden_style) {
             overridden_styles.insert(overridden);
         }
     }
@@ -271,7 +271,9 @@ pub(super) fn decode(
             typed.insert(style_id);
             continue;
         }
-        let style = &exchange.records()[&style_id];
+        let Some(style) = exchange.records().get(style_id) else {
+            continue;
+        };
         let Some(parts) = styled_item_parts(style) else {
             continue;
         };
