@@ -6728,6 +6728,15 @@ fn surface_entities(
             entities.push(surface);
             Ok(entities)
         }
+        SolvedSurfaceGeometry::Transformed(placed) => {
+            let solved = placement::rigidly_placed_surface(placed.basis(), *placed.transform())
+                .map_err(|reason| {
+                    CodecError::NotImplemented(format!(
+                        "IGES semantic writer does not encode a placed surface that {reason}"
+                    ))
+                })?;
+            surface_entities(ctx, &solved, base_index, version)
+        }
         other => Err(CodecError::NotImplemented(format!(
             "IGES semantic writer does not encode surface geometry {other:?}"
         ))),

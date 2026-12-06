@@ -1830,6 +1830,19 @@ fn placed_surface(
     }
 }
 
+/// The solved surface that `basis` placed by `transform` is, with the
+/// parameters of `basis`; or why the placement changes those parameters.
+pub(super) fn rigidly_placed_surface(
+    basis: &SolvedSurfaceGeometry,
+    transform: Transform,
+) -> Result<SolvedSurfaceGeometry, String> {
+    let (solved, map) = placed_solved_surface(basis, transform)?;
+    if map != UvMap::IDENTITY {
+        return Err("changes the parameters of its basis".to_owned());
+    }
+    Ok(solved)
+}
+
 fn placed_solved_surface(
     geometry: &SolvedSurfaceGeometry,
     transform: Transform,
