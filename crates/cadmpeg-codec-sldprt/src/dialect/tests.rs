@@ -569,9 +569,9 @@ fn a_version_storage_name_selects_the_row_when_no_envelope_declares_one() {
 }
 
 #[test]
-fn a_version_storage_name_that_cannot_be_read_as_one_number_declares_nothing() {
+fn storage_tokens_without_one_usable_padding_row_leave_the_row_unknown() {
     for names in [
-        &["_MO_VERSION_5300/Biography", "_MO_VERSION_6100/History"][..],
+        &["_MO_VERSION_5300/Biography", "_MO_VERSION_13300/History"][..],
         &["_MO_VERSION_5x00/Biography"][..],
         &["_MO_VERSION_/Biography"][..],
         &["_DL_VERSION_5300/DLUpdateStamp"][..],
@@ -598,7 +598,13 @@ fn a_version_storage_name_never_replaces_an_envelope() {
     let scan_declaring = scan(&declaring);
     let matched = SldprtDialect::classify_scan(&scan_declaring);
     assert_eq!(matched.dialect().as_str(), "sldprt:sw-version-12000-plus");
-    assert!(!matched.declared().contains_key(DECLARED_STORAGE_VERSION));
+    assert_eq!(
+        matched
+            .declared()
+            .get(DECLARED_STORAGE_VERSION)
+            .map(String::as_str),
+        Some("5300")
+    );
 
     let mut silent = outer_header();
     silent.extend(make_block(
@@ -610,5 +616,78 @@ fn a_version_storage_name_never_replaces_an_envelope() {
     let scan_silent = scan(&silent);
     let matched = SldprtDialect::classify_scan(&scan_silent);
     assert_eq!(matched.dialect().as_str(), "sldprt:unknown");
-    assert!(matched.declared().is_empty());
+    assert!(!matched.declared().contains_key(DECLARED_SW_VERSION));
+}
+
+#[test]
+fn storage_version_with_given_up_features_keeps_the_row_and_reports_the_assumption() {
+    let mut bytes = container_with_sections(&["_MO_VERSION_5300/Biography"]);
+    let mut features = make_block(
+        0x43,
+        "swXmlContents/Features",
+        br#"<swSolidWorks swVersion="13300"/>"#,
+    );
+    features[crate::layout::block_frame_header::CRC32] ^= 0xff;
+    bytes.extend(features);
+    let scan = scan(&bytes);
+    assert!(!scan.given_up.is_empty());
+    let classified = classify_layers(&scan);
+    assert_eq!(classified.host(), SldprtDialect::SwVersionPre12000);
+    let mut losses = Vec::new();
+    classified.append_losses(&mut losses);
+    let loss = losses
+        .iter()
+        .find(|loss| loss.message.contains("storage-name source"))
+        .unwrap();
+    assert_eq!(loss.code, SldprtLossCode::SourceDialectUnverified.kind());
+    for text in ["5300", "swXmlContents/Features", "assumption"] {
+        assert!(loss.message.contains(text), "{}", loss.message);
+    }
+}
+
+#[test]
+fn disagreeing_storage_names_keep_a_shared_padding_row_and_report_both_sources() {
+    let bytes =
+        container_with_sections(&["_MO_VERSION_5300/Biography", "_MO_VERSION_6100/History"]);
+    let scan = scan(&bytes);
+    let classified = classify_layers(&scan);
+    assert_eq!(classified.host(), SldprtDialect::SwVersionPre12000);
+    let mut losses = Vec::new();
+    classified.append_losses(&mut losses);
+    assert_eq!(losses.len(), 1);
+    for text in [
+        "_MO_VERSION_5300/Biography",
+        "_MO_VERSION_6100/History",
+        "disagrees",
+    ] {
+        assert!(losses[0].message.contains(text), "{}", losses[0].message);
+    }
+}
+
+#[test]
+fn envelope_version_wins_and_each_storage_disagreement_is_reported() {
+    for version in ["6100", "13300"] {
+        let mut bytes =
+            container_with_sections(&["_MO_VERSION_5300/Biography", "_MO_VERSION_6100/History"]);
+        bytes.extend(make_block(
+            0x43,
+            "swXmlContents/Features",
+            format!("<swSolidWorks swVersion=\"{version}\"/>").as_bytes(),
+        ));
+        let scan = scan(&bytes);
+        let classified = classify_layers(&scan);
+        assert_eq!(
+            classified.host(),
+            SldprtDialect::from_declaration(Some(version))
+        );
+        let mut losses = Vec::new();
+        classified.append_losses(&mut losses);
+        assert_eq!(losses.len(), if version == "6100" { 2 } else { 3 });
+        for name in ["_MO_VERSION_5300/Biography", "_MO_VERSION_6100/History"] {
+            assert!(losses.iter().any(|loss| loss.message.contains(name)));
+        }
+        assert!(losses
+            .iter()
+            .any(|loss| loss.message.contains(&format!("swVersion {version:?}"))));
+    }
 }

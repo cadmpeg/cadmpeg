@@ -150,6 +150,15 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 ## 3. Container metadata
 
+### Storage version equality
+
+**Question.** Must all `_MO_VERSION_<v>/...` section names state one number, and must that number equal the `swSolidWorks` XML attribute `swVersion`?
+
+**Known.** The section-name form carries a decimal version token. The XML envelope carries `swVersion`. The decoder compares the tokens, reports disagreements, and gives the envelope precedence. Synthetic tests cover tokens 5300 and 6100 together and tokens that disagree with `swVersion` on either side of the 12000 padding boundary. Equality is not established as a format invariant.
+
+**Need.** Save a model before and after a release change. Compare all section-name tokens and the envelope attribute in each save.
+
+
 ### CM-01. Cache-cell prefix
 
 **Question.** Which producer rule generates a new cache cell's opaque prefix values when no source bytes are available?

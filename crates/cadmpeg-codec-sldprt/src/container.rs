@@ -1713,40 +1713,35 @@ pub(crate) fn declared_sw_version<'a>(scan: &'a ContainerScan<'_>) -> Option<&'a
 /// Prefix of the storage name that carries the writer's version number.
 const VERSION_STORAGE_PREFIX: &str = "_MO_VERSION_";
 
-/// Returns the version number `<n>` that the `_MO_VERSION_<n>/...` section
-/// names of the document state, when every such name states the same
-/// decimal number.
-///
-/// The names of read and given-up sections count alike. A document that holds
-/// a `swSolidWorks` envelope states its version in that envelope, so it gives
-/// `None`. So do no name, a name whose `<n>` is not decimal digits, and two
-/// names that state different numbers.
+/// Read decimal version tokens from read and given-up section names.
+pub(crate) fn storage_sw_versions<'a>(scan: &'a ContainerScan<'_>) -> Vec<(&'a str, &'a str)> {
+    scan.sections()
+        .filter_map(Section::name)
+        .chain(
+            scan.given_up
+                .iter()
+                .filter(|part| matches!(part.kind(), COMPOUND_STREAM_PART | NATIVE_BLOCK_PART))
+                .filter_map(|part| part.name()),
+        )
+        .filter_map(|name| {
+            let rest = name.strip_prefix(VERSION_STORAGE_PREFIX)?;
+            let version = rest.split_once('/').map_or(rest, |(version, _)| version);
+            (!version.is_empty() && version.bytes().all(|byte| byte.is_ascii_digit()))
+                .then_some((name, version))
+        })
+        .collect()
+}
+
+/// Select the first storage version when all tokens select one usable row.
 pub(crate) fn storage_sw_version<'a>(scan: &'a ContainerScan<'_>) -> Option<&'a str> {
-    if solidworks_envelope(scan).is_some() {
-        return None;
-    }
-    let names = scan.sections().filter_map(Section::name).chain(
-        scan.given_up
-            .iter()
-            .filter(|part| matches!(part.kind(), COMPOUND_STREAM_PART | NATIVE_BLOCK_PART))
-            .filter_map(|part| part.name()),
-    );
-    let mut versions = BTreeSet::new();
-    for name in names {
-        let Some(rest) = name.strip_prefix(VERSION_STORAGE_PREFIX) else {
-            continue;
-        };
-        let version = rest.split_once('/').map_or(rest, |(version, _)| version);
-        if version.is_empty() || !version.bytes().all(|byte| byte.is_ascii_digit()) {
-            return None;
-        }
-        versions.insert(version);
-    }
-    let mut versions = versions.into_iter();
-    match (versions.next(), versions.next()) {
-        (Some(version), None) => Some(version),
-        _ => None,
-    }
+    let versions = storage_sw_versions(scan);
+    let first = versions.first()?.1;
+    let row = crate::dialect::SldprtDialect::from_declaration(Some(first));
+    (row != crate::dialect::SldprtDialect::Unknown
+        && versions.iter().all(|(_, version)| {
+            crate::dialect::SldprtDialect::from_declaration(Some(version)) == row
+        }))
+    .then_some(first)
 }
 
 #[cfg(test)]
