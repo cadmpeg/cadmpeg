@@ -412,9 +412,10 @@ pub(crate) fn tangent_chain_byte(set: &DesignChamferSet) -> bool {
         return false;
     };
     match set.spec {
-        DesignChamferSetSpec::EqualDistance { .. } => {
-            length == chamfer_set_equal::LEN || length == chamfer_set_equal_face_group::LEN
-        }
+        DesignChamferSetSpec::EqualDistance { .. } => match set.face_group_record_index {
+            Some(_) => length == chamfer_set_equal_face_group::LEN,
+            None => length == chamfer_set_equal::LEN,
+        },
         DesignChamferSetSpec::TwoDistances { .. } => length == chamfer_set_two_distances::LEN,
         DesignChamferSetSpec::DistanceAngle { .. } => length == chamfer_set_distance_angle::LEN,
     }

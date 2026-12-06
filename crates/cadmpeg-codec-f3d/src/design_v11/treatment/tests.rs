@@ -684,6 +684,32 @@ fn the_flag_byte_of_every_set_form_states_the_tangent_chain() {
 }
 
 #[test]
+fn the_flag_byte_of_a_face_group_set_states_the_tangent_chain() {
+    let mut set = bevel(
+        200,
+        100,
+        &cadmpeg_core::json!({
+            "kind": "equal_distance", "distance_owner_record_index": 20
+        }),
+    );
+    set["frame_length"] = 93.into();
+    set["face_group_record_index"] = 110.into();
+    set["tangent_chain"] = true.into();
+    let stated = Document::new([chamfer_scope(&cadmpeg_core::json!([set]))])
+        .groups([
+            group(0, 100, &[101], EDGES),
+            group(1, 110, &[111], DesignOperandRole::ROLE_0X10),
+        ])
+        .owners([(20, 0.1)])
+        .stated();
+    assert_eq!(
+        term(&chamfer(&stated).sets[0].edges),
+        (&SelectionRule::Explicit, true)
+    );
+    assert!(!stated.noted(F3dLossCode::ChamferTangentChainAssumed));
+}
+
+#[test]
 fn a_group_whose_members_differ_from_the_entries_is_an_assumed_tangent_chain() {
     let spec = cadmpeg_core::json!({
         "kind": "two_distances",
