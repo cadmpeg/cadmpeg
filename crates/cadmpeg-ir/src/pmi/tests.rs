@@ -45,7 +45,7 @@ fn annotation(id: &str, definition: PmiDefinition) -> PmiAnnotation {
 }
 
 fn pmi_findings(ir: &CadIr) -> usize {
-    validate_neutral(ir, Vec::new())
+    validate_neutral(ir)
         .expect("validate the neutral model")
         .findings
         .iter()

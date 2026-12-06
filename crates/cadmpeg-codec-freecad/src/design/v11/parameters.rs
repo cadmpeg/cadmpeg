@@ -111,6 +111,24 @@ pub(super) fn project(
             Some((&parameter.id, owner))
         })
         .collect::<BTreeMap<_, _>>();
+    let stage_objects = super::multi_transform_stages(objects, properties);
+    let stage_features = objects
+        .iter()
+        .filter(|object| stage_objects.contains(object.id().as_str()))
+        .filter_map(|object| crate::design::feature_id(object).ok())
+        .collect::<BTreeSet<_>>();
+    for parameter in all().filter(|parameter| {
+        parameter
+            .owner
+            .as_ref()
+            .is_some_and(|owner| stage_features.contains(owner))
+            && !owners.contains_key(&parameter.id)
+    }) {
+        losses.push(FreecadLossCode::ParameterStageNotTransferred.note(format!(
+            "{}: composite pattern stage parameter is not stated in design",
+            parameter.id
+        )));
+    }
     let by_id = all()
         .filter(|parameter| owners.contains_key(&parameter.id))
         .map(|parameter| (&parameter.id, parameter))

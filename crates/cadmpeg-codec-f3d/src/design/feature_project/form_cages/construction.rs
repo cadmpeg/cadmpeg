@@ -1,15 +1,12 @@
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_derive::DeserializeName;
 use cadmpeg_ir::ids::{NativeId, SubdId};
 use cadmpeg_ir::members::NonEmptyMembers;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::collections::{BTreeMap, HashSet};
 
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
 #[doc = "Native inputs and evidence for a Form construction."]
 pub(crate) struct FormInputs {
-    #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
     #[doc = "Native parameter expressions indexed by parameter name."]
     pub(crate) parameters: BTreeMap<NonBlankString, String>,
     #[doc = "Ordered direct native references, including repetitions."]
@@ -36,15 +33,10 @@ pub(crate) struct FormInputs {
     pub(crate) resource_state_evidence: Vec<FormResourceStateEvidence>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[doc = "A source claim that places an observation at an ordinal."]
 pub(crate) struct FormPositionEvidence {
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_position_source"
-    )]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[doc = "Source path for the position claim, when available."]
     pub(crate) source: Option<FormInputPath>,
     #[doc = "Index of the observation in the canonical observation vector."]
@@ -52,10 +44,8 @@ pub(crate) struct FormPositionEvidence {
     #[doc = "Zero-based position claimed for the observation."]
     pub(crate) ordinal: u32,
 }
-cadmpeg_core::named_optional_field!(deserialize_position_source, FormInputPath, "source");
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[doc = "A source or assumed relative order of observations."]
 pub(crate) struct FormOrderEvidence {
     #[doc = "Origin of the order claim."]
@@ -64,8 +54,7 @@ pub(crate) struct FormOrderEvidence {
     pub(crate) members: Vec<FormObservationIndex>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[doc = "An earlier complete membership claim retained as evidence."]
 pub(crate) struct FormClosureEvidence {
     #[doc = "Observation indices in the claimed membership."]
@@ -76,8 +65,7 @@ pub(crate) struct FormClosureEvidence {
     pub(crate) certainty: FormKnownOrder,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[doc = "A native reference slot and its retained target evidence."]
 pub(crate) struct FormNativeReference {
     #[doc = "Native record that contains the reference."]
@@ -86,27 +74,15 @@ pub(crate) struct FormNativeReference {
     pub(crate) role: FormReferenceRole,
     #[doc = "Zero-based source slot for the reference."]
     pub(crate) ordinal: u32,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_reference_group"
-    )]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[doc = "Label that groups alternative references with the same source and role."]
     pub(crate) group: Option<FormReferenceGroup>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_inline_type_guid"
-    )]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[doc = "Type GUID encoded inline with the reference, when present."]
     pub(crate) inline_type_guid: Option<String>,
     #[doc = "Target identity or the state of an unreadable slot."]
     pub(crate) target: FormNativeReferenceTarget,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_resource"
-    )]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[doc = "Serializer resource associated with the reference, when present."]
     pub(crate) resource: Option<FormResource>,
 }
@@ -138,7 +114,7 @@ impl FormNativeReference {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(transparent)]
 #[doc = "Label that distinguishes reference alternatives within a source and role."]
 pub(crate) struct FormReferenceGroup(u64);
@@ -155,10 +131,7 @@ impl FormReferenceGroup {
     }
 }
 
-cadmpeg_core::named_optional_field!(deserialize_inline_type_guid, String, "inline_type_guid");
-cadmpeg_core::named_optional_field!(deserialize_reference_group, FormReferenceGroup, "group");
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, DeserializeName)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 #[doc = "Role of a native Form reference slot."]
 pub(crate) enum FormReferenceRole {
@@ -174,8 +147,8 @@ pub(crate) enum FormReferenceRole {
     SerializerSurface,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 #[doc = "Target or read state of a native reference slot."]
 pub(crate) enum FormNativeReferenceTarget {
     #[doc = "An explicit absent reference."]
@@ -195,11 +168,7 @@ pub(crate) enum FormNativeReferenceTarget {
         target: u64,
         #[doc = "Segment number containing the target."]
         segment: u32,
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            deserialize_with = "deserialize_asset_guid"
-        )]
+        #[serde(skip_serializing_if = "Option::is_none")]
         #[doc = "Asset GUID from a qualified same-document reference, when present."]
         asset_guid: Option<String>,
     },
@@ -211,34 +180,18 @@ pub(crate) enum FormNativeReferenceTarget {
         segment: u32,
         #[doc = "Literal asset GUID of the target document."]
         asset_guid: String,
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            deserialize_with = "deserialize_target_type_guid"
-        )]
+        #[serde(skip_serializing_if = "Option::is_none")]
         #[doc = "Separately encoded target type GUID, when present."]
         target_type_guid: Option<String>,
         #[doc = "Literal link name for the target document."]
         link_name: String,
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            deserialize_with = "deserialize_form_external_version"
-        )]
+        #[serde(skip_serializing_if = "Option::is_none")]
         #[doc = "External version identifiers, when present."]
         version: Option<FormExternalVersion>,
     },
 }
-cadmpeg_core::named_optional_field!(deserialize_asset_guid, String, "asset_guid");
-cadmpeg_core::named_optional_field!(deserialize_target_type_guid, String, "target_type_guid");
-cadmpeg_core::named_optional_field!(
-    deserialize_form_external_version,
-    FormExternalVersion,
-    "version"
-);
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[doc = "Literal version identifiers for an external document reference."]
 pub(crate) struct FormExternalVersion {
     #[doc = "Version key from the reference."]
@@ -247,8 +200,7 @@ pub(crate) struct FormExternalVersion {
     pub(crate) urn: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[doc = "A native list with its declared count and readable members."]
 pub(crate) struct FormNativeList {
     #[doc = "Native reference path to the list."]
@@ -261,7 +213,7 @@ pub(crate) struct FormNativeList {
     pub(crate) members: Vec<FormNativeMember>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 #[doc = "Role of a native Form input list."]
 pub(crate) enum FormListRole {
@@ -277,8 +229,7 @@ pub(crate) enum FormListRole {
     CageCatalogCompanions,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[doc = "A readable native list member and its source slot."]
 pub(crate) struct FormNativeMember {
     #[doc = "Zero-based source slot of the member."]
@@ -287,16 +238,14 @@ pub(crate) struct FormNativeMember {
     pub(crate) reference: NativeId,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[doc = "A nonempty native reference path."]
 pub(crate) struct FormInputPath {
     #[doc = "Native identities in path order."]
     pub(crate) references: NonEmptyMembers<NativeId>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[doc = "Paths and binding evidence for one canonical cage observation."]
 pub(crate) struct FormCageObservation {
     #[doc = "Independently established native paths to the observation."]
@@ -305,19 +254,15 @@ pub(crate) struct FormCageObservation {
     pub(crate) binding: FormCageBinding,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 #[doc = "Binding state of a Form cage observation."]
 pub(crate) enum FormCageBinding {
     #[doc = "A decoded neutral cage and its optional source resource."]
     Decoded {
         #[doc = "Identity of the decoded subdivision cage."]
         cage: SubdId,
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            deserialize_with = "deserialize_resource"
-        )]
+        #[serde(skip_serializing_if = "Option::is_none")]
         #[doc = "Source resource of the decoded cage, when known."]
         resource: Option<FormResource>,
     },
@@ -331,10 +276,8 @@ pub(crate) enum FormCageBinding {
     #[doc = "An observation with an unresolved cage and resource binding."]
     Unresolved {},
 }
-cadmpeg_core::named_optional_field!(deserialize_resource, FormResource, "resource");
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[doc = "A serializer resource identified by its source and archive entry."]
 pub(crate) struct FormResource {
     #[doc = "Native source identity associated with the resource."]
@@ -343,8 +286,7 @@ pub(crate) struct FormResource {
     pub(crate) entry: NonBlankString,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[doc = "An additional association between a decoded cage and a resource."]
 pub(crate) struct FormResourceAssociation {
     #[doc = "Identity of the decoded cage."]
@@ -403,7 +345,7 @@ impl FormInputs {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, DeserializeName)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 #[doc = "Availability state of a serializer resource."]
 pub(crate) enum FormResourceAvailability {
@@ -417,8 +359,7 @@ pub(crate) enum FormResourceAvailability {
     Ambiguous,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[doc = "A resource and an availability claim retained as evidence."]
 pub(crate) struct FormResourceStateEvidence {
     #[doc = "Resource to which the availability claim applies."]
@@ -427,28 +368,22 @@ pub(crate) struct FormResourceStateEvidence {
     pub(crate) availability: FormResourceAvailability,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(transparent)]
 #[doc = "Index into the canonical cage observation vector."]
 pub(crate) struct FormObservationIndex(#[doc = "Zero-based observation index."] pub(crate) usize);
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[doc = "A selected observation with an optional source position."]
 pub(crate) struct FormMember {
     #[doc = "Index of the selected observation."]
     pub(crate) observation: FormObservationIndex,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_ordinal"
-    )]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[doc = "Zero-based position of the member, when known."]
     pub(crate) ordinal: Option<u32>,
 }
-cadmpeg_core::named_optional_field!(deserialize_ordinal, u32, "ordinal");
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 #[doc = "Origin of an established order or membership claim."]
 pub(crate) enum FormKnownOrder {
@@ -458,7 +393,7 @@ pub(crate) enum FormKnownOrder {
     Assumed,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 #[doc = "Origin of an order claim, including unknown order."]
 pub(crate) enum FormOrder {
@@ -470,8 +405,8 @@ pub(crate) enum FormOrder {
     Unknown,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 #[doc = "Current complete or partial selection of cage observations."]
 pub(crate) enum FormMembership {
     #[doc = "An ordered selection of distinct decoded observations."]
@@ -485,11 +420,7 @@ pub(crate) enum FormMembership {
     },
     #[doc = "A partial selection with optional cardinality and positions."]
     Partial {
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            deserialize_with = "deserialize_cardinality"
-        )]
+        #[serde(skip_serializing_if = "Option::is_none")]
         #[doc = "Claimed member count, when known."]
         cardinality: Option<u32>,
         #[doc = "Origin of the order claim, or unknown order."]
@@ -498,7 +429,6 @@ pub(crate) enum FormMembership {
         members: Vec<FormMember>,
     },
 }
-cadmpeg_core::named_optional_field!(deserialize_cardinality, u32, "cardinality");
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[doc = "Form inputs, canonical cage observations, and current membership."]
@@ -508,16 +438,6 @@ pub(crate) struct FormConstruction {
     membership: FormMembership,
 }
 
-impl Serialize for FormConstruction {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        FormWire::from(self.clone()).serialize(serializer)
-    }
-}
-impl<'de> Deserialize<'de> for FormConstruction {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Self::try_from(FormWire::deserialize(deserializer)?).map_err(serde::de::Error::custom)
-    }
-}
 impl Default for FormConstruction {
     fn default() -> Self {
         Self {
@@ -892,12 +812,9 @@ impl FormConstruction {
     #[doc = "Construct complete membership from an ordered list of distinct cages."]
     #[cfg(test)]
     pub(crate) fn complete(cages: Vec<SubdId>) -> Result<Self, &'static str> {
-        Self::from_cages(FormInputs::default(), cages)
-    }
-    fn from_cages(inputs: FormInputs, cages: Vec<SubdId>) -> Result<Self, &'static str> {
         let members = (0..cages.len()).map(FormObservationIndex).collect();
         Self::try_new(
-            inputs,
+            FormInputs::default(),
             cages
                 .into_iter()
                 .map(|cage| FormCageObservation {
@@ -983,111 +900,6 @@ fn has_duplicates<T: PartialEq>(values: &[T]) -> bool {
         .iter()
         .enumerate()
         .any(|(index, value)| values[..index].contains(value))
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct FormEvidence {
-    observations: Vec<FormCageObservation>,
-    membership: FormMembership,
-}
-
-#[derive(Debug, Clone, Serialize, cadmpeg_derive::DeserializeTagged)]
-#[serde(
-    tag = "kind",
-    content = "value",
-    rename_all = "snake_case",
-    deny_unknown_fields
-)]
-enum FormCagesWire {
-    Complete(Vec<SubdId>),
-    Retained(FormEvidence),
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct FormWire {
-    cages: FormCagesWire,
-    inputs: FormInputs,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_cage_inputs"
-    )]
-    cage_inputs: Option<FormEvidence>,
-}
-cadmpeg_core::named_optional_field!(deserialize_cage_inputs, FormEvidence, "cage_inputs");
-
-impl TryFrom<FormWire> for FormConstruction {
-    type Error = &'static str;
-    fn try_from(wire: FormWire) -> Result<Self, Self::Error> {
-        match wire.cages {
-            FormCagesWire::Complete(cages) => {
-                let Some(evidence) = wire.cage_inputs else {
-                    return Self::from_cages(wire.inputs, cages);
-                };
-                let construction =
-                    Self::try_new(wire.inputs, evidence.observations, evidence.membership)?;
-                if !construction.membership_is_complete()
-                    || !construction.committed_cages().eq(cages.iter())
-                {
-                    return Err("Form cages contradict cage_inputs");
-                }
-                Ok(construction)
-            }
-            FormCagesWire::Retained(evidence) => {
-                if wire.cage_inputs.is_some()
-                    || matches!(evidence.membership, FormMembership::Complete { .. })
-                {
-                    return Err("partial Form requires partial membership");
-                }
-                Self::try_new(wire.inputs, evidence.observations, evidence.membership)
-            }
-        }
-    }
-}
-
-impl From<FormConstruction> for FormWire {
-    fn from(value: FormConstruction) -> Self {
-        let complete = value.membership_is_complete();
-        let cages = if complete {
-            value.committed_cages().cloned().collect()
-        } else {
-            Vec::new()
-        };
-        let minimal = matches!(
-            value.membership,
-            FormMembership::Complete {
-                order: FormKnownOrder::Source,
-                certainty: FormKnownOrder::Source,
-                ..
-            }
-        ) && value.observations.iter().all(|observation| {
-            observation.paths.is_empty()
-                && matches!(
-                    observation.binding,
-                    FormCageBinding::Decoded { resource: None, .. }
-                )
-        }) && value.observations.len() == value.committed_cages().count()
-            && matches!(&value.membership, FormMembership::Complete { members, .. } if members.iter().enumerate().all(|(index, member)| index == member.0));
-        let evidence = FormEvidence {
-            observations: value.observations,
-            membership: value.membership,
-        };
-        let (cages, cage_inputs) = if complete {
-            (
-                FormCagesWire::Complete(cages),
-                (!minimal).then_some(evidence),
-            )
-        } else {
-            (FormCagesWire::Retained(evidence), None)
-        };
-        Self {
-            inputs: value.inputs,
-            cages,
-            cage_inputs,
-        }
-    }
 }
 
 #[cfg(test)]

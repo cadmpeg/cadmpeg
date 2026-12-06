@@ -8659,7 +8659,7 @@ pub(crate) fn plane_envelopes_with_losses(
     payload: &[u8],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Vec<PlaneEnvelopeRecord>, CodecError> {
-    plane_envelopes_for_rows(ctx, payload, &rows(payload), losses)
+    plane_envelopes_for_rows(ctx, payload, &rows(payload), losses, |_| true)
 }
 
 #[cfg(test)]
@@ -8677,7 +8677,7 @@ pub(crate) fn cross_section_plane_envelopes(
     payload: &[u8],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Vec<PlaneEnvelopeRecord>, CodecError> {
-    plane_envelopes_for_rows(ctx, payload, &cross_section_rows(payload), losses)
+    plane_envelopes_for_rows(ctx, payload, &cross_section_rows(payload), losses, |_| true)
 }
 
 fn copied_plane_envelope_tokens(slots: &ScalarTokenTable<'_>) -> Vec<Vec<u8>> {
@@ -8693,13 +8693,14 @@ pub(crate) fn plane_envelopes_for_rows(
     payload: &[u8],
     all_rows: &[SurfaceRow],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    include: impl Fn(&SurfaceRow) -> bool,
 ) -> Result<Vec<PlaneEnvelopeRecord>, CodecError> {
     const NAMED_OUTLINE: &[u8] = b"outline\0\xf9\x02\x03";
     let cache = scalar::ScalarCache::from_section_checked(payload);
     let headers = all_rows
         .iter()
         .enumerate()
-        .filter(|(_, row)| row.kind == SurfaceKind::Plane)
+        .filter(|(_, row)| row.kind == SurfaceKind::Plane && include(row))
         .filter_map(|(index, row)| {
             positional_body_start(payload, row).map(|body_start| {
                 let row_end = all_rows
@@ -8808,7 +8809,7 @@ pub(crate) fn plane_envelopes_for_rows(
     for (index, row) in all_rows
         .iter()
         .enumerate()
-        .filter(|(_, row)| row.kind == SurfaceKind::Plane)
+        .filter(|(_, row)| row.kind == SurfaceKind::Plane && include(row))
     {
         let row_end = all_rows
             .get(index + 1)

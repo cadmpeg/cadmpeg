@@ -39,6 +39,7 @@ macro_rules! propagate_resource {
 }
 
 /// The legacy and revision offset surface layouts.
+#[derive(Clone)]
 pub enum EmbeddedOffsetLayout {
     /// A legacy offset with its required sense pair.
     Legacy {
@@ -54,11 +55,13 @@ pub enum EmbeddedOffsetLayout {
 }
 
 /// A decoded native procedural definition with layout-owned cache tolerance.
+#[derive(Clone)]
 pub struct DecodedProceduralSurface {
     definition: DecodedProceduralSurfaceDefinition,
     cache: ProceduralSurfaceCache,
 }
 
+#[derive(Clone)]
 pub(crate) enum ProceduralSurfaceCache {
     Legacy(Option<f64>),
     Revision,
@@ -110,6 +113,7 @@ impl DecodedProceduralSurface {
 }
 
 /// Native T-spline fields before surface admission.
+#[derive(Clone)]
 pub struct EmbeddedTSplineSurface {
     /// Native U and V ranges.
     pub parameter_ranges: [[f64; 2]; 2],
@@ -128,6 +132,7 @@ pub struct EmbeddedTSplineSurface {
 }
 
 /// Parsed T-spline subtransform before reference and program admission.
+#[derive(Clone)]
 pub enum EmbeddedTSplineSubtransform {
     /// Inline native program strings.
     Inline {
@@ -148,6 +153,7 @@ pub enum EmbeddedTSplineSubtransform {
 }
 
 /// Source-native procedural semantics before embedded geometry is assigned IR ids.
+#[derive(Clone)]
 pub enum DecodedProceduralSurfaceDefinition {
     /// Exact NURBS construction and retained native parameter fields.
     Exact {
@@ -369,6 +375,7 @@ impl DecodedProceduralSurfaceDefinition {
 }
 
 /// Embedded revision-gated G2 blend before stable IR ids are assigned.
+#[derive(Clone)]
 pub struct EmbeddedRevisionG2Blend {
     /// The revision integer that gates the layout.
     pub revision: PositiveI64,
@@ -409,6 +416,7 @@ pub struct EmbeddedRevisionG2Blend {
 }
 
 /// The optional third support side of a rolling-ball blend.
+#[derive(Clone)]
 pub struct EmbeddedRollingBallThirdSide {
     /// The leading identifier of the third side.
     pub label: String,
@@ -431,6 +439,7 @@ pub struct EmbeddedRollingBallThirdSide {
 }
 
 /// Embedded native variable blend before stable IR ids are assigned.
+#[derive(Clone)]
 pub struct EmbeddedVariableBlend {
     /// The blend subtype the record name selects.
     pub subtype: cadmpeg_ir::geometry::variable_blends::VariableBlendSurfaceSubtype,
@@ -484,6 +493,7 @@ pub struct EmbeddedVariableBlend {
 }
 
 /// The geometry form of one vertex-blend boundary.
+#[derive(Clone)]
 pub enum EmbeddedVertexBlendBoundaryGeometry {
     /// A circular boundary carried by an embedded curve.
     Circle {
@@ -532,6 +542,7 @@ pub enum EmbeddedVertexBlendBoundaryGeometry {
 }
 
 /// One boundary of an embedded vertex blend.
+#[derive(Clone)]
 pub struct EmbeddedVertexBlendBoundary {
     /// The boundary-type boolean.
     pub boundary_type: bool,
@@ -548,6 +559,7 @@ pub struct EmbeddedVertexBlendBoundary {
 }
 
 /// Embedded native vertex blend before stable IR ids are assigned.
+#[derive(Clone)]
 pub struct EmbeddedVertexBlend {
     /// The revision integer that gates the layout, when serialized.
     pub revision: Option<PositiveI64>,
@@ -560,6 +572,7 @@ pub struct EmbeddedVertexBlend {
 }
 
 /// Embedded native rolling-ball graph before stable IR ids are assigned.
+#[derive(Clone)]
 pub struct EmbeddedRollingBall {
     /// The revision integer that gates the layout.
     pub revision: PositiveI64,
@@ -596,6 +609,7 @@ pub struct EmbeddedRollingBall {
 }
 
 /// One embedded support side of a G2 blend.
+#[derive(Clone)]
 pub struct EmbeddedG2Side {
     /// The leading identifier of the side.
     pub label: String,
@@ -610,6 +624,7 @@ pub struct EmbeddedG2Side {
 }
 
 /// The shape block serialized after a G2 blend's first side.
+#[derive(Clone)]
 pub enum EmbeddedG2FirstShape {
     /// The full form: an optional surface cache and tolerance.
     Full(
@@ -632,6 +647,7 @@ pub enum EmbeddedG2FirstShape {
 }
 
 /// Embedded native G2 blend graph before stable IR ids are assigned.
+#[derive(Clone)]
 pub struct EmbeddedG2Blend {
     /// The first embedded support side.
     pub first: EmbeddedG2Side,
@@ -897,6 +913,7 @@ fn g2_blend_spl_sur(
 }
 
 /// Constraint fields carried by a classic loft profile.
+#[derive(Clone)]
 pub struct ClassicLoftProfileData {
     /// Native member type code.
     pub type_code: i64,
@@ -915,6 +932,7 @@ pub struct ClassicLoftProfileData {
 }
 
 /// The layout-selected data following a loft profile curve.
+#[derive(Clone)]
 pub enum LoftProfileData {
     /// Classic layout with a required support, first flag, and ASM extension.
     Classic(ClassicLoftProfileData),
@@ -968,6 +986,7 @@ impl LoftProfileData {
 }
 
 /// One profile curve with its layout-specific constraint data.
+#[derive(Clone)]
 pub struct EmbeddedLoftProfileMember<D = LoftProfileData> {
     /// The embedded profile curve.
     pub curve: NurbsCurve,
@@ -976,6 +995,7 @@ pub struct EmbeddedLoftProfileMember<D = LoftProfileData> {
 }
 
 /// A revision loft path curve with its endpoint bounds.
+#[derive(Clone)]
 pub struct EmbeddedRevisionLoftPathCurve {
     /// The embedded path curve.
     pub geometry: NurbsCurve,
@@ -984,6 +1004,7 @@ pub struct EmbeddedRevisionLoftPathCurve {
 }
 
 /// The legacy and revision loft path layouts.
+#[derive(Clone)]
 pub enum EmbeddedLoftPathLayout {
     /// The required legacy path curve.
     Legacy(NurbsCurve),
@@ -992,6 +1013,7 @@ pub enum EmbeddedLoftPathLayout {
 }
 
 /// The path block of an embedded loft section.
+#[derive(Clone)]
 pub struct EmbeddedLoftPath {
     /// The native path layout.
     pub layout: EmbeddedLoftPathLayout,
@@ -1002,6 +1024,7 @@ pub struct EmbeddedLoftPath {
 }
 
 /// Embedded revision-gated compound loft before stable IR ids are assigned.
+#[derive(Clone)]
 pub struct EmbeddedRevisionCompoundLoft {
     /// The revision integer that gates the layout.
     pub revision: PositiveI64,
@@ -1028,6 +1051,7 @@ pub struct EmbeddedRevisionCompoundLoft {
 }
 
 /// One section entry of an embedded loft.
+#[derive(Clone)]
 pub struct EmbeddedLoftSectionEntry {
     /// The section parameter.
     pub parameter: f64,
@@ -1038,6 +1062,7 @@ pub struct EmbeddedLoftSectionEntry {
 }
 
 /// Embedded native loft graph before its carriers receive stable IR ids.
+#[derive(Clone)]
 pub struct EmbeddedLoft {
     /// The two section lists, in stream order.
     pub sections: [Vec<EmbeddedLoftSectionEntry>; 2],
@@ -1046,6 +1071,7 @@ pub struct EmbeddedLoft {
 }
 
 /// The legacy and revision loft fields.
+#[derive(Clone)]
 pub enum EmbeddedLoftLayout {
     /// The legacy loft fields.
     Legacy {
@@ -1068,6 +1094,7 @@ pub enum EmbeddedLoftLayout {
 }
 
 /// One scale block of an embedded compound loft.
+#[derive(Clone)]
 pub struct EmbeddedCompoundLoftScale {
     /// The profile members of the block, in stream order.
     pub members: Vec<EmbeddedLoftProfileMember<ClassicLoftProfileData>>,
@@ -1080,6 +1107,7 @@ pub struct EmbeddedCompoundLoftScale {
 }
 
 /// The direction carrier of a compound loft tail.
+#[derive(Clone)]
 pub enum EmbeddedCompoundLoftDirection {
     /// A direction vector.
     Vector(Vector3),
@@ -1093,6 +1121,7 @@ pub enum EmbeddedCompoundLoftDirection {
 }
 
 /// The kind-discriminated tail of an embedded compound loft.
+#[derive(Clone)]
 pub enum EmbeddedCompoundLoftTail {
     /// The kind-6 tail: one scale block and a ranged curve.
     Six {
@@ -1138,6 +1167,7 @@ pub enum EmbeddedCompoundLoftTail {
 }
 
 /// Embedded native compound loft before stable IR ids are assigned.
+#[derive(Clone)]
 pub struct EmbeddedCompoundLoft {
     /// Four ordered optional scale blocks.
     pub scales: Box<[Option<EmbeddedCompoundLoftScale>; 4]>,
@@ -1150,6 +1180,7 @@ pub struct EmbeddedCompoundLoft {
 }
 
 /// The shape block of an embedded scaled compound loft.
+#[derive(Clone)]
 pub enum EmbeddedScaledCompoundLoftShape {
     /// The full form carries no extra fields.
     Full,
@@ -1163,6 +1194,7 @@ pub enum EmbeddedScaledCompoundLoftShape {
 }
 
 /// The branch-discriminated tail of an embedded scaled compound loft.
+#[derive(Clone)]
 pub enum EmbeddedScaledCompoundLoftBranch {
     /// The extended branch closed by a direction vector.
     ExtendedVector {
@@ -1196,6 +1228,7 @@ pub enum EmbeddedScaledCompoundLoftBranch {
 }
 
 /// Embedded native scaled compound loft before stable IR ids are assigned.
+#[derive(Clone)]
 pub struct EmbeddedScaledCompoundLoft {
     /// The singularity integer opening the record body.
     pub singularity: i64,
@@ -1226,6 +1259,7 @@ pub struct EmbeddedScaledCompoundLoft {
 }
 
 /// One law-expression operand of an embedded law formula.
+#[derive(Clone)]
 pub enum EmbeddedLawExpression {
     /// A null operand.
     Null,
@@ -1285,6 +1319,7 @@ pub enum EmbeddedLawExpression {
 }
 
 /// One structurally valid law formula before stable IR ids are assigned.
+#[derive(Clone)]
 pub enum EmbeddedLawFormula {
     /// The zero-payload native `null_law` form.
     Null,
@@ -1318,6 +1353,7 @@ impl EmbeddedLawFormula {
 }
 
 /// Embedded native law surface before stable IR ids are assigned.
+#[derive(Clone)]
 pub struct EmbeddedLawSurface {
     /// Two UV parameter intervals, when serialized.
     pub parameter_ranges: Option<[[f64; 2]; 2]>,
@@ -1332,6 +1368,7 @@ pub struct EmbeddedLawSurface {
 }
 
 /// The layout-discriminated body of an embedded skin surface.
+#[derive(Clone)]
 pub enum EmbeddedSkinSurfaceLayout {
     /// The profile-list form.
     Profiles {
@@ -1360,6 +1397,7 @@ pub enum EmbeddedSkinSurfaceLayout {
 }
 
 /// Embedded native skin surface before stable IR ids are assigned.
+#[derive(Clone)]
 pub struct EmbeddedSkinSurface {
     /// The first integer of the record body.
     pub surface_boolean: i64,
@@ -1388,6 +1426,7 @@ pub struct EmbeddedSkinSurface {
 }
 
 /// Embedded native net surface before stable IR ids are assigned.
+#[derive(Clone)]
 pub struct EmbeddedNetSurface {
     /// The two section lists, in stream order.
     pub sections: Box<[Vec<EmbeddedLoftSectionEntry>; 2]>,
@@ -1406,6 +1445,7 @@ pub struct EmbeddedNetSurface {
 }
 
 /// Shared profile, frame, and path of an explicit or law-driven sweep.
+#[derive(Clone)]
 pub struct SweepProfile {
     /// The embedded profile curve.
     pub profile: NurbsCurve,
@@ -1428,6 +1468,7 @@ pub struct SweepProfile {
 }
 
 /// The layout-discriminated body of an embedded sweep surface.
+#[derive(Clone)]
 pub enum LegacySweepLayout {
     /// The profile-first form: profile, spine, and a formula triple.
     ProfileFirst {
@@ -1456,6 +1497,7 @@ pub enum LegacySweepLayout {
 }
 
 /// Form-specific fields following the shared sweep profile.
+#[derive(Clone)]
 pub enum SweepTail {
     /// A formula or law tail shared with revision sweeps.
     LawOrFormula(SweepLawOrFormula),
@@ -1494,6 +1536,7 @@ pub enum SweepTail {
 }
 
 /// The tails admitted by both legacy and revision sweeps.
+#[derive(Clone)]
 pub enum SweepLawOrFormula {
     /// The explicit form closed by one law formula.
     Formula {
@@ -1534,6 +1577,7 @@ pub enum SweepLawOrFormula {
 }
 
 /// The legacy and revision sweep layouts.
+#[derive(Clone)]
 pub enum EmbeddedSweepSurfaceLayout {
     /// A legacy sweep with its native kind.
     Legacy {
@@ -1554,6 +1598,7 @@ pub enum EmbeddedSweepSurfaceLayout {
 }
 
 /// Embedded native sweep surface before stable IR ids are assigned.
+#[derive(Clone)]
 pub struct EmbeddedSweepSurface {
     /// The native construction layout.
     pub layout: EmbeddedSweepSurfaceLayout,
@@ -1564,6 +1609,7 @@ pub struct EmbeddedSweepSurface {
 }
 
 /// Embedded native deformable surface before stable support ids are assigned.
+#[derive(Clone)]
 pub struct EmbeddedDeformableSurface {
     /// The embedded support surface.
     pub support: SurfaceGeometry,
@@ -1574,6 +1620,7 @@ pub struct EmbeddedDeformableSurface {
 }
 
 /// The legacy and revision deformable surface tails.
+#[derive(Clone)]
 pub enum EmbeddedDeformableSurfaceLayout {
     /// The legacy discontinuity data.
     Legacy {
@@ -1587,6 +1634,7 @@ pub enum EmbeddedDeformableSurfaceLayout {
 }
 
 /// The mode-discriminated payload of an embedded deformable surface.
+#[derive(Clone)]
 pub enum EmbeddedDeformableSurfaceData {
     /// A payload fully resolved to neutral IR fields.
     Resolved(cadmpeg_ir::geometry::deformable_surfaces::DeformableSurfaceData),
@@ -3628,6 +3676,7 @@ fn comp_spl_sur(toks: &[Token]) -> Option<DecodedProceduralSurface> {
 }
 
 /// Approximation data carried by a revision surface tail.
+#[derive(Clone)]
 pub enum RevisionSurfaceCache {
     /// Solved surface cache tolerance and U/V knot domains.
     Solved {
@@ -3656,6 +3705,7 @@ impl RevisionSurfaceCache {
 }
 
 /// The shared revision-gated surface tail, decoded.
+#[derive(Clone)]
 pub struct RevisionSurfaceTail {
     /// Approximation-cache form and its payload.
     pub cache: RevisionSurfaceCache,

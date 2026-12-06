@@ -5,7 +5,7 @@ use crate::report::check::{Check, Finding};
 use crate::validate::validate_neutral;
 
 fn findings(ir: &crate::CadIr) -> Vec<Finding> {
-    validate_neutral(ir, Vec::new())
+    validate_neutral(ir)
         .expect("validate the neutral model")
         .findings
 }

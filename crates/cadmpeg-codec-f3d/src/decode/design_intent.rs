@@ -928,7 +928,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             let stream = crate::ids::native_stream(&scope.id)?;
             Some(crate::history::body_history_tail::Change {
                 feature: &producer.id,
-                ordinal: *ordinals.get(&(stream, scope.record_index))?,
+                ordinal: *ordinals.positions.get(&(stream, scope.record_index))?,
                 bodies: producer
                     .results
                     .as_deref()

@@ -247,7 +247,7 @@ fn a_nurbs_edge_against_its_coedges_reads_back_along_its_curve() {
         .find(|edge| edge.curve().is_some())
         .unwrap();
     assert!(reversed_edges(&ir).unwrap().edges.contains(&edge.id));
-    let source = cadmpeg_ir::validate_neutral(&ir, Vec::new()).unwrap();
+    let source = cadmpeg_ir::validate_neutral(&ir).unwrap();
     assert!(
         !format!("{:?}", source.findings).contains("runs against its curve"),
         "{:?}",
@@ -285,7 +285,7 @@ fn a_nurbs_edge_against_its_coedges_reads_back_along_its_curve() {
         "{} edges, curves {kinds:#?}",
         decoded.geometry.edges.len()
     );
-    let report = cadmpeg_ir::validate_neutral(&decoded, Vec::new()).unwrap();
+    let report = cadmpeg_ir::validate_neutral(&decoded).unwrap();
     let findings = format!("{:?}", report.findings);
     assert!(!findings.contains("runs against its curve"), "{findings}");
 }
