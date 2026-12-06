@@ -18,7 +18,7 @@ use cadmpeg_ir::ids::BodyId;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-mod graph_ops;
+pub(crate) mod graph_ops;
 
 fn merge_brep_counts(target: &mut BTreeMap<String, usize>, source: BTreeMap<String, usize>) {
     for (kind, count) in source {
@@ -49,7 +49,7 @@ pub(crate) struct Brep {
 
 impl Brep {
     /// Wrap a decoded ASM graph and derive the Fusion attribute links.
-    fn from_asm(asm: AsmBrep) -> Result<Self, CodecError> {
+    pub(crate) fn from_asm(asm: AsmBrep) -> Result<Self, CodecError> {
         let mut sketch_curve_links = Vec::new();
         let mut persistent_design_links = Vec::new();
         let mut persistent_subentity_tags = Vec::new();

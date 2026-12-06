@@ -114,7 +114,7 @@ fn read_head(
 struct Collected(Vec<(Want, Result<super::StateRecords, String>)>);
 
 impl super::Sink for Collected {
-    fn head(&mut self, _: cadmpeg_ir::document::Topology) {}
+    fn head(&mut self, _: cadmpeg_ir::document::Topology, _: u64) {}
 
     fn state(&mut self, want: &Want, records: Result<super::StateRecords, String>) {
         self.0.push((want.clone(), records));
@@ -287,6 +287,50 @@ fn each_stored_state_decodes_as_the_model_decode_does() {
             "state {} has no faces",
             want.state
         );
+    }
+}
+
+#[test]
+fn each_stored_state_of_a_namespaced_blob_decodes_as_the_model_decode_does() {
+    let bytes = CHANGES.history_smbh();
+    let (current, wanted) = head_bodies_and_states(&bytes);
+    let current = current
+        .iter()
+        .map(|body| crate::brep::Brep::qualified_body(crate::ids::ID_FORMAT, "source", body))
+        .collect::<Result<BTreeSet<_>, _>>()
+        .expect("qualified body ids");
+    let states = crate::test_support::with_decode_context(|ctx| {
+        let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
+        let mut states = Collected::default();
+        let read = reader
+            .read(
+                ctx,
+                &Blob {
+                    namespace: Some("source"),
+                    ..blob(&bytes)
+                },
+                &current,
+                &BTreeSet::new(),
+                &wanted,
+                &mut states,
+            )
+            .expect("no ceiling");
+        assert!(read.is_ok(), "{:?}", read.err());
+        states.0
+    });
+    assert_eq!(states.len(), CHANGES.states);
+    for (want, records) in &states {
+        let records = records.as_ref().unwrap_or_else(|reason| panic!("{reason}"));
+        assert!(
+            records
+                .records
+                .faces
+                .iter()
+                .all(|face| face.id.as_str().starts_with("f3d:brep/source/")),
+            "state {} holds an unqualified face",
+            want.state
+        );
+        assert!(records.dirty.is_some() || records.sequence == 1);
     }
 }
 
