@@ -123,6 +123,7 @@ pub(super) fn keep_faces_and_carriers(
         if r.head() != "face" {
             continue;
         }
+        out.mark(super::units::Pass::Faces, r.index);
         // A standalone face cannot supply the shell required by the neutral
         // topology. Do not reach its children or carriers through an owner
         // that the emit pass must omit.
@@ -620,6 +621,7 @@ pub(super) fn collect_wire_topology(
     // A coedge has one owner, so each is walked by at most one wire.
     let mut walked_coedges = HashSet::new();
     for shell in records.iter().filter(|record| record.head() == "shell") {
+        out.mark(super::units::Pass::WireShells, shell.index);
         let shell_index = i64::try_from(shell.index).map_err(|_| {
             cadmpeg_core::CodecError::malformed("ASM record index exceeds the i64 range")
         })?;

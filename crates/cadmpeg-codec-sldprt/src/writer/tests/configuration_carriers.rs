@@ -35,6 +35,8 @@ use crate::test_support::parasolid::FACE_COLOR_DEFINITION_ID;
 use crate::SldprtCodec;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 
+const EPS_COORD: f64 = 1.0e-9;
+
 const EPS_COLOR_COMPONENT: f64 = 1.0e-6;
 
 fn strip_names(topology: &mut cadmpeg_ir::document::Topology) {
@@ -337,9 +339,9 @@ fn encoder_bakes_rigid_body_transform() {
         .unwrap();
 
     assert!(decoded.ir().geometry.points.iter().any(|point| {
-        (point.position().get().x - expected_point.x).abs() < 1.0e-9
-            && (point.position().get().y - expected_point.y).abs() < 1.0e-9
-            && (point.position().get().z - expected_point.z).abs() < 1.0e-9
+        (point.position().get().x - expected_point.x).abs() < EPS_COORD
+            && (point.position().get().y - expected_point.y).abs() < EPS_COORD
+            && (point.position().get().z - expected_point.z).abs() < EPS_COORD
     }));
     assert!(decoded.ir().geometry.surfaces.iter().any(|surface| {
         matches!(surface.geometry, SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface))

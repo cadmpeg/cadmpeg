@@ -56,6 +56,7 @@ const EPS_HOMOGENEOUS_COLUMN: f64 = 1e-9;
 #[derive(Debug)]
 pub(crate) struct AssemblyProjection {
     definitions: Vec<ProductDefinition>,
+    links: Vec<native::AssemblyLink>,
     occurrences: Vec<Occurrence>,
     losses: Vec<LossNote>,
     /// The component tree sections the decode gives up.
@@ -134,6 +135,13 @@ impl AssemblyProjection {
                 .retain(|loss| !absent.contains(&loss.code));
         }
         decoded.ir.model.occurrences.extend(self.occurrences);
+        if !self.links.is_empty() {
+            decoded
+                .ir
+                .native
+                .namespace_mut(cadmpeg_ir::codec_id!("sldprt"))
+                .set_arena(ctx, "assembly_links", &self.links)?;
+        }
         if !self.mates.is_empty() {
             decoded
                 .ir
@@ -554,6 +562,8 @@ fn native_project(
         occurrences: BTreeSet::new(),
         claimed: BTreeSet::new(),
         given_up: Vec::new(),
+        subassemblies: Vec::new(),
+        virtual_models: BTreeSet::new(),
         native: &mut native,
         tally: &mut tally,
     };
@@ -572,6 +582,7 @@ fn native_project(
     let mut path = BTreeSet::from([root_model]);
     walk.expanded.insert(root_model);
     walk.children(root_model, &root_definition, &mut path)?;
+    walk.report_links();
     walk.report_given_up()?;
     tally.report(&mut native);
     Ok(native)
@@ -590,6 +601,10 @@ struct GivenUpInstance {
 /// Counts and names for the occurrence-level losses.
 #[derive(Default)]
 struct Tally {
+    /// Sub-assembly definitions whose document link the native records keep.
+    linked: Vec<String>,
+    /// Sub-assembly definitions without a readable document path.
+    unlinked: Vec<String>,
     external: usize,
     external_documents: BTreeSet<String>,
     virtual_components: Vec<String>,
@@ -604,6 +619,23 @@ struct Tally {
 
 impl Tally {
     fn report(self, native: &mut NativeAssembly) {
+        if !self.linked.is_empty() {
+            native.push_loss(SldprtLossCode::AssemblyDocumentLinkNative.note(format!(
+                "{} sub-assembly definition(s) keep their document path and configuration only \
+                 in native.sldprt/assembly_links; neutral storage holds each as an embedded \
+                 definition: {}.",
+                self.linked.len(),
+                named(&self.linked)
+            )));
+        }
+        if !self.unlinked.is_empty() {
+            native.push_loss(SldprtLossCode::AssemblyDocumentLinkUnread.note(format!(
+                "{} sub-assembly definition(s) name no readable document path; their document \
+                 identity is not transferred: {}.",
+                self.unlinked.len(),
+                named(&self.unlinked)
+            )));
+        }
         if self.external > 0 {
             native.push_loss(SldprtLossCode::AssemblyComponentsExternal.note(format!(
                 "{} component occurrence(s) reference {} external document(s). The referenced \
@@ -681,6 +713,11 @@ struct Walk<'w, 'a> {
     claimed: BTreeSet<OccurrenceId>,
     /// The instances given up, in walk order.
     given_up: Vec<GivenUpInstance>,
+    /// Each sub-assembly model with a definition, and that definition, in
+    /// walk order.
+    subassemblies: Vec<(&'a str, ProductDefinitionId)>,
+    /// Models that an instance marks as virtual components.
+    virtual_models: BTreeSet<&'a str>,
     native: &'w mut NativeAssembly,
     tally: &'w mut Tally,
 }
@@ -707,6 +744,59 @@ impl<'a> Walk<'_, 'a> {
         match doc_type {
             Some(doc_type) => doc_type.eq_ignore_ascii_case("ASSEMBLY"),
             None => !data.references.is_empty(),
+        }
+    }
+
+    /// Whether a model's document stem is `<name>^<assembly>` with
+    /// `<assembly>` the stem of the document being decoded (`sldprt.md`
+    /// §11.5).
+    fn is_virtual_document(&self, model: &str) -> bool {
+        let (Some(holder), Some(stem)) = (self.holder_stem.as_deref(), self.model_name(model))
+        else {
+            return false;
+        };
+        stem.match_indices('^').any(|(at, _)| {
+            at > 0
+                && stem
+                    .get(at + 1..)
+                    .is_some_and(|assembly| assembly.eq_ignore_ascii_case(holder))
+        })
+    }
+
+    /// Record an instance's mark of its model as a virtual component.
+    fn note_virtual(&mut self, reference: roxmltree::Node<'_, '_>) {
+        if reference.attribute("swIsVirtualComponent") != Some("YES") {
+            return;
+        }
+        if let Some((model, _)) = reference
+            .attribute("swModelRef")
+            .and_then(|child| self.models.get_key_value(child))
+        {
+            self.virtual_models.insert(*model);
+        }
+    }
+
+    /// Record the document link of each sub-assembly definition. A virtual
+    /// component lives in the document being decoded and has no link; a
+    /// sub-assembly without a readable document path is reported unread.
+    fn report_links(&mut self) {
+        for (model, definition) in std::mem::take(&mut self.subassemblies) {
+            if self.virtual_models.contains(model) || self.is_virtual_document(model) {
+                continue;
+            }
+            let Some(path) = self.file_path(model).filter(|path| !path.trim().is_empty()) else {
+                self.tally.unlinked.push(definition.to_string());
+                continue;
+            };
+            let configuration = self.models.get(model).and_then(|data| data.configuration);
+            let document = cadmpeg_ir::products::ExternalDocument::path(path)
+                .with_object(configuration.unwrap_or_default());
+            self.tally.linked.push(definition.to_string());
+            self.native.push_link(native::AssemblyLink {
+                id: format!("sldprt:assembly:link#{model}"),
+                definition,
+                document,
+            });
         }
     }
 
@@ -755,6 +845,7 @@ impl<'a> Walk<'_, 'a> {
 
     /// The root definition: the model of the active configuration, added
     /// first, or `None` for a model identity that is not a valid identity key.
+    /// The root is the document being decoded, so it records no document link.
     fn root_definition(
         &mut self,
         model: &'a str,
@@ -782,6 +873,7 @@ impl<'a> Walk<'_, 'a> {
         if self.definitions.insert(model) {
             self.ctx
                 .charge_entities(1, "project SolidWorks assembly model")?;
+            self.subassemblies.push((model, id.clone()));
             self.native.push_definition(definition);
         }
         Ok(Some(id))
@@ -850,6 +942,7 @@ impl<'a> Walk<'_, 'a> {
         for reference in references {
             self.ctx
                 .charge_entities(1, "visit SolidWorks component instance")?;
+            self.note_virtual(reference);
             if reference.attribute("swSuppressed") == Some("YES") {
                 continue;
             }
@@ -917,6 +1010,7 @@ impl<'a> Walk<'_, 'a> {
             self.ctx
                 .charge_entities(1, "visit SolidWorks component instance")?;
             let name = instance_name(reference);
+            self.note_virtual(reference);
             if reference.attribute("swSuppressed") == Some("YES") {
                 self.tally.suppressed.push(name);
                 continue;

@@ -1302,6 +1302,7 @@ fn decode_container<'a>(
             losses.extend(crate::feature::pattern::native_losses(
                 feature_inventory.pattern_features.iter(),
                 read,
+                &feature_inventory.properties,
             ));
         }
         losses.extend(crate::feature::loft_sweep::retained_control_losses(
