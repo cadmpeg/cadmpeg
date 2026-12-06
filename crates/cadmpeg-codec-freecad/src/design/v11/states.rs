@@ -201,6 +201,7 @@ pub(crate) fn state(
     objects: &[ObjectRecord],
     properties: &[PropertyRecord],
     losses: &mut Vec<LossNote>,
+    state_ids: &mut HashMap<String, String>,
 ) -> Result<(), CodecError> {
     if intermediate.is_empty() {
         return Ok(());
@@ -330,6 +331,7 @@ pub(crate) fn state(
                 let snapshot = snapshot(ctx, topology, resolved)?;
                 let of = Evaluated::State(Position::After(Member::Feature(feature.clone())));
                 let id = evaluation_id(key)?;
+                state_ids.extend(snapshot.renamed.iter().cloned());
                 moved.extend(snapshot.renamed);
                 payload_states.insert((*key).to_owned());
                 evaluations.push(Evaluation {
