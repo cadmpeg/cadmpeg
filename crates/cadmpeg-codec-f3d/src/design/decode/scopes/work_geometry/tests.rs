@@ -23,9 +23,10 @@ fn standalone_joint_origin_requires_the_typed_placement_and_scope_backlink() {
         [0.0, 0.0, 0.0, 1.0],
     ];
     for (scope_length, carrier_length, construction_reference, suffix, version) in [
-        (315, 369, 45, [0, 0, 0, 0], 6),
-        (398, 391, 45, [0, 0, 0, 0], 6),
-        (403, 412, 46, [0, 0, 1, 0], 8),
+        (315, 369, 45, &[0, 0, 0, 0][..], 6),
+        (398, 391, 45, &[0, 0, 0, 0][..], 6),
+        (403, 412, 46, &[0, 0, 1, 0][..], 8),
+        (355, 399, 49, &[0; 9][..], 16),
     ] {
         for (source_kind, label) in [
             ("JointOrigin", None),
@@ -94,7 +95,10 @@ fn standalone_joint_origin_requires_the_typed_placement_and_scope_backlink() {
                 bytes[at] = 1;
                 bytes[at + 1..at + 5].copy_from_slice(&record_index.to_le_bytes());
             }
-            bytes[start + suffix_offset..start + matrix_offset].copy_from_slice(&suffix);
+            if version == 16 {
+                bytes[start + 48] = 1;
+            }
+            bytes[start + suffix_offset..start + matrix_offset].copy_from_slice(suffix);
             for (index, value) in matrix.into_iter().flatten().enumerate() {
                 let at = start + matrix_offset + index * size_of::<f64>();
                 bytes[at..at + size_of::<f64>()].copy_from_slice(&value.to_le_bytes());
@@ -132,6 +136,11 @@ fn standalone_joint_origin_requires_the_typed_placement_and_scope_backlink() {
             assert!(
                 direct_joint_origin_frame(&malformed, &malformed_records, &scope, &types).is_none()
             );
+            if version == 16 {
+                bytes[start + 48] = 0;
+                assert!(direct_joint_origin_frame(&bytes, &records, &scope, &types).is_none());
+                bytes[start + 48] = 1;
+            }
             for invalid_byte in [
                 start + 11,
                 start + construction_reference,

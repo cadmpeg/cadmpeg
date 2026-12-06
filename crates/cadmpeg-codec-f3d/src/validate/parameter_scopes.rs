@@ -990,6 +990,45 @@ pub(super) fn validate_parameter_scopes(
                         })
                         .count()
                         == 1
+                } else if let Some(count) = design::assembly::ownerless_as_built_owner_count(scope)
+                {
+                    alignment
+                        .additional_owner_run
+                        .as_ref()
+                        .map_or(count == 0, |run| {
+                            use crate::layout::assembly_as_built_scope_owner_run as layout;
+                            usize::try_from(run.count.value).ok() == Some(count)
+                                && run.count.offset
+                                    == scope.byte_offset()
+                                        + u64_from_index(layout::ADDITIONAL_OWNER_COUNT)
+                                && run.references.len() == count
+                                && run
+                                    .references
+                                    .iter()
+                                    .enumerate()
+                                    .all(|(ordinal, reference)| {
+                                        reference.offset
+                                            == scope.byte_offset()
+                                                + u64_from_index(
+                                                    layout::ADDITIONAL_OWNER_REFERENCES
+                                                        + 11 * ordinal,
+                                                )
+                                            && scope
+                                                .reference_members()
+                                                .values()
+                                                .filter(|index| **index == reference.value)
+                                                .count()
+                                                == 1
+                                            && native.design_parameter_owners.iter().any(|owner| {
+                                                design_stream(owner.id()) == native_stream
+                                                    && owner.scope_record_index()
+                                                        == scope.record_index
+                                                    && usize::try_from(owner.local_ordinal()).ok()
+                                                        == Some(ordinal)
+                                                    && owner.record_index() == reference.value
+                                            })
+                                    })
+                        })
                 } else if design::assembly::placement_ordered_as_built_scope(scope) {
                     let mut owners = native
                         .design_parameter_owners
@@ -1015,7 +1054,8 @@ pub(super) fn validate_parameter_scopes(
                 operand_frames_link
                     && alignment.additional_tail_reference.is_none()
                     && (alignment.additional_owner_run.is_none()
-                        || design::assembly::placement_ordered_as_built_scope(scope))
+                        || design::assembly::placement_ordered_as_built_scope(scope)
+                        || design::assembly::ownerless_as_built_scope(scope))
                     && solved_frame_link
                     && operand_qualifiers_link
                     && additional_members_link

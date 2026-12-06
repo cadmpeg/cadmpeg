@@ -9,6 +9,7 @@ use crate::design::decode::sketch::IndexedRecordOffsets;
 use crate::ids::native_stream;
 use crate::layout::assembly_version_five_scope as five;
 use crate::layout::assembly_version_four_connector_prefix as four_connector;
+use crate::layout::assembly_version_four_guid_scope as four_guid;
 use crate::layout::assembly_version_four_prologue as four;
 use crate::layout::assembly_version_three_prefix as prefix;
 use crate::records::feature::assembly::{
@@ -98,7 +99,9 @@ impl VersionLayout {
                 prologue_zeros: four::PROLOGUE_ZEROS_VALUE.len(),
                 frame_zeros: four_connector::ZEROS_VALUE.len(),
                 reference_width: Some(11),
-                frame_guid: false,
+                frame_guid: scope.frame_length() == u64_from_index(four_guid::LEN)
+                    && scope.reference_count_offset()
+                        == scope.byte_offset() + u64_from_index(four_guid::REFERENCE_COUNT),
                 angle_zeros: 0,
                 tail_reference: true,
                 tail_marker: true,

@@ -1056,6 +1056,7 @@ fn versioned_joint_relations_preserve_saved_occurrence_poses() {
         transform_offset: 36,
     });
     for (version, facing, legacy_five) in [
+        (1, None, false),
         (3, Some(DesignJointFrameSense::Opposed), false),
         (3, None, false),
         (4, Some(DesignJointFrameSense::Opposed), false),
@@ -1064,9 +1065,24 @@ fn versioned_joint_relations_preserve_saved_occurrence_poses() {
     ] {
         let mut scope = DesignParameterScope::empty(
             &format!("{STREAM}:design-parameter-scope#0"),
-            DesignFeatureKind::Assemble,
+            if version == 1 {
+                DesignFeatureKind::AsBuilt
+            } else {
+                DesignFeatureKind::Assemble
+            },
             30,
         );
+        if version == 1 {
+            scope
+                .try_edit(|draft| {
+                    draft.reference_members =
+                        crate::records::identity::ReferenceRun::unlocated(vec![10, 20]);
+                    draft.layout_fixture_references();
+                    draft.layout_fixture_tail();
+                })
+                .unwrap();
+            assert!(!crate::design::assembly::rigid_as_built_scope(&scope));
+        }
         let mut frames = frames.clone();
         if legacy_five {
             use crate::layout::assembly_version_five_scope as five;
@@ -1097,7 +1113,9 @@ fn versioned_joint_relations_preserve_saved_occurrence_poses() {
         )
         .unwrap()
         .with_frame_sense(facing);
-        if let DesignScopePayloadMut::Assemble(slot) = scope.payload_mut() {
+        if let DesignScopePayloadMut::Assemble(slot) | DesignScopePayloadMut::AsBuilt(slot) =
+            scope.payload_mut()
+        {
             *slot = Some(alignment);
         }
         let registration = crate::records::entity_header::SegmentType::try_new(
@@ -1128,11 +1146,7 @@ fn versioned_joint_relations_preserve_saved_occurrence_poses() {
         )
         .unwrap();
         let parent = instance(&carriers, &[100]);
-        let expected = if matches!(version, 3..=5) && facing.is_some() && !legacy_five {
-            millimetres(saved)
-        } else {
-            millimetres(carriers[0].transform().unwrap().value.into())
-        };
+        let expected = millimetres(saved);
         assert_close(world(&projection, &parent), expected);
     }
 }
