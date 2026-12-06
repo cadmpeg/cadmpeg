@@ -8,9 +8,9 @@
 //! describe the CADIR bytes is ignored with `sidecar.stale`, and the document
 //! loads without it.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fs::File;
-use std::io::{self, BufWriter, Seek, Write};
+use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -330,7 +330,10 @@ pub(crate) struct WrittenFile {
 /// holds the payload.
 #[derive(Debug)]
 pub(crate) struct PayloadSpool {
+    dir: PathBuf,
     file: RefCell<BufWriter<tempfile::NamedTempFile>>,
+    /// The spool holds bytes appended since its file was created.
+    holds: Cell<bool>,
     failure: RefCell<Option<io::Error>>,
 }
 
@@ -338,11 +341,18 @@ impl PayloadSpool {
     /// The spool of a payload for `output`; `None` where its temporary file
     /// cannot be created, and the plan then holds the payload.
     pub(crate) fn beside(output: &Path) -> Option<Self> {
-        let file = tempfile::NamedTempFile::new_in(parent_dir(output));
-        file.ok().map(|file| Self {
-            file: RefCell::new(BufWriter::with_capacity(1 << 20, file)),
+        let dir = parent_dir(output).to_owned();
+        let file = Self::create(&dir).ok()?;
+        Some(Self {
+            dir,
+            file: RefCell::new(file),
+            holds: Cell::new(false),
             failure: RefCell::new(None),
         })
+    }
+
+    fn create(dir: &Path) -> io::Result<BufWriter<tempfile::NamedTempFile>> {
+        tempfile::NamedTempFile::new_in(dir).map(|file| BufWriter::with_capacity(1 << 20, file))
     }
 
     fn record(&self, result: io::Result<()>) {
@@ -371,23 +381,28 @@ impl PayloadSpool {
 }
 
 impl Spool for PayloadSpool {
+    /// Discards the spooled bytes by replacing the file with a new one. A
+    /// file truncated to zero length is written back to the disk when it is
+    /// closed on some file systems (ext4 `auto_da_alloc`), which blocks the
+    /// rename for as long as the write-back takes.
     fn restart(&self) {
-        if self.failure.borrow().is_some() {
+        if self.failure.borrow().is_some() || !self.holds.get() {
             return;
         }
-        let mut file = self.file.borrow_mut();
-        let result = file.flush().and_then(|()| {
-            let file = file.get_mut().as_file_mut();
-            file.rewind()?;
-            file.set_len(0)
-        });
-        self.record(result);
+        match Self::create(&self.dir) {
+            Ok(file) => {
+                drop(self.file.replace(file).into_parts());
+                self.holds.set(false);
+            }
+            Err(error) => self.record(Err(error)),
+        }
     }
 
     fn append(&self, bytes: &[u8]) {
         if self.failure.borrow().is_some() {
             return;
         }
+        self.holds.set(true);
         let result = self.file.borrow_mut().write_all(bytes);
         self.record(result);
     }
@@ -492,7 +507,7 @@ pub(super) fn persist_decode_sidecar(
     cadir_path: &Path,
     cadir_sha256: &Sha256Digest,
     origin: &LoadOrigin,
-    annotations: Option<cadmpeg_ir::Annotations>,
+    annotations: Option<&cadmpeg_ir::Annotations>,
 ) -> Result<SidecarPersistOutcome> {
     let Some(path) = decode_sidecar_path(cadir_path) else {
         return Err(anyhow!(
@@ -500,33 +515,75 @@ pub(super) fn persist_decode_sidecar(
             cadir_path.display()
         ));
     };
-    let (report, fidelity) = match origin {
+    match origin {
         LoadOrigin::Decoded {
             report, fidelity, ..
         }
-        | LoadOrigin::Read { report, fidelity } => (report.clone().into(), fidelity),
-        LoadOrigin::Restored { report, fidelity } => (report.clone(), fidelity),
+        | LoadOrigin::Read { report, fidelity } => {
+            write_decode_sidecar(
+                cadir_path,
+                &path,
+                cadir_sha256,
+                report,
+                fidelity,
+                annotations,
+            )?;
+        }
+        LoadOrigin::Restored { report, fidelity } => {
+            write_decode_sidecar(
+                cadir_path,
+                &path,
+                cadir_sha256,
+                report,
+                fidelity,
+                annotations,
+            )?;
+        }
         LoadOrigin::Neutral if path.exists() => {
             std::fs::remove_file(&path)
                 .with_context(|| format!("removing stale decode sidecar {}", path.display()))?;
             return Ok(SidecarPersistOutcome::RemovedStale(path));
         }
         LoadOrigin::Neutral => return Ok(SidecarPersistOutcome::Absent),
-    };
+    }
+    Ok(SidecarPersistOutcome::Wrote(path))
+}
+
+/// Writes atomically to `path` the sidecar that binds `report` and
+/// `fidelity`, with `annotations` in place of its own, to the CADIR file
+/// `cadir_path` whose SHA-256 is `cadir_sha256`.
+fn write_decode_sidecar<R: serde::Serialize + ?Sized>(
+    cadir_path: &Path,
+    path: &Path,
+    cadir_sha256: &Sha256Digest,
+    report: &R,
+    fidelity: &cadmpeg_ir::SourceFidelity,
+    annotations: Option<&cadmpeg_ir::Annotations>,
+) -> Result<()> {
     let Some(annotations) = annotations else {
         return Err(anyhow!(
             "the CADIR plan for {} states no annotations of the written document",
             cadir_path.display()
         ));
     };
-    let mut fidelity = fidelity.as_ref().clone();
-    fidelity.discard_cadir_read_records();
-    fidelity.annotations = annotations;
-    let sidecar = DecodeSidecar::bind_sha256(cadir_sha256.clone(), report, fidelity);
-    let mut bytes = sidecar.to_canonical_json()?.into_bytes();
-    bytes.push(b'\n');
-    write_bytes_atomic(&path, &bytes)?;
-    Ok(SidecarPersistOutcome::Wrote(path))
+    let parent = parent_dir(path);
+    let temporary = tempfile::NamedTempFile::new_in(parent)
+        .with_context(|| format!("creating temporary output in {}", parent.display()))?;
+    let mut writer = BufWriter::new(temporary);
+    DecodeSidecar::write_bound(&mut writer, cadir_sha256, report, fidelity, annotations)
+        .with_context(|| format!("writing decode sidecar {}", path.display()))?;
+    writer
+        .write_all(b"\n")
+        .with_context(|| format!("writing decode sidecar {}", path.display()))?;
+    let temporary = writer
+        .into_inner()
+        .map_err(io::IntoInnerError::into_error)
+        .with_context(|| format!("flushing decode sidecar {}", path.display()))?;
+    temporary
+        .persist(path)
+        .map_err(|error| error.error)
+        .with_context(|| format!("persisting temporary output to {}", path.display()))?;
+    Ok(())
 }
 
 /// Result of attempting to keep a CADIR sidecar in sync with its document.

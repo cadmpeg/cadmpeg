@@ -174,7 +174,7 @@ pub(super) fn decode(
         )));
     }
     for id in unresolved_containers {
-        let Some(record) = exchange.records().get(&id) else {
+        let Some(record) = exchange.records().get(id) else {
             continue;
         };
         let Some(kind) = entity_kind(record, &["TESSELLATED_SOLID", "TESSELLATED_SHELL"]) else {
@@ -622,7 +622,7 @@ impl TessellationItemAssociator<'_, '_, '_> {
             return self.crowd(id);
         }
         followed.insert(key);
-        let Some(record) = self.exchange.records().get(&id) else {
+        let Some(record) = self.exchange.records().get(id) else {
             return Ok(());
         };
         self.walk.active.insert(id);
@@ -705,7 +705,7 @@ impl TessellationItemAssociator<'_, '_, '_> {
             return Ok(());
         }
         self.crowded_placements.insert(id);
-        let Some(record) = self.exchange.records().get(&id) else {
+        let Some(record) = self.exchange.records().get(id) else {
             return Ok(());
         };
         let Some(kind) = entity_kind(
@@ -894,7 +894,7 @@ fn definition_items(
         let mut items = product_representation_items(exchange, &joined);
         let containers = items.clone();
         for container in containers {
-            let Some(record) = exchange.records().get(&container) else {
+            let Some(record) = exchange.records().get(container) else {
                 continue;
             };
             let Some(kind) = entity_kind(record, &["TESSELLATED_SOLID", "TESSELLATED_SHELL"])
@@ -918,7 +918,7 @@ fn product_representation_items(
 ) -> BTreeSet<u64> {
     representations
         .iter()
-        .filter_map(|id| exchange.records().get(id))
+        .filter_map(|id| exchange.records().get(*id))
         .filter_map(representation_items)
         .flatten()
         .collect()
