@@ -8,6 +8,7 @@ use cadmpeg_ir::design::construction::{
     Relation, Subject,
 };
 use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::shared::{
     AxisLimits, Bounds, Coupling, Joint, JointConnector, JointDrive, JointKind, JointMotion,
     JointOffset,
@@ -16,13 +17,12 @@ use cadmpeg_ir::design::selection::{
     Anchor, Members, OccurrencePath, OrderedSelection, PathStep, PickContext, PickTarget, Picked,
     Picks, Selection, StepRef,
 };
-use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::products::JointId;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
 /// The design axis of a `physics:axis` token.

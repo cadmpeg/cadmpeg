@@ -74,7 +74,7 @@ fn configuration_projection_preserves_writer_projection() {
     assert_eq!(
         projected,
         vec![ReadConfiguration {
-            id: cadmpeg_ir::features::ConfigurationId::mint(
+            id: cadmpeg_ir::design::ids::ConfigurationId::mint(
                 "sldprt:model:configuration#name%20%23%25%20µ"
             )
             .unwrap(),

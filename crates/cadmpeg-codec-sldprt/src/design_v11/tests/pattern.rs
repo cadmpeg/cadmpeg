@@ -3,6 +3,7 @@
 use cadmpeg_ir::design::construction::{AxisValue, Construction, ConstructionKind, InputReference};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::body::{Pattern, PatternInstances, PatternSeeds};
 use cadmpeg_ir::design::ops::shared::{LinearRun, PatternLayout, Spacing};
@@ -10,10 +11,9 @@ use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, Picks};
 use cadmpeg_ir::design::units::ValueKind;
-use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::{

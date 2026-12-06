@@ -1,8 +1,11 @@
 //! Component indexes retain only sources named by the path.
 
-use super::{component_path_features, component_path_terminal_feature};
+use super::{component_path_features, component_path_terminal_feature, sketch_block_hosts};
 use crate::brep::feature_source::FeatureSourceId;
-use crate::records::{Feature, FeatureInputComponentPathEntry, FeatureSource};
+use crate::records::{
+    Feature, FeatureHistory, FeatureInputComponentPathEntry, FeatureInputLane, FeatureInputName,
+    FeatureSource, ObjectId,
+};
 use std::collections::BTreeMap;
 
 fn feature(source: u32) -> Feature {
@@ -62,4 +65,81 @@ fn component_indexes_preserve_ambiguous_source_identity() {
         component_path_terminal_feature(&components, &features),
         None
     );
+}
+
+#[test]
+fn block_instance_host_requires_a_owned_serialized_sequence() {
+    let mut profile = feature(20);
+    profile.kind = "Sketch".into();
+    profile.xml_tag = "Sketch".into();
+    profile.input_class = Some("moProfileFeature_c".into());
+    profile.properties.insert(
+        cadmpeg_core::nonblank_literal!("DissectableChildren"),
+        "23".into(),
+    );
+    let mut definition = feature(23);
+    definition.kind = "Block".into();
+    definition.input_class = Some("moSketchBlockDef_c".into());
+    let mut instance = feature(25);
+    instance.kind = "Instance".into();
+    instance.input_class = Some("moSketchBlockInst_c".into());
+    instance.properties.insert(
+        cadmpeg_core::nonblank_literal!("BlockDefinition"),
+        "23".into(),
+    );
+    let mut extrusion = feature(30);
+    extrusion.input_class = Some("moExtrusion_c".into());
+    let mut history = FeatureHistory {
+        id: "history".into(),
+        part_name: None,
+        properties: BTreeMap::new(),
+        content: Vec::new(),
+        configurations: Vec::new(),
+        features: vec![profile, instance, definition, extrusion],
+    };
+    let names = history
+        .features
+        .iter()
+        .enumerate()
+        .map(|(i, f)| FeatureInputName {
+            id: format!("name-{i}"),
+            parent: "lane".into(),
+            ordinal: u32::try_from(i).unwrap(),
+            offset: u64::try_from(i * 100).unwrap(),
+            value: f.name.clone(),
+            object_id: ObjectId::from_value(f.source_value().unwrap()),
+        })
+        .collect();
+    let lane = FeatureInputLane {
+        id: "lane".into(),
+        configuration: None,
+        native_payload: Vec::new().into(),
+        classes: Vec::new(),
+        names,
+        scalars: Vec::new(),
+        relation_bindings: Vec::new(),
+        relation_instances: Vec::new(),
+        body_selections: Vec::new(),
+        edge_selections: Vec::new(),
+        surface_selections: Vec::new(),
+        generated_surface_identities: Vec::new(),
+        references: Vec::new(),
+        sketch_entities: Vec::new(),
+    };
+    let hosts = sketch_block_hosts(std::slice::from_ref(&history), std::slice::from_ref(&lane));
+    assert_eq!(
+        hosts.get("synthetic:feature#25"),
+        Some(&"synthetic:feature#20")
+    );
+    history.features[1].properties.insert(
+        cadmpeg_core::nonblank_literal!("BlockDefinition"),
+        "24".into(),
+    );
+    assert!(sketch_block_hosts(&[history.clone()], std::slice::from_ref(&lane)).is_empty());
+    history.features[1].properties.insert(
+        cadmpeg_core::nonblank_literal!("BlockDefinition"),
+        "23".into(),
+    );
+    history.features[2].input_class = Some("moRefPlane_c".into());
+    assert!(sketch_block_hosts(&[history], &[lane]).is_empty());
 }

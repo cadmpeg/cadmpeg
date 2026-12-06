@@ -128,19 +128,3 @@ fn a_saved_edge_is_never_a_result_body_without_a_source() {
         .resolve(&[7], None)
         .is_none());
 }
-
-#[test]
-fn contains_in_source_scopes_slots_by_brep_and_retains_ambiguity() {
-    let bodies = [
-        solid("f3d:brep/other.smbh/brep:entity#2"),
-        solid("f3d:brep:entity#5"),
-        body("f3d:brep:saved-edge-body#5"),
-        body("f3d:brep/selected.smbh/brep:saved-edge-body#7"),
-    ];
-    let active = ActiveBodies::new(&bodies, PRIMARY);
-    assert!(!active.contains_in_source(2, Some("selected.smbh")));
-    assert!(active.contains_in_source(2, Some("other.smbh")));
-    assert!(active.contains_in_source(2, None));
-    assert!(active.contains_in_source(5, Some("selected.smbh")));
-    assert!(!active.contains_in_source(7, Some("selected.smbh")));
-}

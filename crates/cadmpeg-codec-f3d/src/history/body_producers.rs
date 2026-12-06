@@ -1,16 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The scopes that produce the bodies a feature names in its input state.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use super::body_selections::{
-    combine_recipe_family_tool_slots, singleton_body_revision_across_state_chain,
-    singleton_revised_input_body_across_state_chain, unique_feature_history_states,
+use super::history_states::{
+    effective_scope_previous_history_state_id, inserts_body, unique_history_state_pair,
+    updates_body,
 };
-use super::generated_bodies::{inserts_body, updates_body};
-use super::history_states::{effective_scope_previous_history_state_id, unique_history_state_pair};
 use crate::design::feature_project::scope_order::ScopeHistoryGraph;
-use crate::history_records::AsmHistory;
+use crate::history_records::{AsmDeltaState, AsmHistory};
 use crate::ids::native_stream;
 use crate::native::F3dNative;
 use crate::records::feature::combine::DesignCombineForm;
@@ -203,4 +201,267 @@ fn state_scope<'a>(
     });
     let scope = scopes.next()?;
     scopes.next().is_none().then_some(scope)
+}
+
+pub(super) fn combine_recipe_family_tool_slots(
+    scope_key: (&str, u32),
+    tool_record_indices: &[u32],
+    previous_state_id: i64,
+    target_body: i64,
+    operands: &[crate::records::topology::body_recipe::DesignBodyRecipeOperand],
+    recipes: &[crate::records::recipes::ConstructionRecipe],
+) -> Option<Vec<i64>> {
+    macro_rules! required {
+        ($value:expr) => {
+            match $value {
+                Some(value) => value,
+                None => return None,
+            }
+        };
+    }
+    type FamilyKey<'a> = (
+        &'a crate::records::mesh::DesignRelaxedGuidText,
+        &'a crate::records::mesh::DesignRelaxedGuidText,
+        u64,
+        u32,
+        &'a str,
+    );
+    type FamilyMember<'a> = (u32, Option<i64>, &'a [i64]);
+    let (stream, scope_record_index) = scope_key;
+
+    if tool_record_indices.is_empty() {
+        return None;
+    }
+    let mut seen = HashSet::new();
+    for index in tool_record_indices {
+        if !seen.insert(*index) {
+            return None;
+        }
+    }
+    let mut recipes_by_id =
+        HashMap::<&str, Option<&crate::records::recipes::ConstructionRecipe>>::new();
+    for recipe in recipes.iter().filter(|recipe| {
+        recipe.kind == crate::records::recipes::ConstructionRecipeKind::Body
+            && crate::ids::native_stream(&recipe.id) == Some(stream)
+    }) {
+        recipes_by_id
+            .entry(recipe.id.as_str())
+            .and_modify(|entry| *entry = None)
+            .or_insert(Some(recipe));
+    }
+    let mut families = BTreeMap::<FamilyKey<'_>, Vec<FamilyMember<'_>>>::new();
+    for record_index in tool_record_indices {
+        let mut matching = operands.iter().filter(|operand| {
+            crate::ids::native_stream(&operand.id) == Some(stream)
+                && operand.scope_record_index == scope_record_index
+                && matches!(
+                    operand.owner,
+                    crate::records::topology::body_recipe::DesignOperandOwner::ScopeReference { .. }
+                )
+                && operand.record_index() == *record_index
+        });
+        let operand = required!(matching.next());
+        if matching.next().is_some() || operand.references().len() != 1 {
+            return None;
+        }
+        let recipe = required!(required!(recipes_by_id.get(operand.recipe_id.as_str())).as_ref());
+        let design = required!(recipe.design.as_ref());
+        let selector = required!(design.selector).value;
+        if selector == 0 {
+            return None;
+        }
+        let resolved = match (operand.resolved_body_state_id, operand.resolved_body_slot) {
+            (Some(state), Some(body)) if state == previous_state_id => Some(body),
+            (None, None) => None,
+            _ => return None,
+        };
+        let reference = &operand.references()[0];
+        let key = (
+            &operand.asset_id,
+            &operand.context_id,
+            reference.design_reference,
+            reference.form,
+            design.id.value.as_str(),
+        );
+        families.entry(key).or_default().push((
+            selector,
+            resolved,
+            reference.preceding_body_slots.as_slice(),
+        ));
+    }
+
+    let mut selected = BTreeSet::new();
+    for family in families.into_values() {
+        let mut exact = BTreeSet::new();
+        for body in family.iter().filter_map(|(_, body, _)| *body) {
+            exact.insert(body);
+        }
+        if family.iter().all(|(_, body, _)| body.is_some()) {
+            if exact.len() != family.len() {
+                return None;
+            }
+            for body in exact {
+                selected.insert(body);
+            }
+            continue;
+        }
+        let mut selectors = BTreeSet::new();
+        for (selector, _, _) in &family {
+            selectors.insert(*selector);
+        }
+        let count = required!(u32::try_from(family.len()).ok());
+        if selectors.len() != family.len()
+            || !(1..=count).all(|selector| selectors.contains(&selector))
+        {
+            return None;
+        }
+        let mut candidate_sets = family
+            .iter()
+            .map(|(_, _, candidates)| candidates)
+            .filter(|candidates| !candidates.is_empty());
+        let candidate_slice = required!(candidate_sets.next());
+        let mut candidates = BTreeSet::new();
+        for candidate in *candidate_slice {
+            candidates.insert(*candidate);
+        }
+        if candidates.len() != family.len()
+            || candidates.contains(&target_body)
+            || !exact.is_subset(&candidates)
+            || candidate_sets.any(|other| {
+                other.iter().any(|body| !candidates.contains(body))
+                    || candidates.iter().any(|body| !other.contains(body))
+            })
+        {
+            return None;
+        }
+        for body in candidates {
+            selected.insert(body);
+        }
+    }
+    if selected.len() != tool_record_indices.len() || selected.contains(&target_body) {
+        return None;
+    }
+    Some(selected.into_iter().collect::<Vec<_>>())
+}
+
+pub(super) fn unique_feature_history_states(
+    history: &AsmHistory,
+) -> HashMap<i64, Option<&AsmDeltaState>> {
+    let mut states = HashMap::new();
+    for state in history.states() {
+        states
+            .entry(state.state_id)
+            .and_modify(|existing| *existing = None)
+            .or_insert(Some(state));
+    }
+    states
+}
+
+pub(super) fn singleton_revised_input_body_across_state_chain<'a>(
+    history: &AsmHistory,
+    state: &'a AsmDeltaState,
+    previous_state_id: i64,
+    states: &HashMap<i64, Option<&'a AsmDeltaState>>,
+) -> Option<i64> {
+    let mut current = state;
+    let mut visited = HashSet::new();
+    let mut revised = BTreeSet::new();
+    while current.state_id != previous_state_id {
+        if !visited.insert(current.state_id) {
+            return None;
+        }
+        let transition = current.transition.as_ref()?;
+        for &body in transition
+            .topology
+            .bodies
+            .updated
+            .iter()
+            .chain(&transition.topology.bodies.deleted)
+        {
+            revised.insert(body);
+        }
+        let previous_id = transition.previous_state_id?;
+        let Some(Some(previous)) = states.get(&previous_id) else {
+            return None;
+        };
+        current = previous;
+    }
+    let input = history.topology(current)?;
+    let mut candidates = input.bodies.iter().filter(|body| revised.contains(body));
+    let body = candidates.next().copied()?;
+    candidates.next().is_none().then_some(body)
+}
+
+pub(super) fn singleton_body_revision_across_state_chain<'a>(
+    history: &AsmHistory,
+    state: &'a AsmDeltaState,
+    previous_state_id: i64,
+    states: &HashMap<i64, Option<&'a AsmDeltaState>>,
+) -> Option<i64> {
+    let result_topology = history.topology(state)?;
+    let mut current = state;
+    let mut visited = HashSet::new();
+    let mut selected = None;
+    while current.state_id != previous_state_id {
+        if !visited.insert(current.state_id) {
+            return None;
+        }
+        let revision = body_revision_without_topology_change(current)?;
+        if let TopologyStableBodyRevision::Revised(body) = revision {
+            match selected {
+                None => selected = Some(body),
+                Some(selected) if selected == body => {}
+                Some(_) => return None,
+            }
+        }
+        let previous = current
+            .transition
+            .as_ref()
+            .and_then(|transition| transition.previous_state_id)?;
+        let Some(Some(previous)) = states.get(&previous) else {
+            return None;
+        };
+        current = previous;
+    }
+    let body = selected?;
+    let input_topology = history.topology(current)?;
+    (result_topology.bodies.contains(&body) && input_topology.bodies.contains(&body))
+        .then_some(body)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TopologyStableBodyRevision {
+    Unchanged,
+    Revised(i64),
+}
+
+pub(super) fn body_revision_without_topology_change(
+    current: &AsmDeltaState,
+) -> Option<TopologyStableBodyRevision> {
+    let transition = current.transition.as_ref()?;
+    let delta = &transition.topology;
+    let body = match delta.bodies.updated.as_slice() {
+        [] => TopologyStableBodyRevision::Unchanged,
+        [body] => TopologyStableBodyRevision::Revised(*body),
+        _ => return None,
+    };
+    if !delta.bodies.inserted.is_empty()
+        || !delta.bodies.deleted.is_empty()
+        || [
+            &delta.regions,
+            &delta.shells,
+            &delta.faces,
+            &delta.loops,
+            &delta.coedges,
+            &delta.edges,
+            &delta.vertices,
+        ]
+        .into_iter()
+        .any(|family| {
+            !family.inserted.is_empty() || !family.deleted.is_empty() || !family.updated.is_empty()
+        })
+    {
+        return None;
+    }
+    Some(body)
 }

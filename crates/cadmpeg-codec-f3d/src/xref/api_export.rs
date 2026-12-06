@@ -13,6 +13,12 @@ use crate::container::ContainerScan;
 use crate::layout::manifest_reference_extension_prefix as prefix;
 use crate::loss::F3dLossCode;
 
+/// First u32 of a reference's property prefix: a reference that names its
+/// target's root asset.
+const FORM_DIRECT: u32 = 2;
+/// First u32 of a reference's property prefix: an indirect link.
+const FORM_INDIRECT: u32 = 1;
+
 const MIN_REFERENCE_BYTES: usize = 76 + 12 + 16 + 4 + 48;
 
 #[derive(Debug)]
@@ -108,15 +114,21 @@ fn parse(ctx: &DecodeContext<'_>, mut view: View<'_>) -> Result<XrefTable, Refer
         }
         let path = text(&mut view)?;
         let _cache_path = text(&mut view)?;
-        for expected in [2, 4, 1, 0] {
+        let form = view.req_u32_le()?;
+        require(
+            matches!(form, FORM_DIRECT | FORM_INDIRECT),
+            "invalid reference property prefix",
+        )?;
+        for expected in [4, 1, 0] {
             require(
                 view.req_u32_le()? == expected,
                 "invalid reference property prefix",
             )?;
         }
         let properties = view.req_u32_le()?;
+        let base_properties = if form == FORM_DIRECT { 5 } else { 6 };
         require(
-            matches!(properties, 5 | 6),
+            properties == base_properties || properties == base_properties + 1,
             "unsupported reference property count",
         )?;
         let mut values = BTreeMap::new();
@@ -143,18 +155,27 @@ fn parse(ctx: &DecodeContext<'_>, mut view: View<'_>) -> Result<XrefTable, Refer
             )));
         }
         let version = field("URL")?;
-        let asset = field("linkedAssetGUID")?;
-        require(
-            crate::bytes::is_guid_hyphenated(asset),
-            "invalid linked asset GUID",
-        )?;
+        if form == FORM_DIRECT {
+            let asset = field("linkedAssetGUID")?;
+            require(
+                crate::bytes::is_guid_hyphenated(asset),
+                "invalid linked asset GUID",
+            )?;
+        } else {
+            for name in ["Internal_IndirectLinkType", "CreateCloudLink"] {
+                require(
+                    matches!(field(name)?.as_str(), "true" | "false"),
+                    "invalid indirect link flag",
+                )?;
+            }
+        }
         match values.get("linkClassification") {
             Some(classification) => require(
-                properties == 6 && classification == "OriginalDesign",
+                properties == base_properties + 1 && classification == "OriginalDesign",
                 "unsupported reference classification",
             )?,
             None => require(
-                properties == 5,
+                properties == base_properties,
                 "reference extension lacks linkClassification",
             )?,
         }
