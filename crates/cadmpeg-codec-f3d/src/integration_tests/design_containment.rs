@@ -3,7 +3,7 @@
 
 use std::io::Cursor;
 
-use cadmpeg_core::decode::{DecodeDepth, ResourceDimension, ResourceFailure, ResourceLimit};
+use cadmpeg_core::decode::{DecodeDepth, ResourceDimension, ResourceLimit};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{Codec, DecodeFailure, DecodeOptions};
 use cadmpeg_test_support::EditableDecodeResult;
@@ -36,15 +36,13 @@ fn design_intent_dropped(loss: &cadmpeg_ir::report::loss::LossNote) -> bool {
 }
 
 fn recursion_refusal() -> CodecError {
-    CodecError::ResourceLimit(ResourceLimit {
-        scope: cadmpeg_core::decode::LimitScope::for_dimension(ResourceDimension::RecursionDepth),
-        dimension: ResourceDimension::RecursionDepth,
-        reason: ResourceFailure::BudgetExceeded,
-        limit: 1,
-        used: 1,
-        additional: 1,
-        operation: "injected design-intent recursion",
-    })
+    CodecError::ResourceLimit(ResourceLimit::budget_exceeded(
+        ResourceDimension::RecursionDepth,
+        1,
+        1,
+        1,
+        "injected design-intent recursion",
+    ))
 }
 
 #[test]

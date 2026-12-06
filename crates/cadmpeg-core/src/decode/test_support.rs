@@ -184,6 +184,38 @@ pub(super) fn record_work(work: usize) {
     });
 }
 
+/// What a decode session has charged in each dimension, and its current
+/// recursion depth.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ResourceUsage {
+    /// Input bytes.
+    pub input: u64,
+    /// Decompressed bytes.
+    pub decompressed: u64,
+    /// Retained output bytes.
+    pub retained: u64,
+    /// Entities.
+    pub entities: u64,
+    /// The recursion depth now held.
+    pub depth: u64,
+}
+
+impl DecodeContext<'_> {
+    /// What this session has charged, for a test that compares two decodes
+    /// of one input.
+    #[must_use]
+    pub fn usage(&self) -> ResourceUsage {
+        let state = self.budget.state();
+        ResourceUsage {
+            input: state.input,
+            decompressed: state.decompressed,
+            retained: state.retained,
+            entities: state.entities,
+            depth: state.depth,
+        }
+    }
+}
+
 /// Run a normal policy check while suspending any enclosing charge probe.
 /// The outer probe is restored when `run` returns or unwinds.
 pub fn without_probe<T>(run: impl FnOnce() -> T) -> T {

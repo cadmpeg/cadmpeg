@@ -791,8 +791,8 @@ mod tests {
         cadmpeg_ir::units::FinitePoint3::new(Point3::new(x, y, z)).expect("finite")
     }
 
-    fn along_z() -> cadmpeg_ir::units::FeatureDirection3 {
-        cadmpeg_ir::units::FeatureDirection3::new(Vector3::new(0.0, 0.0, 1.0)).expect("direction")
+    fn along_z() -> cadmpeg_ir::units::NonzeroVector3 {
+        cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(0.0, 0.0, 1.0)).expect("direction")
     }
 
     fn depth(value: f64) -> NonZeroLength {
@@ -814,6 +814,7 @@ mod tests {
         let turn = cadmpeg_ir::scalar::PositiveAngle::FULL_TURN;
         let extrude = |extent| {
             Operation::Extrude(Extrude {
+                measured_from_section: false,
                 profile: Profile::Unread,
                 travel: Travel::Vector(along_z()),
                 extent: Some(extent),
@@ -893,7 +894,7 @@ mod tests {
             helix(HelixAxis::Placed {
                 origin: at(unit, 0.0, 0.0),
                 direction: along_z(),
-                reference: cadmpeg_ir::units::FeatureDirection3::new(Vector3::new(1.0, 0.0, 0.0))
+                reference: cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(1.0, 0.0, 0.0))
                     .expect("direction"),
                 radius: length(unit),
                 pitch: depth(unit),

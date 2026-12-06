@@ -551,9 +551,11 @@ mod tests {
                 feature_ref: Some("move-face".into()),
                 ordinal: 0,
                 offset: 128,
-                object_id: 8,
+                object_id: Some(8),
                 name: "d1-name".into(),
-                value: cadmpeg_ir::scalar::FiniteReal::new(0.005).expect("finite test scalar"),
+                value: Some(
+                    cadmpeg_ir::scalar::FiniteReal::new(0.005).expect("finite test scalar"),
+                ),
                 role: FeatureInputScalarRole::Driving,
                 operands: Vec::new(),
                 archive_class: None,

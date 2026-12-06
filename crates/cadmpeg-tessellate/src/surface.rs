@@ -57,7 +57,7 @@ pub(crate) struct Carrier<'t, 'ir> {
     pub(crate) index: &'t ModelIndex<'ir>,
     pub(crate) work: &'t WorkBudget,
     /// The admission each evaluation of the carrier runs under.
-    pub(crate) admission: EvaluationAdmission<'ir, 'ir>,
+    pub(crate) admission: EvaluationAdmission<'t, 't>,
     pub(crate) id: &'ir SurfaceId,
     /// The solved geometry, when the carrier has one.
     solved: Option<&'ir SolvedSurfaceGeometry>,
@@ -133,7 +133,7 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
     pub(crate) fn new(
         index: &'t ModelIndex<'ir>,
         work: &'t WorkBudget,
-        admission: EvaluationAdmission<'ir, 'ir>,
+        admission: EvaluationAdmission<'t, 't>,
         id: &'ir SurfaceId,
     ) -> Result<Self, Refusal> {
         let surface = index

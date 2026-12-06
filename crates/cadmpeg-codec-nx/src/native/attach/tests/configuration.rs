@@ -774,11 +774,11 @@ fn boolean_target_output_requires_one_resolved_segment_body() {
 #[test]
 fn topology_inferred_hole_axis_is_not_an_authored_direction() {
     use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::units::{FeatureDirection3, FinitePoint3};
+    use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
 
     let position = HolePosition::Axis {
         origin: FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).unwrap(),
-        axis: FeatureDirection3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
+        axis: NonzeroVector3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
     };
     for label in ["SIMPLE HOLE", "HOLE PACKAGE"] {
         let sources = LabelSources {

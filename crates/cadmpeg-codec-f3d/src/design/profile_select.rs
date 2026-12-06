@@ -1758,6 +1758,7 @@ pub(super) fn resolved_extrude_profile_selection(
             state_id,
             previous_state_id,
             resolved_profiles.as_ref(),
+            None,
         )? {
             resolution
                 .profile_work
@@ -4519,13 +4520,14 @@ pub(in crate::design) fn selection_containing_points(
     let mut boundaries = Vec::new();
     let mut had_partial_boundary_match = false;
     for (index, profile) in sketch.profiles.iter().enumerate() {
+        let profile_entities = profile
+            .iter()
+            .map(|use_| profile_work.find_entity(entities, &use_.entity))
+            .collect::<Vec<_>>();
         let mut matches = true;
         for point in &projected {
             let mut on_boundary = false;
-            for use_ in profile {
-                let Some(entity) = profile_work.find_entity(entities, &use_.entity) else {
-                    continue;
-                };
+            for &entity in profile_entities.iter().flatten() {
                 if point_on_sketch_entity(*point, entity, tolerance) {
                     on_boundary = true;
                     break;
@@ -4538,17 +4540,11 @@ pub(in crate::design) fn selection_containing_points(
         }
         if matches && points.len() >= 2 && unique_projected.len() == 1 {
             let p0 = unique_projected[0];
-            let on_curve = profile.iter().any(|use_| {
-                profile_work
-                    .find_entity(entities, &use_.entity)
-                    .is_some_and(|entity| {
-                        matches!(
-                            &entity.geometry,
-                            SketchGeometry::Curve(
-                                PlanarCurve::Circle { .. } | PlanarCurve::Arc { .. }
-                            )
-                        ) && point_on_sketch_entity(p0, entity, tolerance)
-                    })
+            let on_curve = profile_entities.iter().flatten().any(|entity| {
+                matches!(
+                    &entity.geometry,
+                    SketchGeometry::Curve(PlanarCurve::Circle { .. } | PlanarCurve::Arc { .. })
+                ) && point_on_sketch_entity(p0, entity, tolerance)
             });
             if !on_curve {
                 matches = false;
@@ -4557,45 +4553,39 @@ pub(in crate::design) fn selection_containing_points(
         } else if matches && unique_projected.len() == 2 {
             let p0 = unique_projected[0];
             let p1 = unique_projected[1];
-            let on_single_entity = profile.iter().any(|use_| {
-                profile_work
-                    .find_entity(entities, &use_.entity)
-                    .is_some_and(|entity| {
-                        let on_both = point_on_sketch_entity(p0, entity, tolerance)
-                            && point_on_sketch_entity(p1, entity, tolerance);
-                        if !on_both {
-                            return false;
-                        }
-                        match &entity.geometry {
-                            SketchGeometry::Curve(PlanarCurve::Line { start, end }) => {
-                                let seg_len = (p0.u - p1.u).hypot(p0.v - p1.v);
-                                let line_len = (start.u - end.u).hypot(start.v - end.v);
-                                seg_len >= 0.5 * line_len
-                            }
-                            _ => true,
-                        }
-                    })
+            let on_single_entity = profile_entities.iter().flatten().any(|entity| {
+                let on_both = point_on_sketch_entity(p0, entity, tolerance)
+                    && point_on_sketch_entity(p1, entity, tolerance);
+                if !on_both {
+                    return false;
+                }
+                match &entity.geometry {
+                    SketchGeometry::Curve(PlanarCurve::Line { start, end }) => {
+                        let seg_len = (p0.u - p1.u).hypot(p0.v - p1.v);
+                        let line_len = (start.u - end.u).hypot(start.v - end.v);
+                        seg_len >= 0.5 * line_len
+                    }
+                    _ => true,
+                }
             });
             if !on_single_entity {
                 matches = false;
                 had_partial_boundary_match = true;
             }
         } else if matches && unique_projected.len() >= 3 && profile.len() >= 2 {
-            let all_lines_covered = profile.iter().all(|use_| {
-                profile_work
-                    .find_entity(entities, &use_.entity)
-                    .is_some_and(|entity| {
-                        if matches!(
-                            &entity.geometry,
-                            SketchGeometry::Curve(PlanarCurve::Line { .. })
-                        ) {
-                            unique_projected
-                                .iter()
-                                .any(|&pt| point_on_sketch_entity(pt, entity, tolerance))
-                        } else {
-                            true
-                        }
-                    })
+            let all_lines_covered = profile_entities.iter().all(|entity| {
+                entity.is_some_and(|entity| {
+                    if matches!(
+                        &entity.geometry,
+                        SketchGeometry::Curve(PlanarCurve::Line { .. })
+                    ) {
+                        unique_projected
+                            .iter()
+                            .any(|&pt| point_on_sketch_entity(pt, entity, tolerance))
+                    } else {
+                        true
+                    }
+                })
             });
             if !all_lines_covered {
                 matches = false;
