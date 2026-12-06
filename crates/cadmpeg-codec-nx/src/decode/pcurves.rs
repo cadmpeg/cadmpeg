@@ -21,6 +21,7 @@ use super::offset::{
     refine_offset_surface_parameters_with_index_and_budget, surface_parameter_domain_with_index,
     surface_parameter_periods_with_index,
 };
+use super::procedural_owners::index_curve_owners;
 use super::support_uv::{
     blend_spine_cache_fit_tolerance_with_index, linear_knots,
     parameterization_equivalent_surfaces_with_index, pcurve_holds_null_parameter,
@@ -40,7 +41,6 @@ use cadmpeg_ir::eval::nurbs_surface_parameter_within_nonnegative_tolerance_with_
 use cadmpeg_ir::eval::pcurve_tangent;
 use cadmpeg_ir::eval::surface_second_partials;
 use cadmpeg_ir::eval::EvaluationFailure;
-use cadmpeg_ir::features::geometry::FiniteVector3;
 use cadmpeg_ir::geometry::intersection_curves::TolerantIntersectionParameterization;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface, SurfaceParameterAxis};
 use cadmpeg_ir::geometry::pcurve::{
@@ -57,6 +57,7 @@ use cadmpeg_ir::ids::{
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::units::FiniteVector3;
 use cadmpeg_ir::AnnotationBuilder;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -170,6 +171,7 @@ impl IntersectionIncidenceIndex {
         self.index_new_pcurves(ir, starts.pcurves);
 
         let mut affected_curves = BTreeSet::new();
+        let curve_owners = index_curve_owners(&ir.geometry.curves);
         for (index, procedural) in ir
             .geometry
             .procedural_curves
@@ -177,7 +179,7 @@ impl IntersectionIncidenceIndex {
             .enumerate()
             .skip(starts.procedural_curves)
         {
-            let Some(owner) = ir.geometry.procedural_curve_owner(&procedural.id) else {
+            let Some(owner) = curve_owners.owner(&procedural.id) else {
                 continue;
             };
             let owner_key = owner.clone();
@@ -465,9 +467,10 @@ pub(super) fn complete_tolerant_intersection_pcurves_from_serialized_branches_fo
             pcurves_by_id.entry(pcurve_key).or_insert(index);
         }
         let model_index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+        let curve_owners = index_curve_owners(&ir.geometry.curves);
         let mut replacements = Vec::new();
         for procedural in ir.geometry.procedural_curves.iter().skip(procedural_start) {
-            let Some(owner) = ir.geometry.procedural_curve_owner(&procedural.id) else {
+            let Some(owner) = curve_owners.owner(&procedural.id) else {
                 continue;
             };
             let ProceduralCurveDefinition::TolerantIntersection {
@@ -586,8 +589,7 @@ pub(super) fn complete_tolerant_intersection_pcurves_from_serialized_branches_fo
                         support: &supports[side],
                         pcurve: &carriers[side].geometry,
                         range: first_range,
-                        endpoints: (*endpoints)
-                            .map(cadmpeg_ir::features::geometry::FinitePoint3::get),
+                        endpoints: (*endpoints).map(cadmpeg_ir::units::FinitePoint3::get),
                         tolerance: endpoint_tolerance,
                     },
                     geometry_budget,
@@ -1267,6 +1269,7 @@ pub(super) fn complete_intersection_pcurves_from_opposite_charts_with_budget(
             .then_with(|| first.2.cmp(&second.2))
     });
     let candidate_count = candidates.len();
+    let curve_owners = index_curve_owners(&ir.geometry.curves);
     let mut replacements = Vec::new();
     for (candidate_index, (_, _, procedural_index)) in candidates.into_iter().enumerate() {
         // Plain `-`: `candidate_index` enumerates the vector `candidate_count`
@@ -1280,7 +1283,7 @@ pub(super) fn complete_intersection_pcurves_from_opposite_charts_with_budget(
                 let Some(procedural) = ir.geometry.procedural_curves.get(procedural_index) else {
                     return Ok(None);
                 };
-                let Some(owner) = ir.geometry.procedural_curve_owner(&procedural.id) else {
+                let Some(owner) = curve_owners.owner(&procedural.id) else {
                     return Ok(None);
                 };
                 let ProceduralCurveDefinition::Intersection { context, .. } =
@@ -1483,9 +1486,10 @@ pub(super) fn complete_exact_boundary_intersection_pcurves_with_budget(
         procedural_indices.entry(procedural_key).or_insert(index);
     }
     let mut blend_parameter_grids = BlendParameterGridCache::new();
+    let curve_owners = index_curve_owners(&ir.geometry.curves);
     let mut replacements = Vec::new();
     for procedural in ir.geometry.procedural_curves.iter().skip(procedural_start) {
-        let Some(owner) = ir.geometry.procedural_curve_owner(&procedural.id) else {
+        let Some(owner) = curve_owners.owner(&procedural.id) else {
             continue;
         };
         let Some(edge_indices) = edges_by_curve.get(owner) else {
@@ -1556,7 +1560,7 @@ pub(super) fn complete_exact_boundary_intersection_pcurves_with_budget(
                 };
                 (
                     supports.each_ref(),
-                    (*endpoints).map(cadmpeg_ir::features::geometry::FinitePoint3::get),
+                    (*endpoints).map(cadmpeg_ir::units::FinitePoint3::get),
                     range,
                     tolerance,
                 )
@@ -3384,7 +3388,7 @@ fn transferred_pcurve_sample_with_budget<'a>(
                     model_curve_point_by_id(admission, index, curve, parameter)
                 }),
         )?
-        .map(cadmpeg_ir::features::geometry::FinitePoint3::get);
+        .map(cadmpeg_ir::units::FinitePoint3::get);
     }
     let Some(point) = point else {
         return Ok(None);
@@ -3832,7 +3836,7 @@ fn append_transferred_pcurve_segment_with_budget<'a>(
                             model_curve_point_by_id(admission, index, curve, parameter)
                         }),
                     )?
-                    .map(cadmpeg_ir::features::geometry::FinitePoint3::get);
+                    .map(cadmpeg_ir::units::FinitePoint3::get);
                 }
                 let Some(source_point) = source_point else {
                     return Ok(false);

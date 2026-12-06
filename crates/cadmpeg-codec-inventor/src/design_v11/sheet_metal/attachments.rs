@@ -184,7 +184,11 @@ pub(crate) fn project(
             _ => None,
         };
         let Some(index) = ir.design.features.iter().position(|feature| {
-            feature.native_ref.as_deref() == Some(source.id().as_str())
+            feature
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some(source.id().as_str())
                 && (attachment.is_some()
                     || matches!(
                         feature.definition.operation,

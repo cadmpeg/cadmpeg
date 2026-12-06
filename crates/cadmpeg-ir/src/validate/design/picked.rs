@@ -17,6 +17,7 @@ use std::rc::Rc;
 use crate::design::construction::{kinds, Construction};
 use crate::design::dimension::Dimension;
 use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation};
+use crate::design::ids::ConfigurationId;
 use crate::design::ops::dressup::{BlendControls, ChamferSize, EdgeSetback, Setbacks};
 use crate::design::ops::sheet_metal::{
     BendSet, Convert, ConvertBend, ConvertFrom, FlangeWidth, SheetMetalKind, StampForm,
@@ -24,7 +25,6 @@ use crate::design::ops::sheet_metal::{
 };
 use crate::design::refs::EntityRef;
 use crate::design::selection::{Anchor, MemberOrder, PickTarget, Picked, Picks, Selection};
-use crate::features::ConfigurationId;
 use crate::geometry::SolvedSurfaceGeometry;
 use crate::ids::VertexId;
 use crate::math::Point3;

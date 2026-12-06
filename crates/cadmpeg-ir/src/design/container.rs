@@ -26,11 +26,20 @@ use super::refs::Member;
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum Container {
     /// An ordered container, which builds one cumulative state.
     Ordered {
         /// The container's identity.
         id: ContainerId,
+        /// The user-visible name the source stores, `None` where the source
+        /// stores none or the decoder reads none.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_name"
+        )]
+        name: Option<String>,
         /// What the ordered container is.
         kind: OrderedKind,
         /// The members, in order.
@@ -60,6 +69,14 @@ pub enum Container {
     Unordered {
         /// The container's identity.
         id: ContainerId,
+        /// The user-visible name the source stores, `None` where the source
+        /// stores none or the decoder reads none.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_name"
+        )]
+        name: Option<String>,
         /// What the unordered container is.
         kind: UnorderedKind,
         /// The members.
@@ -93,6 +110,7 @@ impl Container {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum OrderedKind {
     /// A history of any number of bodies.
     Timeline,
@@ -108,6 +126,7 @@ pub enum OrderedKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum UnorderedKind {
     /// A CATIA geometrical set.
     GeometricalSet,
@@ -121,6 +140,7 @@ pub enum UnorderedKind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Folder {
     /// The folder's name.
     #[serde(
@@ -144,6 +164,7 @@ pub struct Folder {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum Rollback {
     /// After the last member.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]

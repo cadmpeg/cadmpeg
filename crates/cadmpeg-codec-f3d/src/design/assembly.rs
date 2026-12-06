@@ -10,7 +10,6 @@ use std::collections::BTreeMap;
 use cadmpeg_core::decode::DecodeDepth;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 
@@ -306,12 +305,28 @@ pub(crate) struct OrdinaryRigidGroupTail {
     end: usize,
 }
 
+#[derive(Debug, Clone, Copy)]
+enum OptionalTailReference {
+    Absent,
+    Null,
+    Present,
+}
+
+impl OptionalTailReference {
+    const ALL: [Self; 3] = [Self::Absent, Self::Null, Self::Present];
+}
+
 impl OrdinaryRigidGroupTail {
-    fn new(additional_reference: bool, wide_field: bool) -> Self {
+    fn new(optional_reference: OptionalTailReference, wide_field: bool) -> Self {
+        use crate::layout::ordinary_rigid_group_null_tail_77 as null;
         use crate::layout::ordinary_rigid_group_tail_76 as short;
         use crate::layout::ordinary_rigid_group_tail_88 as long;
         let reference_width = long::PREVIOUS_HISTORY_STATE_ID - long::ADDITIONAL_REFERENCE;
-        let reference_shift = usize::from(additional_reference) * reference_width;
+        let reference_shift = match optional_reference {
+            OptionalTailReference::Absent => 0,
+            OptionalTailReference::Null => null::PREVIOUS_HISTORY_STATE_ID - null::NULL_REFERENCE,
+            OptionalTailReference::Present => reference_width,
+        };
         let second_reference = short::SECOND_REFERENCE + reference_shift;
         let prefix = second_reference + reference_width;
         let narrow_width = short::THIRD_REFERENCE - short::SECOND_REFERENCE - reference_width;
@@ -340,15 +355,28 @@ impl OrdinaryRigidGroupTail {
         closed.next().is_none().then_some(candidate)
     }
 
-    pub(crate) fn for_length(length: usize) -> Option<Self> {
-        Self::unique_closed(
-            length,
-            [false, true].into_iter().flat_map(|additional| {
-                [false, true]
-                    .into_iter()
-                    .map(move |wide| Self::new(additional, wide))
-            }),
-        )
+    fn forms() -> impl Iterator<Item = Self> {
+        OptionalTailReference::ALL.into_iter().flat_map(|optional| {
+            [false, true]
+                .into_iter()
+                .map(move |wide| Self::new(optional, wide))
+        })
+    }
+
+    /// The length of each form.
+    pub(crate) fn lengths() -> impl Iterator<Item = usize> {
+        Self::forms().map(|form| form.end)
+    }
+
+    /// The previous-history offset of each form that closes at `length`.
+    pub(crate) fn previous_history_offsets(length: usize) -> impl Iterator<Item = usize> {
+        Self::forms()
+            .filter(move |form| form.end == length)
+            .map(|form| form.previous_history)
+    }
+
+    pub(crate) fn admits_length(length: usize) -> bool {
+        Self::previous_history_offsets(length).next().is_some()
     }
 
     pub(crate) fn read(tail: &[u8]) -> Option<Self> {
@@ -364,26 +392,29 @@ impl OrdinaryRigidGroupTail {
         }
         Self::unique_closed(
             tail.len(),
-            [false, true].into_iter().filter_map(|additional| {
-                let narrow = Self::new(additional, false);
-                if additional && !target(short::PREVIOUS_HISTORY_STATE_ID) {
-                    return None;
-                }
-                let mut field = cadmpeg_core::decode::View::over_retained(tail);
-                field.seek(narrow.prefix)?;
-                let wide = match field.u8()? {
-                    0 => false,
-                    1 => true,
-                    _ => return None,
+            OptionalTailReference::ALL.into_iter().flat_map(|optional| {
+                let stored = match optional {
+                    OptionalTailReference::Absent => true,
+                    OptionalTailReference::Null => {
+                        tail.get(short::PREVIOUS_HISTORY_STATE_ID) == Some(&0)
+                    }
+                    OptionalTailReference::Present => target(short::PREVIOUS_HISTORY_STATE_ID),
                 };
-                let candidate = Self::new(additional, wide);
-                (target(candidate.second_reference)
-                    && target(candidate.final_reference)
-                    && tail
-                        .get(candidate.zero_tail..candidate.end)?
-                        .iter()
-                        .all(|byte| *byte == 0))
-                .then_some(candidate)
+                let widths: &[bool] = match tail.get(Self::new(optional, false).prefix) {
+                    Some(0) if stored => &[false],
+                    Some(1) if stored => &[false, true],
+                    _ => &[],
+                };
+                widths
+                    .iter()
+                    .map(move |wide| Self::new(optional, *wide))
+                    .filter(|candidate| {
+                        target(candidate.second_reference)
+                            && target(candidate.final_reference)
+                            && tail
+                                .get(candidate.zero_tail..candidate.end)
+                                .is_some_and(|run| run.iter().all(|byte| *byte == 0))
+                    })
             }),
         )
     }
@@ -413,7 +444,7 @@ impl RigidGroupLayout {
         use crate::layout::assembly_rigid_as_built_scope as ordinary;
         use crate::layout::assembly_typed_rigid_group_scope as typed;
         let (kind_end, count_at, first_reference, stride, empty_base) =
-            if OrdinaryRigidGroupTail::for_length(usize::try_from(tail_length).ok()?).is_some() {
+            if OrdinaryRigidGroupTail::admits_length(usize::try_from(tail_length).ok()?) {
                 (
                     ordinary::SCOPE_TAIL,
                     ordinary::LOCATOR_COUNT,
@@ -1612,6 +1643,7 @@ fn project_assembly_joint(
             },
         ],
         sense: None,
+        refused: false,
     };
     Ok(Some((joint, undecoded)))
 }
@@ -1699,6 +1731,7 @@ fn rigid_group_member_joints(
                 },
             ],
             sense: projected_frame_sense(scope),
+            refused: false,
         };
         if first_paired
             || member
@@ -1711,36 +1744,6 @@ fn rigid_group_member_joints(
         projected.joints.push(joint);
     }
     projected
-}
-
-/// Make each native feature whose scope has a joint in `joints` a joint
-/// feature. It binds the first joint of the scope.
-pub(crate) fn bind_assembly_joint_features<'a>(
-    features: &mut [Feature],
-    joints: impl IntoIterator<Item = &'a ScopeJoint>,
-) {
-    let scopes = joints
-        .into_iter()
-        .map(|joint| joint.scope.as_str())
-        .collect::<std::collections::BTreeSet<_>>();
-    for feature in features {
-        let joined = feature
-            .native_ref
-            .as_deref()
-            .is_some_and(|scope| scopes.contains(scope));
-        if joined
-            && matches!(
-                feature.evaluation.definition(),
-                FeatureDefinition::Operation(FeatureOperation::Native { .. })
-            )
-        {
-            feature
-                .evaluation
-                .set_definition(FeatureDefinition::Operation(
-                    FeatureOperation::AssemblyJoint {},
-                ));
-        }
-    }
 }
 
 fn projected_frame_sense(
@@ -1929,7 +1932,7 @@ mod tests {
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_core::text::NonBlankString;
 
-    use crate::records::feature::scope_joint::{JointForm, Operand, OperandContainer, ScopeJoint};
+    use crate::records::feature::scope_joint::{JointForm, OperandContainer};
 
     mod placement_owner_run;
 
@@ -1975,17 +1978,27 @@ mod tests {
     #[test]
     fn rigid_group_tail_requires_unique_exact_closure() {
         use super::OrdinaryRigidGroupTail;
-        let candidate = OrdinaryRigidGroupTail::new(false, false);
+        let candidate = OrdinaryRigidGroupTail::new(super::OptionalTailReference::Absent, false);
         assert!(OrdinaryRigidGroupTail::unique_closed(76, [candidate].into_iter()).is_some());
         assert!(OrdinaryRigidGroupTail::unique_closed(77, [candidate].into_iter()).is_none());
         assert!(
             OrdinaryRigidGroupTail::unique_closed(76, [candidate, candidate].into_iter()).is_none()
         );
         for length in 0..=196 {
-            let expected = matches!(length, 76 | 77 | 87 | 88);
+            let expected: &[usize] = match length {
+                76 => &[30],
+                77 => &[30, 31],
+                78 => &[31],
+                87 | 88 => &[41],
+                _ => &[],
+            };
             assert_eq!(
-                OrdinaryRigidGroupTail::for_length(length).is_some(),
+                OrdinaryRigidGroupTail::previous_history_offsets(length).collect::<Vec<_>>(),
                 expected
+            );
+            assert_eq!(
+                OrdinaryRigidGroupTail::admits_length(length),
+                !expected.is_empty()
             );
         }
     }
@@ -1994,8 +2007,6 @@ mod tests {
 
     use crate::records::feature::assembly::DesignAssemblyOperandQualifier;
     use std::collections::BTreeMap;
-
-    use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
 
     use crate::records::feature::{
         assembly::{
@@ -2087,30 +2098,6 @@ mod tests {
         selector.role_byte_offset = 1_140;
         selector.occurrence_role_offset = 1_169;
         selector
-    }
-
-    fn feature(native_ref: &str, definition: FeatureDefinition) -> Feature {
-        Feature {
-            product_definition: None,
-            id: FeatureId::mint(format!(
-                "test:model:feature#{}",
-                native_ref.replace('#', ":")
-            ))
-            .expect("identity grammar"),
-            ordinal: 0,
-            name: None,
-            suppressed: Some(false),
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-            source_properties: BTreeMap::new(),
-            source_tag: None,
-            source_text: None,
-            source_content: cadmpeg_ir::features::FeatureContent::default(),
-
-            evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-                definition,
-            ),
-            native_ref: Some(native_ref.into()),
-        }
     }
 
     #[test]
@@ -2322,7 +2309,8 @@ mod tests {
                         crate::xref::document_definition_id(reference.relative_path.as_str()),
                         Some(cadmpeg_ir::transform::Transform::identity()),
                     );
-                    occurrence.native_ref = Some(reference.id.clone());
+                    occurrence.native_ref =
+                        cadmpeg_ir::native::native_record_id(reference.id.clone());
                     occurrence
                 })
                 .collect::<Vec<_>>()
@@ -2572,8 +2560,7 @@ mod tests {
             crate::test_support::loss_codes(&independent.losses),
             [crate::loss::F3dLossCode::AssemblyJointActivationAssumed.kind()]
         );
-        let validation =
-            cadmpeg_ir::validate_neutral(&cadmpeg_ir::CadIr::empty(), refused.losses).unwrap();
+        let validation = cadmpeg_ir::validate_neutral(&cadmpeg_ir::CadIr::empty()).unwrap();
         assert!(validation.is_ok(), "{validation:#?}");
 
         reference.id = "f3d:xref:reference#1".to_owned();
@@ -3783,35 +3770,6 @@ mod tests {
             project(&unframed, &inserts).is_none(),
             "a JointOrigin whose frame does not project is no operand"
         );
-    }
-
-    #[test]
-    fn assemble_features_bind_only_to_projected_joints() {
-        let native = FeatureDefinition::Operation(FeatureOperation::Native {
-            kind: "Assemble".into(),
-            parameters: BTreeMap::new(),
-        });
-        let scope = "f3d:Design/BulkStream.dat:design-parameter-scope#3";
-        let mut features = [
-            feature(scope, native.clone()),
-            feature(
-                "f3d:Design/BulkStream.dat:design-parameter-scope#4",
-                native.clone(),
-            ),
-        ];
-        let joint = ScopeJoint::fixed(
-            "f3d:model:joint#3",
-            scope,
-            ["origin-0", "origin-1"].map(|object| Operand::root(object.to_owned(), Vec::new())),
-        );
-
-        super::bind_assembly_joint_features(&mut features, [&joint]);
-
-        assert_eq!(
-            *features[0].evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::AssemblyJoint {})
-        );
-        assert_eq!(*features[1].evaluation.definition(), native);
     }
 
     #[test]

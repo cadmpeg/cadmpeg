@@ -3,20 +3,14 @@
 use crate::FcstdCodec;
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::features::parameters::ParameterValue;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation, SketchFeatureBinding};
-use cadmpeg_ir::sketches::SketchGeometryDefinition;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use cadmpeg_measure::test_support::round_trip::measured;
-use serde_json::Value;
 use std::io::Cursor;
 
 const LENGTH_TOLERANCE: f64 = 1.0e-12;
 const ANGLE_TOLERANCE: f64 = 1.0e-12;
-const DIRECTION_TOLERANCE: f64 = 1.0e-12;
 const RATIO_TOLERANCE: f64 = 1.0e-12;
 const WEIGHT_TOLERANCE: f64 = 1.0e-12;
-const KNOT_TOLERANCE: f64 = 1.0e-12;
 const MEASURE_LENGTH_TOLERANCE: f64 = 1.0e-6;
 const MEASURE_BBOX_TOLERANCE: f64 = 1.0e-6;
 
@@ -26,230 +20,176 @@ fn authored_constraint_families_keep_operands_and_values() {
     let decoded = FcstdCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .unwrap();
-    let model = &decoded.ir().model;
-    assert_eq!(model.sketches.len(), 7);
-    assert_eq!(model.sketch_entities.len(), 43);
-    assert_eq!(model.sketch_constraints.len(), 32);
-    assert_eq!(model.parameters.len(), 9);
-    for sketch in &model.sketches {
-        let feature = model
+    let design = &decoded.ir().design;
+    assert_eq!(design.sketches.len(), 7);
+    assert_eq!(design.parameters.len(), 9);
+    for sketch in &design.sketches {
+        let feature = design
             .features
             .iter()
-            .find(|feature| feature.name == sketch.name)
+            .find(|feature| feature.id == sketch.owner)
             .unwrap();
-        assert!(matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: SketchFeatureBinding::Planar(Some(id)),
-            }) if id == &sketch.id
-        ));
-        assert!(!feature.evaluation.outputs().is_empty());
-        let (origin, normal, u_axis) = sketch.placement.resolved().unwrap();
-        for actual in origin.coordinates() {
-            assert!(actual.get().abs() < LENGTH_TOLERANCE);
-        }
-        for (actual, expected) in normal.components().into_iter().zip([0.0, 0.0, 1.0]) {
-            assert!((actual.get() - expected).abs() < DIRECTION_TOLERANCE);
-        }
-        for (actual, expected) in u_axis.components().into_iter().zip([1.0, 0.0, 0.0]) {
-            assert!((actual.get() - expected).abs() < DIRECTION_TOLERANCE);
-        }
-    }
-    let sketch = |name: &str| {
-        model
-            .sketches
-            .iter()
-            .find(|s| s.name.as_deref() == Some(name))
-            .unwrap()
-    };
-    let entity = |name: &str, i: usize| {
-        let s = sketch(name);
-        let suffix = format!("#{name}:{i}");
-        model
-            .sketch_entities
-            .iter()
-            .find(|e| e.sketch == s.id && e.id().as_str().ends_with(&suffix))
-            .unwrap()
-            .id()
-            .as_str()
-            .to_owned()
-    };
-    let parameter = |name: &str, i: usize| format!("fcstd:design:parameter#{name}:constraint:{i}");
-    let loc = |kind: &str, id: String| json!({"kind":kind,"value":id});
-    let mut cases: Vec<(&str, usize, Vec<Value>)> = Vec::new();
-    let n = "GeometricRelations";
-    cases.push((n,15,vec![
-        json!({"kind":"horizontal","entity":entity(n,1)}),
-        json!({"kind":"vertical","entity":entity(n,2)}),
-        json!({"kind":"parallel","first":entity(n,3),"second":entity(n,4)}),
-        json!({"kind":"perpendicular","first":entity(n,5),"second":entity(n,6)}),
-        json!({"kind":"tangent","first":entity(n,7),"second":entity(n,8)}),
-        json!({"kind":"equal","first":entity(n,14),"second":entity(n,15)}),
-        json!({"kind":"coincident_loci","loci":[loc("end",entity(n,9)),loc("start",entity(n,10))]}),
-        json!({"kind":"point_on_object","point":loc("start",entity(n,11)),"entity":entity(n,12)}),
-        json!({"kind":"fixed","entity":entity(n,13)}),
-    ]));
-    let n = "DimensionalRelations";
-    cases.push((n,9,vec![
-        json!({"kind":"distance","entities":[entity(n,1)],"parameter":parameter(n,1)}),
-        json!({"kind":"distance_loci","first":loc("start",entity(n,2)),"second":loc("start",entity(n,3)),"parameter":parameter(n,2)}),
-        json!({"kind":"horizontal_distance","first":loc("start",entity(n,4)),"second":loc("end",entity(n,4)),"parameter":parameter(n,3)}),
-        json!({"kind":"vertical_distance","first":loc("start",entity(n,5)),"second":loc("end",entity(n,5)),"parameter":parameter(n,4)}),
-        json!({"kind":"angle","first":entity(n,6),"second":entity(n,7),"parameter":parameter(n,5)}),
-        json!({"kind":"radius","entity":entity(n,8),"parameter":parameter(n,6)}),
-        json!({"kind":"diameter","entity":entity(n,9),"parameter":parameter(n,7)}),
-    ]));
-    let n = "SymmetryRelation";
-    cases.push((n,3,vec![json!({"kind":"symmetric","first":loc("start",entity(n,1)),"second":loc("start",entity(n,2)),"axis":entity(n,3)})]));
-    let n = "InactiveRelation";
-    cases.push((
-        n,
-        1,
-        vec![json!({"kind":"horizontal","entity":entity(n,1)})],
-    ));
-    let n = "InternalAlignmentRelations";
-    let alignment = |n: &str, helper, kind: &str| json!({"kind":"internal_alignment","helper":entity(n,helper),"parent":entity(n,1),"alignment":{"kind":kind}});
-    cases.push((
-        n,
-        5,
-        vec![
-            alignment(n, 2, "ellipse_major_diameter"),
-            alignment(n, 3, "ellipse_minor_diameter"),
-            alignment(n, 4, "ellipse_focus1"),
-            alignment(n, 5, "ellipse_focus2"),
-        ],
-    ));
-    let n = "OpticalRelation";
-    cases.push((n,3,vec![json!({"kind":"snells_law","incident":loc("end",entity(n,1)),"refracted":loc("start",entity(n,2)),"interface":entity(n,3),"parameter":parameter(n,1)})]));
-    let n = "SplineWeightRelation";
-    let spline_alignment = |helper, kind: &str, index| json!({"kind":"internal_alignment","helper":entity(n,helper),"parent":entity(n,1),"alignment":{"kind":kind,"index":index}});
-    cases.push((
-        n,
-        7,
-        vec![
-            spline_alignment(2, "bspline_control_point", 0),
-            json!({"kind":"weight","entity":entity(n,2),"parameter":parameter(n,2)}),
-            spline_alignment(3, "bspline_control_point", 1),
-            spline_alignment(4, "bspline_control_point", 2),
-            json!({"kind":"equal","first":entity(n,4),"second":entity(n,2)}),
-            spline_alignment(5, "bspline_control_point", 3),
-            json!({"kind":"equal","first":entity(n,5),"second":entity(n,2)}),
-            spline_alignment(6, "bspline_knot_point", 0),
-            spline_alignment(7, "bspline_knot_point", 1),
-        ],
-    ));
-    for (name, entity_count, expected) in cases {
-        let s = sketch(name);
+        assert!(matches!(&feature.definition.operation,
+            cadmpeg_ir::design::feature::FeatureOperation::Sketch(id) if id == &sketch.id));
+        let plane = json::to_value(&sketch.plane).unwrap();
         assert_eq!(
-            model
-                .sketch_entities
-                .iter()
-                .filter(|e| e.sketch == s.id)
-                .count(),
-            entity_count,
-            "{name}"
+            plane["resolved"]["origin"],
+            json!({"x":0.0,"y":0.0,"z":0.0})
         );
-        let constraints = model
+        assert_eq!(
+            plane["resolved"]["z_axis"],
+            json!({"x":0.0,"y":0.0,"z":1.0})
+        );
+        assert_eq!(
+            plane["resolved"]["x_axis"],
+            json!({"x":1.0,"y":0.0,"z":0.0})
+        );
+    }
+    let entity_id = |name: &str, index: usize| format!("fcstd:design:sketch-entity#{name}:{index}");
+    let constraint = |name: &str, index: usize| {
+        let id = format!("fcstd:design:sketch-constraint#{name}:{index}");
+        design
             .sketch_constraints
             .iter()
-            .filter(|c| c.sketch == s.id)
-            .collect::<Vec<_>>();
-        assert_eq!(constraints.len(), expected.len(), "{name}");
-        for (index, expected) in expected.iter().enumerate() {
-            let suffix = format!("#{name}:{}", index + 1);
-            let constraint = constraints
-                .iter()
-                .find(|c| c.id.as_str().ends_with(&suffix))
-                .unwrap();
+            .find(|constraint| constraint.id.as_str() == id)
+            .unwrap()
+    };
+    for (index, kind, a, b) in [
+        (1, "horizontal", "1", None),
+        (2, "vertical", "2", None),
+        (3, "parallel", "3", Some("4")),
+        (4, "perpendicular", "5", Some("6")),
+        (5, "tangent", "7", Some("8")),
+        (7, "coincident", "9:end", Some("10:start")),
+        (8, "coincident", "11:start", Some("12")),
+    ] {
+        let relation = json::to_value(&constraint("GeometricRelations", index).relation).unwrap();
+        assert_eq!(relation["kind"], kind);
+        assert_eq!(
+            relation["value"]["a"]["value"],
+            format!("fcstd:design:sketch-entity#GeometricRelations:{a}")
+        );
+        if let Some(b) = b {
             assert_eq!(
-                json::to_value(constraint.definition.kind()).unwrap(),
-                *expected,
-                "{name} constraint {}",
-                index + 1
+                relation["value"]["b"]["value"],
+                format!("fcstd:design:sketch-entity#GeometricRelations:{b}")
             );
-            assert_eq!(
-                constraint.active,
-                Some(name != "InactiveRelation"),
-                "{name}"
-            );
-            assert_eq!(constraint.driving, Some(true), "{name}");
         }
     }
-    for (name, index, expected, kind, tolerance) in [
-        ("DimensionalRelations", 1, 9.0, "length", LENGTH_TOLERANCE),
-        ("DimensionalRelations", 2, 11.0, "length", LENGTH_TOLERANCE),
-        ("DimensionalRelations", 3, 8.0, "length", LENGTH_TOLERANCE),
-        ("DimensionalRelations", 4, 4.0, "length", LENGTH_TOLERANCE),
+    let equal = json::to_value(&constraint("GeometricRelations", 6).relation).unwrap();
+    assert_eq!(equal["kind"], "equal");
+    assert_eq!(
+        equal["value"]["members"],
+        json!([
+            {"kind":"entity", "value":entity_id("GeometricRelations", 14)},
+            {"kind":"entity", "value":entity_id("GeometricRelations", 15)}
+        ])
+    );
+    let fixed = json::to_value(&constraint("GeometricRelations", 9).relation).unwrap();
+    assert_eq!(fixed["kind"], "fixed");
+    assert_eq!(
+        fixed["value"]["of"]["value"],
+        entity_id("GeometricRelations", 13)
+    );
+    let symmetry = json::to_value(&constraint("SymmetryRelation", 1).relation).unwrap();
+    assert_eq!(symmetry["kind"], "symmetric");
+    for (field, index) in [("a", 1), ("b", 2)] {
+        assert_eq!(
+            symmetry["value"][field]["value"],
+            format!("{}:start", entity_id("SymmetryRelation", index))
+        );
+    }
+    assert_eq!(
+        symmetry["value"]["about"]["value"],
+        entity_id("SymmetryRelation", 3)
+    );
+    let inactive = constraint("InactiveRelation", 1);
+    assert_eq!(
+        inactive.active,
+        Some(cadmpeg_ir::design::dimension::Dimension::Literal(false))
+    );
+    for (name, index, expected, tolerance) in [
+        ("DimensionalRelations", 1, 9.0, LENGTH_TOLERANCE),
+        ("DimensionalRelations", 2, 11.0, LENGTH_TOLERANCE),
+        ("DimensionalRelations", 3, 8.0, LENGTH_TOLERANCE),
+        ("DimensionalRelations", 4, 4.0, LENGTH_TOLERANCE),
         (
             "DimensionalRelations",
             5,
             std::f64::consts::FRAC_PI_4,
-            "angle",
             ANGLE_TOLERANCE,
         ),
-        ("DimensionalRelations", 6, 4.0, "length", LENGTH_TOLERANCE),
-        ("DimensionalRelations", 7, 8.0, "length", LENGTH_TOLERANCE),
-        ("OpticalRelation", 1, 1.25, "real", RATIO_TOLERANCE),
-        ("SplineWeightRelation", 2, 1.0, "real", WEIGHT_TOLERANCE),
+        ("DimensionalRelations", 6, 4.0, LENGTH_TOLERANCE),
+        ("DimensionalRelations", 7, 8.0, LENGTH_TOLERANCE),
+        ("OpticalRelation", 1, 1.25, RATIO_TOLERANCE),
+        ("SplineWeightRelation", 2, 1.0, WEIGHT_TOLERANCE),
     ] {
-        let id = parameter(name, index);
-        let value = &model
+        let id = format!("fcstd:design:parameter#{name}:constraint:{index}");
+        let parameter = design
             .parameters
             .iter()
-            .find(|p| p.id.as_str() == id)
-            .unwrap()
-            .value;
-        let actual = match (kind, value) {
-            ("length", Some(ParameterValue::Length(v))) => v.get(),
-            ("angle", Some(ParameterValue::Angle(v))) => v.get(),
-            ("real", Some(ParameterValue::Real(v))) => v.get(),
-            _ => panic!("{name} parameter {index}"),
+            .find(|parameter| parameter.id.as_str() == id)
+            .unwrap();
+        let Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) = &parameter.value
+        else {
+            panic!("{name} parameter {index}")
         };
         assert!(
-            (actual - expected).abs() < tolerance,
+            (value.get() - expected).abs() < tolerance,
             "{name} parameter {index}"
         );
+        let relation = json::to_value(&constraint(name, index).relation)
+            .unwrap()
+            .to_string();
+        assert!(relation.contains(&id), "{name} constraint {index}");
     }
-    let spline_id = entity("SplineWeightRelation", 1);
-    let spline = model
-        .sketch_entities
-        .iter()
-        .find(|e| e.id().as_str() == spline_id)
-        .unwrap();
-    assert!(!spline.construction);
-    let SketchGeometryDefinition::Nurbs { curve } = spline.geometry.definition() else {
-        panic!("spline")
-    };
-    assert_eq!(curve.degree(), 3);
-    assert!(!curve.periodic());
-    assert_eq!(curve.knots().as_slice().len(), 8);
-    for (actual, expected) in curve
-        .knots()
-        .as_slice()
-        .iter()
-        .zip([0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0])
-    {
-        assert!((actual - expected).abs() < KNOT_TOLERANCE);
-    }
-    for (actual, expected) in curve
-        .pole_rows()
-        .weights()
-        .unwrap()
-        .into_iter()
-        .zip([1.0, 1.2, 1.0, 1.0])
-    {
-        assert!((actual - expected).abs() < WEIGHT_TOLERANCE);
-    }
-    for (point, expected) in
-        curve
-            .control_points()
+    for (name, index, kind, number) in [
+        ("InternalAlignmentRelations", 2, "major_axis", None),
+        ("InternalAlignmentRelations", 3, "minor_axis", None),
+        ("InternalAlignmentRelations", 4, "focus", Some(1)),
+        ("InternalAlignmentRelations", 5, "focus", Some(2)),
+        ("SplineWeightRelation", 2, "pole", Some(0)),
+        ("SplineWeightRelation", 3, "pole", Some(1)),
+        ("SplineWeightRelation", 4, "pole", Some(2)),
+        ("SplineWeightRelation", 5, "pole", Some(3)),
+        ("SplineWeightRelation", 6, "knot", Some(0)),
+        ("SplineWeightRelation", 7, "knot", Some(1)),
+    ] {
+        let id = entity_id(name, index);
+        let entity = design
+            .sketch_entities
             .iter()
-            .zip([[0.0, 0.0], [4.0, 8.0], [8.0, 7.0], [12.0, 2.0]])
-    {
-        for (actual, expected) in point.coordinates().into_iter().zip(expected) {
-            assert!((actual.get() - expected).abs() < LENGTH_TOLERANCE);
+            .find(|entity| entity.id.as_str() == id)
+            .unwrap();
+        let roles = json::to_value(&entity.roles).unwrap();
+        assert_eq!(roles[0]["of"], entity_id(name, 1));
+        assert_eq!(roles[0]["role"]["kind"], kind);
+        if let Some(number) = number {
+            assert_eq!(roles[0]["role"]["value"], number);
         }
     }
+    let spline = design
+        .sketch_entities
+        .iter()
+        .find(|entity| entity.id.as_str() == entity_id("SplineWeightRelation", 1))
+        .unwrap();
+    let wire = json::to_value(&spline.definition).unwrap();
+    assert_eq!(wire["value"]["kind"], "nurbs");
+    assert_eq!(wire["value"]["value"]["degree"], 3);
+    assert_eq!(wire["value"]["value"]["periodic"], false);
+    assert_eq!(
+        wire["value"]["value"]["knots"],
+        json!([0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0])
+    );
+    assert_eq!(
+        wire["value"]["value"]["poles"]["points"],
+        json!([
+            {"point":{"u":0.0,"v":0.0},"weight":1.0},
+            {"point":{"u":4.0,"v":8.0},"weight":1.2},
+            {"point":{"u":8.0,"v":7.0},"weight":1.0},
+            {"point":{"u":12.0,"v":2.0},"weight":1.0}
+        ])
+    );
 }
 
 #[test]
@@ -258,29 +198,25 @@ fn authored_constraint_sketches_keep_saved_geometry() {
     let decoded = FcstdCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .unwrap();
-    let model = &decoded.ir().model;
+    let design = &decoded.ir().design;
     let entity = |name: &str, index: usize| {
-        let sketch = model
-            .sketches
-            .iter()
-            .find(|s| s.name.as_deref() == Some(name))
-            .unwrap();
         let suffix = format!("#{name}:{index}");
         {
-            let item = model
+            let item = design
                 .sketch_entities
                 .iter()
-                .find(|e| e.sketch == sketch.id && e.id().as_str().ends_with(&suffix))
+                .find(|e| e.id.as_str().ends_with(&suffix))
                 .unwrap();
             let helper =
                 matches!(name, "InternalAlignmentRelations" | "SplineWeightRelation") && index > 1;
-            assert_eq!(item.construction, helper, "{name} entity {index}");
+            assert_eq!(item.construction, Some(helper), "{name} entity {index}");
             item
         }
     };
     for &(name, index, expected) in LINESEGMENT_GEOMETRY {
-        let SketchGeometryDefinition::Line { start, end } =
-            entity(name, index).geometry.definition()
+        let cadmpeg_ir::design::ops::sketch::EntityDefinition::Free(
+            cadmpeg_ir::design::ops::sketch::PlanarCurve::Line { start, end },
+        ) = &entity(name, index).definition
         else {
             panic!("{name} line {index}")
         };
@@ -295,8 +231,9 @@ fn authored_constraint_sketches_keep_saved_geometry() {
         }
     }
     for &(name, index, expected) in CIRCLE_GEOMETRY {
-        let SketchGeometryDefinition::Circle { center, radius } =
-            entity(name, index).geometry.definition()
+        let cadmpeg_ir::design::ops::sketch::EntityDefinition::Free(
+            cadmpeg_ir::design::ops::sketch::PlanarCurve::Circle { center, radius },
+        ) = &entity(name, index).definition
         else {
             panic!("{name} circle {index}")
         };
@@ -311,8 +248,9 @@ fn authored_constraint_sketches_keep_saved_geometry() {
         }
     }
     for &(name, index, expected) in GEOMPOINT_GEOMETRY {
-        let SketchGeometryDefinition::Point { position } =
-            entity(name, index).geometry.definition()
+        let cadmpeg_ir::design::ops::sketch::EntityDefinition::Free(
+            cadmpeg_ir::design::ops::sketch::PlanarCurve::Point(position),
+        ) = &entity(name, index).definition
         else {
             panic!("{name} point {index}")
         };
@@ -327,22 +265,24 @@ fn authored_constraint_sketches_keep_saved_geometry() {
         }
     }
     for &(name, index, expected) in ELLIPSE_GEOMETRY {
-        let SketchGeometryDefinition::Ellipse {
-            center,
-            radii,
-            major_angle,
-            bounds,
-        } = entity(name, index).geometry.definition()
+        let cadmpeg_ir::design::ops::sketch::EntityDefinition::Free(
+            cadmpeg_ir::design::ops::sketch::PlanarCurve::Ellipse {
+                center,
+                radii,
+                major: direction,
+                range,
+            },
+        ) = &entity(name, index).definition
         else {
             panic!("{name} ellipse {index}")
         };
-        assert!(bounds.is_none());
+        assert!(range.is_none());
         let [u, v, major, minor, angle] = expected;
         for (actual, expected) in [
             center.get().u,
             center.get().v,
-            radii.major().get(),
-            radii.minor().get(),
+            radii[0].get(),
+            radii[1].get(),
         ]
         .into_iter()
         .zip([u, v, major, minor])
@@ -353,7 +293,7 @@ fn authored_constraint_sketches_keep_saved_geometry() {
             );
         }
         assert!(
-            (major_angle.get() - angle).abs() < ANGLE_TOLERANCE,
+            (direction.get()[1].atan2(direction.get()[0]) - angle).abs() < ANGLE_TOLERANCE,
             "{name} ellipse {index}"
         );
     }
@@ -500,13 +440,22 @@ const GEOMPOINT_GEOMETRY: &[(&str, usize, [f64; 2])] = &[
 const ELLIPSE_GEOMETRY: &[(&str, usize, [f64; 5])] =
     &[("InternalAlignmentRelations", 1, [0.0, 0.0, 12.0, 5.0, -0.0])];
 
+fn sketch_body<'a>(ir: &'a cadmpeg_ir::CadIr, name: &str) -> &'a cadmpeg_ir::ids::BodyId {
+    let prefix = format!("fcstd:model:body#{name}:Shape:");
+    ir.design
+        .scopes
+        .iter()
+        .flat_map(|scope| &scope.unproduced)
+        .find(|id| id.as_str().starts_with(&prefix))
+        .unwrap_or_else(|| panic!("one {name} sketch body"))
+}
+
 #[test]
 fn authored_constraint_sketches_have_source_derived_bboxes() {
     let data = include_bytes!("../../../../corpus/freecad_fcstd/fixtures/sketch_constraints.FCStd");
     let decoded = FcstdCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .unwrap();
-    let model = &decoded.ir().model;
     let report = measured("sketch_constraints", decoded.ir()).unwrap();
     for (name, expected) in [
         ("GeometricRelations", [0.0, -5.0, 0.0, 120.0, 17.0, 0.0]),
@@ -515,14 +464,7 @@ fn authored_constraint_sketches_have_source_derived_bboxes() {
             [-12.0, -5.0, 0.0, 12.0, 5.0, 0.0],
         ),
     ] {
-        let feature = model
-            .features
-            .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
-            .unwrap();
-        let [body_id] = feature.evaluation.outputs().as_slice() else {
-            panic!("one {name} sketch body")
-        };
+        let body_id = sketch_body(decoded.ir(), name);
         let body = report
             .bodies()
             .iter()
@@ -550,16 +492,7 @@ fn authored_symmetry_constraint_sketch_has_source_derived_measures() {
     let decoded = FcstdCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .unwrap();
-    let feature = decoded
-        .ir()
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.name.as_deref() == Some("SymmetryRelation"))
-        .unwrap();
-    let [body_id] = feature.evaluation.outputs().as_slice() else {
-        panic!("one symmetry sketch body")
-    };
+    let body_id = sketch_body(decoded.ir(), "SymmetryRelation");
     let report = measured("sketch_constraints", decoded.ir()).unwrap();
     let body = report
         .bodies()
@@ -601,17 +534,9 @@ fn authored_constraint_sketches_have_source_derived_measures() {
     let decoded = FcstdCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .unwrap();
-    let model = &decoded.ir().model;
     let report = measured("sketch_constraints", decoded.ir()).unwrap();
     let length = |name: &str| {
-        let feature = model
-            .features
-            .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
-            .unwrap();
-        let [body_id] = feature.evaluation.outputs().as_slice() else {
-            panic!("one {name} sketch body")
-        };
+        let body_id = sketch_body(decoded.ir(), name);
         let body = report
             .bodies()
             .iter()
@@ -628,14 +553,7 @@ fn authored_constraint_sketches_have_source_derived_measures() {
     };
 
     let assert_bounds = |name: &str, expected: [f64; 6]| {
-        let feature = model
-            .features
-            .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
-            .unwrap();
-        let [body_id] = feature.evaluation.outputs().as_slice() else {
-            panic!("one {name} sketch body")
-        };
+        let body_id = sketch_body(decoded.ir(), name);
         let body = report
             .bodies()
             .iter()

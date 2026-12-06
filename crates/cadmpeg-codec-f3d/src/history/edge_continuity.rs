@@ -3,10 +3,10 @@
 
 use std::collections::BTreeSet;
 
+use crate::history_records::HistoricalFaceSurface;
 use cadmpeg_core::decode::ResourceLimit;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::finite_or_refusal;
-use cadmpeg_ir::features::evaluation::HistoricalFaceSurface;
 use cadmpeg_ir::math::{Point3, Vector3};
 
 use crate::history_records::AsmHistoricalTopology;

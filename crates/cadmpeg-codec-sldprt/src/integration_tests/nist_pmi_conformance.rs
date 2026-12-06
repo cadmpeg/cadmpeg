@@ -365,10 +365,13 @@ fn ftc_06_0812_nominal_and_counterbore_parameter_remain_distinct_source_values()
     let nominal = dimension.literal_nominal().expect("Diameter49 nominal");
     assert!((nominal.value.get() - 0.812 * MM_PER_INCH).abs() < VALUE_TOLERANCE);
 
-    assert!(ir.model.parameters.iter().any(|parameter| {
-        parameter.name == "C'Bore Dia."
+    assert!(ir.design.parameters.iter().any(|parameter| {
+        parameter
+            .name
+            .as_ref()
+            .is_some_and(|name| name == "C'Bore Dia.")
             && parameter.value.as_ref().is_some_and(|value| {
-                let cadmpeg_ir::features::parameters::ParameterValue::Length(value) = value else {
+                let cadmpeg_ir::design::parameter::ParameterValue::Number(value) = value else {
                     return false;
                 };
                 (value.get() - 0.8125 * MM_PER_INCH).abs() < VALUE_TOLERANCE

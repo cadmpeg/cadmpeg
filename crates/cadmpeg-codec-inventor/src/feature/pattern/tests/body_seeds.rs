@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
-use cadmpeg_ir::features::selections::BodySelection;
 
 fn body_pattern(version: u8, second: bool) -> PmDcPatternFeature {
     let original = pattern(version, second);
@@ -31,28 +30,30 @@ fn rectangular_body_pattern_uses_one_local_seed_and_the_same_body_result() {
                 mode_property(properties);
             })
             .expect("fixed-spacing body pattern");
-            let FeatureDefinition::Operation(FeatureOperation::Pattern { seeds, .. }) =
-                feature.evaluation.definition()
-            else {
-                panic!("pattern");
+            let Operation::Pattern { seeds, .. } = feature else {
+                panic!("pattern")
+            };
+            let [Seed::Bodies(body)] = seeds.as_slice() else {
+                panic!("body seed")
+            };
+            let BodyDecision::Local { names, native } = &body.decision else {
+                panic!("local selection")
             };
             assert_eq!(
-                seeds,
-                &vec![PatternSeed::Bodies(
-                    BodySelection::local(
-                        vec![test_property(
-                            95,
-                            PmDcFeaturePropertyKind::SurfaceBody { body: reference(0) }
-                        )
-                        .id()],
-                        test_property(
-                            85,
-                            PmDcFeaturePropertyKind::SurfaceBody { body: reference(0) }
-                        )
-                        .id(),
-                    )
-                    .expect("one wrapper")
-                )]
+                names,
+                &[test_property(
+                    95,
+                    PmDcFeaturePropertyKind::SurfaceBody { body: reference(0) }
+                )
+                .id()]
+            );
+            assert_eq!(
+                native,
+                &test_property(
+                    85,
+                    PmDcFeaturePropertyKind::SurfaceBody { body: reference(0) }
+                )
+                .id()
             );
         }
     }
@@ -95,15 +96,11 @@ fn rectangular_body_pattern_refuses_participants_and_non_body_members() {
 #[test]
 fn rectangular_feature_pattern_keeps_ordered_feature_seeds() {
     let feature = project_fixture(&pattern(19, false), |_, _, _| {}).expect("feature pattern");
-    let FeatureDefinition::Operation(FeatureOperation::Pattern { seeds, .. }) =
-        feature.evaluation.definition()
-    else {
+    let Operation::Pattern { seeds, .. } = feature else {
         panic!("pattern")
     };
     assert_eq!(seeds.len(), 2);
-    assert!(seeds
-        .iter()
-        .all(|seed| matches!(seed, PatternSeed::Feature(_))));
+    assert!(seeds.iter().all(|seed| matches!(seed, Seed::Feature(_))));
     let original = pattern(19, false);
     let mut payload = (*original).clone();
     payload.property_slots[10] = reference(86);
@@ -117,9 +114,9 @@ fn rectangular_body_seed_missing_join_stays_local_with_one_body_selection_loss()
         mode_property(properties);
     })
     .expect("body pattern");
-    let mut model = cadmpeg_ir::document::Model::default();
-    model.features.push(feature);
-    let losses = super::super::super::body_selection::tests::losses_of(&model, &HashMap::new());
+    let operations = std::collections::BTreeMap::from([("pattern".to_owned(), feature)]);
+    let losses =
+        super::super::super::body_selection::native_losses(&[], &operations, &HashMap::new());
     assert_eq!(losses.len(), 1);
     assert_eq!(losses[0].code.local_code(), "feature.body-selection-native");
 }

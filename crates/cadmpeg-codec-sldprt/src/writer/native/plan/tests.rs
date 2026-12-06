@@ -6,6 +6,7 @@ use cadmpeg_ir::design::configuration::{DesignConfiguration, Overrides};
 use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::ConfigurationId;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{
@@ -18,7 +19,6 @@ use cadmpeg_ir::design::parameter::ParameterDefinition;
 use cadmpeg_ir::design::selection::{
     BoundaryUse, Members, PickTarget, Picked, Picks, SketchRegion,
 };
-use cadmpeg_ir::features::ConfigurationId;
 use cadmpeg_ir::scalar::{Length, PositiveLength};
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::CadIr;
@@ -387,10 +387,8 @@ fn a_sketch_on_no_default_plane_is_named_with_its_records() {
         unreachable!("the sketch is placed");
     };
     placement.resolved.as_mut().expect("a frame").origin =
-        cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
-            0.0, 0.0, 5.0,
-        ))
-        .expect("a point");
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(0.0, 0.0, 5.0))
+            .expect("a point");
     assert_eq!(names(&Plan::of(&ir)), ["Arcs"]);
     assert_eq!(
         codes_naming(&ir, "synthetic:test:feature#Rectangle"),

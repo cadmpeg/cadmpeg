@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::feature::maps::BodyDecision;
+use crate::feature::node::{Node, Nodes};
+use crate::feature::operation::{Operations, PatternLaw, Seed};
 use crate::feature::tests::{reference, segment};
 use crate::feature::{parse_pattern_feature, MIRROR_FEATURE_TYPE, WORK_PLANE_TYPE};
 use crate::record_identity::{Located, RecordTypeId};
 use crate::test_support::mirror::{pattern, property, seed, supplied_form, Fixture};
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy, ResourceDimension};
-use cadmpeg_ir::features::patterns::{PatternSeed, PatternTransform};
-use cadmpeg_ir::features::selections::BodySelection;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 
 impl MirrorIndex<'_> {
     pub(super) fn resolve(
@@ -30,27 +30,18 @@ fn mirrors_keep_ordered_feature_seeds_and_reflect_about_the_offset_plane() {
             .index()
             .resolve(&source, &fixture.label, seed)
             .expect("feature mirror");
-        let FeatureDefinition::Operation(FeatureOperation::Pattern { seeds, pattern }) =
-            resolved.operation.definition().expect("definition")
-        else {
+        let Operation::Pattern { seeds, law } = resolved.operation else {
             panic!("pattern")
         };
-        assert_eq!(
-            seeds,
-            vec![
-                PatternSeed::Feature(seed(4).expect("seed")),
-                PatternSeed::Feature(seed(2).expect("seed"))
-            ]
+        assert!(
+            matches!(&seeds[..], [Seed::Feature(first), Seed::Feature(second)]
+            if *first == seed(4).expect("seed") && *second == seed(2).expect("seed"))
         );
-        let PatternTransform::Mirror {
-            plane_origin,
-            plane_normal,
-        } = pattern.definition()
-        else {
+        let PatternLaw::Mirror { origin, normal } = law else {
             panic!("reflection")
         };
-        assert_eq!(plane_origin.get(), Point3::new(20.0, 0.0, 0.0));
-        assert_eq!(plane_normal.get(), Vector3::new(1.0, 0.0, 0.0));
+        assert_eq!(origin.get(), Point3::new(20.0, 0.0, 0.0));
+        assert_eq!(normal.get(), Vector3::new(1.0, 0.0, 0.0));
         assert_eq!(
             resolved.bodies,
             vec![NonBlankString::new(fixture.properties[3].id()).expect("body id")]
@@ -66,17 +57,13 @@ fn body_mirrors_select_the_listed_body_wrappers_under_the_input_collection() {
         .index()
         .resolve(&source, &fixture.label, |_| None)
         .expect("body mirror");
-    let FeatureDefinition::Operation(FeatureOperation::Pattern { seeds, .. }) =
-        resolved.operation.definition().expect("definition")
-    else {
+    let Operation::Pattern { seeds, .. } = resolved.operation else {
         panic!("pattern")
     };
-    assert_eq!(
-        seeds,
-        vec![PatternSeed::Bodies(
-            BodySelection::local(vec![fixture.properties[3].id()], fixture.properties[2].id())
-                .expect("local selection")
-        )]
+    assert!(
+        matches!(&seeds[..], [Seed::Bodies(operand)] if matches!(&operand.decision,
+        BodyDecision::Local { native, names } if *native == fixture.properties[2].id()
+            && *names == vec![fixture.properties[3].id()]))
     );
     assert_eq!(resolved.result_native, fixture.properties[2].id());
 }
@@ -291,7 +278,7 @@ fn generated_instance_maps_remain_native() {
         .is_none());
     let losses = native_losses(
         &[pattern(25, true, &[], &[(8, 150)])],
-        crate::test_support::records::read(&[]),
+        crate::feature::node::Nodes::EMPTY,
         &[],
     );
     assert_eq!(losses.len(), 1);
@@ -429,11 +416,7 @@ fn every_unresolved_mirror_operand_has_a_pinned_loss() {
                 .is_none(),
             "{name}"
         );
-        let losses = native_losses(
-            &[source],
-            crate::test_support::records::read(&[]),
-            &[refusal],
-        );
+        let losses = native_losses(&[source], crate::feature::node::Nodes::EMPTY, &[refusal]);
         assert_eq!(losses.len(), 1, "{name}");
         assert_eq!(
             losses[0].code.local_code(),
@@ -472,11 +455,7 @@ fn mirror_boolean_losses_report_the_first_failed_control() {
                     |_| {}
                 )
                 .is_none());
-            let losses = native_losses(
-                &[source],
-                crate::test_support::records::read(&[]),
-                &[refusal],
-            );
+            let losses = native_losses(&[source], crate::feature::node::Nodes::EMPTY, &[refusal]);
             assert_eq!(losses.len(), 1);
             assert_eq!(losses[0].code.local_code(), "feature.mirror-boolean-native");
             assert_eq!(
@@ -489,22 +468,31 @@ fn mirror_boolean_losses_report_the_first_failed_control() {
         let (fixture, source) =
             crate::test_support::mirror::body_boolean_form(version, false, Some(false));
         let mut refusal = None;
-        let (feature, _) = crate::feature::tests::copies::mirror(
-            &fixture.index(),
-            &ctx,
-            &source,
-            &fixture.label,
-            seed,
-            |value| {
-                refusal = Some(value);
-            },
-        )
-        .expect("false controls")
-        .expect("body projection");
+        let mut operation = None;
+        fixture
+            .index()
+            .project(
+                &ctx,
+                &source,
+                &fixture.label,
+                seed,
+                |value| {
+                    refusal = Some(value);
+                },
+                |value| operation = Some(value),
+            )
+            .expect("false controls")
+            .expect("body projection");
+        let node =
+            Node::feature(&source.identity, source.id(), 0, Some(&fixture.label)).expect("node");
+        let operations = Operations::from([(source.id(), operation.expect("operation"))]);
         assert!(refusal.is_none());
         assert!(native_losses(
             &[source],
-            crate::test_support::records::read(&[feature]),
+            Nodes {
+                nodes: std::slice::from_ref(&node),
+                operations: &operations
+            },
             &[refusal]
         )
         .is_empty());
@@ -534,11 +522,7 @@ fn mirror_boolean_losses_report_the_first_failed_control() {
         )
         .is_none());
     assert!(refusal.is_none());
-    let losses = native_losses(
-        &[source],
-        crate::test_support::records::read(&[]),
-        &[refusal],
-    );
+    let losses = native_losses(&[source], crate::feature::node::Nodes::EMPTY, &[refusal]);
     assert_eq!(losses.len(), 1);
     assert_eq!(
         losses[0].code.local_code(),
@@ -559,7 +543,7 @@ fn mirror_refusal_indices_include_other_pattern_families() {
     );
     let losses = native_losses(
         &[rectangular, source],
-        crate::test_support::records::read(&[]),
+        crate::feature::node::Nodes::EMPTY,
         &[None, Some(Refusal::Slot11)],
     );
     assert_eq!(losses.len(), 1);
@@ -645,19 +629,27 @@ fn a_neutral_mirror_has_no_native_operand_loss() {
     let arena = DecodeArena::new();
     let (ctx, _) =
         DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
-    let (feature, _) = crate::feature::tests::copies::mirror(
-        &fixture.index(),
-        &ctx,
-        &source,
-        &fixture.label,
-        seed,
-        |_| {},
-    )
-    .expect("mirror")
-    .expect("projection");
+    let mut operation = None;
+    fixture
+        .index()
+        .project(
+            &ctx,
+            &source,
+            &fixture.label,
+            seed,
+            |_| {},
+            |value| operation = Some(value),
+        )
+        .expect("mirror")
+        .expect("projection");
+    let node = Node::feature(&source.identity, source.id(), 0, Some(&fixture.label)).expect("node");
+    let operations = Operations::from([(source.id(), operation.expect("operation"))]);
     assert!(native_losses(
         &[source],
-        crate::test_support::records::read(&[feature]),
+        Nodes {
+            nodes: std::slice::from_ref(&node),
+            operations: &operations
+        },
         &[]
     )
     .is_empty());
@@ -701,7 +693,7 @@ fn an_unknown_selection_tail_stays_native_with_the_pinned_mirror_loss() {
         .index()
         .resolve(&source, &fixture.label, seed)
         .is_none());
-    let losses = native_losses(&[source], crate::test_support::records::read(&[]), &[]);
+    let losses = native_losses(&[source], crate::feature::node::Nodes::EMPTY, &[]);
     assert_eq!(losses.len(), 1);
     assert_eq!(
         losses[0].code.local_code(),
@@ -760,7 +752,7 @@ fn multi_operation_sheet_metal_parent_seeds_keep_the_pinned_native_loss() {
             .is_none());
         let losses = native_losses(
             std::slice::from_ref(&source),
-            crate::test_support::records::read(&[]),
+            crate::feature::node::Nodes::EMPTY,
             &[],
         );
         assert_eq!(losses.len(), 1);
@@ -771,36 +763,24 @@ fn multi_operation_sheet_metal_parent_seeds_keep_the_pinned_native_loss() {
     }
 }
 
-fn mirror_plane_reference(
-    fixture: &Fixture,
-    source: &PmDcPatternFeature,
-) -> Option<cadmpeg_ir::features::selections::FaceSelection> {
+fn mirror_plane_reference(fixture: &Fixture, source: &PmDcPatternFeature) -> Option<String> {
     let resolved = fixture
         .index()
         .resolve(source, &fixture.label, |_| None)
         .expect("body mirror");
-    let FeatureDefinition::Operation(FeatureOperation::MirrorShape {
-        plane_reference, ..
-    }) = resolved.operation.definition().expect("definition")
-    else {
+    let Operation::MirrorBodies { plane, .. } = resolved.operation else {
         panic!("mirror shape")
     };
-    plane_reference
+    plane
 }
 
 #[test]
-fn a_plane_supplied_by_a_work_plane_keeps_the_native_reference_until_history() {
+fn a_plane_supplied_by_a_work_plane_keeps_the_native_reference() {
     let (plain, source) = crate::test_support::mirror::replacement_form();
-    let native = Some(cadmpeg_ir::features::selections::FaceSelection::Native(
-        plain.planes[0].id(),
-    ));
+    let native = Some(plain.planes[0].id());
     assert_eq!(mirror_plane_reference(&plain, &source), native);
     let (fixture, source) = supplied_form();
     assert_eq!(mirror_plane_reference(&fixture, &source), native);
-    assert_eq!(
-        fixture.index().supplying_plane("generated", 103),
-        Some(Fixture::SUPPLIER)
-    );
 }
 
 #[test]
@@ -812,15 +792,10 @@ fn a_plane_supplied_by_a_work_plane_keeps_the_stored_reflection() {
             .index()
             .resolve(&source, &fixture.label, |_| None)
             .expect("body mirror");
-        let FeatureDefinition::Operation(FeatureOperation::MirrorShape {
-            plane_origin,
-            plane_normal,
-            ..
-        }) = resolved.operation.definition().expect("definition")
-        else {
+        let Operation::MirrorBodies { origin, normal, .. } = resolved.operation else {
             panic!("mirror shape")
         };
-        (plane_origin, plane_normal)
+        (origin, normal)
     };
     assert_eq!(frame(&plain), frame(&supplied));
 }
@@ -885,14 +860,7 @@ fn a_plane_reference_that_does_not_prove_the_plane_stays_native() {
     for (name, (fixture, source)) in cases {
         assert_eq!(
             mirror_plane_reference(&fixture, &source),
-            Some(cadmpeg_ir::features::selections::FaceSelection::Native(
-                fixture.planes[0].id()
-            )),
-            "{name}"
-        );
-        assert_eq!(
-            fixture.index().supplying_plane("generated", 103),
-            None,
+            Some(fixture.planes[0].id()),
             "{name}"
         );
     }

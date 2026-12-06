@@ -18,13 +18,7 @@ use crate::design_read::nodes::{self as design_nodes, Node, Plane, PlaneReferenc
 use crate::design_read::parameters::{Parameter, ParameterValue};
 use crate::design_read::{ConfigurationValues, DesignRead};
 use crate::records::FeatureHistory;
-use cadmpeg_ir::features::datums::DatumPlaneReference;
-use cadmpeg_ir::features::extents::LinearTermination;
-use cadmpeg_ir::features::parameters::ConfigurationEvaluation;
-use cadmpeg_ir::features::selections::FaceSelection;
-use cadmpeg_ir::features::{
-    ConfigurationId, FeatureDefinition, FeatureId, FeatureOperation, ParameterId,
-};
+use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -33,88 +27,9 @@ use crate::history::bind::bind_unique_sketch_feature;
 use crate::history::literals::valid_plane_frame;
 use crate::history::parameters::eval::exact_integer_f64;
 use crate::history::parameters::{apply_evaluated_parameters, project_parameters};
-use crate::history::project::project_features;
 use crate::resolved_features::datums::Datums;
 
 const EPS_CONFIGURATION_ALIGN_CONFIGURATION_PARAMETER_KINDS_E9: f64 = 1.0e-9;
-
-type ConfigurationDefinitions<'features> =
-    HashMap<&'features FeatureId, &'features FeatureDefinition>;
-
-fn configuration_definitions(
-    features: &[cadmpeg_ir::features::Feature],
-) -> ConfigurationDefinitions<'_> {
-    features
-        .iter()
-        .map(|feature| (&feature.id, feature.evaluation.definition()))
-        .collect()
-}
-
-fn apply_configuration_state(
-    feature: &mut cadmpeg_ir::features::Feature,
-    state: &cadmpeg_ir::features::parameters::ConfigurationFeatureState,
-) {
-    let state = state.clone();
-    let (outputs, suppressed) = match state.evaluation {
-        ConfigurationEvaluation::Suppressed {} => (
-            cadmpeg_ir::features::selections::DistinctMembers::default(),
-            true,
-        ),
-        ConfigurationEvaluation::Active { outputs } => (outputs, false),
-    };
-    feature.suppressed = Some(suppressed);
-    feature.dependencies = state.dependencies;
-    feature.evaluation =
-        cadmpeg_ir::features::evaluation::FeatureEvaluation::new(state.definition, outputs);
-}
-
-fn copy_configuration_features(
-    features: &[cadmpeg_ir::features::Feature],
-) -> Vec<cadmpeg_ir::features::Feature> {
-    let mut copied = Vec::new();
-    for feature in features {
-        copied.push(feature.clone());
-    }
-    copied
-}
-
-pub(crate) fn copy_configuration_state_features(
-    features: &[cadmpeg_ir::features::Feature],
-    states: &BTreeMap<FeatureId, cadmpeg_ir::features::parameters::ConfigurationFeatureState>,
-) -> Vec<cadmpeg_ir::features::Feature> {
-    let mut copied = Vec::new();
-    for feature in features {
-        let Some(state) = states.get(&feature.id) else {
-            continue;
-        };
-        let mut feature = feature.clone();
-        apply_configuration_state(&mut feature, state);
-        copied.push(feature);
-    }
-    copied
-}
-
-fn configuration_feature_state(
-    feature: cadmpeg_ir::features::Feature,
-) -> (
-    FeatureId,
-    cadmpeg_ir::features::parameters::ConfigurationFeatureState,
-) {
-    let (definition, outputs) = feature.evaluation.into_parts();
-    let evaluation = if feature.suppressed.unwrap_or(false) {
-        ConfigurationEvaluation::Suppressed {}
-    } else {
-        ConfigurationEvaluation::Active { outputs }
-    };
-    (
-        feature.id,
-        cadmpeg_ir::features::parameters::ConfigurationFeatureState {
-            evaluation,
-            dependencies: feature.dependencies,
-            definition,
-        },
-    )
-}
 
 /// Which side of the codec drives the history-enrichment prefix.
 ///
@@ -205,40 +120,6 @@ pub(crate) fn enrich_history_semantic(
     Ok((datums, losses))
 }
 
-/// The shared compact/generated projection block, declared once for both codec
-/// directions. Applies the seven ordered projections that read, write, and
-/// configuration reprojection all run against a freshly projected feature list.
-/// Direction-specific operation and profile bindings (pattern inputs,
-/// sweep/revolution/extrusion operations, spatial sketches, tree-node restore)
-/// stay in each caller, around this block.
-pub(crate) fn project_compact_and_generated(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    features: &mut [cadmpeg_ir::features::Feature],
-    projection: &[FeatureHistory],
-    lanes: &[crate::records::FeatureInputLane],
-) -> Result<(), cadmpeg_core::CodecError> {
-    crate::resolved_features::projections::project_compact_body_selections(features, lanes);
-    crate::resolved_features::terminations::project_compact_combine_paths(
-        features, projection, lanes,
-    )?;
-    crate::resolved_features::projections::project_compact_edge_selections(
-        features, projection, lanes,
-    )?;
-    crate::resolved_features::projections::project_compact_surface_selections(
-        features, projection, lanes,
-    )?;
-    crate::resolved_features::projections::project_draft_operands(features, projection, lanes)?;
-    crate::resolved_features::terminations::project_sweep_reference_paths(
-        features, projection, lanes,
-    );
-    crate::resolved_features::holes::project_helix_axes(ctx, features, projection, lanes)?;
-    crate::resolved_features::component_paths::project_adjacent_extrusion_profiles(
-        features, projection, lanes,
-    );
-
-    Ok(())
-}
-
 /// Floor of the history records the configuration pass may copy and enrich
 /// in total. Each configuration charges one unit per history, history content
 /// item and feature; configurations left when it runs out keep empty states.
@@ -272,8 +153,8 @@ pub(crate) fn configuration_projection_capped_loss(
     work_limit: usize,
 ) -> cadmpeg_ir::report::loss::LossNote {
     crate::loss::SldprtLossCode::ConfigProjectionWorkCapped.note(format!(
-        "{unprojected} configuration(s) were left without projected parameter values and \
-         feature states because the configuration pass exceeded the local work cap \
+        "{unprojected} configuration(s) were left without lane parameter values and datum \
+         readings because the configuration pass exceeded the local work cap \
          CONFIGURATION_PROJECTION_WORK ({work_limit})."
     ))
 }
@@ -302,26 +183,17 @@ pub(crate) struct ConfigurationProjection {
     pub(crate) unmatched: crate::loss::NamedCount,
 }
 
-/// Reproject configuration-local evaluated parameters and feature operations from native lanes.
+/// Read configuration-local parameter values and datums from native lanes.
 ///
 /// Returns the lane observations and the work left at the projection cap.
 pub(crate) fn project_configuration_design_states(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    ir: &mut cadmpeg_ir::CadIr,
     parameters: &[Parameter],
     sources: ConfigurationSources<'_>,
-    form_padding: Option<usize>,
 ) -> Result<ConfigurationProjection, cadmpeg_core::CodecError> {
     let work_limit =
         configuration_projection_work_limit(sources.configurations.len(), sources.histories);
-    project_configuration_design_states_within(
-        ctx,
-        ir,
-        parameters,
-        sources,
-        form_padding,
-        work_limit,
-    )
+    project_configuration_design_states_within(ctx, parameters, sources, work_limit)
 }
 
 /// The native records a configuration pass projects from.
@@ -339,10 +211,8 @@ pub(crate) struct ConfigurationSources<'a> {
 
 fn project_configuration_design_states_within(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    ir: &mut cadmpeg_ir::CadIr,
     parameters: &[Parameter],
     sources: ConfigurationSources<'_>,
-    form_padding: Option<usize>,
     work_limit: usize,
 ) -> Result<ConfigurationProjection, cadmpeg_core::CodecError> {
     let ConfigurationSources {
@@ -353,28 +223,6 @@ fn project_configuration_design_states_within(
         length_unit,
         nodes,
     } = sources;
-    let mut resolved_base_features = copy_configuration_features(&ir.model.features);
-    crate::resolved_features::operations::bind_extrusion_operations(
-        &mut resolved_base_features,
-        histories,
-        lanes,
-        form_padding,
-    );
-    crate::resolved_features::operations::bind_revolution_operations(
-        &mut resolved_base_features,
-        histories,
-        lanes,
-        form_padding,
-    );
-    crate::resolved_features::operations::bind_sweep_operations(
-        &mut resolved_base_features,
-        histories,
-        lanes,
-        form_padding,
-    );
-    for configuration in &mut ir.model.configurations {
-        configuration.feature_states.clear();
-    }
     let assignments =
         configuration_lane_assignments(configurations.iter().map(Configuration::slot), lanes);
     let work = cadmpeg_core::decode::WorkBudget::new(work_limit);
@@ -477,285 +325,11 @@ fn project_configuration_design_states_within(
             configurations[configuration_index].id.clone(),
             configuration_nodes,
         );
-        project_feature_states(
-            ctx,
-            &mut ir.model,
-            configuration_index,
-            (&projection, &datums),
-            (histories, scoped_lanes),
-            &resolved_base_features,
-            form_padding,
-        )?;
         let id = configurations[configuration_index].id.clone();
         result.datums.push((id, datums));
     }
 
     Ok(result)
-}
-
-/// Reproject the feature states of one configuration of `model` from its
-/// history and datums, as its lane enriches them, and from the histories and
-/// its lane.
-fn project_feature_states(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    model: &mut cadmpeg_ir::document::Model,
-    configuration_index: usize,
-    (projection, datums): (&[FeatureHistory], &Datums),
-    (histories, scoped_lanes): (&[FeatureHistory], &[crate::records::FeatureInputLane]),
-    resolved_base_features: &[cadmpeg_ir::features::Feature],
-    form_padding: Option<usize>,
-) -> Result<(), cadmpeg_core::CodecError> {
-    let mut features = project_features(projection, datums)?;
-    crate::resolved_features::bindings::bind_pattern_inputs(
-        &mut features,
-        projection,
-        scoped_lanes,
-    )?;
-    project_compact_and_generated(ctx, &mut features, projection, scoped_lanes)?;
-    crate::resolved_features::operations::bind_extrusion_operations(
-        &mut features,
-        histories,
-        scoped_lanes,
-        form_padding,
-    );
-    crate::resolved_features::operations::bind_revolution_operations(
-        &mut features,
-        histories,
-        scoped_lanes,
-        form_padding,
-    );
-    crate::resolved_features::operations::bind_sweep_operations(
-        &mut features,
-        histories,
-        scoped_lanes,
-        form_padding,
-    );
-    crate::resolved_features::operations::inherit_configuration_operations(
-        &mut features,
-        resolved_base_features,
-        histories,
-        scoped_lanes,
-        form_padding,
-    );
-    inherit_configuration_reference_plane_semantics(ctx, &mut features, resolved_base_features)?;
-    crate::resolved_features::bindings::bind_sweep_profile_inputs(&mut features);
-    restore_configuration_tree_node_definitions(&mut features, &model.features);
-    let native_features = crate::records::HistoryFeatures::new(histories);
-    let base_definitions = configuration_definitions(&model.features);
-    let base_features = model
-        .features
-        .iter()
-        .map(|feature| (&feature.id, feature))
-        .collect::<HashMap<_, _>>();
-    let mut feature_states = BTreeMap::new();
-    for mut feature in features {
-        if let Some(base_definition) = base_definitions.get(&feature.id).copied() {
-            if matches!(
-                feature.evaluation.definition(),
-                FeatureDefinition::Operation(FeatureOperation::Hole { .. })
-            ) {
-                // A scoped lane may author positions without repeating
-                // shared hole construction. Copy missing construction
-                // fields while preserving authored local placements.
-                let inherit_placements =
-                    !crate::resolved_features::holes::hole_position_carrier_present(
-                        &feature,
-                        &native_features,
-                        scoped_lanes,
-                    );
-                let mut result = Ok(());
-                feature.evaluation.edit(|definition, _| {
-                    result = inherit_configuration_hole_semantics(
-                        definition,
-                        base_definition,
-                        inherit_placements,
-                    );
-                });
-                result?;
-                if let Some(base) = base_features.get(&feature.id) {
-                    inherit_hole_construction_dependencies(
-                        &mut feature,
-                        base,
-                        &base_features,
-                        &native_features,
-                    );
-                }
-            }
-        }
-        let (id, state) = configuration_feature_state(feature);
-        feature_states.insert(id, state);
-    }
-    let configuration = &mut model.configurations[configuration_index];
-    configuration.feature_states = feature_states;
-    Ok(())
-}
-
-/// Project edge operands carried only by supplemental config-object lanes into
-/// the matching configuration-local feature snapshots.
-pub(crate) fn project_configuration_supplemental_edge_selections(
-    ir: &mut cadmpeg_ir::CadIr,
-    lanes: &[crate::records::FeatureInputLane],
-) -> Result<(), cadmpeg_core::CodecError> {
-    let slots = ConfigurationSlots::new(crate::arenas::configurations::slots(
-        &ir.model.configurations,
-    ));
-    let feature_ids_by_native =
-        crate::resolved_features::projections::compact_edge_feature_ids(&ir.model.features);
-    let mut features_by_native = HashMap::<&str, Vec<usize>>::new();
-    for (index, feature) in ir.model.features.iter().enumerate() {
-        if let Some(native_ref) = feature.native_ref.as_deref() {
-            features_by_native
-                .entry(native_ref)
-                .or_default()
-                .push(index);
-        }
-    }
-    for lane in lanes
-        .iter()
-        .filter(|lane| crate::resolved_features::assembly::is_supplemental_config_lane(lane))
-    {
-        let Some(slot_index) = lane
-            .configuration
-            .as_deref()
-            .and_then(|value| value.parse::<u32>().ok())
-        else {
-            continue;
-        };
-        let Some(configuration_index) = slots.index_for_slot(slot_index) else {
-            continue;
-        };
-        let mut selected = lane
-            .edge_selections
-            .iter()
-            .filter_map(|selection| features_by_native.get(selection.feature_ref.as_str()))
-            .flatten()
-            .copied()
-            .collect::<Vec<_>>();
-        selected.sort_unstable();
-        selected.dedup();
-        let states = &ir.model.configurations[configuration_index].feature_states;
-        let mut features = Vec::with_capacity(selected.len());
-        for index in selected {
-            let mut feature = ir.model.features[index].clone();
-            if let Some(state) = states.get(&feature.id) {
-                apply_configuration_state(&mut feature, state);
-            }
-            features.push(feature);
-        }
-        crate::resolved_features::projections::project_compact_edge_selections_with_ids(
-            &mut features,
-            &feature_ids_by_native,
-            &[],
-            std::slice::from_ref(lane),
-        )?;
-        let states = &mut ir.model.configurations[configuration_index].feature_states;
-        for feature in features {
-            let Some(state) = states.get_mut(&feature.id) else {
-                continue;
-            };
-            state.dependencies = feature.dependencies;
-            state.definition = feature.evaluation.into_parts().0;
-        }
-    }
-
-    Ok(())
-}
-
-/// Resolve topology operands and produced bodies in configuration-local
-/// feature snapshots.
-///
-/// A configuration's states name the bodies of its own partition that the
-/// partition's producer and body-modifier attributes assign to each feature,
-/// as the document features do over every decoded body. A configuration
-/// whose body membership is unresolved gains no produced body.
-pub(crate) fn bind_configuration_topology_selections(
-    ir: &mut cadmpeg_ir::CadIr,
-    histories: &[FeatureHistory],
-    lanes: &[crate::records::FeatureInputLane],
-    face_identities: &[(cadmpeg_ir::ids::FaceId, crate::brep::PersistentFaceIdentity)],
-    outputs: crate::history::bind::FeatureOutputSources<'_>,
-) -> Result<(), cadmpeg_core::CodecError> {
-    let assignments = configuration_lane_assignments(
-        crate::arenas::configurations::slots(&ir.model.configurations),
-        lanes,
-    );
-    for (configuration_index, lane_index) in assignments {
-        let held = ir.model.configurations[configuration_index]
-            .bodies
-            .as_ref()
-            .map(|bodies| bodies.iter().cloned().collect::<HashSet<_>>());
-        let scoped_lanes = &lanes[lane_index..=lane_index];
-        let states = &ir.model.configurations[configuration_index].feature_states;
-        let mut features = copy_configuration_state_features(&ir.model.features, states);
-        if let Some(held) = held {
-            crate::history::bind::derive_feature_outputs(
-                &mut features,
-                histories,
-                outputs,
-                &ir.geometry.faces,
-                &ir.geometry.shells,
-                &ir.geometry.regions,
-                |body| held.contains(body),
-            )?;
-            let topology_selection_inputs = crate::history::selections::TopologySelectionInputs {
-                bodies: &ir.geometry.bodies,
-                faces: &ir.geometry.faces,
-                surfaces: &ir.geometry.surfaces,
-                edges: &ir.geometry.edges,
-                curves: &ir.geometry.curves,
-                lanes: scoped_lanes,
-                face_identities,
-            };
-            crate::history::selections::bind_topology_selections(
-                &mut features,
-                histories,
-                &topology_selection_inputs,
-            )?;
-        }
-        // A legacy offset-plane alias carries a complete support frame. That
-        // frame can bind a unique planar face even when the configuration has
-        // no independently established body membership.
-        crate::resolved_features::projections::project_unbound_offset_plane_faces(
-            &mut features,
-            &ir.geometry.faces,
-            &ir.geometry.surfaces,
-        );
-        let states = &mut ir.model.configurations[configuration_index].feature_states;
-        for feature in features {
-            let Some(state) = states.get_mut(&feature.id) else {
-                continue;
-            };
-            *state = configuration_feature_state(feature).1;
-        }
-    }
-
-    Ok(())
-}
-
-pub(super) fn restore_configuration_tree_node_definitions(
-    features: &mut [cadmpeg_ir::features::Feature],
-    base_features: &[cadmpeg_ir::features::Feature],
-) {
-    let base = configuration_definitions(base_features);
-    for feature in features {
-        if !matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Native { .. })
-        ) {
-            continue;
-        }
-        let Some(FeatureDefinition::Operation(FeatureOperation::TreeNode { role, .. })) =
-            base.get(&feature.id).copied()
-        else {
-            continue;
-        };
-        feature
-            .evaluation
-            .set_definition(FeatureDefinition::Operation(FeatureOperation::TreeNode {
-                role: *role,
-                children: cadmpeg_ir::features::tree::TreeChildren::default(),
-            }));
-    }
 }
 
 /// The frame of the plane that `reference` names among the nodes `base`, with
@@ -894,7 +468,7 @@ fn bind_shared_spatial_sketches(
                     Some((prefix, suffix)) => format!("{prefix}:model:spatial-sketch#{suffix}"),
                     None => id.to_owned(),
                 };
-                cadmpeg_ir::sketches::SpatialSketchId::mint(text).ok()
+                cadmpeg_ir::design::ids::SpatialSketchId::mint(text).ok()
             }
             Role::Sketch(None) => base.get(&node.id).map(|sketch| (*sketch).clone()),
             _ => None,
@@ -910,40 +484,6 @@ pub(crate) struct ConfigurationSketchSources<'a> {
     pub(crate) read: &'a mut DesignRead,
     pub(crate) histories: &'a [FeatureHistory],
     pub(crate) exact: &'a crate::resolved_features::profiles::ExactProfiles,
-}
-
-/// Apply sketch ownership projection to configuration-local feature snapshots,
-/// and return its losses and the relation point decisions of its passes.
-#[cfg(test)]
-pub(crate) fn project_configuration_sketch_states(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    ir: &mut cadmpeg_ir::CadIr,
-    sources: ConfigurationSketchSources<'_>,
-    lanes: &[crate::records::FeatureInputLane],
-    annotations: &mut cadmpeg_ir::Annotations,
-    plane_bindings: &mut crate::resolved_features::compact_reference_planes::PlaneBindings,
-) -> Result<
-    (
-        Vec<cadmpeg_ir::report::loss::LossNote>,
-        crate::resolved_features::relation_geometry::RelationPointNotes,
-    ),
-    cadmpeg_core::CodecError,
-> {
-    sources.read.nodes = crate::test_support::design_read::nodes(&ir.model.features);
-    sources.read.configurations = crate::test_support::design_read::configurations(&ir.model);
-    sources.read.configuration_nodes =
-        crate::test_support::design_read::configuration_nodes(&ir.model);
-    project_configuration_sketch_states_with_cache(
-        ctx,
-        ir,
-        sources,
-        crate::resolved_features::lane_cache::CachedLanes {
-            lanes,
-            context: crate::resolved_features::lane_cache::CachedLaneContext::default(),
-        },
-        annotations,
-        plane_bindings,
-    )
 }
 
 pub(crate) fn project_configuration_sketch_states_with_cache(
@@ -986,9 +526,6 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
         let surfaces = configuration_surface_carriers(ir, bodies);
         let configuration_solid = configuration_solid(ir, bodies);
         let scoped_lanes = &lanes[lane_index..=lane_index];
-        let states = &ir.model.configurations[configuration_index].feature_states;
-        let mut features = copy_configuration_state_features(&ir.model.features, states);
-        inherit_configuration_reference_plane_semantics(ctx, &mut features, &ir.model.features)?;
         let configuration_id = read.configurations[configuration_index].id.clone();
         let mut nodes = read
             .configuration_nodes
@@ -1073,36 +610,10 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
             histories,
             scoped_lanes,
         );
-        let bindings = bind_unique_sketch_feature(&mut nodes, &read.sketches, histories);
+        bind_unique_sketch_feature(&mut nodes, &read.sketches, histories);
         crate::resolved_features::component_paths::project_dissected_sketches(
             &mut nodes, histories,
         );
-        crate::arenas::nodes::bind(&mut features, &nodes);
-        crate::history::bind::bind_sketch_consumers(&mut features, &bindings);
-        crate::resolved_features::component_paths::bind_dissected_consumers(
-            &mut features,
-            &nodes,
-            &read.sketches,
-        );
-        crate::resolved_features::axes::bind_profile_revolution_axes(
-            &mut features,
-            &nodes,
-            histories,
-            scoped_lanes,
-            &read.sketches,
-            &surfaces,
-        );
-        crate::resolved_features::bindings::bind_pattern_inputs(
-            &mut features,
-            histories,
-            scoped_lanes,
-        )?;
-        crate::resolved_features::component_paths::project_adjacent_extrusion_profiles(
-            &mut features,
-            histories,
-            scoped_lanes,
-        );
-        crate::resolved_features::bindings::bind_sweep_profile_inputs(&mut features);
         crate::resolved_features::dimensions::project_dimensioned_sketch_geometry(
             &mut read.sketch_entities,
             &read.sketches,
@@ -1153,58 +664,6 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
             held_handles,
             &mut losses,
         );
-        crate::resolved_features::holes::project_profiled_hole_constructions(
-            ctx,
-            &mut features,
-            &read.sketch_entities,
-            histories,
-            scoped_lanes,
-        )?;
-        crate::resolved_features::holes::project_hole_position_sketches(
-            &mut features,
-            &nodes,
-            &read.sketches,
-            &read.sketch_entities,
-            histories,
-            scoped_lanes,
-        );
-        crate::resolved_features::holes::project_spatial_hole_position_sketches(
-            &mut features,
-            &read.spatial_sketches,
-            &read.spatial_sketch_entities,
-            &surfaces,
-            histories,
-            scoped_lanes,
-        );
-        crate::resolved_features::holes::project_topological_hole_constructions(
-            &mut features,
-            &crate::resolved_features::holes::HoleTopology {
-                surfaces: &surfaces,
-                faces: &ir.geometry.faces,
-                loops: &ir.geometry.loops,
-                coedges: &ir.geometry.coedges,
-                edges: &ir.geometry.edges,
-                vertices: &ir.geometry.vertices,
-                points: &ir.geometry.points,
-            },
-        )?;
-        crate::resolved_features::holes::project_hole_axes_with_cache(
-            ctx,
-            &mut features,
-            &nodes,
-            &read.sketch_entities,
-            &crate::resolved_features::holes::HoleTopology {
-                surfaces: &surfaces,
-                faces: &ir.geometry.faces,
-                loops: &ir.geometry.loops,
-                coedges: &ir.geometry.coedges,
-                edges: &ir.geometry.edges,
-                vertices: &ir.geometry.vertices,
-                points: &ir.geometry.points,
-            },
-            histories,
-            scoped_cached_lanes,
-        )?;
         crate::resolved_features::relation_geometry::project_relation_bindings_with_cache(
             ctx,
             &mut read.sketch_constraints,
@@ -1214,7 +673,7 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
             &parameters,
             scoped_cached_lanes,
         )?;
-        let sweeps = crate::resolved_features::sweeps::sweeps(
+        let sweep_paths = crate::resolved_features::sweeps::sweeps(
             &nodes,
             histories,
             scoped_lanes,
@@ -1225,253 +684,17 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
             },
             &mut losses,
         );
-        crate::resolved_features::sweeps::bind(&mut features, sweeps);
-        crate::history::bind::bind_bound_sketch_profiles(&mut features, &read.sketches);
-        for feature in features {
-            let Some(state) = ir.model.configurations[configuration_index]
-                .feature_states
-                .get_mut(&feature.id)
-            else {
-                continue;
-            };
-            *state = configuration_feature_state(feature).1;
-        }
+        read.configuration_sweep_paths
+            .insert(configuration_id.clone(), sweep_paths);
         read.configuration_nodes.insert(configuration_id, nodes);
-    }
-    let base = configuration_definitions(&ir.model.features);
-    for (configuration_index, configuration) in ir.model.configurations.iter_mut().enumerate() {
-        // A valid configuration lane owns its unresolved slots. The
-        // document definition is a fallback only for an unscoped snapshot.
-        if assignments
-            .iter()
-            .any(|(assigned, _)| *assigned == configuration_index)
-        {
-            continue;
-        }
-        for (feature_id, state) in &mut configuration.feature_states {
-            if let Some(base_definition) = base.get(feature_id).copied() {
-                inherit_configuration_shared_semantics(&mut state.definition, base_definition)?;
-                if let FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-                    reference: Some(DatumPlaneReference::Feature { feature: reference }),
-                    ..
-                }) = &state.definition
-                {
-                    state.dependencies.insert(reference.clone());
-                }
-            }
-        }
     }
 
     Ok((losses, relation_points))
 }
 
-fn inherit_configuration_shared_semantics(
-    definition: &mut FeatureDefinition,
-    base_definition: &FeatureDefinition,
-) -> Result<(), cadmpeg_core::CodecError> {
-    if let (
-        FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane { reference, .. }),
-        FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-            reference: base_reference,
-            ..
-        }),
-    ) = (&mut *definition, base_definition)
-    {
-        if reference.is_none() {
-            *reference = base_reference
-                .as_ref()
-                .map(copy_configuration_plane_reference);
-        } else if let (
-            Some(cadmpeg_ir::features::datums::DatumPlaneReference::Face { face }),
-            Some(cadmpeg_ir::features::datums::DatumPlaneReference::Face { face: base_face }),
-        ) = (reference, base_reference)
-        {
-            let incomplete = match face {
-                cadmpeg_ir::features::selections::FaceSelection::Faces(faces)
-                | cadmpeg_ir::features::selections::FaceSelection::Resolved { faces, .. } => {
-                    faces.is_empty()
-                }
-                cadmpeg_ir::features::selections::FaceSelection::Historical { .. } => false,
-                cadmpeg_ir::features::selections::FaceSelection::Generated { .. } => false,
-                cadmpeg_ir::features::selections::FaceSelection::HistoricalPartial { .. } => true,
-                cadmpeg_ir::features::selections::FaceSelection::Unresolved
-                | cadmpeg_ir::features::selections::FaceSelection::Native(_) => true,
-            };
-            if incomplete {
-                face.clone_from(base_face);
-            }
-        }
-        return Ok(());
-    }
-    inherit_configuration_hole_semantics(definition, base_definition, true)?;
-
-    Ok(())
-}
-
-/// Add to a configuration hole state the dependencies of the document hole on
-/// the sketches its construction's `DissectableChildren` names, which the
-/// state inherits with the construction.
-fn inherit_hole_construction_dependencies(
-    feature: &mut cadmpeg_ir::features::Feature,
-    base: &cadmpeg_ir::features::Feature,
-    base_features: &HashMap<&FeatureId, &cadmpeg_ir::features::Feature>,
-    native_features: &crate::records::HistoryFeatures<'_>,
-) {
-    let Some(children) = base.source_properties.get("DissectableChildren") else {
-        return;
-    };
-    let children = children
-        .split(',')
-        .map(str::trim)
-        .filter(|child| !child.is_empty())
-        .collect::<Vec<_>>();
-    for dependency in &base.dependencies {
-        let Some(record) = base_features
-            .get(dependency)
-            .and_then(|feature| feature.native_ref.as_deref())
-            .and_then(|native_ref| native_features.get(native_ref))
-        else {
-            continue;
-        };
-        if children.iter().any(|child| {
-            *child == record.id
-                || child
-                    .parse::<u32>()
-                    .is_ok_and(|source| record.source_value() == Some(source))
-        }) {
-            feature.dependencies.insert(dependency.clone());
-        }
-    }
-}
-
-fn inherit_configuration_hole_semantics(
-    definition: &mut FeatureDefinition,
-    base_definition: &FeatureDefinition,
-    inherit_placements: bool,
-) -> Result<(), cadmpeg_core::CodecError> {
-    let FeatureDefinition::Operation(FeatureOperation::Hole {
-        profile,
-        profile_filter,
-        face,
-        direction: _,
-        placements,
-        shape,
-        extent,
-        bottom,
-        taper_angle,
-        allow_multi_profile_faces,
-    }) = definition
-    else {
-        return Ok(());
-    };
-    let mut construction = shape.construction().clone();
-    let mut exit_kind = *shape.exit_kind();
-    let mut diameter = shape.diameter();
-    let FeatureDefinition::Operation(FeatureOperation::Hole {
-        profile: base_profile,
-        profile_filter: base_profile_filter,
-        face: base_face,
-        direction: _,
-        placements: base_placements,
-        shape: base_shape,
-        extent: base_extent,
-        bottom: base_bottom,
-        taper_angle: base_taper_angle,
-        allow_multi_profile_faces: base_allow_multi_profile_faces,
-    }) = base_definition
-    else {
-        return Ok(());
-    };
-    let base_construction = base_shape.construction();
-    let base_exit_kind = base_shape.exit_kind();
-    let base_diameter = &base_shape.diameter();
-    let missing_construction = diameter.is_none() && extent.is_none();
-    let missing_face = face
-        .as_ref()
-        .is_none_or(|face| !complete_configuration_face_selection(face));
-    if missing_face {
-        face.clone_from(base_face);
-    }
-    if profile.is_none() {
-        profile.clone_from(base_profile);
-    }
-    if profile_filter.is_none() {
-        profile_filter.clone_from(base_profile_filter);
-    }
-    if inherit_placements && placements.is_none() {
-        if let Some(base_placements) = base_placements {
-            *placements = Some(base_placements.clone());
-        }
-    }
-    match (&mut construction, base_construction) {
-        (
-            cadmpeg_ir::features::holes::HoleConstruction::Form {
-                kind,
-                specification,
-            },
-            cadmpeg_ir::features::holes::HoleConstruction::Form {
-                kind: base_kind,
-                specification: base_specification,
-            },
-        ) => {
-            if missing_construction || kind.is_unresolved() {
-                kind.clone_from(base_kind);
-            }
-            if specification.is_none() {
-                specification.clone_from(base_specification);
-            }
-        }
-        (construction, base_construction)
-            if missing_construction
-                || matches!(
-                    &*construction,
-                    cadmpeg_ir::features::holes::HoleConstruction::Form { kind, .. }
-                        if kind.is_unresolved()
-                ) =>
-        {
-            construction.clone_from(base_construction);
-        }
-        _ => {}
-    }
-    if exit_kind.is_none_or(|kind| kind.is_unresolved()) {
-        exit_kind.clone_from(base_exit_kind);
-    }
-    if diameter.is_none() {
-        diameter.clone_from(base_diameter);
-    }
-    if extent
-        .as_ref()
-        .is_none_or(|extent| matches!(extent, LinearTermination::Unresolved {}))
-    {
-        extent.clone_from(base_extent);
-    }
-    if bottom.is_none() {
-        bottom.clone_from(base_bottom);
-    }
-    if taper_angle.is_none() {
-        taper_angle.clone_from(base_taper_angle);
-    }
-    if allow_multi_profile_faces.is_none() {
-        allow_multi_profile_faces.clone_from(base_allow_multi_profile_faces);
-    }
-    *shape = cadmpeg_ir::features::holes::HoleShape::new(construction, exit_kind, diameter)
-        .map_err(cadmpeg_core::CodecError::malformed)?;
-    Ok(())
-}
-
 type ConfigurationPlaneFrame = (Point3, Vector3, Vector3);
 
 const CONFIGURATION_PLANE_FRAME_TOLERANCE: f64 = 1.0e-8;
-
-fn complete_configuration_face_selection(selection: &FaceSelection) -> bool {
-    match selection {
-        FaceSelection::Faces(faces) | FaceSelection::Resolved { faces, .. } => !faces.is_empty(),
-        FaceSelection::Historical { .. } => true,
-        FaceSelection::Generated { .. } => true,
-        FaceSelection::HistoricalPartial { .. } => false,
-        FaceSelection::Unresolved | FaceSelection::Native(_) => false,
-    }
-}
 
 fn configuration_plane_frame_matches(
     left: ConfigurationPlaneFrame,
@@ -1494,182 +717,6 @@ fn configuration_plane_frame_matches(
     ]
     .into_iter()
     .all(|(left, right)| same(left, right))
-}
-
-fn configuration_reference_plane_frame<'features>(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    reference: &'features DatumPlaneReference,
-    features: &ConfigurationDefinitions<'features>,
-    visiting: &mut HashSet<&'features FeatureId>,
-) -> Result<Option<ConfigurationPlaneFrame>, cadmpeg_core::CodecError> {
-    match reference {
-        DatumPlaneReference::Feature {
-            feature: feature_id,
-        } => {
-            const OPERATION: &str = "resolve SLDPRT configuration datum frame";
-            let _depth = ctx.enter_nested(OPERATION)?;
-            if visiting.contains(feature_id) {
-                return Ok(None);
-            }
-            visiting.insert(feature_id);
-            let Some(definition) = features.get(feature_id).copied() else {
-                visiting.remove(feature_id);
-                return Ok(None);
-            };
-            let frame = match definition {
-                FeatureDefinition::Operation(FeatureOperation::DatumPrincipalPlane { plane }) => {
-                    Some(
-                        crate::resolved_features::compact_reference_planes::principal_sketch_frame(
-                            *plane,
-                        ),
-                    )
-                }
-                FeatureDefinition::Operation(FeatureOperation::DatumPlane { frame }) => {
-                    valid_plane_frame(frame.normal().get(), frame.u_axis().get()).then_some((
-                        frame.origin().get(),
-                        frame.normal().get(),
-                        frame.u_axis().get(),
-                    ))
-                }
-                FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-                    reference: Some(reference),
-                    distance,
-                }) => configuration_reference_plane_frame(ctx, reference, features, visiting)?
-                    .and_then(|(origin, normal, u_axis)| {
-                        let normal_length = normal.norm();
-                        (normal_length.is_finite() && normal_length > f64::EPSILON).then_some((
-                            Point3::new(
-                                origin.x + normal.x * distance.get() / normal_length,
-                                origin.y + normal.y * distance.get() / normal_length,
-                                origin.z + normal.z * distance.get() / normal_length,
-                            ),
-                            normal,
-                            u_axis,
-                        ))
-                    }),
-                _ => None,
-            };
-            visiting.remove(feature_id);
-            Ok(frame)
-        }
-        DatumPlaneReference::ResolvedPlane { frame } => {
-            Ok(
-                valid_plane_frame(frame.normal().get(), frame.u_axis().get()).then_some((
-                    frame.origin().get(),
-                    frame.normal().get(),
-                    frame.u_axis().get(),
-                )),
-            )
-        }
-        DatumPlaneReference::Face { .. } => Ok(None),
-    }
-}
-
-fn copy_configuration_plane_reference(reference: &DatumPlaneReference) -> DatumPlaneReference {
-    match reference {
-        DatumPlaneReference::Feature { feature } => DatumPlaneReference::Feature {
-            feature: feature.clone(),
-        },
-        DatumPlaneReference::Face { face } => DatumPlaneReference::Face { face: face.clone() },
-        DatumPlaneReference::ResolvedPlane { frame } => {
-            DatumPlaneReference::ResolvedPlane { frame: *frame }
-        }
-    }
-}
-
-fn inherit_configuration_reference_plane_definition(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    id: &FeatureId,
-    definition: &mut FeatureDefinition,
-    dependencies: &mut cadmpeg_ir::features::selections::DistinctMembers<FeatureId>,
-    base: &ConfigurationDefinitions<'_>,
-) -> Result<(), cadmpeg_core::CodecError> {
-    let Some(FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-        reference: Some(base_reference),
-        ..
-    })) = base.get(id).copied()
-    else {
-        return Ok(());
-    };
-    let state_frame = match &*definition {
-        FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-            reference: None,
-            ..
-        }) => None,
-        FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-            reference: Some(DatumPlaneReference::ResolvedPlane { frame }),
-            ..
-        }) if valid_plane_frame(frame.normal().get(), frame.u_axis().get()) => Some((
-            frame.origin().get(),
-            frame.normal().get(),
-            frame.u_axis().get(),
-        )),
-        _ => return Ok(()),
-    };
-    let Some(base_frame) =
-        configuration_reference_plane_frame(ctx, base_reference, base, &mut HashSet::new())?
-    else {
-        return Ok(());
-    };
-    if state_frame.is_some_and(|frame| !configuration_plane_frame_matches(frame, base_frame)) {
-        return Ok(());
-    }
-    let replacement = copy_configuration_plane_reference(base_reference);
-    if let DatumPlaneReference::Feature { feature } = &replacement {
-        dependencies.insert(feature.clone());
-    }
-    if let FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane { reference, .. }) =
-        definition
-    {
-        *reference = Some(replacement);
-    }
-    Ok(())
-}
-
-/// Reuse a document datum reference for an omitted or matching resolved frame.
-fn inherit_configuration_reference_plane_semantics(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    features: &mut [cadmpeg_ir::features::Feature],
-    base_features: &[cadmpeg_ir::features::Feature],
-) -> Result<(), cadmpeg_core::CodecError> {
-    let base = configuration_definitions(base_features);
-    for feature in features {
-        let mut result = Ok(());
-        feature.evaluation.edit(|definition, _| {
-            result = inherit_configuration_reference_plane_definition(
-                ctx,
-                &feature.id,
-                definition,
-                &mut feature.dependencies,
-                &base,
-            );
-        });
-        result?;
-    }
-    Ok(())
-}
-
-/// Apply document datum references directly to each matching configuration state.
-pub(crate) fn inherit_configuration_reference_plane_states(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    ir: &mut cadmpeg_ir::CadIr,
-) -> Result<(), cadmpeg_core::CodecError> {
-    let base = configuration_definitions(&ir.model.features);
-    for configuration in &mut ir.model.configurations {
-        for feature in &ir.model.features {
-            let Some(state) = configuration.feature_states.get_mut(&feature.id) else {
-                continue;
-            };
-            inherit_configuration_reference_plane_definition(
-                ctx,
-                &feature.id,
-                &mut state.definition,
-                &mut state.dependencies,
-                &base,
-            )?;
-        }
-    }
-    Ok(())
 }
 
 /// The vertices and edges of `bodies`, or of every body without them.
@@ -1978,41 +1025,6 @@ pub(crate) fn configuration_lane_assignments<'a>(
         }
     }
     result
-}
-
-#[cfg(test)]
-fn configuration_index_for_slot(
-    configurations: &[cadmpeg_ir::features::parameters::DesignConfiguration],
-    slot_index: u32,
-) -> Option<usize> {
-    let mut explicit = configurations
-        .iter()
-        .enumerate()
-        .filter(|(_, configuration)| {
-            configuration
-                .properties
-                .get("id")
-                .and_then(|value| value.parse::<u32>().ok())
-                == Some(slot_index)
-        })
-        .map(|(index, _)| index);
-    if let Some(index) = explicit.next() {
-        return explicit.next().is_none().then_some(index);
-    }
-    let mut fallback = configurations
-        .iter()
-        .enumerate()
-        .filter(|(_, configuration)| {
-            configuration
-                .properties
-                .get("id")
-                .and_then(|value| value.parse::<u32>().ok())
-                .is_none()
-                && configuration.ordinal == slot_index
-        })
-        .map(|(index, _)| index);
-    let index = fallback.next()?;
-    fallback.next().is_none().then_some(index)
 }
 
 pub(crate) fn unresolved_configuration_lanes(

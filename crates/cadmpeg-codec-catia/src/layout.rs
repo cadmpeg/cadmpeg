@@ -1021,3 +1021,29 @@ pub(crate) mod mds_rep_allocation_header {
     /// Offset of `cgm_allocation_end` (`u32`, little-endian). Spec §3.6.
     pub(crate) const CGM_ALLOCATION_END: usize = 28;
 }
+
+/// Byte offsets for the `b2_unbounded_bitmask_plane_header` record.
+///
+/// Spec §6.5. Record length 3 B.
+///
+/// ```text
+/// Three-byte header of an unbounded `b2 03 27` bitmask plane payload.
+/// ```
+pub(crate) mod b2_unbounded_bitmask_plane_header {
+    /// Stated value of `layout` (`u8`). Spec §6.5.
+    pub(crate) const LAYOUT_VALUE: u8 = 8;
+}
+
+/// Byte offsets for the `b2_axis_mask_cylinder_header` record.
+///
+/// Spec §5.11. Record length 25 B.
+///
+/// ```text
+/// Fixed 25-byte prefix of a consolidated `b2 03 28` axis-mask cylinder before variable radial components.
+/// ```
+pub(crate) mod b2_axis_mask_cylinder_header {
+    /// Record length in bytes. Spec §5.11.
+    pub(crate) const LEN: usize = 25;
+    /// Offset of `zero_mask` (`u8`). Spec §5.11.
+    pub(crate) const ZERO_MASK: usize = 24;
+}

@@ -140,7 +140,7 @@ fn plane_envelope_reader_reads_one_envelope() {
         offset: 0,
     }];
     let envelopes = with_surface_ctx(&payload, |ctx| {
-        crate::surface::plane_envelopes_for_rows(ctx, &payload, &rows, &mut Vec::new())
+        crate::surface::plane_envelopes_for_rows(ctx, &payload, &rows, &mut Vec::new(), |_| true)
     })
     .expect("compute the plane envelopes for rows");
     assert_eq!(envelopes.len(), 1);

@@ -74,16 +74,15 @@ fn unknown_class_losses(source: Vec<u8>) -> usize {
         .count()
 }
 
-/// In a compound-file lane, a sketch dimension whose relation class is
-/// refused and outside the point-distance families stays native, and the
-/// decode report charges its loss note.
+/// A sketch dimension whose relation class is refused stays native, and the
+/// decode report charges its loss note for either lane form.
 #[test]
-fn a_refused_sketch_dimension_of_a_compound_lane_reaches_the_decode_report() {
+fn a_refused_sketch_dimension_reaches_the_decode_report() {
     assert_eq!(
         unknown_class_losses(refused_dimension_part(&[0x02, 0x00])),
         1
     );
-    assert_eq!(unknown_class_losses(refused_dimension_part(&[])), 0);
+    assert_eq!(unknown_class_losses(refused_dimension_part(&[])), 1);
 }
 
 /// The stream that holds the feature-input lane of [`token_dimension_part`].

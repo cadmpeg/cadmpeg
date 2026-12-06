@@ -1,14 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+use crate::feature::node::{Node, Nodes};
+use crate::feature::operation::Operations;
 use crate::feature::PmDcFeaturePropertyKind as Kind;
 use crate::record_identity::RecordTypeId;
 use crate::test_support::sheet_metal::{feature, list, property};
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::selections::DistinctMembers;
-use cadmpeg_ir::features::selections::FaceSelection;
-use cadmpeg_ir::features::{Feature, FeatureContent};
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 
 /// An admitted fold record and its properties, with invented indexes.
 struct FoldFixture {
@@ -141,29 +138,16 @@ fn unfold_states_native_face_operands_and_leaves_the_rest_unresolved() {
     let fixture = FoldFixture::new(FoldKind::Unfold);
     let values = fixture.operands(FoldKind::Unfold).expect("admitted unfold");
     let (stationary, bends) = (values.stationary.clone(), values.bends.clone());
-    let Some(FeatureOperation::SheetMetalUnfold { construction }) =
-        operation(FoldKind::Unfold, values).arena()
-    else {
-        panic!("unfold operation");
-    };
-    assert_eq!(
-        construction.stationary,
-        Some(FaceSelection::Native(stationary))
-    );
-    assert_eq!(construction.bends, Some(FaceSelection::Native(bends)));
-    assert_eq!(construction.all_bends, None);
-    assert_eq!(construction.neutral_factor, None);
-    assert_eq!(
+    assert!(matches!(operation(FoldKind::Unfold, values),
+        Operation::Unfold { stationary: actual_stationary, bends: actual_bends }
+            if actual_stationary == stationary && actual_bends == bends));
+    assert!(matches!(
         operation(
             FoldKind::Refold,
             fixture.operands(FoldKind::Unfold).expect("admitted unfold")
-        )
-        .arena(),
-        Some(FeatureOperation::SheetMetalRefold {
-            construction: cadmpeg_ir::features::sheet_metal::SheetMetalRefoldConstruction::default(
-            )
-        })
-    );
+        ),
+        Operation::Refold
+    ));
 }
 
 #[test]
@@ -283,36 +267,25 @@ fn fold_refusal_details_are_pinned() {
     );
 }
 
-fn fold_feature(kind: FoldKind, name: &str, ordinal: u64) -> Feature {
+fn fold_feature(kind: FoldKind, ordinal: u64) -> (Node, Operation) {
     let fixture = FoldFixture::new(kind);
     let values = fixture.operands(kind).expect("admitted fold");
-    Feature {
-        product_definition: None,
-        id: cadmpeg_ir::features::FeatureId::mint(format!("test:design:feature#{name}"))
-            .expect("id"),
-        ordinal,
-        name: None,
-        suppressed: None,
-        dependencies: DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: FeatureContent::default(),
-        evaluation: FeatureEvaluation::from_definition(
-            operation(kind, values).definition().expect("definition"),
-        ),
-        native_ref: Some(fixture.record.id()),
-    }
+    let mut node =
+        Node::feature(&fixture.record.identity, fixture.record.id(), 0, None).expect("node");
+    node.ordinal = ordinal;
+    (node, operation(kind, values))
 }
 
 #[test]
 fn fold_losses_name_retained_controls_the_unresolved_source_and_refusals() {
-    let unfold = fold_feature(FoldKind::Unfold, "unfold", 2);
-    let refold = fold_feature(FoldKind::Refold, "refold", 5);
-    let codes = |feature: &Feature| {
-        super::super::retained_control_losses(crate::test_support::records::read(
-            std::slice::from_ref(feature),
-        ))
+    let unfold = fold_feature(FoldKind::Unfold, 2);
+    let refold = fold_feature(FoldKind::Refold, 5);
+    let codes = |(node, operation): &(Node, Operation)| {
+        let operations = Operations::from([(node.record.clone(), operation.clone())]);
+        super::super::retained_control_losses(Nodes {
+            nodes: std::slice::from_ref(node),
+            operations: &operations,
+        })
         .into_iter()
         .map(|note| json::to_string(&note).expect("note"))
         .collect::<Vec<_>>()
@@ -325,20 +298,16 @@ fn fold_losses_name_retained_controls_the_unresolved_source_and_refusals() {
     assert!(refold_notes[0].contains("feature.sheet-metal-fold-controls-retained"));
     assert!(refold_notes[1].contains("feature.sheet-metal-refold-source-unresolved"));
 
-    let mut native = unfold.clone();
-    native.evaluation = FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-        FeatureOperation::Native {
-            kind: cadmpeg_ir::features::NativeFeatureKind::Other("InventorFeature".into()),
-            parameters: BTreeMap::new(),
-        },
-    ));
-    native.native_ref = Some("inventor:pmdc:feature#native".to_owned());
+    let mut native = unfold.0.clone();
+    native.record = "inventor:pmdc:feature#native".to_owned();
     let mut refusals = Refusals::default();
-    refusals.insert(
-        native.native_ref.clone().expect("source"),
-        FoldRefusal::Bends,
-    );
-    let notes = refusals.losses(crate::test_support::records::read(&[native, unfold]));
+    refusals.insert(native.record.clone(), FoldRefusal::Bends);
+    let operations = Operations::from([(unfold.0.record.clone(), unfold.1)]);
+    let nodes = [native, unfold.0];
+    let notes = refusals.losses(Nodes {
+        nodes: &nodes,
+        operations: &operations,
+    });
     assert_eq!(notes.len(), 1);
     let text = json::to_string(&notes[0]).expect("note");
     assert!(text.contains("feature.sheet-metal-fold-refused"));

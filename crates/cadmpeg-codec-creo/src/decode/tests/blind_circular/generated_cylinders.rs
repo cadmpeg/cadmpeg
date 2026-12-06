@@ -241,6 +241,43 @@ fn bounded_generated_cylinders_define_a_blind_extrusion() {
             expected
         );
 
+        let entry = |entity_id, class, source| crate::feature::entity::FeatureEntityTableEntry {
+            entity_id,
+            payload: crate::feature::entity::entry_payload(class, source, None, None),
+            prefixed: false,
+            offset: 0,
+            end_offset: 0,
+        };
+        scan.features
+            .entity_tables
+            .push(crate::feature::entity::FeatureEntityTable::new(
+                7,
+                79,
+                vec![
+                    entry(31, 204, None),
+                    entry(32, 203, None),
+                    entry(34, 200, Some(4)),
+                    entry(33, 200, None),
+                ],
+                &BTreeSet::new(),
+                0,
+            ));
+        let start = scan.surfaces.rows.remove(0);
+        scan.surfaces.nonvisible_rows.push(start);
+        assert!(generated_bounded_cylinder_extent(
+            &scan,
+            &ir,
+            &crate::decode::source_carriers::SourceUnitCarriers::default(),
+            7,
+            None
+        )
+        .expect("admitted extent")
+        .is_none());
+        scan.surfaces
+            .rows
+            .insert(0, scan.surfaces.nonvisible_rows.pop().expect("start plane"));
+        scan.features.entity_tables.pop();
+
         scan.planes.outlines.push(crate::surface::OutlinePlane {
             surface_id: 31,
             origin: [0.0, 5.0, 0.0],
