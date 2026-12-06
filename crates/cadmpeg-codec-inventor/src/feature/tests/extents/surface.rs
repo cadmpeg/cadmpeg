@@ -404,10 +404,10 @@ fn from_to_over_sketch(
     incomplete: bool,
 ) -> Option<Operation> {
     use crate::sketch::read::{ReadCurve, ReadEntity};
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
     use cadmpeg_ir::design::ops::sketch::PlanarCurve as Curve;
     use cadmpeg_ir::math::Point2;
     use cadmpeg_ir::scalar::{Angle, PositiveLength};
-    use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
     use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
     let members = members.to_vec();
     build_extent_extrusion(
@@ -749,8 +749,8 @@ fn from_to_profile_corners_follow_a_rotated_offset_sketch_frame() {
 fn incomplete_sketches_name_the_sketches_with_an_unprojected_record() {
     use crate::sketch::read::{ReadCurve, ReadEntity};
     use crate::sketch::PmDcSketchEntityKind;
+    use cadmpeg_ir::design::ids::SketchEntityId;
     use cadmpeg_ir::design::ops::sketch::PlanarCurve as Curve;
-    use cadmpeg_ir::sketches::SketchEntityId;
     let polygon = || PmDcSketchEntityKind::Polygon {
         reference: reference(0),
         value: 0,
@@ -774,8 +774,8 @@ fn incomplete_sketches_name_the_sketches_with_an_unprojected_record() {
         crate::sketch::test_entity(test_header(), reference(51), line(), true, segment(), 3),
         crate::sketch::test_entity(test_header(), reference(61), polygon(), false, segment(), 4),
     ];
-    let sketch =
-        cadmpeg_ir::sketches::SketchId::mint("test:design:sketch#1".to_owned()).expect("sketch id");
+    let sketch = cadmpeg_ir::design::ids::SketchId::mint("test:design:sketch#1".to_owned())
+        .expect("sketch id");
     let projected = ReadEntity {
         id: SketchEntityId::mint("test:design:entity#1".to_owned()).expect("entity id"),
         sketch,
