@@ -1321,6 +1321,30 @@ In the first form, reverse byte `0` gives the right-handed turn about the stored
 
 **Need.** Save one boss with a draft of 10° inward and once outward, and one boss up to 2 mm from a face on each side of it. Compare the block of `moEndSpec_c` and the bytes after it, and the faces of the stored solid.
 
+### EV-55. The shortened face support block of a part of swVersion 10000
+
+**Question.** Which two fields does the face form of the in-context support sequence omit in some parts of `swVersion` 10000?
+
+**Known.** A later part writes, after the gap, eight zero bytes, a u32, twelve bytes (zero bytes, i32 `-1`, zero bytes), three i32 `-12345`, four zero bytes, the version u32 and twelve zero bytes, then four f64 (`sldprt.md` §2.3, `moEndSpec_c`). These parts write two i32 `-12345` and eight zero bytes after the version, eight bytes less. In some of them the twelve bytes after the u32 are zero bytes alone. The reader accepts both forms and keeps the u32 and the omitted fields unread.
+
+**Need.** Save a part of `swVersion` 10000 with an extrusion up to a face, and compare the block with the block of a part saved by a later version.
+
+### EV-56. The shortened handle block of a backed-up reference below 11000
+
+**Question.** Which field does the handle block of a sketch reference with a backed-up copy omit in some parts of `swVersion` 10000?
+
+**Known.** The block holds two i32 `-12345`, four zero bytes and the version u32, then sixteen zero bytes in later parts (`sldprt.md` §2.3). These parts write twelve zero bytes, and a non-zero word follows them. The reader accepts the form.
+
+**Need.** Save a part of `swVersion` 10000 with a sketch that references an edge of a face, and compare the block with the block of a part saved by a later version.
+
+### EV-57. The old form of a context component
+
+**Question.** What do the word after the pointers of a `moContextChainComponent_c` and the 25-byte lead of its referenced entity write in some parts of `swVersion` 10000?
+
+**Known.** A later part writes `00 00 04 00 01 00 00 00` (`05` in place of `04` in some) after the two pointers (`sldprt.md` §2, "In-context references"). Some parts of `swVersion` 10000 write a word of 70 or more in place of the 4. These parts write, after the identifier twice and the version, four zero bytes, u32 `1`, seventeen zero bytes and the object of the referenced entity in place, where a later part writes 24 bytes, sixteen `ff` bytes and 20 bytes. The reader keeps the word and the lead unread and reads the object; the bytes that follow the object of a `moVertexRef_c` are not read.
+
+**Need.** Save a part of `swVersion` 10000 with a sketch on a face of an inserted part, once with an edge and once with a vertex converted as the sketch's reference, and compare the component's word and the bytes after the object.
+
 ### EV-47. The number of a chain component
 
 **Question.** What does the little-endian u32 that a `moChainComponent_c` object writes after its pointer to its `moReferenceChain_c` hold?
@@ -1546,6 +1570,25 @@ The other axis-parallel support frames include the frames of those families whos
 **Known.** A `moPMarkRecord_c` head gives the PMARK identifier at offset +0. A feature can hold two records whose heads name distinct PMARK identifiers on the linked main line. The marks of the records follow the main line in stream order (`sldprt.md` §3.4).
 
 **Need.** A part with a hole-wizard hole on a face of a boss extrusion, saved, with the marks of every record of the hole compared to the marks of the main line.
+
+### EV-70. Thin revolve wall placement and end controls
+
+**Question.** Which fields select the wall placement and end treatment of
+`Revolve-Thin` and `Cut-Revolve-Thin`?
+
+**Known.** The input classes are `moRevolutionThin_c` and `moRevCutThin_c`.
+The feature dimensions include angle `D1` and scalars `D3` and `D4`.
+The wall-length reading gives the latter scalars units of metres. A
+`moThinSpec_c` record holds two dimension display pointers, a little-endian
+u32, two little-endian f64 values, eight bytes, a third dimension display
+pointer and twelve zero bytes. The existing design wall form needs a thickness
+and its placement relative to the profile. The decoder retains the native
+operation and its dimensions with `feature.thin-revolve-retained`.
+
+**Need.** Save an additive thin revolve and a thin revolved cut of one open
+profile. Change one wall thickness at a time, then change one-sided,
+symmetric and two-sided placement. Change the end treatment separately.
+Compare the dimensions and `moThinSpec_c` fields after each save.
 
 ## 8. Edited parts
 
