@@ -9,7 +9,76 @@ use crate::solve::missing_edge::MeshFaceBoundaryDomain;
 use cadmpeg_core::decode::{work_units, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::Arc;
+use std::ops::Deref;
+use std::sync::{Arc, OnceLock};
+
+/// A list that stores a single element inline.
+///
+/// Search states clone whole tables of domains and edge candidates whose rows
+/// mostly hold one element. Inline rows make such a clone one allocation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::solve) enum OneOrMany<T> {
+    One(T),
+    Many(Vec<T>),
+}
+
+impl<T> Deref for OneOrMany<T> {
+    type Target = [T];
+
+    fn deref(&self) -> &[T] {
+        match self {
+            Self::One(value) => std::slice::from_ref(value),
+            Self::Many(values) => values,
+        }
+    }
+}
+
+impl<T: Copy> From<Vec<T>> for OneOrMany<T> {
+    fn from(values: Vec<T>) -> Self {
+        match values.as_slice() {
+            [value] => Self::One(*value),
+            _ => Self::Many(values),
+        }
+    }
+}
+
+impl<T: Copy> From<&[T]> for OneOrMany<T> {
+    fn from(values: &[T]) -> Self {
+        match values {
+            [value] => Self::One(*value),
+            _ => Self::Many(values.to_vec()),
+        }
+    }
+}
+
+/// A root domain that arc consistency narrows in place.
+pub(super) trait RetainPoints: Deref<Target = [usize]> {
+    fn retain_points(&mut self, keep: impl FnMut(&usize) -> bool);
+}
+
+impl RetainPoints for Vec<usize> {
+    fn retain_points(&mut self, keep: impl FnMut(&usize) -> bool) {
+        self.retain(keep);
+    }
+}
+
+impl RetainPoints for OneOrMany<usize> {
+    fn retain_points(&mut self, mut keep: impl FnMut(&usize) -> bool) {
+        match self {
+            Self::One(point) => {
+                if !keep(point) {
+                    *self = Self::Many(Vec::new());
+                }
+            }
+            Self::Many(points) => {
+                points.retain(keep);
+                if let [point] = points.as_slice() {
+                    *self = Self::One(*point);
+                }
+            }
+        }
+    }
+}
 
 pub(super) fn enforce_edge_arc_consistency(
     domains: &mut [Vec<usize>],
@@ -83,11 +152,11 @@ pub(super) fn enforce_edge_arc_consistency(
     true
 }
 
-pub(super) fn enforce_edge_arc_consistency_from(
-    domains: &mut [Vec<usize>],
+pub(super) fn enforce_edge_arc_consistency_from<C: Deref<Target = [[usize; 2]]>>(
+    domains: &mut [impl RetainPoints],
     edges: &[[usize; 2]],
     root_edges: &[Vec<usize>],
-    edge_candidates: &[Vec<[usize; 2]>],
+    edge_candidates: &[C],
     initial_edges: &[usize],
     budget: Option<&WorkBudget>,
 ) -> bool {
@@ -111,11 +180,11 @@ pub(super) fn enforce_edge_arc_consistency_from(
         let root = edges[edge][side];
         let other = edges[edge][1 - side];
         let mut other_domain = HashSet::new();
-        for &point in &domains[other] {
+        for &point in domains[other].iter() {
             other_domain.insert(point);
         }
         let before = domains[root].len();
-        domains[root].retain(|point| {
+        domains[root].retain_points(|point| {
             if budget.is_some_and(|budget| !budget.charge_by(work_units(candidates.len()))) {
                 return false;
             }
@@ -203,16 +272,18 @@ pub(super) fn enforce_sparse_endpoint_membership(
 
 #[derive(Clone)]
 pub(in crate::solve) struct MeshCoordinateRootDomains {
-    pub(super) domains: Arc<Vec<Vec<usize>>>,
+    pub(super) domains: Arc<Vec<OneOrMany<usize>>>,
     pub(super) edges: Arc<Vec<[usize; 2]>>,
     pub(super) root_edges: Arc<Vec<Vec<usize>>>,
-    pub(super) edge_candidates: Arc<Vec<Vec<[usize; 2]>>>,
+    pub(super) edge_candidates: Arc<Vec<OneOrMany<[usize; 2]>>>,
+    /// `edge_candidates` as owned rows, built when a caller needs the table.
+    pub(super) edge_candidate_rows: Arc<OnceLock<Vec<Vec<[usize; 2]>>>>,
     pub(super) coverage_matching: Vec<usize>,
     pub(super) point_count: usize,
 }
 
 pub(super) struct RefinedCoordinateDomains {
-    pub(super) domains: Vec<Vec<usize>>,
+    pub(super) domains: Vec<OneOrMany<usize>>,
     pub(super) coverage_matching: Vec<usize>,
 }
 
@@ -231,7 +302,7 @@ pub(in crate::solve) struct MeshImplicitEdgeCandidates {
 #[derive(Clone)]
 pub(super) enum MeshImplicitEdgeCandidateSource {
     Cartesian {
-        domains: Arc<Vec<Vec<usize>>>,
+        domains: Arc<Vec<OneOrMany<usize>>>,
         left_root: usize,
         right_root: usize,
         left_index: usize,
@@ -239,7 +310,7 @@ pub(super) enum MeshImplicitEdgeCandidateSource {
         same_root: bool,
     },
     Required {
-        domains: Arc<Vec<Vec<usize>>>,
+        domains: Arc<Vec<OneOrMany<usize>>>,
         roots: [Option<usize>; 2],
         indexes: [usize; 2],
         required: usize,
@@ -362,9 +433,76 @@ pub(in crate::solve) enum MeshEndpointCandidates<'a> {
     Selected([usize; 2]),
 }
 
+/// The roots whose domain holds each point, in root order, as one flat table.
+struct RootsByPoint {
+    offsets: Vec<usize>,
+    roots: Vec<usize>,
+}
+
+impl RootsByPoint {
+    fn new(
+        ctx: &DecodeContext<'_>,
+        domains: &[OneOrMany<usize>],
+        point_count: usize,
+    ) -> Result<Self, CodecError> {
+        let Some(offset_count) = point_count.checked_add(1) else {
+            return Err(CodecError::malformed("quotient point count overflows"));
+        };
+        let mut offsets = ctx.alloc_filled(offset_count, 0_usize, "catia_quotient_refine_roots")?;
+        for domain in domains {
+            for &point in domain.iter() {
+                offsets[point + 1] += 1;
+            }
+        }
+        for point in 0..point_count {
+            offsets[point + 1] += offsets[point];
+        }
+        let mut roots =
+            ctx.alloc_filled(offsets[point_count], 0_usize, "catia_quotient_refine_roots")?;
+        let mut next = ctx.alloc_filled(offset_count, 0_usize, "catia_quotient_refine_roots")?;
+        next.copy_from_slice(&offsets);
+        for (root, domain) in domains.iter().enumerate() {
+            for &point in domain.iter() {
+                roots[next[point]] = root;
+                next[point] += 1;
+            }
+        }
+        Ok(Self { offsets, roots })
+    }
+
+    fn rows(&self) -> impl Iterator<Item = &[usize]> {
+        self.offsets
+            .windows(2)
+            .map(|range| &self.roots[range[0]..range[1]])
+    }
+
+    fn into_rows(self, ctx: &DecodeContext<'_>) -> Result<Vec<Vec<usize>>, CodecError> {
+        let mut rows = ctx.alloc_filled(
+            self.offsets.len() - 1,
+            Vec::new(),
+            "catia_quotient_refine_roots",
+        )?;
+        for (row, roots) in rows.iter_mut().zip(self.rows()) {
+            row.extend_from_slice(roots);
+        }
+        Ok(rows)
+    }
+}
+
 impl MeshCoordinateRootDomains {
     pub(in crate::solve) fn edge_candidates(&self) -> &[Vec<[usize; 2]>] {
-        &self.edge_candidates
+        self.edge_candidate_rows.get_or_init(|| {
+            self.edge_candidates
+                .iter()
+                .map(|candidates| candidates.to_vec())
+                .collect()
+        })
+    }
+
+    pub(in crate::solve) fn edge_candidate(&self, edge: usize) -> Option<&[[usize; 2]]> {
+        self.edge_candidates
+            .get(edge)
+            .map(|candidates| &**candidates)
     }
 
     pub(in crate::solve) fn supports_edge_candidate(&self, edge: usize, pair: [usize; 2]) -> bool {
@@ -392,7 +530,7 @@ impl MeshCoordinateRootDomains {
             return Some(points);
         }
         let &[left, right] = self.edges.get(edge)?;
-        let mut points = self.domains[left].clone();
+        let mut points = self.domains[left].to_vec();
         if right != left {
             points.extend_from_slice(&self.domains[right]);
             points.sort_unstable_by(Ord::cmp);
@@ -527,8 +665,8 @@ impl MeshCoordinateRootDomains {
     pub(super) fn refine_domains(
         &self,
         ctx: &DecodeContext<'_>,
-        mut domains: Vec<Vec<usize>>,
-        edge_candidates: &[Vec<[usize; 2]>],
+        mut domains: Vec<OneOrMany<usize>>,
+        edge_candidates: &[OneOrMany<[usize; 2]>],
         initial_edges: &[usize],
         mut propagate_all_different: bool,
         budget: Option<&WorkBudget>,
@@ -551,16 +689,10 @@ impl MeshCoordinateRootDomains {
             ) {
                 return Ok(None);
             }
-            let mut roots_by_point =
-                ctx.alloc_filled(self.point_count, Vec::new(), "catia_quotient_refine_roots")?;
-            for (root, domain) in domains.iter().enumerate() {
-                for &point in domain {
-                    roots_by_point[point].push(root);
-                }
-            }
+            let roots_by_point = RootsByPoint::new(ctx, &domains, self.point_count)?;
             let repaired_matching = repair_distinct_domain_matching_with_budget(
                 ctx,
-                roots_by_point.iter().map(Vec::as_slice),
+                roots_by_point.rows(),
                 domains.len(),
                 &coverage_matching,
                 budget,
@@ -576,6 +708,7 @@ impl MeshCoordinateRootDomains {
                     coverage_matching,
                 }));
             }
+            let mut roots_by_point = roots_by_point.into_rows(ctx)?;
             let mut changed_roots = Vec::new();
             for (root, (domain, before)) in domains.iter().zip(domain_lengths).enumerate() {
                 if domain.len() != before {
@@ -607,7 +740,7 @@ impl MeshCoordinateRootDomains {
                         continue;
                     }
                     reached_roots[root] = true;
-                    for &point in &domains[root] {
+                    for &point in domains[root].iter() {
                         if reached_points[point] {
                             continue;
                         }
@@ -663,7 +796,7 @@ impl MeshCoordinateRootDomains {
             let mut affected_roots = Vec::new();
             for (root, domain) in domains.iter_mut().enumerate() {
                 let before = domain.len();
-                domain.retain(|point| roots_by_point[*point].binary_search(&root).is_ok());
+                domain.retain_points(|point| roots_by_point[*point].binary_search(&root).is_ok());
                 if domain.is_empty() {
                     return Ok(None);
                 }
@@ -698,7 +831,7 @@ impl MeshCoordinateRootDomains {
         let Some(candidates) = self.edge_candidates.get(edge) else {
             return Ok(None);
         };
-        if candidates.as_slice() == [pair] {
+        if **candidates == [pair] {
             return Ok(Some(self.clone()));
         }
         if !candidates.is_empty() && !candidates.contains(&pair) {
@@ -708,7 +841,7 @@ impl MeshCoordinateRootDomains {
             return Ok(None);
         }
         let mut edge_candidates = self.edge_candidates.as_ref().clone();
-        edge_candidates[edge] = vec![pair];
+        edge_candidates[edge] = OneOrMany::One(pair);
         let Some(RefinedCoordinateDomains {
             domains,
             coverage_matching,
@@ -728,6 +861,7 @@ impl MeshCoordinateRootDomains {
             edges: Arc::clone(&self.edges),
             root_edges: Arc::clone(&self.root_edges),
             edge_candidates: Arc::new(edge_candidates),
+            edge_candidate_rows: Arc::default(),
             coverage_matching,
             point_count: self.point_count,
         }))
@@ -748,20 +882,24 @@ impl MeshCoordinateRootDomains {
             .zip(self.edge_candidates.iter())
             .enumerate()
         {
-            if current != base {
+            if current.as_slice() != &**base {
                 changed.push(edge);
             }
         }
         if changed.is_empty() {
             return Ok(Some(self.clone()));
         }
+        let edge_candidates: Vec<OneOrMany<[usize; 2]>> = edge_candidates
+            .iter()
+            .map(|candidates| OneOrMany::from(candidates.as_slice()))
+            .collect();
         let Some(RefinedCoordinateDomains {
             domains,
             coverage_matching,
         }) = self.refine_domains(
             ctx,
             self.domains.to_vec(),
-            edge_candidates,
+            &edge_candidates,
             &changed,
             false,
             budget,
@@ -773,11 +911,17 @@ impl MeshCoordinateRootDomains {
             domains: Arc::new(domains),
             edges: Arc::clone(&self.edges),
             root_edges: Arc::clone(&self.root_edges),
-            edge_candidates: Arc::new(edge_candidates.to_vec()),
+            edge_candidates: Arc::new(edge_candidates),
+            edge_candidate_rows: Arc::default(),
             coverage_matching,
             point_count: self.point_count,
         }))
     }
+}
+
+#[cfg(test)]
+fn rows<T: Copy>(rows: Vec<Vec<T>>) -> Arc<Vec<OneOrMany<T>>> {
+    Arc::new(rows.into_iter().map(OneOrMany::from).collect())
 }
 
 #[test]
@@ -836,10 +980,11 @@ fn candidate_refinement_refuses_a_missing_coverage_matching() {
     use cadmpeg_core::decode::DecodeArena;
     use cadmpeg_core::decode::DecodePolicy;
     let domains = MeshCoordinateRootDomains {
-        domains: Arc::new(vec![vec![0, 1], vec![1, 2], vec![0, 2]]),
+        domains: rows(vec![vec![0, 1], vec![1, 2], vec![0, 2]]),
         edges: Arc::new(vec![[0, 1], [1, 2]]),
         root_edges: Arc::new(vec![vec![0], vec![0, 1], vec![1]]),
-        edge_candidates: Arc::new(vec![vec![[0, 1], [1, 2]], vec![[1, 2], [0, 2]]]),
+        edge_candidates: rows(vec![vec![[0, 1], [1, 2]], vec![[1, 2], [0, 2]]]),
+        edge_candidate_rows: Arc::default(),
         coverage_matching: Vec::new(),
         point_count: 3,
     };
@@ -857,10 +1002,11 @@ fn candidate_refinement_refuses_a_missing_coverage_matching() {
 #[test]
 fn all_different_refinement_narrows_the_third_root_to_point_two() {
     let domains = MeshCoordinateRootDomains {
-        domains: Arc::new(vec![vec![0, 1], vec![0, 1], vec![0, 1, 2]]),
+        domains: rows(vec![vec![0, 1], vec![0, 1], vec![0, 1, 2]]),
         edges: Arc::new(vec![[0, 2]]),
         root_edges: Arc::new(vec![vec![0], vec![], vec![0]]),
-        edge_candidates: Arc::new(vec![vec![[0, 1], [0, 2], [1, 2]]]),
+        edge_candidates: rows(vec![vec![[0, 1], [0, 2], [1, 2]]]),
+        edge_candidate_rows: Arc::default(),
         coverage_matching: vec![0, 1, 2],
         point_count: 3,
     };
@@ -877,22 +1023,22 @@ fn all_different_refinement_narrows_the_third_root_to_point_two() {
     let service = crate::test_support::with_service_context(run)
         .expect("refine domains")
         .expect("Hall refinement is feasible");
-    assert_eq!(service.domains[2], vec![2]);
+    assert_eq!(*service.domains[2], [2]);
 }
 
 #[test]
 fn candidate_refinement_keeps_domains_and_selects_an_edge_arc() {
     let domains = MeshCoordinateRootDomains {
-        domains: Arc::new(vec![vec![0], vec![1]]),
+        domains: rows(vec![vec![0], vec![1]]),
         edges: Arc::new(vec![[0, 1]]),
         root_edges: Arc::new(vec![vec![0], vec![0]]),
-        edge_candidates: Arc::new(vec![vec![[0, 1], [1, 0]]]),
+        edge_candidates: rows(vec![vec![[0, 1], [1, 0]]]),
+        edge_candidate_rows: Arc::default(),
         coverage_matching: vec![0, 1],
         point_count: 2,
     };
-    let unchanged = |ctx: &DecodeContext<'_>| {
-        domains.refine_candidates(ctx, domains.edge_candidates.as_ref(), None)
-    };
+    let unchanged =
+        |ctx: &DecodeContext<'_>| domains.refine_candidates(ctx, domains.edge_candidates(), None);
     assert!(crate::test_support::with_service_context(unchanged)
         .expect("refine the candidates")
         .is_some());

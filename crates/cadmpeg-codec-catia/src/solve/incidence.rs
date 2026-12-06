@@ -2097,9 +2097,8 @@ impl IncidenceComponentSearch<'_, '_> {
             return Ok(Some(Arc::clone(domains)));
         }
         if domains
-            .edge_candidates()
-            .get(edge)
-            .is_some_and(|candidates| candidates.as_slice() == [pair])
+            .edge_candidate(edge)
+            .is_some_and(|candidates| candidates == [pair])
         {
             return Ok(Some(Arc::clone(domains)));
         }
