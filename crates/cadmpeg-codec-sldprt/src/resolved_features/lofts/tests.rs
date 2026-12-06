@@ -483,3 +483,52 @@ fn the_last_guide_curve_ends_with_the_component_reference_suffix() {
     assert_eq!(sections(&read), Ok(named(&["a", "b"])));
     assert_eq!(guides(&read), Err(GUIDES_UNREADABLE));
 }
+
+#[test]
+fn a_loft_name_found_by_display_name_states_the_loft_object() {
+    for (object, read) in [(Some(50), false), (None, true)] {
+        let mut lane = lane("lane#7", &Record::sections(&[11, 12]), 0, &[]);
+        lane.names[0].object_id = object.and_then(ObjectId::from_value);
+        let operands = read_lanes(&[history()], &[lane]);
+        let expected = if read {
+            Ok(named(&["a", "b"]))
+        } else {
+            Err(UNREADABLE)
+        };
+        assert_eq!(sections(&operands), expected);
+    }
+}
+
+#[test]
+fn every_counted_section_operand_must_read() {
+    let record = Record {
+        wide_count: Some(3),
+        ..Record::sections(&[11, 12])
+    };
+    let mut lane = lane("lane#7", &record, 0, &[]);
+    lane.native_payload[44..46].copy_from_slice(&3u16.to_le_bytes());
+    assert_eq!(
+        sections(&read_lanes(&[history()], &[lane])),
+        Err(UNREADABLE)
+    );
+}
+
+#[test]
+fn the_first_guide_curve_follows_its_count() {
+    let record = Record::sections(&[11, 12]).guide_forms(1, &[Guide::AfterGap]);
+    assert_eq!(guides(&read(&record, &[])), Err(GUIDES_UNREADABLE));
+}
+
+#[test]
+fn a_section_shaped_operand_without_the_counts_does_not_end_the_search() {
+    let mut stray = Vec::new();
+    section(&mut stray, 13, Tail::Loft);
+    let pad = u64::try_from(stray.len() + 20).unwrap();
+    let mut lane = lane("lane#7", &Record::sections(&[11, 12]), pad, &[]);
+    lane.names[0].offset = 0;
+    lane.native_payload[20..20 + stray.len()].copy_from_slice(&stray);
+    assert_eq!(
+        sections(&read_lanes(&[history()], &[lane])),
+        Ok(named(&["a", "b"]))
+    );
+}

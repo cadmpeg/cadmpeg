@@ -224,15 +224,16 @@ pub(crate) enum SldprtLossCode {
     FeatureSweepPathHeaderAssumed,
     /// A generated solid sweep uses the Merge reading of its Boolean operation.
     FeatureSweepMergeAssumed,
-    /// A loft keeps sections unread: its section records are unreadable or its
-    /// configurations disagree on them, or a section names no unique preceding
-    /// sketch of the design.
+    /// A loft keeps sections unread: the loft record has no object identifier,
+    /// its section records are unreadable or its configurations disagree on
+    /// them, or a section names no unique preceding sketch of the design.
     FeatureLoftSectionsUnresolved,
     /// A loft with three or more sections takes their stored order as the
     /// section order.
     FeatureLoftSectionOrderAssumed,
-    /// A loft keeps no guide curves: its section or guide-curve records are
-    /// unreadable or its configurations disagree on them.
+    /// A loft keeps no guide curves: the loft record has no object identifier,
+    /// its section or guide-curve records are unreadable, or its
+    /// configurations disagree on them.
     FeatureLoftGuidesUnresolved,
     /// Extrusion keeps the travel its solid shows against the reversal flag its
     /// record states.

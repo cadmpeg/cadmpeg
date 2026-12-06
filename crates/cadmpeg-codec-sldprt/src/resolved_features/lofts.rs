@@ -89,9 +89,10 @@ fn guide_count(payload: &[u8], count: usize) -> Option<usize> {
     Some(declared)
 }
 
-/// The operands of the loft whose name record is at `start`. A section
-/// operand lies before `bound`; the object ends at the first name record
-/// after its first section operand, `next_name`.
+/// The operands of the loft whose name record is at `start`: those of the
+/// first section-shaped operand before `bound` that the two section counts
+/// precede. The object ends at the first name record after that operand,
+/// `next_name`.
 fn read_operands(
     payload: &[u8],
     start: usize,
@@ -99,8 +100,17 @@ fn read_operands(
     next_name: impl Fn(usize) -> usize,
 ) -> Option<Operands> {
     let scoped = payload.get(..bound.min(payload.len()))?;
-    let first = (start.checked_add(SECTION_COUNT)?..scoped.len())
-        .find(|&at| section_at(scoped, at).is_some())?;
+    (start.checked_add(SECTION_COUNT)?..scoped.len())
+        .filter(|&at| section_at(scoped, at).is_some())
+        .find_map(|first| operands_at(scoped, first, &next_name))
+}
+
+/// The operands whose first section operand is at `first`.
+fn operands_at(
+    scoped: &[u8],
+    first: usize,
+    next_name: impl Fn(usize) -> usize,
+) -> Option<Operands> {
     let payload = scoped.get(..next_name(first).min(scoped.len()))?;
     let count = View::u16_le_at(payload, first - COUNT)?;
     if count < MIN_SECTIONS || View::u32_le_at(payload, first - SECTION_COUNT)? != u32::from(count)
@@ -164,6 +174,11 @@ fn consensus(
         }
         let reading = names
             .of(feature)
+            .filter(|name| {
+                name.object_id
+                    .and_then(ObjectId::value)
+                    .is_none_or(|id| id == source)
+            })
             .and_then(|name| usize::try_from(name.offset).ok())
             .and_then(|start| {
                 let bound = next_name(lane, start, |id| {
