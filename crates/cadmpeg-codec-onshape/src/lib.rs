@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 #![cfg_attr(test, allow(clippy::indexing_slicing))]
-//! Decode offline Onshape bundles into CADIR.
+//! Read-only decoder for offline Onshape bundles (`.onshape-bundle` v1) into
+//! [`cadmpeg_ir::CadIr`].
+//!
+//! [`OnshapeCodec`] reads the bundle manifest, Part Studio or Assembly JSON
+//! snapshots (features, sketches, parameters, rollback topology, mates), and
+//! delegates the embedded STEP export to a caller-supplied STEP decoder sharing
+//! the same [`cadmpeg_core::decode::DecodeContext`].
 //!
 //! <!-- generated: capability onshape -->
 //! Support: L4 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#onshape-bundle)).

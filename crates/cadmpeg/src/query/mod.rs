@@ -62,17 +62,15 @@ pub(crate) enum QueryView {
     ///
     /// `query schema types ARENA` prints what this binary's IR types allow — every
     /// field of an arena's element type, which fields are optional, and
-    /// every variant of a tagged union (`FaceSelection`'s `value` is
-    /// absent, a string, an array, or an object depending on `kind`; the
-    /// discriminator of a feature's `definition` is
-    /// `.definition.definition`). Bare `query schema` lists every
+    /// every variant of a tagged union; the discriminator of a feature's
+    /// operation is `.definition.operation.kind`. Bare `query schema` lists every
     /// `<home>.<arena>` and its element type; `sidecar` prints the
     /// `<stem>.fidelity.json` decode-sidecar shape.
     ///
     /// Native arena records are per-document. `query schema file FILE ARENA`
     /// infers each dotted path's presence, JSON type, an example, and a
     /// `relation` column (`id` / `ref` / `refs`) from the records
-    /// (`layout_prefix  435/710  array`). Unknown arena names
+    /// (`name  3/4  string`). Unknown arena names
     /// list every addressable arena and its entry count. Which arenas a
     /// given document actually has also comes from `query counts FILE`.
     Schema(SchemaArgs),
@@ -114,8 +112,8 @@ pub(crate) enum QueryView {
     /// Validates the sidecar before listing or extracting anything.
     ///
     /// The bare view lists `retained_records` as a table (stream, offset,
-    /// bytes, whether the bytes are retained, id) with annotation counts
-    /// on standard error. `--stream NAME` reassembles that stream's
+    /// bytes, whether the bytes are retained, untyped classes, id) with
+    /// annotation counts on standard error. `--stream NAME` reassembles that stream's
     /// retained bytes byte-exactly into `-o FILE` (or stdout with
     /// `--binary-stdout`) — replacing the
     /// `jq '.fidelity.retained_records[].data' | base64 -d` pipeline.

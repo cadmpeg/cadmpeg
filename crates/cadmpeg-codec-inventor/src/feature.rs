@@ -155,7 +155,7 @@ const CHAMFER_TYPE: [u8; 16] = [
 const FILLET_EDGE_SELECTION_TYPE: [u8; 16] = [
     0x4a, 0x37, 0x49, 0x49, 0xd2, 0x11, 0x00, 0x1d, 0x00, 0x08, 0x3b, 0xab, 0x1b, 0x14, 0xdc, 0x09,
 ];
-const RECTANGULAR_PATTERN_FEATURE_TYPE: [u8; 16] = [
+pub(crate) const RECTANGULAR_PATTERN_FEATURE_TYPE: [u8; 16] = [
     0x44, 0x32, 0x67, 0x20, 0xd2, 0x11, 0xc5, 0x1d, 0x60, 0x00, 0x2a, 0xab, 0x01, 0xf3, 0x1b, 0xb0,
 ];
 pub(crate) const MIRROR_FEATURE_TYPE: [u8; 16] = [
@@ -3705,7 +3705,7 @@ fn charged_result(
 
 const EXTENT_DISTANCE: u16 = 1;
 const EXTENT_SYMMETRIC_DISTANCE: u16 = 2;
-const EXTENT_THROUGH_NEXT: u16 = 4;
+const EXTENT_TO_NEXT: u16 = 4;
 const EXTENT_THROUGH_ALL: u16 = 5;
 const EXTENT_FROM_TO: u16 = 6;
 const EXTENT_TO: u16 = 7;
@@ -3716,6 +3716,9 @@ struct ExtrusionSideSlots {
     length: usize,
     taper: usize,
     point: Option<usize>,
+    /// The body-selection slot that holds a To Next terminator. The second
+    /// side has none that a stored file settles.
+    terminator: Option<usize>,
 }
 
 impl ExtrusionSideSlots {
@@ -3723,12 +3726,60 @@ impl ExtrusionSideSlots {
         length: 4,
         taper: 5,
         point: Some(25),
+        terminator: Some(24),
     };
     const SECOND: Self = Self {
         length: 27,
         taper: 28,
         point: None,
+        terminator: None,
     };
+}
+
+/// A To Next side ends on the first face along the travel only where its
+/// terminator slot is null or selects the bodies the feature acts on. A
+/// terminator on another body, a selection that does not read, and a side
+/// with no terminator slot keep the termination unresolved.
+fn to_next_termination(
+    source: &PmDcFeature,
+    index: &ProjectionIndex<'_>,
+    slots: ExtrusionSideSlots,
+) -> Option<Termination> {
+    let Some(slot) = slots.terminator else {
+        return Some(Termination::Unread);
+    };
+    if source.properties.references().get(slot)?.index() == 0 {
+        return Some(Termination::ToFirst);
+    }
+    let terminator = references(
+        source,
+        slot,
+        PmDcFeatureReferenceFamily::BodySelection,
+        index,
+    );
+    let result = references(
+        source,
+        26,
+        PmDcFeatureReferenceFamily::ObjectCollection,
+        index,
+    );
+    let own = match (terminator, result) {
+        (Some(terminator), Some(result)) => {
+            !terminator.references().is_empty()
+                && terminator.references().iter().all(|body| {
+                    result
+                        .references()
+                        .iter()
+                        .any(|member| member.index() == body.index())
+                })
+        }
+        _ => false,
+    };
+    Some(if own {
+        Termination::ToFirst
+    } else {
+        Termination::Unread
+    })
 }
 
 fn extrusion_side(
@@ -3753,7 +3804,7 @@ fn extrusion_side(
                 .ok()?,
             ))
         }
-        EXTENT_THROUGH_NEXT => Termination::ThroughNext,
+        EXTENT_TO_NEXT => to_next_termination(source, index, slots)?,
         EXTENT_THROUGH_ALL => Termination::ThroughAll,
         EXTENT_TO if side_has_point(source, slots) => {
             extrusion::work_point_plane(source, label, index, direction)?
