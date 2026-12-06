@@ -100,6 +100,8 @@ pub(crate) mod hops;
 
 pub(crate) mod lane_cache;
 
+pub(crate) mod lofts;
+
 pub(crate) mod markers;
 
 pub(crate) mod names;
