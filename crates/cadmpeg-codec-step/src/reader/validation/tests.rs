@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! STEP geometric validation-property tests.
 
-#![allow(clippy::unwrap_used)]
 #![allow(clippy::default_trait_access)]
 
 use std::io::Cursor;
@@ -54,9 +53,8 @@ fn scalar(value: f64) -> cadmpeg_ir::scalar::FiniteReal {
     cadmpeg_ir::scalar::FiniteReal::new(value).unwrap()
 }
 
-fn point(x: f64, y: f64, z: f64) -> cadmpeg_ir::features::geometry::FinitePoint3 {
-    cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(x, y, z))
-        .unwrap()
+fn point(x: f64, y: f64, z: f64) -> cadmpeg_ir::units::FinitePoint3 {
+    cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(x, y, z)).unwrap()
 }
 
 /// The error text of each `record.undecoded` loss, sorted.
@@ -116,8 +114,7 @@ fn complex_validation_measure_carrier_is_decoded() {
         }]
     );
     assert!(unsupported_items(&result).is_empty());
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 

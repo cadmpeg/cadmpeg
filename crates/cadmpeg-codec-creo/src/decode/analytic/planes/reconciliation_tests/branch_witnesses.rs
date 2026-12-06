@@ -54,16 +54,14 @@ fn fc05_witness_scan() -> crate::container::ContainerScan<'static> {
         crate::reference::ReferenceCircle::try_new(
             7,
             crate::reference::ReferenceCircleCenter::Stored(
-                cadmpeg_ir::features::geometry::FinitePoint3::new([1.0, 0.0, 0.5].into())
+                cadmpeg_ir::units::FinitePoint3::new([1.0, 0.0, 0.5].into())
                     .expect("finite center"),
             ),
             cadmpeg_ir::scalar::PositiveLength::new(1.0).expect("positive radius"),
             cadmpeg_ir::units::UnitVector3::Y_AXIS,
             [
-                cadmpeg_ir::features::geometry::FinitePoint3::new([2.0, 0.0, 0.5].into())
-                    .expect("finite start"),
-                cadmpeg_ir::features::geometry::FinitePoint3::new([1.0, 0.0, 1.5].into())
-                    .expect("finite end"),
+                cadmpeg_ir::units::FinitePoint3::new([2.0, 0.0, 0.5].into()).expect("finite start"),
+                cadmpeg_ir::units::FinitePoint3::new([1.0, 0.0, 1.5].into()).expect("finite end"),
             ],
             8,
         )
@@ -166,7 +164,6 @@ fn resolved_adjacent_plane_selects_the_bound_reference_circle() {
             .expect("plane"),
         )),
         source_object: None,
-        native_ref: None,
     });
     let legacy = CylinderEquation {
         origin: [0.0, 0.0, 0.0],

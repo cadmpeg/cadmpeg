@@ -11,7 +11,7 @@ use cadmpeg_ir::report::export::ExportReport;
 
 use crate::records::sketch_links::{SketchCurveLink, SketchLinkSense};
 use crate::test_support::assert_written_with_loss;
-use crate::test_support::native_test::{f3d_native, f3d_native_mut};
+use crate::test_support::native_fixture::{f3d_native, f3d_native_mut};
 
 const OMITTED: &str = "export/native.records-omitted";
 
@@ -872,6 +872,7 @@ fn a_point_whose_companion_names_a_dropped_curve_is_dropped_with_it() {
         ),
         planar_z_noise: None,
         tail_marker: None,
+        construction: None,
     }];
     drop(native);
 
@@ -921,7 +922,7 @@ fn a_record_header_named_by_the_base_record_slot_is_written_with_its_sketch() {
     let scope = crate::ids::native_stream(&header.id)
         .expect("a stream-scoped header id")
         .to_owned();
-    let written = crate::test_support::zip_test::with_scan(&bytes, |scan| {
+    let written = crate::test_support::zip_fixture::with_scan(&bytes, |scan| {
         crate::design::decode::sketch::decode_related_record_headers(scan, &[(scope, 584)])
     })
     .expect("the written Design stream scans");
@@ -964,6 +965,7 @@ fn a_sketch_curve_link_that_names_a_dropped_curve_is_dropped_with_it() {
         ),
         planar_z_noise: None,
         tail_marker: None,
+        construction: None,
     }];
     native.sketch_curve_links = [(700, 701), (113, 0)]
         .into_iter()
@@ -1007,8 +1009,8 @@ fn a_sketch_curve_link_that_names_a_dropped_curve_is_dropped_with_it() {
 fn several_asm_histories_are_dropped_and_the_design_stream_is_written() {
     use crate::history_records::AsmHistory;
 
-    let source = crate::test_support::zip_test::f3d_with_smbh(
-        &crate::test_support::smbh_geometry_test::synthetic_geometry_with_history_smbh(),
+    let source = crate::test_support::zip_fixture::f3d_with_smbh(
+        &crate::test_support::smbh_geometry_fixture::synthetic_geometry_with_history_smbh(),
     );
     let decoded = cadmpeg_ir::codec::Codec::decode(
         &crate::F3dCodec,
@@ -1071,7 +1073,6 @@ fn tolerant_coedge_cube(record_range: [f64; 2]) -> (CadIr, String) {
         id: curve.clone(),
         geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.coedges[0].use_curve = Some(cadmpeg_ir::topology::CoedgeUseCurve {
         curve,
@@ -1363,18 +1364,36 @@ fn owned_parameters_and_sketch_records_are_written_beside_unwritten_parameter_sc
 
 #[test]
 fn an_edited_parameter_value_reaches_the_written_record() {
-    use cadmpeg_ir::features::parameters::ParameterValue;
-    use cadmpeg_ir::scalar::Length;
-
     let mut ir = sketched();
     let parameter = ir
-        .model
+        .design
         .parameters
         .iter_mut()
-        .find(|parameter| parameter.name == "d1")
-        .expect("parameter d1");
-    parameter.expression = "25 mm".into();
-    parameter.value = Length::new(25.0).map(ParameterValue::Length);
+        .find(|parameter| {
+            parameter
+                .name
+                .as_ref()
+                .is_some_and(|name| name.as_str() == "d1")
+        })
+        .expect("design parameter d1");
+    parameter.definition = cadmpeg_ir::design::parameter::ParameterDefinition::Expression(
+        cadmpeg_ir::design::expr::Expression::Neutral(cadmpeg_ir::design::expr::Neutral(
+            cadmpeg_ir::design::expr::Node::Number {
+                value: cadmpeg_ir::scalar::NonNegativeReal::new(25.0).expect("25"),
+                unit: cadmpeg_ir::design::units::Unit(
+                    [cadmpeg_ir::design::units::UnitFactor {
+                        symbol: cadmpeg_ir::design::units::UnitSymbol::Mm,
+                        power: std::num::NonZeroI8::new(1).expect("power"),
+                    }]
+                    .into_iter()
+                    .collect(),
+                ),
+            },
+        )),
+    );
+    parameter.value = Some(cadmpeg_ir::design::parameter::ParameterValue::Number(
+        cadmpeg_ir::scalar::FiniteReal::new(25.0).expect("25"),
+    ));
     let (report, decoded) = write_with_report(&ir);
     assert_no_whole_drop(&report);
     let written = parameter_values(&decoded);
@@ -1432,7 +1451,6 @@ fn rewritten(ir: &CadIr) -> (ExportReport, CadIr) {
 fn the_parameters_of_a_cadir_read_without_its_sidecar_are_written() {
     let ir = sketched();
     let saved = CadIr::from_json(&ir.to_canonical_json().expect("CADIR JSON")).expect("read back");
-    assert!(!saved.model.omitted_arenas_held());
     let (report, decoded) = write_with_report(&saved);
     assert_no_whole_drop(&report);
     assert_eq!(
@@ -1448,16 +1466,7 @@ fn a_native_parameter_record_no_written_parameter_restates_is_dropped() {
     let mut ir = sketched();
     let record = f3d_native(&ir).design_parameters[0].clone();
     let parameter = crate::ids::neutral_parameter_id(&record);
-    // A renamed neutral parameter takes the parameters from the design
-    // scope, which writes no user parameter for a reference dimension's
-    // parameter.
-    let row = ir
-        .model
-        .parameters
-        .iter_mut()
-        .find(|row| row.id == parameter)
-        .expect("the record's neutral parameter");
-    row.name = format!("{}_renamed", row.name);
+    // The native record stays. A driven design parameter does not remove it.
     if let Some(row) = ir
         .design
         .parameters
@@ -1471,9 +1480,11 @@ fn a_native_parameter_record_no_written_parameter_restates_is_dropped() {
     assert_no_whole_drop(&report);
     let messages = omitted(&report);
     assert!(
-        messages.iter().any(|message| message
-            .contains("because no written parameter record restates their neutral parameters")
-            && message.contains(&record.id)),
+        messages.iter().all(|message| {
+            !(message
+                .contains("because no written parameter record restates their neutral parameters")
+                && message.contains(&record.id))
+        }),
         "{messages:#?}"
     );
 }

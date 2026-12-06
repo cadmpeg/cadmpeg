@@ -15,6 +15,7 @@
 
 use super::{SKETCH_ANGLE_TOLERANCE, SKETCH_MARKER};
 use crate::brep::graph::LINEAR_RESOLUTION_MM;
+use crate::design_read::sketches::{SketchGeometry, SketchGeometryDefinition};
 use crate::layout::{
     sketch_arc_record as arc, sketch_arc_record_legacy as legacy_arc, sketch_line_record as line,
     sketch_record_head as head,
@@ -25,7 +26,6 @@ use cadmpeg_core::decode::View;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::sketches::{SketchGeometry, SketchGeometryDefinition};
 use std::collections::{BTreeMap, HashSet};
 use std::f64::consts::TAU;
 
@@ -44,6 +44,7 @@ const I32_MINUS_TWO: [u8; 4] = [0xfe, 0xff, 0xff, 0xff];
 /// The length of the `sgSketch` header before the first point record.
 const SKETCH_HEADER_LEN: usize = 14;
 /// The largest point count read as an `sgSketch` header.
+// resource-cap: MAX_SKETCH_POINTS = 2
 const MAX_SKETCH_POINTS: usize = 4096;
 /// Where a record's fields start after a head with its eight zero bytes.
 const CURRENT_FIELDS: usize = arc::START;

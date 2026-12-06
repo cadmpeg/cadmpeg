@@ -7,11 +7,11 @@ use std::ops::Range;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::{nurbs::NurbsCurve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal, PositiveLength, PositiveReal};
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::OrthonormalFrame3;
 
 use crate::chunks::{ArchiveVersion, BoundedReader, FramingError};
@@ -23,11 +23,14 @@ const EPS_CURVE_POSITION: f64 = 1.0e-8;
 const EPS_CURVE_DEGENERATE: f64 = 1.0e-10;
 
 /// Maximum embedded curve nesting depth.
+// resource-cap: MAX_CURVE_DEPTH = 2
 const MAX_CURVE_DEPTH: usize = 32;
 /// Highest degree a polycurve join raises its segments to. Bezier elevation
 /// costs the square of the degree per span; Rhino commands stop at degree 11.
+// resource-cap: MAX_JOIN_DEGREE = 2
 const MAX_JOIN_DEGREE: usize = 64;
 /// Elevated Bezier poles, `degree` per span, that one polycurve join produces.
+// resource-cap: MAX_JOIN_ELEVATED_POLES = 4
 const MAX_JOIN_ELEVATED_POLES: usize = 1 << 20;
 /// Acceptance tolerance for circle plane axes and evaluated radius points.
 const CIRCLE_TOLERANCE: f64 = EPS_CURVE_DEGENERATE;
@@ -112,6 +115,8 @@ pub(crate) struct PointCloud {
     pub(crate) points: Vec<FinitePoint3>,
     /// Whether a unit conversion was applied.
     pub(crate) scaled: bool,
+    /// Whether the record stores normals, colors, or values of its points.
+    pub(crate) has_channels: bool,
     /// Repairs applied to optional channels that do not match the point count.
     pub(crate) warnings: Diagnostics,
 }
@@ -163,6 +168,7 @@ impl DecodedCurve {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn reported_geometry(&self) -> &CurveGeometry {
         match self {
             Self::Leaf { geometry, .. } => geometry,
@@ -171,6 +177,7 @@ impl DecodedCurve {
     }
 }
 
+#[cfg(test)]
 static UNKNOWN_REPORTED_CURVE: CurveGeometry =
     CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None });
 
@@ -910,11 +917,8 @@ pub(crate) fn points_coincident(first: Point3, second: Point3) -> bool {
     })
 }
 
-/// The transition into each piece of a polycurve whose pieces
-/// [`fit_polycurve_pieces`] fitted: `Continuous` where the piece before ends
-/// at a point coincident with the start of the piece in file units, which
-/// `scale` converts the child coordinates to, and `Discontinuous` for the
-/// first piece and at a gap.
+/// The transition from each fitted piece to the next, including the closing
+/// transition, measured in file units.
 pub(crate) fn polycurve_transitions(
     ctx: &DecodeContext<'_>,
     children: &[(FiniteReal, DecodedCurve)],
@@ -929,23 +933,22 @@ pub(crate) fn polycurve_transitions(
             point.z / scale.value(),
         )
     };
-    let mut previous_end = None;
-    children
+    let ends = children
         .iter()
-        .map(|(_, child)| {
-            let ends = piece_ends(ctx, child)?.map(|ends| ends.map(file_units));
-            let continuous = matches!(
-                (previous_end, ends),
-                (Some(end), Some([start, _])) if points_coincident(end, start)
-            );
-            previous_end = ends.map(|[_, end]| end);
-            Ok(if continuous {
+        .map(|(_, child)| Ok(piece_ends(ctx, child)?.map(|ends| ends.map(file_units))))
+        .collect::<Result<Vec<_>, GeometryError>>()?;
+    Ok(ends
+        .iter()
+        .enumerate()
+        .map(|(index, current)| {
+            let next = ends[(index + 1) % ends.len()];
+            if matches!((current, next), (Some([_, end]), Some([start, _])) if points_coincident(*end, start)) {
                 CompositeCurveTransition::Continuous
             } else {
                 CompositeCurveTransition::Discontinuous
-            })
+            }
         })
-        .collect()
+        .collect())
 }
 
 /// The start and end points of a fitted polycurve piece. A leaf other than a
@@ -1779,6 +1782,7 @@ fn read_cloud(
     bbox(reader)?;
     reader.i32()?;
     let mut warnings = Diagnostics::new();
+    let mut has_channels = false;
     if minor >= 1 {
         let normal_count = crate::wire::element_count(reader, 24)?;
         if normal_count != 0 && normal_count != point_count {
@@ -1791,6 +1795,7 @@ fn read_cloud(
             crate::settings::vector(reader)?;
         }
         let color_count = crate::wire::element_count(reader, 4)?;
+        has_channels = normal_count != 0 || color_count != 0;
         for _ in 0..color_count {
             reader.take(4)?;
         }
@@ -1803,6 +1808,7 @@ fn read_cloud(
     }
     if minor >= 2 {
         let value_count = crate::wire::element_count(reader, 8)?;
+        has_channels |= value_count != 0;
         for _ in 0..value_count {
             let value_offset = reader.position();
             let value = reader.f64()?;
@@ -1827,6 +1833,7 @@ fn read_cloud(
     Ok(PointCloud {
         points,
         scaled: scale != MillimeterScale::IDENTITY,
+        has_channels,
         warnings,
     })
 }
@@ -2473,11 +2480,11 @@ mod tests {
     use crate::loss::Diagnostics;
     use crate::settings::MillimeterScale;
 
-    use cadmpeg_ir::features::geometry::FinitePoint3;
     use cadmpeg_ir::geometry::analytic::{CircleCurve, DegenerateCurve, LineCurve};
     use cadmpeg_ir::geometry::{nurbs::NurbsCurve, CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
+    use cadmpeg_ir::units::FinitePoint3;
     use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
 
     const EPS_EXACT_ARC: f64 = 1.0e-12;

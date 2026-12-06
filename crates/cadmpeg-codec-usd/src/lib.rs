@@ -1,21 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
-#![cfg_attr(test, allow(clippy::unwrap_used))]
-//! Decode and encode `OpenUSD` layers.
+//! Read and write `OpenUSD` layers (`.usda`, `.usdc`) and packages (`.usdz`)
+//! through [`cadmpeg_ir::CadIr`].
 //!
-//! A layer is a USDA text file or a USDC binary file, alone or as the root
-//! layer of a USDZ package. [`UsdCodec`] detects both encodings from their
-//! first bytes and classifies the layer dialect from its header. A USDC layer
-//! is read into the same parsed form as a USDA layer. The layer is composed
-//! within itself: selected variants, internal
-//! references, and the prim hierarchy. Prims become product definitions and
-//! occurrences; meshes become tessellations; NURBS patches and curves become
-//! NURBS carriers. Arcs to other layers stay external prototypes.
+//! [`UsdCodec`] detects USDA text, USDC binary (versions 0.0.1 through 0.15.0),
+//! and USDZ archives from their leading bytes, composes the root layer stack
+//! (sublayers, selected variants, references, payloads, inherits, specializes,
+//! and instancing), and converts prims, meshes, NURBS patches/curves, and
+//! `UsdPreviewSurface` materials into millimetre-normalized IR. External layer
+//! references remain external prototypes. Encode writes USDA, USDC 0.8.0, or
+//! USDZ.
 //!
 //! <!-- generated: capability usd -->
 //! Support: L2 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#openusd-layers)).
 //! <!-- /generated: capability usd -->
 
 mod brep;
+mod color;
 mod decode;
 mod detect;
 mod dialect;
@@ -51,27 +51,27 @@ use cadmpeg_ir::ContainerSummary;
 /// USDZ package of a USDA 1.0 root layer.
 const TARGETS: &[TargetDescriptor] = &[
     TargetDescriptor {
-        id: dialect::USD_USDA_1_0,
+        id: dialect::registry_ids::USD_USDA_1_0,
         aliases: &["usda", "1.0"],
     },
     TargetDescriptor {
-        id: dialect::USD_USDA_1_1,
+        id: dialect::registry_ids::USD_USDA_1_1,
         aliases: &["1.1"],
     },
     TargetDescriptor {
-        id: dialect::USD_USDA_1_2,
+        id: dialect::registry_ids::USD_USDA_1_2,
         aliases: &["1.2"],
     },
     TargetDescriptor {
-        id: dialect::USD_USDA_1_3,
+        id: dialect::registry_ids::USD_USDA_1_3,
         aliases: &["1.3"],
     },
     TargetDescriptor {
-        id: dialect::USD_USDZ,
+        id: dialect::registry_ids::USD_USDZ,
         aliases: &["usdz"],
     },
     TargetDescriptor {
-        id: dialect::USD_USDC_0_8_0,
+        id: dialect::registry_ids::USD_USDC_0_8_0,
         aliases: &["usdc", "0.8.0"],
     },
 ];
@@ -84,7 +84,7 @@ const TARGET_VERSIONS: [&str; 6] = ["1.0", "1.1", "1.2", "1.3", "1.0", "1.0"];
 pub struct UsdCodec;
 
 impl CodecBackend for UsdCodec {
-    const FORMAT: FormatId = FormatId::new(dialect::FORMAT);
+    const FORMAT: FormatId = FormatId::new(dialect::registry_ids::FORMAT);
 
     fn detect_impl(
         &self,
@@ -121,8 +121,9 @@ impl EncoderBackend for UsdCodec {
     const NAME: &'static str = "USD";
     /// Writes topology, geometry, tessellations, appearances, and placements;
     /// design arenas are not read.
-    const REQUEST: DecodeDepth = DecodeDepth::Full;
+    const REQUEST: DecodeDepth = DecodeDepth::Design;
     const REUSES_SOURCE: bool = false;
+    const APPLIES_DEACTIVATION: bool = true;
     type Target = Catalog;
     const TARGET: Catalog = Catalog::new(TARGETS, Some(0));
 
@@ -134,10 +135,10 @@ impl EncoderBackend for UsdCodec {
     ) -> Result<ExportBody, CodecError> {
         let packaged = target
             .synthesized_row()
-            .is_some_and(|(_, entry)| entry.id == dialect::USD_USDZ);
+            .is_some_and(|(_, entry)| entry.id == dialect::registry_ids::USD_USDZ);
         let binary = target
             .synthesized_row()
-            .is_some_and(|(_, entry)| entry.id == dialect::USD_USDC_0_8_0);
+            .is_some_and(|(_, entry)| entry.id == dialect::registry_ids::USD_USDC_0_8_0);
         let (mut body, members) = writer::plan(ctx, input, &target, packaged)?;
         if binary {
             let (bytes, left_out) = crate_layer(ctx, &body.bytes)?;

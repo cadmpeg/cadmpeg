@@ -86,6 +86,8 @@ pub(super) struct ProductPrereqs {
     pub(super) design_work_plane_inferred_axes: std::collections::HashMap<String, (u64, [u8; 2])>,
     /// Freedoms and limits of the joints whose motion records carry them.
     pub(super) design_joint_motions: Vec<crate::records::feature::joint_motion::DesignJointMotion>,
+    /// Records of freedom entries that bind no joint record.
+    pub(super) design_unbound_motions: Vec<crate::design::decode::joint_motion::UnboundMotion>,
     /// Occurrences that hidden-occurrence records name.
     pub(super) design_hidden_occurrences:
         Vec<crate::design::decode::hidden_occurrences::DesignHiddenOccurrence>,
@@ -93,6 +95,8 @@ pub(super) struct ProductPrereqs {
     /// scopes from internal operands. A decode failure that does not refuse
     /// the document stays here; design intent then does not run.
     pub(super) design_feature_timelines: Result<Vec<DesignFeatureTimeline>, CodecError>,
+    pub(super) design_new_components:
+        Vec<crate::records::feature::new_component::DesignNewComponent>,
     pub(super) design_record_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(super) design_component_naming_spaces: Vec<DesignComponentNamingSpace>,
     /// Registered component entities with no context-UUID binding in this
@@ -161,8 +165,10 @@ impl ProductPrereqs {
             design_sheet_metal_settings_given_up: _,
             design_work_plane_inferred_axes: _,
             design_joint_motions,
+            design_unbound_motions: _,
             design_hidden_occurrences: _,
             design_feature_timelines,
+            design_new_components,
             design_record_losses: _,
             design_component_naming_spaces,
             design_unbound_component_naming_spaces: _,
@@ -174,6 +180,7 @@ impl ProductPrereqs {
         if let Ok(timelines) = design_feature_timelines {
             native.design_feature_timelines = timelines;
         }
+        native.design_new_components = design_new_components;
         native.construction_recipes = construction_recipes;
         native.design_material_assignments = design_material_assignments;
         native.design_types = design_types;
@@ -280,11 +287,12 @@ pub(super) fn decode(
             &history_index,
             &primary_frames,
         )?;
-    let design_joint_motions = crate::design::decode::joint_motion::decode_joint_motions(
-        scan,
-        &design_parameter_scopes,
-        &design_types,
-    )?;
+    let (design_joint_motions, design_unbound_motions) =
+        crate::design::decode::joint_motion::decode_joint_motions(
+            scan,
+            &design_parameter_scopes,
+            &design_types,
+        )?;
     let primary_given_up = crate::design::decode::meta::primary_frames_given_up(scan)?;
     let mut design_record_losses = Vec::new();
     given_up.extend(crate::design::decode::record::give_up_frames(
@@ -301,6 +309,7 @@ pub(super) fn decode(
         Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
         other => other,
     };
+    let design_new_components = crate::design::decode::new_component::decode(ctx, scan)?;
     let crate::design::decode::meta::DecodedComponentNamingSpaces {
         spaces: design_component_naming_spaces,
         unbound: design_unbound_component_naming_spaces,
@@ -363,8 +372,10 @@ pub(super) fn decode(
         design_sheet_metal_settings_given_up,
         design_work_plane_inferred_axes,
         design_joint_motions,
+        design_unbound_motions,
         design_hidden_occurrences,
         design_feature_timelines,
+        design_new_components,
         design_record_losses,
         design_component_naming_spaces,
         design_unbound_component_naming_spaces,

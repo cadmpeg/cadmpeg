@@ -47,9 +47,37 @@
         {
           "definition": {
             "operation": {
-              "kind": "unresolved",
+              "kind": "primitive",
               "value": {
-                "family": "primitive"
+                "native_options": {},
+                "output": {
+                  "body": {
+                    "kind": "solid"
+                  },
+                  "boolean": {
+                    "kind": "new_body"
+                  }
+                },
+                "shape": {
+                  "kind": "box",
+                  "value": {
+                    "size": [
+                      {
+                        "kind": "parameter",
+                        "value": "fcstd:design:parameter#Box:Length"
+                      },
+                      {
+                        "kind": "parameter",
+                        "value": "fcstd:design:parameter#Box:Width"
+                      },
+                      {
+                        "kind": "parameter",
+                        "value": "fcstd:design:parameter#Box:Height"
+                      }
+                    ]
+                  }
+                },
+                "source_settings": {}
               }
             }
           },
@@ -60,9 +88,52 @@
         {
           "definition": {
             "operation": {
-              "kind": "unresolved",
+              "kind": "combine",
               "value": {
-                "family": "combine"
+                "native_options": {},
+                "op": {
+                  "kind": "cut"
+                },
+                "source_settings": {},
+                "target": {
+                  "at": {
+                    "kind": "current"
+                  },
+                  "native": [
+                    "fcstd:native:property#Cut:Base"
+                  ],
+                  "picks": {
+                    "kind": "named",
+                    "value": [
+                      {
+                        "target": {
+                          "kind": "feature_result",
+                          "value": "fcstd:design:feature#Box"
+                        }
+                      }
+                    ]
+                  }
+                },
+                "tools": {
+                  "at": {
+                    "kind": "current"
+                  },
+                  "native": [
+                    "fcstd:native:property#Cut:Tool"
+                  ],
+                  "picks": {
+                    "kind": "named",
+                    "value": [
+                      {
+                        "target": {
+                          "kind": "feature_result",
+                          "value": "fcstd:design:feature#Cylinder"
+                        }
+                      }
+                    ]
+                  }
+                },
+                "tools_after": "kept"
               }
             },
             "refine": true
@@ -74,9 +145,89 @@
         {
           "definition": {
             "operation": {
-              "kind": "unresolved",
+              "kind": "primitive",
               "value": {
-                "family": "primitive"
+                "native_options": {},
+                "output": {
+                  "body": {
+                    "kind": "solid"
+                  },
+                  "boolean": {
+                    "kind": "new_body"
+                  }
+                },
+                "placement": {
+                  "after": [
+                    {
+                      "kind": "fixed",
+                      "value": [
+                        [
+                          1.0,
+                          0.0,
+                          0.0,
+                          15.0
+                        ],
+                        [
+                          0.0,
+                          1.0,
+                          0.0,
+                          10.0
+                        ],
+                        [
+                          0.0,
+                          0.0,
+                          1.0,
+                          0.0
+                        ]
+                      ]
+                    }
+                  ],
+                  "inputs": [],
+                  "resolved": {
+                    "origin": {
+                      "x": 15.0,
+                      "y": 10.0,
+                      "z": 0.0
+                    },
+                    "x_axis": {
+                      "x": 1.0,
+                      "y": 0.0,
+                      "z": 0.0
+                    },
+                    "y_axis": {
+                      "x": 0.0,
+                      "y": 1.0,
+                      "z": 0.0
+                    },
+                    "z_axis": {
+                      "x": 0.0,
+                      "y": 0.0,
+                      "z": 1.0
+                    }
+                  },
+                  "resolved_in": {}
+                },
+                "shape": {
+                  "kind": "cylinder",
+                  "value": {
+                    "angle": {
+                      "kind": "parameter",
+                      "value": "fcstd:design:parameter#Cylinder:Angle"
+                    },
+                    "height": {
+                      "kind": "parameter",
+                      "value": "fcstd:design:parameter#Cylinder:Height"
+                    },
+                    "radius": {
+                      "kind": "radius",
+                      "value": {
+                        "kind": "parameter",
+                        "value": "fcstd:design:parameter#Cylinder:Radius"
+                      }
+                    }
+                  }
+                },
+                "source_settings": {}
               }
             }
           },
@@ -92,9 +243,11 @@
                 "bodies": [
                   "fcstd:model:body#DesignedFeature:Shape:DesignedFeature.Shape.brp:34%40location1"
                 ],
+                "native_options": {},
                 "origin": {
                   "kind": "base"
                 },
+                "source_settings": {},
                 "tessellations": []
               }
             }
@@ -189,10 +342,8 @@
         {
           "definition": {
             "operation": {
-              "kind": "unresolved",
-              "value": {
-                "family": "sketch"
-              }
+              "kind": "sketch",
+              "value": "fcstd:design:sketch#Profile"
             }
           },
           "id": "fcstd:design:feature#Profile",
@@ -202,6 +353,43 @@
       ],
       "names": [],
       "parameters": [
+        {
+          "definition": {
+            "kind": "expression",
+            "value": {
+              "kind": "neutral",
+              "value": {
+                "measures": [],
+                "refs": [],
+                "text": "10[mm]"
+              }
+            }
+          },
+          "id": "fcstd:design:parameter#Box:Height",
+          "kind": {
+            "kind": "quantity",
+            "value": {
+              "angle": 0,
+              "length": 1,
+              "mass": 0,
+              "time": 0
+            }
+          },
+          "name": "Height",
+          "native_options": {},
+          "native_ref": "fcstd:native:property#Box:Height",
+          "owner": {
+            "kind": "feature",
+            "value": "fcstd:design:feature#Box"
+          },
+          "position": 5,
+          "scope": "fcstd:model:product_definition#document:root",
+          "source_settings": {},
+          "value": {
+            "kind": "number",
+            "value": 10.0
+          }
+        },
         {
           "definition": {
             "kind": "expression",
@@ -247,6 +435,43 @@
               "value": {
                 "measures": [],
                 "refs": [],
+                "text": "20[mm]"
+              }
+            }
+          },
+          "id": "fcstd:design:parameter#Box:Width",
+          "kind": {
+            "kind": "quantity",
+            "value": {
+              "angle": 0,
+              "length": 1,
+              "mass": 0,
+              "time": 0
+            }
+          },
+          "name": "Width",
+          "native_options": {},
+          "native_ref": "fcstd:native:property#Box:Width",
+          "owner": {
+            "kind": "feature",
+            "value": "fcstd:design:feature#Box"
+          },
+          "position": 16,
+          "scope": "fcstd:model:product_definition#document:root",
+          "source_settings": {},
+          "value": {
+            "kind": "number",
+            "value": 20.0
+          }
+        },
+        {
+          "definition": {
+            "kind": "expression",
+            "value": {
+              "kind": "neutral",
+              "value": {
+                "measures": [],
+                "refs": [],
                 "text": "360[deg]"
               }
             }
@@ -274,6 +499,43 @@
           "value": {
             "kind": "number",
             "value": 6.283185307179586
+          }
+        },
+        {
+          "definition": {
+            "kind": "expression",
+            "value": {
+              "kind": "neutral",
+              "value": {
+                "measures": [],
+                "refs": [],
+                "text": "16[mm]"
+              }
+            }
+          },
+          "id": "fcstd:design:parameter#Cylinder:Height",
+          "kind": {
+            "kind": "quantity",
+            "value": {
+              "angle": 0,
+              "length": 1,
+              "mass": 0,
+              "time": 0
+            }
+          },
+          "name": "Height",
+          "native_options": {},
+          "native_ref": "fcstd:native:property#Cylinder:Height",
+          "owner": {
+            "kind": "feature",
+            "value": "fcstd:design:feature#Cylinder"
+          },
+          "position": 7,
+          "scope": "fcstd:model:product_definition#document:root",
+          "source_settings": {},
+          "value": {
+            "kind": "number",
+            "value": 16.0
           }
         },
         {
@@ -501,7 +763,6 @@
               "time": 0
             }
           },
-          "name": "Constraint3",
           "native_options": {},
           "native_ref": "fcstd:native:property#Profile:Constraints",
           "owner": {
@@ -538,7 +799,6 @@
               "time": 0
             }
           },
-          "name": "Constraint4",
           "native_options": {},
           "native_ref": "fcstd:native:property#Profile:Constraints",
           "owner": {
@@ -632,9 +892,467 @@
         }
       ],
       "sheet_metal_rules": [],
-      "sketch_constraints": [],
-      "sketch_entities": [],
-      "sketches": [],
+      "sketch_constraints": [
+        {
+          "active": {
+            "kind": "literal",
+            "value": true
+          },
+          "id": "fcstd:design:sketch-constraint#Profile:1",
+          "native_options": {},
+          "native_ref": "fcstd:native:property#Profile:Constraints",
+          "relation": {
+            "kind": "horizontal",
+            "value": {
+              "a": {
+                "kind": "entity",
+                "value": "fcstd:design:sketch-entity#Profile:1"
+              }
+            }
+          },
+          "sketch": "fcstd:design:sketch#Profile",
+          "source_settings": {
+            "fcstd:label_distance": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 10.0
+              }
+            },
+            "fcstd:label_position": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 0.0
+              }
+            },
+            "fcstd:virtual_space": {
+              "kind": "bool",
+              "value": {
+                "kind": "literal",
+                "value": false
+              }
+            },
+            "fcstd:visible": {
+              "kind": "bool",
+              "value": {
+                "kind": "literal",
+                "value": true
+              }
+            }
+          }
+        },
+        {
+          "active": {
+            "kind": "literal",
+            "value": true
+          },
+          "id": "fcstd:design:sketch-constraint#Profile:2",
+          "native_options": {},
+          "native_ref": "fcstd:native:property#Profile:Constraints",
+          "relation": {
+            "kind": "vertical",
+            "value": {
+              "a": {
+                "kind": "entity",
+                "value": "fcstd:design:sketch-entity#Profile:2"
+              }
+            }
+          },
+          "sketch": "fcstd:design:sketch#Profile",
+          "source_settings": {
+            "fcstd:label_distance": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 10.0
+              }
+            },
+            "fcstd:label_position": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 0.0
+              }
+            },
+            "fcstd:virtual_space": {
+              "kind": "bool",
+              "value": {
+                "kind": "literal",
+                "value": false
+              }
+            },
+            "fcstd:visible": {
+              "kind": "bool",
+              "value": {
+                "kind": "literal",
+                "value": true
+              }
+            }
+          }
+        },
+        {
+          "active": {
+            "kind": "literal",
+            "value": true
+          },
+          "id": "fcstd:design:sketch-constraint#Profile:3",
+          "native_options": {},
+          "native_ref": "fcstd:native:property#Profile:Constraints",
+          "relation": {
+            "kind": "distance",
+            "value": {
+              "a": {
+                "kind": "entity",
+                "value": "fcstd:design:sketch-entity#Profile:1:start"
+              },
+              "along": {
+                "kind": "aligned"
+              },
+              "b": {
+                "kind": "entity",
+                "value": "fcstd:design:sketch-entity#Profile:1:end"
+              },
+              "value": {
+                "kind": "parameter",
+                "value": "fcstd:design:parameter#Profile:constraint:3"
+              }
+            }
+          },
+          "sketch": "fcstd:design:sketch#Profile",
+          "source_settings": {
+            "fcstd:label_distance": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 10.0
+              }
+            },
+            "fcstd:label_position": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 0.0
+              }
+            },
+            "fcstd:virtual_space": {
+              "kind": "bool",
+              "value": {
+                "kind": "literal",
+                "value": false
+              }
+            },
+            "fcstd:visible": {
+              "kind": "bool",
+              "value": {
+                "kind": "literal",
+                "value": true
+              }
+            }
+          }
+        },
+        {
+          "active": {
+            "kind": "literal",
+            "value": true
+          },
+          "id": "fcstd:design:sketch-constraint#Profile:4",
+          "native_options": {},
+          "native_ref": "fcstd:native:property#Profile:Constraints",
+          "relation": {
+            "kind": "distance",
+            "value": {
+              "a": {
+                "kind": "entity",
+                "value": "fcstd:design:sketch-entity#Profile:2:start"
+              },
+              "along": {
+                "kind": "aligned"
+              },
+              "b": {
+                "kind": "entity",
+                "value": "fcstd:design:sketch-entity#Profile:2:end"
+              },
+              "value": {
+                "kind": "parameter",
+                "value": "fcstd:design:parameter#Profile:constraint:4"
+              }
+            }
+          },
+          "sketch": "fcstd:design:sketch#Profile",
+          "source_settings": {
+            "fcstd:label_distance": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 10.0
+              }
+            },
+            "fcstd:label_position": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 0.0
+              }
+            },
+            "fcstd:virtual_space": {
+              "kind": "bool",
+              "value": {
+                "kind": "literal",
+                "value": false
+              }
+            },
+            "fcstd:visible": {
+              "kind": "bool",
+              "value": {
+                "kind": "literal",
+                "value": true
+              }
+            }
+          }
+        }
+      ],
+      "sketch_entities": [
+        {
+          "construction": false,
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "line",
+              "value": {
+                "end": {
+                  "u": 12.0,
+                  "v": 0.0
+                },
+                "start": {
+                  "u": 0.0,
+                  "v": 0.0
+                }
+              }
+            }
+          },
+          "id": "fcstd:design:sketch-entity#Profile:1",
+          "native_options": {},
+          "native_ref": "fcstd:native:property#Profile:Geometry",
+          "roles": [],
+          "sketch": "fcstd:design:sketch#Profile",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "point",
+              "value": {
+                "u": 12.0,
+                "v": 0.0
+              }
+            }
+          },
+          "id": "fcstd:design:sketch-entity#Profile:1:end",
+          "native_options": {},
+          "roles": [
+            {
+              "of": "fcstd:design:sketch-entity#Profile:1",
+              "role": {
+                "kind": "end"
+              }
+            }
+          ],
+          "sketch": "fcstd:design:sketch#Profile",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "point",
+              "value": {
+                "u": 0.0,
+                "v": 0.0
+              }
+            }
+          },
+          "id": "fcstd:design:sketch-entity#Profile:1:start",
+          "native_options": {},
+          "roles": [
+            {
+              "of": "fcstd:design:sketch-entity#Profile:1",
+              "role": {
+                "kind": "start"
+              }
+            }
+          ],
+          "sketch": "fcstd:design:sketch#Profile",
+          "source_settings": {}
+        },
+        {
+          "construction": false,
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "line",
+              "value": {
+                "end": {
+                  "u": 12.0,
+                  "v": 8.0
+                },
+                "start": {
+                  "u": 12.0,
+                  "v": 0.0
+                }
+              }
+            }
+          },
+          "id": "fcstd:design:sketch-entity#Profile:2",
+          "native_options": {},
+          "native_ref": "fcstd:native:property#Profile:Geometry",
+          "roles": [],
+          "sketch": "fcstd:design:sketch#Profile",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "point",
+              "value": {
+                "u": 12.0,
+                "v": 8.0
+              }
+            }
+          },
+          "id": "fcstd:design:sketch-entity#Profile:2:end",
+          "native_options": {},
+          "roles": [
+            {
+              "of": "fcstd:design:sketch-entity#Profile:2",
+              "role": {
+                "kind": "end"
+              }
+            }
+          ],
+          "sketch": "fcstd:design:sketch#Profile",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "point",
+              "value": {
+                "u": 12.0,
+                "v": 0.0
+              }
+            }
+          },
+          "id": "fcstd:design:sketch-entity#Profile:2:start",
+          "native_options": {},
+          "roles": [
+            {
+              "of": "fcstd:design:sketch-entity#Profile:2",
+              "role": {
+                "kind": "start"
+              }
+            }
+          ],
+          "sketch": "fcstd:design:sketch#Profile",
+          "source_settings": {}
+        },
+        {
+          "construction": false,
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "line",
+              "value": {
+                "end": {
+                  "u": 0.0,
+                  "v": 8.0
+                },
+                "start": {
+                  "u": 12.0,
+                  "v": 8.0
+                }
+              }
+            }
+          },
+          "id": "fcstd:design:sketch-entity#Profile:3",
+          "native_options": {},
+          "native_ref": "fcstd:native:property#Profile:Geometry",
+          "roles": [],
+          "sketch": "fcstd:design:sketch#Profile",
+          "source_settings": {}
+        },
+        {
+          "construction": false,
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "line",
+              "value": {
+                "end": {
+                  "u": 0.0,
+                  "v": 0.0
+                },
+                "start": {
+                  "u": 0.0,
+                  "v": 8.0
+                }
+              }
+            }
+          },
+          "id": "fcstd:design:sketch-entity#Profile:4",
+          "native_options": {},
+          "native_ref": "fcstd:native:property#Profile:Geometry",
+          "roles": [],
+          "sketch": "fcstd:design:sketch#Profile",
+          "source_settings": {}
+        }
+      ],
+      "sketches": [
+        {
+          "id": "fcstd:design:sketch#Profile",
+          "native_options": {},
+          "native_ref": "fcstd:native:object#Profile",
+          "owner": "fcstd:design:feature#Profile",
+          "plane": {
+            "after": [],
+            "inputs": [],
+            "kind": "placed",
+            "resolved": {
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "x_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "y_axis": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              },
+              "z_axis": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              }
+            },
+            "resolved_in": {}
+          },
+          "solve": {
+            "state": {
+              "kind": "not_full"
+            },
+            "status": "current"
+          },
+          "source_settings": {}
+        }
+      ],
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
@@ -8225,7 +8943,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -8241,7 +8958,6 @@
           "label": "Box",
           "native_ref": "fcstd:native:object#Box",
           "occurrences": [],
-          "representations": [],
           "source_name": "Box",
           "storage": {
             "kind": "embedded"
@@ -8260,7 +8976,6 @@
           "label": "Cut",
           "native_ref": "fcstd:native:object#Cut",
           "occurrences": [],
-          "representations": [],
           "source_name": "Cut",
           "storage": {
             "kind": "embedded"
@@ -8279,7 +8994,6 @@
           "label": "Cylinder",
           "native_ref": "fcstd:native:object#Cylinder",
           "occurrences": [],
-          "representations": [],
           "source_name": "Cylinder",
           "storage": {
             "kind": "embedded"
@@ -8298,7 +9012,6 @@
           "label": "DesignedFeature",
           "native_ref": "fcstd:native:object#DesignedFeature",
           "occurrences": [],
-          "representations": [],
           "source_name": "DesignedFeature",
           "storage": {
             "kind": "embedded"
@@ -8321,7 +9034,6 @@
             "fcstd:model:occurrence#Profile:container",
             "fcstd:model:occurrence#DesignedFeature:container"
           ],
-          "representations": [],
           "source_name": "Product",
           "storage": {
             "kind": "embedded"
@@ -8340,7 +9052,6 @@
           "label": "Profile",
           "native_ref": "fcstd:native:object#Profile",
           "occurrences": [],
-          "representations": [],
           "source_name": "Profile",
           "storage": {
             "kind": "embedded"
@@ -8355,7 +9066,6 @@
             "fcstd:model:occurrence#Occurrence:instance",
             "fcstd:model:occurrence#Product:container"
           ],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -8363,10 +9073,8 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {
       "__arena_counts": {
@@ -8376,7 +9084,6 @@
           "attachments": 15,
           "byte_coverage": 1,
           "carrier_census": 5,
-          "design_census": 6,
           "document": 1,
           "drawings": 0,
           "element_maps": 2,
@@ -8401,7 +9108,6 @@
           "applications": "98b9dcfd189d2ea55702dbd016d83c1a2db1d1ed5bfb449642bbe29eaf8d3fe2",
           "byte_coverage": "47b66856a98012b359d08006c573cf155ac059bb3cfe1c27e05e5b0fbb98312b",
           "carrier_census": "3837ce033bae56f805e07c2de34d28e1872221a70faa65f9f2ef8501a1ce29d2",
-          "design_census": "fcf454a841800816203c16b4109ceb7a762a82811ccadd69ddef2cf058f58b72",
           "document": "d671abfaf20571f2882fb809aa48fac69e620d89bfd32c5afd50f495a5f44738",
           "drawings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "element_maps": "4989177873f052154aa23a103020ae24ac14bb31f4ce4b8b76d9c0217e9697ea",
@@ -9513,7 +10219,7 @@
     "scope": {
       "design": true,
       "model": true,
-      "process": true
+      "process": false
     },
     "source": {
       "attributes": {
@@ -9570,7 +10276,20 @@
       },
       "kind": "classified"
     },
-    "losses": [],
+    "losses": [
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "feature.output-not-stated",
+            "kind": "feature_history_retained",
+            "namespace": "fcstd"
+          }
+        },
+        "message": "Feature fcstd:design:feature#Profile names output bodies fcstd:model:body#Profile:Shape:Profile.Shape.brp:9%40location1 that no design state identifies as its results.",
+        "severity": "warning"
+      }
+    ],
     "notes": [
       "SchemaVersion=4",
       "FileVersion=1",
@@ -9582,7 +10301,7 @@
     ],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []

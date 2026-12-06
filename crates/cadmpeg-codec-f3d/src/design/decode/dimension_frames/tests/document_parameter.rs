@@ -1,0 +1,150 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use super::{push_genesis_block, push_reference};
+use crate::design::test_support::parameter_record;
+use crate::records::entity_header::{DesignEntityHeader, DesignEntityRegistration};
+use crate::records::parameters::{
+    DesignParameter, DesignParameterCompanion, DesignParameterOwner, DesignParameterOwnerWire,
+};
+use crate::records::references::DesignClassTag;
+
+const STREAM: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
+const OWNER: u32 = 70;
+const SKETCH_ENTITY: u32 = 201;
+
+fn parameter(owner: Option<u32>, source_kind: &str, byte_offset: u64) -> DesignParameter {
+    crate::design::decode::parameters::parse_design_parameter(&parameter_record(
+        owner,
+        "1 mm",
+        source_kind,
+        Some("mm"),
+        "p",
+        0.1,
+    ))
+    .unwrap()
+    .expect("generated parameter")
+    .into_record(STREAM, byte_offset)
+    .expect("located parameter")
+}
+
+fn annotation_frame(bytes: &mut Vec<u8>) {
+    crate::test_support::indexed_header(bytes, *b"298", 388);
+    bytes.extend_from_slice(&[0; 8]);
+    bytes.push(1);
+    bytes.extend_from_slice(&1u32.to_le_bytes());
+    bytes.push(1);
+    bytes.extend_from_slice(&0u32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 6]);
+    bytes.extend_from_slice(&6u32.to_le_bytes());
+    push_genesis_block(bytes, 0x202);
+    bytes.extend_from_slice(&[0xaa, 0xbb, 0xcc]);
+    push_reference(bytes, OWNER);
+    bytes.extend_from_slice(&[0; 6]);
+    bytes.extend_from_slice(&0u32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 4]);
+    let paired = bytes.len();
+    crate::test_support::indexed_header(bytes, *b"287", 388);
+    bytes.extend_from_slice(&[0; 8]);
+    push_reference(bytes, SKETCH_ENTITY);
+    bytes.extend_from_slice(&[0; 6]);
+    bytes.resize(paired + 59, 0);
+}
+
+#[test]
+fn annotated_dimension_frame_after_a_document_parameter_is_read() {
+    use std::io::{Cursor, Write};
+
+    let mut bytes = parameter_record(None, "1 mm", "User Parameter", Some("mm"), "p", 0.1);
+    let frame_offset = u64::try_from(bytes.len()).unwrap();
+    annotation_frame(&mut bytes);
+    let owner_offset = u64::try_from(bytes.len()).unwrap();
+    bytes.resize(bytes.len() + 64, 0);
+
+    let mut document = parameter(None, "User Parameter", 0);
+    document.record_index = 5;
+    let dimension = parameter(Some(OWNER), "Linear Dimension-2", owner_offset + 10);
+    let owner = DesignParameterOwner::from_parts(DesignParameterOwnerWire {
+        id: crate::ids::native_design_parameter_owner_id(STREAM, owner_offset),
+        byte_offset: owner_offset,
+        frame_length: 104,
+        class_tag: DesignClassTag::try_from("447".to_owned()).unwrap(),
+        record_index: OWNER,
+        scope_record_index: 9,
+        local_ordinal: 0,
+        evaluated_value: cadmpeg_ir::scalar::FiniteReal::try_from(0.1).unwrap(),
+        evaluated_value_offset: owner_offset + 40,
+        parameter_record_index: dimension.record_index,
+        owned_ordinal: 0,
+        variant: Some(0),
+        companion_record_index: 72,
+    })
+    .unwrap();
+    let companion = DesignParameterCompanion::unbound(
+        format!(
+            "{}:parameter-companion#72",
+            crate::ids::native_scope(STREAM)
+        ),
+        owner_offset + 20,
+        DesignClassTag::try_from("408".to_owned()).unwrap(),
+        72,
+        OWNER,
+        std::num::NonZeroU64::MIN,
+        owner_offset + 30,
+    );
+    let entity = DesignEntityHeader {
+        id: format!(
+            "{}:entity#{SKETCH_ENTITY}",
+            crate::ids::native_scope(STREAM)
+        ),
+        byte_offset: 0,
+        entity_id: crate::records::identity::DesignEntityId::try_from(format!("0_{SKETCH_ENTITY}"))
+            .unwrap(),
+        class_tag: DesignClassTag::try_from("269".to_owned()).unwrap(),
+        optional_slot_present: false,
+        registration: DesignEntityRegistration::new(
+            Some(crate::records::entity_header::DESIGN_MODULE_SKETCH.to_owned()),
+            None,
+            crate::records::identity::ReferenceRun::unlocated(Vec::new()),
+        )
+        .unwrap(),
+    };
+
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
+    zip.start_file(STREAM, stored).unwrap();
+    zip.write_all(&bytes).unwrap();
+    let archive = zip.finish().unwrap().into_inner();
+    crate::test_support::zip_fixture::with_scan(&archive, |scan| {
+        let owners = [owner];
+        let companions = [companion];
+        let entities = [entity];
+        let decode = |parameters: &[DesignParameter]| {
+            let inputs = super::super::DimensionDecodeInputs {
+                scan,
+                placements: &[],
+                parameters,
+                owners: &owners,
+                companions: &companions,
+                scopes: &[],
+                headers: &[],
+                points: &[],
+                curves: &[],
+            };
+            super::super::decode_dimension_annotation_frames(&inputs, &entities).unwrap()
+        };
+        let frames = decode(&[document, dimension.clone()]);
+        let [frame] = frames.as_slice() else {
+            panic!("expected the frame after the document parameter");
+        };
+        assert_eq!(frame.byte_offset(), frame_offset);
+        assert_eq!(frame.companion_record_index, None);
+        assert_eq!(frame.governing_owner_record_index, OWNER);
+        assert_eq!(frame.governing_companion_record_index, 72);
+
+        let mut owned = parameter(Some(OWNER), "Linear Dimension-2", 0);
+        owned.record_index = 5;
+        assert!(decode(&[owned, dimension.clone()]).is_empty());
+        assert!(decode(&[dimension]).is_empty());
+    });
+}

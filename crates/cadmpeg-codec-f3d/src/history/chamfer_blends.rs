@@ -2,13 +2,9 @@
 //! Edges that a `Chamfer` feature bevels, from the planar faces of its transition.
 
 use super::blend_spine::{edge_geometry, edge_points, plane_rows};
-use super::fillet_blends::{
-    agrees, replaceable_native, treatment_faces, GroupBinding, TreatmentFaces,
-};
+use super::fillet_blends::{agrees, replaceable, treatment_faces, GroupBinding, TreatmentFaces};
+use crate::design::edge_resolve::group_edges::{GroupEdges, TreatmentSet, TreatmentSize};
 use crate::history_records::{AsmHistoricalTopology, AsmHistoricalTransition};
-use cadmpeg_ir::features::edge_treatments::ChamferSpec;
-use cadmpeg_ir::features::selections::EdgeSelection;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::math::{Point3, Vector3};
 use std::collections::HashSet;
 
@@ -123,18 +119,6 @@ fn transition_bevels(
     Some(bevels)
 }
 
-/// The sorted setback distances of a chamfer specification, or `None` for a
-/// specification that states no two distances.
-fn spec_setbacks(spec: ChamferSpec) -> Option<[f64; 2]> {
-    let mut setbacks = match spec {
-        ChamferSpec::Distance { distance } => [distance.get(), distance.get()],
-        ChamferSpec::TwoDistances { first, second } => [first.get(), second.get()],
-        ChamferSpec::Unresolved { .. } | ChamferSpec::DistanceAngle { .. } => return None,
-    };
-    setbacks.sort_by(f64::total_cmp);
-    Some(setbacks)
-}
-
 /// The edges each group bevels, sorted, by the setback distances of its
 /// bevels, or `None` when a bevel matches no group or more than one.
 fn group_edges(specs: &[Option<[f64; 2]>], bevels: &[Bevel]) -> Option<Vec<Vec<i64>>> {
@@ -171,10 +155,7 @@ fn group_edges(specs: &[Option<[f64; 2]>], bevels: &[Bevel]) -> Option<Vec<Vec<i
 /// bevel edges contradicts that claim for the whole transition, so then no
 /// group binds. Returns whether a group binds.
 pub(super) fn bind_chamfer_groups(
-    definition: &mut FeatureDefinition,
-    feature_id: &cadmpeg_ir::features::FeatureId,
-    scope: &crate::records::feature::scope::DesignParameterScope,
-    groups: &[crate::records::topology::construction::DesignConstructionOperandGroup],
+    sets: &mut [TreatmentSet<'_>],
     previous_state_id: i64,
     states: (
         &AsmHistoricalTransition,
@@ -182,59 +163,35 @@ pub(super) fn bind_chamfer_groups(
         &AsmHistoricalTopology,
     ),
 ) -> GroupBinding {
-    let FeatureDefinition::Operation(FeatureOperation::Chamfer {
-        groups: chamfer_groups,
-        ..
-    }) = definition
-    else {
-        return GroupBinding::Unbound;
-    };
     let (transition, input, output) = states;
     let Some(bevels) = transition_bevels(transition, input, output) else {
         return GroupBinding::Unbound;
     };
-    let specs = chamfer_groups
+    let specs = sets
         .iter()
-        .map(|group| spec_setbacks(group.spec))
+        .map(|set| match set.size {
+            TreatmentSize::Setbacks(mut setbacks) => {
+                setbacks.sort_by(f64::total_cmp);
+                Some(setbacks)
+            }
+            _ => None,
+        })
         .collect::<Vec<_>>();
     let Some(edges) = group_edges(&specs, &bevels) else {
         return GroupBinding::Unbound;
     };
-    if !chamfer_groups
+    if !sets
         .iter()
         .zip(&edges)
-        .all(|(group, slots)| agrees(&group.edges, feature_id, previous_state_id, slots))
+        .all(|(set, slots)| agrees(&set.edges, previous_state_id, slots))
     {
         return GroupBinding::Unbound;
     }
-    let stream = crate::ids::native_stream(&scope.id);
     let mut rebound = false;
-    for (chamfer_group, slots) in chamfer_groups.iter_mut().zip(edges) {
-        let Some(native) = replaceable_native(&chamfer_group.edges).map(str::to_owned) else {
-            continue;
-        };
-        let mut matching = groups.iter().filter(|group| {
-            group.id == native
-                && group.scope_record_index == scope.record_index
-                && crate::ids::native_stream(&group.id) == stream
-        });
-        let (Some(group), None) = (matching.next(), matching.next()) else {
-            continue;
-        };
-        if group.members().is_empty() || slots.is_empty() {
-            continue;
-        }
-        let prefix = crate::ids::feature_input_prefix(feature_id, previous_state_id);
-        let selected = slots
-            .into_iter()
-            .map(|slot| crate::ids::history_input_edge_id(&prefix, slot))
-            .collect();
-        if let Ok(historical) = EdgeSelection::historical(
-            crate::ids::feature_input_topology_id(feature_id, previous_state_id),
-            selected,
-            native,
-        ) {
-            chamfer_group.edges = historical;
+    for (set, slots) in sets.iter_mut().zip(edges) {
+        let bound = GroupEdges::state(previous_state_id, slots);
+        if replaceable(set).is_some() && bound != GroupEdges::Unread {
+            set.edges = bound;
             rebound = true;
         }
     }

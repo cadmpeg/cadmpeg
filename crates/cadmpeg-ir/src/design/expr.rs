@@ -35,6 +35,7 @@ use crate::scalar::{FiniteReal, NonNegativeReal};
 /// An expression: a neutral typed tree or the source's own text.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "Expression_{R}"))]
 #[serde(
     tag = "kind",
     content = "value",
@@ -55,6 +56,8 @@ pub enum Expression<R = ParameterRef> {
         /// The text, with each reference the decoder resolves as a
         /// `Reference` token.
         tokens: Vec<ExpressionToken<R>>,
+        /// The other references of the text, whose place in it is not read.
+        unplaced: Vec<R>,
     },
 }
 
@@ -131,6 +134,7 @@ impl<R> Neutral<R> {
 /// One token of source expression text.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "ExpressionToken_{R}"))]
 #[serde(
     tag = "kind",
     content = "value",
@@ -148,6 +152,16 @@ pub enum ExpressionToken<R> {
     Reference(R),
 }
 
+impl<R> ExpressionToken<R> {
+    /// The reference of a `Reference` token.
+    pub const fn reference(&self) -> Option<&R> {
+        match self {
+            Self::Text(_) => None,
+            Self::Reference(reference) => Some(reference),
+        }
+    }
+}
+
 /// A source expression language.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -157,6 +171,7 @@ pub enum ExpressionToken<R> {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum ExpressionDialect {
     /// `SolidWorks` equations.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -512,7 +527,7 @@ pub enum Function {
 
 impl Function {
     /// Every function, in declared order.
-    pub const ALL: [Self; 20] = [
+    pub const ALL: &'static [Self] = &[
         Self::Sin,
         Self::Cos,
         Self::Tan,

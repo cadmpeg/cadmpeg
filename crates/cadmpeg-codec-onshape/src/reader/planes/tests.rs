@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+use super::super::refusal::Cause;
 use super::sketch_plane;
 use cadmpeg_core::json;
 
@@ -31,21 +32,12 @@ fn plane_losses_name_unsupported_forms_and_keep_unresolved_records_in_history() 
     use crate::loss::OnshapeLossCode::{HistoryNotSupported, PlaneNotSupported};
     let feature = json!({"featureType":"cPlane","parameters":[
         {"parameterId":"cplaneType","value":"OFFSET"}]});
-    for reason in [
-        "multiple sketch planes are not supported yet",
-        "a sketch on more than one face is not supported yet",
-        super::FACE_ORIENTATION_UNPROVEN,
-    ] {
-        assert!(PlaneNotSupported.matches(&loss_code(&feature, reason).note("plane")));
-    }
-    for reason in [
-        "the selected datum plane is unresolved",
-        "quantity expression must be a string",
-    ] {
-        assert!(HistoryNotSupported.matches(&loss_code(&feature, reason).note("history")));
+    assert!(PlaneNotSupported.matches(&loss_code(&feature, &Cause::Form).note("plane")));
+    for cause in [Cause::Other, Cause::Parameter("offset".to_owned())] {
+        assert!(HistoryNotSupported.matches(&loss_code(&feature, &cause).note("history")));
     }
     let flipped = json!({"featureType":"cPlane","parameters":[
         {"parameterId":"cplaneType","value":"OFFSET"},
         {"parameterId":"oppositeDirection","value":true}]});
-    assert!(PlaneNotSupported.matches(&loss_code(&flipped, "any").note("plane")));
+    assert!(PlaneNotSupported.matches(&loss_code(&flipped, &Cause::Other).note("plane")));
 }

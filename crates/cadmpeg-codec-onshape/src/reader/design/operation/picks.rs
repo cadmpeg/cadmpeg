@@ -8,20 +8,24 @@
 //! it, named by its local id.
 
 use cadmpeg_core::text::NonBlankString;
+use cadmpeg_ir::design::construction::{ConstructionInput, InputReference};
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::selection::{
     Anchor, Continuity, MemberOrder, Members, NativeOwner, OrderedSelection, PickTarget, Picked,
     Picks, Propagation, RuleTerm, Selection, SelectionRule, Witness,
 };
-use cadmpeg_ir::features::evaluation::FeatureInputTopology;
-use cadmpeg_ir::features::profiles::{PathRef, PlanarProfileRef, SketchProfileRegion};
+use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::units::UnitVector3;
 
 use super::Context;
 use crate::reader::derived::BooleanBody;
 use crate::reader::design::Source;
-use crate::reader::{features, query, rows, Mapping as SourceMapping};
+use crate::reader::refusal::{Cause, Reading, Refusal};
+use crate::reader::selection::{Entities, Profile};
+use crate::reader::topology::{EdgeSample, InputState};
+use crate::reader::{features, query, rows};
 
-pub(super) type Mapping<T> = Result<T, &'static str>;
+pub(in crate::reader::design) type Mapping<T> = Result<T, &'static str>;
 
 pub(super) fn pick(target: PickTarget) -> Picked {
     Picked {
@@ -44,33 +48,67 @@ pub(super) fn selection<O: MemberOrder>(picks: Vec<Picked>) -> Mapping<Selection
     })
 }
 
+pub(in crate::reader::design) fn support(
+    source: &Source<'_>,
+    key: &str,
+) -> Mapping<Vec<ConstructionInput>> {
+    let producers = source
+        .dependencies
+        .get(key)
+        .into_iter()
+        .flat_map(|owners| owners.values())
+        .collect::<std::collections::BTreeSet<_>>();
+    producers
+        .into_iter()
+        .map(|native| {
+            let feature =
+                cadmpeg_ir::design::ids::FeatureId::mint(crate::reader::id("feature", native))
+                    .map_err(|_| "invalid support feature")?;
+            Ok(ConstructionInput {
+                role: None,
+                reference: Some(InputReference::Picks(selection(vec![pick(
+                    PickTarget::Feature(feature),
+                )])?)),
+                value: None,
+                reversed: None,
+            })
+        })
+        .collect()
+}
+
 /// A `Native` pick named by the Onshape id `id`.
 pub(super) fn native(id: &str, within: Option<NativeOwner>) -> Mapping<Picked> {
     let mut picked = pick(PickTarget::Native { within });
     picked.native = Some(NativeName {
-        codec: cadmpeg_ir::codec_id!(crate::dialect::FORMAT),
+        codec: cadmpeg_ir::codec_id!(crate::dialect::registry_ids::FORMAT),
         value: NativeNameValue::Text(NonBlankString::new(id).ok_or("a selected id is blank")?),
     });
     Ok(picked)
 }
 
+/// The remark of a query list whose ids are not all read.
+pub(super) const UNREADABLE: &str = "contains a query with no readable deterministic ids";
+
 /// The explicit ids in the query list, in source order.
-pub(super) fn ids<'a>(source: &Source<'a>, key: &'static str) -> SourceMapping<Vec<&'a str>> {
+pub(super) fn ids<'a>(source: &Source<'a>, key: &'static str) -> Reading<Vec<&'a str>> {
     let mut ids = Vec::new();
     let mut partial = false;
-    for query in rows(features::parameter(source.record, key)?, "queries")? {
+    let refuse = |reason: String| Refusal::new(Cause::Parameter(key.to_owned()), reason);
+    for query in rows(features::parameter(source.record, key)?, "queries").map_err(refuse)? {
         if query::needs_deterministic_ids(query) {
             partial = true;
             continue;
         }
-        for value in rows(query, "deterministicIds")? {
-            ids.push(value.as_str().ok_or("a selected id is not a string")?);
+        for value in rows(query, "deterministicIds").map_err(refuse)? {
+            ids.push(
+                value
+                    .as_str()
+                    .ok_or_else(|| refuse("a selected id is not a string".into()))?,
+            );
         }
     }
     if partial {
-        source
-            .usage
-            .partial(key, "contains a query with no readable deterministic ids");
+        source.usage.partial(key, UNREADABLE);
     } else {
         source.usage.account(&[key]);
     }
@@ -78,23 +116,32 @@ pub(super) fn ids<'a>(source: &Source<'a>, key: &'static str) -> SourceMapping<V
 }
 
 pub(super) fn edge_picks(
+    source: &Source<'_>,
+    key: &str,
     ids: &[&str],
-    input: Option<&FeatureInputTopology>,
+    state: Option<&InputState>,
 ) -> Mapping<Vec<Picked>> {
     ids.iter()
         .map(|id| {
-            let mut picked = native(id, None)?;
-            picked.witness = input
-                .and_then(|input| {
-                    input
-                        .edge_geometry
-                        .iter()
-                        .find(|sample| sample.edge.as_str() == *id)
-                })
-                .map(Witness::edge_sample);
+            let mut picked = native(id, source.producer(key, id).map(NativeOwner::Feature))?;
+            picked.witness = state
+                .and_then(|state| state.samples.iter().find(|sample| sample.edge == *id))
+                .map(witness);
             Ok(picked)
         })
         .collect()
+}
+
+fn witness(sample: &EdgeSample) -> Witness {
+    let point = |at: [f64; 3]| FinitePoint3::new(at.into());
+    Witness {
+        point: point(sample.interior),
+        direction: UnitVector3::new(sample.tangent.into()),
+        endpoints: point(sample.start)
+            .zip(point(sample.end))
+            .map(|(start, end)| [start, end]),
+        ..Witness::default()
+    }
 }
 
 pub(super) fn blend<O: MemberOrder>(
@@ -136,15 +183,32 @@ pub(super) fn blend<O: MemberOrder>(
 pub(super) fn selected<O: MemberOrder>(
     source: &Source<'_>,
     key: &'static str,
-) -> SourceMapping<Selection<O>> {
+) -> Reading<Selection<O>> {
     let ids = ids(source, key)?;
     if ids.is_empty() {
-        return Err(format!("{key} has no selected ids"));
+        return Err(Refusal::new(
+            Cause::Parameter(key.to_owned()),
+            format!("{key} has no selected ids"),
+        ));
     }
-    Ok(named_ids(ids)?)
+    Ok(owned_ids(source, key, ids)?)
 }
 
-pub(super) fn named_ids<O: MemberOrder>(ids: Vec<&str>) -> Mapping<Selection<O>> {
+pub(super) fn owned_ids<O: MemberOrder>(
+    source: &Source<'_>,
+    key: &str,
+    ids: Vec<&str>,
+) -> Mapping<Selection<O>> {
+    selection(
+        ids.into_iter()
+            .map(|id| native(id, source.producer(key, id).map(NativeOwner::Feature)))
+            .collect::<Mapping<_>>()?,
+    )
+}
+
+pub(in crate::reader::design) fn named_ids<O: MemberOrder>(
+    ids: Vec<&str>,
+) -> Mapping<Selection<O>> {
     selection(
         ids.into_iter()
             .map(|id| native(id, None))
@@ -158,7 +222,7 @@ pub(super) fn bodies<O: MemberOrder>(values: &[BooleanBody<'_>]) -> Mapping<Sele
         values
             .iter()
             .map(|body| {
-                let feature = cadmpeg_ir::features::FeatureId::mint(&body.producer)
+                let feature = cadmpeg_ir::design::ids::FeatureId::mint(&body.producer)
                     .map_err(|_| "a selected body has an invalid producer identity")?;
                 native(body.native, Some(NativeOwner::Feature(feature)))
             })
@@ -168,15 +232,10 @@ pub(super) fn bodies<O: MemberOrder>(values: &[BooleanBody<'_>]) -> Mapping<Sele
 
 /// The profile `profile`: a whole sketch, regions of a sketch, or sketch
 /// entities, of a sketch the design states earlier in the timeline.
-pub(super) fn profile(
-    profile: &PlanarProfileRef,
-    context: &Context<'_, '_>,
-) -> Mapping<OrderedSelection> {
+pub(super) fn profile(profile: &Profile, context: &Context<'_, '_>) -> Mapping<OrderedSelection> {
     let (sketch, picks) = match profile {
-        PlanarProfileRef::Sketch(sketch) => {
-            (sketch, vec![pick(PickTarget::Sketch(sketch.clone()))])
-        }
-        PlanarProfileRef::SketchEntities { sketch, entities } => (
+        Profile::Sketch(sketch) => (sketch, vec![pick(PickTarget::Sketch(sketch.clone()))]),
+        Profile::Entities(Entities { sketch, entities }) => (
             sketch,
             entities
                 .iter()
@@ -189,19 +248,12 @@ pub(super) fn profile(
                 })
                 .collect::<Mapping<_>>()?,
         ),
-        PlanarProfileRef::SketchRegions { sketch, regions } => {
-            let arrangement = context.arrangements.get(context.model_entities, sketch)?;
+        Profile::Regions { sketch, regions } => {
+            let arrangement = context.arrangements.get(context.curves, sketch)?;
             let picks = regions
                 .iter()
                 .map(|region| {
-                    let SketchProfileRegion::Trimmed {
-                        outer_boundary,
-                        hole_boundaries,
-                    } = region
-                    else {
-                        return Err("the profile region is no trimmed region");
-                    };
-                    let region = arrangement.region(outer_boundary, hole_boundaries)?;
+                    let region = arrangement.region(&region.outer, &region.holes)?;
                     if region
                         .outer
                         .iter()
@@ -218,20 +270,16 @@ pub(super) fn profile(
                 .collect::<Mapping<_>>()?;
             (sketch, picks)
         }
-        _ => return Err("the profile is no sketch, sketch regions, or sketch entities"),
     };
     stated_before(sketch.as_str(), context)?;
     selection(picks)
 }
 
 /// The sketch curves of the path `path`, in path order.
-pub(super) fn path(path: &PathRef, context: &Context<'_, '_>) -> Mapping<OrderedSelection> {
-    let PathRef::SketchCurves { sketch, curves } = path else {
-        return Err("the path is no chain of sketch curves");
-    };
-    stated_before(sketch.as_str(), context)?;
+pub(super) fn path(path: &Entities, context: &Context<'_, '_>) -> Mapping<OrderedSelection> {
+    stated_before(path.sketch.as_str(), context)?;
     selection(
-        curves
+        path.entities
             .iter()
             .map(|curve| {
                 context

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Materials-module unit tests and appearance suites.
-#![allow(clippy::unwrap_used)]
 #![allow(
     clippy::cloned_ref_to_slice_refs,
     clippy::default_trait_access,
@@ -19,15 +18,17 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use zip::CompressionMethod;
 
 use crate::loss::F3dLossCode;
-use crate::test_support::manifest_test::write_synthetic_manifests;
-use crate::test_support::native_test::{f3d_native, f3d_native_mut, update_f3d_native, TestEncode};
-use crate::test_support::protein_test::generated_instance_properties_for;
-use crate::test_support::smbh_geometry_test::{
+use crate::test_support::manifest_fixture::write_synthetic_manifests;
+use crate::test_support::native_fixture::{
+    f3d_native, f3d_native_mut, update_f3d_native, TestEncode,
+};
+use crate::test_support::protein_fixture::generated_instance_properties_for;
+use crate::test_support::smbh_geometry_fixture::{
     synthetic_geometry_smbh, synthetic_geometry_with_attribute_smbh,
     synthetic_geometry_with_sketch_link_smbh, synthetic_mixed_smbh, SketchLinkForm,
 };
-use crate::test_support::streams_test::design_metastream_with_records;
-use crate::test_support::zip_test::{
+use crate::test_support::streams_fixture::design_metastream_with_records;
+use crate::test_support::zip_fixture::{
     f3d_with_smbh, f3d_with_smbh_and_instance_properties, f3d_with_smbh_and_protein,
     f3d_with_smbh_and_protein_guids, with_scan,
 };
@@ -72,6 +73,7 @@ fn resolved_body_binding(
             component_owner: None,
             component_owner_unresolved: false,
             history_only: false,
+            consumers: Vec::new(),
             id: crate::ids::native_design_body_binding_id(stream, asm_key_offset),
             stream: stream.into(),
             pair_count: 1,
@@ -460,7 +462,6 @@ fn equal_keys_in_different_brep_namespaces_resolve_by_exact_map_pair() {
         base_color: None,
         properties: std::collections::BTreeMap::new(),
         textures: Vec::new(),
-        native_ref: None,
     };
     let assignment = crate::records::references::DesignMaterialAssignment {
         id: owner,
@@ -482,7 +483,6 @@ fn equal_keys_in_different_brep_namespaces_resolve_by_exact_map_pair() {
     let projected = super::bind_bodies(
         &[appearance],
         &[assignment],
-        &std::collections::HashMap::new(),
         &std::collections::HashMap::new(),
         &[first, second],
     )
@@ -512,7 +512,6 @@ fn presetless_assignment_matches_only_its_visual_guid() {
         base_color: None,
         properties: std::collections::BTreeMap::new(),
         textures: Vec::new(),
-        native_ref: None,
     };
     let mut assignment = crate::records::references::DesignMaterialAssignment {
         id: "f3d:design:material-assignment#1".into(),
@@ -579,7 +578,6 @@ fn complete_visual_token_selects_one_revision_record() {
         base_color: None,
         properties: std::collections::BTreeMap::new(),
         textures: Vec::new(),
-        native_ref: None,
     };
     let appearances = [
         appearance("f3d:test:appearance#base", base_token),
@@ -624,7 +622,6 @@ fn visual_preset_fallback_requires_one_record() {
         base_color: None,
         properties: std::collections::BTreeMap::new(),
         textures: Vec::new(),
-        native_ref: None,
     };
     let appearances = [
         appearance("f3d:test:appearance#first"),
@@ -911,7 +908,6 @@ fn face_appearance_bindings_stay_unique_when_one_appearance_binds_many_faces() {
                 Some(AttributeValue::String("NEUTRON_Material_attrib_def".into())),
                 Some(AttributeValue::String(face_guid.into())),
             ],
-            native_ref: None,
         });
     }
     let appearance = |id: &str, token: &str| Appearance {
@@ -926,7 +922,6 @@ fn face_appearance_bindings_stay_unique_when_one_appearance_binds_many_faces() {
         base_color: None,
         properties: std::collections::BTreeMap::new(),
         textures: Vec::new(),
-        native_ref: None,
     };
     // Base record first so prefix-only selection cannot bind it.
     ir.model.appearances.extend([
@@ -1029,7 +1024,6 @@ fn legacy_face_assignment_color_precedes_appearance_base_but_not_brep_color() {
                 Some(AttributeValue::String("NEUTRON_Material_attrib_def".into())),
                 Some(AttributeValue::String(face_guid.into())),
             ],
-            native_ref: None,
         });
         ir.model.appearances.push(Appearance {
             id: "test:model:appearance#face"
@@ -1045,7 +1039,6 @@ fn legacy_face_assignment_color_precedes_appearance_base_but_not_brep_color() {
             base_color: Some(Color::new(0.0, 0.0, 1.0, 1.0).expect("valid color")),
             properties: std::collections::BTreeMap::new(),
             textures: Vec::new(),
-            native_ref: None,
         });
         ir
     };
@@ -1579,8 +1572,8 @@ fn decode_mixed_analytic_and_unknown_faces_sharing_an_edge() {
         .count();
     assert_eq!(paired, 2);
 
-    let report = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let report =
+        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(report.is_ok(), "findings: {:?}", report.findings);
     assert_eq!(result.ir().geometry.surfaces.len(), 2);
 }
@@ -1695,15 +1688,17 @@ fn protein_revision_suffix_distinguishes_visual_record_identity() {
 /// `build_container_report` and `build_geometry_report` state before appearance
 /// decoding runs.
 fn appearance_loss_report() -> cadmpeg_ir::codec::DecodeBody {
-    cadmpeg_ir::codec::DecodeBody {
-        transfer: cadmpeg_ir::report::decode::DecodeTransfer::full(false),
-        coverage: cadmpeg_ir::report::decode::Coverage::default(),
-        losses: vec![F3dLossCode::MaterialNotTransferred.note(
+    {
+        let mut body =
+            cadmpeg_ir::codec::DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
+                cadmpeg_core::decode::DecodeDepth::Design,
+                false,
+            ));
+        body.losses = vec![F3dLossCode::MaterialNotTransferred.note(
             "Materials/appearances (.protein assets, ACT/design assignments) were not \
              transferred.",
-        )],
-        notes: Vec::new(),
-        transfer_ledger: cadmpeg_ir::report::decode::TransferLedger::default(),
+        )];
+        body
     }
 }
 
@@ -1723,7 +1718,6 @@ fn opaque_appearance(guid: &str) -> cadmpeg_ir::appearance::Appearance {
         ),
         properties: std::collections::BTreeMap::new(),
         textures: Vec::new(),
-        native_ref: None,
     }
 }
 

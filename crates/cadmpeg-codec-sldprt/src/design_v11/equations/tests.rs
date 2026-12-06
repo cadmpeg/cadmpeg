@@ -1,16 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{self as expr, Expression, ExpressionDialect, ExpressionToken};
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::report::Severity;
@@ -367,7 +366,7 @@ fn global(name: &str, kind: ValueKind) -> DesignParameter {
         owner: None,
         position: None,
         name: cadmpeg_core::text::NonBlankString::new(name.to_owned()),
-        kind,
+        kind: Some(kind),
         unit: None,
         definition: ParameterDefinition::Driven,
         value: Some(ParameterValue::Number(FiniteReal::new(1.0).unwrap())),
@@ -398,10 +397,10 @@ fn translated(
     let names = Names::new(&parameters, &[]);
     let tree = translate::tree(
         expression,
+        &names,
         &Typing {
             parameters: &parameters,
-            names: &names,
-            target: &ValueKind::Quantity(target),
+            target: Some(&ValueKind::Quantity(target)),
             length_unit,
         },
     )?;
@@ -492,7 +491,7 @@ fn decode_with(streams: &[(&str, Vec<u8>)]) -> (CadIr, Vec<LossNote>) {
 
 fn decode_keywords(keywords: &[u8], streams: &[(&str, Vec<u8>)]) -> (CadIr, Vec<LossNote>) {
     let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(0x42, "Contents/Keywords", keywords));
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", keywords));
     source.extend(make_block(
         0x42,
         "Contents/Config-0-ResolvedFeatures",
@@ -557,7 +556,7 @@ fn messages(losses: &[LossNote], code: SldprtLossCode) -> Vec<&str> {
 }
 
 fn design_findings(ir: &CadIr) -> Vec<Finding> {
-    cadmpeg_ir::validate_neutral(ir, Vec::new())
+    cadmpeg_ir::validate_neutral(ir)
         .unwrap()
         .findings
         .into_iter()
@@ -626,7 +625,7 @@ fn equation_manager_lines_link_the_parameters_they_assign() {
     );
     let thickness = parameter(&ir, "thickness");
     assert_eq!(thickness.owner, None);
-    assert_eq!(thickness.kind, ValueKind::Quantity(Quantity::REAL));
+    assert_eq!(thickness.kind, Some(ValueKind::Quantity(Quantity::REAL)));
     assert_eq!(neutral_text(thickness).0, "2.5");
     assert_eq!(
         thickness.value,
@@ -735,6 +734,7 @@ fn valued(name: &str, kind: ValueKind, value: ParameterValue) -> DesignParameter
         definition: ParameterDefinition::Expression(Expression::Source {
             dialect: ExpressionDialect::SolidWorks,
             tokens: Vec::new(),
+            unplaced: Vec::new(),
         }),
         value: Some(value),
         ..global(name, kind)
@@ -929,9 +929,11 @@ fn a_part_that_states_no_design_names_its_equation_lines() {
 
 #[test]
 fn a_part_with_sketches_and_no_history_reads_its_equation_lines() {
-    let (mut ir, _) = crate::design_v11::tests::sketch_and_extrude();
-    let losses = crate::design_v11::tests::outside_history::project_with(
+    let (mut ir, read) = crate::design_v11::tests::state_zero::read_fixture(10.0);
+    let losses = crate::design_v11::tests::outside_history::project_from_read(
         &mut ir,
+        &read,
+        &[],
         &[],
         &[],
         managers(&[(0, Some(&["\"width\" = 4"]))]),
@@ -1110,7 +1112,7 @@ fn decode_unread_kinds(after_text: [u8; 6]) -> (CadIr, Vec<LossNote>) {
 #[test]
 fn the_manager_types_a_dimension_of_unread_kind_as_the_length_it_stores() {
     let (ir, losses) = decode_unread_kinds([0, 2, 0, 0, 0, 0]);
-    let length = ValueKind::Quantity(Quantity::LENGTH);
+    let length = Some(ValueKind::Quantity(Quantity::LENGTH));
     let width = parameter(&ir, "Width");
     assert_eq!(width.kind, length);
     assert_eq!(width.value, Some(number(44.0)));
@@ -1124,7 +1126,7 @@ fn the_manager_types_a_dimension_of_unread_kind_as_the_length_it_stores() {
     );
     let count = parameter(&ir, "Count");
     assert!(
-        matches!(count.kind, ValueKind::Native(_)),
+        matches!(count.kind, Some(ValueKind::Native(_))),
         "a count stores its own number: {:?}",
         count.kind
     );
@@ -1145,7 +1147,7 @@ fn the_manager_types_a_dimension_of_unread_kind_as_the_length_it_stores() {
 
     let (ir, _) = decode_unread_kinds([0; 6]);
     assert!(
-        matches!(parameter(&ir, "Width").kind, ValueKind::Native(_)),
+        matches!(parameter(&ir, "Width").kind, Some(ValueKind::Native(_))),
         "the older layout stores no value to type it"
     );
     assert!(matches!(
@@ -1227,7 +1229,7 @@ fn half_of_lead(first: &mut bool, lead: f64, half: f64) -> (&'static str, Vec<u8
 }
 
 fn is_untyped(ir: &CadIr, name: &str) -> bool {
-    matches!(parameter(ir, name).kind, ValueKind::Native(_))
+    matches!(parameter(ir, name).kind, Some(ValueKind::Native(_)))
 }
 
 #[test]
@@ -1258,7 +1260,7 @@ fn the_manager_types_a_length_in_a_part_in_inches() {
         EXACT_PLACES,
         &[half_of_lead(&mut first, 0.044_45, 0.022_225)],
     );
-    let length = ValueKind::Quantity(Quantity::LENGTH);
+    let length = Some(ValueKind::Quantity(Quantity::LENGTH));
     let millimetres = |name: &str| {
         let found = parameter(&ir, name);
         assert_eq!(found.kind, length, "{name}");
@@ -1375,7 +1377,7 @@ fn decode_third(
 /// `Lead / 3`, and that no note names it.
 fn assert_takes_its_line(ir: &CadIr, losses: &[LossNote], name: &str, millimetres: f64) {
     let target = parameter(ir, name);
-    assert_eq!(target.kind, ValueKind::Quantity(Quantity::LENGTH));
+    assert_eq!(target.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
     match &target.value {
         Some(ParameterValue::Number(value)) => {
             assert!((value.get() - millimetres).abs() < 1e-9, "{value:?}");
@@ -1422,7 +1424,7 @@ fn a_display_that_rounds_the_length_its_line_gives_takes_the_stored_length() {
     );
     assert_eq!(
         parameter(&ir, "Lead").kind,
-        ValueKind::Quantity(Quantity::LENGTH)
+        Some(ValueKind::Quantity(Quantity::LENGTH))
     );
     let half = parameter(&ir, "Half");
     assert!(
@@ -1464,7 +1466,7 @@ fn a_length_that_holds_its_rounded_display_takes_the_length_its_line_gives() {
 
     let (ir, losses) = decode_third(MILLIMETRE, 2, lead, ("D1", "0.43"), "2.5", 0.000_432);
     let depth = parameter(&ir, "D1");
-    assert_eq!(depth.kind, ValueKind::Quantity(Quantity::LENGTH));
+    assert_eq!(depth.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
     match &depth.value {
         Some(ParameterValue::Number(value)) => assert!((value.get() - 0.43).abs() < 1e-12),
         other => panic!("a stored value the line does not give: {other:?}"),

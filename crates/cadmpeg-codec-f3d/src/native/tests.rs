@@ -13,30 +13,30 @@ use cadmpeg_ir::report::Severity;
 use zip::CompressionMethod;
 
 use crate::loss::F3dLossCode;
-use crate::test_support::manifest_test::write_synthetic_manifests;
-use crate::test_support::native_test::{f3d_native, f3d_native_mut, update_f3d_native};
-use crate::test_support::smbh_blocks_test::{
+use crate::test_support::manifest_fixture::write_synthetic_manifests;
+use crate::test_support::native_fixture::{f3d_native, f3d_native_mut, update_f3d_native};
+use crate::test_support::smbh_blocks_fixture::{
     generated_curve_block, generated_pcurve_block, generated_surface_block,
 };
-use crate::test_support::smbh_curves_test::{
+use crate::test_support::smbh_curves_fixture::{
     push_solved_cache_first_head, stamped_law_curve_subtype,
     synthetic_geometry_with_cache_first_curve_smbh, synthetic_geometry_with_law_curve_smbh,
     synthetic_geometry_with_stamped_law_curve_smbh,
 };
-use crate::test_support::smbh_geometry_test::{
+use crate::test_support::smbh_geometry_fixture::{
     append_generated_record_tail, replace_generated_record_head, synthetic_geometry_smbh,
 };
-use crate::test_support::smbh_header_test::with_save_format;
-use crate::test_support::smbh_revision_test::{
+use crate::test_support::smbh_header_fixture::with_save_format;
+use crate::test_support::smbh_revision_fixture::{
     assert_parameterized_tail, decoded_revision_loft_member,
     push_parameterized_revision_surface_tail, push_revision_loft_body, push_revision_surface_tail,
     regenerated_procedural_surface_span, synthetic_revision_surface_smbh,
     synthetic_revision_surface_subtype_span,
 };
-use crate::test_support::tokens_test::{
+use crate::test_support::tokens_fixture::{
     t_dbl, t_ident, t_long, t_pos, t_ref, t_str, t_subident, t_vec,
 };
-use crate::test_support::zip_test::{
+use crate::test_support::zip_fixture::{
     assert_revision_surface_round_trip, f3d_with_deflated_smbh, f3d_with_smbh,
     f3d_with_smbh_and_protein, set_zip_entry_uncompressed_size,
 };
@@ -129,7 +129,7 @@ fn native_arenas_have_pinned_shape_and_typed_round_trip() {
         .iter()
         .map(|row| row.arena)
         .collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(crate::native::F3D_FAMILIES.len(), 87);
+    assert_eq!(crate::native::F3D_FAMILIES.len(), 88);
     assert!(catalogue_names.contains("asm_face_boundaries"));
     assert!(catalogue_names.contains("display_poses"));
     assert!(catalogue_names.contains("design_intent_failures"));
@@ -536,7 +536,7 @@ fn decode_transfers_embedded_tolerant_coedge_use_curves() {
             if index == 0 {
                 point.x += 1.0;
             }
-            cadmpeg_ir::features::geometry::FinitePoint3::new(point).ok_or_else(|| {
+            cadmpeg_ir::units::FinitePoint3::new(point).ok_or_else(|| {
                 cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
                     "control_points contains a non-finite point".into(),
                 )
@@ -568,7 +568,6 @@ fn decode_transfers_embedded_tolerant_coedge_use_curves() {
                 expected.clone(),
             )),
             source_object: None,
-            native_ref: None,
         });
     let tolerant_coedge = source_less.geometry.coedges[0].id.clone();
     source_less.geometry.coedges[0].use_curve = Some(cadmpeg_ir::topology::CoedgeUseCurve {
@@ -911,6 +910,7 @@ fn generated_cache_first_parametric_curve_decodes_and_writes_source_less() {
                 context,
                 tail: Some(tail),
             },
+        ..
     } = &result.ir().geometry.procedural_curves[0].definition()
     else {
         panic!("expected surface-curve construction")
@@ -1105,11 +1105,7 @@ fn generated_revision_offset_surface_round_trips() {
     else {
         panic!("expected offset surface construction")
     };
-    let u_sense = definition_payload.u_sense();
-    let v_sense = definition_payload.v_sense();
-    let extension = definition_payload.extension();
-    assert_eq!((*u_sense, *v_sense), (None, None));
-    let cadmpeg_ir::geometry::OffsetExtension::Revision { form } = extension else {
+    let Some(cadmpeg_ir::geometry::OffsetAsm::Revision { form }) = definition_payload.asm() else {
         panic!("expected revision offset extension")
     };
     assert_eq!(form.flags, [false, true, false, false]);
@@ -1150,8 +1146,8 @@ fn generated_parameterized_revision_offset_surface_round_trips() {
     else {
         panic!("expected offset surface construction")
     };
-    let extension = &definition_payload.extension().to_raw();
-    let cadmpeg_ir::geometry::OffsetExtension::Revision { form } = extension else {
+    let asm = definition_payload.asm().expect("stated ASM form").to_raw();
+    let cadmpeg_ir::geometry::OffsetAsm::Revision { form } = &asm else {
         panic!("expected revision form")
     };
     assert!(form.cache.parameterization().is_some());
@@ -1781,4 +1777,25 @@ fn canonical_asm_change_and_history_record_fast_paths_match_serde() {
         let parsed = super::try_parse_canonical_asm_history_record(&json).unwrap();
         assert_eq!(&parsed, record);
     }
+}
+
+/// Geometry-stating Design records count toward the design's content; an empty
+/// native store, and parameters with their scope, owner and companion, state none.
+#[test]
+fn geometry_record_count_counts_geometry_records_only() {
+    use crate::test_support::parameter_machinery::{parameter_machinery_native, record_header};
+
+    assert_eq!(
+        crate::native::F3dNative::default().geometry_record_count(),
+        0
+    );
+    let mut native = parameter_machinery_native();
+    assert_eq!(native.geometry_record_count(), 0);
+
+    native.design_record_headers.push(record_header(20, "300"));
+    assert_eq!(native.geometry_record_count(), 1);
+    native
+        .sketch_texts
+        .push(crate::test_support::sketch_text::neutral_text_record());
+    assert_eq!(native.geometry_record_count(), 2);
 }

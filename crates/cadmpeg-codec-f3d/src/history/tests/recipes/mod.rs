@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! History-module unit tests.
-#![allow(clippy::unwrap_used)]
 #![allow(
     clippy::cloned_ref_to_slice_refs,
     clippy::default_trait_access,
@@ -17,8 +16,6 @@ use crate::records::topology::{
 };
 
 mod body_history;
-mod body_selections;
-mod external_body;
 mod hem_carriers;
 mod record_framing;
 mod surface_patch;
@@ -146,7 +143,6 @@ fn direct_body_fixture() -> (
         name: None,
         color: None,
         visible: Some(true),
-        native_ref: None,
         unstated: None,
     };
     let region = Region::new(

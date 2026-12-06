@@ -235,6 +235,10 @@ pub(crate) struct Feature {
 pub(crate) struct History {
     pub(crate) parameters: Vec<Parameter>,
     pub(crate) features: Vec<Feature>,
+    /// The position in `features` of the state that holds each positive index
+    /// of the list, which is the state number the face records of
+    /// `AUTOGRAPH_DATA` give.
+    pub(crate) indexed: BTreeMap<u32, usize>,
     pub(crate) losses: Vec<LossNote>,
 }
 
@@ -783,6 +787,9 @@ pub(crate) fn read(part: &Part21) -> Result<Option<History>, CodecError> {
                     }
                     _ => {}
                 }
+                if let Some(index) = u32::try_from(expected).ok().filter(|index| *index > 0) {
+                    reader.history.indexed.insert(index, next);
+                }
                 reader.history.features.push(feature);
             }
             Err(CodecError::Malformed(reason)) => {
@@ -815,6 +822,7 @@ pub(crate) fn read(part: &Part21) -> Result<Option<History>, CodecError> {
 }
 
 /// The most examples a loss that aggregates many records names.
+// resource-cap: MAX_LOSS_EXAMPLES = 4
 const MAX_LOSS_EXAMPLES: usize = 8;
 
 /// One message for `entries`: the count, then at most [`MAX_LOSS_EXAMPLES`] of them.
@@ -1006,9 +1014,6 @@ impl<'a> Reader<'a> {
                         signatures.extend(target.arg(0).and_then(Value::as_str).map(str::to_owned));
                     }
                 }
-                self.history.losses.push(AlibreLossCode::HistoryEdgeSelectionUnresolved.note(
-                    format!("state {name} selects its edges by topology signature, which names no edge of the body"),
-                ));
                 Operation::Fillet {
                     radius,
                     edge_signatures: signatures,

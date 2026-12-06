@@ -110,20 +110,63 @@ fn write_i64(out: &mut Vec<u8>, value: i64) {
 pub(super) struct Members {
     /// Where the object's `{` is.
     start: usize,
+    /// The members, in key order unless `unsorted` holds their keys.
     entries: Vec<(Cow<'static, str>, Member)>,
-    /// Populated only for objects with more than 24 keys to keep duplicate checks O(1).
-    seen: Option<HashSet<Cow<'static, str>>>,
+    /// The keys of an object that held [`SORTED_MEMBERS`] members or more when
+    /// a key arrived out of order. Its later members are appended, and the
+    /// entries are sorted once when the object closes.
+    unsorted: Option<HashSet<Cow<'static, str>>>,
     /// Whether the members arrived in strictly increasing key order.
     in_order: bool,
 }
 
+/// The number of members below which an object places each member in key
+/// order as it arrives.
+const SORTED_MEMBERS: usize = 64;
+
 impl Members {
+    /// Where the member `key` goes in `entries`, or the refusal of a key the
+    /// object already holds. `after_last` states that `key` follows the last
+    /// entry.
+    fn place(&mut self, key: &str, after_last: bool) -> Result<usize, Error> {
+        let duplicate = || CanonError::Message(format!("duplicate key {key}"));
+        if let Some(keys) = &self.unsorted {
+            return if keys.contains(key) {
+                Err(duplicate())
+            } else {
+                Ok(self.entries.len())
+            };
+        }
+        if after_last {
+            return Ok(self.entries.len());
+        }
+        match self
+            .entries
+            .binary_search_by(|(existing, _)| existing.as_ref().cmp(key))
+        {
+            Ok(_) => Err(duplicate()),
+            Err(position) if self.entries.len() < SORTED_MEMBERS => Ok(position),
+            Err(_) => {
+                let keys = self.entries.iter().map(|(key, _)| key.clone()).collect();
+                self.unsorted = Some(keys);
+                Ok(self.entries.len())
+            }
+        }
+    }
+
+    /// Puts `entries` in key order.
+    fn sort(&mut self) {
+        if self.unsorted.take().is_some() {
+            self.entries
+                .sort_unstable_by(|left, right| left.0.cmp(&right.0));
+        }
+    }
+
     /// Close the object in `out`, rewriting its members in key order when they
     /// arrived in another order.
     fn close(mut self, out: &mut Vec<u8>) {
+        self.sort();
         if !self.in_order {
-            self.entries
-                .sort_unstable_by(|left, right| left.0.cmp(&right.0));
             let body = self.start + 1..out.len();
             reorder(
                 out,
@@ -140,11 +183,11 @@ impl Members {
         mut self,
         out: &mut Vec<u8>,
     ) -> Result<(crate::ids::Identity, Box<str>), NativeConvertError> {
+        self.sort();
         let id_pos = self
             .entries
-            .iter()
-            .position(|(key, _)| key == "id")
-            .ok_or(NativeConvertError::MissingId)?;
+            .binary_search_by(|(key, _)| key.as_ref().cmp("id"))
+            .map_err(|_| NativeConvertError::MissingId)?;
         let member_range = self.entries[id_pos].1.text.clone();
         let member_value = self.entries[id_pos].1.value;
         let raw_id = &out[member_value..member_range.end];
@@ -163,16 +206,13 @@ impl Members {
                 json::from_slice::<String>(raw_id).map_err(|_| NativeConvertError::MissingId)?;
             crate::ids::Identity::new(id)?
         };
+        let (_, id_member) = self.entries.remove(id_pos);
         let already_canonical = self.start == 0
-            && id_pos == 0
-            && (self.in_order
-                || self.entries[1..]
-                    .windows(2)
-                    .all(|pair| pair[0].0 < pair[1].0));
+            && id_member.text.start == self.start + 1
+            && self
+                .entries
+                .is_sorted_by_key(|(_, member)| member.text.start);
         if !already_canonical {
-            let (_, id_member) = self.entries.swap_remove(id_pos);
-            self.entries
-                .sort_unstable_by(|left, right| left.0.cmp(&right.0));
             let body = self.start + 1..out.len();
             let order = std::iter::once(&id_member.text)
                 .chain(self.entries.iter().map(|(_, member)| &member.text));
@@ -276,7 +316,7 @@ pub(super) enum CanonError {
     NonFinite(Vec<Step>),
     /// Any other refusal.
     Json(serde_json::Error),
-    Resource(CodecError),
+    Resource(Box<CodecError>),
     Message(String),
 }
 
@@ -296,7 +336,7 @@ impl CanonError {
                 field: Self::field_path(&steps),
             },
             Self::Json(error) => super::NativeConvertError::Serde(error),
-            Self::Resource(error) => super::NativeConvertError::Resource(error),
+            Self::Resource(error) => super::NativeConvertError::Resource(*error),
             Self::Message(message) => super::NativeConvertError::ConversionMessage(message),
         }
     }
@@ -371,7 +411,7 @@ impl ser::Error for CanonError {
 
 impl From<CodecError> for CanonError {
     fn from(error: CodecError) -> Self {
-        Self::Resource(error)
+        Self::Resource(Box::new(error))
     }
 }
 
@@ -419,7 +459,7 @@ fn open_map<'a, 'o>(
         members: Members {
             start,
             entries: Vec::with_capacity(len.unwrap_or(0).min(32)),
-            seen: None,
+            unsorted: None,
             in_order: true,
         },
         key: None,
@@ -911,21 +951,12 @@ impl<'o> CanonMap<'_, 'o> {
         key: Cow<'static, str>,
         value: &T,
     ) -> Result<(), Error> {
-        let entries = &mut self.members.entries;
-        let after_last = entries.last().is_none_or(|(last, _)| key > *last);
-        let duplicate = if let Some(seen) = &self.members.seen {
-            seen.contains(&key)
-        } else if self.members.in_order && after_last {
-            false
-        } else {
-            entries.iter().any(|(existing, _)| *existing == key)
-        };
-        if duplicate {
-            return Err(CanonError::Message(format!("duplicate key {key}")));
-        }
+        let members = &mut self.members;
+        let after_last = members.entries.last().is_none_or(|(last, _)| key > *last);
+        let position = members.place(&key, after_last)?;
         let out = &mut *self.out;
         let separator = out.len();
-        if !entries.is_empty() {
+        if !members.entries.is_empty() {
             out.push(b',');
         }
         let text = out.len();
@@ -942,18 +973,11 @@ impl<'o> CanonMap<'_, 'o> {
                     text: text..out.len(),
                     value: value_start,
                 };
-                if let Some(seen) = &mut self.members.seen {
-                    seen.insert(key.clone());
-                } else if entries.len() >= 24 {
-                    let mut seen = HashSet::with_capacity(entries.len() + 8);
-                    for (existing, _) in entries.iter() {
-                        seen.insert(existing.clone());
-                    }
-                    seen.insert(key.clone());
-                    self.members.seen = Some(seen);
+                if let Some(keys) = &mut members.unsorted {
+                    keys.insert(key.clone());
                 }
-                entries.push((key, member));
-                self.members.in_order &= after_last;
+                members.entries.insert(position, (key, member));
+                members.in_order &= after_last;
                 Ok(())
             }
             Err(error) => {

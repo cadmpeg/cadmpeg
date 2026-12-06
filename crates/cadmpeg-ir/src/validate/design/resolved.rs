@@ -14,10 +14,10 @@ use super::records::{DesignRecords, MemberKey, OfKey, PositionKey};
 use super::selections::check_path;
 use crate::design::evaluation::{Evaluation, EvaluationStatus};
 use crate::design::feature::FeatureOperation;
+use crate::design::ids::ConfigurationId;
 use crate::design::names::{NameEntry, NameKind};
 use crate::design::refs::{EntityRef, RecordRef};
 use crate::document::Topology;
-use crate::features::ConfigurationId;
 use crate::ids::BodyId;
 use crate::index::identities::IdentitySet;
 use crate::index::ModelIndex;
@@ -60,7 +60,7 @@ macro_rules! declare_arenas {
         }
 
         impl Arena {
-            const fn label(self) -> &'static str {
+            pub(super) const fn label(self) -> &'static str {
                 match self {
                     $(Self::$arena => stringify!($field),)*
                 }
@@ -120,21 +120,6 @@ impl Arena {
             EntityRef::Curve(id) => (Self::Curve, id.as_str()),
             EntityRef::Subd(id) => (Self::Subd, id.as_str()),
         }
-    }
-
-    /// Whether the arena holds nameable entities: an `EntityRef` names its
-    /// records.
-    pub(super) const fn is_entity(self) -> bool {
-        matches!(
-            self,
-            Self::Body
-                | Self::Face
-                | Self::Edge
-                | Self::Vertex
-                | Self::Surface
-                | Self::Curve
-                | Self::Subd
-        )
     }
 
     /// The name kind of an entity of this arena; a subdivision cage and a
@@ -574,10 +559,12 @@ fn check_stored_bodies(
         .configuration
         .as_ref()
         .map(ConfigurationId::as_str);
-    let FeatureOperation::Stored {
+    let Some(FeatureOperation::Stored {
         bodies: Some(bodies),
         ..
-    } = &index.definition_in(feature, configuration, None).operation
+    }) = index
+        .definition_in(feature, configuration, None)
+        .map(|definition| &definition.operation)
     else {
         return;
     };

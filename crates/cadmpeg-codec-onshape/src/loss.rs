@@ -2,6 +2,7 @@
 //! Onshape transfer loss vocabulary.
 use cadmpeg_ir::report::loss::{LossKind, LossNote, LossTaxonomy};
 
+cadmpeg_ir::loss_codes! {
 #[derive(Clone, Copy)]
 pub(super) enum OnshapeLossCode {
     HistoryNotSupported,
@@ -14,7 +15,7 @@ pub(super) enum OnshapeLossCode {
     SweepNotSupported,
     SweepScaleAssumed,
     ShellNotSupported,
-    ThinModelNotSupported,
+    HistoricalPartName,
     DesignOperationNative,
     DesignOperationUnresolved,
     DesignParameterUnprojected,
@@ -39,6 +40,7 @@ pub(super) enum OnshapeLossCode {
     MateWorkLimited,
     MateDiagnosticsAggregated,
 }
+}
 impl OnshapeLossCode {
     const fn code(self) -> &'static str {
         match self {
@@ -52,7 +54,7 @@ impl OnshapeLossCode {
             Self::SweepScaleAssumed => "sweep.scale-interpolation-assumed",
             Self::ShellNotSupported => "shell.not-supported",
             Self::ThinNotSupported => "extrude.thin-not-supported",
-            Self::ThinModelNotSupported => "extrude.thin-model-not-supported",
+            Self::HistoricalPartName => "history.intermediate-part-name-untransferred",
             Self::DesignOperationNative => "history.design-operation-native",
             Self::DesignOperationUnresolved => "history.design-operation-unresolved",
             Self::DesignParameterUnprojected => "history.parameter-not-projected",
@@ -95,7 +97,7 @@ impl OnshapeLossCode {
                     Self::AssemblyRecordUnsupported => {
                         LossTaxonomy::AssemblyPlacementsNotTransferred
                     }
-                    Self::EmptyMember | Self::MemberUnreadable => {
+                    Self::EmptyMember | Self::MemberUnreadable | Self::HistoricalPartName => {
                         LossTaxonomy::MetadataNotTransferred
                     }
                     _ => LossTaxonomy::FeatureHistoryRetained,

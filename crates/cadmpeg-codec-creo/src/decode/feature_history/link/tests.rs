@@ -1,11 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::BTreeMap;
-
-use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::{
-    Feature, FeatureDefinition as IrFeatureDefinition, FeatureOperation as IrFeatureOperation,
-};
+use crate::decode::feature_record::FeatureRecord;
+use crate::decode::operation::Operation;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::link::{
     link_feature_sketch_history, ordered_family_surface_bindings_for_feature, profile_segment_ids,
@@ -57,75 +54,48 @@ fn section_scan() -> crate::container::ContainerScan<'static> {
     scan
 }
 
-fn feature(id: &str) -> Feature {
-    Feature {
-        product_definition: None,
-        id: cadmpeg_ir::features::FeatureId::mint(id).expect("identity grammar"),
-        ordinal: 0,
-        name: None,
-        suppressed: None,
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: std::collections::BTreeMap::default(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            IrFeatureDefinition::Operation(IrFeatureOperation::Native {
-                kind: "test".into(),
-                parameters: BTreeMap::new(),
-            }),
-        ),
-        native_ref: None,
-    }
+fn feature(id: &str) -> FeatureRecord {
+    FeatureRecord::new(
+        cadmpeg_ir::design::ids::FeatureId::mint(id).expect("identity grammar"),
+        Operation::Native {
+            kind: "test".into(),
+        },
+    )
+}
+
+fn feature_ids<const N: usize>(ids: [&str; N]) -> BTreeSet<cadmpeg_ir::design::ids::FeatureId> {
+    ids.into_iter()
+        .map(|id| cadmpeg_ir::design::ids::FeatureId::mint(id).expect("identity grammar"))
+        .collect()
 }
 
 #[test]
 fn history_link_rejects_duplicate_owner_feature_ids() {
     let scan = section_scan();
-    let mut ir = CadIr::empty();
-    ir.model.features.extend([
+    let mut features = [
         feature("creo:model:feature#2"),
         feature("creo:model:feature#2"),
-        feature("creo:model:sketch_feature#7"),
-    ]);
+    ];
+    let ids = feature_ids(["creo:model:feature#2", "creo:model:sketch_feature#7"]);
 
-    link_feature_sketch_history(&scan, &mut ir).expect("history link");
+    link_feature_sketch_history(&scan, &ids, &mut features).expect("history link");
 
-    assert!(ir.model.features[..2]
+    assert!(features
         .iter()
         .all(|feature| feature.dependencies.is_empty()));
 }
 
 #[test]
-fn history_link_rejects_duplicate_sketch_feature_ids() {
-    let scan = section_scan();
-    let mut ir = CadIr::empty();
-    ir.model.features.extend([
-        feature("creo:model:feature#2"),
-        feature("creo:model:sketch_feature#7"),
-        feature("creo:model:sketch_feature#7"),
-    ]);
-
-    link_feature_sketch_history(&scan, &mut ir).expect("history link");
-
-    assert!(ir.model.features[0].dependencies.is_empty());
-}
-
-#[test]
 fn history_link_records_sketch_dependency() {
     let scan = section_scan();
-    let mut ir = CadIr::empty();
-    ir.model.features.extend([
-        feature("creo:model:feature#2"),
-        feature("creo:model:sketch_feature#7"),
-    ]);
-    let sketch_feature = ir.model.features[1].id.clone();
+    let mut features = [feature("creo:model:feature#2")];
+    let ids = feature_ids(["creo:model:sketch_feature#7"]);
 
-    link_feature_sketch_history(&scan, &mut ir).expect("history link");
+    link_feature_sketch_history(&scan, &ids, &mut features).expect("history link");
 
     assert_eq!(
-        ir.model.features[0].dependencies.as_slice(),
-        &[sketch_feature]
+        features[0].dependencies,
+        ids.into_iter().collect::<Vec<_>>()
     );
 }
 
@@ -445,8 +415,8 @@ fn profile_segment_ids_match_profile_entities() {
         body: Vec::new(),
         offset: 0,
     };
-    let profiles = [vec![cadmpeg_ir::sketches::SketchEntityUse {
-        entity: cadmpeg_ir::sketches::SketchEntityId::mint(
+    let profiles = [vec![crate::decode::section::SectionUse {
+        entity: cadmpeg_ir::design::ids::SketchEntityId::mint(
             "creo:featdefs:sketch_entity#2:9".to_string(),
         )
         .expect("profile entity identity"),

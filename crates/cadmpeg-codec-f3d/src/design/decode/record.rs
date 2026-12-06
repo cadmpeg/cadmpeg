@@ -266,7 +266,7 @@ fn failure_text(what: impl std::fmt::Display, error: &CodecError) -> String {
 mod tests {
     use super::{recover, recover_frame, recover_partial, DesignRecord, RecordFrame};
     use crate::loss::F3dLossCode;
-    use cadmpeg_core::decode::{LimitScope, ResourceDimension, ResourceFailure, ResourceLimit};
+    use cadmpeg_core::decode::{ResourceDimension, ResourceLimit};
     use cadmpeg_core::CodecError;
     use cadmpeg_ir::report::Severity;
     use cadmpeg_ir::unknown::part::{record_undecoded_kind, record_unreadable_kind, Cause};
@@ -275,15 +275,13 @@ mod tests {
 
     #[test]
     fn record_recovery_preserves_resource_refusals() {
-        let limit = ResourceLimit {
-            scope: LimitScope::for_dimension(ResourceDimension::RecursionDepth),
-            dimension: ResourceDimension::RecursionDepth,
-            reason: ResourceFailure::BudgetExceeded,
-            limit: 1,
-            used: 1,
-            additional: 1,
-            operation: "synthetic record recursion",
-        };
+        let limit = ResourceLimit::budget_exceeded(
+            ResourceDimension::RecursionDepth,
+            1,
+            1,
+            1,
+            "synthetic record recursion",
+        );
         let mut losses = Vec::new();
         let result = recover::<()>(
             Err(CodecError::ResourceLimit(limit)),
@@ -375,7 +373,7 @@ mod tests {
         use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
         const DESIGN: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
         let archive =
-            crate::test_support::body_map_test::f3d_with_breps_and_design(&[], &[0x5a; 64], &[]);
+            crate::test_support::body_map_fixture::f3d_with_breps_and_design(&[], &[0x5a; 64], &[]);
         let arena = DecodeArena::new();
         let policy = DecodePolicy::default();
         let (ctx, root) = DecodeContext::from_root_bytes(&archive, &arena, &policy).unwrap();

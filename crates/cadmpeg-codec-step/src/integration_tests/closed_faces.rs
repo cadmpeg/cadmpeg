@@ -6,7 +6,6 @@ use std::io::Cursor;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::analytic::{SphereSurface, TorusSurface};
 use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
@@ -15,6 +14,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{
     Body, BodyKind, Face, FaceLoops, Loop, LoopBoundary, Point, Region, Sense, Shell, Vertex,
 };
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
 use cadmpeg_measure::{MeasureInput, MeasureOptions, Measurer, Selection};
 
@@ -45,7 +45,6 @@ fn solid(ir: &mut CadIr, surfaces: Vec<(SolvedSurfaceGeometry, Sense)>) {
             id: surface.clone(),
             geometry: SurfaceGeometry::Solved(geometry),
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.faces.push(Face {
             id: face.clone(),
@@ -56,7 +55,6 @@ fn solid(ir: &mut CadIr, surfaces: Vec<(SolvedSurfaceGeometry, Sense)>) {
             name: None,
             color: None,
             tolerance: None,
-            native_ref: None,
         });
         ir.geometry
             .shells
@@ -73,7 +71,6 @@ fn solid(ir: &mut CadIr, surfaces: Vec<(SolvedSurfaceGeometry, Sense)>) {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
 }
@@ -184,7 +181,6 @@ fn pole_pair(ir: &mut CadIr, height: f64) {
             id: vertex.clone(),
             point,
             tolerance: None,
-            native_ref: None,
         });
         ir.geometry.loops.push(Loop {
             id: lp.clone(),
@@ -193,7 +189,6 @@ fn pole_pair(ir: &mut CadIr, height: f64) {
                 vertex,
                 pcurves: Vec::new(),
             },
-            native_ref: None,
         });
         let mut loops: Vec<_> = ir.geometry.faces[0].loops.stated().cloned().collect();
         loops.push(lp);

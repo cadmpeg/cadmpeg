@@ -12,7 +12,7 @@ use zip::CompressionMethod;
 
 use crate::test_support::act_links::f3d_with_act_component_links;
 use crate::test_support::assert_patch_declined;
-use crate::test_support::native_test::update_f3d_native;
+use crate::test_support::native_fixture::update_f3d_native;
 use crate::F3dCodec;
 
 const UNREAD_MEMBER: &str = "FusionAssetName[Active]/Unread.dat";
@@ -81,10 +81,7 @@ fn a_patch_reuses_the_deflated_members_read_by_its_baseline() {
     let (ir, fidelity) = renamed_link(decode_within(&source, limits).unwrap());
 
     let plan = F3dCodec
-        .plan(EncodeInput {
-            limits,
-            ..EncodeInput::new(&ir, Some(&fidelity))
-        })
+        .plan(EncodeInput::new(&ir, Some(&fidelity)).with_limits(limits))
         .unwrap();
 
     assert!(matches!(
@@ -94,7 +91,7 @@ fn a_patch_reuses_the_deflated_members_read_by_its_baseline() {
     let mut bytes = Vec::new();
     plan.write_to(&mut bytes).unwrap();
     let read = decode_within(&bytes, ResourceLimits::default()).unwrap();
-    let written = crate::test_support::native_test::f3d_native(read.ir());
+    let written = crate::test_support::native_fixture::f3d_native(read.ir());
     assert_eq!(written.act_component_links[0].references.tracked_entity, 5);
 }
 
@@ -201,10 +198,7 @@ fn a_member_past_the_per_expansion_allowance_declines_the_patch() {
     let (ir, fidelity) = renamed_link(decode_within(&source, limits).unwrap());
 
     let plan = F3dCodec
-        .plan(EncodeInput {
-            limits,
-            ..EncodeInput::new(&ir, Some(&fidelity))
-        })
+        .plan(EncodeInput::new(&ir, Some(&fidelity)).with_limits(limits))
         .unwrap();
 
     let Some(cadmpeg_ir::report::export::SynthesisCause::PatchDeclined { reason }) =
@@ -231,10 +225,7 @@ fn an_unreadable_zip_directory_payload_declines_the_patch() {
     };
     let (ir, fidelity) = renamed_link(decode_within(&source, limits).unwrap());
     let plan = F3dCodec
-        .plan(EncodeInput {
-            limits,
-            ..EncodeInput::new(&ir, Some(&fidelity))
-        })
+        .plan(EncodeInput::new(&ir, Some(&fidelity)).with_limits(limits))
         .unwrap();
     let Some(cadmpeg_ir::report::export::SynthesisCause::PatchDeclined { reason }) =
         plan.report().synthesis_cause()

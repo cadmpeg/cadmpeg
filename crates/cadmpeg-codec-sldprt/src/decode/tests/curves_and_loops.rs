@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Edge-curve decode and rejected-loop topology tests.
-#![allow(clippy::unwrap_used)]
 
 use std::io::Cursor;
 
@@ -82,8 +81,8 @@ fn edge_uses_decoded_line_curve() {
         .coedges
         .iter()
         .any(|coedge| !coedge.pcurves.is_empty()));
-    let report = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let report =
+        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(report.is_ok(), "findings: {:?}", report.findings);
 }
 
@@ -293,11 +292,9 @@ fn decode_removes_edges_and_vertices_from_a_rejected_loop() {
     assert_eq!(result.ir().geometry.edges.len(), 3);
     assert_eq!(result.ir().geometry.vertices.len(), 3);
     assert_eq!(result.ir().geometry.points.len(), 3);
-    assert!(
-        cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 fn patch_fin_ref(body: &mut [u8], attr: u16, slot: usize, value: u16) {
@@ -356,11 +353,9 @@ fn dummy_partner_recovers_sheet_boundary_edge() {
         .losses
         .iter()
         .all(|loss| loss.code.local_code() != "topology.fin-partner-unresolved"));
-    assert!(
-        cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]

@@ -6,8 +6,8 @@
 //! explicit body records. It derives one body hierarchy when those records are
 //! absent. It also derives supported pcurves and periodic seams.
 
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::units::FinitePoint3;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
@@ -39,6 +39,7 @@ use cadmpeg_ir::topology::{
 };
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::Exactness;
+use cadmpeg_parasolid::records::PrimaryRecords;
 
 use super::attrib;
 use super::blend::BlendSupportRef;
@@ -51,6 +52,8 @@ use super::index::{
     index_carriers_with_nodes, scan_carriers_for_role, CarrierIndex, IndexedCurve, NodeCarriers,
 };
 use super::offset::OffsetCarrier;
+use super::replay_solves::ReplaySolves;
+use super::spline::nurbs_surface_bytes;
 use super::sweep::{self, SweepKind};
 use super::topology;
 use super::typed;
@@ -306,7 +309,6 @@ impl Brep {
             let wire_edges = qualified_ids(shell.wire_edges(), &tail)?;
             let free_vertices = qualified_ids(shell.free_vertices(), &tail)?;
             *shell = Shell {
-                native_ref: shell.native_ref.take(),
                 unstated: shell.unstated,
                 ..Shell::with_members(id, region, wire_edges, free_vertices)
             };
@@ -467,6 +469,7 @@ impl Brep {
             procedural.edit_definition(|definition| {
                 if let ProceduralCurveDefinition::SurfaceCurve {
                     family: SurfaceCurveFamily::Parametric { context, .. },
+                    ..
                 } = definition
                 {
                     for side in 0..context.sides().len() {
@@ -1054,6 +1057,8 @@ fn id_offset_construction(attr: u32) -> ProceduralSurfaceId {
 
 struct BrepSink<'ctx, 'arena, 'out> {
     ctx: &'ctx DecodeContext<'arena>,
+    /// The site's memo of solves shared by its saved states.
+    solves: Option<&'ctx ReplaySolves>,
     out: &'out mut Brep,
 }
 
@@ -1072,14 +1077,9 @@ fn emit_offset_surface(
         u64_from_index(offset.offset),
         Some("00_3c"),
     );
-    let payload = cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::legacy(
+    let payload = cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::neutral(
         support,
         offset.distance,
-        None,
-        None,
-        false,
-        cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
-        None,
     );
     let procedural = ProceduralSurface::new(
         construction.clone(),
@@ -1097,7 +1097,6 @@ fn emit_offset_surface(
         id: surface,
         source_object: None,
         geometry,
-        native_ref: None,
     });
     Ok(())
 }
@@ -1169,7 +1168,6 @@ fn emit_sweep_support(
             construction,
             cache: None,
         },
-        native_ref: None,
     });
     Ok(Some(surface))
 }
@@ -1246,7 +1244,6 @@ fn ensure_surface_support(
                     id: id.clone(),
                     source_object: None,
                     geometry,
-                    native_ref: None,
                 });
             }
             Ok(Some(id))
@@ -1322,7 +1319,6 @@ fn ensure_surface_support(
                     geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
                         record: None,
                     }),
-                    native_ref: None,
                 });
             }
             Ok(Some(surface))
@@ -1569,6 +1565,7 @@ fn closed_edge_start(
     let [low, high] = carrier
         .parameter_range
         .map_or(domain, cadmpeg_ir::units::FiniteVector::get);
+    let [low, high] = [low.min(high), low.max(high)];
     if carrier.parameter_range.is_some() {
         let full = match geometry {
             SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_) => {
@@ -1756,13 +1753,12 @@ fn conic_edge_range(
 
 /// The range of an edge carried directly by a chart (spec §7.3), whether it
 /// reverses, and the larger vertex distance from the chart.
-fn chart_edge_range(
+pub(super) fn chart_edge_range(
     ctx: &DecodeContext<'_>,
-    chart: &super::intersection::IntersectionCarrier,
+    geometry: &CurveGeometry,
     endpoints: [cadmpeg_ir::math::Point3; 2],
     allowance: f64,
 ) -> Result<Option<([f64; 2], bool, f64)>, cadmpeg_core::CodecError> {
-    let geometry = &chart.carrier.geometry;
     let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) = geometry else {
         return Ok(None);
     };
@@ -2103,7 +2099,7 @@ fn attach_surface_curve(
             &mut HashSet::new(),
         )?;
     }
-    let ctx = sink.ctx;
+    let (ctx, solves) = (sink.ctx, sink.solves);
     let out = &mut *sink.out;
     let breaks: &[f64] = match &carrier.pcurve {
         PcurveGeometry::Nurbs { nurbs } => nurbs.knots(),
@@ -2120,18 +2116,24 @@ fn attach_surface_curve(
         _ => None,
     };
     if let Some((support, fitted_note)) = fitted_only {
-        let fitted = super::fit::fit_curve(
-            |t| support.point(ctx, &carrier.pcurve, t),
+        let fitted = ReplaySolves::fit_surface_curve(
+            solves,
+            ctx,
+            support,
+            &carrier.pcurve,
             parameter_range,
             breaks,
-            |low, high| support.resolves(ctx, &carrier.pcurve, low, high),
         )?;
         let (geometry, note, exactness) = match fitted {
-            Some(fitted) => (
-                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(fitted)),
-                fitted_note,
-                Exactness::Derived,
-            ),
+            Some(fitted) => {
+                out.approximations
+                    .surface_curve(super::fit::FIT_TOLERANCE_MM);
+                (
+                    CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(fitted)),
+                    fitted_note,
+                    Exactness::Derived,
+                )
+            }
             None => (
                 CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
                 "unknown_curve",
@@ -2151,12 +2153,11 @@ fn attach_surface_curve(
             id: curve_id,
             source_object: None,
             geometry,
-            native_ref: None,
         });
         return Ok(());
     }
     let context = surface.and_then(|surface| {
-        IntcurveSupportContext::try_new(
+        IntcurveSupportContext::without_discontinuities(
             [
                 IntcurveSupportSide {
                     surface: Some(surface),
@@ -2168,7 +2169,6 @@ fn attach_surface_curve(
                 },
             ],
             parameter_range,
-            [Vec::new(), Vec::new(), Vec::new()],
         )
         .ok()
     });
@@ -2186,7 +2186,6 @@ fn attach_surface_curve(
             id: curve_id,
             source_object: None,
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
-            native_ref: None,
         });
         return Ok(());
     };
@@ -2208,11 +2207,13 @@ fn attach_surface_curve(
         (None, None) => None,
     };
     let cache = match support {
-        Some(support) => super::fit::fit_curve(
-            |t| support.point(ctx, &carrier.pcurve, t),
+        Some(support) => ReplaySolves::fit_surface_curve(
+            solves,
+            ctx,
+            support,
+            &carrier.pcurve,
             parameter_range,
             breaks,
-            |low, high| support.resolves(ctx, &carrier.pcurve, low, high),
         )?
         .map(SolvedCurveGeometry::Nurbs),
         None => None,
@@ -2228,8 +2229,12 @@ fn attach_surface_curve(
     let definition = ProceduralCurveDefinition::SurfaceCurve {
         family: SurfaceCurveFamily::Parametric {
             context,
-            tail: cache.as_ref().and_then(|_| fitted_cache_tail()),
+            tail: None,
         },
+        fit_tolerance: cache.as_ref().and_then(|_| {
+            cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(super::fit::FIT_TOLERANCE_MM)
+                .ok()
+        }),
     };
     admit_brep_entity(ctx)?;
     out.procedural_curves
@@ -2243,38 +2248,8 @@ fn attach_surface_curve(
             construction,
             cache,
         },
-        native_ref: None,
     });
     Ok(())
-}
-
-/// The solved-cache tail stating [`super::fit::FIT_TOLERANCE_MM`], with
-/// neutral values in its other fields.
-fn fitted_cache_tail() -> Option<
-    cadmpeg_ir::geometry::surface_curves::SurfaceCurveCacheFirst<
-        cadmpeg_ir::geometry::surface_curves::ParametricSurfaceCurveFlags,
-    >,
-> {
-    let fit_tolerance =
-        cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(super::fit::FIT_TOLERANCE_MM)
-            .ok()?;
-    let form = cadmpeg_ir::geometry::surface_curves::SurfaceCurveTail::try_new(
-        0,
-        cadmpeg_ir::scalar::PositiveI64::new(1)?,
-        cadmpeg_ir::geometry::revision_forms::RevisionCacheForm::SolvedCache { fit_tolerance },
-        [[None; 4]; 2],
-        [None, None],
-    )
-    .ok()?;
-    Some(
-        cadmpeg_ir::geometry::surface_curves::SurfaceCurveCacheFirst {
-            form,
-            flags: cadmpeg_ir::geometry::surface_curves::ParametricSurfaceCurveFlags {
-                flag: false,
-                second_flag: None,
-            },
-        },
-    )
 }
 
 /// The boundary of a face: its vertices (the ends of its edges), and the
@@ -2737,7 +2712,46 @@ pub(crate) fn decode_bodies(
     bodies: &[(&[u8], &StreamHeader)],
     stream: &cadmpeg_ir::StreamName,
 ) -> Result<Brep, cadmpeg_core::CodecError> {
-    let mut site = scan_site(ctx, bodies, &mut |_| {})?;
+    decode_bodies_with_solves(ctx, bodies, stream, None)
+}
+
+pub(crate) fn decode_bodies_with_solves(
+    ctx: &DecodeContext<'_>,
+    bodies: &[(&[u8], &StreamHeader)],
+    stream: &cadmpeg_ir::StreamName,
+    solves: Option<&ReplaySolves>,
+) -> Result<Brep, cadmpeg_core::CodecError> {
+    decode_site(ctx, bodies, None, stream, solves)
+}
+
+/// Decode one partition transmit, the stream of `records`, a node sequence
+/// that reaches its terminator.
+pub(crate) fn decode_records_with_solves(
+    ctx: &DecodeContext<'_>,
+    records: &PrimaryRecords<'_>,
+    header: &StreamHeader,
+    stream: &cadmpeg_ir::StreamName,
+    solves: Option<&ReplaySolves>,
+) -> Result<Brep, cadmpeg_core::CodecError> {
+    decode_site(
+        ctx,
+        &[(records.source(), header)],
+        Some(records),
+        stream,
+        solves,
+    )
+}
+
+/// Decode the streams of one site. `sequence` is the node sequence of the
+/// only stream, where the caller has read it.
+fn decode_site(
+    ctx: &DecodeContext<'_>,
+    bodies: &[(&[u8], &StreamHeader)],
+    sequence: Option<&PrimaryRecords<'_>>,
+    stream: &cadmpeg_ir::StreamName,
+    solves: Option<&ReplaySolves>,
+) -> Result<Brep, cadmpeg_core::CodecError> {
+    let mut site = scan_site(ctx, bodies, sequence)?;
     let mut decoded = decode_graph(
         ctx,
         &mut site.carriers,
@@ -2745,6 +2759,7 @@ pub(crate) fn decode_bodies(
         site.facts,
         &site.typed_facts,
         stream,
+        solves,
     )?;
     if !site.mesh_bodies.is_empty() {
         decoded.losses.push(crate::loss::SldprtLossCode::GeometryMeshBodyNotTransferred.note(
@@ -2767,24 +2782,14 @@ struct SiteState {
     typed_facts: typed::Facts,
 }
 
-/// The topology tables the site scan reads from one stream, before they
-/// merge into the site tables.
-pub(super) struct StreamTopology<'a> {
-    /// The position of the stream in the site's `bodies`.
-    pub(super) index: usize,
-    pub(super) body: &'a [u8],
-    /// Whether the tables come from the stream's node sequence.
-    pub(super) from_nodes: bool,
-    pub(super) tables: &'a topology::Tables,
-}
-
-/// Read the streams of one site into one record state. `observe` receives
-/// the topology tables of each stream in scan order.
+/// Read the streams of one site into one record state. `sequence` is the
+/// node sequence of the only stream, where the caller has read it.
 fn scan_site(
     ctx: &DecodeContext<'_>,
     bodies: &[(&[u8], &StreamHeader)],
-    observe: &mut dyn FnMut(StreamTopology<'_>),
+    sequence: Option<&PrimaryRecords<'_>>,
 ) -> Result<SiteState, cadmpeg_core::CodecError> {
+    debug_assert!(sequence.is_none() || bodies.len() == 1);
     let mut carriers = CarrierIndex::default();
     let mut tables = topology::Tables::default();
     let mut facts = entity::Facts::default();
@@ -2830,50 +2835,51 @@ fn scan_site(
     for (((payload, header), stream), deltas) in
         ordered.iter().zip(&entity_streams).zip(&deltas_records)
     {
-        let primary = (!stream.prefixed)
-            .then(|| topology::nodes::sequence(payload))
-            .flatten();
-        if primary
-            .as_ref()
-            .is_some_and(|records| records.is_terminated() && records.records().is_empty())
+        let parsed;
+        let primary = if stream.prefixed {
+            None
+        } else if let Some(records) = sequence {
+            Some(records)
+        } else {
+            parsed = topology::nodes::sequence(payload);
+            parsed.as_ref()
+        };
+        if primary.is_some_and(|records| records.is_terminated() && records.records().is_empty())
             && empty_backward_partition(&entity_streams, &deltas_records)
         {
             return Ok(SiteState::default());
         }
         let node_stream = primary.and_then(|records| {
-            mesh_bodies.extend(super::mesh::bodies(&records));
-            let tables = topology::nodes::tables(&records, payload, header.body_offset)?;
+            mesh_bodies.extend(super::mesh::bodies(records));
+            let tables = topology::nodes::tables(records, payload, header.body_offset)?;
             let mut lane_refusals = Vec::new();
             let splines =
-                super::spline::nodes::carriers(&records, header.body_offset, &mut lane_refusals);
+                super::spline::nodes::carriers(records, header.body_offset, &mut lane_refusals);
             if splines.is_none() {
                 lane_refusals.clear();
             }
             let analytic =
-                super::carrier_nodes::analytic(&records, header.body_offset, &mut lane_refusals);
+                super::carrier_nodes::analytic(records, header.body_offset, &mut lane_refusals);
             let sp_curves = splines.as_ref().and_then(|splines| {
-                super::sp_curve::from_nodes(&records, header.body_offset, &splines.pcurves)
+                super::sp_curve::from_nodes(records, header.body_offset, &splines.pcurves)
             });
             Some((
-                typed::nodes::facts(&records, header.body_offset)?,
+                typed::nodes::facts(records, header.body_offset)?,
                 (
-                    attrib::Records::from_nodes(&records),
-                    entity::NodeEntities::from_nodes(&records, header.body_offset),
+                    attrib::Records::from_nodes(records),
+                    entity::NodeEntities::from_nodes(records, header.body_offset),
                 ),
                 (
                     tables,
                     Some(NodeCarriers {
                         analytic,
                         splines,
-                        offsets: super::offset::from_nodes(&records, header.body_offset),
-                        blends: super::blend::from_nodes(&records, header.body_offset),
-                        sweeps: super::sweep::from_nodes(&records, header.body_offset),
+                        offsets: super::offset::from_nodes(records, header.body_offset),
+                        blends: super::blend::from_nodes(records, header.body_offset),
+                        sweeps: super::sweep::from_nodes(records, header.body_offset),
                         sp_curves,
-                        bounded: super::subset::from_nodes(&records, header.body_offset),
-                        intersections: super::intersection::from_nodes(
-                            &records,
-                            header.body_offset,
-                        ),
+                        bounded: super::subset::from_nodes(records, header.body_offset),
+                        intersections: super::intersection::from_nodes(records, header.body_offset),
                         lane_refusals,
                     }),
                 ),
@@ -3037,16 +3043,13 @@ fn scan_site(
             carriers.blends = Some(blends.reached_from(&referenced));
         }
     }
-    for (
-        stream_order,
-        (((((payload, header), stream_typed_facts), node_tables), attributes), index),
-    ) in ordered
-        .into_iter()
-        .zip(typed_streams)
-        .zip(node_tables)
-        .zip(node_attributes)
-        .zip(order)
-        .enumerate()
+    for (stream_order, ((((payload, header), stream_typed_facts), node_tables), attributes)) in
+        ordered
+            .into_iter()
+            .zip(typed_streams)
+            .zip(node_tables)
+            .zip(node_attributes)
+            .enumerate()
     {
         let body = header_body(payload, header)?;
         let is_deltas = is_deltas_stream(header);
@@ -3063,7 +3066,6 @@ fn scan_site(
             node_carriers.flatten(),
             exclude,
         )?);
-        let from_nodes = node_tables.is_some();
         let scanned_tables = stream_topology(
             (body, header),
             &stream_typed_facts,
@@ -3073,12 +3075,6 @@ fn scan_site(
             &tables,
             exclude,
         );
-        observe(StreamTopology {
-            index,
-            body,
-            from_nodes,
-            tables: &scanned_tables,
-        });
         let (attributes, entities) = attributes;
         let attributes = attributes.unwrap_or_else(|| attrib::Records::scan(body));
         let mut scanned_facts = entity::metadata(body, is_deltas, &attributes, entities);
@@ -3125,16 +3121,6 @@ fn empty_backward_partition(
                 })
             })
         })
-}
-
-/// Read the streams of one site as [`decode_bodies`] does, without building
-/// the B-rep. `observe` receives the topology tables of each stream.
-pub(super) fn observe_site(
-    ctx: &DecodeContext<'_>,
-    bodies: &[(&[u8], &StreamHeader)],
-    observe: &mut dyn FnMut(StreamTopology<'_>),
-) -> Result<(), cadmpeg_core::CodecError> {
-    scan_site(ctx, bodies, observe).map(|_| ())
 }
 
 /// The site-level evidence that the topology scan of each stream reads.
@@ -3369,30 +3355,20 @@ fn decode_body(
     let typed_face_offsets = typed_facts.selected_face_offsets(typed_face_attrs.as_ref());
     let t = topology::scan_with_owner_attrs(body, &curve_attrs, &typed_face_offsets, &owner_attrs);
     let entity_facts = entity::scan_metadata(body, false);
-    decode_graph(ctx, &mut carriers, &t, entity_facts, &typed_facts, stream)
+    decode_graph(
+        ctx,
+        &mut carriers,
+        &t,
+        entity_facts,
+        &typed_facts,
+        stream,
+        None,
+    )
 }
 
 fn admit_brep_entity(ctx: &DecodeContext<'_>) -> Result<(), cadmpeg_core::CodecError> {
     ctx.charge_entities(1, "admit SLDPRT B-rep entity")?;
     Ok(())
-}
-
-/// Bytes one NURBS surface keeps for `rows` × `columns` poles and `knots`
-/// knot values, or `None` past `u64`. Rational poles are the larger form, so
-/// the count bounds either form.
-fn nurbs_surface_bytes(rows: usize, columns: usize, knots: usize) -> Option<u64> {
-    type Pole = cadmpeg_ir::geometry::nurbs::WeightedPole3<FinitePoint3>;
-    let poles = rows
-        .checked_mul(columns)
-        .and_then(|count| count.checked_mul(std::mem::size_of::<Pole>()));
-    let headers = rows.checked_mul(std::mem::size_of::<Vec<Pole>>());
-    let knots = knots.checked_mul(std::mem::size_of::<f64>());
-    poles
-        .zip(headers)
-        .and_then(|(poles, headers)| poles.checked_add(headers))
-        .zip(knots)
-        .and_then(|(bytes, knots)| bytes.checked_add(knots))
-        .map(u64_from_index)
 }
 
 /// Heap bytes a copy of solved surface geometry allocates, or `None` past
@@ -3667,9 +3643,10 @@ fn decode_graph(
     mut entity_facts: entity::Facts,
     typed_facts: &typed::Facts,
     stream: &cadmpeg_ir::StreamName,
+    solves: Option<&ReplaySolves>,
 ) -> Result<Brep, cadmpeg_core::CodecError> {
     let body_payloads = std::mem::take(&mut entity_facts.body_payloads);
-    let mut out = decode_graph_inner(ctx, carriers, t, entity_facts, typed_facts, stream)?;
+    let mut out = decode_graph_inner(ctx, carriers, t, entity_facts, typed_facts, stream, solves)?;
     out.losses.extend(out.approximations.take_notes());
     let typed_face_unstated = report_withheld_ownership(ctx, &mut out, typed_facts, stream)?;
     mark_derived_shells(&mut out, typed_face_unstated);
@@ -3686,8 +3663,9 @@ fn decode_graph_inner(
     entity_facts: entity::Facts,
     typed_facts: &typed::Facts,
     stream: &cadmpeg_ir::StreamName,
+    solves: Option<&ReplaySolves>,
 ) -> Result<Brep, cadmpeg_core::CodecError> {
-    carriers.refine_intersections(ctx)?;
+    carriers.refine_intersections(ctx, solves)?;
     let lane_refusals = std::mem::take(&mut carriers.lane_refusals);
     let carriers: &CarrierIndex = carriers;
     let typed_records = typed_body_records(typed_facts, t);
@@ -3952,9 +3930,11 @@ fn decode_graph_inner(
             Some("00_1d"),
         );
         let [x, y, z] = rec.xyz_m;
-        let finite_position = cadmpeg_ir::features::geometry::FinitePoint3::new(
-            cadmpeg_ir::math::Point3::new(x * LEN_TO_MM, y * LEN_TO_MM, z * LEN_TO_MM),
-        )
+        let finite_position = cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+            x * LEN_TO_MM,
+            y * LEN_TO_MM,
+            z * LEN_TO_MM,
+        ))
         .ok_or(Point::NON_FINITE_POSITION)
         .map_err(cadmpeg_core::CodecError::malformed)?;
         admit_brep_entity(ctx)?;
@@ -3987,7 +3967,6 @@ fn decode_graph_inner(
                     })
                 })
                 .transpose()?,
-            native_ref: None,
         });
     }
 
@@ -4050,21 +4029,9 @@ fn decode_graph_inner(
         let (mut start_id, mut end_id) = if let Some((position, _)) = closed_point {
             let point_id = id_closed_point(e);
             let vertex_id = id_closed_vertex(e);
-            let seam_note = if carriers.curve(curve_attr).is_some_and(|curve| {
-                matches!(
-                    curve.carrier().geometry,
-                    CurveGeometry::Solved(SolvedCurveGeometry::Circle(_))
-                )
-            }) {
-                "derived_closed_circle_seam"
-            } else {
-                "derived_closed_curve_seam"
-            };
-            annotations.note(&point_id, &source_stream, 0, Some(seam_note));
             annotations.exactness(&point_id, Exactness::Derived);
-            annotations.note(&vertex_id, &source_stream, 0, Some(seam_note));
             annotations.exactness(&vertex_id, Exactness::Derived);
-            let finite_position = cadmpeg_ir::features::geometry::FinitePoint3::new(position)
+            let finite_position = cadmpeg_ir::units::FinitePoint3::new(position)
                 .ok_or(Point::NON_FINITE_POSITION)
                 .map_err(cadmpeg_core::CodecError::malformed)?;
             admit_brep_entity(ctx)?;
@@ -4075,7 +4042,6 @@ fn decode_graph_inner(
                 id: vertex_id.clone(),
                 point: point_id,
                 tolerance: None,
-                native_ref: None,
             });
             (vertex_id.clone(), vertex_id)
         } else {
@@ -4122,12 +4088,17 @@ fn decode_graph_inner(
                                     .unwrap_or(0.0),
                                 f64::max,
                             );
-                        chart_edge_range(ctx, chart, *endpoints, allowance)?.map(
-                            |(range, reversed, gap)| {
-                                chart_vertex_gap = gap;
-                                (range, reversed)
-                            },
-                        )
+                        ReplaySolves::chart_edge_range(
+                            solves,
+                            ctx,
+                            &chart.carrier.geometry,
+                            *endpoints,
+                            allowance,
+                        )?
+                        .map(|(range, reversed, gap)| {
+                            chart_vertex_gap = gap;
+                            (range, reversed)
+                        })
                     }
                     None => None,
                 }
@@ -4268,7 +4239,6 @@ fn decode_graph_inner(
                             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown {
                                 record: None,
                             }),
-                            native_ref: None,
                         });
                     }
                     curve = Some(id_curve(curve_attr));
@@ -4315,7 +4285,6 @@ fn decode_graph_inner(
             .chain(tolerant_edge_tolerance_mm.get(&e).copied())
             .reduce(f64::max)
             .and_then(cadmpeg_ir::scalar::PositiveLength::new),
-            native_ref: None,
         });
         edge_set.insert(e);
     }
@@ -4432,13 +4401,16 @@ fn decode_graph_inner(
                             return Ok(None);
                         };
                         let mut solver_capped = false;
-                        let derived = intersection_support_pcurve(
+                        let derived = ReplaySolves::intersection_support_pcurve(
+                            solves,
                             ctx,
-                            support_data,
-                            curve,
-                            f.surface_attr,
-                            surface,
-                            *endpoint_positions,
+                            IntersectionPcurveInputs {
+                                support_data,
+                                chart: curve,
+                                surface_attr: f.surface_attr,
+                                surface,
+                                edge_endpoints: *endpoint_positions,
+                            },
                             &mut IntersectionPcurveSinks {
                                 refusal: pcurve_refusal,
                                 solver_capped: &mut solver_capped,
@@ -4467,21 +4439,17 @@ fn decode_graph_inner(
                             &pcurve_namespace(),
                             cadmpeg_ir::identity_key!("intersection:").then(ce_attr),
                         );
-                        let offset = curve_carrier.offset;
-                        annotations.note(
-                            &id,
-                            &source_stream,
-                            u64_from_index(offset),
-                            Some(match source {
-                                IntersectionPcurveSource::StoredCache => "surface_intersection_uv",
-                                IntersectionPcurveSource::AnalyticInverse => {
-                                    "derived_intersection_analytic_uv"
-                                }
-                                IntersectionPcurveSource::NurbsInverse => {
-                                    "derived_intersection_nurbs_uv"
-                                }
-                            }),
-                        );
+                        // A pcurve inverted from the curve and surface has no
+                        // record of its own; a stored cache is read from the
+                        // intersection record.
+                        if source == IntersectionPcurveSource::StoredCache {
+                            annotations.note(
+                                &id,
+                                &source_stream,
+                                u64_from_index(curve_carrier.offset),
+                                Some("surface_intersection_uv"),
+                            );
+                        }
                         annotations.exactness(&id, Exactness::Derived);
                         admit_brep_entity(ctx)?;
                         out.pcurves.push(Pcurve {
@@ -4492,7 +4460,6 @@ fn decode_graph_inner(
                                 Some(finite_range),
                                 Some(fit_tolerance),
                             ),
-                            native_ref: None,
                         });
                         Ok(Some(
                             cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new(
@@ -4538,7 +4505,6 @@ fn decode_graph_inner(
                     sense,
                     use_curve: None,
                     pcurves,
-                    native_ref: None,
                 });
             }
         }
@@ -4569,7 +4535,6 @@ fn decode_graph_inner(
                 id: id_loop(*loop_attr),
                 face: id_face(f.bridge_attr),
                 boundary: cadmpeg_ir::topology::LoopBoundary::Ring(ring),
-                native_ref: None,
             });
         }
         for (loop_attr, vertex_use) in &f.vertex_loops {
@@ -4591,7 +4556,6 @@ fn decode_graph_inner(
                     vertex: id_vertex(*vertex_use),
                     pcurves: Vec::new(),
                 },
-                native_ref: None,
             });
             kept_loops.insert(*loop_attr);
         }
@@ -4808,7 +4772,6 @@ fn decode_graph_inner(
                     id: id_surf(f.bridge_attr),
                     source_object: None,
                     geometry,
-                    native_ref: None,
                 });
             }
             _ => {
@@ -4816,7 +4779,11 @@ fn decode_graph_inner(
                     if let Some(offset) = offset_for_face(f, t, carriers, &exact_boundary_edges) {
                         if support_is_acyclic(ctx, offset.support, carriers, &mut HashSet::new())? {
                             ensure_surface_support(
-                                &mut BrepSink { ctx, out: &mut out },
+                                &mut BrepSink {
+                                    ctx,
+                                    solves,
+                                    out: &mut out,
+                                },
                                 offset.support,
                                 carriers,
                                 &emitted_face_surface_by_carrier,
@@ -4906,7 +4873,11 @@ fn decode_graph_inner(
                 })()?;
                 let resolved_blend = if let Some((blend, first_attr, second_attr)) = blend_attrs {
                     if let Some(first) = ensure_surface_support(
-                        &mut BrepSink { ctx, out: &mut out },
+                        &mut BrepSink {
+                            ctx,
+                            solves,
+                            out: &mut out,
+                        },
                         first_attr,
                         carriers,
                         &emitted_face_surface_by_carrier,
@@ -4915,7 +4886,11 @@ fn decode_graph_inner(
                         &mut HashSet::new(),
                     )? {
                         ensure_surface_support(
-                            &mut BrepSink { ctx, out: &mut out },
+                            &mut BrepSink {
+                                ctx,
+                                solves,
+                                out: &mut out,
+                            },
                             second_attr,
                             carriers,
                             &emitted_face_surface_by_carrier,
@@ -4936,7 +4911,11 @@ fn decode_graph_inner(
                         f.bridge_attr,
                     );
                     emit_offset_surface(
-                        &mut BrepSink { ctx, out: &mut out },
+                        &mut BrepSink {
+                            ctx,
+                            solves,
+                            out: &mut out,
+                        },
                         &mut annotations,
                         &source_stream,
                         id_surf(f.bridge_attr),
@@ -4994,7 +4973,8 @@ fn decode_graph_inner(
                             sections = BlendStep::NoCache(
                                 "no sections fit over the face's spine stretch".into(),
                             );
-                            blend_surface::solve(
+                            ReplaySolves::fit_sections(
+                                solves,
                                 ctx,
                                 &blend_surface::BlendInputs {
                                     spine: &spine_carrier.carrier().geometry,
@@ -5058,12 +5038,14 @@ fn decode_graph_inner(
                                 };
                             }
                             let fitted = match sides {
-                                [Some(first), Some(second)] => match super::blend_fit::fit(
+                                [Some(first), Some(second)] => match ReplaySolves::fit_rolling(
+                                    solves,
                                     ctx,
                                     &spine.carrier().geometry,
                                     [first, second],
                                     blend.signed_radius,
                                     &vertices,
+                                    &carriers.solved_spines,
                                 )? {
                                     Ok(fit) => Some(blend_surface::BlendCache {
                                         surface: fit.surface,
@@ -5094,7 +5076,8 @@ fn decode_graph_inner(
                                 Some(mut cache) => {
                                     let branch = blend.signed_radius.abs()
                                         * BLEND_VERTEX_MISS_RADIUS_FRACTION;
-                                    match blend_surface::vertex_miss(
+                                    match ReplaySolves::vertex_miss(
+                                        solves,
                                         ctx,
                                         &cache,
                                         &spine.carrier().geometry,
@@ -5132,13 +5115,15 @@ fn decode_graph_inner(
                             let allowed = (blend.signed_radius.abs()
                                 * BLEND_VERTEX_MISS_RADIUS_FRACTION)
                                 .min(blend_vertex_allowance(t, f, &edge_tolerances) + fitted);
-                            if blend_surface::covers(ctx, cache, spine, &boundary, allowed)?
+                            if ReplaySolves::covers(solves, ctx, cache, spine, &boundary, allowed)?
                                 == Some(false)
                             {
-                                let vertex = blend_surface::vertex_miss(ctx, cache, spine, &vertices)?
-                                    .unwrap_or(0.0);
-                                let edge = blend_surface::vertex_miss(ctx, cache, spine, &boundary)?
-                                    .unwrap_or(0.0);
+                                let vertex =
+                                    ReplaySolves::vertex_miss(solves, ctx, cache, spine, &vertices)?
+                                        .unwrap_or(0.0);
+                                let edge =
+                                    ReplaySolves::vertex_miss(solves, ctx, cache, spine, &boundary)?
+                                        .unwrap_or(0.0);
                                 let (miss, at) = if vertex >= edge {
                                     (vertex, "a face vertex")
                                 } else {
@@ -5179,7 +5164,7 @@ fn decode_graph_inner(
                                 spine,
                                 radius,
                                 BlendCrossSection::Circular,
-                                cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                                None,
                             )
                         })
                         .map_err(cadmpeg_core::CodecError::malformed)?;
@@ -5224,7 +5209,6 @@ fn decode_graph_inner(
                         id: id_surf(f.bridge_attr),
                         source_object: None,
                         geometry,
-                        native_ref: None,
                     });
                 } else if let Some(SweepSurfaceResolution {
                     geometry,
@@ -5264,11 +5248,14 @@ fn decode_graph_inner(
                         id: id_surf(f.bridge_attr),
                         source_object: None,
                         geometry: SurfaceGeometry::Solved(geometry),
-                        native_ref: None,
                     });
                 } else if !face_has_exact_boundary(f, t, &exact_boundary_edges)
                     || emit_sweep_support(
-                        &mut BrepSink { ctx, out: &mut out },
+                        &mut BrepSink {
+                            ctx,
+                            solves,
+                            out: &mut out,
+                        },
                         f.surface_attr,
                         id_surf(f.bridge_attr),
                         carriers,
@@ -5292,7 +5279,6 @@ fn decode_graph_inner(
                         geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
                             record: None,
                         }),
-                        native_ref: None,
                     });
                 }
             }
@@ -5338,13 +5324,16 @@ fn decode_graph_inner(
                 })
                 .map(|entry| entry.value.color),
             tolerance: None,
-            native_ref: None,
         });
     }
     for attr in surface_curve_attrs {
         if let Some(carrier) = surface_curve(attr) {
             attach_surface_curve(
-                &mut BrepSink { ctx, out: &mut out },
+                &mut BrepSink {
+                    ctx,
+                    solves,
+                    out: &mut out,
+                },
                 &mut annotations,
                 carrier,
                 carriers,
@@ -5400,14 +5389,14 @@ fn decode_graph_inner(
             });
         }
     }
-    synthesize_cylinder_seams(ctx, &mut out, &mut annotations, &source_stream)?;
-    synthesize_sphere_seams(ctx, &mut out, &mut annotations, &source_stream)?;
+    synthesize_cylinder_seams(ctx, &mut out, &mut annotations)?;
+    synthesize_sphere_seams(ctx, &mut out, &mut annotations)?;
     phase_full_turn_edge_ranges(&mut out, &mut annotations)?;
-    derive_planar_pcurves(ctx, &mut out, &mut annotations, &source_stream)?;
-    derive_cylindrical_pcurves(ctx, &mut out, &mut annotations, &source_stream)?;
-    derive_revolved_circle_pcurves(ctx, &mut out, &mut annotations, &source_stream)?;
-    derive_spherical_pcurves(ctx, &mut out, &mut annotations, &source_stream)?;
-    derive_nurbs_isoparametric_pcurves(ctx, &mut out, &mut annotations, &source_stream)?;
+    derive_planar_pcurves(ctx, &mut out, &mut annotations)?;
+    derive_cylindrical_pcurves(ctx, &mut out, &mut annotations)?;
+    derive_revolved_circle_pcurves(ctx, &mut out, &mut annotations)?;
+    derive_spherical_pcurves(ctx, &mut out, &mut annotations)?;
+    derive_nurbs_isoparametric_pcurves(ctx, solves, &mut out, &mut annotations)?;
     prune_rejected_topology(&mut out, &unbuilt_uses);
     out.stats.tolerant_edges_without_curve = out
         .edges
@@ -5452,12 +5441,13 @@ fn decode_graph_inner(
         let mut annotate_group = |key: AnnotationKey,
                                   source: Option<(usize, &str)>|
          -> Result<(), cadmpeg_core::CodecError> {
-            let (offset, tag, exactness) = source.map_or(
-                (0, "synthetic_grouping", Exactness::Derived),
-                |(offset, tag)| (offset, tag, Exactness::ByteExact),
-            );
+            // A grouping with no BODY record is derived and has no provenance.
+            let Some((offset, tag)) = source else {
+                annotations.exactness(key, Exactness::Derived);
+                return Ok(());
+            };
             annotations.note(&key, &source_stream, u64_from_index(offset), Some(tag));
-            annotations.exactness(key, exactness);
+            annotations.exactness(key, Exactness::ByteExact);
             Ok(())
         };
         annotate_group(
@@ -5582,7 +5572,6 @@ fn decode_graph_inner(
             name: None,
             color: None,
             visible: None,
-            native_ref: None,
             unstated: None,
         });
     }
@@ -5769,7 +5758,6 @@ fn derive_planar_pcurves(
     ctx: &DecodeContext<'_>,
     out: &mut Brep,
     annotations: &mut AnnotationBuilder,
-    source_stream: &cadmpeg_ir::annotations::StreamHandle,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let loop_faces = out
         .loops
@@ -5946,7 +5934,6 @@ fn derive_planar_pcurves(
             id: id.clone(),
             geometry,
             metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::default(),
-            native_ref: None,
         };
         derived.push((coedge.id.clone(), id, pcurve));
     }
@@ -5964,7 +5951,6 @@ fn derive_planar_pcurves(
             }];
             out.coedges[*index].pcurves = uses;
         }
-        annotations.note(&id, source_stream, 0, Some("derived_planar_pcurve"));
         annotations.exactness(&id, Exactness::Derived);
         admit_brep_entity(ctx)?;
         out.pcurves.push(pcurve);
@@ -5976,7 +5962,6 @@ fn derive_cylindrical_pcurves(
     ctx: &DecodeContext<'_>,
     out: &mut Brep,
     annotations: &mut AnnotationBuilder,
-    source_stream: &cadmpeg_ir::annotations::StreamHandle,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let mut refusals = Vec::new();
     let loop_faces = out
@@ -6325,7 +6310,6 @@ fn derive_cylindrical_pcurves(
                     parameter_range,
                     None,
                 ),
-                native_ref: None,
             },
         ));
     }
@@ -6343,7 +6327,6 @@ fn derive_cylindrical_pcurves(
             }];
             out.coedges[*index].pcurves = uses;
         }
-        annotations.note(&id, source_stream, 0, Some("derived_cylindrical_pcurve"));
         annotations.exactness(&id, Exactness::Derived);
         admit_brep_entity(ctx)?;
         out.pcurves.push(pcurve);
@@ -6711,7 +6694,6 @@ fn derive_revolved_circle_pcurves(
     ctx: &DecodeContext<'_>,
     out: &mut Brep,
     annotations: &mut AnnotationBuilder,
-    source_stream: &cadmpeg_ir::annotations::StreamHandle,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let loop_faces = out
         .loops
@@ -6859,7 +6841,6 @@ fn derive_revolved_circle_pcurves(
                     },
                 ),
                 metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::default(),
-                native_ref: None,
             },
         ));
     }
@@ -6877,12 +6858,6 @@ fn derive_revolved_circle_pcurves(
             }];
             out.coedges[*index].pcurves = uses;
         }
-        annotations.note(
-            &id,
-            source_stream,
-            0,
-            Some("derived_revolved_circle_pcurve"),
-        );
         annotations.exactness(&id, Exactness::Derived);
         admit_brep_entity(ctx)?;
         out.pcurves.push(pcurve);
@@ -6989,7 +6964,6 @@ fn derive_spherical_pcurves(
     ctx: &DecodeContext<'_>,
     out: &mut Brep,
     annotations: &mut AnnotationBuilder,
-    source_stream: &cadmpeg_ir::annotations::StreamHandle,
 ) -> Result<(), cadmpeg_core::CodecError> {
     if !has_sphere_surface(&out.surfaces) {
         return Ok(());
@@ -7229,7 +7203,6 @@ fn derive_spherical_pcurves(
                     id,
                     geometry,
                     metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::default(),
-                    native_ref: None,
                 },
                 range,
             ));
@@ -7253,7 +7226,6 @@ fn derive_spherical_pcurves(
                     parameter_range,
                 });
         }
-        annotations.note(&id, source_stream, 0, Some("derived_spherical_pcurve"));
         annotations.exactness(&id, Exactness::Derived);
         admit_brep_entity(ctx)?;
         out.pcurves.push(pcurve);
@@ -7263,9 +7235,9 @@ fn derive_spherical_pcurves(
 
 fn derive_nurbs_isoparametric_pcurves(
     ctx: &DecodeContext<'_>,
+    solves: Option<&ReplaySolves>,
     out: &mut Brep,
     annotations: &mut AnnotationBuilder,
-    source_stream: &cadmpeg_ir::annotations::StreamHandle,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let loop_faces = out
         .loops
@@ -7346,18 +7318,22 @@ fn derive_nurbs_isoparametric_pcurves(
                 else {
                     continue;
                 };
-                let resolution =
-                    match derive_nurbs_edge_pcurve(ctx, surface, curve, parameter_range) {
-                        Ok(resolution) => resolution,
-                        Err(NurbsPcurveFailure::Carrier(error)) => {
-                            lane_refusals.note(
-                                format_args!("isoparametric pcurve for edge {}", edge.id.as_str()),
-                                &error,
-                            );
-                            continue;
-                        }
-                        Err(NurbsPcurveFailure::Resource(limit)) => return Err(limit),
-                    };
+                let resolution = match ReplaySolves::edge_pcurve(
+                    solves,
+                    ctx,
+                    surface,
+                    curve,
+                    parameter_range,
+                )? {
+                    Ok(resolution) => resolution,
+                    Err(error) => {
+                        lane_refusals.note(
+                            format_args!("isoparametric pcurve for edge {}", edge.id.as_str()),
+                            &error,
+                        );
+                        continue;
+                    }
+                };
                 match resolution {
                     NurbsPcurveResolution::Exact(geometry) => {
                         (geometry, Some(parameter_range), None, false)
@@ -7438,7 +7414,6 @@ fn derive_nurbs_isoparametric_pcurves(
                     parameter_range,
                     fit_tolerance,
                 ),
-                native_ref: None,
             },
             cache,
         ));
@@ -7470,16 +7445,6 @@ fn derive_nurbs_isoparametric_pcurves(
             }];
             out.coedges[*index].pcurves = uses;
         }
-        annotations.note(
-            &id,
-            source_stream,
-            0,
-            Some(if cache {
-                "derived_nurbs_surface_cache_pcurve"
-            } else {
-                "derived_nurbs_isoparametric_pcurve"
-            }),
-        );
         annotations.exactness(&id, Exactness::Derived);
         if let Some(tolerance) = pcurve.fit_tolerance().filter(|_| cache) {
             out.approximations.inverse_boundary(tolerance.get());
@@ -7491,7 +7456,7 @@ fn derive_nurbs_isoparametric_pcurves(
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum IntersectionPcurveSource {
+pub(super) enum IntersectionPcurveSource {
     StoredCache,
     AnalyticInverse,
     NurbsInverse,
@@ -7540,22 +7505,37 @@ fn analytic_pcurve_chord_bound(
     bound.is_finite().then_some(bound)
 }
 
-struct IntersectionPcurveSinks<'a> {
-    refusal: &'a mut crate::lane_refusal::LaneRefusals,
+pub(super) struct IntersectionPcurveSinks<'a> {
+    pub(super) refusal: &'a mut crate::lane_refusal::LaneRefusals,
     /// Set when a NURBS surface solve stops at its local work cap.
-    solver_capped: &'a mut bool,
+    pub(super) solver_capped: &'a mut bool,
 }
 
-fn intersection_support_pcurve(
+/// What an intersection pcurve on one of its supports is derived from.
+#[derive(Clone, Copy)]
+pub(super) struct IntersectionPcurveInputs<'a> {
+    pub(super) support_data: &'a super::intersection::IntersectionSupportData,
+    pub(super) chart: &'a cadmpeg_ir::geometry::nurbs::NurbsCurve,
+    pub(super) surface_attr: u32,
+    pub(super) surface: &'a SurfaceGeometry,
+    pub(super) edge_endpoints: [cadmpeg_ir::math::Point3; 2],
+}
+
+/// An intersection pcurve, its parameter range, and where its poles come from.
+pub(super) type IntersectionPcurve = (PcurveGeometry, [f64; 2], IntersectionPcurveSource);
+
+pub(super) fn intersection_support_pcurve(
     ctx: &DecodeContext<'_>,
-    support_data: &super::intersection::IntersectionSupportData,
-    chart: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
-    surface_attr: u32,
-    surface: &SurfaceGeometry,
-    edge_endpoints: [cadmpeg_ir::math::Point3; 2],
+    inputs: IntersectionPcurveInputs<'_>,
     sinks: &mut IntersectionPcurveSinks<'_>,
-) -> Result<Option<(PcurveGeometry, [f64; 2], IntersectionPcurveSource)>, cadmpeg_core::CodecError>
-{
+) -> Result<Option<IntersectionPcurve>, cadmpeg_core::CodecError> {
+    let IntersectionPcurveInputs {
+        support_data,
+        chart,
+        surface_attr,
+        surface,
+        edge_endpoints,
+    } = inputs;
     macro_rules! some_or_none {
         ($value:expr) => {
             match $value {
@@ -7845,7 +7825,7 @@ fn resolve_axis_candidates<T, const N: usize>(
 }
 
 #[derive(Debug)]
-enum NurbsPcurveFailure {
+pub(super) enum NurbsPcurveFailure {
     Carrier(cadmpeg_ir::geometry::nurbs::NurbsError),
     Resource(cadmpeg_core::CodecError),
 }
@@ -8612,7 +8592,8 @@ fn nurbs_isocurve_pcurve(
     }
 }
 
-enum NurbsPcurveResolution {
+#[derive(Clone)]
+pub(super) enum NurbsPcurveResolution {
     Exact(PcurveGeometry),
     Cache {
         geometry: PcurveGeometry,
@@ -8953,7 +8934,7 @@ fn nurbs_edge_parameter_range(
     Ok(Some([range[0].min(range[1]), range[0].max(range[1])]))
 }
 
-fn derive_nurbs_edge_pcurve(
+pub(super) fn derive_nurbs_edge_pcurve(
     ctx: &DecodeContext<'_>,
     surface: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
     curve: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
@@ -9243,7 +9224,6 @@ fn synthesize_cylinder_seams(
     ctx: &DecodeContext<'_>,
     out: &mut Brep,
     annotations: &mut AnnotationBuilder,
-    source_stream: &cadmpeg_ir::annotations::StreamHandle,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let surfaces = out
         .surfaces
@@ -9397,9 +9377,9 @@ fn synthesize_cylinder_seams(
             }
             if let Some(&index) = vertex_points.get(vertex_id) {
                 out.points[index].set_position(
-                    cadmpeg_ir::features::geometry::FinitePoint3::new(position).ok_or_else(
-                        || cadmpeg_core::CodecError::Malformed(Point::NON_FINITE_POSITION.into()),
-                    )?,
+                    cadmpeg_ir::units::FinitePoint3::new(position).ok_or_else(|| {
+                        cadmpeg_core::CodecError::Malformed(Point::NON_FINITE_POSITION.into())
+                    })?,
                 );
             }
         }
@@ -9431,7 +9411,6 @@ fn synthesize_cylinder_seams(
             AnnotationKey::from(&seam_a),
             AnnotationKey::from(&seam_b),
         ] {
-            annotations.note(&key, source_stream, 0, Some("derived_periodic_seam"));
             annotations.exactness(key, Exactness::Derived);
         }
         admit_brep_entity(ctx)?;
@@ -9445,7 +9424,6 @@ fn synthesize_cylinder_seams(
                     Err(_) => continue,
                 },
             )),
-            native_ref: None,
         });
         for vertex in [&vertex_a, &vertex_b] {
             vertex_edges
@@ -9460,7 +9438,6 @@ fn synthesize_cylinder_seams(
                 .map_err(cadmpeg_core::CodecError::malformed)?,
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(vertex_a, vertex_b)),
             tolerance: None,
-            native_ref: None,
         });
         coedge_indices.insert(seam_a.clone(), out.coedges.len());
         admit_brep_entity(ctx)?;
@@ -9472,7 +9449,6 @@ fn synthesize_cylinder_seams(
             sense: Sense::Forward,
             use_curve: None,
             pcurves: Vec::new(),
-            native_ref: None,
         });
         coedge_indices.insert(seam_b.clone(), out.coedges.len());
         admit_brep_entity(ctx)?;
@@ -9484,7 +9460,6 @@ fn synthesize_cylinder_seams(
             sense: Sense::Reversed,
             use_curve: None,
             pcurves: Vec::new(),
-            native_ref: None,
         });
         let ring_ids = [circle_a.clone(), seam_a, circle_b.clone(), seam_b];
         let mut ring_members = Vec::new();
@@ -9522,7 +9497,6 @@ fn synthesize_sphere_seams(
     ctx: &DecodeContext<'_>,
     out: &mut Brep,
     annotations: &mut AnnotationBuilder,
-    source_stream: &cadmpeg_ir::annotations::StreamHandle,
 ) -> Result<(), cadmpeg_core::CodecError> {
     if !has_sphere_surface(&out.surfaces) {
         return Ok(());
@@ -9642,7 +9616,6 @@ fn synthesize_sphere_seams(
             &cadmpeg_ir::identity_namespace!("sldprt", "brep", "curve"),
             cadmpeg_ir::identity_key!("sphere-seam:").then(out.edges[edge_index].id.key()),
         );
-        annotations.note(&curve_id, source_stream, 0, Some("derived_sphere_seam"));
         annotations.exactness(&curve_id, Exactness::Derived);
         admit_brep_entity(ctx)?;
         out.curves.push(Curve {
@@ -9650,7 +9623,6 @@ fn synthesize_sphere_seams(
             id: curve_id.clone(),
             source_object: None,
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(degenerate)),
-            native_ref: None,
         });
         out.edges[edge_index]
             .set_curve(Some(curve_id))
@@ -9808,7 +9780,6 @@ fn synthesize_sphere_seams(
                     AnnotationKey::from(&point_id),
                     AnnotationKey::from(&vertex_id),
                 ] {
-                    annotations.note(&key, source_stream, 0, Some("derived_sphere_seam"));
                     annotations.exactness(key, Exactness::Derived);
                 }
                 admit_brep_entity(ctx)?;
@@ -9819,7 +9790,6 @@ fn synthesize_sphere_seams(
                     id: vertex_id.clone(),
                     point: point_id,
                     tolerance: None,
-                    native_ref: None,
                 });
                 vertex_id
             }
@@ -9847,7 +9817,6 @@ fn synthesize_sphere_seams(
             AnnotationKey::from(&coedge_id),
             AnnotationKey::from(&pcurve_id),
         ] {
-            annotations.note(&key, source_stream, 0, Some("derived_sphere_seam"));
             annotations.exactness(key, Exactness::Derived);
         }
         admit_brep_entity(ctx)?;
@@ -9856,7 +9825,6 @@ fn synthesize_sphere_seams(
             id: curve_id.clone(),
             source_object: None,
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(degenerate)),
-            native_ref: None,
         });
         admit_brep_entity(ctx)?;
         out.edges.push(Edge {
@@ -9867,7 +9835,6 @@ fn synthesize_sphere_seams(
                 pole_vertex,
             )),
             tolerance: None,
-            native_ref: None,
         });
         let Some(full_turn) = cadmpeg_ir::units::FiniteVector::new([0.0, std::f64::consts::TAU])
         else {
@@ -9882,7 +9849,6 @@ fn synthesize_sphere_seams(
                 Some(full_turn),
                 None,
             ),
-            native_ref: None,
         });
         ring.insert(after_pole, coedge_id.clone());
         coedge_indices.insert(coedge_id.clone(), out.coedges.len());
@@ -9906,7 +9872,6 @@ fn synthesize_sphere_seams(
             sense: Sense::Forward,
             use_curve: None,
             pcurves: pcurve_uses,
-            native_ref: None,
         });
         let ring = cadmpeg_ir::topology::LoopRing::new(ring, Vec::new()).map_err(|error| {
             cadmpeg_core::CodecError::malformed(format_args!(
@@ -9931,7 +9896,6 @@ fn emit_curve(
         id: id_curve(carrier.attr),
         source_object: None,
         geometry: carrier.geometry.clone(),
-        native_ref: None,
     });
     Ok(())
 }
@@ -10023,7 +9987,7 @@ mod tests {
         .unwrap();
         let swept = swept_nurbs(&profile, axis, 0.0, 1.0, false, &"sweep", &mut refusal).unwrap();
         assert_eq!(
-            super::nurbs_surface_bytes(
+            crate::brep::spline::nurbs_surface_bytes(
                 profile.pole_count(),
                 SPUN_RING_POLES,
                 knots + SPUN_RING_KNOTS
@@ -10031,14 +9995,17 @@ mod tests {
             super::solved_surface_bytes(&SolvedSurfaceGeometry::Nurbs(spun))
         );
         assert_eq!(
-            super::nurbs_surface_bytes(
+            crate::brep::spline::nurbs_surface_bytes(
                 profile.pole_count(),
                 SWEPT_RULING_POLES,
                 knots + SWEPT_RULING_KNOTS
             ),
             super::solved_surface_bytes(&SolvedSurfaceGeometry::Nurbs(swept))
         );
-        assert_eq!(super::nurbs_surface_bytes(usize::MAX, 2, 0), None);
+        assert_eq!(
+            crate::brep::spline::nurbs_surface_bytes(usize::MAX, 2, 0),
+            None
+        );
     }
 
     use super::sphere_latitude;
@@ -10079,11 +10046,13 @@ mod tests {
         .expect("empty test root fits service policy");
         super::intersection_support_pcurve(
             &ctx,
-            support_data,
-            chart,
-            surface_attr,
-            surface,
-            edge_endpoints,
+            super::IntersectionPcurveInputs {
+                support_data,
+                chart,
+                surface_attr,
+                surface,
+                edge_endpoints,
+            },
             &mut super::IntersectionPcurveSinks {
                 refusal,
                 solver_capped: &mut false,
@@ -11195,7 +11164,6 @@ mod tests {
                     .unwrap(),
                 )),
                 source_object: None,
-                native_ref: None,
             }],
             procedural_surfaces: vec![ProceduralSurface::new(
                 ProceduralSurfaceId::mint("test:model:entity#blend").expect("identity grammar"),
@@ -11205,7 +11173,7 @@ mod tests {
                         Some(spine.clone()),
                         BlendRadiusLaw::constant(0.5).unwrap(),
                         BlendCrossSection::Circular,
-                        cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                        None,
                     )
                     .unwrap(),
                 ),
@@ -11764,7 +11732,6 @@ mod tests {
                     ),
                 ),
                 source_object: None,
-                native_ref: None,
             }],
             curves: vec![Curve {
                 parameter_range: None,
@@ -11782,7 +11749,6 @@ mod tests {
                     ),
                 )),
                 source_object: None,
-                native_ref: None,
             }],
             faces: vec![Face {
                 id: FaceId::mint("test:model:entity#face").expect("identity grammar"),
@@ -11794,7 +11760,6 @@ mod tests {
                 name: None,
                 color: None,
                 tolerance: None,
-                native_ref: None,
             }],
             loops: vec![Loop {
                 id: loop_id.clone(),
@@ -11803,7 +11768,6 @@ mod tests {
                     cadmpeg_ir::topology::LoopRing::new(vec![coedge_id.clone()], Vec::new())
                         .expect("valid loop ring"),
                 ),
-                native_ref: None,
             }],
             coedges: vec![Coedge {
                 id: coedge_id,
@@ -11814,7 +11778,6 @@ mod tests {
                 sense: Sense::Forward,
                 pcurves: Vec::new(),
                 use_curve: None,
-                native_ref: None,
             }],
             edges: vec![Edge {
                 id: edge_id,
@@ -11824,36 +11787,33 @@ mod tests {
                     end_vertex.clone(),
                 )),
                 tolerance: None,
-                native_ref: None,
             }],
             vertices: vec![
                 Vertex {
                     id: start_vertex,
                     point: start_point.clone(),
                     tolerance: None,
-                    native_ref: None,
                 },
                 Vertex {
                     id: end_vertex,
                     point: end_point.clone(),
                     tolerance: None,
-                    native_ref: None,
                 },
             ],
             points: vec![
                 Point::new(
                     start_point,
-                    cadmpeg_ir::features::geometry::FinitePoint3::new(
-                        cadmpeg_ir::math::Point3::new(1000.0, 0.0, 0.0),
-                    )
+                    cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+                        1000.0, 0.0, 0.0,
+                    ))
                     .expect("a finite position is a point"),
                     None,
                 ),
                 Point::new(
                     end_point,
-                    cadmpeg_ir::features::geometry::FinitePoint3::new(
-                        cadmpeg_ir::math::Point3::new(1000.0, 0.0, 0.0),
-                    )
+                    cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+                        1000.0, 0.0, 0.0,
+                    ))
                     .expect("a finite position is a point"),
                     None,
                 ),
@@ -11861,9 +11821,7 @@ mod tests {
             ..Default::default()
         };
         let mut annotations = AnnotationBuilder::new();
-        let source_stream =
-            cadmpeg_ir::annotations::StreamHandle::new(cadmpeg_ir::stream_name!("test"));
-        super::derive_cylindrical_pcurves(&ctx, &mut brep, &mut annotations, &source_stream)
+        super::derive_cylindrical_pcurves(&ctx, &mut brep, &mut annotations)
             .expect("cylindrical pcurve derivation");
 
         assert!(brep.pcurves.is_empty());
@@ -11908,3 +11866,6 @@ mod face_color_tests;
 
 #[cfg(test)]
 mod approximation_loss_tests;
+
+#[cfg(test)]
+mod ring_admission_tests;

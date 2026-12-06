@@ -4,10 +4,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::parameters::DesignConfiguration as Configuration;
 use cadmpeg_ir::ids::ProductDefinitionId;
 
+use super::super::configuration_table::columns::Columns;
 use super::{plan, ID_WIDTH};
+use crate::design::configurations::{Configuration, TableRows};
 use crate::records::configuration::{
     DesignConfiguration, DesignConfigurationActiveRow, DesignConfigurationKind,
 };
@@ -61,23 +62,27 @@ fn with_table(
     .unwrap()
 }
 
-fn id(row: &str) -> cadmpeg_ir::features::ConfigurationId {
+fn id(row: &str) -> cadmpeg_ir::design::ids::ConfigurationId {
     crate::ids::neutral_configuration_id(TABLE, row)
 }
 
 /// Configured objects that name no record.
-const TARGETS: crate::design::configurations::ConfigurationTargets<'static> =
-    crate::design::configurations::ConfigurationTargets {
-        parameters: &[],
-        owners: &[],
-        scopes: &[],
-        neutral_parameters: &[],
-        neutral_features: &[],
-    };
+fn columns() -> Columns<'static> {
+    Columns::linked(
+        crate::design::configurations::ConfigurationTargets {
+            parameters: &[],
+            owners: &[],
+            scopes: &[],
+            document: None,
+        },
+        Vec::new(),
+        Vec::new(),
+    )
+}
 
 /// The configurations the decoder states for `documents`, and their table.
-fn projection(documents: &[DesignConfiguration]) -> crate::design::configurations::Projection {
-    crate::design::configurations::project(documents, &TARGETS).unwrap_or_default()
+fn projection(documents: &[DesignConfiguration]) -> TableRows {
+    columns().decoded(documents).unwrap()
 }
 
 /// The configurations the decoder states for `documents`.
@@ -85,48 +90,44 @@ fn decoded(documents: &[DesignConfiguration]) -> Vec<Configuration> {
     projection(documents).configurations
 }
 
-/// The plan of the root record of `ir` over `documents`, with the losses of
-/// the written configuration documents before its own, and the documents
+/// A document to write and the configurations to write into its tables.
+struct Target {
+    ir: CadIr,
+    rows: Vec<Configuration>,
+}
+
+/// The plan of the root record of `target` over `documents`, with the losses
+/// of the written configuration documents before its own, and the documents
 /// it writes.
 fn planning(
-    ir: &CadIr,
+    target: &Target,
     documents: &[DesignConfiguration],
 ) -> (super::Plan, Vec<DesignConfiguration>) {
     let decoded = projection(documents);
     let (written, mut losses) = super::super::configuration_table::regenerate(
         documents,
         &decoded,
-        &ir.model.configurations,
-        &TARGETS,
+        &target.rows,
+        &columns(),
+        None,
     )
     .unwrap();
-    let mut plan = plan(
-        ir,
-        documents,
-        decoded.table,
-        &written,
-        &ir.model.configurations,
-    );
-    losses.extend(
-        written
-            .compare_in_memory(plan.active(), &TARGETS, &BTreeSet::new())
-            .unwrap(),
-    );
+    let mut plan = plan(&target.ir, documents, decoded.table, &written, &target.rows);
     losses.append(&mut plan.losses);
     plan.losses = losses;
     (plan, written.documents.into_owned())
 }
 
-/// A document over `documents` whose earlier arena states `flagged` active
+/// A document over `documents` whose stored table names `flagged` active
 /// and whose design scopes state each of `scopes` active.
 fn document(
     documents: &[DesignConfiguration],
-    flagged: &[cadmpeg_ir::features::ConfigurationId],
-    scopes: &[cadmpeg_ir::features::ConfigurationId],
-) -> CadIr {
+    flagged: &[cadmpeg_ir::design::ids::ConfigurationId],
+    scopes: &[cadmpeg_ir::design::ids::ConfigurationId],
+) -> Target {
     let mut ir = CadIr::empty();
-    ir.model.configurations = decoded(documents);
-    for configuration in &mut ir.model.configurations {
+    let mut rows = decoded(documents);
+    for configuration in &mut rows {
         configuration.active = flagged.contains(&configuration.id);
     }
     for (ordinal, scope) in scopes.iter().enumerate() {
@@ -139,18 +140,19 @@ fn document(
             occurrences: BTreeMap::new(),
             current: Vec::new(),
             unproduced: BTreeSet::new(),
+            unstated: None,
         });
     }
-    ir
+    Target { ir, rows }
 }
 
 /// Two texts: a table id and a row id, or a loss code and its message.
 type Pair = (String, String);
 
-/// The table id and row id the root record of `ir` names, and the code and
+/// The table id and row id the root record of `target` names, and the code and
 /// message of each loss.
-fn planned(ir: &CadIr, documents: &[DesignConfiguration]) -> (Option<Pair>, Vec<Pair>) {
-    let (plan, _) = planning(ir, documents);
+fn planned(target: &Target, documents: &[DesignConfiguration]) -> (Option<Pair>, Vec<Pair>) {
+    let (plan, _) = planning(target, documents);
     let losses = plan
         .losses
         .iter()
@@ -260,8 +262,8 @@ fn a_row_id_cut_that_names_another_row_is_written_unique_with_a_charge() {
     let long = "r".repeat(ID_WIDTH + 1);
     let cut = "r".repeat(ID_WIDTH);
     let documents = vec![table(TABLE, "1", &[&long, &cut])];
-    let ir = document(&documents, &[id(&long)], &[]);
-    let (root, losses) = planned(&ir, &documents);
+    let target = document(&documents, &[id(&long)], &[]);
+    let (root, losses) = planned(&target, &documents);
     let unique = format!("{}-1", "r".repeat(ID_WIDTH - 2));
     assert_eq!(root, Some(row("1", &unique)));
     assert_eq!(losses.len(), 1, "{losses:#?}");
@@ -269,7 +271,7 @@ fn a_row_id_cut_that_names_another_row_is_written_unique_with_a_charge() {
     assert!(losses[0].1.contains("names another row"));
     assert!(losses[0].1.contains(id(&long).as_str()));
 
-    let (plan, documents) = planning(&ir, &documents);
+    let (plan, documents) = planning(&target, &documents);
     let written = DesignConfiguration::try_new(
         TABLE.into(),
         DesignConfigurationKind::Table,
@@ -334,15 +336,15 @@ fn a_table_id_another_document_holds_is_written_unique_with_a_charge() {
         table(TABLE, "1", &["small", "large"]),
         table(SECOND, "1", &[]),
     ];
-    let ir = document(&documents, &[id("large")], &[]);
-    let (root, losses) = planned(&ir, &documents);
+    let target = document(&documents, &[id("large")], &[]);
+    let (root, losses) = planned(&target, &documents);
     assert_eq!(root, Some(row("1-1", "large")));
     assert_eq!(losses.len(), 1, "{losses:#?}");
     assert_eq!(losses[0].0, "export/value.unwritable");
     assert!(losses[0].1.contains(id("large").as_str()));
     assert!(losses[0].1.contains(&documents[1].id()));
 
-    let (plan, documents) = planning(&ir, &documents);
+    let (plan, documents) = planning(&target, &documents);
     assert_eq!(table_ids(&written_by(&plan, 0, &documents[0])), ["1-1"]);
     assert_eq!(table_ids(&written_by(&plan, 1, &documents[1])), ["1"]);
 }
@@ -350,20 +352,20 @@ fn a_table_id_another_document_holds_is_written_unique_with_a_charge() {
 #[test]
 fn a_same_document_twin_of_the_table_id_is_not_renamed() {
     let documents = vec![with_table(&table(TABLE, "1", &["large"]), "1", &[])];
-    let ir = document(&documents, &[id("large")], &[]);
+    let target = document(&documents, &[id("large")], &[]);
     assert_eq!(
-        planned(&ir, &documents),
+        planned(&target, &documents),
         (Some(row("1", "large")), Vec::new())
     );
 
     let documents = vec![documents[0].clone(), table(SECOND, "1", &[])];
-    let ir = document(&documents, &[id("large")], &[]);
-    let (root, losses) = planned(&ir, &documents);
+    let target = document(&documents, &[id("large")], &[]);
+    let (root, losses) = planned(&target, &documents);
     assert_eq!(root, Some(row("1-1", "large")));
     assert_eq!(losses.len(), 1, "{losses:#?}");
     assert!(losses[0].1.contains(&documents[1].id()));
     assert!(!losses[0].1.contains(&documents[0].id()));
-    let (plan, documents) = planning(&ir, &documents);
+    let (plan, documents) = planning(&target, &documents);
     assert_eq!(
         table_ids(&written_by(&plan, 0, &documents[0])),
         ["1-1", "1"]
@@ -531,14 +533,14 @@ fn a_stated_row_of_a_table_the_configurations_do_not_project_is_written_as_state
             table(SECOND, "2", &["x"]),
         ],
     ] {
-        let ir = document(&documents, &[], &[]);
-        assert!(ir.model.configurations.is_empty());
+        let target = document(&documents, &[], &[]);
+        assert!(target.rows.is_empty());
         let active = documents
             .iter()
             .find_map(DesignConfiguration::active_row)
             .unwrap();
         assert_eq!(
-            planned(&ir, &documents),
+            planned(&target, &documents),
             (Some(row(&active.table_id, &active.row_id)), Vec::new())
         );
     }
@@ -577,14 +579,17 @@ fn a_stated_row_of_the_projected_table_is_written_by_its_configuration() {
 #[test]
 fn an_edited_configuration_is_written_from_the_neutral_record() {
     let documents = documents();
-    let mut ir = document(&documents, &[id("large")], &[]);
-    let configurations = &mut ir.model.configurations;
+    let mut target = document(&documents, &[id("large")], &[]);
+    let configurations = &mut target.rows;
     let large = configurations
         .iter_mut()
         .find(|configuration| configuration.id == id("large"))
         .unwrap();
     large.name = Some("Huge".into());
-    large.material = Some("Steel".into());
+    large.properties.insert(
+        cadmpeg_core::nonblank_literal!("note"),
+        "unstored".to_owned(),
+    );
     large.ordinal = 0;
     let mut added = large.clone();
     added.id = id("added");
@@ -594,7 +599,7 @@ fn an_edited_configuration_is_written_from_the_neutral_record() {
     configurations.retain(|configuration| configuration.id != id("small"));
     configurations.push(added);
 
-    let (plan, written) = planning(&ir, &documents);
+    let (plan, written) = planning(&target, &documents);
     let root = plan
         .root
         .as_ref()
@@ -609,7 +614,7 @@ fn an_edited_configuration_is_written_from_the_neutral_record() {
     assert_eq!(losses[0].0, "export/edit.dropped");
     for charged in [id("large"), id("added")] {
         assert!(
-            losses[0].1.contains(&format!("{charged}: material")),
+            losses[0].1.contains(&format!("{charged}: properties.note")),
             "{losses:#?}"
         );
     }

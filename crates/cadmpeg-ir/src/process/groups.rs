@@ -28,6 +28,7 @@ use crate::design::units::ValueKind;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct ProcessParameter {
     /// The parameter's identity.
     pub id: ProcessParameterId,
@@ -53,13 +54,6 @@ pub struct ProcessParameter {
         deserialize_with = "deserialize_value"
     )]
     pub value: Option<ParameterValue>,
-    /// The source's own reference to its record.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_native_ref"
-    )]
-    pub native_ref: Option<String>,
 }
 
 /// The definition of a process parameter.
@@ -71,6 +65,7 @@ pub struct ProcessParameter {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum ProcessDefinition {
     /// An expression in the source's language. The expression is canonical
     /// and the parameter's value is its cache.
@@ -91,6 +86,7 @@ pub enum ProcessDefinition {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum ProcessOwner {
     /// A setup.
     Setup(SetupId),
@@ -114,6 +110,7 @@ pub enum ProcessOwner {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct ProcessGroup {
     /// The group's identity.
     pub id: ProcessGroupId,
@@ -133,13 +130,6 @@ pub struct ProcessGroup {
         deserialize_with = "deserialize_parent"
     )]
     pub parent: Option<ProcessGroupId>,
-    /// The source's own reference to its record.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_native_ref"
-    )]
-    pub native_ref: Option<String>,
 }
 
 /// The kind of a group.
@@ -151,6 +141,7 @@ pub struct ProcessGroup {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum GroupKind {
     /// A group whose values are parameters it owns; an operation value that
     /// inherits one binds it.
@@ -169,6 +160,5 @@ pub enum GroupKind {
 
 cadmpeg_core::named_optional_field!(deserialize_kind, ValueKind, "kind");
 cadmpeg_core::named_optional_field!(deserialize_name, String, "name");
-cadmpeg_core::named_optional_field!(deserialize_native_ref, String, "native_ref");
 cadmpeg_core::named_optional_field!(deserialize_parent, ProcessGroupId, "parent");
 cadmpeg_core::named_optional_field!(deserialize_value, ParameterValue, "value");

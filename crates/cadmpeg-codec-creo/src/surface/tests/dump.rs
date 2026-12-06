@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 use cadmpeg_test_support::{wire, EditableDecodeResult};
 
 use crate::test_support::assert_annotation;
@@ -118,8 +117,7 @@ fn decode_transfers_positional_line_extrusion_plane() {
             .copied(),
         Some(1)
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 
@@ -206,8 +204,7 @@ fn decode_transfers_lane_specific_tabulated_line_extrusion_plane() {
             .copied(),
         Some(1)
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 

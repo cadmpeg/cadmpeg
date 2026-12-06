@@ -48,6 +48,7 @@ pub(crate) fn identity_statement<T: std::fmt::Display>(ids: &[T]) -> impl std::f
     Statement(ids)
 }
 
+cadmpeg_ir::loss_codes! {
 /// A stable, machine-readable identifier for one CATIA V5 transfer loss.
 ///
 /// Variants are grouped by the record family whose transfer degraded. The
@@ -211,6 +212,8 @@ pub(crate) enum CatiaLossCode {
     AttributesPmiToleranceUntransferred,
     /// An active secondary tolerance value has no complete source production.
     AttributesPmiSecondaryToleranceUntransferred,
+    /// The magnitude of a transferred tolerance was not read.
+    AttributesPmiMagnitudeUnresolved,
     /// A tolerance datum-reference system has unbound source members.
     AttributesPmiDatumSystemUnresolved,
     /// A PMI target roster has unbound or unsupported source members.
@@ -226,96 +229,9 @@ pub(crate) enum CatiaLossCode {
     /// Visualization value blocks lack a proven typed face or body target.
     AttributesVisualizationUnbound,
 }
+}
 
 impl CatiaLossCode {
-    /// Every code, in declaration order.
-    #[cfg(test)]
-    const ALL: &'static [CatiaLossCode] = &[
-        Self::SourceDialectUnverified,
-        Self::SourceRouteFellThrough,
-        Self::SourceAnnotationCollision,
-        Self::SourceCatalogScanBounded,
-        Self::GeometryCarrierSummary,
-        Self::GeometryRollingSheetExtended,
-        Self::TopologyAffineVertexReconciled,
-        Self::GeometryParameterMapAccuracyInferred,
-        Self::GeometrySurfaceParametersNotTransferred,
-        Self::GeometrySurfaceExtrapolationNotTransferred,
-        Self::GeometryPlaneBoundsNotTransferred,
-        Self::GeometrySurfaceWeightsInferred,
-        Self::GeometryPlanePcurveProjected,
-        Self::GeometryConicBranchBoundsInferred,
-        Self::GeometrySheetSurfaceFitted,
-        Self::GeometryRollingBallRailsAdjusted,
-        Self::GeometryUnresolvedCarriers,
-        Self::GeometryBrepNotTransferred,
-        Self::GeometryPlaneParametersInvalid,
-        Self::GeometryAnalyticPayloadInvalid,
-        Self::GeometryParameterRangeInvalid,
-        Self::GeometryPcurveRechartNonFinite,
-        Self::GeometryPcurveCirclePlaneMismatch,
-        Self::GeometryPcurveSourceUseUntransferred,
-        Self::GeometryFaceLocalFreeformNotTransferred,
-        Self::GeometryRevolutionProfileUnbound,
-        Self::GeometryLineProfileNotTransferred,
-        Self::TopologyBoundaryGraphNotEmitted,
-        Self::TopologyFbbRowsWithheld,
-        Self::TopologyGraphNotBuilt,
-        Self::TopologySheetComponentsInferred,
-        Self::TopologyStandardSearchBounded,
-        Self::TopologyPlanarBoundaryBounded,
-        Self::TopologyE5GraphUnclosed,
-        Self::TopologyB5GaugeSubstituted,
-        Self::TopologyObjectStreamWorkSliceExhausted,
-        Self::TopologyB5GraphUnclosed,
-        Self::TopologyOwnedPatchSubset,
-        Self::TopologyUnselectedBodiesRetained,
-        Self::TopologyBodySelectionUnresolved,
-        Self::TopologyOwnedPatchSenseInferred,
-        Self::TopologyEndpointStationReadingInferred,
-        Self::TopologySharedBoundaryReconciled,
-        Self::TopologyTwoEdgeBindingInferred,
-        Self::TopologySheetPatchSearchBounded,
-        Self::TopologyB5FacesWithheld,
-        Self::TopologyB5PopulationBounded,
-        Self::TopologyZeroEntitySupportsRetained,
-        Self::TopologyZeroEntityCandidatesBounded,
-        Self::TopologyZeroEntityGaugeSubstituted,
-        Self::TopologyZeroEntityNotTransferred,
-        Self::TopologyZeroEntityFaceUnresolved,
-        Self::TopologyFaceBoundaryUnstated,
-        Self::HistoryModelingScopeUnresolved,
-        Self::HistoryObjectRecordsUnresolved,
-        Self::HistoryLegacyRunsUnresolved,
-        Self::HistoryConfigurationRowOrderBounded,
-        Self::HistoryRelationDependenciesBounded,
-        Self::HistoryDefinitionChainsRetained,
-        Self::HistoryFeaturesUnread,
-        Self::HistoryParameterLiteralAssumed,
-        Self::DesignParameterReferenceAsText,
-        Self::DesignTreeRecordsUnstated,
-        Self::DesignMemberListUnread,
-        Self::DesignBooleanToolUnread,
-        Self::DesignFeaturesUngrouped,
-        Self::DesignMembersUnread,
-        Self::DesignSetKindUnread,
-        Self::DesignSetsUnlisted,
-        Self::DesignRollbackUnread,
-        Self::DesignSketchEntitiesUnread,
-        Self::DesignSketchConstraintsUnstated,
-        Self::AttributesMaterialsMetadataNotTransferred,
-        Self::AttributesDimensionQuantityUnresolved,
-        Self::AttributesPmiToleranceUntransferred,
-        Self::AttributesPmiSecondaryToleranceUntransferred,
-        Self::AttributesPmiDatumSystemUnresolved,
-        Self::AttributesPmiTargetRosterUnresolved,
-        Self::AttributesPmiTopologyTargetUnresolved,
-        Self::AttributesPmiSemanticsUnresolved,
-        Self::AttributesPmiFieldKeyUnresolved,
-        Self::AttributesPmiCompositeLinkUntransferred,
-        Self::AttributesVisualizationUnbound,
-    ];
-
     /// The stable string identifier. This is the gating contract.
     #[must_use]
     const fn code(self) -> &'static str {
@@ -416,6 +332,7 @@ impl CatiaLossCode {
             Self::AttributesPmiSecondaryToleranceUntransferred => {
                 "attributes.pmi-secondary-tolerance-untransferred"
             }
+            Self::AttributesPmiMagnitudeUnresolved => "attributes.pmi-magnitude-unresolved",
             Self::AttributesPmiDatumSystemUnresolved => "attributes.pmi-datum-system-unresolved",
             Self::AttributesPmiTargetRosterUnresolved => "attributes.pmi-target-roster-unresolved",
             Self::AttributesPmiTopologyTargetUnresolved => {
@@ -512,6 +429,7 @@ impl CatiaLossCode {
             | Self::AttributesDimensionQuantityUnresolved
             | Self::AttributesPmiToleranceUntransferred
             | Self::AttributesPmiSecondaryToleranceUntransferred
+            | Self::AttributesPmiMagnitudeUnresolved
             | Self::AttributesPmiDatumSystemUnresolved
             | Self::AttributesPmiTargetRosterUnresolved
             | Self::AttributesPmiTopologyTargetUnresolved
@@ -654,6 +572,7 @@ mod tests {
                 "attributes.dimension-quantity-unresolved",
                 "attributes.pmi-tolerance-untransferred",
                 "attributes.pmi-secondary-tolerance-untransferred",
+                "attributes.pmi-magnitude-unresolved",
                 "attributes.pmi-datum-system-unresolved",
                 "attributes.pmi-target-roster-unresolved",
                 "attributes.pmi-topology-target-unresolved",

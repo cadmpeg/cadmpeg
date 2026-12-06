@@ -38,9 +38,11 @@ pub(super) struct Found {
     /// Every `ParamRef`: a process dimension's binding and an expression's
     /// reference.
     pub(super) references: Vec<(At, ParamRef)>,
-    /// The `workpiece` of every `WorkpieceSelection` and
-    /// `ProcessConstruction`.
+    /// The `workpiece` of every `WorkpieceSelection`,
+    /// `ProcessConstruction`, and `ProfileGeometry`.
     pub(super) workpieces: Vec<(At, Option<u64>)>,
+    /// Every `WorkpieceSelection` with no `workpiece`.
+    pub(super) unplaced: Vec<At>,
     /// The anchor of every selection.
     pub(super) anchors: Vec<(At, Anchor)>,
     /// The context of every pick.
@@ -51,7 +53,7 @@ pub(super) struct Found {
 
 impl Found {
     /// Each pick that a selection holds, with that selection's anchor.
-    pub(super) fn anchored_picks(&self) -> impl Iterator<Item = (&Anchor, &Picked)> {
+    pub(super) fn anchored_picks(&self) -> impl Iterator<Item = (&str, &Anchor, &Picked)> {
         self.picks.iter().filter_map(|(at, pick)| {
             let (_, anchor) = self
                 .anchors
@@ -61,7 +63,7 @@ impl Found {
                         .is_some_and(|rest| rest.starts_with('/'))
                 })
                 .max_by_key(|(selection, _)| selection.len())?;
-            Some((anchor, pick))
+            Some((at.as_str(), anchor, pick))
         })
     }
 
@@ -168,7 +170,9 @@ enum Capture {
     Choice,
     ParamRef,
     PickContext,
-    /// The `workpiece` of a `WorkpieceSelection` or `ProcessConstruction`.
+    /// The `workpiece` of a `WorkpieceSelection`.
+    WorkpieceSelection,
+    /// The `workpiece` of a `ProcessConstruction` or `ProfileGeometry`.
     Workpiece,
     /// The `at` of a `Selection`.
     Selection,
@@ -181,7 +185,8 @@ impl Capture {
             "Choice" => Self::Choice,
             "ParamRef" => Self::ParamRef,
             "PickContext" => Self::PickContext,
-            "WorkpieceSelection" | "ProcessConstruction" => Self::Workpiece,
+            "WorkpieceSelection" => Self::WorkpieceSelection,
+            "ProcessConstruction" | "ProfileGeometry" => Self::Workpiece,
             "Selection" => Self::Selection,
             "Picked" => Self::Picked,
             _ => return None,
@@ -231,9 +236,13 @@ impl Capture {
                     found.anchors.push((at, anchor));
                 }
             }
-            Self::Workpiece => found
-                .workpieces
-                .push((at, members.get("workpiece").and_then(Value::as_u64))),
+            Self::WorkpieceSelection | Self::Workpiece => {
+                let workpiece = members.get("workpiece").and_then(Value::as_u64);
+                if workpiece.is_none() && matches!(self, Self::WorkpieceSelection) {
+                    found.unplaced.push(at.clone());
+                }
+                found.workpieces.push((at, workpiece));
+            }
         }
     }
 }

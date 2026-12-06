@@ -30,13 +30,12 @@ use cadmpeg_ir::codec::write::{
     NativeDispositions,
 };
 use cadmpeg_ir::design::container::{Container, Rollback};
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::curve_point_solved;
 use cadmpeg_ir::eval::EvaluationFailure;
-use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
@@ -50,6 +49,7 @@ use cadmpeg_ir::topology::{
     Vertex,
 };
 use cadmpeg_ir::units::binding_allowance;
+use cadmpeg_ir::units::FinitePoint3;
 use serde_json::Value;
 
 use crate::loss::F3dLossCode;
@@ -121,6 +121,7 @@ const DESIGN_ARENAS_WITHOUT_FORM: &[&str] = &[
     "design_loft_legacy_body_carriers",
     "design_material_assignments",
     "design_mesh_features",
+    "design_new_components",
     "design_placement_constructions",
     "design_profile_curve_selections",
     "design_sheet_metal_settings",
@@ -422,6 +423,30 @@ impl<'a> Reduction<'a> {
         &self.dropped
     }
 
+    pub(super) fn finish_configurations(&mut self, written: bool) {
+        if written {
+            return;
+        }
+        let dropped = self.remove_native_arenas(|arena| arena == "design_configurations");
+        self.native.drop_records(
+            "f3d",
+            "because the written Design form holds no configuration table or rule document",
+            dropped,
+        );
+        let configurations = self
+            .ir
+            .design
+            .configurations
+            .iter()
+            .map(|configuration| configuration.id.to_string());
+        self.losses.extend(named_loss(
+            F3dLossCode::WriterConfigurationOmitted,
+            "configuration",
+            "the written Design form holds no configuration table or rule document",
+            configurations,
+        ));
+    }
+
     /// The losses, with `export:output.empty` when no geometry is written,
     /// and what the write does with each native record.
     pub(super) fn finish(mut self) -> (Vec<LossNote>, NativeDispositions) {
@@ -496,12 +521,17 @@ impl<'a> Reduction<'a> {
         self.omit_partial_bodies()?;
         self.drop_unwritten_native();
         self.drop_rolled_back_native_design();
+        self.write_sketches_beside_empty_native();
         self.drop_native_design_beside_neutral_timeline();
         self.drop_unmatched_asm_histories();
-        if !self.writes_design() {
-            self.drop_design_only_arenas();
+        if !self.writes_design() && !self.writes_neutral_design() {
+            let dropped = self.remove_native_arenas(|arena| arena == "design_configurations");
+            self.native.drop_records(
+                "f3d",
+                "because the written Design form holds no configuration table or rule document",
+                dropped,
+            );
         }
-        self.drop_assembly_joints();
         self.drop_unwritten_arenas();
         self.strip_carrier_metadata();
         self.complete_vertex_free_edges()?;
@@ -584,58 +614,6 @@ impl<'a> Reduction<'a> {
             "that the source-less generator has no form for (ACT records and mesh-surface sentinels need the retained MetaStream registry and ASM record)",
             dropped,
         );
-    }
-
-    /// Neutral records the generator writes only from native Design records.
-    /// A row that a parameter of the written design scope restates is written
-    /// or charged with that parameter.
-    fn drop_design_only_arenas(&mut self) {
-        let model = &self.ir.model;
-        if model.parameters.is_empty() && model.configurations.is_empty() {
-            return;
-        }
-        let restated = if self.writes_neutral_design() {
-            super::design::restated_parameters(&self.ir)
-                .into_iter()
-                .map(str::to_owned)
-                .collect()
-        } else {
-            BTreeSet::new()
-        };
-        let model = &mut self.ir.to_mut().model;
-        let parameters = std::mem::take(&mut model.parameters);
-        let configurations = std::mem::take(&mut model.configurations);
-        let reason = "the source-less F3D generator writes it only from native Design records";
-        self.losses.extend(named_loss(
-            F3dLossCode::WriterParameterOmitted,
-            "parameter",
-            reason,
-            parameters
-                .iter()
-                .map(|row| row.id.to_string())
-                .filter(|id| !restated.contains(id)),
-        ));
-        self.losses.extend(named_loss(
-            F3dLossCode::WriterConfigurationOmitted,
-            "configuration",
-            reason,
-            configurations.iter().map(|row| row.id.to_string()),
-        ));
-    }
-
-    /// Neither Design stream form holds a joint record: the source-less
-    /// generator writes the joints of no design.
-    fn drop_assembly_joints(&mut self) {
-        if self.ir.model.assembly_joints.is_empty() {
-            return;
-        }
-        let joints = std::mem::take(&mut self.ir.to_mut().model.assembly_joints);
-        self.losses.extend(named_loss(
-            F3dLossCode::WriterJointOmitted,
-            "assembly joint",
-            "the source-less F3D Design stream holds no joint record",
-            joints.iter().map(|row| row.id.to_string()),
-        ));
     }
 
     fn drop_unwritten_arenas(&mut self) {
@@ -1137,7 +1115,6 @@ impl<'a> Reduction<'a> {
                 id: vertex.clone(),
                 point,
                 tolerance: edge.tolerance,
-                native_ref: None,
             });
             edge.ends = Some(EdgeEnds::new(vertex.clone(), vertex));
         }
@@ -1577,8 +1554,12 @@ impl<'a> Reduction<'a> {
             self.regenerated_parameters.extend(records);
         }
         let rewritten = self.remove_native_arenas(|arena| regenerated.contains(&arena));
-        let dropped = self.remove_native_arenas(|arena| !BREP_ARENAS.contains(&arena));
+        let configurations = !self.neutral_dropped && super::design::root_scope(&self.ir).is_some();
+        let dropped = self.remove_native_arenas(|arena| {
+            !(BREP_ARENAS.contains(&arena) || configurations && arena == "design_configurations")
+        });
         let progressed = !dropped.is_empty() || !rewritten.is_empty();
+
         self.design_dropped |= progressed;
         if progressed {
             for arena in regenerated {
@@ -1736,6 +1717,21 @@ impl<'a> Reduction<'a> {
         self.design_dropped = true;
     }
 
+    fn write_sketches_beside_empty_native(&mut self) {
+        let empty = self
+            .ir
+            .native
+            .namespace("f3d")
+            .is_some_and(|namespace| namespace.arenas().values().all(Vec::is_empty));
+        if self.writes_design()
+            && empty
+            && super::design::root_scope(&self.ir).is_some()
+            && (!self.ir.design.sketches.is_empty() || !self.ir.design.spatial_sketches.is_empty())
+        {
+            self.design_dropped = true;
+        }
+    }
+
     /// Write a timeline from the neutral records (W2). A scope that states
     /// no timeline keeps its native Design records.
     fn drop_native_design_beside_neutral_timeline(&mut self) {
@@ -1843,8 +1839,7 @@ impl<'a> Reduction<'a> {
     }
 
     /// Write no design scope: every design scope, container, feature and
-    /// parameter is charged by name, also where the document's v10 design
-    /// records keep the export wrapper from charging the design arenas.
+    /// parameter is charged by name.
     fn drop_neutral_design(&mut self, reason: &str) -> bool {
         if !self.writes_neutral_design() {
             return false;
@@ -1867,6 +1862,16 @@ impl<'a> Reduction<'a> {
     fn drop_native(&mut self, reason: &str) -> bool {
         if self.ir.native.namespace("f3d").is_none() {
             return false;
+        }
+        let configurations = !self.neutral_dropped && super::design::root_scope(&self.ir).is_some();
+        if configurations {
+            let dropped = self.remove_native_arenas(|arena| arena != "design_configurations");
+            if dropped.is_empty() {
+                return false;
+            }
+            self.design_dropped = true;
+            self.native.drop_records("f3d", &format!("because the source-less generator cannot write the document with them ({reason})"), dropped);
+            return true;
         }
         self.design_dropped = true;
         let namespace = self.ir.to_mut().native.0.remove("f3d").unwrap_or_default();

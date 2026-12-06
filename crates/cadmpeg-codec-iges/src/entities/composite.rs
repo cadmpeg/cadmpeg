@@ -15,7 +15,6 @@ use crate::parameter::ParameterRecord;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::finite_or_refusal;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsError, NurbsPoles3, WeightedPole3};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{
@@ -27,6 +26,7 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal};
 use cadmpeg_ir::topology::{Edge, Point, Vertex};
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::unknown::part::Cause;
 use cadmpeg_ir::CadIr;
 use std::borrow::Cow;
@@ -35,8 +35,11 @@ use std::fmt;
 
 const EPS_COMPOSITE_DEGENERATE: f64 = 1.0e-10;
 
+// resource-cap: MAX_COMPOSITE_CHILDREN = 2
 const MAX_COMPOSITE_CHILDREN: usize = 100_000;
+// resource-cap: MAX_COMPOSITE_DEGREE = 1
 const MAX_COMPOSITE_DEGREE: usize = 1024;
+// resource-cap: MAX_COMPOSITE_DEPTH = 4
 const MAX_COMPOSITE_DEPTH: usize = 64;
 
 fn composite_minimum_child_count(global_table: GlobalTable) -> usize {
@@ -1640,12 +1643,11 @@ fn project_native_composite(
         segments.push(CompositeCurveSegment {
             curve: curve.clone(),
             same_sense: true,
-            transition: if position > 0
-                && close_with_tolerance(
-                    endpoints[position - 1].1.get(),
-                    endpoints[position].0.get(),
-                    Some(join_tolerance),
-                ) {
+            transition: if close_with_tolerance(
+                endpoints[position].1.get(),
+                endpoints[(position + 1) % endpoints.len()].0.get(),
+                Some(join_tolerance),
+            ) {
                 CompositeCurveTransition::Continuous
             } else {
                 CompositeCurveTransition::Discontinuous
@@ -1673,13 +1675,11 @@ fn project_native_composite(
             id: start_vertex.clone(),
             point: start_point,
             tolerance: None,
-            native_ref: None,
         },
         Vertex {
             id: end_vertex.clone(),
             point: end_point,
             tolerance: None,
-            native_ref: None,
         },
     ]);
     sequences.record_curve(&curve_id, entry.sequence);
@@ -1704,7 +1704,6 @@ fn project_native_composite(
             self_intersect: None,
         }),
         source_object: Some(source),
-        native_ref: None,
     });
 
     ctx.charge_entities(1, "iges_geometry_composites")?;
@@ -1716,7 +1715,6 @@ fn project_native_composite(
             end_vertex.clone(),
         )),
         tolerance: None,
-        native_ref: None,
     });
     index.add_model_entity(
         &curve_id,
@@ -2250,13 +2248,11 @@ fn project_with_type_130_policy(
                 id: start_vertex.clone(),
                 point: start_point,
                 tolerance: None,
-                native_ref: None,
             },
             Vertex {
                 id: end_vertex.clone(),
                 point: end_point,
                 tolerance: None,
-                native_ref: None,
             },
         ]);
         sequences.record_curve(&curve_id, entry.sequence);
@@ -2267,7 +2263,6 @@ fn project_with_type_130_policy(
             id: curve_id.clone(),
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
             source_object: Some(source_object(entry)?),
-            native_ref: None,
         });
 
         ctx.charge_entities(1, "iges_geometry_composites")?;
@@ -2283,7 +2278,6 @@ fn project_with_type_130_policy(
                 end_vertex.clone(),
             )),
             tolerance: None,
-            native_ref: None,
         });
         index.add_model_entity(
             &curve_id,

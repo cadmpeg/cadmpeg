@@ -28,11 +28,13 @@ use crate::parse::schema_identifier::{
 
 mod metadata;
 mod parameters;
+mod records;
 mod recovery;
 pub(crate) mod schema_identifier;
 mod short_names;
 
 use self::parameters::{ParameterValues, RecordParameters};
+pub(crate) use self::records::Records;
 
 /// One parsed Part 21 parameter value.
 #[derive(Debug, Clone, PartialEq)]
@@ -124,6 +126,7 @@ fn node_payload(value: &Value) -> u64 {
 
 /// Payload octets that one anchor or REFERENCE expansion pass may copy out
 /// of anchors for each input byte, on top of [`EXPANDED_PAYLOAD_BASE`].
+// resource-cap: MAX_EXPANDED_PAYLOAD_PER_INPUT_BYTE = 4
 const MAX_EXPANDED_PAYLOAD_PER_INPUT_BYTE: u64 = 16;
 /// Payload octets that one expansion pass may copy out of anchors at any
 /// input size.
@@ -174,11 +177,77 @@ impl PayloadAllowance {
     }
 }
 
+/// An entity name, shared by every partial that states it.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct EntityName(Arc<str>);
+
+impl EntityName {
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::ops::Deref for EntityName {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::borrow::Borrow<str> for EntityName {
+    fn borrow(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<&str> for EntityName {
+    fn from(name: &str) -> Self {
+        Self(Arc::from(name))
+    }
+}
+
+impl PartialEq<str> for EntityName {
+    fn eq(&self, other: &str) -> bool {
+        *self.0 == *other
+    }
+}
+
+impl PartialEq<&str> for EntityName {
+    fn eq(&self, other: &&str) -> bool {
+        *self.0 == **other
+    }
+}
+
+impl PartialEq<String> for EntityName {
+    fn eq(&self, other: &String) -> bool {
+        *self.0 == **other
+    }
+}
+
+impl PartialEq<EntityName> for &str {
+    fn eq(&self, other: &EntityName) -> bool {
+        **self == *other.0
+    }
+}
+
+impl fmt::Debug for EntityName {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(&*self.0, formatter)
+    }
+}
+
+impl fmt::Display for EntityName {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&*self.0, formatter)
+    }
+}
+
 /// One simple entity leaf within an entity instance.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PartialRecord {
     /// Uppercase standard or `!`-prefixed user-defined entity name.
-    pub(crate) name: String,
+    pub(crate) name: EntityName,
     /// Explicit external-mapping parameters.
     pub(crate) parameters: RecordParameters,
 }
@@ -266,11 +335,12 @@ pub(crate) mod partials {
     mod tests {
         use super::{PartialRecord, RecordPartials};
         use crate::parse::parameters::RecordParameters;
+        use crate::parse::EntityName;
 
         #[test]
         fn one_partial_is_inline_and_a_second_leaf_is_appended() {
             let partial = || PartialRecord {
-                name: String::from("ITEM"),
+                name: EntityName::from("ITEM"),
                 parameters: RecordParameters::default(),
             };
             let parts = RecordPartials::single(partial());
@@ -392,7 +462,7 @@ pub(crate) struct Exchange {
     /// Complete SIGNATURE section byte ranges in source order.
     signatures: Vec<Range<usize>>,
     /// DATA instances indexed across every DATA section.
-    records: BTreeMap<u64, RawRecord>,
+    records: Records,
     /// Bounded exchange statements excluded from the interpreted graph.
     omitted_spans: Vec<Range<usize>>,
     /// Statements given up as parts, in source order.
@@ -408,7 +478,7 @@ pub(crate) struct Exchange {
 }
 
 #[derive(Debug, Clone, Default)]
-struct EntityIndex(Arc<HashMap<String, Vec<u64>>>);
+struct EntityIndex(Arc<HashMap<EntityName, Vec<u64>>>);
 
 impl PartialEq for EntityIndex {
     fn eq(&self, _other: &Self) -> bool {
@@ -417,8 +487,8 @@ impl PartialEq for EntityIndex {
 }
 
 impl EntityIndex {
-    fn build(records: &BTreeMap<u64, RawRecord>) -> EntityIndex {
-        let mut index = HashMap::<String, Vec<u64>>::new();
+    fn build(records: &Records) -> EntityIndex {
+        let mut index = HashMap::<EntityName, Vec<u64>>::new();
         for (&id, record) in records {
             for partial in &record.partials {
                 if let Some(ids) = index.get_mut(partial.name.as_str()) {
@@ -461,7 +531,7 @@ impl Exchange {
     }
 
     /// Shared record graph; mutation would invalidate the cached entity index.
-    pub(crate) fn records(&self) -> &BTreeMap<u64, RawRecord> {
+    pub(crate) fn records(&self) -> &Records {
         &self.records
     }
 
@@ -538,7 +608,7 @@ impl Exchange {
     }
 
     // The record graph is immutable while its name index exists.
-    fn entity_ids(&self) -> &HashMap<String, Vec<u64>> {
+    fn entity_ids(&self) -> &HashMap<EntityName, Vec<u64>> {
         &self.entity_ids.0
     }
 
@@ -571,7 +641,7 @@ impl Exchange {
             .get(name)
             .into_iter()
             .flatten()
-            .map(|id| (*id, &self.records[id]))
+            .filter_map(|id| self.records.get(*id).map(|record| (*id, record)))
     }
 
     /// The records with a partial named in `names`, in ascending id order.
@@ -580,7 +650,7 @@ impl Exchange {
         names: &[&str],
     ) -> impl Iterator<Item = (u64, &'a RawRecord)> + 'a {
         self.matching_entity_ids(|name| names.contains(&name))
-            .map(|id| (id, &self.records[&id]))
+            .filter_map(|id| self.records.get(id).map(|record| (id, record)))
     }
 }
 
@@ -756,7 +826,7 @@ fn parse_header_inner(input: &[u8], budget: &DecodeContext<'_>) -> Result<Exchan
         references: Vec::new(),
         data: Vec::new(),
         signatures: Vec::new(),
-        records: BTreeMap::new(),
+        records: Records::default(),
         omitted_spans: Vec::new(),
         given_up: Vec::new(),
         lost_records: BTreeMap::new(),
@@ -788,6 +858,8 @@ impl<'input, 'ctx, 'arena> Parser<'input, 'ctx, 'arena> {
             given_up_anchors: BTreeMap::new(),
             omitted_entity_names: None,
             defer_lexical_errors: false,
+            entity_names: std::collections::HashSet::new(),
+            list_values: Vec::new(),
             budget,
         }
     }
@@ -819,6 +891,10 @@ struct Parser<'input, 'ctx, 'arena> {
     given_up_anchors: BTreeMap<String, usize>,
     omitted_entity_names: Option<(usize, NonZeroUsize)>,
     defer_lexical_errors: bool,
+    entity_names: std::collections::HashSet<EntityName>,
+    /// Values of the parameter lists still open, outermost first; each list
+    /// moves its values out at its exact length when it closes.
+    list_values: Vec<Value>,
     budget: &'ctx DecodeContext<'arena>,
 }
 
@@ -1503,6 +1579,7 @@ impl Parser<'_, '_, '_> {
         reference_entries.shrink_to_fit();
         data.shrink_to_fit();
         signatures.shrink_to_fit();
+        let records = Records::new(records, self.budget)?;
         let entity_ids = EntityIndex::build(&records);
         Ok((
             Exchange {
@@ -1631,6 +1708,14 @@ impl Parser<'_, '_, '_> {
                 });
             }
         }
+        let name = match self.entity_names.get(name.as_str()) {
+            Some(shared) => shared.clone(),
+            None => {
+                let shared = EntityName::from(name.as_str());
+                self.entity_names.insert(shared.clone());
+                shared
+            }
+        };
         Ok(PartialRecord { name, parameters })
     }
 
@@ -1651,21 +1736,36 @@ impl Parser<'_, '_, '_> {
         &mut self,
         first_is_name: bool,
     ) -> Result<T, ParseError> {
+        let start = self.list_values.len();
+        match self.list_values_with_name(first_is_name, start) {
+            Ok(()) => Ok(T::from_values(self.list_values.drain(start..))),
+            Err(error) => {
+                self.list_values.truncate(start);
+                Err(error)
+            }
+        }
+    }
+
+    /// Parse one parenthesized list onto `list_values` after `start`.
+    fn list_values_with_name(
+        &mut self,
+        first_is_name: bool,
+        start: usize,
+    ) -> Result<(), ParseError> {
         if first_is_name {
             self.lexer.set_literal_admission(LiteralAdmission::Metadata);
         }
         self.punct(&TokenKind::LParen)?;
-        let mut values = T::default();
         if self.peek(&TokenKind::RParen) {
             if first_is_name {
                 self.lexer.set_literal_admission(LiteralAdmission::Required);
             }
             self.next_kind()?;
-            return Ok(values);
+            return Ok(());
         }
         loop {
             if first_is_name
-                && values.is_empty()
+                && self.list_values.len() == start
                 && matches!(
                     self.current.as_ref().map(|token| &token.kind),
                     Some(TokenKind::LParen | TokenKind::Name(_) | TokenKind::UserName(_))
@@ -1679,15 +1779,14 @@ impl Parser<'_, '_, '_> {
             if first_is_name {
                 self.lexer.set_literal_admission(LiteralAdmission::Required);
             }
-            values.push_value(value);
+            self.list_values.push(value);
             if self.peek(&TokenKind::Comma) {
                 self.next_kind()?;
             } else {
                 break;
             }
         }
-        self.punct(&TokenKind::RParen)?;
-        Ok(values)
+        self.punct(&TokenKind::RParen)
     }
 
     fn value(&mut self) -> Result<Value, ParseError> {
@@ -2735,9 +2834,11 @@ struct AnchorResolver<'a, 'ctx, 'arena> {
 
 impl<'a, 'ctx, 'arena> AnchorResolver<'a, 'ctx, 'arena> {
     /// Value nodes that anchor expansion may copy across the whole exchange.
+    // resource-cap: MAX_EXPANDED_NODES = 4
     const MAX_EXPANDED_NODES: usize = 1_000_000;
     /// Value nodes that items omitted at the node limit may copy across the
     /// whole exchange before their expansion stopped.
+    // resource-cap: MAX_DISCARDED_EXPANDED_NODES = 4
     const MAX_DISCARDED_EXPANDED_NODES: usize = 16 * Self::MAX_EXPANDED_NODES;
 
     fn new(
@@ -3029,9 +3130,11 @@ struct ReferenceResolver<'a, 'ctx, 'arena> {
 impl<'a, 'ctx, 'arena> ReferenceResolver<'a, 'ctx, 'arena> {
     /// Value nodes that REFERENCE expansion may copy across the whole
     /// exchange.
+    // resource-cap: MAX_MATERIALIZED_NODES = 4
     const MAX_MATERIALIZED_NODES: usize = 1_000_000;
     /// Value nodes that items omitted at the node limit may copy across the
     /// whole exchange before their expansion stopped.
+    // resource-cap: MAX_DISCARDED_MATERIALIZED_NODES = 4
     const MAX_DISCARDED_MATERIALIZED_NODES: usize = 16 * Self::MAX_MATERIALIZED_NODES;
 
     fn new(

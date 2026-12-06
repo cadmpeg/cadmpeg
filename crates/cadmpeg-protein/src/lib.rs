@@ -1,5 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Schema-driven decoding of Protein `InstanceProperties` records.
+//! Read-only, schema-driven decoder for Autodesk Protein appearance and
+//! material packages (`Schemas/*Schema.xml` plus paged `InstanceProperties`
+//! streams).
+//!
+//! Use [`decode_detailed`] to decode asset records while collecting per-record
+//! rejections, [`has_schemas`] to probe a ZIP archive cheaply, [`framing`] for
+//! paged logical-record assembly, [`property`] for typed property carriers,
+//! and [`appearance`] for neutral material and texture projection.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{Cursor, Read};
@@ -34,10 +41,13 @@ pub const RECORD_MARKER: &[u8] = &record_start_page::MARKER_VALUE;
 pub const CONTINUATION_MARKER: &[u8] = &continuation_page::MARKER_VALUE;
 /// Terminal marker at page bytes 0..4.
 pub const TERMINAL_MARKER: &[u8] = &terminal_page::MARKER_VALUE;
+// resource-cap: MAX_SCHEMA_BYTES = 2
 const MAX_SCHEMA_BYTES: u64 = 128 * 1024 * 1024;
+// resource-cap: MAX_RECOVERY_VALUES = 2
 const MAX_RECOVERY_VALUES: u64 = 1_024;
 /// Inherited property entries one catalog materializes across all resolved
 /// schema closures.
+// resource-cap: MAX_INHERITED_PROPERTIES = 4
 const MAX_INHERITED_PROPERTIES: usize = 1 << 18;
 
 fn take_lp_utf8_capped(bytes: &[u8], at: &mut usize, max: usize) -> Option<String> {
@@ -873,7 +883,6 @@ fn take<const N: usize>(bytes: &[u8], at: &mut usize) -> Option<[u8; N]> {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)] // A failed synthetic decode is the test failure.
 
     use std::io::{Cursor, Write};
 

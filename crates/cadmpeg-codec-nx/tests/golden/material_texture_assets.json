@@ -174,7 +174,6 @@
         "physics_scenes": [],
         "pmi": [],
         "point_clouds": [],
-        "presentation_documents": [],
         "presentation_layers": [],
         "product_definitions": [
           {
@@ -186,7 +185,6 @@
             "instance_bodies": [],
             "kind": "part",
             "occurrences": [],
-            "representations": [],
             "storage": {
               "document": {},
               "kind": "file"
@@ -194,10 +192,8 @@
           }
         ],
         "rigid_bodies": [],
-        "semantic_annotations": [],
         "solver_settings": [],
-        "tessellations": [],
-        "view_presentations": []
+        "tessellations": []
       },
       "native": {
         "nx": {
@@ -242,7 +238,7 @@
       "scope": {
         "design": true,
         "model": true,
-        "process": true
+        "process": false
       },
       "source": {
         "attributes": {},
@@ -356,7 +352,7 @@
       ],
       "transfer": {
         "geometry_transferred": true,
-        "kind": "full"
+        "kind": "design"
       },
       "transfer_ledger": {
         "entries": []
@@ -365,6 +361,14 @@
     "source_fidelity": {
       "annotations": {
         "exactness": {
+          "nx:container:material-texture#0:asset": {
+            "fields": {
+              "id": "derived",
+              "media_type": "derived",
+              "native_ref": "derived"
+            },
+            "kind": "fields"
+          },
           "nx:container:parasolid#0": {
             "entity": "derived",
             "fields": {
@@ -423,30 +427,15 @@
           }
         },
         "provenance": {
+          "nx:container:material-texture#0:asset": {
+            "offset": 400,
+            "stream": "nx:container",
+            "tag": "MATERIAL_TEXTURE_ASSET"
+          },
           "nx:container:parasolid#0": {
             "offset": 178,
             "stream": "nx:container",
             "tag": "partition"
-          },
-          "nx:derived:point-body#0": {
-            "offset": 0,
-            "stream": "nx:container",
-            "tag": "derived_point_topology"
-          },
-          "nx:derived:point-region#0": {
-            "offset": 0,
-            "stream": "nx:container",
-            "tag": "derived_point_topology"
-          },
-          "nx:derived:point-shell#0": {
-            "offset": 0,
-            "stream": "nx:container",
-            "tag": "derived_point_topology"
-          },
-          "nx:derived:point-vertex#0": {
-            "offset": 0,
-            "stream": "nx:container",
-            "tag": "derived_point_topology"
           },
           "nx:s0:crv#0": {
             "offset": 319,

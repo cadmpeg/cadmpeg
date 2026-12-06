@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 use cadmpeg_test_support::wire;
 
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
@@ -164,7 +163,7 @@ fn decode_projects_copious_linear_paths_with_segment_parameters() {
             1.5
         )
         .ok()
-        .map(cadmpeg_ir::features::geometry::FinitePoint3::get),
+        .map(cadmpeg_ir::units::FinitePoint3::get),
         Some(cadmpeg_ir::math::Point3::new(1.0, 1.0, 0.0))
     );
     assert_eq!(
@@ -174,8 +173,7 @@ fn decode_projects_copious_linear_paths_with_segment_parameters() {
         Some([0.0, 2.0])
     );
     assert!(result.report().losses.is_empty());
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -266,8 +264,7 @@ fn decode_preserves_coincident_segments_in_a_copious_linear_path() {
     };
     assert_eq!(path.control_points()[0], path.control_points()[1]);
     assert!(result.report().losses.is_empty());
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -323,8 +320,8 @@ fn decode_closes_form_63_with_the_global_minimum_resolution() {
                 result.ir().geometry.edges[0].ends.as_ref().unwrap().end
             );
             assert!(result.report().losses.is_empty());
-            let validation = cadmpeg_ir::validate_neutral(result.ir(), Vec::new())
-                .expect("validate the neutral model");
+            let validation =
+                cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
             assert!(validation.is_ok(), "{:#?}", validation.findings);
         } else {
             // The file's positive field 19 states the coincidence rule the
@@ -587,7 +584,7 @@ fn decode_separates_copious_points_vectors_and_presentation_forms() {
         Some("native record retained; semantic projection omitted with an attributed loss")
     );
     let validation =
-        cadmpeg_ir::validate_neutral(witness.ir(), Vec::new()).expect("validate the neutral model");
+        cadmpeg_ir::validate_neutral(witness.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 

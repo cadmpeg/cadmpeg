@@ -6,10 +6,12 @@ use cadmpeg_ir::report::Severity;
 
 const NAMESPACE: LossNamespace<'static> = cadmpeg_ir::loss_namespace!("ironcad");
 
+cadmpeg_ir::loss_codes! {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum IronCadLossCode {
     ContainerNoncanonical,
     FrameUnreadable,
+    FrameTrailingBytes,
     RecordHeaderUnrecognized,
     KernelUnrecognized,
     KernelPrologueUnreadable,
@@ -22,13 +24,18 @@ pub(crate) enum IronCadLossCode {
     FaceBoundaryUnstated,
     SurfaceUntyped,
     PlacementBoundByOrder,
+    PlacementBoundByIdentity,
     PlacementUnbound,
+    PlacementMatrixSearched,
+    PlacementRecordVersionUnrecognized,
+    PlacementCopyPathUnmatched,
     AssemblyFlattened,
     AssemblyBoundByOrder,
     PropertyUnread,
     UnitsUnrecognized,
     UnitsScaleConflict,
     SceneStreamsPending,
+}
 }
 
 impl IronCadLossCode {
@@ -39,6 +46,7 @@ impl IronCadLossCode {
                 LossTaxonomy::NoncanonicalSourceSyntax,
             ),
             Self::FrameUnreadable => ("frame.unreadable", LossTaxonomy::MissingGeometryStream),
+            Self::FrameTrailingBytes => ("frame.trailing-bytes", LossTaxonomy::DecodeDiagnostic),
             Self::RecordHeaderUnrecognized => {
                 ("record.header-unrecognized", LossTaxonomy::DecodeDiagnostic)
             }
@@ -76,9 +84,24 @@ impl IronCadLossCode {
             Self::PlacementBoundByOrder => {
                 ("placement.bound-by-order", LossTaxonomy::DecodeDiagnostic)
             }
+            Self::PlacementBoundByIdentity => (
+                "placement.bound-by-identity",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::PlacementUnbound => (
                 "placement.unbound",
                 LossTaxonomy::AssemblyPlacementsNotTransferred,
+            ),
+            Self::PlacementMatrixSearched => {
+                ("placement.matrix-searched", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::PlacementRecordVersionUnrecognized => (
+                "placement.record-version-unrecognized",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::PlacementCopyPathUnmatched => (
+                "placement.copy-path-unmatched",
+                LossTaxonomy::DecodeDiagnostic,
             ),
             Self::AssemblyFlattened => (
                 "assembly.flattened",

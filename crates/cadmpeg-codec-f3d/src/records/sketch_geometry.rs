@@ -5,19 +5,19 @@ use cadmpeg_ir::native::bytes::NativeBytes;
 
 use super::references::DesignClassTag;
 use super::serde_column::SliceColumn;
-use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{
     Angle, FiniteReal, NonNegativeLength, NonNegativeReal, PositiveLength, PositiveReal,
 };
-use cadmpeg_ir::sketches::TextPlacement;
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use serde::{Deserialize, Serialize};
 
 cadmpeg_core::named_optional_field!(deserialize_anchor, Point2, "anchor");
 cadmpeg_core::named_optional_field!(deserialize_planar_z_noise, [f64; 3], "planar_z_noise");
 cadmpeg_core::named_optional_field!(deserialize_tail_marker, u8, "tail_marker");
+cadmpeg_core::named_optional_field!(deserialize_construction, bool, "construction");
 cadmpeg_core::named_optional_field!(deserialize_base_id, u64, "base_id");
 cadmpeg_core::named_optional_field!(deserialize_closure, SketchPointClosureSerde, "closure");
 cadmpeg_core::named_optional_field!(deserialize_entity_genesis, u64, "entity_genesis");
@@ -1576,6 +1576,13 @@ pub(crate) struct SketchCurveIdentity {
         deserialize_with = "deserialize_tail_marker"
     )]
     pub(crate) tail_marker: Option<u8>,
+    /// Whether the analytic tail marks the curve as construction geometry.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_construction"
+    )]
+    pub(crate) construction: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2524,6 +2531,16 @@ impl SketchNurbsPoles {
     }
 }
 
+/// Placement of sketch text about one anchor point.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct TextPlacement<P> {
+    /// Point the text is placed and rotated about, in sketch coordinates.
+    pub(crate) anchor: P,
+    /// Counterclockwise rotation from the sketch u axis.
+    pub(crate) rotation: cadmpeg_ir::scalar::Angle,
+}
+
 #[cfg(test)]
 mod tests {
     use super::{SketchCurveGeometry, SketchPoint, SketchSurface, SketchText};
@@ -2588,9 +2605,9 @@ mod tests {
     #[test]
     fn sketch_geometry_constructors_preserve_standard_values() {
         use super::{SketchNurbsGeometry, SketchNurbsPoles, SketchSurfaceGeometry};
-        use cadmpeg_ir::features::geometry::FinitePoint3;
         use cadmpeg_ir::math::Point3;
         use cadmpeg_ir::scalar::NonNegativeLength;
+        use cadmpeg_ir::units::FinitePoint3;
 
         let point = FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap();
         let surface = SketchSurfaceGeometry::from_checked_parts(
@@ -2822,7 +2839,7 @@ mod tests {
             id: "f3d:native:sketch-point#0",
             value: &point,
         };
-        crate::test_support::native_test::assert_borrowed_native_retained_limit(
+        crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
             &record,
             "sketch_points",
             || super::SKETCH_POINT_CLONE_COUNT.with(|count| count.set(0)),
@@ -2851,7 +2868,7 @@ mod tests {
             id: "f3d:native:sketch-text#0",
             value: &text,
         };
-        crate::test_support::native_test::assert_borrowed_native_retained_limit(
+        crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
             &record,
             "sketch_texts",
             || super::SKETCH_TEXT_CLONE_COUNT.with(|count| count.set(0)),
@@ -2919,7 +2936,7 @@ mod tests {
             id: "f3d:native:sketch-curve#0",
             value: &geometry,
         };
-        crate::test_support::native_test::assert_borrowed_native_retained_limit(
+        crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
             &record,
             "sketch_curves",
             || super::SKETCH_CURVE_GEOMETRY_CLONE_COUNT.with(|count| count.set(0)),
@@ -2984,7 +3001,7 @@ mod tests {
             id: "f3d:native:sketch-surface#0",
             value: &surface,
         };
-        crate::test_support::native_test::assert_borrowed_native_retained_limit(
+        crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
             &record,
             "sketch_surfaces",
             || super::SKETCH_SURFACE_CLONE_COUNT.with(|count| count.set(0)),

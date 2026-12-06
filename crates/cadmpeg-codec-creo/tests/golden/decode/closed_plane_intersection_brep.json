@@ -31,7 +31,53 @@
                   "limits": [],
                   "transitions": []
                 },
-                "native_options": {},
+                "native_options": {
+                  "creo:affected_edge_ids": {
+                    "kind": "list",
+                    "value": [
+                      {
+                        "kind": "integer",
+                        "value": {
+                          "kind": "literal",
+                          "value": 10
+                        }
+                      },
+                      {
+                        "kind": "integer",
+                        "value": {
+                          "kind": "literal",
+                          "value": 11
+                        }
+                      }
+                    ]
+                  },
+                  "creo:affected_geometry_ids": {
+                    "kind": "list",
+                    "value": [
+                      {
+                        "kind": "integer",
+                        "value": {
+                          "kind": "literal",
+                          "value": 99
+                        }
+                      }
+                    ]
+                  },
+                  "creo:row_classes": {
+                    "kind": "integer",
+                    "value": {
+                      "kind": "literal",
+                      "value": 913
+                    }
+                  },
+                  "creo:schema_class": {
+                    "kind": "integer",
+                    "value": {
+                      "kind": "literal",
+                      "value": 913
+                    }
+                  }
+                },
                 "sets": [
                   {
                     "edges": {
@@ -90,7 +136,8 @@
             }
           },
           "id": "creo:model:feature#4",
-          "name": "Round id 4"
+          "name": "Round id 4",
+          "unstated": "members"
         }
       ],
       "names": [
@@ -1460,7 +1507,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -1472,7 +1518,6 @@
           "instance_bodies": [],
           "kind": "part",
           "occurrences": [],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -1480,10 +1525,8 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {
       "creo": {
@@ -3568,20 +3611,13 @@
     "scope": {
       "design": true,
       "model": true,
-      "process": true
+      "process": false
     },
     "source": {
       "attributes": {
-        "section.0.name": "VisibGeom",
         "section.0.raw_name": "VisibGeom",
-        "section.0.role": "psb-geometry",
-        "section.1.name": "AllFeatur",
         "section.1.raw_name": "AllFeatur",
-        "section.1.role": "model-data",
-        "section.2.name": "MdlStatus",
         "section.2.raw_name": "MdlStatus",
-        "section.2.role": "metadata",
-        "unresolved_feature_state_selection_count": "0",
         "version_line": "#UGC:2 P c"
       },
       "identity": {
@@ -3828,8 +3864,6 @@
       "transferred_feature_extrusion_surface_count": 0,
       "transferred_feature_extrusion_vertex_orbit_curve_count": 0,
       "transferred_feature_relation_constraint_count": 0,
-      "transferred_feature_result_edge_count": 6,
-      "transferred_feature_result_topology_count": 1,
       "transferred_feature_revolution_brep_count": 0,
       "transferred_feature_revolution_surface_count": 0,
       "transferred_feature_revolution_vertex_orbit_curve_count": 0,
@@ -4103,6 +4137,18 @@
         },
         "message": "1 recognized non-sweep history feature(s) retain incomplete required construction operands (fillet=1).",
         "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "geometry.length-unit-assumed",
+            "kind": "decode_diagnostic",
+            "namespace": "creo"
+          }
+        },
+        "message": "The model length unit is unread; length values are interpreted as millimetres",
+        "severity": "warning"
       }
     ],
     "notes": [
@@ -4113,7 +4159,7 @@
     ],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []
@@ -4574,11 +4620,6 @@
           "stream": "creo:VisibGeom",
           "tag": "native_half_edge"
         },
-        "creo:visibgeom:body#1": {
-          "offset": 0,
-          "stream": "creo:VisibGeom",
-          "tag": "native_component_body"
-        },
         "creo:visibgeom:coedge#10:0": {
           "offset": 277,
           "stream": "creo:VisibGeom",
@@ -4859,36 +4900,6 @@
           "stream": "creo:VisibGeom",
           "tag": "projected_planar_pcurve"
         },
-        "creo:visibgeom:point#1": {
-          "offset": 0,
-          "stream": "creo:VisibGeom",
-          "tag": "topological_vertex_point"
-        },
-        "creo:visibgeom:point#2": {
-          "offset": 0,
-          "stream": "creo:VisibGeom",
-          "tag": "topological_vertex_point"
-        },
-        "creo:visibgeom:point#3": {
-          "offset": 0,
-          "stream": "creo:VisibGeom",
-          "tag": "topological_vertex_point"
-        },
-        "creo:visibgeom:point#4": {
-          "offset": 0,
-          "stream": "creo:VisibGeom",
-          "tag": "topological_vertex_point"
-        },
-        "creo:visibgeom:region#1": {
-          "offset": 0,
-          "stream": "creo:VisibGeom",
-          "tag": "native_component_region"
-        },
-        "creo:visibgeom:shell#1": {
-          "offset": 0,
-          "stream": "creo:VisibGeom",
-          "tag": "native_component_shell"
-        },
         "creo:visibgeom:surface#1": {
           "offset": 124,
           "stream": "creo:VisibGeom",
@@ -4948,26 +4959,6 @@
           "offset": 209,
           "stream": "creo:VisibGeom",
           "tag": "surface_namespace_row"
-        },
-        "creo:visibgeom:vertex#1": {
-          "offset": 0,
-          "stream": "creo:VisibGeom",
-          "tag": "topological_vertex_orbit"
-        },
-        "creo:visibgeom:vertex#2": {
-          "offset": 0,
-          "stream": "creo:VisibGeom",
-          "tag": "topological_vertex_orbit"
-        },
-        "creo:visibgeom:vertex#3": {
-          "offset": 0,
-          "stream": "creo:VisibGeom",
-          "tag": "topological_vertex_orbit"
-        },
-        "creo:visibgeom:vertex#4": {
-          "offset": 0,
-          "stream": "creo:VisibGeom",
-          "tag": "topological_vertex_orbit"
         }
       }
     },

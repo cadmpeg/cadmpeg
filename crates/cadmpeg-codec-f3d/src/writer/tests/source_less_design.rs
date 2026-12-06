@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Writer-domain synthetic tests.
-#![allow(clippy::unwrap_used)]
 #![allow(
     clippy::cloned_ref_to_slice_refs,
     clippy::default_trait_access,
@@ -17,7 +16,7 @@ use std::io::{Cursor, Read};
 use cadmpeg_ir::codec::write::Encoder;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
-use crate::test_support::native_test::{f3d_native, f3d_native_mut};
+use crate::test_support::native_fixture::{f3d_native, f3d_native_mut};
 use crate::F3dCodec;
 
 #[test]
@@ -548,7 +547,7 @@ fn generated_source_less_writes_design_ownership_and_record_headers() {
         "export/native.records-omitted",
         "module conflicts with MetaStream ownership",
     );
-    crate::test_support::zip_test::with_scan(&encoded, |scan| {
+    crate::test_support::zip_fixture::with_scan(&encoded, |scan| {
         let bulk_name = "FusionAssetName[Active]/Design1/BulkStream.dat";
         let bulk = scan.entry_bytes(bulk_name).unwrap();
         let meta = scan
@@ -800,6 +799,7 @@ pub(super) fn sketch_graph_cube() -> cadmpeg_ir::document::CadIr {
             ),
             planar_z_noise: None,
             tail_marker: None,
+            construction: None,
         },
         SketchCurveIdentity {
             id: "f3d:generated:sketch-curve#1".into(),
@@ -826,6 +826,7 @@ pub(super) fn sketch_graph_cube() -> cadmpeg_ir::document::CadIr {
             ),
             planar_z_noise: None,
             tail_marker: None,
+            construction: None,
         },
         SketchCurveIdentity {
             id: "f3d:generated:sketch-curve#2".into(),
@@ -862,6 +863,7 @@ pub(super) fn sketch_graph_cube() -> cadmpeg_ir::document::CadIr {
             )),
             planar_z_noise: None,
             tail_marker: None,
+            construction: None,
         },
     ];
     native.sketch_relations =
@@ -907,6 +909,37 @@ pub(super) fn sketch_graph_cube() -> cadmpeg_ir::document::CadIr {
         ];
     drop(native);
     source_less
+}
+
+#[test]
+fn source_less_sketch_curve_retains_construction() {
+    let mut ir = sketch_graph_cube();
+    {
+        let mut native = f3d_native_mut(&mut ir);
+        native.sketch_curve_identities[0].construction = Some(true);
+        native.sketch_curve_identities[1].construction = Some(false);
+    }
+    let mut bytes = Vec::new();
+    F3dCodec
+        .plan(EncodeInput::new(&ir, None))
+        .and_then(|plan| plan.write_to(&mut bytes))
+        .expect("write the sketch");
+    let decoded = F3dCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("read the sketch");
+    let native = f3d_native(decoded.ir());
+    let curve = native
+        .sketch_curve_identities
+        .iter()
+        .find(|curve| curve.primary_id.get() == 700)
+        .expect("the line");
+    assert_eq!(curve.construction, Some(true));
+    let arc = native
+        .sketch_curve_identities
+        .iter()
+        .find(|curve| curve.primary_id.get() == 702)
+        .expect("the arc");
+    assert_eq!(arc.construction, Some(false));
 }
 
 #[test]
@@ -1413,22 +1446,6 @@ fn written_parameter_records_stay_listed_under_their_type_row() {
         )
         .unwrap()];
     }
-    let crate::design::feature_project::ProjectedParameterDesign { parameters, .. } =
-        crate::test_support::with_decode_context(|ctx| {
-            let scopes = &[];
-            let timelines = crate::design::test_support::synthetic_feature_timelines(scopes);
-            crate::design::feature_project::project_parameter_design_with_edge_identities(
-                ctx,
-                &crate::design::feature_project::ProjectInputs {
-                    native: &f3d_native(&source_less).design_parameters,
-                    scopes,
-                    timelines: &timelines,
-                    ..Default::default()
-                },
-            )
-            .expect("test projection has a synthetic exact timeline")
-        });
-    source_less.model.parameters = parameters;
     let mut encoded = Vec::new();
     let report = F3dCodec
         .plan(EncodeInput::new(&source_less, None))

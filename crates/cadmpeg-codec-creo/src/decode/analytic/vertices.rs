@@ -5,10 +5,10 @@ use crate::vecmath::unit_length;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::units::FinitePoint3;
 
 use crate::container::ContainerScan;
 use crate::decode::quadratic::{real_roots, Coefficient};
@@ -23,9 +23,10 @@ use super::equations::{
 use super::pcurves::{
     cap_ruling_zero_stations, directed_pcurve_points, pcurve_edge_endpoint_evidence_with_carriers,
     solve_pcurve_vertex_domains_with_authoritative_points, PcurveEndpointDiagnostics,
+    PcurveEndpointEvidence,
 };
 use super::planes::{solve_carriers_with_diagnostics, CarrierSolveDiagnostics};
-use crate::vecmath::{cross, dot};
+use crate::vecmath::dot;
 
 const EPS_AGREE: f64 = 1.0e-9;
 const EPS_NEAR_ZERO: f64 = 1.0e-12;
@@ -350,7 +351,10 @@ fn conic_conic_intersections(
     let Some(second_equation) = planar_conic_equation(second) else {
         return Ok(Vec::new());
     };
-    let normal_cross = cross(first_equation.normal, second_equation.normal);
+    let normal_cross = <[f64; 3]>::from(
+        cadmpeg_ir::math::Vector3::from(first_equation.normal)
+            .cross(cadmpeg_ir::math::Vector3::from(second_equation.normal)),
+    );
     if dot(normal_cross, normal_cross) > 1e-18 {
         let Some((origin, direction)) = plane_intersection_line(
             PlaneEquation {
@@ -507,6 +511,8 @@ pub(in crate::decode) struct TopologicalVertexSolveDiagnostics {
 #[derive(Debug, Default, Clone, PartialEq)]
 pub(in crate::decode) struct SolvedTopologicalVertices {
     pub(in crate::decode) points: BTreeMap<u32, [f64; 3]>,
+    /// The pcurve endpoint evidence of each curve that the solve read.
+    pub(in crate::decode) endpoint_evidence: BTreeMap<u32, PcurveEndpointEvidence>,
     pub(in crate::decode) diagnostics: TopologicalVertexSolveDiagnostics,
 }
 
@@ -589,9 +595,9 @@ pub(in crate::decode) fn solve_topological_vertices(
         pcurve_edge_endpoint_evidence_with_carriers(ctx, scan, ir, carriers, source_carriers)?;
     diagnostics.pcurve = pcurve_diagnostics;
     let mut edge_endpoints = BTreeMap::new();
-    for (curve_id, evidence) in endpoint_evidence {
+    for (curve_id, evidence) in &endpoint_evidence {
         edge_endpoints.insert(
-            curve_id,
+            *curve_id,
             (evidence.points, evidence.complete, evidence.authoritative),
         );
     }
@@ -786,6 +792,7 @@ pub(in crate::decode) fn solve_topological_vertices(
     diagnostics.solved_vertices = points.len();
     Ok(SolvedTopologicalVertices {
         points,
+        endpoint_evidence,
         diagnostics,
     })
 }
@@ -1129,7 +1136,6 @@ mod tests {
                     .expect("valid LineCurve fixture"),
                 )),
                 source_object: None,
-                native_ref: None,
             },
             Curve {
                 parameter_range: None,
@@ -1142,7 +1148,6 @@ mod tests {
                     .expect("valid LineCurve fixture"),
                 )),
                 source_object: None,
-                native_ref: None,
             },
         ]);
 
@@ -1177,7 +1182,6 @@ mod tests {
                 id: CurveId::mint(id.to_owned()).expect("identity grammar"),
                 geometry: line.clone(),
                 source_object: None,
-                native_ref: None,
             });
         }
         let index = VisibleModelCurves::new(&ir.geometry.curves);

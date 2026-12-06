@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 #![allow(
     clippy::cloned_ref_to_slice_refs,
     clippy::default_trait_access,
@@ -14,10 +13,10 @@ use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::serde_erase::json as json_wire;
 
 use crate::history::bind_snapshot_revision_ids;
-use crate::history::body_selections::{
-    body_revision_without_topology_change, combine_recipe_family_tool_slots, historical_body_slot,
-    pattern_combine_tool_slots, singleton_body_revision_across_state_chain,
-    singleton_revised_input_body_across_state_chain, TopologyStableBodyRevision,
+use crate::history::body_producers::{
+    body_revision_without_topology_change, combine_recipe_family_tool_slots,
+    singleton_body_revision_across_state_chain, singleton_revised_input_body_across_state_chain,
+    TopologyStableBodyRevision,
 };
 use crate::history::face_resolution::active_brep_face_matches_source;
 use crate::history::face_resolution::grouped_reference_face_candidate;
@@ -581,26 +580,6 @@ fn body_selection_proofs_distinguish_stable_and_topology_changing_operations() {
 }
 
 #[test]
-fn pattern_combine_tool_set_requires_target_membership_and_exact_cardinality() {
-    let bodies = [2, 4, 5, 6, 7].into_iter().collect();
-
-    {
-        assert_eq!(
-            pattern_combine_tool_slots(&bodies, 4, 4),
-            Some(vec![2, 5, 6, 7])
-        );
-        assert_eq!(pattern_combine_tool_slots(&bodies, 3, 5), None);
-        assert_eq!(pattern_combine_tool_slots(&bodies, 4, 3), None);
-        assert_eq!(pattern_combine_tool_slots(&bodies, 4, 5), None);
-    };
-    assert_eq!(
-        historical_body_slot("f3d:history-input:body#80:escaped-feature:35:2"),
-        Some(2)
-    );
-    assert_eq!(historical_body_slot("f3d:brep:entity#2"), None);
-}
-
-#[test]
 fn combine_recipe_family_proves_unordered_generated_tools() {
     use crate::records::{
         recipes::{ConstructionRecipe, ConstructionRecipeKind, ConstructionRecipeSelector},
@@ -750,176 +729,6 @@ fn combine_recipe_family_proves_unordered_generated_tools() {
         &duplicate_selector
     )
     .is_none());
-}
-
-fn combine_external_identity(
-    occurrence_reference: u64,
-) -> crate::records::feature::combine::DesignCombineExternalBodyIdentity {
-    crate::records::feature::combine::DesignCombineExternalBodyIdentityWire {
-        selector_asset_id: "11111111-1111-4111-8111-111111111111"
-            .to_owned()
-            .try_into()
-            .expect("GUID"),
-        selector_asset_id_offset: 44,
-        selector_context_id: "22222222-2222-4222-8222-222222222222"
-            .to_owned()
-            .try_into()
-            .expect("GUID"),
-        selector_context_id_offset: 120,
-        occurrence_reference,
-        occurrence_reference_offset: 205,
-        external_body_reference: 700,
-        external_body_reference_offset: 220,
-        external_segment: 2,
-        external_segment_offset: 229,
-        external_asset_id: "11111111-1111-4111-8111-111111111111"
-            .to_owned()
-            .try_into()
-            .expect("GUID"),
-        external_asset_id_offset: 237,
-        external_link_name: "component-body-link".into(),
-        external_link_name_offset: 314,
-        external_property_key: None,
-        external_property_key_offset: None,
-        external_version_urn: None,
-        external_version_urn_offset: None,
-        tail_values: [0, 0],
-        tail_value_offsets: [359, 371],
-    }
-    .try_into()
-    .unwrap()
-}
-
-fn combine_external_scope() -> crate::records::feature::scope::DesignParameterScope {
-    let identity = combine_external_identity;
-    let tool = |record_index, occurrence_reference| {
-        crate::records::feature::combine::DesignCombineBodySelection {
-            record_index,
-            external_identity: Some(identity(occurrence_reference)),
-            legacy_external_identity: None,
-            body_node: None,
-        }
-    };
-    let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
-        "f3d:Design/BulkStream.dat:design-parameter-scope#10",
-        crate::records::feature::scope::DesignFeatureKind::Combine,
-        10,
-    );
-    if let crate::records::feature::scope::DesignScopePayloadMut::Combine(slot) =
-        scope.payload_mut()
-    {
-        slot.operation = Some(crate::records::feature::combine::DesignCombineOperation {
-            form: crate::records::feature::combine::DesignCombineForm::ExtendedReference,
-            operation: cadmpeg_ir::features::operation_settings::BooleanKind::Join,
-            operation_offset: 0,
-            keep_tools: false,
-            keep_tools_offset: 0,
-            target_record_index: 11,
-            target_body_node: None,
-            tools: crate::records::feature::combine::DesignCombineTools {
-                first: tool(12, 500),
-                additional: vec![tool(13, 501)],
-            },
-
-            destination: Default::default(),
-            created_body_nodes: Vec::new(),
-            consumed_body_nodes: Vec::new(),
-        });
-    }
-    scope
-}
-
-#[test]
-fn combine_external_tools_retain_complete_occurrence_local_identities() {
-    use cadmpeg_ir::features::selections::BodySelection;
-
-    let tool = |record_index, occurrence_reference| {
-        crate::records::feature::combine::DesignCombineBodySelection {
-            record_index,
-            external_identity: Some(combine_external_identity(occurrence_reference)),
-            legacy_external_identity: None,
-            body_node: None,
-        }
-    };
-    let mut scope = combine_external_scope();
-    let BodySelection::Local { bodies, native } =
-        super::super::body_selections::combine_external_local_tools(&scope)
-            .expect("complete local tool identity")
-    else {
-        panic!("local body selection");
-    };
-    assert_eq!(bodies.len(), 2);
-    assert_ne!(bodies[0], bodies[1]);
-    assert_eq!(native.as_str(), scope.id);
-
-    scope
-        .combine_operation_mut()
-        .expect("Combine operation")
-        .tools
-        .additional[0] = tool(13, 500);
-    assert!(super::super::body_selections::combine_external_local_tools(&scope).is_none());
-}
-
-#[test]
-fn combine_legacy_external_tools_retain_occurrence_local_identities() {
-    use cadmpeg_ir::features::selections::BodySelection;
-
-    let tool = |record_index, browser_node_entity| {
-        crate::records::feature::combine::DesignCombineBodySelection {
-            record_index,
-            external_identity: None,
-            legacy_external_identity: Some(
-                crate::records::feature::combine::DesignCombineLegacyExternalBodyIdentity {
-                    selector_asset_id: "11111111-1111-4111-8111-111111111111"
-                        .to_owned()
-                        .try_into()
-                        .expect("GUID"),
-                    selector_asset_id_offset: 44,
-                    selector_context_id: "22222222-2222-4222-8222-222222222222"
-                        .to_owned()
-                        .try_into()
-                        .expect("GUID"),
-                    selector_context_id_offset: 120,
-                    occurrence_reference: 500,
-                    occurrence_reference_offset: 205,
-                    browser_node_entity,
-                    browser_node_entity_offset: 220,
-                    source_occurrence_identity: 0x0123_4567_89ab_cdef,
-                    source_occurrence_identity_offset: 229,
-                    tail_values: [0, 0],
-                    tail_value_offsets: [285, 297],
-                },
-            ),
-            body_node: None,
-        }
-    };
-    let mut scope = combine_external_scope();
-    let operation = scope.combine_operation_mut().expect("Combine operation");
-    operation.tools.first = tool(12, 700);
-    operation.tools.additional = vec![tool(13, 701)];
-    let BodySelection::Local { bodies, native } =
-        super::super::body_selections::combine_external_local_tools(&scope)
-            .expect("complete legacy local tool identity")
-    else {
-        panic!("local body selection");
-    };
-    assert_eq!(bodies.len(), 2);
-    assert_ne!(bodies[0], bodies[1]);
-    assert_eq!(native.as_str(), scope.id);
-    assert!(super::super::body_selections::combine_external_tools_refusal(&scope).is_none());
-
-    scope
-        .combine_operation_mut()
-        .expect("Combine operation")
-        .tools
-        .additional[0] = tool(13, 700);
-    assert!(super::super::body_selections::combine_external_local_tools(&scope).is_none());
-    assert_eq!(
-        super::super::body_selections::combine_external_tools_refusal(&scope)
-            .expect("refused legacy tools charge a loss")
-            .code,
-        crate::loss::F3dLossCode::FeatureCombineToolExternalBodyUnbound.kind()
-    );
 }
 
 #[test]
@@ -1728,5 +1537,3 @@ fn grouped_face_reference_selects_one_changed_topology_face() {
 mod extrude_profile;
 
 mod face_support;
-
-mod operand_list_combine;

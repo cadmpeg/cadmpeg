@@ -6,13 +6,14 @@
 //! spelling or a value with one reading is stated in its canonical form and
 //! reported, a member the reader does not know is reported and left out, and
 //! every other part that breaks its type is given up with an `unknowns`
-//! stub. The read refuses only what §3.3 lists.
+//! stub, and stated in its stand-in where its type has one. The read refuses
+//! only what §3.3 lists.
 
-mod loss;
+pub(crate) mod loss;
 mod repair;
 mod text;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use cadmpeg_core::decode::{
@@ -31,6 +32,9 @@ use super::{one_zero, CadIr, Design, Model, Process, Topology};
 use crate::annotations::Removed;
 use crate::bounds::MAX_DOCUMENT_DEPTH;
 use crate::design::evaluation::Cycles;
+use crate::design::names::{NameEntry, NameTable};
+use crate::design::refs::EntityRef;
+use crate::give_up::stand_in::{self, Stated};
 use crate::native::{Native, NativeConvertError, NativeRecord};
 use crate::report::loss::LossNote;
 use crate::report::strictness::Strictness;
@@ -39,16 +43,17 @@ use crate::units::{CanonicalUnitsWire, Tolerances};
 use crate::unknown::part::{gives_up, Cause, DecodeParts, GivenUpPart, Part};
 
 /// The refusals one record's repairs may take before the record is given up.
+// resource-cap: MAX_REPAIRS = 2
 const MAX_REPAIRS: usize = 64;
 
 /// The objects of a record tried as the home of one omitted collection.
+// resource-cap: MAX_COLLECTION_SITES = 2
 const MAX_COLLECTION_SITES: usize = 16;
 
 /// The root's members.
 const ROOT_MEMBERS: &[&str] = &[
     "ir_version",
     "fragment",
-    "repro",
     "scope",
     "source",
     "units",
@@ -61,7 +66,8 @@ const ROOT_MEMBERS: &[&str] = &[
     "native",
 ];
 
-/// The caller's ceilings and strictness for one read.
+/// The caller's ceilings and strictness for one read. Build them with
+/// `..ReadOptions::default()`: a release can add a field.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ReadOptions {
     /// The ceilings of the read (§2.5).
@@ -113,12 +119,15 @@ impl CadirRead {
         let Self {
             document,
             report,
-            fidelity,
+            mut fidelity,
             removed,
         } = self;
         if !sidecar.annotations.is_empty() {
             sidecar.annotations.remove(&removed.after(&document));
         }
+        sidecar.cadir_stubs.append(&mut fidelity.cadir_stubs);
+        sidecar.cadir_dropped.append(&mut fidelity.cadir_dropped);
+        sidecar.cadir_parts.append(&mut fidelity.cadir_parts);
         let (_, retained) = fidelity.into_parts();
         for (id, record) in retained {
             if sidecar.retained_record(id.as_str()).is_none() {
@@ -131,6 +140,7 @@ impl CadirRead {
 
 /// Why a read states no document.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum ReadFailure {
     /// The input holds no JSON object.
     #[error("the input holds no JSON object: {0}")]
@@ -154,6 +164,8 @@ pub enum ReadFailure {
         report: Vec<LossNote>,
         /// The index of the first entry the strictness refuses.
         entry: usize,
+        /// The depth delivered by the read.
+        depth: cadmpeg_core::decode::DecodeDepth,
     },
 }
 
@@ -180,7 +192,9 @@ impl CadIr {
             parts: Vec::new(),
             part_entries: BTreeMap::new(),
             lost: Vec::new(),
+            stood_in: BTreeSet::new(),
             removed: Removed::default(),
+            read_dropped: BTreeSet::new(),
             stop: None,
             refusal: None,
         };
@@ -189,7 +203,11 @@ impl CadIr {
             report, removed, ..
         } = reader;
         match options.strictness.first_refused(&report, false) {
-            Some(entry) => Err(ReadFailure::StrictRejected { report, entry }),
+            Some(entry) => Err(ReadFailure::StrictRejected {
+                report,
+                entry,
+                depth: document.scope().depth(),
+            }),
             None => Ok(CadirRead {
                 document,
                 report,
@@ -207,12 +225,23 @@ struct GivenUp {
     part: Option<usize>,
 }
 
+/// A record of an arena that the read gave up.
+struct Lost {
+    /// Its id, where it states one that reads.
+    id: Option<String>,
+    /// The path of its arena.
+    path: String,
+    /// The text of each copy of it.
+    spans: Vec<Span>,
+    /// The report entry that names it.
+    entry: usize,
+}
+
 fn session_failure(error: &CodecError) -> ReadFailure {
     match error {
-        CodecError::ResourceLimit(limit) => ReadFailure::ResourceLimit(ResourceLimit {
-            scope: LimitScope::Session,
-            ..*limit
-        }),
+        CodecError::ResourceLimit(limit) => {
+            ReadFailure::ResourceLimit((*limit).with_scope(LimitScope::Session))
+        }
         other => ReadFailure::Malformed(other.to_string()),
     }
 }
@@ -227,12 +256,15 @@ struct Reader<'r, 'a> {
     /// The index in `parts` of the part each report entry names, by the
     /// entry's index.
     part_entries: BTreeMap<usize, usize>,
-    /// The id of each record the read gave up, with the report entry that
-    /// names it.
-    lost: Vec<(String, usize)>,
+    /// Each record the read gave up.
+    lost: Vec<Lost>,
+    /// Each given-up record the read states in its stand-in, by the path of
+    /// its arena and its id.
+    stood_in: BTreeSet<(String, String)>,
     /// Each record that `lost` names, and each record the release of one
     /// dropped.
     removed: Removed,
+    read_dropped: BTreeSet<String>,
     stop: Option<text::Stop>,
     refusal: Option<ResourceLimit>,
 }
@@ -286,10 +318,8 @@ impl Reader<'_, '_> {
     }
 
     fn refuse(&mut self, limit: ResourceLimit) {
-        self.refusal.get_or_insert(ResourceLimit {
-            scope: LimitScope::Session,
-            ..limit
-        });
+        self.refusal
+            .get_or_insert(limit.with_scope(LimitScope::Session));
     }
 
     fn stopped(&mut self, stop: Option<text::Stop>) {
@@ -364,81 +394,245 @@ impl Reader<'_, '_> {
         self.report.push(given.loss);
     }
 
-    /// Each id that the object `span` frames states in an `id` member. The
-    /// scan reads no other member, so a record given up for its depth or
-    /// for its unclosed text still names its id.
-    fn stated_ids(&self, span: Span) -> Vec<String> {
-        let mut scanner = Scanner::new(self.bytes, span.start);
-        if !scanner.next_is(b'{') {
-            return Vec::new();
+    /// The value at `path`, keys joined by `.`, of the object that `span`
+    /// frames, once for each copy of a key the object restates. The scan
+    /// reads no other value, so a record given up for its depth or for its
+    /// unclosed text still states its members.
+    fn stated_at(&self, span: Span, path: &str) -> Vec<Span> {
+        path.split('.').fold(vec![span], |holders, key| {
+            let members = |holder: Span| {
+                let mut scanner = Scanner::new(self.bytes, holder.start);
+                if scanner.next_is(b'{') {
+                    scanner.members().0
+                } else {
+                    Vec::new()
+                }
+            };
+            holders
+                .into_iter()
+                .flat_map(members)
+                .filter(|member| member.key == key && !member.key_invalid)
+                .map(|member| member.value)
+                .collect()
+        })
+    }
+
+    /// What the record `span` frames states at `path`.
+    fn stated(&self, span: Span, path: &str) -> Stated {
+        let copies = self.stated_at(span, path);
+        let Some(&first) = copies.first() else {
+            return Stated::Absent;
+        };
+        if first.depth > MAX_DOCUMENT_DEPTH
+            || !copies.iter().all(|copy| self.same_value(first, *copy))
+        {
+            return Stated::Unread;
         }
-        let (members, _) = scanner.members();
-        let mut ids: Vec<String> = members
+        let mut found = Vec::new();
+        match text::value(self.bytes, first, &mut found) {
+            Ok(value)
+                if found
+                    .iter()
+                    .all(|found| matches!(found, Found::Restated(_))) =>
+            {
+                Stated::Value(value)
+            }
+            _ => Stated::Unread,
+        }
+    }
+
+    /// Each id that the record `span` frames, of the arena at `path`, states.
+    fn stated_ids(&self, path: &str, span: Span) -> BTreeSet<String> {
+        self.stated_at(span, stand_in::id_path(path))
             .into_iter()
-            .filter(|member| member.key == "id" && !member.key_invalid && member.value.closed)
-            .filter_map(|member| {
-                let mut scanner = Scanner::new(self.bytes, member.value.start);
+            .filter(|id| id.closed)
+            .filter_map(|id| {
+                let mut scanner = Scanner::new(self.bytes, id.start);
                 match scanner.next_is(b'"').then(|| scanner.string()) {
                     Some(Ok((id, false))) => Some(id),
                     _ => None,
                 }
             })
-            .collect();
-        ids.sort_unstable();
-        ids.dedup();
-        ids
+            .collect()
     }
 
-    /// Records the record `id` as given up, named by the last report entry
-    /// since `from` that gives up a record.
-    fn lost(&mut self, id: String, from: usize) {
+    /// Records the record of the arena at `path` whose copies `spans` frame
+    /// as given up, named by the last report entry since `from` that gives up
+    /// a record.
+    fn lost(&mut self, path: &str, spans: &[Span], from: usize) {
         let gives_up = |entry: &LossNote| {
             gives_up(&entry.code) || entry.code == ReadLossCode::RecordRepeated.kind()
         };
-        if let Some(entry) = (from..self.report.len())
+        let Some(entry) = (from..self.report.len())
             .rev()
             .find(|at| gives_up(&self.report[*at]))
-        {
-            self.lost.push((id, entry));
-        }
+        else {
+            return;
+        };
+        let ids: BTreeSet<String> = spans
+            .iter()
+            .flat_map(|span| self.stated_ids(path, *span))
+            .collect();
+        let ids: Vec<Option<String>> = if ids.is_empty() {
+            vec![None]
+        } else {
+            ids.into_iter().map(Some).collect()
+        };
+        self.lost.extend(ids.into_iter().map(|id| Lost {
+            id,
+            path: path.to_owned(),
+            spans: spans.to_vec(),
+            entry,
+        }));
     }
 
-    /// Drops each record of `document` that needs a record the read gave
-    /// up, transitively, marks each that holds one by a parent pointer or as
-    /// a member, and names both in the entry that names the given-up record
-    /// (§3.3). An id another record still states needs no release.
+    /// The stand-in of each record of the arena at `path` given up since
+    /// `from` whose id no record the arena keeps has (`kept`), with the
+    /// record's text: one that each copy of the id agrees on.
+    fn stand_ins(
+        &self,
+        path: &str,
+        from: usize,
+        kept: &dyn Fn(&str) -> bool,
+    ) -> Vec<(String, Value, Span)> {
+        let mut copies: BTreeMap<&str, Vec<&Lost>> = BTreeMap::new();
+        for lost in &self.lost[from..] {
+            if let Some(id) = &lost.id {
+                copies.entry(id).or_default().push(lost);
+            }
+        }
+        let form = |span: Span| {
+            span.closed
+                .then(|| stand_in::stand_in(path, &mut |member| self.stated(span, member)))
+                .flatten()
+        };
+        copies
+            .into_iter()
+            .filter_map(|(id, copies)| {
+                let mut spans = copies.iter().flat_map(|lost| lost.spans.iter().copied());
+                let first = spans.next()?;
+                let stated = form(first)?;
+                let agree = !kept(id) && spans.all(|span| form(span).as_ref() == Some(&stated));
+                agree.then(|| (id.to_owned(), stated, first))
+            })
+            .collect()
+    }
+
+    /// The shells or bodies of `document` that a given-up face or region
+    /// names by its parent pointer, or each of them where the pointer does
+    /// not read.
+    fn lost_parents(&self, document: &CadIr, lost: &Lost) -> Vec<String> {
+        let (member, every): (_, Vec<&str>) = match lost.path.as_str() {
+            "geometry.faces" => (
+                "shell",
+                document
+                    .geometry
+                    .shells
+                    .iter()
+                    .map(|shell| shell.id.as_str())
+                    .collect(),
+            ),
+            "geometry.regions" => (
+                "body",
+                document
+                    .geometry
+                    .bodies
+                    .iter()
+                    .map(|body| body.id.as_str())
+                    .collect(),
+            ),
+            _ => return Vec::new(),
+        };
+        lost.spans
+            .iter()
+            .flat_map(|span| match self.stated(*span, member) {
+                Stated::Value(Value::String(parent)) => vec![parent],
+                _ => every.iter().map(|id| (*id).to_owned()).collect(),
+            })
+            .collect()
+    }
+
+    /// Each text the copies of a given-up neutral record hold.
+    fn names(&self, lost: &Lost) -> BTreeSet<String> {
+        let mut names = BTreeSet::new();
+        for span in &lost.spans {
+            if lost.path.starts_with("native.") || !span.closed || span.depth > MAX_DOCUMENT_DEPTH {
+                continue;
+            }
+            if let Ok(value) = text::value(self.bytes, *span, &mut Vec::new()) {
+                crate::give_up::named(&value, &mut names);
+            }
+        }
+        names
+    }
+
+    /// Drops each record of `document` that needs a record the read gave up
+    /// and has no stand-in of, transitively, marks each that holds one by a
+    /// parent pointer or as a member, and names both in the entry that names
+    /// the given-up record (§3.3). An id another record still states needs no
+    /// release.
     fn release_lost(&mut self, document: &mut CadIr) -> Result<(), ReadFailure> {
-        if self.lost.is_empty() {
+        let lost = std::mem::take(&mut self.lost);
+        if lost.is_empty() {
             return Ok(());
         }
-        let lost = std::mem::take(&mut self.lost);
-        let ids: Vec<String> = lost.iter().map(|(id, _)| id.clone()).collect();
+        let parents: Vec<BTreeSet<String>> = lost
+            .iter()
+            .map(|lost| {
+                let parents = self.lost_parents(document, lost);
+                let mut marked = BTreeSet::new();
+                crate::give_up::mark_parents(document, &parents, &mut marked);
+                marked
+            })
+            .collect();
+        let given_up: Vec<crate::give_up::GivenUp> = lost
+            .iter()
+            .filter_map(|lost| {
+                Some(crate::give_up::GivenUp {
+                    id: lost.id.clone()?,
+                    named: self.names(lost),
+                    state: lost.path.starts_with("design.evaluations"),
+                })
+            })
+            .collect();
         let mut released = Vec::new();
         let outcome = crate::give_up::release_lost(
             self.ctx,
             document,
-            &ids,
+            &given_up,
             crate::give_up::References::default(),
             &mut released,
         );
-        self.removed = Removed::of_records(
-            ids.iter()
-                .chain(released.iter().flat_map(|(_, release)| &release.dropped))
-                .cloned(),
+        let stood_in: BTreeSet<String> = self.stood_in.iter().map(|(_, id)| id.clone()).collect();
+        let mut gone: BTreeSet<String> = lost
+            .iter()
+            .filter_map(|lost| lost.id.clone())
+            .filter(|id| !stood_in.contains(id))
+            .collect();
+        gone.extend(
             released
                 .iter()
-                .flat_map(|(_, release)| &release.states)
-                .flat_map(|((_, state), delta)| {
-                    delta
-                        .dropped
-                        .iter()
-                        .map(|record| (state.clone(), record.clone()))
-                }),
+                .flat_map(|(_, release)| release.dropped.iter().cloned()),
         );
+        let states = || released.iter().flat_map(|(_, release)| &release.states);
+        self.read_dropped.extend(gone.iter().cloned());
+        self.read_dropped
+            .extend(states().flat_map(|(_, delta)| delta.dropped.iter().cloned()));
+        self.removed = Removed::of_records(
+            gone.iter().cloned(),
+            states().flat_map(|((_, state), delta)| {
+                delta
+                    .dropped
+                    .iter()
+                    .map(|record| (state.clone(), record.clone()))
+            }),
+        )
+        .and_stood_in(stood_in);
         match outcome {
             Ok(()) => {}
             Err(error @ CodecError::ResourceLimit(_)) => return Err(session_failure(&error)),
             Err(other) => {
+                let ids: Vec<&str> = given_up.iter().map(|record| record.id.as_str()).collect();
                 self.report.push(Cause::Unreadable.note(format!(
                     "the records that need the given-up records [{}] are not released: {other}",
                     ids.join(", ")
@@ -446,28 +640,41 @@ impl Reader<'_, '_> {
                 return Ok(());
             }
         }
-        let mut released = released.into_iter().peekable();
-        for (id, entry) in lost {
-            let Some((_, release)) = released.next_if(|(released, _)| *released == id) else {
+        let mut released = released.into_iter();
+        for (lost, parents) in lost.into_iter().zip(parents) {
+            let mut release = match &lost.id {
+                Some(_) => released.next().map(|(_, release)| release),
+                None => None,
+            }
+            .unwrap_or_default();
+            release
+                .marked
+                .extend(parents.into_iter().filter(|parent| !gone.contains(parent)));
+            let id = lost.id.unwrap_or_default();
+            if self.stood_in.contains(&(lost.path, id.clone())) && !gone.contains(&id) {
+                release.marked.insert(id.clone());
+            }
+            if release.dropped.is_empty() && release.marked.is_empty() && release.states.is_empty()
+            {
                 continue;
-            };
-            match self.part_entries.get(&entry) {
+            }
+            match self.part_entries.get(&lost.entry) {
                 Some(&part) => {
                     let given = &mut self.parts[part];
                     given
                         .name_released(
                             self.ctx,
-                            std::iter::once(id).chain(release.dropped.iter().cloned()),
+                            release.dropped.iter().cloned(),
                             release.marked.iter().cloned(),
                             release.stated(),
                         )
                         .map_err(|error| session_failure(&error))?;
-                    self.report[entry] = given.loss();
+                    self.report[lost.entry] = given.loss();
                 }
                 None => {
-                    let message = &mut self.report[entry].message;
+                    let message = &mut self.report[lost.entry].message;
                     message.push_str("; ");
-                    message.push_str(&release.tail(&[&id]));
+                    message.push_str(&release.tail(&id));
                 }
             }
         }
@@ -627,7 +834,6 @@ impl Reader<'_, '_> {
                 }
             });
         }
-        let mut ignored = false;
         for _ in 0..MAX_REPAIRS {
             let (outcome, repairs, ceiling, past) = self.attempt(|| read(Source::Value(&value)));
             let error = match outcome {
@@ -666,6 +872,7 @@ impl Reader<'_, '_> {
                 return false;
             }
             let message = error.to_string();
+            let mut undecoded = past;
             let repaired = match repair::refusal(&message) {
                 Some(repair::Refusal::UnknownField { name, expected }) => {
                     match repair::member(&mut value, &name, &expected) {
@@ -697,14 +904,10 @@ impl Reader<'_, '_> {
                             )));
                             true
                         }
-                        Some(repair::MemberRepair::Ignored(name)) => {
-                            ignored = true;
-                            notes.push(ReadLossCode::MemberIgnored.note(format!(
-                                "{path}: member `{name}` is no member of its record and is not stated"
-                            )));
-                            true
+                        None => {
+                            undecoded = true;
+                            false
                         }
-                        None => false,
                     }
                 }
                 Some(repair::Refusal::UnknownVariant { name, expected }) => {
@@ -716,11 +919,14 @@ impl Reader<'_, '_> {
                             );
                             true
                         }
-                        _ => false,
+                        _ => {
+                            undecoded = true;
+                            false
+                        }
                     }
                 }
                 Some(repair::Refusal::MissingField(name))
-                    if !ignored && !repeated && self.collection(&mut value, &name, read) =>
+                    if !repeated && self.collection(&mut value, &name, read) =>
                 {
                     notes.push(ReadLossCode::SpellingNormalized.note(format!(
                         "{path}: the omitted collection `{name}` is read as empty"
@@ -731,7 +937,7 @@ impl Reader<'_, '_> {
             };
             if !repaired {
                 self.report.append(&mut notes);
-                let cause = if past {
+                let cause = if undecoded {
                     Cause::Undecoded
                 } else {
                     Cause::Unreadable
@@ -774,10 +980,14 @@ impl Reader<'_, '_> {
                 let (outcome, _, _, _) = self.attempt(|| read(Source::Value(value)));
                 let message = outcome.err().map(|error| error.to_string());
                 let progressed = message.as_deref().is_none_or(|message| {
+                    let misplaced = matches!(
+                        repair::refusal(message),
+                        Some(repair::Refusal::UnknownField { name: unknown, .. }) if unknown == name
+                    );
                     !(message.contains(&missing)
                         || message.contains("invalid type")
                         || message.contains("invalid length")
-                        || message.contains(&format!("unknown field `{name}`")))
+                        || misplaced)
                 });
                 if progressed {
                     return true;
@@ -834,7 +1044,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         let scope = self.required(&mut root, "scope", ContentScope::full());
         let tolerances = self.required(&mut root, "tolerances", Tolerances::default());
         let up_axis = self.optional::<crate::up_axis::UpAxis>(&mut root, "up_axis");
-        let repro = self.optional::<Box<crate::repro::BundleMetadata>>(&mut root, "repro");
         let source = self.optional::<super::SourceMeta>(&mut root, "source");
         let geometry = {
             let mut home = self.home(&mut root, "geometry", Topology::READ_FIELDS);
@@ -873,7 +1082,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         }
         let mut document = CadIr {
             fragment,
-            repro,
             scope,
             source,
             tolerances,
@@ -889,21 +1097,20 @@ impl<'r, 'a> Reader<'r, 'a> {
             super::admit_state_chains(&document.design, &document.process, Cycles::End)
         });
         if let Some(limit) = ceiling {
-            return Err(ReadFailure::ResourceLimit(ResourceLimit {
-                scope: LimitScope::Session,
-                ..limit
-            }));
+            return Err(ReadFailure::ResourceLimit(
+                limit.with_scope(LimitScope::Session),
+            ));
         }
         let mut fidelity =
             SourceFidelity::new(crate::hash::digest::Sha256Digest::digest(self.bytes));
         for part in std::mem::take(&mut self.parts) {
+            fidelity.cadir_parts.insert(part.loss().message);
             if let Err(error) = part.commit(self.ctx, &mut document, &mut fidelity) {
                 match error {
                     CodecError::ResourceLimit(limit) => {
-                        return Err(ReadFailure::ResourceLimit(ResourceLimit {
-                            scope: LimitScope::Session,
-                            ..limit
-                        }));
+                        return Err(ReadFailure::ResourceLimit(
+                            limit.with_scope(LimitScope::Session),
+                        ));
                     }
                     other => self.report.push(
                         Cause::Unreadable.note(format!("a given-up part keeps no stub: {other}")),
@@ -911,6 +1118,12 @@ impl<'r, 'a> Reader<'r, 'a> {
                 }
             }
         }
+        fidelity.cadir_dropped = std::mem::take(&mut self.read_dropped);
+        fidelity.cadir_stubs = fidelity
+            .retained_records()
+            .keys()
+            .map(|id| id.as_str().to_owned())
+            .collect();
         Ok((document, fidelity))
     }
 
@@ -1169,13 +1382,13 @@ impl<'r, 'a> Reader<'r, 'a> {
 
     /// Reads the records of one arena, sorted by id, with each id once, and
     /// the span of each.
-    fn arena<T: DeserializeOwned>(
+    fn arena<T: DeserializeOwned, K: Ord + AsRef<str> + ?Sized>(
         &mut self,
         path: &str,
         span: Span,
         enclosing: usize,
         class: ArenaClass,
-        id: fn(&T) -> &str,
+        id: fn(&T) -> &K,
     ) -> Vec<(T, Span)> {
         let mut scanner = Scanner::new(self.bytes, span.start);
         if !scanner.next_is(b'[') {
@@ -1185,6 +1398,7 @@ impl<'r, 'a> Reader<'r, 'a> {
         let (elements, stop) = scanner.elements();
         self.stopped(stop);
         let mut records = Vec::with_capacity(elements.len());
+        let lost = self.lost.len();
         for (index, element) in elements.into_iter().enumerate() {
             if self.halted() {
                 break;
@@ -1192,9 +1406,7 @@ impl<'r, 'a> Reader<'r, 'a> {
             let at = format!("{path}[{index}]");
             let from = self.report.len();
             let Some(record) = self.value::<T>(element, &at, enclosing + 1, &[class]) else {
-                for id in self.stated_ids(element) {
-                    self.lost(id, from);
-                }
+                self.lost(path, &[element], from);
                 continue;
             };
             if let Err(error) = self.ctx.charge_entities(1, "CADIR record") {
@@ -1215,19 +1427,39 @@ impl<'r, 'a> Reader<'r, 'a> {
                 format!("{path}: the arena states its records out of id order"),
             );
         }
-        self.distinct_ids(path, records, class, id)
+        let mut records = self.distinct_ids(path, records, class, id);
+        let stand_ins = self.stand_ins(path, lost, &|stated| {
+            records
+                .binary_search_by(|(record, _)| id(record).as_ref().cmp(stated))
+                .is_ok()
+        });
+        for (stated, value, span) in stand_ins {
+            let Ok(record) = one_zero::from_value::<T>(&value) else {
+                continue;
+            };
+            if let Err(error) = self.ctx.charge_entities(1, "CADIR record") {
+                if let CodecError::ResourceLimit(limit) = error {
+                    self.refuse(limit);
+                }
+                break;
+            }
+            records.push((record, span));
+            self.stood_in.insert((path.to_owned(), stated));
+        }
+        records.sort_by(|left, right| id(&left.0).cmp(id(&right.0)));
+        records
     }
 
     /// Keeps one record of each id where every copy holds one value, and
     /// gives up every copy of an id stated with different values.
-    fn distinct_ids<T>(
+    fn distinct_ids<T, K: Ord + AsRef<str> + ?Sized>(
         &mut self,
         path: &str,
         records: Vec<(T, Span)>,
         class: ArenaClass,
-        id: fn(&T) -> &str,
+        id: fn(&T) -> &K,
     ) -> Vec<(T, Span)> {
-        let stated: Vec<(&str, Span)> = records
+        let stated: Vec<(&K, Span)> = records
             .iter()
             .map(|(record, span)| (id(record), *span))
             .collect();
@@ -1242,10 +1474,10 @@ impl<'r, 'a> Reader<'r, 'a> {
     /// Which of `records`, each an id and its span in id order, are kept:
     /// the one record of an id, the first copy of an id whose copies hold
     /// one value, and no copy of an id stated with different values.
-    fn distinct_copies(
+    fn distinct_copies<K: Ord + AsRef<str> + ?Sized>(
         &mut self,
         path: &str,
-        records: &[(&str, Span)],
+        records: &[(&K, Span)],
         class: ArenaClass,
     ) -> Vec<bool> {
         let mut kept = Vec::with_capacity(records.len());
@@ -1255,7 +1487,7 @@ impl<'r, 'a> Reader<'r, 'a> {
                 continue;
             }
             let first = copies[0].1;
-            let record_id = copies[0].0.to_owned();
+            let record_id = copies[0].0.as_ref();
             let positions: Vec<usize> = copies.iter().map(|(_, span)| span.start).collect();
             if copies.iter().all(|(_, span)| self.same_value(first, *span)) {
                 self.note(
@@ -1284,7 +1516,8 @@ impl<'r, 'a> Reader<'r, 'a> {
                     "{path}: id {record_id} is stated at offsets {positions:?} with different values; no copy is kept"
                 ),
             );
-            self.lost(record_id, self.report.len() - 1);
+            let spans: Vec<Span> = copies.iter().map(|(_, span)| *span).collect();
+            self.lost(path, &spans, self.report.len() - 1);
             kept.extend(copies.iter().map(|_| false));
         }
         kept
@@ -1351,6 +1584,15 @@ pub(super) struct Home<'h, 'r, 'a> {
 }
 
 impl Home<'_, '_, '_> {
+    /// Reads the name table, whose entries are parts as a record is.
+    pub(super) fn names(&mut self) -> NameTable {
+        self.arena_spans("names", |entry: &(EntityRef, NameEntry)| &entry.0)
+            .into_iter()
+            .map(|(entry, _)| entry)
+            .collect::<BTreeMap<_, _>>()
+            .into()
+    }
+
     /// Reads the arena `name`.
     pub(super) fn arena<T: DeserializeOwned>(&mut self, name: &str, id: fn(&T) -> &str) -> Vec<T> {
         self.arena_spans(name, id)
@@ -1375,10 +1617,10 @@ impl Home<'_, '_, '_> {
             .collect()
     }
 
-    fn arena_spans<T: DeserializeOwned>(
+    fn arena_spans<T: DeserializeOwned, K: Ord + AsRef<str> + ?Sized>(
         &mut self,
         name: &str,
-        id: fn(&T) -> &str,
+        id: fn(&T) -> &K,
     ) -> Vec<(T, Span)> {
         let Some(span) = self.members.take(name) else {
             self.reader.omitted(&self.members, self.path, name);
@@ -1388,32 +1630,18 @@ impl Home<'_, '_, '_> {
         self.reader.arena(&path, span, 2, self.class, id)
     }
 
-    /// Reads the member `name` as one part.
-    pub(super) fn value<T: DeserializeOwned + Default>(&mut self, name: &str) -> T {
-        let path = format!("{}.{name}", self.path);
-        match self.members.take(name) {
-            Some(span) => self
-                .reader
-                .value(span, &path, 2, &[self.class])
-                .unwrap_or_default(),
-            None => {
-                self.reader.omitted(&self.members, self.path, name);
-                T::default()
-            }
-        }
-    }
-
     /// Gives up the record `id` of arena `name` that its type admitted and
     /// the home then cannot hold.
     pub(super) fn give_up_record(&mut self, name: &str, id: &str, error: &str) {
-        let path = format!("{}.{name} {id}", self.path);
+        let arena = format!("{}.{name}", self.path);
+        let path = format!("{arena} {id}");
         let span = self.spans.get(&format!("{name}/{id}")).copied();
         let from = self.reader.report.len();
         match span {
             Some(span) => {
                 self.reader
                     .give_up(span, &path, &[self.class], Cause::Unreadable, error);
-                self.reader.lost(id.to_owned(), from);
+                self.reader.lost(&arena, &[span], from);
             }
             None => self
                 .reader
