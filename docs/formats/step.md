@@ -2885,6 +2885,26 @@ reference to one item is one set member. Item order does not select a value.
 A validation point belongs to the property; it is also model geometry only
 when another geometric record references it.
 
+A material property is a `PROPERTY_DEFINITION` named `material property`
+whose definition is a `PRODUCT_DEFINITION`. Its description names the
+quantity: `material name` or `density of part`. A
+`PROPERTY_DEFINITION_REPRESENTATION` links it to a representation with one
+item. For `material name` the item is a `DESCRIPTIVE_REPRESENTATION_ITEM`
+whose description is the name of the part's material. For `density of part`
+the item is a `MEASURE_REPRESENTATION_ITEM` whose value is the density of the
+part in its unit. Names and descriptions are case-insensitive. The decoder
+reads a density whose unit is a `DERIVED_UNIT` of two elements: an `SI_UNIT`
+gram, with any prefix, at exponent `1`, and a length unit, an `SI_UNIT` metre
+with any prefix or a `CONVERSION_BASED_UNIT` of one, at exponent `-3`. The
+product definition is the one that the product definition's single
+`PRODUCT_DEFINITION_SHAPE` maps to. The material name becomes a physical
+material, and the part's mass properties on that product definition carry
+the density and refer to the material. Each product definition has at most
+one property of each quantity. A property of another form, of a product
+definition without a single shape, or one of two properties of the same
+quantity on one product definition stays unread and is reported by
+`material.property-unread`.
+
 ISO 10303-47 §6.2 defines the first compartment of a tolerance frame with one
 specific characteristic entity: `ANGULARITY_TOLERANCE`,
 `CIRCULAR_RUNOUT_TOLERANCE`, `COAXIALITY_TOLERANCE`,

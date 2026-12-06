@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Geometric validation-property decoding into declared measures.
+//! Geometric validation-property decoding into declared measures, and the
+//! material properties of parts.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -242,6 +243,10 @@ pub(super) fn decode(
     ir.model.attributes.retain(|attribute| {
         !matches!(&attribute.target.entity, AttributeTarget::Point(point) if removed_points.contains(point.as_str()))
     });
+    let (material_claims, mut material_losses) =
+        materials::decode(exchange, definitions_by_shape, ir, ctx)?;
+    typed.extend(material_claims);
+    losses.append(&mut material_losses);
     Ok(StageOutcome {
         value: (),
         claims: typed,
@@ -616,6 +621,8 @@ fn collect_validation_references(
     }
     Ok(())
 }
+
+mod materials;
 
 #[cfg(test)]
 mod tests;

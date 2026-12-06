@@ -4413,7 +4413,7 @@ const SI_MICRO: f64 = EPS_GEOMETRY_READ_COARSE_GEOMETRY;
 const SI_NANO: f64 = EPS_GEOMETRY_READ_GEOMETRY;
 const SI_PICO: f64 = EPS_GEOMETRY_READ_EXACT_GEOMETRY;
 
-fn si_prefix(prefix: &str) -> Option<f64> {
+pub(super) fn si_prefix(prefix: &str) -> Option<f64> {
     Some(match prefix {
         "EXA" => 1e18,
         "PETA" => 1e15,
