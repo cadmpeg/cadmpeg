@@ -120,6 +120,10 @@ pub(crate) enum Definition {
         font: Option<NonBlankString>,
     },
     Loft,
+    /// A revolution whose profile, axis and extent are unread.
+    Revolve,
+    /// A sweep whose profile and path are unread.
+    Sweep,
     CurveMesh,
     FreeformSurface,
     Draft,

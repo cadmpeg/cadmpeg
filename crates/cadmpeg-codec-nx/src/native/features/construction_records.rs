@@ -587,6 +587,50 @@ pub(in crate::native) fn feature_thru_curve_construction_envelopes(
     Ok(envelopes)
 }
 
+/// The parameter-class name of each exact leading `SWP104` construction
+/// branch, by the operation-label id of its operation.
+pub(in crate::native) fn feature_swp104_parameter_classes(
+    container: &Container,
+) -> Result<std::collections::BTreeMap<String, String>, cadmpeg_core::CodecError> {
+    let mut classes = std::collections::BTreeMap::new();
+    let mut failure = None;
+    visit_feature_history_operation_records(
+        container,
+        |section, section_key, _entry_offset, operation_ordinal, record| {
+            if failure.is_some() {
+                return;
+            }
+            let branch = match crate::om::swp104_payload_leading_branch(record.payload_view()) {
+                Ok(Some(branch)) => branch,
+                Ok(None) => return,
+                Err(error) => {
+                    failure = Some(error);
+                    return;
+                }
+            };
+            let class =
+                |index: std::num::NonZeroU8| section.types.get(usize::from(index.get()) - 1);
+            let (Some(class), Some(profile)) = (
+                class(branch.parameter_class_index),
+                class(branch.profile_class_index),
+            ) else {
+                return;
+            };
+            if profile.name != "UGS::CM_profile" {
+                return;
+            }
+            classes.insert(
+                format_feature_history_id("operation-label", section_key, operation_ordinal, None),
+                class.name.to_owned(),
+            );
+        },
+    )?;
+    if let Some(error) = failure {
+        return Err(error);
+    }
+    Ok(classes)
+}
+
 /// Decode and resolve each exact leading `SWP104` construction branch.
 pub(in crate::native) fn feature_swp104_leading_branches(
     container: &Container,

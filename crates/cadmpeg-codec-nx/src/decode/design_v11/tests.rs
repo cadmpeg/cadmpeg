@@ -911,6 +911,8 @@ fn a_construction_with_no_unread_form_is_unresolved_with_its_family() {
         (Definition::MoveFace, OperationFamily::MoveFaces),
         (Definition::MoveObject, OperationFamily::TransformBodies),
         (Definition::Pattern, OperationFamily::Pattern),
+        (Definition::Revolve, OperationFamily::Revolve),
+        (Definition::Sweep, OperationFamily::Sweep),
         (Definition::Subdivision, OperationFamily::Form),
     ] {
         assert_eq!(
