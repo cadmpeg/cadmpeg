@@ -382,7 +382,11 @@ pub(in super::super) fn reconcile_feature_links(
     source_carriers: &mut SourceUnitCarriers,
     prototype_dependencies: &BTreeMap<u32, Vec<u32>>,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    refresh_feature_outputs(ctx, scan, ir, source_carriers)?;
+    refresh_feature_outputs(
+        ctx,
+        &super::outputs::FeatureOutputIndex::new(scan, ir),
+        source_carriers,
+    )?;
     let emitted = source_carriers.feature_ids();
     for feature in source_carriers.features_mut() {
         let Some(feature_id) =

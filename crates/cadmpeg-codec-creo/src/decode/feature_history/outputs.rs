@@ -13,11 +13,12 @@ use crate::decode::sketch_transfer::recipe::{
 use crate::feature::schema::SchemaClass;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, EdgeId};
 use cadmpeg_ir::topology::BodyKind;
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 pub(in super::super) fn copy_body_id(body: &BodyId) -> Result<BodyId, CodecError> {
     BodyId::mint(body.as_str().to_owned()).map_err(CodecError::malformed)
@@ -25,6 +26,11 @@ pub(in super::super) fn copy_body_id(body: &BodyId) -> Result<BodyId, CodecError
 
 /// The output bodies of features over one state of the scan and the IR, with
 /// the lookups that each feature repeats indexed once.
+///
+/// The part of a feature's outputs that the scan and the IR alone decide is
+/// computed once per feature and reused by every later query, so a caller that
+/// queries again after admitting more features pays only for the producer
+/// joins. The IR must not change while the index is alive.
 pub(in super::super) struct FeatureOutputIndex<'a, 's> {
     scan: &'a ContainerScan<'s>,
     ir: &'a CadIr,
@@ -33,16 +39,31 @@ pub(in super::super) struct FeatureOutputIndex<'a, 's> {
     /// The body of each face whose shell and region are unique, by the face's
     /// surface and in face order.
     surface_bodies: BTreeMap<&'a str, Vec<&'a BodyId>>,
-    /// `None` marks an identity that two or more features carry.
-    features: BTreeMap<&'a str, Option<&'a FeatureRecord>>,
+    own: RefCell<BTreeMap<u32, Rc<OwnOutputs>>>,
 }
 
+/// The outputs of one feature that do not depend on which features are
+/// admitted.
+struct OwnOutputs {
+    /// Evaluated sweep bodies, then the bodies of generated surfaces.
+    bodies: Vec<BodyId>,
+    edges: EdgeOutputs,
+}
+
+enum EdgeOutputs {
+    None,
+    /// Bodies holding the current edges the feature selects.
+    Current(Vec<BodyId>),
+    /// The features that generate the edges the feature selects.
+    Generated(Vec<u32>),
+}
+
+/// The admitted features by identity; `None` marks an identity that two or
+/// more features carry.
+type AdmittedFeatures<'f> = BTreeMap<&'f str, Option<&'f FeatureRecord>>;
+
 impl<'a, 's> FeatureOutputIndex<'a, 's> {
-    pub(in super::super) fn new(
-        scan: &'a ContainerScan<'s>,
-        ir: &'a CadIr,
-        features: &'a [FeatureRecord],
-    ) -> Self {
+    pub(in super::super) fn new(scan: &'a ContainerScan<'s>, ir: &'a CadIr) -> Self {
         let mut surface_rows = BTreeMap::<u32, Vec<u32>>::new();
         for row in &scan.surfaces.rows {
             surface_rows.entry(row.feature_id).or_default().push(row.id);
@@ -75,17 +96,113 @@ impl<'a, 's> FeatureOutputIndex<'a, 's> {
             surface_rows,
             entity_tables,
             surface_bodies,
-            features: unique_by_identity(features, |feature| feature.id.as_str()),
+            own: RefCell::new(BTreeMap::new()),
         }
     }
 
+    /// The output bodies of `feature_id` when `features` are admitted.
+    #[cfg(test)]
     pub(in super::super) fn output_bodies(
         &self,
         ctx: &DecodeContext<'_>,
+        features: &[FeatureRecord],
         feature_id: u32,
     ) -> Result<Vec<BodyId>, CodecError> {
-        feature_output_bodies_with_history(ctx, self, feature_id, &mut BTreeSet::new())
+        let admitted = admitted_features(features);
+        feature_output_bodies_with_history(ctx, self, &admitted, feature_id, &mut BTreeSet::new())
     }
+
+    /// The output bodies of each of `features` when they are admitted, in their
+    /// order; `None` for a feature whose identity is not numbered.
+    pub(in super::super) fn outputs_of_each(
+        &self,
+        ctx: &DecodeContext<'_>,
+        features: &[FeatureRecord],
+    ) -> Result<Vec<Option<Vec<BodyId>>>, CodecError> {
+        let admitted = admitted_features(features);
+        features
+            .iter()
+            .map(|feature| {
+                crate::identity::numbered_identity(feature.id.as_str(), "creo:model:feature#")
+                    .map(|feature_id| {
+                        feature_output_bodies_with_history(
+                            ctx,
+                            self,
+                            &admitted,
+                            feature_id,
+                            &mut BTreeSet::new(),
+                        )
+                    })
+                    .transpose()
+            })
+            .collect()
+    }
+
+    fn own_outputs(&self, feature_id: u32) -> Result<Rc<OwnOutputs>, CodecError> {
+        if let Some(own) = self.own.borrow().get(&feature_id) {
+            return Ok(Rc::clone(own));
+        }
+        let (scan, ir) = (self.scan, self.ir);
+        let mut bodies = evaluated_sweep_output_bodies(ir, feature_id)?;
+        let edges = match feature_edge_selection(scan, ir, feature_id)? {
+            Some(Edges::Current { entities, .. }) => {
+                EdgeOutputs::Current(bodies_containing_edges(ir, &entities)?)
+            }
+            Some(Edges::Generated { entities, .. }) => EdgeOutputs::Generated(
+                entities
+                    .iter()
+                    .filter_map(|(feature, _)| {
+                        feature
+                            .as_str()
+                            .strip_prefix("creo:model:feature#")
+                            .and_then(|value| value.parse::<u32>().ok())
+                    })
+                    .collect(),
+            ),
+            _ => EdgeOutputs::None,
+        };
+        let affected_geometry = agreed_feature_geometry_ids(
+            &scan.features.affected_ids,
+            &scan.features.replay_affected_ids,
+            feature_id,
+        );
+        let generated_surfaces = self
+            .surface_rows
+            .get(&feature_id)
+            .into_iter()
+            .flatten()
+            .copied()
+            .chain(
+                self.entity_tables
+                    .get(&feature_id)
+                    .into_iter()
+                    .flatten()
+                    .copied()
+                    .flat_map(crate::feature::entity::FeatureEntityTable::surface_ids_iter),
+            )
+            .chain(affected_geometry.into_iter().flatten().copied());
+        for surface_id in generated_surfaces {
+            let surface = format!("creo:visibgeom:surface#{surface_id}");
+            for body in self
+                .surface_bodies
+                .get(surface.as_str())
+                .into_iter()
+                .flatten()
+                .copied()
+            {
+                if !bodies.contains(body) {
+                    bodies.push(copy_body_id(body)?);
+                }
+            }
+        }
+        let own = Rc::new(OwnOutputs { bodies, edges });
+        self.own.borrow_mut().insert(feature_id, Rc::clone(&own));
+        Ok(own)
+    }
+}
+
+fn admitted_features(features: &[FeatureRecord]) -> AdmittedFeatures<'_> {
+    unique_by_identity(features, |feature| feature.id.as_str())
 }
 
 fn unique_by_identity<'a, T>(
@@ -109,60 +226,26 @@ fn unique_by_identity<'a, T>(
 fn feature_output_bodies_with_history(
     ctx: &DecodeContext<'_>,
     index: &FeatureOutputIndex<'_, '_>,
+    admitted: &AdmittedFeatures<'_>,
     feature_id: u32,
     visiting: &mut BTreeSet<u32>,
 ) -> Result<Vec<BodyId>, CodecError> {
-    let (scan, ir) = (index.scan, index.ir);
     let _depth = ctx.enter_nested("creo feature output history")?;
     if visiting.contains(&feature_id) {
         return Ok(Vec::new());
     }
     visiting.insert(feature_id);
-    let affected_geometry = agreed_feature_geometry_ids(
-        &scan.features.affected_ids,
-        &scan.features.replay_affected_ids,
-        feature_id,
-    );
-    let generated_surfaces = index
-        .surface_rows
-        .get(&feature_id)
-        .into_iter()
-        .flatten()
-        .copied()
-        .chain(
-            index
-                .entity_tables
-                .get(&feature_id)
-                .into_iter()
-                .flatten()
-                .copied()
-                .flat_map(crate::feature::entity::FeatureEntityTable::surface_ids_iter),
-        )
-        .chain(affected_geometry.into_iter().flatten().copied());
-    let mut outputs = evaluated_sweep_output_bodies(ir, feature_id)?;
-    let edge_outputs = match feature_edge_selection(scan, ir, feature_id)? {
-        Some(Edges::Current { entities, .. }) => bodies_containing_edges(ir, &entities)?,
-        Some(Edges::Generated { entities, .. }) => {
-            generated_edge_output_bodies(ctx, index, &entities, visiting)?
+    let own = index.own_outputs(feature_id)?;
+    let edge_outputs = match &own.edges {
+        EdgeOutputs::Current(bodies) => bodies.clone(),
+        EdgeOutputs::Generated(producers) => {
+            producer_output_bodies(ctx, index, admitted, producers.iter().copied(), visiting)?
         }
-        _ => Vec::new(),
+        EdgeOutputs::None => Vec::new(),
     };
-    let generated_input_outputs = generated_input_output_bodies(ctx, index, feature_id, visiting)?;
-    for surface_id in generated_surfaces {
-        let surface = format!("creo:visibgeom:surface#{surface_id}");
-        for body in index
-            .surface_bodies
-            .get(surface.as_str())
-            .into_iter()
-            .flatten()
-            .copied()
-        {
-            if !outputs.contains(body) {
-                let body = copy_body_id(body)?;
-                outputs.push(body);
-            }
-        }
-    }
+    let generated_input_outputs =
+        generated_input_output_bodies(ctx, index, admitted, feature_id, visiting)?;
+    let mut outputs = own.bodies.clone();
     for body in edge_outputs.into_iter().chain(generated_input_outputs) {
         if !outputs.contains(&body) {
             outputs.push(body);
@@ -175,53 +258,40 @@ fn feature_output_bodies_with_history(
 fn generated_input_output_bodies(
     ctx: &DecodeContext<'_>,
     index: &FeatureOutputIndex<'_, '_>,
+    admitted: &AdmittedFeatures<'_>,
     feature_id: u32,
     visiting: &mut BTreeSet<u32>,
 ) -> Result<Vec<BodyId>, CodecError> {
     let feature_id_text = format!("creo:model:feature#{feature_id}");
-    let Some(feature) = index
-        .features
-        .get(feature_id_text.as_str())
-        .copied()
-        .flatten()
-    else {
+    let Some(feature) = admitted.get(feature_id_text.as_str()).copied().flatten() else {
         return Ok(Vec::new());
     };
     drop(feature_id_text);
-    let mut outputs = Vec::new();
-    for producer in feature.operation.producers() {
-        let Some(producer_id) = producer
-            .as_str()
-            .strip_prefix("creo:model:feature#")
-            .and_then(|value| value.parse::<u32>().ok())
-        else {
-            continue;
-        };
-        for body in feature_output_bodies_with_history(ctx, index, producer_id, visiting)? {
-            if !outputs.contains(&body) {
-                outputs.push(body);
-            }
-        }
-    }
-    Ok(outputs)
+    let producers = feature
+        .operation
+        .producers()
+        .into_iter()
+        .filter_map(|producer| {
+            producer
+                .as_str()
+                .strip_prefix("creo:model:feature#")
+                .and_then(|value| value.parse::<u32>().ok())
+        });
+    producer_output_bodies(ctx, index, admitted, producers, visiting)
 }
 
-fn generated_edge_output_bodies(
+/// The output bodies of each producer, in producer order and without repeats.
+fn producer_output_bodies(
     ctx: &DecodeContext<'_>,
     index: &FeatureOutputIndex<'_, '_>,
-    edges: &[(FeatureId, u32)],
+    admitted: &AdmittedFeatures<'_>,
+    producers: impl Iterator<Item = u32>,
     visiting: &mut BTreeSet<u32>,
 ) -> Result<Vec<BodyId>, CodecError> {
     let mut outputs = Vec::new();
-    for (feature, _) in edges {
-        let Some(producer_id) = feature
-            .as_str()
-            .strip_prefix("creo:model:feature#")
-            .and_then(|value| value.parse::<u32>().ok())
-        else {
-            continue;
-        };
-        for body in feature_output_bodies_with_history(ctx, index, producer_id, visiting)? {
+    for producer_id in producers {
+        for body in feature_output_bodies_with_history(ctx, index, admitted, producer_id, visiting)?
+        {
             if !outputs.contains(&body) {
                 outputs.push(body);
             }
