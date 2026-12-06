@@ -44,6 +44,7 @@ pub(super) struct Out {
     unread: Vec<(FeatureId, &'static str)>,
     /// The features that pick what the decoder does not resolve.
     native: Vec<FeatureId>,
+    hole_starts: Vec<FeatureId>,
     /// The fields whose value no record of their feature stores.
     pub(super) inferred: Vec<(FeatureId, &'static str)>,
 }
@@ -54,6 +55,11 @@ impl Out {
         notes.extend(self.extrudes.notes());
         notes.extend(self.revolves.notes());
         notes.extend(self.lofts.notes());
+        for feature in &self.hole_starts {
+            notes.push(SldprtLossCode::DesignHoleStartAssumed.note(format!(
+                "{feature}: the sole placement-sketch surface selection supplies the hole start face"
+            )));
+        }
         if !self.sweep_options.is_empty() {
             notes.push(SldprtLossCode::FeatureSweepOptionsRetained.note(format!(
                 "Sweep guide curves, orientation, twist, thin-wall and cap settings remain in native records: {}",

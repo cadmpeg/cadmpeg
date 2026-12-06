@@ -3,7 +3,7 @@
 
 use super::fillets::{
     mirror_operand_recipe_admitted, revolve_axis_recipe_kind_admitted,
-    revolve_face_group_role_admitted,
+    revolve_face_group_role_admitted, revolve_profile_face_admitted,
 };
 use super::operand_groups::{recipe_program_operand_length, recipe_reference_frames_match};
 use super::{design_stream, push_constant_finding, Ctx};
@@ -417,7 +417,12 @@ pub(super) fn validate_face_operands<'a>(
                             Some(design::DesignFeatureFamily::Revolve) => {
                                 group.is_some_and(|group| {
                                     revolve_face_group_role_admitted(group.role())
-                                }) && revolve_axis_recipe_kind_admitted(operand.recipe_kind)
+                                        && revolve_axis_recipe_kind_admitted(operand.recipe_kind)
+                                        || revolve_profile_face_admitted(
+                                            group.role(),
+                                            operand.recipe_kind,
+                                        )
+                                })
                             }
                             Some(
                                 design::DesignFeatureFamily::RectangularPattern
