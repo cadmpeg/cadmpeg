@@ -454,3 +454,74 @@ fn unprefixed_reference_and_site_classes_read_occurrences() {
     assert_eq!(count(&result, "assembly.occurrence-unread"), 0);
     assert_eq!(count(&result, "assembly.occurrence-order-assumed"), 0);
 }
+
+#[test]
+fn earlier_tail_reads_site_and_placement_with_assumption() {
+    let result = single(|spec| {
+        spec.early_tail = true;
+        spec.translation = [0.01, 0.02, 0.03];
+        spec.rotation = [0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+        spec.keep = Some(217);
+    });
+    let [occurrence] = occurrences(&result) else {
+        panic!("one occurrence")
+    };
+    assert_eq!(path(&result, occurrence), Some(ABSOLUTE));
+    assert!(near(
+        place(occurrence, [40.0, 0.0, 0.0]),
+        [10.0, 60.0, 30.0]
+    ));
+    assert_eq!(count(&result, "assembly.reference-tail-shifted"), 1);
+    assert_eq!(count(&result, "assembly.occurrence-unread"), 0);
+}
+
+#[test]
+fn missing_site_in_both_tails_keeps_occurrence_error() {
+    let result = single(|spec| spec.site = 99);
+    assert!(occurrences(&result).is_empty());
+    assert_eq!(count(&result, "assembly.occurrence-unread"), 1);
+    assert_eq!(count(&result, "assembly.reference-tail-shifted"), 0);
+    assert!(result.report().losses.iter().any(|loss| loss
+        .message
+        .contains("the site object 0x63 is not in the cluster")));
+}
+
+#[test]
+fn invalid_earlier_placement_keeps_occurrence_error() {
+    let result = single(|spec| {
+        spec.early_tail = true;
+        spec.unit = 2.0;
+    });
+    assert!(occurrences(&result).is_empty());
+    assert_eq!(count(&result, "assembly.occurrence-unread"), 1);
+    assert_eq!(count(&result, "assembly.reference-tail-shifted"), 0);
+}
+
+#[test]
+fn absent_space_map_with_site_storage_charges_loss() {
+    let result = decode(crate::test_support::document(&[
+        ("PSMcluster0", vec![0; 40]),
+        (
+            "JSite10/\u{1}Ole",
+            link_stream([ABSOLUTE, RELATIVE], [None, None]),
+        ),
+    ]));
+    assert!(occurrences(&result).is_empty());
+    assert_eq!(count(&result, "assembly.occurrence-unread"), 1);
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.message.contains("the space map stream is absent")));
+}
+
+#[test]
+fn absent_space_map_without_assembly_evidence_stays_silent() {
+    let result = decode(crate::test_support::document(&[(
+        "PSMcluster0",
+        vec![0; 40],
+    )]));
+    assert!(codes(&result)
+        .iter()
+        .all(|code| !code.starts_with("assembly.")));
+}

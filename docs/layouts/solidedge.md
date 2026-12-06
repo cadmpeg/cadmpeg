@@ -419,6 +419,27 @@ Unstated regions:
 - `20..113` (93 B): §9.2 states no other field between the state word and the site identifier.
 - `117..125` (8 B): §9.2 states no field between the site identifier and the rotation.
 
+## `assembly_reference_early_tail`
+
+Spec §9.2 · layout: byte offsets · size: 217 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 16 | 4 | `state` | `u32` | little | spec | The earlier tail starts at offset 101. |
+| 101 | 4 | `site` | `u32` | little | spec | The earlier tail starts at offset 101. |
+| 113 | 72 | `rotation` | `f64[9]` | little | spec | The earlier tail starts at offset 101. |
+| 185 | 24 | `translation` | `f64[3]` | little | spec | The earlier tail starts at offset 101. |
+| 209 | 8 | `unit` | `f64` | little | spec | The earlier tail starts at offset 101. · value `1.0` |
+
+Unstated regions:
+
+- `0..16` (16 B): §9.2 states no field before the state word.
+- `20..101` (81 B): §9.2 states no other field between the state word and the site identifier.
+- `105..113` (8 B): §9.2 states no field between the site identifier and the rotation.
+
 ## `occurrence_structure_header`
 
 Spec §9.4 · layout: byte offsets · size: 20 B

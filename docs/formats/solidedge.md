@@ -619,6 +619,15 @@ A `CLSID_JAsmReference` or `JAsmReference` object stores:
 | 197 | three `f64`: the translation `t`, in metres |
 | 221 | `f64` `1` |
 
+The earlier tail starts at offset 101. Its site identifier, rotation,
+translation, and unit value are at offsets 101, 113, 185, and 209.
+The state word stays at offset 16. Read the tail at offset 113 first.
+If its identifier does not name a site-class object, read the earlier tail.
+Accept the earlier tail only if its identifier names a site-class object,
+its values are finite, its rotation is orthonormal with determinant +1,
+and its unit value is 1. This selection charges
+`assembly.reference-tail-shifted`.
+
 Row `i` of `R` is the direction of the referenced document's axis `i` in the
 assembly. A point `p` of the referenced document, as a row vector, is at
 `p` `R` + `t` in the assembly. Occurrences of one document name one

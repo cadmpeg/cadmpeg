@@ -308,8 +308,6 @@ pub(crate) mod references_collection {
 ///
 /// Spec §9.2. Record length 229 B.
 pub(crate) mod assembly_reference {
-    /// Record length in bytes. Spec §9.2.
-    pub(crate) const LEN: usize = 229;
     /// Offset of `state` (`u32`, little-endian). Spec §9.2.
     pub(crate) const STATE: usize = 16;
     /// Offset of `site` (`u32`, little-endian). Spec §9.2.
@@ -320,6 +318,22 @@ pub(crate) mod assembly_reference {
     pub(crate) const TRANSLATION: usize = 197;
     /// Offset of `unit` (`f64`, little-endian). Spec §9.2.
     pub(crate) const UNIT: usize = 221;
+}
+
+/// Byte offsets for the `assembly_reference_early_tail` record.
+///
+/// Spec §9.2. Record length 217 B.
+pub(crate) mod assembly_reference_early_tail {
+    /// Record length in bytes. Spec §9.2.
+    pub(crate) const LEN: usize = 217;
+    /// Offset of `site` (`u32`, little-endian). Spec §9.2.
+    pub(crate) const SITE: usize = 101;
+    /// Offset of `rotation` (`f64[9]`, little-endian). Spec §9.2.
+    pub(crate) const ROTATION: usize = 113;
+    /// Offset of `translation` (`f64[3]`, little-endian). Spec §9.2.
+    pub(crate) const TRANSLATION: usize = 185;
+    /// Offset of `unit` (`f64`, little-endian). Spec §9.2.
+    pub(crate) const UNIT: usize = 209;
 }
 
 /// Byte offsets for the `occurrence_structure_header` record.

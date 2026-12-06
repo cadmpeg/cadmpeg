@@ -53,6 +53,7 @@ pub(crate) struct OccurrenceSpec {
     /// The translation in metres.
     pub(crate) translation: [f64; 3],
     pub(crate) unit: f64,
+    pub(crate) early_tail: bool,
     /// The object length to keep, the frame included, or `None` for all of it.
     pub(crate) keep: Option<usize>,
 }
@@ -67,6 +68,7 @@ impl OccurrenceSpec {
             rotation: IDENTITY,
             translation: [0.0; 3],
             unit: 1.0,
+            early_tail: false,
             keep: None,
         }
     }
@@ -126,10 +128,15 @@ pub(crate) fn link_stream(links: [&str; 2], long: [Option<&str>; 2]) -> Vec<u8> 
 fn occurrence_body(spec: &OccurrenceSpec) -> Vec<u8> {
     let mut body = vec![0_u8; OCCURRENCE_LEN - 8];
     put_words(&mut body, 16, &[spec.state]);
-    put_words(&mut body, 113, &[spec.site]);
-    put_reals(&mut body, 125, &spec.rotation);
-    put_reals(&mut body, 197, &spec.translation);
-    put_reals(&mut body, 221, &[spec.unit]);
+    let (site, rotation, translation, unit) = if spec.early_tail {
+        (101, 113, 185, 209)
+    } else {
+        (113, 125, 197, 221)
+    };
+    put_words(&mut body, site, &[spec.site]);
+    put_reals(&mut body, rotation, &spec.rotation);
+    put_reals(&mut body, translation, &spec.translation);
+    put_reals(&mut body, unit, &[spec.unit]);
     if let Some(keep) = spec.keep {
         body.truncate(keep.checked_sub(8).unwrap());
     }

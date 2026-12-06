@@ -975,6 +975,65 @@ source = "spec"
 anchor = "| 221 | `f64` `1` |"
 
 [[record]]
+name = "assembly_reference_early_tail"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/assembly.rs"
+section = "9.2"
+anchor = "The earlier tail starts at offset 101."
+size = 217
+
+[[record.gap]]
+offset = 0
+size = 16
+note = "§9.2 states no field before the state word."
+
+[[record.field]]
+name = "state"
+offset = 16
+type = "u32"
+source = "spec"
+anchor = "The earlier tail starts at offset 101."
+
+[[record.gap]]
+offset = 20
+size = 81
+note = "§9.2 states no other field between the state word and the site identifier."
+
+[[record.field]]
+name = "site"
+offset = 101
+type = "u32"
+source = "spec"
+anchor = "The earlier tail starts at offset 101."
+
+[[record.gap]]
+offset = 105
+size = 8
+note = "§9.2 states no field between the site identifier and the rotation."
+
+[[record.field]]
+name = "rotation"
+offset = 113
+type = "f64[9]"
+source = "spec"
+anchor = "The earlier tail starts at offset 101."
+
+[[record.field]]
+name = "translation"
+offset = 185
+type = "f64[3]"
+source = "spec"
+anchor = "The earlier tail starts at offset 101."
+
+[[record.field]]
+name = "unit"
+offset = 209
+type = "f64"
+value = 1.0
+source = "spec"
+anchor = "The earlier tail starts at offset 101."
+
+[[record]]
 name = "occurrence_structure_header"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/assembly.rs"
