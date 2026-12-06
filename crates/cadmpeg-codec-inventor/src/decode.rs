@@ -1374,9 +1374,6 @@ fn decode_container<'a>(
                 unresolved.sketch_construction
             )));
         }
-        losses.extend(crate::sketch::axis_distance_loss(
-            unresolved.sketch_axis_distances,
-        ));
         losses.extend(crate::sketch::carrier_conflict_loss(
             unresolved.sketch_carrier_conflicts,
         ));
@@ -1994,7 +1991,6 @@ struct UnresolvedDesign {
     profile_bodies: usize,
     profile_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     sketch_construction: usize,
-    sketch_axis_distances: usize,
     sketch_carrier_conflicts: usize,
     sketch_degenerate_lines: usize,
     sketch_rounded_lines: usize,
@@ -2082,7 +2078,6 @@ fn project_design(
             profile_bodies: profile_bodies.undecoded,
             profile_losses: profile_bodies.bounded,
             sketch_construction: sketches.unresolved_construction,
-            sketch_axis_distances: sketches.native_axis_distances,
             sketch_carrier_conflicts: sketches.native_carrier_conflicts,
             sketch_degenerate_lines: sketches.native_degenerate_lines,
             sketch_rounded_lines: sketches.native_rounded_lines,

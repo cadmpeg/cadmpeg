@@ -471,8 +471,6 @@ pub(crate) struct SketchProjection {
     /// Projected curves whose construction state is unresolved; they stay out
     /// of the sketch profile tables.
     pub(crate) unresolved_construction: usize,
-    /// Distance dimensions measured to an axis line; they stay native.
-    pub(crate) native_axis_distances: usize,
     /// Construction lines whose carrier and endpoints disagree; they stay
     /// native.
     pub(crate) native_carrier_conflicts: usize,
@@ -2020,7 +2018,6 @@ pub(crate) fn project(
         .filter(|entity| entity.is_axis_line())
         .map(Located::id)
         .collect::<HashSet<_>>();
-    let mut native_axis_distances = 0usize;
     let mut relations = Vec::new();
     let mut projected_constraint_keys = HashSet::new();
     for constraint in &inventory.constraints {
@@ -2046,7 +2043,6 @@ pub(crate) fn project(
                     constraint.identity.segment_token.as_str(),
                     constraint.identity.record_ordinal,
                 ));
-                native_axis_distances += usize::from(projected.axis_distance);
                 relations.push(projected.relation);
             }
         }
@@ -2195,7 +2191,6 @@ pub(crate) fn project(
         unresolved_entities,
         unresolved_constraints,
         unresolved_construction,
-        native_axis_distances,
         native_carrier_conflicts,
         native_degenerate_lines,
         native_rounded_lines,
@@ -2266,16 +2261,6 @@ pub(crate) fn polygon_control_vertex_loss(
     })
 }
 
-/// The loss for distance dimensions that stay native because they are
-/// measured to an axis line.
-pub(crate) fn axis_distance_loss(count: usize) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    (count != 0).then(|| {
-        crate::loss::InventorLossCode::SketchAxisDistanceNative.note(format!(
-            "Retained {count} Inventor sketch distance dimension(s) measured to an axis line natively: the parameter is twice the distance between the operands."
-        ))
-    })
-}
-
 /// Whether a distance dimension has an axis line as an operand. Its
 /// parameter is then twice the distance between the operands.
 fn measures_axis_line(members: &[&read::ReadEntity; 2], axis_lines: &HashSet<String>) -> bool {
@@ -2289,7 +2274,6 @@ fn measures_axis_line(members: &[&read::ReadEntity; 2], axis_lines: &HashSet<Str
 
 struct BuiltConstraint {
     relation: read::PendingConstraint,
-    axis_distance: bool,
 }
 
 pub(crate) fn constraint_maps_supported(constraint: &PmDcSketchConstraint) -> bool {
@@ -2580,29 +2564,16 @@ fn project_constraint(
             let members = [resolve(first)?, resolve(second)?];
             let parameter =
                 resolve_parameter(constraint, constraint.header.parameter?, parameters)?;
-            let decision = if measures_axis_line(&members, axis_lines) {
-                native(
-                    cadmpeg_core::nonblank_literal!("axis_distance_dimension"),
-                    members,
-                    Some(parameter),
-                    vec![
-                        native_operand(constraint, cadmpeg_core::nonblank_literal!("first"), first),
-                        native_operand(
-                            constraint,
-                            cadmpeg_core::nonblank_literal!("second"),
-                            second,
-                        ),
-                    ],
-                    header_flags,
-                )
-            } else {
+            (
                 read::RelationDecision::Distance {
                     first: members[0].id.clone(),
                     second: members[1].id.clone(),
                     parameter,
-                }
-            };
-            (decision, None, members)
+                    doubled: measures_axis_line(&members, axis_lines),
+                },
+                None,
+                members,
+            )
         }
         PmDcSketchConstraintKind::Angle {
             first,
@@ -2766,15 +2737,7 @@ fn project_constraint(
         native_ref,
     };
     admit!(ctx.charge_entities(1, "project Inventor sketch constraint"));
-    let axis_distance = matches!(
-        &relation.decision,
-        read::RelationDecision::Native { native_kind, .. }
-            if native_kind.as_str() == "axis_distance_dimension"
-    );
-    Some(Ok(BuiltConstraint {
-        relation,
-        axis_distance,
-    }))
+    Some(Ok(BuiltConstraint { relation }))
 }
 
 /// Largest unqualified reference-map value of a tangent or perpendicular
