@@ -2202,6 +2202,8 @@ The delimiter high nibble identifies a consistent table-delimiter family. Geomet
 
 When a route refuses records and states no model, the decode continues with the next route, and after the last route with the metadata fallback. Each refused record has one give-up (§13). The metadata fallback keeps the payload as one retained record and gives up no other record.
 
+A standard result with no edges, faces, or surfaces retains all standard arenas and annotations alongside an independently decoded wire body. The standard free vertices keep their unbound-points shell, region, and body. Wire endpoints use separate vertex and point identities. A curve with the same identity and equal record fields in both results uses the standard copy; other curves remain distinct. Colliding wire identities receive the first available `wire-merge-N/` key prefix, with positive decimal `N`, in arena traversal order. All wire references use the same identity map. The loss `topology.standard-points-unlinked` occurs once when standard vertices or points remain unlinked to wire edges.
+
 ### 10.2 Subordinate E5 topology populations
 
 An E5-selected container can carry these source-closed populations in its nested stream:
