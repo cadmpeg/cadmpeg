@@ -1027,3 +1027,48 @@ fn unresolved_variables_refuse_sketch_dimension_values_and_leave_inactive_values
         validate(result);
     }
 }
+
+#[test]
+fn tapped_lookup_path_does_not_supply_missing_construction_facts() {
+    for (missing, expected) in [
+        ("all", "hand is missing"),
+        ("hand", "hand is missing"),
+        ("tip", "parameter tipAngle is missing"),
+    ] {
+        let bytes = edit(&fixture("hole-forms"), |path, response| {
+            if !path.ends_with("features.json") {
+                return;
+            }
+            let feature = &mut response["features"][5];
+            if missing != "tip" {
+                let table = parameter(feature, "standardTappedOrClearance")["value"]
+                    .as_object_mut()
+                    .unwrap();
+                table.remove("hand");
+                table.remove("modeled");
+                table.remove("cosmetic");
+            }
+            if missing != "hand" {
+                feature["parameters"]
+                    .as_array_mut()
+                    .unwrap()
+                    .retain(|p| p["parameterId"] != "tipAngle" && p["parameterId"] != "depthToTip");
+            }
+        });
+        let result = decode(&bytes);
+        assert!(
+            result.report().losses.iter().any(|note| {
+                note.code.to_string() == "onshape/history.not-supported"
+                    && note.message.contains(expected)
+            }),
+            "{missing}: {:?}",
+            result.report().losses
+        );
+        let operation = crate::test_support::review::design_operation(result.ir(), "Tapped");
+        assert_eq!(operation["kind"], "unresolved");
+        assert!(operation["value"]["native_options"]
+            .get("onshape:holeDepth")
+            .is_some());
+        validate(result);
+    }
+}

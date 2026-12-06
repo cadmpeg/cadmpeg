@@ -270,6 +270,14 @@ list retains the implicit scope. `endStyle` selects the bore termination.
 `isTappedThrough` selects thread termination: `true` uses the bore depth;
 `false` uses the finite `tappedDepth` quantity.
 
+The `standardTappedOrClearance` value is a lookup path. Its `standard`,
+`type`, `size`, `pitch` and `engagement` fields identify the table entry.
+Explicit `hand`, `modeled` and `cosmetic` fields state thread construction
+and presentation. `tipAngle` states the blind drill-point angle;
+`tipAngleStyle` can select `FLAT`, `DEGREE118` or `DEGREE135` instead.
+Boolean `depthToTip` selects the tip rather than the shoulder as the depth
+reference.
+
 Explicit feature and operation provenance refers to the producer of the
 selected geometry revision. Rollback transitions establish that revision's
 producer interval. The final consumed selection includes edges reached by
