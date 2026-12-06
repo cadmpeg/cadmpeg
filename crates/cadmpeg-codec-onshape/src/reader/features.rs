@@ -618,6 +618,9 @@ pub(super) fn validate_dependencies(
                 query.get("deterministicIds").is_some()
                     && !explicit.iter().any(|native| history.plane(native).is_ok())
             }) {
+                // A creation query names the feature that made the operand; a later
+                // feature may have re-identified it, and that feature produces the
+                // stored id.
                 let created = query.get("historyType").and_then(Value::as_str) == Some("CREATION");
                 let ids = rows(&query, "deterministicIds")?;
                 if ids.is_empty() {

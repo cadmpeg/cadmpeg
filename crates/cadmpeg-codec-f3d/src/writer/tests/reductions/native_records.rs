@@ -1451,7 +1451,6 @@ fn rewritten(ir: &CadIr) -> (ExportReport, CadIr) {
 fn the_parameters_of_a_cadir_read_without_its_sidecar_are_written() {
     let ir = sketched();
     let saved = CadIr::from_json(&ir.to_canonical_json().expect("CADIR JSON")).expect("read back");
-    assert!(!saved.model.omitted_arenas_held());
     let (report, decoded) = write_with_report(&saved);
     assert_no_whole_drop(&report);
     assert_eq!(

@@ -1701,12 +1701,12 @@ pub(crate) fn container_only_result(scan: &Scan<'_>) -> Result<Decoded, CodecErr
     let ir = CadIr::decoded(source_meta(primary, SourceMetaDetail::ContainerOnly(scan))?);
     Ok(Decoded {
         ir,
-        body: DecodeBody {
-            transfer: cadmpeg_ir::report::decode::DecodeTransfer::ContainerOnly {},
-            coverage: cadmpeg_ir::report::decode::Coverage::default(),
-            losses,
-            notes,
-            transfer_ledger: cadmpeg_ir::report::decode::TransferLedger::default(),
+        body: {
+            let mut body =
+                DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::ContainerOnly {});
+            body.losses = losses;
+            body.notes = notes;
+            body
         },
         source_fidelity: cadmpeg_ir::SourceFidelity::new(
             cadmpeg_ir::hash::digest::Sha256Digest::digest(scan.data),

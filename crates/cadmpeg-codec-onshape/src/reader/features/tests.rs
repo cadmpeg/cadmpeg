@@ -6,8 +6,8 @@ use cadmpeg_core::serde_erase::json;
 #[test]
 fn sketch_selections_sort_entities_and_sweep_selections_keep_source_order() {
     use super::super::sketch::{SketchFrame, SolvedEntity, SolvedGeometry, SolvedSketch};
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
     use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
     let mut entities = Vec::new();
     let mut queries = Vec::new();
     for native in ["z", "a"] {

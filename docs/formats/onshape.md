@@ -248,7 +248,9 @@ feature to its Part Studio model.
 
 `UP_TO_NEXT` ends on the first stored planar face that every ray of the profile
 meets. The Boolean operation does not select the face. The profile is a closed
-convex line boundary. The rollback state lists the faces of every body before
+convex line boundary or one full circle. A profile of one region of a sketch
+uses the curves of the region boundary over their stored intervals; a region
+with a hole does not qualify. The rollback state lists the faces of every body before
 the feature. Each body stores a `type` and a `consumedByComposite` flag. A live
 body is a body that no composite consumes. Candidate faces and blocking faces
 belong to live bodies of every type. Each face stores a plane, line carriers,
@@ -268,10 +270,19 @@ list retains the implicit scope. `endStyle` selects the bore termination.
 `isTappedThrough` selects thread termination: `true` uses the bore depth;
 `false` uses the finite `tappedDepth` quantity.
 
+The `standardTappedOrClearance` value is a lookup path. Its `standard`,
+`type`, `size`, `pitch` and `engagement` fields identify the table entry.
+Explicit `hand`, `modeled` and `cosmetic` fields state thread construction
+and presentation. `tipAngle` states the blind drill-point angle;
+`tipAngleStyle` can select `FLAT`, `DEGREE118` or `DEGREE135` instead.
+Boolean `depthToTip` selects the tip rather than the shoulder as the depth
+reference.
+
 With `historyType: "CREATION"`, explicit feature and operation provenance
 refers to the creating feature. A later body feature can produce the selected
-geometry revision. Other history queries name the selected revision producer. Rollback transitions establish that revision's
-producer interval. The final consumed selection includes edges reached by
+geometry revision. The operand depends on both features. Other history
+queries name the selected revision producer. Rollback transitions establish
+that revision's producer interval. The final consumed selection includes edges reached by
 tangent propagation. Compact fields and outer fields describe the same
 operand; outer deterministic IDs remain part of that operand.
 

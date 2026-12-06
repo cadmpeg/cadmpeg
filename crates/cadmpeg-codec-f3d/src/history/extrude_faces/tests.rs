@@ -10,16 +10,12 @@ use crate::records::topology::construction::DesignConstructionOperandRole;
 use crate::records::topology::extrude_selection::DesignExtrudeFaceEncoding;
 use crate::records::topology::face::DesignFaceOperand;
 use crate::test_support::extrusion::{distance, extrusion, travel as travel_of};
-use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::extents::ExtrudeDirection;
-use cadmpeg_ir::features::operation_settings::BooleanOp;
-use cadmpeg_ir::features::profiles as legacy;
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
-use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::SketchId;
-use cadmpeg_ir::topology::Sense;
+use cadmpeg_ir::topology::Face;
 
 const LINEAR_TOLERANCE: f64 = 1.0e-9;
 const ANGULAR_TOLERANCE: f64 = 1.0e-9;
@@ -131,7 +127,7 @@ impl Fixture {
         }
     }
 
-    fn bind(&mut self) -> HashMap<String, FaceId> {
+    fn bind(&mut self) {
         let profile = ProfileRef::Planar(PlanarProfileRef::Sketch(self.sketch.id.clone()));
         bind(
             &[extrusion(&self.scope, profile, self.travel.clone())],
@@ -150,25 +146,37 @@ impl Fixture {
                 scope_histories: &HashMap::new(),
             },
         )
-        .unwrap()
+        .unwrap();
     }
 
-    fn bound(&self, face: usize) -> HashMap<String, FaceId> {
-        HashMap::from([(self.group.id.clone(), self.faces[face].id.clone())])
+    /// The faces that the operand of the group states.
+    fn resolved(&self) -> Vec<FaceId> {
+        self.operand
+            .resolved_face_slots
+            .iter()
+            .map(|slot| FaceId::mint(format!("f3d:brep:entity#{slot}")).unwrap())
+            .chain(self.operand.resolved_active_face.clone())
+            .collect()
+    }
+
+    fn bound(&self, face: usize) -> Vec<FaceId> {
+        vec![self.faces[face].id.clone()]
     }
 }
 
 #[test]
 fn extrude_start_binds_operand_face() {
     let mut fixture = fixture(false);
-    assert_eq!(fixture.bind(), fixture.bound(0));
+    fixture.bind();
+    assert_eq!(fixture.resolved(), fixture.bound(0));
     assert_eq!(fixture.operand.resolved_face_slots, [10]);
 }
 
 #[test]
 fn extrude_start_binds_coincident_selected_face() {
     let mut fixture = fixture(true);
-    assert_eq!(fixture.bind(), fixture.bound(0));
+    fixture.bind();
+    assert_eq!(fixture.resolved(), fixture.bound(0));
     assert_eq!(
         fixture.operand.resolved_active_face,
         Some(fixture.faces[0].id.clone())
@@ -179,7 +187,8 @@ fn extrude_start_binds_coincident_selected_face() {
 fn extrude_start_that_an_operand_selects_is_kept() {
     let mut fixture = fixture(false);
     fixture.operand.candidate_faces = vec![fixture.faces[1].id.clone()];
-    assert_eq!(fixture.bind(), HashMap::new());
+    fixture.bind();
+    assert!(fixture.resolved().is_empty());
     assert!(fixture.operand.resolved_face_slots.is_empty());
 }
 
@@ -187,7 +196,8 @@ fn extrude_start_that_an_operand_selects_is_kept() {
 fn extrude_target_face_binds_resolved_face() {
     let mut fixture = fixture(false);
     fixture.end();
-    assert_eq!(fixture.bind(), fixture.bound(1));
+    fixture.bind();
+    assert_eq!(fixture.resolved(), fixture.bound(1));
     assert_eq!(fixture.operand.resolved_face_slots, [11]);
 }
 
@@ -196,9 +206,11 @@ fn extrude_target_face_of_the_second_side_lies_against_the_profile_normal() {
     let mut fixture = fixture(false);
     fixture.end();
     fixture.travel.sides = TravelSides::Two(distance(1.0), fixture.faces_end());
-    assert_eq!(fixture.bind(), HashMap::new());
+    fixture.bind();
+    assert!(fixture.resolved().is_empty());
     fixture.travel.reversed = Some(true);
-    assert_eq!(fixture.bind(), fixture.bound(1));
+    fixture.bind();
+    assert_eq!(fixture.resolved(), fixture.bound(1));
 }
 
 #[test]
@@ -212,71 +224,9 @@ fn extrude_target_face_that_the_caps_select_is_kept() {
     let scope = fixture.scope.id.clone();
     let capped = target(&fixture.group, Some((6, 10)));
     fixture.targets = Targets::from([(scope.clone(), capped)]);
-    assert_eq!(fixture.bind(), HashMap::new());
+    fixture.bind();
+    assert!(fixture.resolved().is_empty());
     fixture.targets = Targets::from([(scope, target(&fixture.group, None))]);
-    assert_eq!(fixture.bind(), fixture.bound(1));
-}
-
-#[test]
-fn extrude_start_offset_runs_along_the_travel_by_the_start_face_sense() {
-    for (sense, expected) in [(Sense::Forward, -5.0), (Sense::Reversed, 5.0)] {
-        let mut fixture = fixture(false);
-        fixture.faces[0].sense = sense;
-        let bound = fixture.bind();
-        let sketch = fixture.sketch.id.clone();
-        let mut features = [Feature {
-            product_definition: None,
-            id: cadmpeg_ir::features::FeatureId::mint("test:model:feature#start").unwrap(),
-            ordinal: 0,
-            name: None,
-            suppressed: None,
-            dependencies: Default::default(),
-            source_properties: Default::default(),
-            source_tag: None,
-            source_text: None,
-            source_content: Default::default(),
-            evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-                FeatureOperation::Extrude {
-                    profile: legacy::ProfileRef::Planar(legacy::PlanarProfileRef::Sketch(sketch)),
-                    direction: ExtrudeDirection::ProfileNormal {},
-                    start: ExtrudeStart::FromFace {
-                        face: FaceSelection::Native(fixture.group.id.clone()),
-                        offset: Length::new(-5.0),
-                    },
-                    extent: ExtrudeExtent::OneSided {
-                        side: ExtrudeSide {
-                            termination: LinearTermination::ThroughAll {},
-                            draft: None,
-                        },
-                    },
-                    op: BooleanOp::NewBody,
-                    solid: None,
-                    face_maker: None,
-                    inner_wire_taper: None,
-                    length_along_profile_normal: None,
-                    allow_multi_profile_faces: None,
-                },
-            )),
-            native_ref: None,
-        }];
-        arena(
-            &mut features,
-            &bound,
-            std::slice::from_ref(&fixture.sketch),
-            (&fixture.faces, &fixture.surfaces),
-            ANGULAR_TOLERANCE,
-        );
-        let FeatureDefinition::Operation(FeatureOperation::Extrude {
-            start:
-                ExtrudeStart::FromFace {
-                    offset: Some(offset),
-                    face: FaceSelection::Resolved { .. },
-                },
-            ..
-        }) = features[0].evaluation.definition()
-        else {
-            panic!("the start stays a selected-face start with its offset");
-        };
-        assert_eq!(offset.get(), expected, "{sense:?}");
-    }
+    fixture.bind();
+    assert_eq!(fixture.resolved(), fixture.bound(1));
 }

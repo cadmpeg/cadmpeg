@@ -13,12 +13,14 @@ use crate::codec::loss::DecodeLossCode;
 use crate::design::evaluation::{StateBase, StateDelta};
 use crate::design::refs::RecordRef;
 use crate::document::{CadIr, Topology};
-use crate::features::geometry::FinitePoint3;
 use crate::geometry::analytic::LineCurve;
-use crate::geometry::{CurveGeometry, SolvedCurveGeometry};
+use crate::geometry::analytic::PlaneSurface;
+use crate::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 use crate::math::{Point3, Vector3};
 use crate::report::loss::LossNote;
 use crate::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
+use crate::topology::Coedge;
+use crate::units::FinitePoint3;
 use crate::validate::design::fixture::{document, id};
 
 /// The cube's records with `:cube:` in each identity replaced by
@@ -216,6 +218,143 @@ fn a_state_on_a_settled_base_widens_nothing_outside_its_delta_region() {
     super::assert_close(
         super::vertex_tolerance(&delta(1).records, 2).unwrap(),
         0.011_718_75,
+    );
+    assert_eq!(region, whole);
+}
+
+#[test]
+fn measuring_the_changed_vertices_of_each_state_of_one_body_widens_as_measuring_it_whole() {
+    // One cube, whose bottom face carries a line pcurve per coedge, and six
+    // chained evaluations, the last on the current state. `step-5` adds a
+    // plane, which no face uses, 0.03 below the bottom face; `step-4`
+    // restates a bottom pcurve with the image of another; `step-3` removes
+    // another bottom coedge; `step-2` moves a top corner off its three edges;
+    // `step-1` puts the bottom face on the added plane, off the bottom
+    // corners; `step-0` moves the added plane to 0.05 below. The corner at
+    // (0, 0, 10) lies in the middle of its vertical edge's line: that range
+    // is off, so the corner keeps its tolerance, although its other two
+    // edges, which `step-2` compares again, miss it.
+    let (cube, _) =
+        super::cube_with_face_pcurves(Point3::new(0.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0));
+    let mut ir = document();
+    ir.geometry = cube.geometry;
+    let middle = super::moved_point(&ir, Point3::new(0.0, 0.0, 10.0), Point3::new(0.0, 0.0, 5.0));
+    for point in &mut ir.geometry.points {
+        if point.id == middle.id {
+            *point = middle.clone();
+        }
+    }
+    let bottom: Vec<&Coedge> = ir
+        .geometry
+        .coedges
+        .iter()
+        .filter(|coedge| !coedge.pcurves.is_empty())
+        .collect();
+    let removed = bottom[1].id.clone();
+    let lp = ir
+        .geometry
+        .loops
+        .iter()
+        .find(|lp| lp.id == bottom[0].owner_loop)
+        .unwrap();
+    let mut face = ir
+        .geometry
+        .faces
+        .iter()
+        .find(|face| face.id == lp.face)
+        .unwrap()
+        .clone();
+    let plane = ir
+        .geometry
+        .surfaces
+        .iter()
+        .find(|surface| surface.id == face.surface)
+        .unwrap()
+        .clone();
+    let below = |offset: f64| {
+        let Some(SolvedSurfaceGeometry::Plane(stored)) = plane.geometry.solved() else {
+            panic!("a plane: {plane:?}");
+        };
+        let (axis, reference): (Vector3, Vector3) = (
+            (*stored.frame().axis()).into(),
+            (*stored.frame().reference()).into(),
+        );
+        let at = stored.origin().get();
+        let mut moved = plane.clone();
+        moved.id = id("surface", "below");
+        moved.geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            PlaneSurface::try_new(
+                Point3::new(
+                    at.x + offset * axis.x,
+                    at.y + offset * axis.y,
+                    at.z + offset * axis.z,
+                ),
+                axis,
+                reference,
+            )
+            .unwrap(),
+        ));
+        moved
+    };
+    let image = |coedge: &Coedge| {
+        ir.geometry
+            .pcurves
+            .iter()
+            .find(|pcurve| pcurve.id == coedge.pcurves[0].pcurve)
+            .unwrap()
+            .clone()
+    };
+    let mut pcurve = image(bottom[0]);
+    pcurve.geometry = image(bottom[2]).geometry;
+    let mut top = ir
+        .geometry
+        .points
+        .iter()
+        .find(|point| point.position().get() == Point3::new(10.0, 10.0, 10.0))
+        .unwrap()
+        .clone();
+    top.set_position(FinitePoint3::new(Point3::new(10.02, 10.02, 10.02)).unwrap());
+    face.surface = below(0.0).id;
+    let template = ir.design.evaluations[0].clone();
+    ir.design.evaluations.clear();
+    for k in 0..6 {
+        let mut evaluation = template.clone();
+        evaluation.id = id("evaluation", &format!("step-{k}"));
+        let content = evaluation.content.as_mut().unwrap();
+        if k < 5 {
+            content.base = StateBase::Evaluation(id("evaluation", &format!("step-{}", k + 1)));
+        }
+        let delta = &mut content.delta;
+        match k {
+            5 => delta.records.surfaces.push(below(0.03)),
+            4 => delta.records.pcurves.push(pcurve.clone()),
+            3 => delta.removed.push(RecordRef::Coedge(removed.clone())),
+            2 => delta.records.points.push(top.clone()),
+            1 => delta.records.faces.push(face.clone()),
+            _ => delta.records.surfaces.push(below(0.05)),
+        }
+        ir.design.evaluations.push(evaluation);
+    }
+    let whole = widened(ir.clone(), Measured::Whole);
+    let region = widened(ir, Measured::Region);
+    let widened_in = |at: usize| {
+        whole.0.design.evaluations[at]
+            .content
+            .as_ref()
+            .unwrap()
+            .delta
+            .records
+            .vertices
+            .len()
+    };
+    assert_eq!(
+        (0..6)
+            .map(widened_in)
+            .map(|count| count > 0)
+            .collect::<Vec<_>>(),
+        [true, true, true, false, false, false],
+        "{:?}",
+        whole.2
     );
     assert_eq!(region, whole);
 }
