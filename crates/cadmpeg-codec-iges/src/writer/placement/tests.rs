@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
+use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface, SphereSurface};
 use cadmpeg_ir::geometry::sampled::PolygonalSurface;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::{BodyId, FaceId, RegionId, ShellId, SurfaceId};
@@ -229,4 +229,31 @@ fn a_mirrored_plane_keeps_its_parameters() {
     assert!(close(coordinates(plane.frame().reference()), [-1.0, 0.0, 0.0]));
     assert!(close(coordinates(&plane.frame().binormal()), [0.0, 1.0, 0.0]));
     assert!(close(coordinates(plane.frame().axis()), [0.0, 0.0, -1.0]));
+}
+
+/// A sphere under a uniform scale keeps its two angles and scales its
+/// radius.
+#[test]
+fn a_scaled_sphere_keeps_its_parameters() {
+    let sphere = SolvedSurfaceGeometry::Sphere(
+        SphereSurface::try_new(
+            Point3::new(1.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            3.0,
+        )
+        .expect("a sphere"),
+    );
+    let scaled = Transform::affine([
+        [2.0, 0.0, 0.0, 0.0],
+        [0.0, 2.0, 0.0, 0.0],
+        [0.0, 0.0, 2.0, 0.0],
+    ])
+    .expect("a similarity");
+    let Ok(SolvedSurfaceGeometry::Sphere(placed)) = rigidly_placed_surface(&sphere, scaled) else {
+        panic!("a placed sphere");
+    };
+    let center = placed.center().get();
+    assert!(close([center.x, center.y, center.z], [2.0, 0.0, 0.0]));
+    assert!((placed.radius().get() - 6.0).abs() <= PLACED);
 }
