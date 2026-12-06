@@ -89,7 +89,9 @@ fn an_ownership_only_face_at_an_excluded_offset_is_not_a_bridge() {
 
 #[test]
 fn a_vertex_with_an_unsupported_tolerance_keeps_its_frame_unresolved() {
-    for tolerance in [0.0_f64, -1.0e-8, f64::NAN] {
+    // The node reader withholds what the scan withholds: a value outside the
+    // stored-tolerance bounds, such as `1.0` or a near-`1e-302` word pair.
+    for tolerance in [0.0_f64, -1.0e-8, f64::NAN, 1.0, 1.0e-302] {
         let (mut payload, body_offset) = topology_sequence();
         patch(&mut payload, 18, "tolerance", &tolerance.to_be_bytes());
         let t = read(&payload, body_offset).unwrap();

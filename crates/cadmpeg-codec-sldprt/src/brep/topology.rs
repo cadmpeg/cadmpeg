@@ -62,6 +62,15 @@ fn frames_on_tolerance(buf: &[u8], at: usize, stored: bool) -> bool {
         })
 }
 
+/// Whether a VERTEX record's tolerance is one the decoder keeps: the null
+/// real, or a stored value inside the stored-tolerance bounds (spec §3.3).
+/// Every reader of VERTEX records applies it, so one record reads the same
+/// on each path.
+pub(super) fn vertex_tolerance_supported(tolerance_m: Option<f64>) -> bool {
+    tolerance_m
+        .is_none_or(|value| (STORED_TOLERANCE_MIN_M..=STORED_TOLERANCE_MAX_M).contains(&value))
+}
+
 // resource-cap: MAX_SHORT_POINTER_INDEX = 1
 const MAX_SHORT_POINTER_INDEX: u32 = 0x7fff;
 
@@ -2366,9 +2375,7 @@ fn scan_records(
             .collect();
         if let [reading] = admitted.as_slice() {
             let bytes = body[reading.record.offset..reading.end].to_vec();
-            let supported = reading.record.tolerance_m.is_none_or(|value| {
-                (STORED_TOLERANCE_MIN_M..=STORED_TOLERANCE_MAX_M).contains(&value)
-            });
+            let supported = vertex_tolerance_supported(reading.record.tolerance_m);
             t.merge_vertex_frame(
                 reading.record.attr,
                 RecordFrame {
