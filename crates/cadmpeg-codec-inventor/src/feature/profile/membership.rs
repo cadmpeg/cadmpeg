@@ -55,7 +55,7 @@ impl ProfileIndex<'_> {
 
 fn contains_entity(
     profile: &ProfileRead,
-    sketch_id: &cadmpeg_ir::sketches::SketchId,
+    sketch_id: &cadmpeg_ir::design::ids::SketchId,
     entity: &str,
 ) -> bool {
     let ProfileRead::Regions { sketch, regions } = profile else {

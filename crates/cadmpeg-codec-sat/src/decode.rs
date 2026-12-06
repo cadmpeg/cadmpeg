@@ -537,9 +537,11 @@ fn build_result(
     let Some((mut brep, unprojected)) = payload else {
         return Ok(Decoded {
             ir,
-            body: DecodeBody {
-                losses,
-                ..DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::ContainerOnly {})
+            body: {
+                let mut body =
+                    DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::ContainerOnly {});
+                body.losses = losses;
+                body
             },
             source_fidelity: cadmpeg_ir::SourceFidelity::new(decode_digest),
         });
@@ -646,13 +648,14 @@ fn build_result(
         crate::coverage::UNKNOWN_SURFACE_FACES,
         stats.unknown_surface_faces(),
     );
-    let mut body = DecodeBody {
-        coverage,
-        losses,
-        ..DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
+    let mut body = {
+        let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
             cadmpeg_core::decode::DecodeDepth::Design,
             geometry_transferred,
-        ))
+        ));
+        body.coverage = coverage;
+        body.losses = losses;
+        body
     };
 
     let mut annotations = AnnotationBuilder::new();

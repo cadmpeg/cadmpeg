@@ -31,7 +31,12 @@ pub(super) fn hide_contained(
     };
     let own = occurrences
         .iter()
-        .filter_map(|occurrence| occurrence.native_ref.as_deref())
+        .filter_map(|occurrence| {
+            occurrence
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+        })
         .collect::<BTreeSet<_>>();
     let mut hidden = BTreeSet::new();
     for carrier in namespace
@@ -43,13 +48,14 @@ pub(super) fn hide_contained(
                 .hidden_contained
                 .contains(&u64::from(carrier.record_index))
         {
-            hidden.insert(carrier.id);
+            hidden.insert(carrier.id.as_str().to_owned());
         }
     }
     for occurrence in occurrences {
         if occurrence
             .native_ref
-            .as_deref()
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
             .is_some_and(|native| hidden.contains(native))
         {
             occurrence.visible = Some(false);

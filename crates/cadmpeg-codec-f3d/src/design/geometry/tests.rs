@@ -24,6 +24,8 @@ use cadmpeg_core::decode::DecodeArena;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::decode::DecodePolicy;
 use cadmpeg_core::decode::WorkBudget;
+use cadmpeg_ir::design::ids::SketchEntityId;
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::Point2;
@@ -32,8 +34,6 @@ use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::Angle;
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::sketches::SketchEntityId;
-use cadmpeg_ir::sketches::SketchId;
 use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
 
 const EPS_ARRANGEMENT_SESSION: f64 = 1.0e-7;

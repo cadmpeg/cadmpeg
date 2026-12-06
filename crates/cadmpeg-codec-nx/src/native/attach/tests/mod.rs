@@ -44,8 +44,8 @@ fn labeled(label: &str) -> Definition {
     label_definition(label, LabelSources::default())
 }
 
-fn body_written() -> BTreeMap<String, String> {
-    BTreeMap::from([("body_write.0".to_owned(), "witness".to_owned())])
+fn body_written() -> crate::native::features::FeatureOperationBodyWrite {
+    body_writes::native_body_write("write")
 }
 
 mod blend;
@@ -69,7 +69,6 @@ mod material_assets;
 mod mirror_face;
 mod move_face;
 mod move_object;
-mod operation_sources;
 mod operations_and_holes;
 mod part_attributes;
 mod recognition_floor;

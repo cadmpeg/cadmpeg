@@ -148,7 +148,7 @@ fn decode_rejects_ambiguous_nx_arrangement_table_atomically() {
                 .expect("required invariant")
                 .is_empty()
         }));
-        assert!(result.ir().model.configurations.is_empty());
+        assert!(result.ir().design.arrangements.is_empty());
     }
 }
 
@@ -166,7 +166,7 @@ fn decode_rejects_duplicate_nx_configuration_stream_paths_atomically() {
     let result = NxCodec
         .decode(&mut Cursor::new(file), &DecodeOptions::default())
         .expect("required invariant");
-    assert!(result.ir().model.configurations.is_empty());
+    assert!(result.ir().design.arrangements.is_empty());
 
     let file = prt_with_named_payloads(&[
         ("/Root/UG_PART/UG_PART", zlib_compress(&partition_stream())),
@@ -177,9 +177,8 @@ fn decode_rejects_duplicate_nx_configuration_stream_paths_atomically() {
     let result = NxCodec
         .decode(&mut Cursor::new(file), &DecodeOptions::default())
         .expect("required invariant");
-    assert_eq!(result.ir().model.configurations.len(), 1);
-    assert!(!result.ir().model.configurations[0].active);
-    assert!(result.ir().model.configurations[0].bodies.is_none());
+    assert_eq!(result.ir().design.arrangements.len(), 1);
+    assert!(result.ir().design.scopes[0].active_arrangements.is_empty());
     assert!(result.ir().native.namespace("nx").is_none_or(|namespace| {
         namespace
             .arena_as::<super::super::PartAttribute>("part_attributes")
@@ -683,8 +682,8 @@ fn decode_selects_dominant_rmfastload_body() {
         .surfaces
         .iter()
         .all(|surface| surface.id.as_str().starts_with("nx:s0:")));
-    let validation = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     // The fixture's FACE records state no loop on a PLANE, so each face is
     // partial and reported once as such, and nothing else is reported.
     let faces: Vec<&str> = result

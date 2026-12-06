@@ -5,8 +5,6 @@ use crate::design::test_support::{placed_sketch, synthetic_feature_timelines};
 use crate::records::feature::swept_selection::{DesignSelectedProfile, DesignSweptSelection};
 use crate::records::recipes::DesignComponentNamingSpace;
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::features::selections::DistinctMembers;
-use cadmpeg_ir::features::ParameterId;
 
 mod inputs;
 
@@ -167,7 +165,23 @@ impl Document {
             listed: &self.listed,
             implicit_roots: &self.implicit_roots,
         };
-        let owned = super::read(&self.native, &sources, &mut losses).unwrap();
+        let native = &self.native;
+        let parameters = crate::design::parameters::read(
+            &crate::design::parameters::Inputs {
+                parameters: &native.design_parameters,
+                owners: &native.design_parameter_owners,
+                scopes: &native.design_parameter_scopes,
+                ordinals: crate::design::features::ordinals(
+                    &native.design_parameter_scopes,
+                    &native.design_feature_timelines,
+                ),
+                annotation_frames: &native.design_dimension_annotation_frames,
+                presentation_frames: &native.design_dimension_presentation_frames,
+            },
+            &mut Vec::new(),
+        )
+        .unwrap();
+        let owned = super::read(native, &sources, &parameters, &mut losses).unwrap();
         (owned, losses)
     }
 
@@ -525,137 +539,4 @@ fn a_scope_states_the_component_or_the_document_that_owns_its_feature() {
         document.scope(40).product_owner,
         Some(DesignScopeOwner::Document)
     );
-}
-
-fn feature(document: &Document, owned: &Owned) -> cadmpeg_ir::features::Feature {
-    cadmpeg_ir::features::Feature {
-        product_definition: None,
-        id: owned.id.clone(),
-        ordinal: u64::try_from(owned.scope).unwrap(),
-        name: None,
-        suppressed: None,
-        dependencies: DistinctMembers::default(),
-        source_properties: BTreeMap::default(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: SketchFeatureBinding::Planar(owned.placed.clone()),
-            }),
-        ),
-        native_ref: Some(
-            document.native.design_parameter_scopes[owned.scope]
-                .id
-                .clone(),
-        ),
-    }
-}
-
-fn features(document: &Document, owned: &[Owned]) -> Model {
-    let mut model = Model::default();
-    model.features = owned.iter().map(|row| feature(document, row)).collect();
-    model
-}
-
-fn parameter(
-    id: ParameterId,
-    owner: Option<FeatureId>,
-    native_ref: Option<String>,
-) -> cadmpeg_ir::features::parameters::DesignParameter {
-    cadmpeg_ir::features::parameters::DesignParameter {
-        id,
-        product_definition: None,
-        owner,
-        ordinal: 0,
-        name: "distance".into(),
-        expression: "2".into(),
-        display: None,
-        value: None,
-        dependencies: DistinctMembers::default(),
-        properties: BTreeMap::default(),
-        pmi: None,
-        native_ref,
-    }
-}
-
-impl Document {
-    /// The arenas that take the owners of the document.
-    fn arena(&self, mut model: Model) -> Model {
-        let (owned, _) = self.read();
-        model.product_definitions.clone_from(&self.definitions);
-        let mut losses = Vec::new();
-        super::arena(
-            &owned,
-            self.listed.clone(),
-            &self.native,
-            &self.implicit_roots,
-            &mut model,
-            &mut losses,
-        )
-        .unwrap();
-        assert!(losses.is_empty());
-        model
-    }
-}
-
-#[test]
-fn the_arenas_take_the_owners_the_sketches_and_the_refused_bindings() {
-    let mut document = Document::new([20, 40].map(|record| (record, DesignFeatureKind::Sketch)));
-    let sketch = document.place(20, 7);
-    document.place(40, 7);
-    let (owned, _) = document.read();
-    let mut model = features(&document, &owned);
-    for row in &owned {
-        let id = format!("f3d:test:parameter#{}", row.scope).try_into();
-        let id = id.unwrap();
-        model
-            .parameters
-            .push(parameter(id, Some(row.id.clone()), None));
-    }
-    let model = document.arena(model);
-    for index in [0, 1] {
-        let owner = Some(&document.definitions[index].id);
-        assert_eq!(model.features[index].product_definition.as_ref(), owner);
-        assert_eq!(model.parameters[index].product_definition.as_ref(), owner);
-        let bound = SketchFeatureBinding::Planar((index == 0).then(|| sketch.clone()));
-        assert!(matches!(
-            model.features[index].evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Sketch { sketch }) if *sketch == bound
-        ));
-    }
-    assert_eq!(model.product_definitions[0].sketches, [sketch]);
-    assert!(model.product_definitions[1].sketches.is_empty());
-}
-
-#[test]
-fn a_parameter_without_a_feature_takes_the_owner_of_its_scope_record() {
-    let mut document = Document::extrusions();
-    document.expression(20, "distance", "2");
-    let record = &document.native.design_parameters[0];
-    let id = crate::ids::neutral_parameter_id(record);
-    let mut model = Model::default();
-    model
-        .parameters
-        .push(parameter(id, None, Some(record.id.clone())));
-    let model = document.arena(model);
-    assert_eq!(
-        model.parameters[0].product_definition.as_ref(),
-        Some(&document.definitions[0].id)
-    );
-}
-
-#[test]
-fn an_owner_without_a_definition_is_released() {
-    let document = Document::extrusions();
-    let (owned, _) = document.read();
-    let mut model = document.arena(features(&document, &owned));
-    let kept = model.features[1].product_definition.clone();
-    model.features[0].product_definition = Some(crate::ids::archive_product_definition_id());
-    let definitions = model.product_definitions.clone();
-    release_unbound(&mut model);
-    assert_eq!(model.features[0].product_definition, None);
-    assert!(kept.is_some());
-    assert_eq!(model.features[1].product_definition, kept);
-    assert_eq!(model.product_definitions, definitions);
 }

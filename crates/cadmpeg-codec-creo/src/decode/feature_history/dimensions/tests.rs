@@ -2,11 +2,12 @@
 
 use std::collections::BTreeSet;
 
-use cadmpeg_ir::features::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::AnnotationBuilder;
 
 use crate::decode::feature_record::FeatureRecord;
 use crate::decode::operation::Operation;
+use crate::decode::parameter::ParameterReading;
 use crate::decode::source_carriers::SourceUnitCarriers;
 
 use super::super::dimensions::{
@@ -14,8 +15,8 @@ use super::super::dimensions::{
     transfer_feature_dimensions,
 };
 
-fn layout_key() -> cadmpeg_ir::sketches::SketchId {
-    cadmpeg_ir::sketches::SketchId::mint("creo:model:sketch#917".to_string())
+fn layout_key() -> cadmpeg_ir::design::ids::SketchId {
+    cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#917".to_string())
         .expect("valid test identity")
 }
 
@@ -45,17 +46,6 @@ fn features(ids: &[&str]) -> SourceUnitCarriers {
             .expect("feature");
     }
     carriers
-}
-
-/// The arena copies of the parameters of `carriers`.
-fn parameters(
-    carriers: &SourceUnitCarriers,
-) -> Vec<cadmpeg_ir::features::parameters::DesignParameter> {
-    carriers
-        .parameters()
-        .iter()
-        .map(|parameter| parameter.arena().expect("parameter copy"))
-        .collect()
 }
 
 fn one_dimension_transfer() -> (crate::container::ContainerScan<'static>, SourceUnitCarriers) {
@@ -220,10 +210,6 @@ fn dimension_transfer_rejects_duplicate_owner_feature_ids() {
     .expect("valid test fixture");
 
     assert_eq!(transferred, 1);
-    assert!(carriers
-        .features()
-        .iter()
-        .all(|feature| feature.copy.source_parameters.is_empty()));
 }
 
 #[test]
@@ -267,10 +253,9 @@ fn diameter_parameter_doubles_the_native_radius() {
         transfer_feature_dimensions(ctx, &scan, &mut AnnotationBuilder::new(), &mut carriers)
     })
     .expect("dimensions transfer");
-    assert_eq!(parameters(&carriers)[0].expression, "14");
     assert_eq!(
-        parameters(&carriers)[0].value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Length(
+        carriers.parameters()[0].reading,
+        Some(ParameterReading::Length(
             cadmpeg_ir::scalar::Length::new(14.0).expect("diameter")
         ))
     );
@@ -301,8 +286,7 @@ fn diameter_overflow_retains_a_native_value_and_reports_loss() {
         transfer_feature_dimensions(ctx, &scan, &mut AnnotationBuilder::new(), &mut carriers)
     })
     .expect("dimensions transfer");
-    assert_eq!(parameters(&carriers)[0].value, None);
-    assert_eq!(parameters(&carriers)[0].expression, "");
+    assert_eq!(carriers.parameters()[0].reading, None);
     assert_eq!(
         scan.features.definitions[0]
             .dimensions

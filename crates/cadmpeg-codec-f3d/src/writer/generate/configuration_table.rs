@@ -14,9 +14,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{edit_dropped, record_residual_unavailable, value_unwritable};
 use cadmpeg_ir::design::configuration::PartNumber;
+use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::document::Design;
-use cadmpeg_ir::features::parameters::{DesignConfiguration as Configuration, ParameterValue};
-use cadmpeg_ir::features::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::schema::EntityKind;
@@ -30,8 +29,8 @@ pub(in crate::writer) mod read_back;
 use self::columns::{Bindings, Columns};
 use super::configuration_root::{plan, Plan};
 use super::presentation::deterministic_guid;
-use crate::design::configurations::{table_at, Projection};
-use crate::design::feature_project::DESIGN_LENGTH_TO_MILLIMETRE;
+use crate::design::configurations::{table_at, CellValue, Configuration, OwnFeature, TableRows};
+use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE;
 use crate::design_v11::configurations::{agree, restate, ActiveRows, RestatedRows};
 use crate::ids::neutral_configuration_id;
 use crate::native::F3dNative;
@@ -43,14 +42,14 @@ use crate::records::configuration::table::{
 };
 use crate::records::configuration::{DesignConfiguration, DesignConfigurationKind};
 use crate::writer::patch::parameters::Written as WrittenParameter;
-use crate::writer::primitives::{differences, projects, same_row, Bases, Difference};
+use crate::writer::primitives::{differences, evaluation, projects, same_row, Bases, Difference};
 
 /// The configuration documents the write holds, and what they read back as.
 pub(super) struct Written<'a, 'f> {
     /// The documents in source order.
     pub(super) documents: Cow<'a, [DesignConfiguration]>,
-    /// The projection of `documents`.
-    pub(super) projection: Projection,
+    /// The rows that `documents` read back as.
+    pub(super) projection: TableRows,
     /// The configuration id of each row that the write holds under a row id
     /// the writer generates, keyed by the configuration id the row reads
     /// back as.
@@ -78,7 +77,7 @@ const NEW_TABLE_TYPE: &str = "Configurations";
 /// state otherwise.
 pub(super) fn regenerate<'a, 'f>(
     documents: &'a [DesignConfiguration],
-    decoded: &Projection,
+    decoded: &TableRows,
     configurations: &'f [Configuration],
     columns: &Columns<'_>,
     destinations: Option<&Destinations<'_>>,
@@ -134,7 +133,7 @@ pub(super) fn regenerate<'a, 'f>(
         }
         None => {
             losses.extend(edit_dropped(
-                EntityKind::Configuration,
+                EntityKind::DesignConfiguration,
                 "F3D",
                 "writes no row for these configurations: the configuration table documents hold no table for their rows, or more than one",
                 configurations.iter().map(|configuration| configuration.id.to_string()),
@@ -205,34 +204,26 @@ impl Written<'_, '_> {
                 ))
             })
             .collect::<BTreeMap<_, _>>();
-        let kept = |feature: &cadmpeg_ir::features::Feature, row: bool| {
-            feature
-                .suppressed
-                .is_some_and(|state| stored.get(&feature.id) == Some(&state))
+        let kept = |id: &FeatureId, own: &OwnFeature, row: bool| {
+            own.suppressed
+                .is_some_and(|state| stored.get(id) == Some(&state))
                 && self
                     .stored_active
                     .as_ref()
-                    .and_then(|stored| stored.feature_states.get(&feature.id))
-                    .map(|state| state.evaluation.is_suppressed())
-                    == Some(row)
+                    .and_then(|stored| stored.features.get(id))
+                    == Some(&row)
         };
         value_unwritable(
             "F3D",
             "writes an active row of the configuration table that states these features otherwise than the document: the Design stream stores the state of its active row, so a feature whose scope stores no suppression and to which the body history binds no output body reads back in the row's state",
-            columns.history.iter().filter_map(|feature| {
-                let row = &row.feature_states.get(&feature.id)?.evaluation;
-                let current = feature.configuration_state().evaluation;
-                (row.is_suppressed() != current.is_suppressed()
-                    && !kept(feature, row.is_suppressed()))
-                .then(|| {
-                    let shown = |state: &cadmpeg_ir::features::parameters::ConfigurationEvaluation| {
-                        serde_json::to_string(state).unwrap_or_default()
-                    };
+            columns.history.iter().filter_map(|(id, own)| {
+                let row = *row.features.get(id)?;
+                let current = own.computed();
+                (row != current && !kept(id, own, row)).then(|| {
                     format!(
-                        "{} stated {}, the active row states {}",
-                        feature.id,
-                        shown(&current),
-                        shown(row)
+                        "{id} stated {}, the active row states {}",
+                        evaluation(current),
+                        evaluation(row)
                     )
                 })
             }),
@@ -265,8 +256,8 @@ fn host(
 pub(super) struct Pinned {
     configuration: ConfigurationId,
     parameter: ParameterId,
-    stated: (String, Option<ParameterValue>),
-    written: (String, Option<ParameterValue>),
+    stated: (String, Option<CellValue>),
+    written: (String, Option<CellValue>),
 }
 
 /// The target of the configuration tables that [`stated_rows`] derives.
@@ -345,18 +336,13 @@ pub(super) fn stated_rows(
         .iter()
         .map(|row| (&row.id, row))
         .collect::<BTreeMap<_, _>>();
-    let own = columns
-        .own
-        .iter()
-        .map(|parameter| (&parameter.id, parameter))
-        .collect::<BTreeMap<_, _>>();
     let mut pinned = Vec::new();
     for row in restated.iter_mut().filter(|row| active.contains(&row.id)) {
         let source = stored.get(&row.id).copied();
         let stays = source.is_some_and(|source| source.active);
-        let cells = row.parameter_overrides.keys().cloned().collect::<Vec<_>>();
+        let cells = row.parameters.keys().cloned().collect::<Vec<_>>();
         for parameter in cells {
-            let Some(own) = own.get(&parameter) else {
+            let Some(own) = columns.own.get(&parameter).map(|own| &own.cell) else {
                 continue;
             };
             let design = stated
@@ -370,39 +356,33 @@ pub(super) fn stated_rows(
                         .iter()
                         .any(|record| record.id == row.id));
             let edited = !source.is_some_and(|source| {
-                source.parameter_overrides.get(&parameter)
-                    == row.parameter_overrides.get(&parameter)
-                    && source.parameter_values.get(&parameter)
-                        == row.parameter_values.get(&parameter)
+                source.parameters.get(&parameter) == row.parameters.get(&parameter)
             });
             if rebased.contains(&parameter) || !(design || edited) {
                 if !(stays && !edited && !rewritten.contains(&parameter)) {
-                    row.parameter_overrides.remove(&parameter);
-                    row.parameter_values.remove(&parameter);
+                    row.parameters.remove(&parameter);
                 }
                 continue;
             }
-            let expression = &row.parameter_overrides[&parameter];
-            let value = row.parameter_values.get(&parameter);
-            let agrees = *expression == own.expression
-                && match (value, &own.value) {
+            let cell = row.parameters[&parameter].clone();
+            let agrees = cell.expression == own.expression
+                && match (&cell.value, &own.value) {
                     (Some(cell), Some(own)) => agree(cell, own, &target.tolerances),
-                    (cell, own) => cell == own.as_ref(),
+                    (cell, own) => cell == own,
                 };
             if !agrees {
                 pinned.push(Pinned {
                     configuration: row.id.clone(),
                     parameter,
-                    stated: (expression.clone(), value.cloned()),
+                    stated: (cell.expression, cell.value),
                     written: (own.expression.clone(), own.value.clone()),
                 });
             }
         }
         if !stays {
-            row.feature_states.retain(|feature, state| {
+            row.features.retain(|feature, state| {
                 stated.features.contains(&(row.id.clone(), feature.clone()))
-                    || !source
-                        .is_some_and(|source| source.feature_states.get(feature) == Some(state))
+                    || source.is_none_or(|source| source.features.get(feature) != Some(state))
             });
         }
     }
@@ -413,8 +393,7 @@ pub(super) fn stated_rows(
     }
     for pin in &pinned {
         if let Some(row) = restated.iter_mut().find(|row| row.id == pin.configuration) {
-            row.parameter_overrides.remove(&pin.parameter);
-            row.parameter_values.remove(&pin.parameter);
+            row.parameters.remove(&pin.parameter);
         }
     }
     Stated {
@@ -446,19 +425,19 @@ fn rewritten(columns: &Columns<'_>, tolerances: &Tolerances) -> BTreeSet<Paramet
     columns
         .own
         .iter()
-        .filter(|own| {
-            columns.record(&own.id).is_none_or(|record| {
-                record.expression() != own.expression
+        .filter(|(id, own)| {
+            columns.record(id).is_none_or(|record| {
+                record.expression() != own.cell.expression
                     || match (
-                        columns.parameter_value(&own.id, record.evaluated_value()),
-                        &own.value,
+                        columns.parameter_value(id, record.evaluated_value()),
+                        &own.cell.value,
                     ) {
                         (Some(stored), Some(own)) => !agree(&stored, own, tolerances),
                         (stored, own) => stored.as_ref() != own.as_ref(),
                     }
             })
         })
-        .map(|own| own.id.clone())
+        .map(|(id, _)| id.clone())
         .collect()
 }
 
@@ -498,12 +477,10 @@ impl Stated {
             .iter()
             .filter_map(|parameter| Some((parameter.name.as_ref()?.as_str(), &parameter.id)))
             .collect::<std::collections::HashMap<_, _>>();
-        vocabulary.extend(
-            columns
-                .own
-                .iter()
-                .map(|parameter| (parameter.name.as_str(), &parameter.id)),
-        );
+        vocabulary.extend(target.design.parameters.iter().filter_map(|parameter| {
+            let own = columns.own.get(&parameter.id)?;
+            Some((own.name.as_str(), &parameter.id))
+        }));
         let names = destinations
             .iter()
             .map(|(id, destination)| (id, destination.name))
@@ -517,7 +494,8 @@ impl Stated {
             .collect::<BTreeMap<_, _>>();
         let mut unavailable = Vec::new();
         for row in &mut self.rows {
-            for (id, expression) in &mut row.parameter_overrides {
+            for (id, cell) in &mut row.parameters {
+                let expression = &mut cell.expression;
                 let placed = match self.expressions.get(&(row.id.clone(), id.clone())) {
                     Some(typed) => crate::design_v11::configurations::spelled(typed, &names),
                     None => {
@@ -630,7 +608,7 @@ pub(in crate::writer) fn patched<'a>(
 pub(super) fn generated<'a, 'f>(
     target: &CadIr,
     documents: &'a [DesignConfiguration],
-    decoded: &Projection,
+    decoded: &TableRows,
     stated: &'f Stated,
     columns: &Columns<'_>,
     destinations: &Destinations<'_>,
@@ -1226,7 +1204,7 @@ impl Rows<'_, '_> {
             .collect::<BTreeSet<_>>();
         let mut added = Vec::new();
         for id in configuration
-            .parameter_overrides
+            .parameters
             .keys()
             .filter(|id| !parameters.contains(*id))
         {
@@ -1257,13 +1235,9 @@ impl Rows<'_, '_> {
             }
         }
         if !configuration.active {
-            for (id, state) in &configuration.feature_states {
-                let own = self
-                    .bases
-                    .features
-                    .get(id)
-                    .map(|base| base.evaluation.is_suppressed());
-                if features.contains(id) || own == Some(state.evaluation.is_suppressed()) {
+            for (id, computed) in &configuration.features {
+                let own = self.bases.features.get(id).map(OwnFeature::computed);
+                if features.contains(id) || own == Some(*computed) {
                     continue;
                 }
                 let target = match self
@@ -1279,8 +1253,7 @@ impl Rows<'_, '_> {
                     let title = self
                         .stored
                         .history
-                        .iter()
-                        .find(|feature| feature.id == *id)
+                        .get(id)
                         .and_then(|feature| feature.name.as_deref())
                         .unwrap_or(id.as_str());
                     added.push((
@@ -1393,14 +1366,17 @@ fn test_row(
                 .or_else(|| own.map(|base| base.name.as_str()))?;
             let (expression, value) = match (pair, active) {
                 (Some(pair), _) => pair,
-                (None, Some(row)) if row.parameter_overrides.contains_key(parameter) => (
-                    row.parameter_overrides.get(parameter)?.as_str(),
-                    evaluated(parameter, row.parameter_values.get(parameter)?, columns)?.get(),
-                ),
+                (None, Some(row)) if row.parameters.contains_key(parameter) => {
+                    let cell = row.parameters.get(parameter)?;
+                    (
+                        cell.expression.as_str(),
+                        evaluated(parameter, cell.value.as_ref()?, columns)?.get(),
+                    )
+                }
                 (None, _) => match destination {
                     Some(destination) => (destination.expression, destination.evaluated),
                     None => {
-                        let base = own?;
+                        let base = &own?.cell;
                         (
                             base.expression.as_str(),
                             evaluated(parameter, base.value.as_ref()?, columns)?.get(),
@@ -1418,7 +1394,7 @@ fn test_row(
             let feature = bindings.features.get(&column.id);
             let computed = match active {
                 Some(active) => computed(column, feature, active, bases)?,
-                None => !bases.features.get(feature?)?.evaluation.is_suppressed(),
+                None => bases.features.get(feature?)?.computed(),
             };
             set("DataType", Value::from("BoolValue"));
             set("ColumnUniqueID", Value::from(column.id.as_str()));
@@ -1519,9 +1495,7 @@ fn computed(
     bases: &Bases<'_>,
 ) -> Option<bool> {
     if let Some(feature) = feature {
-        return bases
-            .feature(row, feature)
-            .map(|state| !state.evaluation.is_suppressed());
+        return bases.computed(row, feature);
     }
     match row
         .properties
@@ -1546,7 +1520,7 @@ fn expression_cell(
     destination: Option<&DestinationParameter<'_>>,
 ) -> Cell {
     if let Some(destination) = destination
-        .filter(|_| parameter.is_some_and(|id| !configuration.parameter_overrides.contains_key(id)))
+        .filter(|_| parameter.is_some_and(|id| !configuration.parameters.contains_key(id)))
     {
         let Some(value) = FiniteReal::new(destination.evaluated) else {
             return Cell::Unwritable;
@@ -1571,10 +1545,13 @@ fn expression_cell(
         };
     }
     let (expression, value) = match parameter {
-        Some(parameter) => (
-            bases.expression(configuration, parameter),
-            bases.value(configuration, parameter),
-        ),
+        Some(parameter) => {
+            let cell = bases.cell(configuration, parameter);
+            (
+                cell.map(|cell| &cell.expression),
+                cell.and_then(|cell| cell.value.as_ref()),
+            )
+        }
         None => (
             configuration
                 .properties
@@ -1622,16 +1599,14 @@ fn expression_cell(
 /// radians, a real as it is. A value of another kind has none.
 fn evaluated(
     parameter: &ParameterId,
-    value: &ParameterValue,
+    value: &CellValue,
     columns: &Columns<'_>,
 ) -> Option<FiniteReal> {
     let nearest = match value {
-        ParameterValue::Length(length) => length.get() / DESIGN_LENGTH_TO_MILLIMETRE,
-        ParameterValue::Angle(angle) => angle.get(),
-        ParameterValue::Real(real) => real.get(),
-        ParameterValue::Integer(_) | ParameterValue::Boolean(_) | ParameterValue::String(_) => {
-            return None
-        }
+        CellValue::Length(length) => length.get() / DESIGN_LENGTH_TO_MILLIMETRE,
+        CellValue::Angle(angle) => angle.get(),
+        CellValue::Real(real) => real.get(),
+        CellValue::Integer(_) | CellValue::Boolean(_) | CellValue::String(_) => return None,
     };
     [nearest, nearest.next_up(), nearest.next_down()]
         .into_iter()
@@ -1769,14 +1744,15 @@ fn compare(
             names.push(id.to_owned());
         }
         let evaluated = configuration
-            .parameter_overrides
+            .parameters
             .keys()
-            .chain(back.parameter_overrides.keys())
+            .chain(back.parameters.keys())
             .collect::<BTreeSet<_>>()
             .into_iter()
             .filter(|parameter| {
-                bases.expression(configuration, parameter) == bases.expression(back, parameter)
-                    && bases.value(back, parameter) != bases.value(configuration, parameter)
+                let expression = |row| Some(&bases.cell(row, parameter)?.expression);
+                let value = |row| bases.cell(row, parameter)?.value.as_ref();
+                expression(configuration) == expression(back) && value(back) != value(configuration)
             })
             .collect::<Vec<_>>();
         values.extend(
@@ -1814,7 +1790,7 @@ fn compare(
         unresolved,
     ));
     losses.extend(edit_dropped(
-        EntityKind::Configuration,
+        EntityKind::DesignConfiguration,
         "F3D",
         "writes these configurations, whose written rows read back as configurations that differ in these fields: the configuration table holds no cell or row for the field, or its cell reads back otherwise",
         dropped,

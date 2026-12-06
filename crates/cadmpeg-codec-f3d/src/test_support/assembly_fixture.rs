@@ -216,6 +216,23 @@ pub(crate) fn f3d_with_reference_entries(
     zip.finish().unwrap().into_inner()
 }
 
+/// A BREP-less `.f3d` whose `Properties.dat` is the empty slot (u32 `0`) and
+/// whose redirections table references `targets`.
+pub(crate) fn f3d_with_empty_properties_slot(own_name: &str, targets: &[(&str, &str)]) -> Vec<u8> {
+    let redirections = redirections_json(own_name, targets);
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+    write_synthetic_manifests(&mut zip, stored);
+    zip.start_file("Properties.dat", stored).unwrap();
+    zip.write_all(&0_u32.to_le_bytes()).unwrap();
+    zip.start_file("ComponentReferenceData.json", stored)
+        .unwrap();
+    zip.write_all(b"{}").unwrap();
+    zip.start_file("RedirectionsStream.dat", stored).unwrap();
+    zip.write_all(redirections.as_bytes()).unwrap();
+    zip.finish().unwrap().into_inner()
+}
+
 /// A minimal ASM text stream: the three header lines, an `asmheader`, one `body`
 /// record, and the terminator. Written from the encoding's own structure so the
 /// fixture exercises classification without carrying a decodable payload.

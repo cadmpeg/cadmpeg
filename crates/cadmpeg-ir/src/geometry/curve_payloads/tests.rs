@@ -396,11 +396,11 @@ fn a_direction_offset_from_admitted_parts_matches_its_raw_admission() {
 #[test]
 fn admitted_finite_direction_offset_matches_raw_without_a_range() {
     use super::OffsetCurveConstruction;
-    use crate::features::geometry::FiniteVector3;
     use crate::geometry::curve_offsets::OffsetSide;
     use crate::ids::CurveId;
     use crate::math::Vector3;
     use crate::scalar::FiniteReal;
+    use crate::units::FiniteVector3;
 
     let source = CurveId::mint("synthetic:test:curve#finite-direction").unwrap();
     let direction = Vector3::new(0.0, 2.0, 0.0);

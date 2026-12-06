@@ -40,7 +40,8 @@ macro_rules! label_enum {
 }
 
 label_enum! {
-    /// The closed semantic roles of container summary entries.
+    /// The semantic roles of container summary entries.
+    #[non_exhaustive]
     ContainerRole {
         AcisBinary => "acis-binary",
         ActiveBodyIndex => "active-body-index",
@@ -120,6 +121,7 @@ label_enum! {
 
 label_enum! {
     /// Compression methods reported by container summaries.
+    #[non_exhaustive]
     CompressionMethod {
         Deflate => "deflate",
         Zstd => "zstd",
