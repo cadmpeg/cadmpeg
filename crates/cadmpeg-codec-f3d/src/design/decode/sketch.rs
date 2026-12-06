@@ -4480,10 +4480,9 @@ const SKETCH_LINE_TYPES: [(&str, u32, &str); 6] = [
     ("F279874A-17AB-43DA-BF8E-80259802D06E", 0, "Geometry"),
     ("58751243-FEA8-41E6-BBC9-37960EB8164B", 0, "Geometry"),
 ];
-const SKETCH_CIRCULAR_TYPES: [(&str, u32, &str); 2] = [
-    CURRENT_SKETCH_CIRCULAR_TYPE,
-    ("FF23079A-D99C-47AB-940E-2F4E18F022AB", 2, "Geometry"),
-];
+const SKETCH_CIRCULAR_TYPES: [(&str, u32, &str); 1] = [CURRENT_SKETCH_CIRCULAR_TYPE];
+const SKETCH_ELLIPSE_TYPE: (&str, u32, &str) =
+    ("FF23079A-D99C-47AB-940E-2F4E18F022AB", 2, "Geometry");
 const SKETCH_TEXT_FRAME_LINE_TYPE_GUID: &str = "16DEFC4D-1816-4FB0-8E39-9BDA23954248";
 
 /// Geometry grammar selected by a sketch curve's stable type identity and
@@ -4493,6 +4492,7 @@ const SKETCH_TEXT_FRAME_LINE_TYPE_GUID: &str = "16DEFC4D-1816-4FB0-8E39-9BDA2395
 enum SketchCurveClass {
     Line,
     Circular,
+    Ellipse,
     Nurbs,
     TextFrameLine,
 }
@@ -4508,6 +4508,8 @@ impl SketchCurveClass {
             Some(Self::Line)
         } else if SKETCH_CIRCULAR_TYPES.iter().any(matches) {
             Some(Self::Circular)
+        } else if matches(&SKETCH_ELLIPSE_TYPE) {
+            Some(Self::Ellipse)
         } else if type_guid.eq_ignore_ascii_case(CURRENT_SKETCH_NURBS_TYPE.0)
             && version == CURRENT_SKETCH_NURBS_TYPE.1
             && module == CURRENT_SKETCH_NURBS_TYPE.2
@@ -4625,7 +4627,12 @@ fn decode_sketch_curve_identities_with_frames(
 
         let planar_tail = geometry
             .as_ref()
-            .filter(|geometry| !matches!(geometry, SketchCurveGeometry::Nurbs { .. }))
+            .filter(|geometry| {
+                matches!(
+                    geometry,
+                    SketchCurveGeometry::Line { .. } | SketchCurveGeometry::Arc { .. }
+                )
+            })
             .and_then(|_| planar_curve_tail(payload, geometry_offset));
         if planar_tail.is_some_and(|tail| tail.short) {
             short_tails += 1;
@@ -4652,7 +4659,8 @@ fn decode_sketch_curve_identities_with_frames(
                         .is_some()
                 }),
             Some(SketchCurveGeometry::Arc { .. }) => true,
-            Some(SketchCurveGeometry::Nurbs { .. }) | None => false,
+            Some(SketchCurveGeometry::Ellipse { .. } | SketchCurveGeometry::Nurbs { .. })
+            | None => false,
         };
         let construction = analytic
             .then_some(planar_tail)
@@ -5268,6 +5276,15 @@ fn decode_sketch_curve_geometry(
                 None
             }
         }
+        SketchCurveClass::Ellipse => {
+            if let Some(geometry) = decode_elliptical_arc(geometry_payload, record_at)? {
+                Some((geometry, 133))
+            } else if let Some(referenced) = referenced_analytic_payload(geometry_payload) {
+                decode_elliptical_arc(referenced, record_at)?.map(|geometry| (geometry, 11 + 133))
+            } else {
+                None
+            }
+        }
         SketchCurveClass::Nurbs => {
             let legacy = decode_legacy_sketch_nurbs(geometry_payload, record_at).transpose()?;
             let geometry = match legacy {
@@ -5335,6 +5352,57 @@ fn decode_circular_arc(
     .ok())
 }
 
+/// Read the thirteen f64 values of an elliptical arc: center, major and minor
+/// axis directions, major and minor radii, and start and end parameters.
+fn decode_elliptical_arc(
+    payload: &[u8],
+    record_at: usize,
+) -> Result<Option<SketchCurveGeometry>, CodecError> {
+    let mut values = [0.0; 13];
+    for (ordinal, value) in values.iter_mut().enumerate() {
+        let Some(parsed) = View::f64_le_at(payload, 133 + ordinal * 8) else {
+            return Ok(None);
+        };
+        *value = parsed;
+    }
+    let (
+        Some(center_cm),
+        Some(major_direction),
+        Some(minor_direction),
+        Some(major_radius_cm),
+        Some(minor_radius_cm),
+        Some(start_parameter),
+        Some(end_parameter),
+    ) = (
+        FinitePoint3::new(Point3::new(values[0], values[1], values[2])),
+        UnitVector3::new(Vector3::new(values[3], values[4], values[5])),
+        UnitVector3::new(Vector3::new(values[6], values[7], values[8])),
+        PositiveLength::new(values[9]),
+        PositiveLength::new(values[10]),
+        Angle::new(values[11]),
+        Angle::new(values[12]),
+    )
+    else {
+        return Ok(None);
+    };
+    let center = scale_sketch_point(center_cm, record_at, "ellipse")?;
+    let (Some(major_radius), Some(minor_radius)) = (
+        PositiveLength::new(major_radius_cm.get() * 10.0),
+        PositiveLength::new(minor_radius_cm.get() * 10.0),
+    ) else {
+        return Err(crate::design::text::malformed_design(format_args!(
+            "F3D sketch ellipse at byte {record_at} overflows millimetres"
+        )));
+    };
+    Ok(SketchCurveGeometry::ellipse_from_parts(
+        center,
+        [major_direction, minor_direction],
+        [major_radius, minor_radius],
+        [start_parameter, end_parameter],
+    )
+    .ok())
+}
+
 fn scale_sketch_point(
     point_centimetres: FinitePoint3,
     record_at: usize,
@@ -5361,7 +5429,7 @@ fn unread_geometry_offset(
 ) -> usize {
     let wrapped = matches!(
         class,
-        Some(SketchCurveClass::Line | SketchCurveClass::Circular)
+        Some(SketchCurveClass::Line | SketchCurveClass::Circular | SketchCurveClass::Ellipse)
     ) && payload
         .get(geometry_shift..)
         .and_then(referenced_analytic_payload)

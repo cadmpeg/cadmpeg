@@ -681,6 +681,11 @@ pub(crate) fn patch_sketch_curves(
                     12,
                 )
             }
+            SketchCurveGeometry::Ellipse { .. } => {
+                return Err(CodecError::NotImplemented(
+                    "F3D sketch ellipse edits have no writer".into(),
+                ));
+            }
             SketchCurveGeometry::Nurbs { geometry, .. } => {
                 let knots = geometry.knots();
                 patch_sketch_nurbs(
