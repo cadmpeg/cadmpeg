@@ -42,7 +42,7 @@ fn sampled_fallback_preserves_implicit_outer() {
             .measure(&eval, face)
             .expect("measurement completes");
             assert!(matches!(
-                result.row.area(),
+                result.row.measures.area(),
                 crate::value::Quantity::Unavailable(value)
                     if value.reason() == UnavailableReason::CarrierProceduralUnevaluated
             ));
