@@ -734,8 +734,6 @@ assigns control geometry, continuity, or terminal semantics.
 
 **Need.** We must identify the start and end references, their modes, and the limits to construct the neutral line and its resolved segment.
 
-**Conflict.** The operation label identifies the family, but no admitted object-index or payload lane assigns start, end, or limit roles.
-
 ### OM-60. `RMFastLoad` physical words and active membership
 
 **Question.** Which complete physical word arrays carry active topology membership when the membership-table admission does not select them?
