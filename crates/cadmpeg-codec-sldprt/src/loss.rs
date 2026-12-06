@@ -215,6 +215,8 @@ pub(crate) enum SldprtLossCode {
     FeatureBlendMarkReferencesAssumed,
     /// Sweep path geometry keeps its native reference after an unreadable record.
     FeatureSweepPathRetained,
+    /// Sweep controls remain in the native feature record.
+    FeatureSweepOptionsRetained,
     /// Unframed spatial sweep path lines with an identifier trailer use their
     /// primary-point roster.
     FeatureSweepPathRosterAssumed,
@@ -490,6 +492,10 @@ pub(crate) enum SldprtLossCode {
     AssemblyEmbeddedDocumentsNotTransferred,
     /// An occurrence's exclusion from the bill of materials is not transferred.
     AssemblyBomExclusionNotTransferred,
+    /// A linked assembly keeps its document identity only in native records.
+    AssemblyDocumentLinkNative,
+    /// A linked assembly's document identity is not read.
+    AssemblyDocumentLinkUnread,
     /// Design features whose operation the decoder typed in its own records
     /// state their family without operands.
     DesignFeatureUnresolved,
@@ -721,6 +727,7 @@ impl SldprtLossCode {
             Self::FeatureBlendEdgeGeneratorUnstated => "feature.blend-edge-generator-unstated",
             Self::FeatureBlendMarkReferencesAssumed => "feature.blend-mark-references-assumed",
             Self::FeatureSweepPathRetained => "feature.sweep-path-retained",
+            Self::FeatureSweepOptionsRetained => "feature.sweep-options-retained",
             Self::FeatureSweepPathRosterAssumed => "feature.sweep-path-roster-assumed",
             Self::FeatureSweepPathHeaderAssumed => "feature.sweep-path-header-assumed",
             Self::FeatureSweepMergeAssumed => "feature.sweep-merge-assumed",
@@ -861,6 +868,8 @@ impl SldprtLossCode {
                 "assembly.embedded-documents-not-transferred"
             }
             Self::AssemblyBomExclusionNotTransferred => "assembly.bom-exclusion-not-transferred",
+            Self::AssemblyDocumentLinkNative => "assembly.document-link-native",
+            Self::AssemblyDocumentLinkUnread => "assembly.document-link-unread",
             Self::DesignFeatureUnresolved => "design.feature-unresolved",
             Self::DesignNativeValueOmitted => "design.native-value-omitted",
             Self::DesignDatumUnresolved => "design.datum-unresolved",
@@ -1016,6 +1025,7 @@ impl SldprtLossCode {
             | Self::FeatureInputArchiveWalkStopped
             | Self::FeatureBlendEdgeGeneratorUnstated
             | Self::FeatureBlendMarkReferencesAssumed
+            | Self::FeatureSweepOptionsRetained
             | Self::FeatureSweepPathRetained
             | Self::FeatureSweepPathRosterAssumed
             | Self::FeatureSweepPathHeaderAssumed
@@ -1085,6 +1095,7 @@ impl SldprtLossCode {
             | Self::AssemblyMateFlipAssumed
             | Self::AssemblyVirtualComponentsNotTransferred
             | Self::AssemblyEmbeddedDocumentsNotTransferred
+            | Self::AssemblyDocumentLinkUnread
             | Self::DesignFolderDropped
             | Self::DesignStateNameNative
             | Self::DesignParameterDisplayRounded
@@ -1133,6 +1144,7 @@ impl SldprtLossCode {
             Self::AssemblyComponentsExternal
             | Self::AssemblySuppressedComponentsOmitted
             | Self::AssemblyConfigurationsNotTransferred
+            | Self::AssemblyDocumentLinkNative
             | Self::AssemblyBomExclusionNotTransferred
             | Self::SketchSecondReading
             | Self::SketchDimensionRepeated
@@ -1204,9 +1216,9 @@ impl SldprtLossCode {
             Self::MetadataMassPropertiesNotCompared => LossTaxonomy::AttributesNotTransferred,
             Self::AssemblyComponentsExternal
             | Self::AssemblyVirtualComponentsNotTransferred
-            | Self::AssemblyEmbeddedDocumentsNotTransferred => {
-                LossTaxonomy::AssemblyComponentsExternal
-            }
+            | Self::AssemblyEmbeddedDocumentsNotTransferred
+            | Self::AssemblyDocumentLinkNative
+            | Self::AssemblyDocumentLinkUnread => LossTaxonomy::AssemblyComponentsExternal,
             Self::AssemblyStructureNotTransferred
             | Self::AssemblyMatesNotTransferred
             | Self::AssemblyMateUnread
@@ -1366,6 +1378,7 @@ impl SldprtLossCode {
             | Self::FeatureInputArchiveWalkStopped
             | Self::FeatureBlendEdgeGeneratorUnstated
             | Self::FeatureBlendMarkReferencesAssumed
+            | Self::FeatureSweepOptionsRetained
             | Self::FeatureSweepPathRetained
             | Self::FeatureSweepPathRosterAssumed
             | Self::FeatureSweepPathHeaderAssumed
@@ -1630,6 +1643,7 @@ mod tests {
                 "feature.blend-edge-generator-unstated",
                 "feature.blend-mark-references-assumed",
                 "feature.sweep-path-retained",
+                "feature.sweep-options-retained",
                 "feature.sweep-path-roster-assumed",
                 "feature.sweep-path-header-assumed",
                 "feature.sweep-merge-assumed",
@@ -1738,6 +1752,8 @@ mod tests {
                 "assembly.configurations-not-transferred",
                 "assembly.embedded-documents-not-transferred",
                 "assembly.bom-exclusion-not-transferred",
+                "assembly.document-link-native",
+                "assembly.document-link-unread",
                 "design.feature-unresolved",
                 "design.native-value-omitted",
                 "design.datum-unresolved",

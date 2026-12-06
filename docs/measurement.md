@@ -91,7 +91,6 @@ Codes follow `family.detail` and are stable (never renamed, removed, or recatego
 | `boundary.inversion-unsupported` | unsupported | 3D-only coedge on a carrier without an inverse. |
 | `boundary.not-closed` | input | Consecutive pieces fail to join within max(allowance, sum of edge tolerances). |
 | `boundary.period-mismatch` | input | Loop closing shift is not an integer number of periods. |
-| `boundary.period-unresolved` | input | Loop parameter magnitudes are so large that shifting by one period leaves them unchanged. |
 | `boundary.loop-degenerate` | input | Zero-shift ring loop encloses zero area relative to its size. |
 | `boundary.nesting-invalid` | input | Loops fail to form a valid domain region. |
 | `boundary.region-ambiguous` | input | Document admits two valid regions. |
@@ -105,7 +104,7 @@ Codes follow `family.detail` and are stable (never renamed, removed, or recatego
 | `volume.orientation-conflict` | input | Face sense disagrees with loop winding/witness, or shell volume sign contradicts role. |
 | `volume.orientation-unverified` | unsupported | A declared-orientation face on the body remains unconfirmed. |
 | `volume.closure-flux` | input | Unit-field closure flux exceeds closure tolerance. |
-| `aggregate.member-unavailable` | from member | Sum or union has an unavailable member (`entity` names it). |
+| `aggregate.member-unavailable` | from the member | Sum or union has an unavailable member (`entity` names it). |
 | `sweep.unsupported-carrier` | unsupported | Sweep on an elliptic cone or non-ring torus. |
 | `bbox.interior-unbounded` | unsupported | No interior bound exists for the carrier. |
 | `bbox.nonpositive-weights` | unsupported | NURBS control hull requires positive weights. |
@@ -117,6 +116,7 @@ Codes follow `family.detail` and are stable (never renamed, removed, or recatego
 | `placement.occurrence-chain-broken` | input | `--occurrence` chain fails to reach root uniquely, skips an owner, or cycles. |
 | `placement.occurrence-body-repeated` | placement | Two occurrences in `--occurrence` subtree place the same body. |
 | `placement.occurrence-empty` | undefined | `--occurrence` prototype and subtree list no bodies. |
+| `boundary.period-unresolved` | input | Loop parameter magnitudes are so large that shifting by one period leaves them unchanged. |
 
 ## Caveats
 

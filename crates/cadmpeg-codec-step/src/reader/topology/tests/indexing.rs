@@ -43,7 +43,7 @@ fn cached_void_roots_preserve_the_outer_shell_role() {
             .collect::<std::collections::BTreeMap<_, _>>();
         let key = |id| {
             super::super::root_key(
-                exchange.records().get(&id).expect("authored root"),
+                exchange.records().get(id).expect("authored root"),
                 &exchange,
                 &shells,
             )
