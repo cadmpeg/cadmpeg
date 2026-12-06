@@ -309,6 +309,18 @@ fn polygon_faces(records: &[Record], sides: &BTreeSet<u32>) -> Vec<Option<u32>> 
     }
 }
 
+/// The next-side word an object-linked list reads for a record. A direct-form
+/// record, whose u32 at +84 is a selector that names no side face (§2), has
+/// none, and the list is then read without its object links.
+fn linked_next_side(stated: Option<LineSides>, word: Option<u32>) -> Option<u32> {
+    match stated {
+        Some(LineSides {
+            next_side: None, ..
+        }) => None,
+        _ => word,
+    }
+}
+
 fn linked_polygon_faces(
     records: &[Record],
     sides: &BTreeSet<u32>,
@@ -547,9 +559,12 @@ impl SideGenerators {
             let mut linked_records = records.clone();
             for (record, marker) in linked_records.iter_mut().zip(&stream) {
                 let offset = usize::try_from(marker.offset()).ok()?;
-                record.sides.next_side = Some(View::u32_le_at(
-                    &lane.native_payload,
-                    offset.checked_add(side_words::NEXT_SIDE)?,
+                record.sides.next_side = Some(linked_next_side(
+                    marker.line_sides(),
+                    View::u32_le_at(
+                        &lane.native_payload,
+                        offset.checked_add(side_words::NEXT_SIDE)?,
+                    ),
                 )?);
             }
             let faces = linked_polygon_faces(&linked_records, &sides, &links)?;

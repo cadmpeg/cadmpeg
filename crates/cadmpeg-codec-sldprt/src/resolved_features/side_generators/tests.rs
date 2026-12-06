@@ -510,3 +510,19 @@ fn inline_identity_reuse_leaves_one_end_face_cell() {
         .push(identity(420, Some(0x8150), 3));
     assert!(SurfaceClasses::of(&lane).is_none());
 }
+
+#[test]
+fn a_direct_form_record_gives_an_object_linked_list_no_side_word() {
+    let direct = LineSides {
+        state: 0,
+        next_side: None,
+    };
+    assert_eq!(super::linked_next_side(Some(direct), Some(1)), None);
+    let stated = LineSides {
+        state: 0,
+        next_side: Some(2),
+    };
+    assert_eq!(super::linked_next_side(Some(stated), Some(2)), Some(2));
+    assert_eq!(super::linked_next_side(None, Some(3)), Some(3));
+    assert_eq!(super::linked_next_side(None, None), None);
+}
