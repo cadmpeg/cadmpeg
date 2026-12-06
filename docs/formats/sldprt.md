@@ -1879,6 +1879,8 @@ After the feature-object block and its u32 `0`, a folder class writes these byte
 | `moFavoriteFolder_c` | little-endian u32 `0` and u32 `1` |
 | `moSelectionSetFolder_c` | little-endian u16 `0` and u32 `1` |
 
+`moFeatSurfaceBodyFolder_c` has the same surface-bodies tree role as `moSurfaceBodyFolder_c`.
+
 The references that `moSolidBodyFolder_c` and `moInkMarkupFolder_c` store name the `Config-N` stream's `moEnvFolder_c` object.
 
 A `moFtrFolder_c` feature folder writes, after its u32 `0`, a reference to the folder written before it, eight zero bytes, and little-endian u32 `1`, `1`, `0` and `1`. Most folders then write a reference to their own object, and end there. A folder can instead continue as open item EV-13 describes.
