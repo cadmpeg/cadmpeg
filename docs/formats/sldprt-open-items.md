@@ -549,6 +549,14 @@ Each omitted owner-qualified construction circle can have its own current or ext
 
 **Note.** A complete post-contact path source after a u32 header word supplies the path sketch with `feature.sweep-path-header-assumed`.
 
+### EV-246. Sweep control fields
+
+**Question.** Which fields select guide curves, orientation, twist, thin-wall thickness and end caps for `moSweep_c` and `moSweepCut_c`?
+
+**Known.** The pre-contact general-curve reference selects the section and the post-contact reference selects the path. The path component-reference suffix precedes a 105-byte options record. Its circular-section selector is a u16 at +86, its section word is a u16 at +88, and its diameter is an f64 at +90 in metres. Selector `1` with section word `0` and a positive finite diameter supplies a generated circular section. The other option bytes remain native. The typed sweep retains its section and path and reports `feature.sweep-options-retained` for the control fields.
+
+**Need.** Save boss and cut sweeps with the same section and path. Change one guide curve, orientation mode, twist angle, wall thickness or cap setting per save. Compare the references and options records.
+
 ### DI-29. Composite sweep path identity
 
 **Question.** How do the complete ordered component instances and persistent identifiers select the curves in an earlier feature result?
@@ -1321,6 +1329,14 @@ In the first form, reverse byte `0` gives the right-handed turn about the stored
 
 **Need.** A part with one net blend and a part with one sketch block instance, each saved with the feature suppressed and active, to compare the feature's block with its dimensions. A part of that old form whose tree nodes carry a native class, to give the roles of those nodes.
 
+### EV-47. The number of a chain component
+
+**Question.** What does the little-endian u32 that a `moChainComponent_c` object writes after its pointer to its `moReferenceChain_c` hold?
+
+**Known.** The object is written in place as the target of a `moHistoryCompItemData_c` item of a history folder. Its value is a small integer that differs between the items of one folder. The reader takes it as a number and keeps it.
+
+**Need.** A reader that ties a history component item to its object, and a writer that creates one, have to know the field. Compare it with the identifier of the object the chain names, in a part saved with one in-context reference and again with a second.
+
 ### EV-24. Bytes after the last top-level object
 
 **Question.** What owns the four zero bytes some `ResolvedFeatures` streams write after their last top-level object, and the two zero bytes an in-context part writes after a top-level `moProfileFeature_c` whose sketch plane is written in place?
@@ -1545,6 +1561,14 @@ The other axis-parallel support frames include the frames of those families whos
 
 **Question.** When the patch of an edited part and its synthesis without the SolidWorks history both refuse the document, which of its edits can the writer write into the stored part, and which edits must it keep as stored?
 
-**Known.** The decoder stamps one codec digest over each kind of record: the neutral features (`sldprt_neutral_feature_local_sha256`), the neutral parameters (`sldprt_neutral_parameter_local_sha256`), the neutral configurations (`sldprt_neutral_configuration_local_sha256`), the native feature-history records (`sldprt_native_history_sha256`) and the native parameter entries (`sldprt_native_parameter_sha256`). A moved digest isolates the kind of record that the edit changes. The retained source image, decoded again, isolates each changed record by its id. The patch writes each edit into the record of its feature and refuses the document as a whole. The refusal names a record for some edits and names no record for others. When both paths refuse, the writer writes the stored part and charges one `export:edit.dropped` loss per arena, which names each record that the document adds, removes or edits.
+**Known.** The retained source image, decoded again, isolates each changed record by its id. The patch writes each edit into the record of its feature and refuses the document as a whole. The refusal names a record for some edits and names no record for others. When both paths refuse, the writer writes the stored part and charges one `export:edit.dropped` loss per arena, which names each record that the document adds, removes or edits.
 
 **Need.** For each edit kind that the patch refuses, a write of the decoded source with that edit only and every other edit restored to its stored state, which shows whether the patch writes the other edits. A refusal that names the record which causes it lets the writer restore that record and write the rest.
+
+### EV-190. Linked sub-assembly storage
+
+**Question.** Which neutral storage form can retain the link to an unread sub-assembly and the child instances recorded by its parent?
+
+**Known.** The component instance tree joins `swModel/swFileRef` to `swFile/id`. `swFile/swPath` holds the document path and `swModel/swConfigurationName` holds its configuration. The model can own `swReference` children. The decoder retains the link in `native.sldprt/assembly_links`, keyed by product definition identity (`sldprt.md` §11.1). Neutral `Embedded` storage retains the child occurrences. One `assembly.document-link-native` loss reports the storage gap for all linked definitions. A sub-assembly without a readable path gets one `assembly.document-link-unread` loss. The root model and virtual component models get no link. Neutral `External` storage forbids child occurrences.
+
+**Need.** Save an assembly with two instances of a linked sub-assembly in different configurations. Change one configuration and compare the model links and child references. Define neutral storage that retains both without stating that the linked document was read.

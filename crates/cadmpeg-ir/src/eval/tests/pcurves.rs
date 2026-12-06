@@ -266,6 +266,7 @@ fn transformed_pcurves_apply_the_map_to_all_differential_orders() {
             &super::super::decode::Scratch::new(ctx),
             &geometry,
             crate::scalar::FiniteReal::TWO,
+            crate::eval::PcurveOrder::Differential,
         )
         .expect("transformed pcurve differential");
         assert_eq!(
@@ -643,4 +644,153 @@ fn deeply_nested_pcurves_evaluate_on_a_small_stack_and_keep_the_depth_limit() {
         .unwrap()
         .join()
         .unwrap();
+}
+
+/// A NURBS pcurve reached through trims, evaluated for its point alone under
+/// an admission without a work slice, states the point, failure and refusal
+/// that its full evaluation states.
+#[test]
+fn a_nurbs_pcurve_point_alone_is_the_full_evaluations_point() {
+    use crate::eval::admission::EvaluationAdmission;
+    use crate::geometry::pcurve::{PcurveNurbs, TrimmedPcurve};
+    use crate::units::FinitePoint2;
+    use cadmpeg_core::decode::DecodePolicy;
+
+    let nurbs = |degree, knots: Vec<f64>, points: Vec<Point2>, weights: Option<Vec<f64>>| {
+        PcurveNurbs::from_lanes(degree, knots, points, weights, false)
+            .ok()
+            .map(|nurbs| PcurveGeometry::Nurbs { nurbs })
+    };
+    let half = f64::MAX * 0.5;
+    let bases = [
+        nurbs(
+            3,
+            vec![0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0],
+            vec![
+                Point2::new(0.0, 0.0),
+                Point2::new(0.3, 1.0),
+                Point2::new(0.6, -1.0),
+                Point2::new(0.9, 2.0),
+                Point2::new(1.0, 0.0),
+            ],
+            None,
+        ),
+        nurbs(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            vec![
+                Point2::new(1.0, 0.0),
+                Point2::new(1.0, 1.0),
+                Point2::new(0.0, 1.0),
+            ],
+            Some(vec![1.0, std::f64::consts::FRAC_1_SQRT_2, 1.0]),
+        ),
+        // Finite points whose derivatives leave the finite range.
+        nurbs(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            vec![
+                Point2::new(half, 0.0),
+                Point2::new(-half, half),
+                Point2::new(half, -half),
+            ],
+            None,
+        ),
+        // Points that leave the finite range.
+        nurbs(
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![
+                Point2::new(f64::MAX, f64::MAX),
+                Point2::new(f64::MAX, -f64::MAX),
+            ],
+            Some(vec![1.0, 1e-300]),
+        ),
+    ];
+    let trimmed = |basis: PcurveGeometry| {
+        PcurveGeometry::Trimmed(TrimmedPcurve::try_new([0.0, 1.0], true, Box::new(basis)).unwrap())
+    };
+    let carriers: Vec<_> = bases
+        .into_iter()
+        .flatten()
+        .flat_map(|basis| {
+            [
+                basis.clone(),
+                trimmed(basis.clone()),
+                trimmed(trimmed(basis)),
+            ]
+        })
+        .collect();
+    assert_eq!(carriers.len(), 12);
+    let full = |admission: EvaluationAdmission<'_, '_>, geometry: &PcurveGeometry, t: f64| {
+        let scratch = super::super::decode::Scratch::new(admission);
+        let result = crate::scalar::FiniteReal::new(t)
+            .ok_or(EvaluationFailure::NoValue)
+            .and_then(|t| {
+                let evaluated = pcurve_uv_differential(
+                    &scratch,
+                    geometry,
+                    t,
+                    crate::eval::PcurveOrder::Differential,
+                )
+                .ok_or(EvaluationFailure::NoValue)?;
+                if let Some(refusal) = evaluated.refusal {
+                    return Err(refusal.into());
+                }
+                evaluated.point.map_err(EvaluationFailure::NonFinite)
+            });
+        scratch.settle(result)
+    };
+    let bits = |result: Result<FinitePoint2, EvaluationFailure<Point2>>| match result {
+        Ok(point) => format!(
+            "ok {:x} {:x}",
+            point.get().u.to_bits(),
+            point.get().v.to_bits()
+        ),
+        Err(EvaluationFailure::NonFinite(point)) => {
+            format!("reached {:x} {:x}", point.u.to_bits(), point.v.to_bits())
+        }
+        Err(failure) => format!("{failure:?}"),
+    };
+    let depths = [None, Some(0), Some(1), Some(2)];
+    for geometry in &carriers {
+        for t in [-1.0, 0.0, 0.1, 0.5, 0.9, 1.0, 2.0, 1e300, f64::NAN] {
+            assert_eq!(
+                bits(crate::eval::decode::pcurve_uv(
+                    EvaluationAdmission::Standard,
+                    geometry,
+                    t
+                )),
+                bits(full(EvaluationAdmission::Standard, geometry, t)),
+                "{geometry:?} at {t}"
+            );
+            for depth in depths {
+                let mut policy = DecodePolicy::service();
+                if let Some(depth) = depth {
+                    policy.limits.max_recursion_depth = depth;
+                }
+                let evaluate = |point_only: bool| {
+                    crate::eval::test_support::with_policy(policy, |ctx| {
+                        let admissions = [
+                            EvaluationAdmission::Decode(ctx),
+                            EvaluationAdmission::Write(ctx),
+                        ];
+                        admissions.map(|admission| {
+                            let result = if point_only {
+                                crate::eval::decode::pcurve_uv(admission, geometry, t)
+                            } else {
+                                full(admission, geometry, t)
+                            };
+                            (bits(result), ctx.resource_refusal())
+                        })
+                    })
+                };
+                assert_eq!(
+                    evaluate(true),
+                    evaluate(false),
+                    "{geometry:?} at {t}, depth {depth:?}"
+                );
+            }
+        }
+    }
 }
