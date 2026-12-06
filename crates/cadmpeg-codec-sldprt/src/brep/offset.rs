@@ -138,6 +138,8 @@ pub(super) fn from_nodes_of<N: NodeFields>(
     body_offset: usize,
 ) -> Option<HashMap<u32, OffsetCarrier>> {
     let mut out = HashMap::new();
+    // The first node of each index, and whether another node repeats it.
+    let mut by_index: Option<HashMap<u32, (usize, bool)>> = None;
     for node in nodes.iter().filter(|node| node.kind() == OFFSET_SURF) {
         let sense = node.char("sense")?;
         let sensed = matches!(sense, b'+' | b'-');
@@ -154,12 +156,21 @@ pub(super) fn from_nodes_of<N: NodeFields>(
         let Some(finite) = FiniteReal::new(distance).filter(|_| admitted) else {
             continue;
         };
-        let mut supports = nodes
-            .iter()
-            .filter(|candidate| candidate.index() == support);
-        let positive_support = sense == b'+'
-            && supports.next().and_then(|support| support.char("sense")) == Some(b'+')
-            && supports.next().is_none();
+        let positive_support = sense == b'+' && {
+            let by_index = by_index.get_or_insert_with(|| {
+                let mut by_index = HashMap::with_capacity(nodes.len());
+                for (position, candidate) in nodes.iter().enumerate() {
+                    by_index
+                        .entry(candidate.index())
+                        .and_modify(|(_, repeated): &mut (usize, bool)| *repeated = true)
+                        .or_insert((position, false));
+                }
+                by_index
+            });
+            by_index.get(&support).is_some_and(|&(position, repeated)| {
+                !repeated && nodes[position].char("sense") == Some(b'+')
+            })
+        };
         let carrier = OffsetCarrier {
             support,
             distance: finite,
