@@ -92,6 +92,7 @@ pub(crate) enum EntryContent {
     ExternalReferences,
     SaveToggleInfo,
     PreviewImage,
+    ModelViewImage,
     MaterialTexture,
     Arrangements,
     PartAttributes,
@@ -111,7 +112,7 @@ impl EntryContent {
             Self::DisplayJt => ContainerRole::DisplayJt,
             Self::ExternalReferences => ContainerRole::ExternalReferences,
             Self::SaveToggleInfo => ContainerRole::SaveToggleInfo,
-            Self::PreviewImage => ContainerRole::PreviewImage,
+            Self::PreviewImage | Self::ModelViewImage => ContainerRole::PreviewImage,
             Self::MaterialTexture => ContainerRole::MaterialTexture,
             Self::Arrangements => ContainerRole::Arrangements,
             Self::PartAttributes => ContainerRole::PartAttributes,
@@ -160,10 +161,17 @@ impl DirEntry {
                 "/Root/qafmetadata" => EntryContent::AssetCatalog,
                 name if name.ends_with("/ExternalReferences") => EntryContent::ExternalReferences,
                 name if name.starts_with("/Root/materialsTif/") => EntryContent::MaterialTexture,
+                name if model_view_name(name).is_some() => EntryContent::ModelViewImage,
                 _ => EntryContent::NamedOpaqueStream,
             },
         }
     }
+}
+
+/// The view name of a `/Root/images/model_views/<view>` stream path.
+pub(crate) fn model_view_name(path: &str) -> Option<&str> {
+    path.strip_prefix("/Root/images/model_views/")
+        .filter(|view| !view.is_empty() && !view.contains('/'))
 }
 
 /// One 12-byte row in the canonical `UG_PART` segment index.

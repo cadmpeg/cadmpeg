@@ -137,6 +137,62 @@ fn decode_exposes_strict_nx_jpeg_preview_metadata() {
 }
 
 #[test]
+fn decode_transfers_each_valid_model_view_jpeg_as_a_named_asset() {
+    let view = [
+        0xff, 0xd8, 0xff, 0xe0, 0x00, 0x04, 0x00, 0x00, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 0xb9,
+        0x00, 0xf7, 0x03, 0x01, 0x11, 0x00, 0x02, 0x11, 0x00, 0x03, 0x11, 0x00, 0xff, 0xd9,
+    ];
+    let mut malformed = view;
+    malformed[10..12].copy_from_slice(&16u16.to_be_bytes());
+    let file = prt_with_named_payloads(&[
+        ("/Root/UG_PART/UG_PART", zlib_compress(&partition_stream())),
+        ("/Root/images/model_views/Front", view.to_vec()),
+        ("/Root/images/model_views/MBD_A", malformed.to_vec()),
+    ]);
+    let container_only_file = file.clone();
+    let result = NxCodec
+        .decode(&mut Cursor::new(file), &DecodeOptions::default())
+        .unwrap();
+    let [asset] = result.ir().model.assets.as_slice() else {
+        panic!("one model-view asset: {:?}", result.ir().model.assets);
+    };
+    assert_eq!(asset.id.as_str(), "nx:container:jpeg-model-view#0:asset");
+    assert_eq!(
+        asset
+            .name
+            .as_ref()
+            .map(cadmpeg_core::text::NonBlankString::as_str),
+        Some("Front.jpg")
+    );
+    assert_eq!(
+        asset
+            .media_type
+            .as_ref()
+            .map(cadmpeg_core::text::NonBlankString::as_str),
+        Some("image/jpeg")
+    );
+    assert!(matches!(
+        &asset.content,
+        cadmpeg_ir::assets::AssetContent::Embedded { data } if data == &cadmpeg_ir::assets::AssetData::new(view.to_vec()).unwrap()
+    ));
+    let unknowns = result.ir().native_unknowns("nx").unwrap();
+    assert!(unknowns
+        .iter()
+        .any(|unknown| unknown.id.as_str() == "nx:container:jpeg-model-view#1"));
+
+    let container_only_result = NxCodec
+        .decode(
+            &mut Cursor::new(container_only_file),
+            &DecodeOptions {
+                depth: cadmpeg_core::decode::DecodeDepth::Container,
+                ..DecodeOptions::default()
+            },
+        )
+        .unwrap();
+    assert!(container_only_result.ir().model.assets.is_empty());
+}
+
+#[test]
 fn decode_rejects_repeated_nx_arrangement_terminators_atomically() {
     let mut arrangements =
         br#"<Arrangements><Arrangement Default="YES" Name="Model"/></Arrangements>"#.to_vec();

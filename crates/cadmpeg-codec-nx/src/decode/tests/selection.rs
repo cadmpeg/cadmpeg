@@ -877,6 +877,37 @@ fn decode_refuses_jpeg_preview_asset_copy_when_retained_budget_is_exhausted() {
 }
 
 #[test]
+fn decode_refuses_model_view_asset_copy_when_retained_budget_is_exhausted() {
+    use cadmpeg_core::decode::ResourceDimension;
+
+    let preview = [
+        0xff, 0xd8, 0xff, 0xe0, 0x00, 0x04, 0x00, 0x00, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 0xb9,
+        0x00, 0xf7, 0x03, 0x01, 0x11, 0x00, 0x02, 0x11, 0x00, 0x03, 0x11, 0x00, 0xff, 0xd9,
+    ];
+    let file = prt_with_named_payloads(&[("/Root/images/model_views/Front", preview.to_vec())]);
+    let error = cadmpeg_test_support::refusal::resource_limit_at(
+        ResourceDimension::RetainedBytes,
+        "retain NX JPEG model-view asset",
+        |cap| {
+            let mut options = DecodeOptions::default();
+            options.policy.limits.max_retained_bytes = cap;
+            NxCodec
+                .decode(&mut Cursor::new(&file), &options)
+                .map_err(|error| match error {
+                    cadmpeg_ir::DecodeFailure::Codec(error) => error,
+                    error => panic!("unexpected decode refusal: {error}"),
+                })
+        },
+    );
+    assert!(matches!(
+        error,
+        cadmpeg_core::CodecError::ResourceLimit(limit)
+            if limit.dimension == ResourceDimension::RetainedBytes
+                && limit.operation == "retain NX JPEG model-view asset"
+    ));
+}
+
+#[test]
 fn decode_refuses_indexed_object_model_record_copy_when_retained_budget_is_exhausted() {
     use cadmpeg_core::decode::ResourceDimension;
 
@@ -1097,6 +1128,8 @@ fn inspect_classifies_named_container_streams() {
         ("/Root/UG_PART/LastSavedToggleInfoStream", vec![6]),
         ("/Root/images/preview", vec![7]),
         ("/Root/materialsTif/Steel", vec![8]),
+        ("/Root/images/model_views/Front", vec![13]),
+        ("/Root/images/model_views/a/b", vec![14]),
         ("/Root/part/arrangements", vec![9]),
         ("/Root/part/attrs", vec![10]),
         ("/Root/qafmetadata", vec![11]),
@@ -1123,6 +1156,8 @@ fn inspect_classifies_named_container_streams() {
         "save-toggle-info"
     );
     assert_eq!(roles["/Root/images/preview"], "preview-image");
+    assert_eq!(roles["/Root/images/model_views/Front"], "preview-image");
+    assert_eq!(roles["/Root/images/model_views/a/b"], "named-opaque-stream");
     assert_eq!(roles["/Root/materialsTif/Steel"], "material-texture");
     assert_eq!(roles["/Root/part/arrangements"], "arrangements");
     assert_eq!(roles["/Root/part/attrs"], "part-attributes");
