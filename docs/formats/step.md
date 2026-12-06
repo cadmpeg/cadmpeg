@@ -1953,6 +1953,19 @@ mapped representation of the body's `REPRESENTATION_MAP`, so no empty
 body-local representation is written, and the body's `MAPPED_ITEM` is an item
 of the product's shape representation.
 
+The reader states the name of a representation item that is a free curve,
+surface or point, not one that topology owns, as the carrier's `name` source
+attribute. The writer writes a free curve, surface or point as a member of
+the one `GEOMETRIC_SET` or `GEOMETRIC_CURVE_SET` of free geometry. That
+member, the carrier or the trim around it, takes as its name the value of
+the carrier's `name` attribute when the carrier has exactly one, of the
+carrier in its definition's current geometry, and it holds one non-empty
+string. A `CARTESIAN_POINT` that an instance written before it already uses
+stays unnamed, and the named member is a copy of it. A carrier without such
+an attribute keeps the empty name. Each other source attribute, among them
+the name of a carrier that the writer does not write as a member, is counted
+in `attribute.source-record-not-written`.
+
 CADIR decision: a `CURVE_BOUNDED_SURFACE` member has one ring loop for each
 boundary composite curve and one edge for each composite segment. A trimmed
 segment curve bounds its edge on `[0, span]`, a B-spline segment on its knot
