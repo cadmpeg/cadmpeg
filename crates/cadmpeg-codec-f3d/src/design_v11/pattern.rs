@@ -14,6 +14,7 @@ use cadmpeg_ir::design::ops::shared::{
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions, SymmetricMeasure};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterOwner, ParameterValue};
+use cadmpeg_ir::design::selection::{PickTarget, PrincipalEntity};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{FiniteReal, Length};
@@ -349,6 +350,31 @@ fn active(stored: &DesignRectangularPatternConstruction) -> [bool; 2] {
     .map(|(count, extent)| count > 1 && extent != 0.0)
 }
 
+/// The origin axis that the selection of a kind-`8` direction `record` names,
+/// where the displacement of the record lies along that axis.
+fn origin_axis(
+    record: &DesignRectangularPatternDirection,
+    source: &Source<'_>,
+) -> Option<PrincipalEntity> {
+    let axis = source
+        .read
+        .origin_axis(source.scope, record.selection_identity?.value)?;
+    let displacement = record.displacement.map(FiniteReal::get);
+    let along = displacement.get(axis).is_some_and(|value| *value != 0.0)
+        && (0..3).all(|lane| lane == axis || displacement[lane] == 0.0);
+    (record.selection_kind == 8 && along)
+        .then(|| {
+            [
+                PrincipalEntity::XAxis,
+                PrincipalEntity::YAxis,
+                PrincipalEntity::ZAxis,
+            ]
+            .get(axis)
+            .copied()
+        })
+        .flatten()
+}
+
 fn run(
     stored: &DesignRectangularPatternConstruction,
     axis: usize,
@@ -377,7 +403,18 @@ fn run(
             Dimension::Parameter(parameter.id.clone())
         });
     let selection = match record {
-        Some(record) => Some(source.records([record.selection_record_index], "a direction")),
+        Some(record) => {
+            let mut pick = source
+                .read
+                .pick(source.scope, record.selection_record_index);
+            if let Some(entity) = origin_axis(record, source) {
+                pick.target = PickTarget::Principal {
+                    entity,
+                    container: None,
+                };
+            }
+            Some(source.selection(vec![pick], "a direction"))
+        }
         None if active(stored)[axis] && direction.is_none() => Some(source.unread("a direction")),
         None if direction.is_none() => Some(super::selections::unread()),
         None => None,

@@ -20,6 +20,7 @@ use crate::records::feature::patterns::DesignRectangularPatternConstruction;
 use crate::records::feature::patterns::DesignRectangularPatternInstances;
 use crate::records::feature::patterns::RectangularPatternSearchCap;
 use crate::records::feature::scope::DesignParameterScope;
+use crate::records::identity::Located;
 use crate::records::parameters::DesignParameterOwner;
 use cadmpeg_core::decode::{bounded_len, View, WorkBudget};
 use cadmpeg_core::CodecError;
@@ -211,11 +212,47 @@ fn exact_rectangular_pattern_directions(
                 *selection_record_index,
                 scope.record_index,
             ) {
-                directions.push(direction);
+                directions.push(patterns::DesignRectangularPatternDirection {
+                    selection_identity: selection_identity(bytes, records, *selection_record_index),
+                    ..direction
+                });
             }
         }
     }
     directions
+}
+
+/// The entity identity that the tracked entity identity of the direction
+/// selection at `record` stores.
+fn selection_identity(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    record: u32,
+) -> Option<Located<u64>> {
+    use crate::layout::rectangular_pattern_direction_selection as selection;
+    use crate::layout::tracked_entity_identity as tracked;
+
+    let mut frames = records.frames(record);
+    let (start, _) = frames.next()?;
+    if frames.next().is_some()
+        || bytes.get(start + selection::ZERO_RUN_10..start + selection::TRACKED_IDENTITY_REFERENCE)
+            != Some(&[0; 10])
+    {
+        return None;
+    }
+    let target = marked_record_reference(bytes, start + selection::TRACKED_IDENTITY_REFERENCE)?;
+    let [at] = records.offsets(target) else {
+        return None;
+    };
+    if records.next_offset(at + 1) != at.checked_add(tracked::LEN)
+        || bytes.get(at + tracked::ZERO_RUN_10..at + tracked::IDENTITY) != Some(&[0; 10])
+    {
+        return None;
+    }
+    Some(Located {
+        value: View::u64_le_at(bytes, at + tracked::IDENTITY)?,
+        offset: u64::try_from(at + tracked::IDENTITY).ok()?,
+    })
 }
 
 fn exact_rectangular_pattern_direction(
@@ -361,6 +398,7 @@ fn exact_pattern_direction_frame(
         origin_offset: u64::try_from(start.checked_add(frame::ORIGIN)?).ok()?,
         displacement: finite_reals_at(bytes, start + frame::DISPLACEMENT)?,
         displacement_offset: u64::try_from(start.checked_add(frame::DISPLACEMENT)?).ok()?,
+        selection_identity: None,
     };
     direction.direction().is_some().then_some(direction)
 }

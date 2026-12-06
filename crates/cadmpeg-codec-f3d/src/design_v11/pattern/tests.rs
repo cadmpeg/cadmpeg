@@ -22,6 +22,17 @@ fn scope(
     distance_type: u32,
     symmetric: bool,
 ) -> DesignParameterScope {
+    scope_with(counts, distances, distance_type, symmetric, |_, _| {})
+}
+
+/// `scope`, with `edit` applied to the direction record of each active axis.
+fn scope_with(
+    counts: [u32; 2],
+    distances: [f64; 2],
+    distance_type: u32,
+    symmetric: bool,
+    edit: impl Fn(usize, &mut DesignRectangularPatternDirection),
+) -> DesignParameterScope {
     let directions = counts
         .into_iter()
         .zip(distances)
@@ -40,6 +51,12 @@ fn scope(
                 [0.0, 1.0, 0.0]
             }),
             displacement_offset: 49,
+            selection_identity: None,
+        })
+        .enumerate()
+        .map(|(axis, mut direction)| {
+            edit(axis, &mut direction);
+            direction
         })
         .collect();
     let construction =
@@ -319,6 +336,64 @@ fn two_directions_keep_their_source_spans_and_resolved_axes() {
     );
     assert_eq!(names(reference(&first.direction.inputs[0])), [23]);
     assert_eq!(names(reference(&second.direction.inputs[0])), [33]);
+}
+
+/// The direction pick targets of a pattern whose two direction records have
+/// selection kind `kind` and name `identities`, in a stream whose origin axes
+/// are the identities 40, 41, and 42, and whether the layout is native.
+fn direction_targets(identities: [Option<u64>; 2], kind: u32) -> ([PickTarget; 2], bool) {
+    use crate::design_v11::body::tests::picks;
+    use crate::records::identity::Located;
+    use crate::test_support::origin_types::{component_row, origin_design_types};
+    let scope = scope_with([3, 2], [1.5, -1.0], 8, false, |axis, direction| {
+        direction.selection_kind = kind;
+        direction.selection_identity = identities[axis].map(|value| Located { value, offset: 0 });
+    });
+    let mut document = document(scope);
+    document.records.design_types = origin_design_types("f3d:Design/MetaStream.dat", 40);
+    document
+        .records
+        .design_types
+        .push(component_row("f3d:Design/MetaStream.dat", [1]));
+    let stated = document.stated();
+    let (first, second) = linear(&stated.operation);
+    let target = |run: &LinearRun| picks(reference(&run.direction.inputs[0]))[0].target.clone();
+    ([target(first), target(second)], stated.native("layout"))
+}
+
+#[test]
+fn a_direction_selection_that_names_an_origin_axis_picks_that_axis() {
+    let axis = |entity| PickTarget::Principal {
+        entity,
+        container: None,
+    };
+    let native = || PickTarget::Native { within: None };
+    assert_eq!(
+        direction_targets([Some(40), Some(41)], 8),
+        (
+            [axis(PrincipalEntity::XAxis), axis(PrincipalEntity::YAxis)],
+            false
+        )
+    );
+    assert_eq!(
+        direction_targets([None, None], 8),
+        ([native(), native()], true)
+    );
+    // The Z axis does not lie along the X displacement, and the XY plane is no axis.
+    assert_eq!(
+        direction_targets([Some(42), Some(43)], 8).0,
+        [native(), native()]
+    );
+    // Identity 39 is no origin entity.
+    assert_eq!(
+        direction_targets([Some(39), Some(41)], 8).0,
+        [native(), axis(PrincipalEntity::YAxis)]
+    );
+    // What selection kind 16 selects is open (DR-95).
+    assert_eq!(
+        direction_targets([Some(40), Some(41)], 16).0,
+        [native(), native()]
+    );
 }
 
 #[test]
