@@ -51,8 +51,8 @@ pub(super) struct Lookahead<'a> {
     plans: Vec<ParallelStepPlan<'a>>,
     workers: usize,
     /// The record count of one batch: as many workers as there are, each
-    /// with the largest plan.
-    batch_records: usize,
+    /// with the largest plan. `None` places no limit.
+    batch_records: Option<usize>,
     /// Steps the serial walk has entered.
     entered: usize,
     /// The first plan that no batch has decoded.
@@ -73,7 +73,7 @@ impl<'a> Lookahead<'a> {
         Self {
             plans,
             workers,
-            batch_records: largest.saturating_mul(workers),
+            batch_records: largest.checked_mul(workers),
             entered: 0,
             next: 0,
             inputs: None,
@@ -120,13 +120,16 @@ impl<'a> Lookahead<'a> {
     /// repeats it.
     fn decode_batch(&mut self, ctx: &DecodeContext<'_>, first: usize, inputs: &DecodeInputs<'_>) {
         let mut end = first;
-        let mut batch = 0_usize;
+        let mut batch = Some(0_usize);
         while let Some(plan) = self.plans.get(end) {
-            let cost = plan.work_cost();
-            if end > first && batch.saturating_add(cost) > self.batch_records {
+            let next = batch.and_then(|batch| batch.checked_add(plan.work_cost()));
+            let over = self
+                .batch_records
+                .is_some_and(|limit| next.is_none_or(|next| next > limit));
+            if end > first && over {
                 break;
             }
-            batch = batch.saturating_add(cost);
+            batch = next;
             end += 1;
         }
         self.next = end;
