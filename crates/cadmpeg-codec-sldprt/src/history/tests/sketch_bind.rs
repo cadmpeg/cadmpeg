@@ -21,6 +21,8 @@ use crate::test_support::parasolid::parasolid_with_body;
 use crate::test_support::parasolid::triangle_body;
 use crate::SldprtCodec;
 
+const EPS_COORD: f64 = 1.0e-12;
+
 #[test]
 fn decode_projects_nested_feature_input_profile_as_a_sketch() {
     use cadmpeg_ir::design::ops::sketch::{
@@ -83,7 +85,7 @@ fn decode_projects_nested_feature_input_profile_as_a_sketch() {
         .map(cadmpeg_ir::ids::Identity::as_str)
         .is_some_and(|native| native.starts_with("sldprt:feature-input:resolved-features#")));
     let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir(), Vec::new()).expect("validate the neutral model");
+        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:?}", validation.findings);
 }
 
@@ -486,7 +488,7 @@ fn decode_binds_unique_sketch_history_to_profile_consumers() {
             if matches!(&pick.target, PickTarget::Sketch(id) if id == &sketch.id))))
     );
     let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir(), Vec::new()).expect("validate the neutral model");
+        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:?}", validation.findings);
     let mut written = Vec::new();
     crate::test_support::plan_inherited_write(
@@ -512,9 +514,9 @@ fn matching_numbered_sketch_alias_binds_the_base_geometry() {
 
     use crate::design_read::nodes::{Node, Profile, Role};
     use crate::design_read::sketches::Sketch;
-    use cadmpeg_ir::features::FeatureId;
+    use cadmpeg_ir::design::ids::FeatureId;
+    use cadmpeg_ir::design::ids::SketchId;
     use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::sketches::SketchId;
 
     let sketch_id = SketchId::mint("synthetic:test:id#sketch").unwrap();
     let sketch = Sketch {
@@ -529,7 +531,7 @@ fn matching_numbered_sketch_alias_binds_the_base_geometry() {
         .unwrap(),
         profiles: crate::design_read::sketches::SketchProfiles::try_from(vec![vec![
             crate::design_read::sketches::SketchEntityUse {
-                entity: cadmpeg_ir::sketches::SketchEntityId::mint(
+                entity: cadmpeg_ir::design::ids::SketchEntityId::mint(
                     "synthetic:test:id#sketch:entity",
                 )
                 .unwrap(),
@@ -666,7 +668,7 @@ fn decode_binds_multiple_sketch_history_nodes_by_exact_name() {
     assert_ne!(profile, path);
     assert!(bound.contains(&profile) && bound.contains(&path));
     let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir(), Vec::new()).expect("validate the neutral model");
+        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:?}", validation.findings);
 }
 
@@ -757,8 +759,8 @@ fn decode_projects_full_ellipse_sketch_geometry() {
             &entity.definition,
             EntityDefinition::Free(PlanarCurve::Ellipse { center, major, radii, range: None })
                 if center.get() == cadmpeg_ir::math::Point2::new(0.0, 0.0)
-                    && major.get()[0].abs() < 1.0e-12
-                    && (major.get()[1] - 1.0).abs() < 1.0e-12
+                    && major.get()[0].abs() < EPS_COORD
+                    && (major.get()[1] - 1.0).abs() < EPS_COORD
                     && radii[0].get() == 2000.0 && radii[1].get() == 1000.0
         )));
 }

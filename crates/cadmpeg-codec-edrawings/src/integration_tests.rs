@@ -142,7 +142,7 @@ fn decode_classifies_the_package_and_gives_up_a_stream_with_an_unknown_opcode() 
     );
     assert!(result.ir().geometry.bodies.is_empty());
 
-    let report = cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).unwrap();
+    let report = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
     assert!(report.is_ok(), "{report:?}");
 
     let mut options = DecodeOptions::default();

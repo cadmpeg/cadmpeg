@@ -77,7 +77,7 @@ fn transfers_ordered_part_boolean_operands_and_infers_dependencies() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap()
     };
     for (name, op, target, tools) in [
@@ -140,7 +140,7 @@ pub(crate) fn transfers_partdesign_boolean_base_and_group_rules() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap()
     };
     for (name, op, target, tools) in [
@@ -224,7 +224,7 @@ fn distinguishes_absent_and_malformed_partdesign_boolean_type() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some("Boolean"))
+            .find(|feature| crate::test_support::of_object(feature, "Boolean"))
             .expect("Boolean feature")
             .definition
             .operation;
@@ -337,7 +337,7 @@ pub(crate) fn transfers_uniform_irregular_and_two_axis_patterns() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap()
     };
     assert!(matches!(
@@ -499,7 +499,7 @@ fn distinguishes_absent_and_malformed_pattern_modes() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap();
         let Operation::Pattern(pattern) = &feature.definition.operation else {
             panic!("{name}")
@@ -554,7 +554,7 @@ fn distinguishes_absent_and_malformed_pattern_modes() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(owner))
+            .find(|feature| crate::test_support::of_object(feature, owner))
             .unwrap();
         let parameter = absent
             .ir()
@@ -627,7 +627,7 @@ fn distinguishes_absent_and_malformed_pattern_modes() {
                 .design
                 .features
                 .iter()
-                .find(|feature| feature.name.as_deref() == Some(target))
+                .find(|feature| crate::test_support::of_object(feature, target))
                 .unwrap()
                 .definition
                 .operation;
@@ -862,7 +862,7 @@ fn distinguishes_absent_and_malformed_pattern_occurrence_and_reversal_carriers()
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap();
         assert!(
             matches!(&feature.definition.operation, cadmpeg_ir::design::feature::FeatureOperation::Native { kind: actual, .. } if actual.as_str() == format!("fcstd:{kind}"))
@@ -883,7 +883,7 @@ fn distinguishes_absent_and_malformed_pattern_occurrence_and_reversal_carriers()
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap();
         let cadmpeg_ir::design::feature::FeatureOperation::Pattern(pattern) =
             &feature.definition.operation
@@ -1245,7 +1245,7 @@ fn resolves_datum_references_for_polar_and_mirror_patterns() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap();
         let Operation::Pattern(pattern) = &feature.definition.operation else {
             panic!("{name}")
@@ -1298,12 +1298,7 @@ fn resolves_datum_references_for_polar_and_mirror_patterns() {
                 .iter()
                 .flatten()
                 .any(|link| link.subelements() == ["Face1"])));
-    assert_eq!(
-        non_placement_losses(result.report()),
-        vec![&crate::loss::FreecadLossCode::FeatureBodyNameNotStated.note(
-            "Body fcstd:design:feature#Body is named \"Body\"; its design container has no name."
-        )]
-    );
+    assert!(non_placement_losses(result.report()).is_empty());
 }
 
 #[test]
@@ -1356,7 +1351,7 @@ fn rejects_ambiguous_axis_and_plane_reference_carriers() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap()
     };
     for name in ["MultipleTargets", "MultipleSelectors"] {
@@ -1406,11 +1401,12 @@ fn transfers_progressive_scale_and_ordered_multi_transform_stages() {
 </Objects>
 <ObjectData Count="4">
  <Object name="Seed"><Properties Count="3"><Property name="Length" type="App::PropertyLength"><Float value="1"/></Property><Property name="Width" type="App::PropertyLength"><Float value="1"/></Property><Property name="Height" type="App::PropertyLength"><Float value="1"/></Property></Properties></Object>
- <Object name="Linear"><Properties Count="5">
+ <Object name="Linear"><Properties Count="6">
   <Property name="Originals" type="App::PropertyLinkList"><LinkList count="0"/></Property>
   <Property name="Direction" type="App::PropertyVector"><PropertyVector valueX="1" valueY="0" valueZ="0"/></Property>
   <Property name="Mode" type="App::PropertyEnumeration"><Integer value="0"/></Property>
   <Property name="Length" type="App::PropertyLength"><Float value="8"/></Property>
+  <Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="1"><Expression path=".Length" expression="4 mm * 2"/></ExpressionEngine></Property>
   <Property name="Occurrences" type="App::PropertyInteger"><Integer value="3"/></Property>
  </Properties></Object>
  <Object name="Scaled"><Properties Count="3">
@@ -1435,7 +1431,7 @@ fn transfers_progressive_scale_and_ordered_multi_transform_stages() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap();
         let Operation::Pattern(pattern) = &feature.definition.operation else {
             panic!("{name}")
@@ -1483,11 +1479,25 @@ fn transfers_progressive_scale_and_ordered_multi_transform_stages() {
     assert!(matches!(&scale.count, Some(Dimension::Literal(3))));
     assert!(matches!(&scale.factor, Some(Dimension::Literal(value)) if value.get() == 2.5));
     let losses = non_placement_losses(result.report());
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code.local_code(),
-        "feature.operand-not-transferred"
-    );
+    assert!(losses
+        .iter()
+        .any(|loss| { loss.code.local_code() == "feature.operand-not-transferred" }));
+    let stage_loss = crate::loss::FreecadLossCode::ParameterStageNotTransferred
+        .note("")
+        .code;
+    for parameter in [
+        "Linear:Length",
+        "Linear:Occurrences",
+        "Scaled:Factor",
+        "Scaled:Occurrences",
+    ] {
+        assert!(
+            losses
+                .iter()
+                .any(|loss| { loss.code == stage_loss && loss.message.contains(parameter) }),
+            "missing loss for {parameter}: {losses:?}"
+        );
+    }
 }
 
 const EPS_ORIGIN_AXIS: f64 = 1.0e-12;
@@ -1542,7 +1552,7 @@ fn polar_pattern_about_origin_axis_lines_uses_local_x_of_the_line() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some("Ring"))
+            .find(|feature| crate::test_support::of_object(feature, "Ring"))
             .expect("pattern");
         let cadmpeg_ir::design::feature::FeatureOperation::Pattern(pattern) =
             &ring.definition.operation

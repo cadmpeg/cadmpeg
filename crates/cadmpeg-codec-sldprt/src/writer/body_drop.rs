@@ -6,8 +6,8 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::ids::ConfigurationId;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::ConfigurationId;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::report::loss::LossNote;
 

@@ -85,7 +85,7 @@ fn operation<'a>(result: &'a cadmpeg_ir::DecodeResult, name: &str) -> &'a Featur
         .design
         .features
         .iter()
-        .find(|feature| feature.name.as_deref() == Some(name))
+        .find(|feature| crate::test_support::of_object(feature, name))
         .unwrap_or_else(|| panic!("feature {name}"))
         .definition
         .operation
@@ -243,11 +243,11 @@ fn assert_base_dependency(result: &cadmpeg_ir::DecodeResult, name: &str, base: &
     let features = &result.ir().design.features;
     let feature = features
         .iter()
-        .find(|feature| feature.name.as_deref() == Some(name))
+        .find(|feature| crate::test_support::of_object(feature, name))
         .unwrap();
     let base = features
         .iter()
-        .find(|feature| feature.name.as_deref() == Some(base))
+        .find(|feature| crate::test_support::of_object(feature, base))
         .unwrap();
     let properties = result
         .ir()

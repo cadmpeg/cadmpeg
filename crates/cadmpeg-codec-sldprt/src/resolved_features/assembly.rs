@@ -165,6 +165,7 @@ pub(crate) fn lanes(
                 walked_patterns.insert(lane.id.clone(), patterns);
             }
         }
+        super::parameter_classes::recover_lane_real_cells(&mut lane);
         result.push(lane);
     }
     Ok((
@@ -217,10 +218,14 @@ fn type_scalars_from_archive(
     else {
         return Ok((Vec::new(), configuration, Vec::new(), Vec::new()));
     };
-    let Some(mut walk) = crate::carchive::walk_configuration(ctx, &map, resolved, Some(version))?
+    let Some(mut walk) =
+        crate::carchive::walk_configuration(ctx, &map, resolved, Some(version), &lane.names)?
     else {
         return Ok((Vec::new(), configuration, Vec::new(), Vec::new()));
     };
+    exact
+        .inputs
+        .insert(lane.id.clone(), std::mem::take(&mut walk.profile_inputs));
     if !walk.native_body_lists.is_empty() {
         losses.push(SldprtLossCode::FeatureBoundingBoxBodyListNative.note(format!(
             "{} bounding-box body lists retain their component pointers, identifiers and trailing words in the native stream; their selection role is unresolved",

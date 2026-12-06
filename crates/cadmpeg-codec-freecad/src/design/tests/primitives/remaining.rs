@@ -36,7 +36,7 @@ fn transfers_remaining_partdesign_analytic_primitives() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap()
     };
     for (name, expected) in [
@@ -129,7 +129,7 @@ fn rejects_nested_and_duplicate_design_scalar_and_vector_roots() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap();
         assert!(matches!(
             feature.definition.operation,
@@ -189,7 +189,7 @@ fn distinguishes_absent_and_malformed_partdesign_revolution_type() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some("Revolution"))
+            .find(|feature| crate::test_support::of_object(feature, "Revolution"))
             .unwrap();
         if expected_native {
             assert!(

@@ -17,6 +17,9 @@ use crate::design::construction::{kinds, Construction, FrameValue, ScalarDimensi
 use crate::design::evaluation::EvaluationStatus;
 use crate::design::feature::LinkState;
 use crate::design::ids::SpatialSketchConstraintId;
+use crate::design::ids::{
+    SketchConstraintId, SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId,
+};
 use crate::design::names::{InstanceIndex, NativeName, NativeNameValue};
 use crate::design::ops::shared::Spacing;
 use crate::design::ops::sketch::{
@@ -31,14 +34,11 @@ use crate::design::ops::sketch::{
 use crate::design::options::{NativeOptions, ProjectionDirection};
 use crate::design::selection::PrincipalEntity;
 use crate::document::{CadIr, Design};
-use crate::features::geometry::FinitePoint3;
 use crate::geometry::analytic::LineCurve;
 use crate::geometry::InlineCurve;
-use crate::sketches::{
-    SketchConstraintId, SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId,
-};
 use crate::test_support::nurbs;
 use crate::topology::IncreasingParameterInterval;
+use crate::units::FinitePoint3;
 use crate::units::{UnitVector2, UnitVector3};
 
 /// The ids, a direction, and curves of one sketch space.

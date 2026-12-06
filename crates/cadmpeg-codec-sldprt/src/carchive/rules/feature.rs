@@ -289,8 +289,8 @@ fn profile_instance_head_zeros(
     }
 }
 
-/// `block`: the feature-object block; returns the children.
-pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V> {
+/// The counted inputs of a feature-object block.
+pub(crate) fn block_inputs(reader: &mut Reader<'_>, class: &str) -> Res<(u16, Vec<Ptr>)> {
     reader.expect_zeros(4, &format!("{class} head zeros"))?;
     let _w4 = reader.u16()?;
     let count = reader.u16()?;
@@ -314,8 +314,37 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
             reader.ptr(None)?;
         }
     }
+    if let Some((_, at)) = reader
+        .open
+        .last()
+        .filter(|(class, _)| matches!(class.as_ref(), "moRevolution_c" | "moRevCut_c"))
+    {
+        let mut profiles = kids
+            .iter()
+            .filter(|kid| kid.class() == Some("moProfileFeature_c"));
+        if let (Some(kid), None) = (profiles.next(), profiles.next()) {
+            let profile = match kid {
+                Ptr::Ref { index, .. } => reader
+                    .positions
+                    .get(index)
+                    .and_then(|at| reader.names.get(at))
+                    .cloned(),
+                Ptr::Obj { value, .. } => value.get("name").as_str().map(str::to_owned),
+                Ptr::Null => None,
+            };
+            if let (Some(owner), Some(profile)) = (reader.names.get(at), profile) {
+                reader.profile_inputs.push((owner.clone(), profile));
+            }
+        }
+    }
+    Ok((count, kids))
+}
+
+/// The feature-object block and its children.
+pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V> {
+    let (count, mut kids) = block_inputs(reader, class)?;
     if class == "moHem_c" {
-        // A hem's block has no head zeros, fixed bytes or tail of its own after its children.
+        // A hem's block has no tail of its own after its children.
         return Ok(V::from(kids));
     }
     while count != 0
@@ -619,6 +648,15 @@ pub(crate) fn is_handle_block_version(r: &Reader<'_>, p: usize) -> bool {
         .is_ok_and(|x| (HANDLE_BLOCK_VERSION_MIN..=40000).contains(&x) && x % 100 == 0)
 }
 
+/// The end of a `moContourChooser_c` list: two zero bytes, or none when an
+/// object follows at once (parts of `swVersion` 10000; EV-49).
+pub(crate) fn chooser_end(r: &mut Reader<'_>, what: &str) -> Res<()> {
+    if r.zeros(r.p, 2) || !objat(r, r.p) {
+        r.expect_zeros(2, what)?;
+    }
+    Ok(())
+}
+
 /// `objat`: an object (a declaration or a known class's tag) at `q`.
 pub(crate) fn objat(r: &Reader<'_>, q: usize) -> bool {
     if q + 2 > r.len() {
@@ -877,7 +915,7 @@ pub(crate) fn geo_frame(r: &mut Reader<'_>, limit: usize) -> Res<()> {
         for _ in 0..k {
             r.ptr(None)?;
         }
-        r.expect_bytes(&[0, 0], "geometry chooser zero")?;
+        chooser_end(r, "geometry chooser zero")?;
         return Ok(());
     }
     let w = r.pu16(r.p + 2)?;
@@ -1501,9 +1539,10 @@ pub(crate) fn compedge(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::from(e))
 }
 
-/// `moHistoryFeatItemData_c`: u16 `0`, four u32, a `CString` that a file of
-/// `swVersion` below [`NAMED_STRING_VERSION`] writes only when it has one, and
-/// the pointer to the feature.
+/// `moHistoryFeatItemData_c` and `moHistoryCompItemData_c`, which write the
+/// same fields: u16 `0`, four u32, a `CString` that a file of `swVersion`
+/// below [`NAMED_STRING_VERSION`] writes only when it has one, and the pointer
+/// to a `moCompFeature_c` or to a `moChainComponent_c`.
 pub(crate) fn histitem(r: &mut Reader<'_>) -> Res<V> {
     r.expect_bytes(&[0, 0], "")?;
     r.u32()?;
@@ -1521,7 +1560,10 @@ pub(crate) fn histfolder(r: &mut Reader<'_>) -> Res<V> {
     let n = feature(r, "moHistoryFolder_c")?;
     let k = r.u16()?;
     for _ in 0..k {
-        r.obj(Some(&["moHistoryFeatItemData_c"]))?;
+        r.obj(Some(&[
+            "moHistoryFeatItemData_c",
+            "moHistoryCompItemData_c",
+        ]))?;
     }
     Ok(n)
 }

@@ -64,7 +64,7 @@ fn part_fillet_uses_the_stored_edge_index() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some("PartFillet"))
+            .find(|feature| crate::test_support::of_object(feature, "PartFillet"))
             .unwrap();
         let Operation::Fillet(fillet) = &feature.definition.operation else {
             return None;
@@ -145,7 +145,7 @@ fn part_fillet_and_chamfer_edge_values_admit_positive_lengths_once() {
                 .design
                 .features
                 .iter()
-                .find(|feature| feature.name.as_deref() == Some(name))
+                .find(|feature| crate::test_support::of_object(feature, name))
                 .unwrap()
                 .definition
                 .operation
@@ -228,7 +228,7 @@ fn transfers_revolution_fillet_and_chamfer_semantics() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap()
     };
     let Operation::Revolve(revolution) = &feature("Revolution").definition.operation else {
@@ -335,7 +335,7 @@ fn distinguishes_absent_and_malformed_dress_up_flags() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap()
             .definition
             .operation
@@ -461,7 +461,7 @@ fn applies_legacy_partdesign_chamfer_flip_migration() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some("Chamfer"))
+            .find(|feature| crate::test_support::of_object(feature, "Chamfer"))
             .unwrap();
         let cadmpeg_ir::design::feature::FeatureOperation::Chamfer(chamfer) =
             &feature.definition.operation
@@ -525,7 +525,7 @@ fn distinguishes_absent_and_malformed_part_extrusion_flags() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some("Extrusion"))
+            .find(|feature| crate::test_support::of_object(feature, "Extrusion"))
             .unwrap()
             .definition
             .operation
@@ -661,7 +661,7 @@ fn distinguishes_absent_and_malformed_revolution_flags() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap()
             .definition
             .operation
@@ -955,7 +955,7 @@ fn transfers_non_default_revolution_branches() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap()
     };
     let revolve = |name: &str| {
@@ -1093,7 +1093,7 @@ pub(crate) fn transfers_part_and_partdesign_analytic_primitives() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap()
     };
     for (name, boolean) in [
@@ -1137,7 +1137,7 @@ pub(crate) fn transfers_part_and_partdesign_analytic_primitives() {
         .losses
         .iter()
         .all(|loss| loss.code.local_code() == "feature.primitive-placement-unresolved"));
-    let findings = cadmpeg_ir::validate_neutral(result.ir(), Vec::new())
+    let findings = cadmpeg_ir::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .findings;
     assert!(
@@ -1221,7 +1221,7 @@ fn transfers_parametric_part_helix_and_spiral_construction() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap()
     };
     let Operation::Curve(curve) = &feature("Helix").definition.operation else {
@@ -1367,7 +1367,7 @@ fn transfers_complete_additive_and_outside_subtractive_helices() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap()
     };
     let Operation::HelicalSweep(spring) = &feature("Spring").definition.operation else {
@@ -1457,7 +1457,7 @@ fn distinguishes_absent_and_malformed_helix_carriers() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap()
             .definition
             .operation

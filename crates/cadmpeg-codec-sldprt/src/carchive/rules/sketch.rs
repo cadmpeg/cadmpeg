@@ -797,14 +797,40 @@ fn ispoly(reader: &Reader<'_>, at: usize) -> Res<bool> {
     Ok(tagword(word))
 }
 
-/// `sgSketch` (`sketch`).
-pub(crate) fn sketch(reader: &mut Reader<'_>) -> Res<V> {
-    reader.st.sk.set_pgmdone(false);
+/// A chain list with no group count writes 14 zero bytes before its first
+/// chain in a part of `swVersion` 10000 (EV-51).
+const OFFSET_CHAIN_LEAD_ZEROS: usize = 14;
+const OFFSET_CHAIN_MAX_IDS: u32 = 64;
+
+/// The 14 zero bytes before the first chain, when a chain count follows them.
+pub(crate) fn skip_offset_chain_lead(reader: &mut Reader<'_>) {
+    if reader.zeros(reader.p, OFFSET_CHAIN_LEAD_ZEROS)
+        && reader
+            .pu32(reader.p + OFFSET_CHAIN_LEAD_ZEROS)
+            .is_ok_and(|first| (1..=OFFSET_CHAIN_MAX_IDS).contains(&first))
+    {
+        reader.skip(OFFSET_CHAIN_LEAD_ZEROS);
+    }
+}
+
+/// The head of a sketch: the point count *N*, the second word (`0`, or `1` in
+/// some parts of `swVersion` 10000; EV-52), a u16, two zero bytes and the
+/// u32 *K*.
+pub(crate) fn sketch_head(reader: &mut Reader<'_>) -> Res<(u32, u32)> {
     let big_n = reader.u32()?;
-    reader.u16()?;
+    if reader.u16()? > 1 {
+        return Err(bad("sketch head word"));
+    }
     reader.u16()?;
     reader.expect_bytes(&[0, 0], "")?;
     let big_k = reader.u32()?;
+    Ok((big_n, big_k))
+}
+
+/// `sgSketch` (`sketch`).
+pub(crate) fn sketch(reader: &mut Reader<'_>) -> Res<V> {
+    reader.st.sk.set_pgmdone(false);
+    let (big_n, big_k) = sketch_head(reader)?;
     for counted in 0..big_n {
         record(reader)?;
         if counted + 1 < big_n {
@@ -991,6 +1017,9 @@ pub(crate) fn sketch(reader: &mut Reader<'_>) -> Res<V> {
         if g + 1 == count_ && found_ != 0 && chains(reader)? != 0 {
             return Err(bad("group count"));
         }
+    }
+    if count_ == 0 && found_ != 0 {
+        skip_offset_chain_lead(reader);
     }
     if count_ == 0 && found_ != 0 && chains(reader)? != 0 {
         return Err(bad("chain list end"));
@@ -1315,6 +1344,59 @@ fn ingroup(r: &mut Reader<'_>, k: u32) -> Res<u32> {
     chains(r)
 }
 
+/// Offsets in the face-support block that holds two i32 -12345 where later
+/// files hold three (EV-55).
+mod support_pair {
+    pub(super) const LEAD_ZEROS: usize = 8;
+    pub(super) const FRAME_AT: usize = 12;
+    pub(super) const FRAME: [u8; 12] = [0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0];
+    pub(super) const PAIR_AT: usize = 24;
+    pub(super) const PAIR_LEN: usize = 8;
+    pub(super) const ZEROS_AT: usize = 32;
+    pub(super) const VERSION_AT: usize = 36;
+    pub(super) const TAIL_AT: usize = 40;
+}
+
+/// Zero bytes before the four f64 of a face-support block: twelve, or eight in
+/// some parts of `swVersion` 10000 (EV-55). The eight-byte form is taken when
+/// the f64 that starts after eight bytes is a plain number and the f64 that
+/// would start after twelve is not.
+fn support_tail(r: &Reader<'_>, at: usize) -> Option<usize> {
+    const SHORT: usize = 8;
+    const LONG: usize = 12;
+    let plain = |at: usize| {
+        r.pf64(at)
+            .is_ok_and(|v| v == 0.0 || (1e-30..=1e12).contains(&v.abs()))
+    };
+    if r.zeros(at, SHORT) && plain(at + SHORT) && (!r.zeros(at, LONG) || !plain(at + LONG)) {
+        Some(SHORT)
+    } else if r.zeros(at, LONG) {
+        Some(LONG)
+    } else {
+        None
+    }
+}
+
+/// The length of the zero bytes before the four f64, when the block at the
+/// read position holds two i32 -12345 after the frame of its lead: eight zero
+/// bytes and a u32 word, then zero bytes or the frame zero bytes, i32 -1 and
+/// zero bytes.
+fn support_pair_tail(r: &Reader<'_>) -> Option<usize> {
+    let p = r.p;
+    let frame = r.zeros(p + support_pair::FRAME_AT, support_pair::FRAME.len())
+        || r.eq(p + support_pair::FRAME_AT, &support_pair::FRAME);
+    if r.zeros(p, support_pair::LEAD_ZEROS)
+        && frame
+        && r.eq(p + support_pair::PAIR_AT, &M12345[..support_pair::PAIR_LEN])
+        && r.zeros(p + support_pair::ZEROS_AT, 4)
+        && isver(r, p + support_pair::VERSION_AT)
+    {
+        support_tail(r, p + support_pair::TAIL_AT)
+    } else {
+        None
+    }
+}
+
 /// `support`: after a face (1) or loop (2) support reference;
 /// returns the compressed bodies.
 pub(crate) fn support(r: &mut Reader<'_>, st: i64) -> Res<V> {
@@ -1354,15 +1436,8 @@ pub(crate) fn support(r: &mut Reader<'_>, st: i64) -> Res<V> {
             }
             return blobs(r);
         }
-        let q = r.p;
-        if r.zeros(q, 8)
-            && r.zeros(q + 12, 12)
-            && r.eq(q + 24, &M12345[..8])
-            && r.zeros(q + 32, 4)
-            && isver(r, q + 36)
-            && r.zeros(q + 40, 12)
-        {
-            r.p = q + 52;
+        if let Some(tail) = support_pair_tail(r) {
+            r.p += support_pair::TAIL_AT + tail;
             if st == 1 {
                 for _ in 0..4 {
                     r.f64()?;
@@ -1526,6 +1601,24 @@ fn named_zero_version_block(reader: &Reader<'_>, at: usize) -> bool {
         && reader.eq(at + named_handle::LEN, &[0xff, 0xfe, 0xff])
 }
 
+/// Zero bytes after the version of a vertex projected into a sketch: 22, or 18
+/// in a part of `swVersion` 10000 when the name follows (EV-50).
+const VERTEX_BLOCK_TAIL: usize = 22;
+const VERTEX_BLOCK_TAIL_SHORT: usize = 18;
+
+/// The count of zero bytes that end the block at `at`.
+pub(crate) fn vertex_block_tail(reader: &Reader<'_>, at: usize) -> Option<usize> {
+    if reader.zeros(at, VERTEX_BLOCK_TAIL) {
+        Some(VERTEX_BLOCK_TAIL)
+    } else if reader.zeros(at, VERTEX_BLOCK_TAIL_SHORT)
+        && reader.eq(at + VERTEX_BLOCK_TAIL_SHORT, &[0xff, 0xfe, 0xff])
+    {
+        Some(VERTEX_BLOCK_TAIL_SHORT)
+    } else {
+        None
+    }
+}
+
 /// `moSketchExtRef_w`, `moSingleFaceRef_w`, ... (`sketchextref`).
 pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
     let me = reader
@@ -1678,14 +1771,18 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
     }
     // `blk = r.b[q+6:q+64]`: its offsets below are `blk + i`.
     let blk = at + 6;
-    if eclass == Some("moCompVertex_c")
+    let vertex_tail = if eclass == Some("moCompVertex_c")
         && reader.zeros(at, 6)
         && reader.eq(blk + 20, &M12345[..8])
         && reader.zeros(blk + 28, 4)
         && isver(reader, blk + 32)
-        && reader.zeros(blk + 36, 22)
     {
-        reader.skip(64);
+        vertex_block_tail(reader, blk + 36)
+    } else {
+        None
+    };
+    if let Some(tail) = vertex_tail {
+        reader.skip(6 + 36 + tail);
         let nm = if reader.eq(reader.p, &[0xff, 0xfe, 0xff]) {
             V::Str(reader.cstring()?)
         } else {
@@ -1762,7 +1859,7 @@ pub(crate) fn skintersect(r: &mut Reader<'_>) -> V {
 
 /// `cseh_tail`: a `moCompSketchEntHandle_c`'s tail; `nok`: no
 /// leading u32.
-fn cseh_tail(r: &mut Reader<'_>, nok: bool) -> Res<V> {
+pub(crate) fn cseh_tail(r: &mut Reader<'_>, nok: bool) -> Res<V> {
     if !nok {
         r.u32()?;
     }
@@ -1797,6 +1894,9 @@ fn cseh_tail(r: &mut Reader<'_>, nok: bool) -> Res<V> {
             return Ok(V::List(vec![V::None, V::None]));
         } else if two && version_word && r.zeros(p + 36, 16) && !r.zeros(p + 52, 4) {
             r.skip(52);
+            return Ok(V::List(vec![V::None, V::None]));
+        } else if two && isver(r, p + 32) && r.zeros(p + 36, 12) && !r.zeros(p + 48, 4) {
+            r.skip(48);
             return Ok(V::List(vec![V::None, V::None]));
         }
         if !r.eq(p + 20, &m3()) && (!r.zeros(p + 32, 4) || !isver(r, p + 36)) {
@@ -2124,11 +2224,7 @@ fn planetrailer(reader: &mut Reader<'_>, short: bool) -> Res<()> {
         for _ in 0..count {
             reader.ptr(None)?;
         }
-        // The two zero bytes are absent where the next object follows the hops at once.
-        if objat(reader, reader.p) {
-            return Ok(());
-        }
-        reader.expect_zeros(2, "plane trailer chooser zero")?;
+        super::feature::chooser_end(reader, "plane trailer chooser zero")?;
         return Ok(());
     }
     let word = reader.pu16(reader.p + 2)?;
@@ -2163,6 +2259,19 @@ fn planetrailer(reader: &mut Reader<'_>, short: bool) -> Res<()> {
     reader.expect_zeros(if nok { 2 } else { 4 }, "plane trailer zero")
 }
 
+/// Below this `swVersion` a region without chains writes a six-byte chain
+/// count in place of two u32 (EV-48).
+const REGION_COUNT_VERSION: u32 = 11000;
+const REGION_SHORT_COUNT_LEN: usize = 6;
+
+/// Whether the six-byte count is zero and the sketch tail's marker follows it.
+fn region_count_short(r: &Reader<'_>) -> bool {
+    let at = r.p + REGION_SHORT_COUNT_LEN;
+    r.zeros(r.p, REGION_SHORT_COUNT_LEN)
+        && (r.eq(at, &[3, 0, 0, 0]) || r.eq(at, &[7, 0, 0, 0]))
+        && r.byte(at + 4).is_ok_and(|flag| flag <= 1)
+}
+
 /// `moSketchRegion_c` (`region`).
 pub(crate) fn region(r: &mut Reader<'_>) -> Res<V> {
     let l = r.ptr(None)?;
@@ -2170,8 +2279,12 @@ pub(crate) fn region(r: &mut Reader<'_>) -> Res<V> {
         return Ok(V::List(vec![V::from(l), V::List(Vec::new())]));
     }
     r.expect_zeros(30, "region 30 zero")?;
-    r.u32()?;
-    r.u32()?;
+    if ver_or(r, 99999) < REGION_COUNT_VERSION && region_count_short(r) {
+        r.skip(REGION_SHORT_COUNT_LEN);
+    } else {
+        r.u32()?;
+        r.u32()?;
+    }
     let mut chains = Vec::new();
     loop {
         let w = r.pu16(r.p)?;

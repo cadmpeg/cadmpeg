@@ -413,6 +413,7 @@ pub(crate) struct Reader<'b> {
     pub(crate) cabinet_tails: Vec<CabinetTail>,
     /// The tag position of each object read, by its map index.
     pub(crate) positions: HashMap<u32, usize>,
+    pub(crate) profile_inputs: Vec<(String, String)>,
     /// The seed lists of the feature patterns read, in stream order.
     pub(crate) pattern_seeds: Vec<PatternSeedList>,
     /// The object the latest refused read was in; cleared when a later
@@ -469,6 +470,7 @@ pub(crate) struct Snapshot {
     marks: Vec<MarkOwner>,
     native_body_lists: Vec<V>,
     cabinet_tails: usize,
+    profile_inputs: Vec<(String, String)>,
     pattern_seeds: usize,
 }
 
@@ -504,6 +506,7 @@ impl<'b> Reader<'b> {
             native_body_lists: Vec::new(),
             cabinet_tails: Vec::new(),
             positions: HashMap::new(),
+            profile_inputs: Vec::new(),
             pattern_seeds: Vec::new(),
             stop_site: None,
             last_tag: None,
@@ -530,6 +533,7 @@ impl<'b> Reader<'b> {
             marks: self.marks.clone(),
             native_body_lists: self.native_body_lists.clone(),
             cabinet_tails: self.cabinet_tails.len(),
+            profile_inputs: self.profile_inputs.clone(),
             pattern_seeds: self.pattern_seeds.len(),
         }
     }
@@ -554,6 +558,7 @@ impl<'b> Reader<'b> {
         self.native_body_lists = snapshot.native_body_lists;
         let counter = snapshot.counter;
         self.positions.retain(|index, _| *index < counter);
+        self.profile_inputs = snapshot.profile_inputs;
         self.pattern_seeds.truncate(snapshot.pattern_seeds);
         self.cabinet_tails.truncate(snapshot.cabinet_tails);
         self.stop_site = None;

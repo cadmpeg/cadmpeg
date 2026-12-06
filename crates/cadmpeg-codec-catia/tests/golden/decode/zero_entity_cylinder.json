@@ -603,18 +603,7 @@
           "kind": "entity"
         }
       },
-      "provenance": {
-        "catia:payload:unknown#zero-entity": {
-          "offset": 0,
-          "stream": "catia:CATPart",
-          "tag": "catia:zero-entity"
-        },
-        "catia:zero-entity:surf#0": {
-          "offset": 16,
-          "stream": "catia:zero_entity_a9_03",
-          "tag": "analytic_surface"
-        }
-      }
+      "provenance": {}
     },
     "codec_digests": {},
     "content_digest": "<elided: digest over tolerantly compared geometry>",
@@ -627,7 +616,7 @@
           "kind": "inline"
         },
         "offset": 0,
-        "stream": "catia:CATPart",
+        "stream": "",
         "untyped": []
       }
     },

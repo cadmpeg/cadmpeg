@@ -32,7 +32,7 @@ fn a_zero_taper_angle_is_the_native_no_draft_sentinel() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some("Pad"))
+            .find(|feature| crate::test_support::of_object(feature, "Pad"))
             .unwrap();
         let FeatureOperation::Extrude(extrude) = &feature.definition.operation else {
             panic!("blind pad")

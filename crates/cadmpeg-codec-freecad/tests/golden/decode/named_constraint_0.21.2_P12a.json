@@ -20,6 +20,7 @@
                 "value": "fcstd:design:feature#Pad"
               }
             ],
+            "name": "Body",
             "rollback": {
               "kind": "end"
             }
@@ -4242,18 +4243,6 @@
       "kind": "classified"
     },
     "losses": [
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "feature.body-name-not-stated",
-            "kind": "feature_history_retained",
-            "namespace": "fcstd"
-          }
-        },
-        "message": "Body fcstd:design:feature#Body is named \"Body\"; its design container has no name.",
-        "severity": "warning"
-      },
       {
         "code": {
           "kind": "namespaced",

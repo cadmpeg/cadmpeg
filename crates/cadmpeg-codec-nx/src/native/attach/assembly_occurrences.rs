@@ -269,6 +269,9 @@ pub(super) fn attach(
                     Storage::External(external_document(filename)),
                 );
                 external.source_name.clone_from(&name);
+                if filename.is_none() {
+                    external.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+                }
                 entry.insert(external).id.clone()
             }
         };

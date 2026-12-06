@@ -17,19 +17,14 @@ fn native_owned_sheet_decodes_joined_faces() {
         .report()
         .losses
         .iter()
-        .any(|loss| { loss.code.local_code() == "topology.owned-patch-subset" }));
-    let inference = decoded
-        .report()
-        .losses
-        .iter()
-        .find(|loss| loss.code.local_code() == "topology.owned-patch-sense-inferred")
-        .expect("roster-bit face sense is reported as inferred");
-    assert!(inference.message.contains("2 non-rolling-ball sheet faces"));
+        .all(|loss| loss.code.local_code() != "topology.owned-patch-sense-inferred"));
     let exactness = decoded.source_fidelity().annotations.exactness();
     for face in &decoded.ir().geometry.faces {
-        assert_eq!(
-            exactness[face.id.as_str()].fields()["sense"],
-            cadmpeg_ir::Exactness::Inferred
+        assert_ne!(
+            exactness
+                .get(face.id.as_str())
+                .and_then(|note| note.fields().get("sense").copied()),
+            Some(cadmpeg_ir::Exactness::Inferred)
         );
     }
 }

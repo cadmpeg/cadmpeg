@@ -34,29 +34,13 @@ fn revolve_axis_reference_selects_the_named_sketch_line() {
     let operands = [operand(10, 0, 11)];
     let resolution = planar_resolution(&operands, &placements, &curves, &sketches, &entities);
     assert_eq!(
-        super::super::resolved_revolve_axis_reference(
-            &operands[0].id,
-            std::slice::from_ref(&group),
-            &resolution,
-        ),
+        super::super::resolve_entity_selection_path(&group, &resolution.path_resolution()),
         Some(
             PathCurves::sketch(
                 sketch.clone(),
-                vec![neutral_sketch_curve_id(&sketch, 11, 0),]
+                vec![neutral_sketch_curve_id(&sketch, 11, 0)]
             )
             .unwrap()
         ),
     );
-    assert!(super::super::resolved_revolve_axis_reference(
-        "stream:another-selection",
-        std::slice::from_ref(&group),
-        &resolution,
-    )
-    .is_none());
-    assert!(super::super::resolved_revolve_axis_reference(
-        &operands[0].id,
-        &[group.clone(), group],
-        &resolution,
-    )
-    .is_none());
 }

@@ -319,7 +319,12 @@ fn generate_ir_seeds() -> Result<(), SeedError> {
     }
     fs::write(from_json.join("valid_v0_rejected.json"), valid_v0)?;
 
-    for target in ["ir_validate", "ir_canonical_roundtrip", "step_writer"] {
+    for target in [
+        "f3d_writer",
+        "ir_validate",
+        "ir_canonical_roundtrip",
+        "step_writer",
+    ] {
         let dir = seed_dir(target);
         replace_seed_directory(&dir)?;
         for (name, data) in &canonical {

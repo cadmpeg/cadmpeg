@@ -47,6 +47,79 @@ fn native_macro_instance_keeps_parameter_wire_fields() {
     );
 }
 
+fn native_entity_wire(
+    status: crate::directory::SourceStatus,
+    parameter_record: Option<&crate::parameter::ParameterRecord>,
+) -> serde_json::Value {
+    json::to_value(super::NativeEntity {
+        id: "iges:entity:directory#1".into(),
+        directory_sequence: 1,
+        entity_type: 116,
+        form: 0,
+        parameter_start: 1,
+        parameter_line_count: 1,
+        structure: 0,
+        line_font: Some(0),
+        level: Some(0),
+        view: Some(0),
+        transform: 0,
+        label_display: Some(0),
+        status,
+        line_weight: Some(0),
+        color: Some(0),
+        reserved: [*b"        ", *b"        "].map(cadmpeg_ir::native::bytes::NativeBytes::from),
+        label: cadmpeg_ir::native::bytes::NativeBytes::from(*b"        "),
+        subscript: Some(0),
+        parameter_record,
+        association_links: Vec::new(),
+        property_links: Vec::new(),
+        links: Vec::new(),
+        references: Vec::new(),
+    })
+    .unwrap()
+}
+
+fn wire_fields(wire: &serde_json::Value, names: &[&str]) -> serde_json::Value {
+    names
+        .iter()
+        .map(|name| ((*name).to_owned(), wire[*name].clone()))
+        .collect::<serde_json::Map<_, _>>()
+        .into()
+}
+
+const PARAMETER_WIRE_FIELDS: [&str; 5] = [
+    "parameter_line_start",
+    "parameter_line_end",
+    "parameter_bytes",
+    "parameters",
+    "comment",
+];
+
+#[test]
+fn residual_status_codes_keep_their_numeric_wire_fields() {
+    let wire = native_entity_wire(
+        crate::directory::SourceStatus::from_codes([99, 99, 99, 99]),
+        None,
+    );
+    assert_eq!(
+        wire_fields(
+            &wire,
+            &[
+                "blank_status",
+                "subordinate_status",
+                "use_flag",
+                "hierarchy_status"
+            ]
+        ),
+        cadmpeg_core::json!({
+            "blank_status": 99,
+            "subordinate_status": 99,
+            "use_flag": 99,
+            "hierarchy_status": 99,
+        })
+    );
+}
+
 #[test]
 fn native_parameter_record_keeps_bytes_tokens_comment_and_line_wire_fields() {
     let record = crate::parameter::ParameterRecord::from_test_tokens(
@@ -60,8 +133,12 @@ fn native_parameter_record_keeps_bytes_tokens_comment_and_line_wire_fields() {
         }],
         b"e".to_vec(),
     );
+    let wire = native_entity_wire(
+        crate::directory::SourceStatus::from_codes([0, 0, 0, 0]),
+        Some(&record),
+    );
     assert_eq!(
-        json::to_value(super::NativeParameterRecordSlot(Some(&record))).unwrap(),
+        wire_fields(&wire, &PARAMETER_WIRE_FIELDS),
         cadmpeg_core::json!({
             "parameter_line_start": 1,
             "parameter_line_end": 2,
@@ -308,23 +385,18 @@ fn decode_preserves_native_entities_and_graph() {
     assert!(!result.report().losses.iter().any(|loss| {
         loss.message == "IGES entity type 116 form 0 retained without neutral projection"
     }));
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
 #[test]
 fn absent_native_parameter_record_keeps_empty_wire_fields() {
-    #[derive(serde::Serialize)]
-    struct Record<'a> {
-        #[serde(flatten)]
-        parameters: super::NativeParameterRecordSlot<'a>,
-    }
+    let wire = native_entity_wire(
+        crate::directory::SourceStatus::from_codes([0, 0, 0, 0]),
+        None,
+    );
     assert_eq!(
-        json::to_value(Record {
-            parameters: super::NativeParameterRecordSlot(None)
-        })
-        .unwrap(),
+        wire_fields(&wire, &PARAMETER_WIRE_FIELDS),
         cadmpeg_core::json!({
             "parameter_line_start": null,
             "parameter_line_end": null,

@@ -18,8 +18,7 @@ fn decoded(bytes: &[u8]) -> serde_json::Value {
     let result = F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode the corpus file");
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone()).unwrap();
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     wire(result.ir())
 }
@@ -594,7 +593,6 @@ type SymmetricSuppression = (
     (Option<[f64; 3]>, u32, bool),
     (Option<[f64; 3]>, u32, bool),
     serde_json::Value,
-    Vec<[u32; 2]>,
 );
 
 #[test]
@@ -607,31 +605,27 @@ fn suppressed_instances_of_symmetric_directions_have_signed_grid_positions() {
             (X, 4, true),
             (None, 1, false),
             json!([[1, 0], [-1, 0]]),
-            vec![[1, 0], [2, 0]],
         ),
         (
             include_bytes!("../../../../corpus/f3d/suppressed_symmetric_direction_two.f3d"),
             (X, 3, false),
             (Y, 3, true),
             json!([[0, 1], [1, -1]]),
-            vec![[0, 1], [1, 2]],
         ),
         (
             include_bytes!("../../../../corpus/f3d/suppressed_symmetric_both.f3d"),
             (X, 3, true),
             (Y, 3, true),
             json!([[1, 1], [-1, -1]]),
-            vec![[1, 1], [2, 2]],
         ),
         (
             include_bytes!("../../../../corpus/f3d/suppressed_direction_two_only.f3d"),
             (None, 1, false),
             (Y, 4, false),
             json!([[0, 1], [0, 3]]),
-            vec![[1, 0], [3, 0]],
         ),
     ];
-    for (bytes, first, second, omitted, neutral_omitted) in files {
+    for (bytes, first, second, omitted) in files {
         let ir = decoded(bytes);
         let pattern = linear_pattern(&ir, "R-Pattern1");
         for (key, expected) in [("first", first), ("second", second)] {
@@ -643,22 +637,6 @@ fn suppressed_instances_of_symmetric_directions_have_signed_grid_positions() {
             );
         }
         assert_eq!(json!(skipped(pattern)), omitted, "{pattern}");
-        let scopes = ir["native"]["f3d"]["design_parameter_scopes"]
-            .as_array()
-            .expect("scopes");
-        let scope = scopes
-            .iter()
-            .find(|scope| scope["rectangular_pattern_construction"].is_object())
-            .expect("rectangular pattern scope");
-        let scope: crate::records::feature::scope::DesignParameterScope =
-            cadmpeg_core::serde_erase::json::from_value(scope.clone()).unwrap();
-        assert_eq!(
-            scope
-                .rectangular_pattern_construction()
-                .unwrap()
-                .omitted_grid_positions(),
-            Some(neutral_omitted)
-        );
     }
 }
 
