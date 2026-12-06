@@ -5,8 +5,8 @@ use crate::container::ContainerScan;
 use crate::decode::feature_record::FeatureRecord;
 use crate::decode::operation::{Chamfer, Faces, Operand, Operation, Round, Thicken};
 use crate::decode::source_carriers::SourceUnitCarriers;
+use cadmpeg_ir::design::ids::FeatureId as IrFeatureId;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::FeatureId as IrFeatureId;
 use std::collections::BTreeMap;
 
 fn feature_id(id: &str) -> IrFeatureId {

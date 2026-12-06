@@ -3,18 +3,14 @@
 
 use super::Value;
 
-pub(super) trait ParameterValues: Default {
-    fn is_empty(&self) -> bool;
-    fn push_value(&mut self, value: Value);
+/// A parameter list built from its values, in source order.
+pub(super) trait ParameterValues {
+    fn from_values(values: std::vec::Drain<'_, Value>) -> Self;
 }
 
 impl ParameterValues for Vec<Value> {
-    fn is_empty(&self) -> bool {
-        self.as_slice().is_empty()
-    }
-
-    fn push_value(&mut self, value: Value) {
-        self.push(value);
+    fn from_values(values: std::vec::Drain<'_, Value>) -> Self {
+        values.collect()
     }
 }
 
@@ -57,26 +53,15 @@ impl RecordParameters {
 }
 
 impl ParameterValues for RecordParameters {
-    fn is_empty(&self) -> bool {
-        self.as_slice().is_empty()
-    }
-
-    fn push_value(&mut self, value: Value) {
-        match &mut self.0 {
-            Storage::Empty => self.0 = Storage::One(value),
-            Storage::One(first) => {
-                let first = std::mem::replace(first, Value::Omitted);
-                self.0 = Storage::Pair([first, value]);
+    fn from_values(mut values: std::vec::Drain<'_, Value>) -> Self {
+        Self(match (values.len(), values.next(), values.next()) {
+            (0, _, _) => Storage::Empty,
+            (1, Some(first), _) => Storage::One(first),
+            (2, Some(first), Some(second)) => Storage::Pair([first, second]),
+            (_, first, second) => {
+                Storage::Many(first.into_iter().chain(second).chain(values).collect())
             }
-            Storage::Pair(pair) => {
-                let mut values = Vec::new();
-                let pair = std::mem::replace(pair, [Value::Omitted, Value::Omitted]);
-                values.extend(pair);
-                values.push(value);
-                self.0 = Storage::Many(values);
-            }
-            Storage::Many(values) => values.push(value),
-        }
+        })
     }
 }
 
@@ -128,10 +113,8 @@ mod tests {
 
     #[test]
     fn short_parameters_are_inline_and_longer_lists_grow() {
-        let mut values = RecordParameters::default();
-        for value in 1..=4 {
-            values.push_value(Value::Integer(value));
-        }
+        let mut source = (1..=4).map(Value::Integer).collect::<Vec<_>>();
+        let values = RecordParameters::from_values(source.drain(..));
         assert_eq!(
             values.as_slice(),
             [
@@ -145,8 +128,7 @@ mod tests {
 
     #[test]
     fn prepend_places_the_value_first() {
-        let mut values = RecordParameters::default();
-        values.push_value(Value::Integer(2));
+        let mut values = RecordParameters::from_values(vec![Value::Integer(2)].drain(..));
         values.prepend(Value::Integer(1));
         assert_eq!(values.as_slice(), [Value::Integer(1), Value::Integer(2)]);
         values.prepend(Value::Integer(0));

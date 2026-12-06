@@ -24,6 +24,7 @@ use cadmpeg_ir::design::feature::{
     Feature, FeatureDefinition, FeatureOperation, FuzzyTolerance, OperationFamily, StoredOrigin,
 };
 use cadmpeg_ir::design::ids::ContainerId;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::assembly::{Place, PlaceSet, PlacementBase};
 use cadmpeg_ir::design::ops::body::ScaleFactors;
@@ -31,8 +32,6 @@ use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::spreadsheet::Spreadsheet;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::native::native_record_id;
@@ -40,6 +39,7 @@ use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::NonZeroReal;
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
 use crate::design::curve::ReadCurve;
@@ -109,11 +109,19 @@ pub(crate) fn project(
         .filter(|id| !history.contained.contains(**id))
         .map(|id| Member::Feature((*id).clone()))
         .collect::<BTreeSet<_>>();
-    let mut places = places(ir, &definition, objects, assembly.nodes, losses);
-    places.extend(unresolved_places(objects, &assembly.nodes.unresolved));
+    let mut places = places(ir, &definition, &source, assembly.nodes, losses);
+    places.extend(unresolved_places(&source, &assembly.nodes.unresolved));
     grouped.extend(places.iter().map(|place| Member::Feature(place.id.clone())));
     features.extend(places);
-    let joints = joints::project(ir, &definition, assembly, objects, properties, losses);
+    let joints = joints::project(
+        ir,
+        &definition,
+        assembly,
+        &source,
+        objects,
+        properties,
+        losses,
+    );
     grouped.extend(joints.loose);
     features.extend(joints.features);
     let mut containers = Vec::new();
@@ -166,6 +174,7 @@ pub(crate) fn project(
         body_containers.insert(body.read.id.clone(), id.clone());
         body_objects.insert(body.read.object.as_str(), id.clone());
         containers.push(Container::Ordered {
+            name: source.label(&body.read.object),
             id,
             kind: OrderedKind::Body,
             members,
@@ -183,6 +192,7 @@ pub(crate) fn project(
         ));
         roots.push(id.clone());
         containers.push(Container::Unordered {
+            name: None,
             id,
             kind: UnorderedKind::Group,
             members: grouped.clone(),
@@ -199,16 +209,50 @@ pub(crate) fn project(
         properties,
         losses,
     );
+    let bodies = objects
+        .iter()
+        .filter(|object| super::is_body(&object.type_name))
+        .map(|object| object.id().as_str())
+        .collect::<BTreeSet<_>>();
+    let bindings = properties
+        .iter()
+        .filter(|property| {
+            bodies.contains(property.owner.as_str()) && property.name == "ExpressionEngine"
+        })
+        .flat_map(|engine| {
+            engine.values().iter().filter_map(move |value| {
+                if value.tag != "Expression" || !value.attributes.contains_key("expression") {
+                    return None;
+                }
+                let path = value.attributes.get("path")?;
+                let name = path
+                    .strip_prefix('.')
+                    .unwrap_or(path)
+                    .strip_suffix(".Enum")?;
+                Some((engine.owner.as_str(), name))
+            })
+        })
+        .collect::<BTreeSet<_>>();
+    for property in properties.iter().filter(|property| {
+        property.type_name == "App::PropertyEnumeration"
+            && matches!(
+                property.body,
+                crate::native::PropertyBody::Persisted {
+                    dynamic: Some(_),
+                    ..
+                }
+            )
+            && bindings.contains(&(property.owner.as_str(), property.name.as_str()))
+    }) {
+        losses.push(
+            FreecadLossCode::ParameterConfigurationTableNotTransferred.note(format!(
+                "{}: configuration table is not stated as configurations",
+                property.id
+            )),
+        );
+    }
     if features.is_empty() && parameters.is_empty() {
         return Ok(());
-    }
-    for body in &history.bodies {
-        if !body.read.name.trim().is_empty() {
-            losses.push(FreecadLossCode::FeatureBodyNameNotStated.note(format!(
-                "Body {} is named {:?}; its design container has no name.",
-                body.read.id, body.read.name
-            )));
-        }
     }
     let scope = sketches::Scope {
         ctx,
@@ -411,7 +455,7 @@ fn spanned_definitions<'a>(
 fn places(
     ir: &CadIr,
     definition: &ProductDefinitionId,
-    objects: &[ObjectRecord],
+    source: &Source<'_>,
     nodes: &ProductNodes,
     losses: &mut Vec<LossNote>,
 ) -> Vec<Feature> {
@@ -443,10 +487,6 @@ fn places(
         .product_definitions
         .iter()
         .filter_map(|definition| Some((&definition.id, definition.native_ref.as_ref()?.as_str())))
-        .collect::<HashMap<_, _>>();
-    let names = objects
-        .iter()
-        .map(|object| (object.id().as_str(), object.name()))
         .collect::<HashMap<_, _>>();
     let mut features = Vec::new();
     for link in nodes
@@ -496,9 +536,7 @@ fn places(
         features.push(Feature {
             unstated: None,
             id,
-            name: names
-                .get(link.object.as_str())
-                .map(|name| (*name).to_owned()),
+            name: source.label(&link.object),
             suppressed: None,
             definition: FeatureDefinition {
                 operation,
@@ -518,7 +556,7 @@ fn places(
 /// The feature of each link given up for a member or element list
 /// stored in a form the decoder cannot read: a `Place` whose operation is
 /// unresolved, at the placement the link stores (§3.3).
-fn unresolved_places(objects: &[ObjectRecord], unresolved: &[UnresolvedLink]) -> Vec<Feature> {
+fn unresolved_places(source: &Source<'_>, unresolved: &[UnresolvedLink]) -> Vec<Feature> {
     let mut features = Vec::new();
     for link in unresolved {
         let Ok(id) = FeatureId::mint(format!(
@@ -530,10 +568,7 @@ fn unresolved_places(objects: &[ObjectRecord], unresolved: &[UnresolvedLink]) ->
         features.push(Feature {
             unstated: None,
             id,
-            name: objects
-                .iter()
-                .find(|object| object.id() == &link.object)
-                .map(|object| object.name().to_owned()),
+            name: source.label(&link.object),
             suppressed: None,
             definition: FeatureDefinition {
                 operation: FeatureOperation::unresolved(OperationFamily::Place),
@@ -698,6 +733,11 @@ impl<'a> Source<'a> {
         self.properties.get(&(object, name)).copied()
     }
 
+    /// The `Label` that object `object` stores, its user-visible name.
+    fn label(&self, object: &str) -> Option<String> {
+        self.property(object, "Label")?.label().map(str::to_owned)
+    }
+
     /// The `Placement` that object `object` stores, as a construction: `None`
     /// where it stores none or the identity, which no binding of it is
     /// stated for (§2.4), and where the product layer reports it unreadable.
@@ -846,7 +886,7 @@ fn feature(
     Feature {
         unstated: None,
         id: read.id.clone(),
-        name: Some(read.name.clone()),
+        name: read.name.clone(),
         suppressed: read.suppressed.map(Dimension::Literal),
         definition: FeatureDefinition {
             operation,

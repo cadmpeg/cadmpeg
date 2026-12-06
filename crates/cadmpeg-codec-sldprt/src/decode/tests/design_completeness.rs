@@ -6,7 +6,7 @@ use crate::design_read::parameters::{Parameter, ParameterValue};
 use crate::design_read::DesignRead;
 use crate::records::FeatureHistory;
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::features::ParameterId;
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::CadIr;
 use std::collections::BTreeMap;
@@ -17,10 +17,10 @@ const RECORD: &str = "sldprt:history:feature#0:0";
 fn shared_point_restatement_discards_only_the_replaced_relation_annotations() {
     use cadmpeg_ir::{AnnotationBuilder, Exactness};
     let removed =
-        cadmpeg_ir::sketches::SketchConstraintId::mint("synthetic:test:constraint#replaced")
+        cadmpeg_ir::design::ids::SketchConstraintId::mint("synthetic:test:constraint#replaced")
             .unwrap();
-    let kept =
-        cadmpeg_ir::sketches::SketchConstraintId::mint("synthetic:test:constraint#kept").unwrap();
+    let kept = cadmpeg_ir::design::ids::SketchConstraintId::mint("synthetic:test:constraint#kept")
+        .unwrap();
     let stream = cadmpeg_ir::annotations::StreamHandle::new(cadmpeg_ir::stream_name!("test"));
     let mut builder = AnnotationBuilder::new();
     for id in [&removed, &kept] {

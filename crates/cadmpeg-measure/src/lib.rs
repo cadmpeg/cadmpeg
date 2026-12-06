@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Geometric measurement of decoded cadmpeg models.
+//! Geometric measurement and model-space comparison for [`cadmpeg_ir::CadIr`].
 //!
-//! [`Measurer`] reads a [`cadmpeg_ir::CadIr`] and measures its bodies, faces
-//! and edges in model space: carrier parameters, trimmed areas, boundary
-//! lengths, boxes and orientation readings. Every value is measured within
-//! its reported error under its stated method, or unavailable with a pinned
-//! reason and a closed category (see [`reason`]).
+//! [`Measurer`] computes carrier parameters, trimmed areas, boundary lengths,
+//! bounding boxes, volumes, centroids, moments, and orientation readings across
+//! bodies, faces, edges, surfaces, and assembly occurrences. Every quantity
+//! carries a unit, method, numeric error bound, and model uncertainty, or an
+//! unavailable status with a pinned reason code (see [`reason`]).
 //!
-//! Measurement is an oracle on decoded output. A decoder or encoder never
-//! selects a layout, carrier, sense, unit or interpretation by measuring
-//! geometry. The source policy admits one production use in a codec: the
-//! Fusion writer may call [`body_boxes`] for the boxes it writes.
+//! [`compare::compare`] compares two measured models without relying on entity
+//! IDs. [`check_findings`] and [`declared_findings`] supply bounded geometric
+//! checks for validation. Measurement acts as an oracle on decoded output; the
+//! sole codec use permitted by source policy is [`body_boxes`] during Fusion
+//! export.
 //!
 //! ```
 //! use cadmpeg_measure::{MeasureInput, MeasureOptions, Measurer, Selection};
@@ -50,6 +51,7 @@ mod loss;
 mod occurrence;
 mod orientation;
 mod owners;
+mod parallel;
 mod quadrature;
 pub mod reason;
 mod region;

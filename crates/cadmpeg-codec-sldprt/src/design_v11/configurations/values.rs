@@ -8,9 +8,9 @@ use cadmpeg_ir::design::configuration::ParameterOverride;
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::edit::{cache_value, evaluate, kind_value};
 use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, Neutral, Node};
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::units::UnitSymbol;
-use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::Configurations;

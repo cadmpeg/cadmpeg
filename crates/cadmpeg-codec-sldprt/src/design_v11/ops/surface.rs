@@ -15,9 +15,9 @@ use cadmpeg_ir::design::ops::swept::{Helix, HelixLaw, HelixShape, HelixStart, Sp
 use cadmpeg_ir::design::options::{
     BodyForm, Hand, NativeOptions, SheetOutput, SolidOutput, Thickness,
 };
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::math::{portable::Portable, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength, PositiveReal};
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::sizes::{ANGLE, LENGTH, REAL};

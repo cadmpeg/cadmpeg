@@ -245,7 +245,7 @@ fn finish(
              carried native records and holds no other edit"
         ))),
         Baseline::Edited(None) => losses.extend(edit_dropped(
-            EntityKind::Feature,
+            EntityKind::DesignFeature,
             "FCStd",
             "patches the retained Document.xml with the carried native records and holds \
              the other records as the source stores them; the uncarried digest names no \
@@ -253,7 +253,7 @@ fn finish(
             [resolution.document().id.clone()],
         )),
         Baseline::Edited(Some(reason)) => losses.extend(edit_dropped(
-            EntityKind::Feature,
+            EntityKind::DesignFeature,
             "FCStd",
             &format!(
                 "patches the retained Document.xml with the carried native records and holds \
@@ -270,17 +270,17 @@ fn finish(
     let mut native = NativeDispositions::dropped("which the FCStd writer does not write");
     native.namespace("fcstd", NativeDisposition::Written);
     outcome.omitted.declare(&mut native);
-    Ok(ExportBody {
-        bytes,
-        synthesis_cause: None,
-        census: outcome.census,
-        losses,
-        write_path,
-        coverage: ArenaCoverage::Complete,
-        native,
-        notes: outcome.notes,
-        written_row: None,
-        annotations: None,
+    Ok({
+        let mut body = ExportBody::new(
+            bytes,
+            outcome.census,
+            write_path,
+            ArenaCoverage::Complete,
+            native,
+        );
+        body.losses = losses;
+        body.notes = outcome.notes;
+        body
     })
 }
 
