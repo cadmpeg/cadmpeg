@@ -27,6 +27,7 @@ use crate::brep::Brep;
 use crate::decode::geometry_admission::{self, Note};
 use crate::history_records::{AsmDeltaState, AsmEntityChangeKind};
 
+pub(crate) mod patch;
 mod table;
 #[cfg(test)]
 mod tests;
@@ -96,13 +97,26 @@ pub(crate) struct Want {
 }
 
 /// The records of one stored state.
-#[cfg_attr(test, derive(Debug, PartialEq))]
+#[cfg_attr(test, derive(Debug))]
 pub(crate) struct StateRecords {
     pub(crate) records: Topology,
     /// The native records of the state that its records leave undecoded.
     pub(crate) unknowns: Vec<UnknownRecord>,
     /// What the admission of its records leaves unstated.
     pub(crate) notes: Vec<Note>,
+    /// The number of the records among those the read decodes, the head
+    /// first.
+    pub(crate) sequence: u64,
+    /// The records that may differ from those decoded before them.
+    pub(crate) dirty: Option<patch::Dirty>,
+}
+
+#[cfg(test)]
+impl StateRecords {
+    /// What a state's records state, without how they were decoded.
+    fn stated(self) -> (Topology, Vec<UnknownRecord>, Vec<Note>) {
+        (self.records, self.unknowns, self.notes)
+    }
 }
 
 /// The head of one history that a timeline's states use.
@@ -120,8 +134,9 @@ pub(crate) struct Read {
 /// What takes the records of the head of a history and of its wanted
 /// states as the walk reads them.
 pub(crate) trait Sink {
-    /// Takes the records of the head that the current bodies reach.
-    fn head(&mut self, records: Topology);
+    /// Takes the records of the head that the current bodies reach, and
+    /// their sequence number.
+    fn head(&mut self, records: Topology, sequence: u64);
     /// Takes the wanted state `want`, or why it is not read.
     fn state(&mut self, want: &Want, records: Result<StateRecords, String>);
 }
@@ -186,6 +201,10 @@ impl StateReader {
             tolerances: &self.tolerances,
             budget: &self.work,
             table: std::cell::RefCell::default(),
+            patch: std::cell::RefCell::default(),
+            sequence: std::cell::Cell::new(0),
+            #[cfg(test)]
+            last: std::cell::RefCell::default(),
             #[cfg(test)]
             shadow: std::cell::Cell::new(None),
         };
@@ -210,12 +229,16 @@ impl StateReader {
                 if head.is_none() {
                     match task(ctx, "its head", |ctx| {
                         #[cfg(test)]
-                        decoder.check_state(ctx, |ctx| decoder.head(ctx, versions, current, keys));
+                        decoder.check_state(ctx, |ctx| {
+                            Ok(decoder
+                                .head(ctx, versions, current, keys)?
+                                .map(|(head, records)| (head, records.stated())))
+                        });
                         decoder.head(ctx, versions, current, keys)
                     }) {
                         Ok(found) => {
                             head = Some(found.map(|(found, records)| {
-                                sink.head(records);
+                                sink.head(records.records, records.sequence);
                                 (state_id, found)
                             }));
                         }
@@ -242,7 +265,9 @@ impl StateReader {
                     match task(ctx, "its record table", |ctx| {
                         #[cfg(test)]
                         decoder.check_state(ctx, |ctx| {
-                            decoder.state(ctx, versions, current, found, &want.consumed)
+                            Ok(decoder
+                                .state(ctx, versions, current, found, &want.consumed)?
+                                .map(StateRecords::stated))
                         });
                         decoder.state(ctx, versions, current, found, &want.consumed)
                     }) {
@@ -300,6 +325,13 @@ struct StateDecoder<'a> {
     budget: &'a WorkBudget,
     /// The record table of the last state the walk decoded.
     table: std::cell::RefCell<table::RecordTable>,
+    /// What the records of the last decoded state leave for the next.
+    patch: std::cell::RefCell<Option<patch::Patch>>,
+    /// The sequence number of the next records.
+    sequence: std::cell::Cell<u64>,
+    /// The records of the last decoded state.
+    #[cfg(test)]
+    last: std::cell::RefCell<Option<Topology>>,
     /// How [`StateDecoder::check_state`] decodes a table, while it runs.
     #[cfg(test)]
     shadow: std::cell::Cell<Option<Decode>>,
@@ -335,7 +367,7 @@ impl StateDecoder<'_> {
         versions: &super::binding::FastMap<i64, i64>,
         current: &BTreeSet<BodyId>,
         consumed: &BTreeSet<u64>,
-    ) -> Result<Result<(Head, Topology), String>, CodecError> {
+    ) -> Result<Result<(Head, StateRecords), String>, CodecError> {
         let brep = match self.brep(ctx, versions)? {
             Ok(brep) => brep,
             Err(reason) => return Ok(Err(format!("its head is not read ({reason})"))),
@@ -384,7 +416,7 @@ impl StateDecoder<'_> {
                     consumed: keyed,
                     unnamed,
                 },
-                records.records,
+                records,
             )
         }))
     }
@@ -488,12 +520,84 @@ impl StateDecoder<'_> {
 
     /// The topology records of `brep` that its bodies `kept` reach, with the
     /// ids of the model blob, as the model geometry admits them, and the
-    /// native records they leave undecoded.
+    /// native records they leave undecoded. The records are patched from
+    /// those of the last decoded state where the patch fits the decode;
+    /// otherwise they are decoded fresh.
     fn records(
+        &self,
+        ctx: &DecodeContext<'_>,
+        brep: Brep,
+        kept: &[BodyId],
+    ) -> Result<Result<StateRecords, String>, CodecError> {
+        let sequence = self.sequence.get();
+        #[cfg(test)]
+        if let Some(how) = self.shadow.get() {
+            return match how {
+                Decode::Model => self.fresh(ctx, brep, kept, sequence),
+                Decode::State => {
+                    let mut patch = self.patch.borrow().clone().unwrap_or_default();
+                    match self.patched(ctx, &mut patch, &brep, kept, sequence) {
+                        Some(patched) => Ok(Ok(patch.commit(brep, patched))),
+                        None => self.fresh(ctx, brep, kept, sequence),
+                    }
+                }
+            };
+        }
+        self.sequence.set(sequence + 1);
+        let mut patch = self.patch.take().unwrap_or_default();
+        let records = match self.patched(ctx, &mut patch, &brep, kept, sequence) {
+            Some(patched) => {
+                let records = patch.commit(brep, patched);
+                *self.patch.borrow_mut() = Some(patch);
+                Ok(Ok(records))
+            }
+            None => self.fresh(ctx, brep, kept, sequence),
+        };
+        #[cfg(test)]
+        if let Ok(Ok(records)) = &records {
+            let mut last = self.last.borrow_mut();
+            if let (Some(dirty), Some(before)) = (&records.dirty, last.as_ref()) {
+                patch::verify(dirty, before, &records.records);
+            }
+            *last = Some(records.records.clone());
+        }
+        records
+    }
+
+    /// The records of `brep` that `patch` gives on a checkpoint of `ctx`,
+    /// with their charges committed to `ctx`; none where the patch fails,
+    /// refuses or does not fit `ctx`.
+    fn patched(
+        &self,
+        ctx: &DecodeContext<'_>,
+        patch: &mut patch::Patch,
+        brep: &Brep,
+        kept: &[BodyId],
+        sequence: u64,
+    ) -> Option<patch::Patched> {
+        let arena = DecodeArena::new();
+        let attempt = ctx.checkpoint().resume(&arena);
+        let patched = patch.records(
+            &attempt,
+            brep,
+            kept,
+            self.blob.namespace,
+            self.tolerances,
+            sequence,
+        );
+        let patched = patched
+            .ok()
+            .filter(|_| attempt.resource_refusal().is_none())?;
+        ctx.accept_trace(&attempt.take_trace()).then_some(patched)
+    }
+
+    /// The records of [`Self::records`], decoded fresh.
+    fn fresh(
         &self,
         ctx: &DecodeContext<'_>,
         mut brep: Brep,
         kept: &[BodyId],
+        sequence: u64,
     ) -> Result<Result<StateRecords, String>, CodecError> {
         brep.retain_bodies(ctx, kept)?;
         if let Some(namespace) = self.blob.namespace {
@@ -518,6 +622,8 @@ impl StateDecoder<'_> {
                 records: scratch.geometry,
                 unknowns,
                 notes,
+                sequence,
+                dirty: None,
             })),
             Err(error @ CodecError::ResourceLimit(_)) => Err(error),
             Err(error) => Ok(Err(format!("its records do not transfer: {error}"))),

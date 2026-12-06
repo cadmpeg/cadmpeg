@@ -466,7 +466,7 @@ impl Brep {
 
 /// What gives each id of the BREP graph of one blob the id it takes in the
 /// graph of that blob's namespace.
-struct Qualifier {
+pub(crate) struct Qualifier {
     /// The text that opens an id of the format.
     format: String,
     /// The text that opens a qualified id.
@@ -474,7 +474,7 @@ struct Qualifier {
 }
 
 impl Qualifier {
-    fn new(format: IdFormat, namespace: &str) -> Self {
+    pub(crate) fn new(format: IdFormat, namespace: &str) -> Self {
         Self {
             format: format!("{format}:"),
             qualified: format!("{format}:brep/{namespace}/"),
@@ -482,7 +482,7 @@ impl Qualifier {
     }
 
     /// The id `source` takes.
-    fn id(&self, source: &str) -> String {
+    pub(crate) fn id(&self, source: &str) -> String {
         let suffix = source.strip_prefix(self.format.as_str()).unwrap_or(source);
         let mut id = String::with_capacity(self.qualified.len() + suffix.len());
         id.push_str(&self.qualified);
