@@ -227,6 +227,9 @@ fn type_scalars_from_archive(
             walk.native_body_lists.len()
         )));
     }
+    for assumption in std::mem::take(&mut walk.layout_assumptions) {
+        losses.push(SldprtLossCode::FeatureArchiveLayoutAssumed.note(assumption));
+    }
     let cabinets = std::mem::take(&mut walk.cabinet_tails);
     let marks = std::mem::take(&mut walk.marks);
     let patterns = std::mem::take(&mut walk.pattern_seeds);

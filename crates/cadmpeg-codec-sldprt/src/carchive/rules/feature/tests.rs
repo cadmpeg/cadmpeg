@@ -1941,9 +1941,9 @@ fn a_class_tag_lookalike_before_the_placement_block_of_a_feature_dimension_takes
     assert!(placement < reader.p);
 }
 
-mod profile_instance;
-
 mod bounding_box_bodies;
+mod header_forms;
+mod profile_instance;
 
 #[test]
 fn a_detail_cabinet_at_10000_reads_a_bounded_link_tail() {

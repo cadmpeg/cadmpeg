@@ -43,16 +43,13 @@ mod hole_data;
 
 const FFFEFF: [u8; 3] = [0xff, 0xfe, 0xff];
 
-/// The first `swVersion` whose named-object header ends in a `CString` and
-/// whose feature-object block tail holds the u32 at +60 (§2.3).
+/// Version preference for the named-object header (DR-1164).
 const NAMED_STRING_VERSION: u32 = 10000;
 
-/// Where a feature-object block ends, from the end of its +55 string, in a
-/// file whose `swVersion` is [`NAMED_STRING_VERSION`] or above.
+/// Preferred block tail length from version 10000.
 const BLOCK_END: usize = 64;
 
-/// Where a feature-object block ends, from the end of its +55 string, in a
-/// file whose `swVersion` is below [`NAMED_STRING_VERSION`].
+/// Preferred block tail length below version 10000.
 const BLOCK_END_BEFORE_NAMED_STRING: usize = 60;
 
 /// The display-dimension classes.
@@ -198,10 +195,14 @@ pub(crate) fn named(r: &mut Reader<'_>) -> Res<V> {
     let _schema = r.u8()?;
     let oid = r.u32()?;
     r.u32()?;
-    // Below `swVersion` 10000 the header ends at +16, with no string; the
-    // block's u32 `0` follows, so the string marker never stands there.
-    if !before_named_string(r) || r.eq(r.p, &FFFEFF) {
-        let _s = r.cstring()?;
+    let has_string = r.eq(r.p, &FFFEFF);
+    if has_string == before_named_string(r) {
+        r.layout_assumptions.push(format!(
+            "named-object header: assume CString present={has_string} from the record bytes"
+        ));
+    }
+    if has_string {
+        r.cstring()?;
     }
     let name = match nm {
         Ptr::Obj { value, .. } => value,
@@ -437,16 +438,38 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
     let Some(kind) = tailat(reader, reader.p)? else {
         return Err(bad(format!("{class}: block +55 string and tail")));
     };
-    reader.p = kind
-        + if before_named_string(reader) {
-            BLOCK_END_BEFORE_NAMED_STRING
+    let preferred = if before_named_string(reader) {
+        BLOCK_END_BEFORE_NAMED_STRING
+    } else if new(reader) {
+        BLOCK_END + 4
+    } else {
+        BLOCK_END
+    };
+    let mut selected = None;
+    for length in [preferred, 60, 64, 68] {
+        reader.p = kind + length;
+        let supports = if class == "moDetailCabinet_c" {
+            let snapshot = reader.snapshot();
+            let valid = cabinettail(reader, V::None).is_ok();
+            reader.restore(snapshot);
+            valid
         } else {
-            BLOCK_END
+            objat(reader, reader.p)
+                || ownnext(reader, class)
+                || (endtag && backlink(reader, reader.p))
         };
-    let link = endtag && backlink(reader, reader.p);
-    if new(reader) && !objat(reader, reader.p) && !ownnext(reader, class) && !link {
-        reader.skip(4);
+        if supports {
+            selected = Some(length);
+            break;
+        }
     }
+    let length = selected.unwrap_or(preferred);
+    if length != preferred || selected.is_none() {
+        reader.layout_assumptions.push(format!(
+            "{class}: assume feature block tail length {length}"
+        ));
+    }
+    reader.p = kind + length;
     Ok(V::from(kids))
 }
 
@@ -1203,13 +1226,12 @@ fn cabinettail(r: &mut Reader<'_>, n: V) -> Res<V> {
             return Ok(n);
         }
     }
-    if ver(r).is_some_and(|version| version != 0 && version <= NAMED_STRING_VERSION)
-        && r.eq(r.p + cabinet_link::ZEROS, &cabinet_link::ZEROS_VALUE)
+    if r.eq(r.p + cabinet_link::ZEROS, &cabinet_link::ZEROS_VALUE)
         && r.pu16(r.p + cabinet_link::WORD)
             .is_ok_and(|word| word != 0 && word & 0x8000 == 0)
         && objat(r, r.p + cabinet_link::LEN)
     {
-        if ver(r) == Some(NAMED_STRING_VERSION) {
+        if ver_or(r, 10000) >= NAMED_STRING_VERSION {
             r.cabinet_tails.push(super::super::reader::CabinetTail {
                 name: n.get("name").as_str().map(str::to_owned),
                 selector: k,
@@ -1219,6 +1241,22 @@ fn cabinettail(r: &mut Reader<'_>, n: V) -> Res<V> {
             });
         }
         r.skip(cabinet_link::LEN);
+        return Ok(n);
+    }
+    if r.pu16(r.p)
+        .is_ok_and(|word| word != 0 && word & 0x8000 == 0)
+        && objat(r, r.p + 2)
+    {
+        let word = r.u16()?;
+        r.cabinet_tails.push(super::super::reader::CabinetTail {
+            name: n.get("name").as_str().map(str::to_owned),
+            selector: k,
+            option,
+            values,
+            word,
+        });
+        r.layout_assumptions
+            .push("detail cabinet: assume link word directly after two f64".into());
         return Ok(n);
     }
     Err(bad("detail cabinet zero bytes"))

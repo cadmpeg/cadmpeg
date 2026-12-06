@@ -11072,7 +11072,7 @@ name = "detail_cabinet_link_tail"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
 kind = "byte"
 section = "2.3"
-anchor = "In a file whose `swVersion` is below 10000 the f64 are followed by two zero bytes"
+anchor = "The f64 can instead be followed by two zero bytes"
 size = 4
 endianness = "little"
 note = "The bytes a detail cabinet writes after its two f64 in a file whose `swVersion` is below 10000, before the next object."
@@ -13499,7 +13499,7 @@ section = "2.3"
 anchor = "The tail of the block has offsets from the end of the +55 string"
 size = 64
 endianness = "little"
-note = "Offsets from the end of the head's +55 CString. A file whose swVersion is 11000 or above writes one more u32 at +64."
+note = "Offsets from the end of the head's +55 CString. The tail has 60, 64 or 68 bytes; the last two u32 fields are optional."
 
 [[record.field]]
 name = "marker"
@@ -13576,7 +13576,7 @@ name = "word_60"
 offset = 60
 type = "u32"
 source = "spec"
-anchor = "| +60 | little-endian u32 |"
+anchor = "| +60 | optional little-endian u32 |"
 
 [[record]]
 name = "ref_plane_body"

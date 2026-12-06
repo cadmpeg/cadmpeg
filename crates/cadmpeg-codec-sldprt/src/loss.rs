@@ -207,6 +207,7 @@ pub(crate) enum SldprtLossCode {
     FeatureInputArchiveWalkStopped,
     FeatureBoundingBoxBodyListNative,
     FeatureDetailCabinetTailUnresolved,
+    FeatureArchiveLayoutAssumed,
     /// A fillet or chamfer names its edges by the feature-local component paths
     /// of the feature that made them; the sketch entities that generate those
     /// edges are not established, so the selection keeps the paths.
@@ -717,6 +718,7 @@ impl SldprtLossCode {
             Self::FeatureInputObjectUnbound => "feature.input-object-unbound",
             Self::FeatureInputSolidBodyRetained => "feature.input-solid-body-retained",
             Self::FeatureBoundingBoxBodyListNative => "feature.bounding-box-body-list-native",
+            Self::FeatureArchiveLayoutAssumed => "feature.archive-layout-assumed",
             Self::FeatureDetailCabinetTailUnresolved => "feature.detail-cabinet-tail-unresolved",
             Self::FeatureInputArchiveWalkStopped => "feature.input-archive-walk-stopped",
             Self::FeatureBlendEdgeGeneratorUnstated => "feature.blend-edge-generator-unstated",
@@ -1014,6 +1016,7 @@ impl SldprtLossCode {
             | Self::FeatureInputSolidBodyRetained
             | Self::FeatureInputObjectUnbound
             | Self::FeatureBoundingBoxBodyListNative
+            | Self::FeatureArchiveLayoutAssumed
             | Self::FeatureDetailCabinetTailUnresolved
             | Self::FeatureInputArchiveWalkStopped
             | Self::FeatureBlendEdgeGeneratorUnstated
@@ -1364,6 +1367,7 @@ impl SldprtLossCode {
             | Self::FeatureInputSolidBodyRetained
             | Self::FeatureInputObjectUnbound
             | Self::FeatureBoundingBoxBodyListNative
+            | Self::FeatureArchiveLayoutAssumed
             | Self::FeatureDetailCabinetTailUnresolved
             | Self::FeatureInputArchiveWalkStopped
             | Self::FeatureBlendEdgeGeneratorUnstated

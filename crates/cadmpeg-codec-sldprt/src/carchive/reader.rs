@@ -411,6 +411,7 @@ pub(crate) struct Reader<'b> {
     pub(crate) marks: Vec<MarkOwner>,
     pub(crate) native_body_lists: Vec<V>,
     pub(crate) cabinet_tails: Vec<CabinetTail>,
+    pub(crate) layout_assumptions: Vec<String>,
     /// The tag position of each object read, by its map index.
     pub(crate) positions: HashMap<u32, usize>,
     /// The seed lists of the feature patterns read, in stream order.
@@ -469,6 +470,7 @@ pub(crate) struct Snapshot {
     marks: Vec<MarkOwner>,
     native_body_lists: Vec<V>,
     cabinet_tails: usize,
+    layout_assumptions: usize,
     pattern_seeds: usize,
 }
 
@@ -503,6 +505,7 @@ impl<'b> Reader<'b> {
             marks: Vec::new(),
             native_body_lists: Vec::new(),
             cabinet_tails: Vec::new(),
+            layout_assumptions: Vec::new(),
             positions: HashMap::new(),
             pattern_seeds: Vec::new(),
             stop_site: None,
@@ -530,6 +533,7 @@ impl<'b> Reader<'b> {
             marks: self.marks.clone(),
             native_body_lists: self.native_body_lists.clone(),
             cabinet_tails: self.cabinet_tails.len(),
+            layout_assumptions: self.layout_assumptions.len(),
             pattern_seeds: self.pattern_seeds.len(),
         }
     }
@@ -556,6 +560,8 @@ impl<'b> Reader<'b> {
         self.positions.retain(|index, _| *index < counter);
         self.pattern_seeds.truncate(snapshot.pattern_seeds);
         self.cabinet_tails.truncate(snapshot.cabinet_tails);
+        self.layout_assumptions
+            .truncate(snapshot.layout_assumptions);
         self.stop_site = None;
     }
 
