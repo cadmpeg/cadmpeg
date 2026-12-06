@@ -74,7 +74,7 @@ pub(super) fn unsupported_version(version: Option<&serde_json::Value>) -> String
         return format!("no `ir_version`; expected {IR_VERSION}");
     };
     let changes = match version.as_str() {
-        Some("11") => "wire 12 adds split-body path tools".to_owned(),
+        Some("11") => "wire 12 adds Sketch and Sketch-curve picks to split tools".to_owned(),
         Some("10") => WIRE_10_CHANGES.to_owned(),
         Some("9") => format!("{WIRE_9_CHANGES}; and {WIRE_10_CHANGES}"),
         Some("8") => format!("{WIRE_8_CHANGES}; {WIRE_9_CHANGES}; and {WIRE_10_CHANGES}"),
