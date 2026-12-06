@@ -59,19 +59,22 @@ fn text_attributes(result: &DecodeResult) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Every text attribute that a specimen's attribute validation property
-/// counts is read: no count of text attributes differs.
+/// Every user-defined attribute that a specimen's attribute validation
+/// property counts on the part is found, read or reported: no part count
+/// differs or fails to read.
 #[test]
-fn the_text_attributes_of_each_specimen_match_its_validation_count() {
+fn each_specimen_states_as_many_part_attributes_as_the_decode_finds() {
     for name in SPECIMENS {
         let result = decode(name);
         let differing: Vec<&str> = result
             .report()
             .losses
             .iter()
-            .filter(|loss| loss.code == StepLossCode::UserAttributeCountDiffers.kind())
+            .filter(|loss| {
+                loss.code == StepLossCode::UserAttributeCountDiffers.kind()
+                    || loss.code == StepLossCode::UserAttributeCountUnread.kind()
+            })
             .map(|loss| loss.message.as_str())
-            .filter(|message| message.contains("text user attributes"))
             .collect();
         assert!(differing.is_empty(), "{name}: {differing:?}");
     }

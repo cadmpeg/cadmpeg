@@ -23,41 +23,12 @@ use super::{decode_text, string_text, RecordExt, StageOutcome, ValueExt};
 /// PMI reading owns.
 const SEMANTIC_TEXT: &str = "semantic text";
 
-/// The value kinds that an `attribute validation property` counts.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
-enum Kind {
-    Text,
-    Integer,
-    Real,
-    Boolean,
-}
+/// The item of an attribute validation property that counts the attributes of
+/// the part.
+const PART_COUNT: &str = "part user attributes";
 
-/// What an attribute validation property counts.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
-enum Counted {
-    Kind(Kind),
-    Part,
-}
-
-impl Counted {
-    const ALL: [Self; 5] = [
-        Self::Kind(Kind::Text),
-        Self::Kind(Kind::Integer),
-        Self::Kind(Kind::Real),
-        Self::Kind(Kind::Boolean),
-        Self::Part,
-    ];
-
-    fn name(self) -> &'static str {
-        match self {
-            Self::Kind(Kind::Text) => "text user attributes",
-            Self::Kind(Kind::Integer) => "integer user attributes",
-            Self::Kind(Kind::Real) => "real user attributes",
-            Self::Kind(Kind::Boolean) => "boolean user attributes",
-            Self::Part => "part user attributes",
-        }
-    }
-}
+const UNIT_NOT_CARRIED: &str =
+    "its value is a measure with a unit, which an attribute value does not carry";
 
 /// The product definitions that a property definition's definition names:
 /// a product definition shape, or a product definition through one of its
@@ -67,6 +38,16 @@ struct Targets<'a> {
     by_shape: &'a BTreeMap<u64, ProductDefinitionId>,
     by_product: &'a BTreeMap<u64, Vec<ProductDefinitionId>>,
     prototypes: BTreeMap<u64, &'a ProductDefinitionId>,
+}
+
+/// Where a property definition's definition leads.
+enum Target<'a> {
+    Definition(&'a ProductDefinitionId),
+    /// A product definition or shape that no single product definition
+    /// stands for.
+    Unresolved,
+    /// Another kind of definition, such as a shape aspect.
+    Other,
 }
 
 impl<'a> Targets<'a> {
@@ -95,24 +76,46 @@ impl<'a> Targets<'a> {
         }
     }
 
-    fn of(&self, definition: u64) -> Option<&'a ProductDefinitionId> {
-        let record = self.exchange.records().get(definition)?;
+    fn of(&self, definition: u64) -> Target<'a> {
+        let Some(record) = self.exchange.records().get(definition) else {
+            return Target::Other;
+        };
         if record.partial("PRODUCT_DEFINITION_SHAPE").is_some() {
-            return self.by_shape.get(&definition);
+            return self
+                .by_shape
+                .get(&definition)
+                .map_or(Target::Unresolved, Target::Definition);
+        }
+        let is_definition = record.partials.iter().any(|partial| {
+            partial.name.starts_with("PRODUCT_DEFINITION")
+                && partial.name != "PRODUCT_DEFINITION_SHAPE"
+        });
+        if !is_definition {
+            return Target::Other;
         }
         if let Some(prototype) = self.prototypes.get(&definition) {
-            return Some(prototype);
+            return Target::Definition(prototype);
         }
-        let formation = record.parameter(2)?.reference()?;
-        let product = self
-            .exchange
-            .records()
-            .get(formation)?
-            .parameter(2)?
-            .reference()?;
-        match self.by_product.get(&product).map(Vec::as_slice) {
-            Some([single]) => Some(single),
-            _ => None,
+        let single = (|| {
+            let formation = record.parameter(2)?.reference()?;
+            let product = self
+                .exchange
+                .records()
+                .get(formation)?
+                .parameter(2)?
+                .reference()?;
+            match self.by_product.get(&product).map(Vec::as_slice) {
+                Some([single]) => Some(single),
+                _ => None,
+            }
+        })();
+        single.map_or(Target::Unresolved, Target::Definition)
+    }
+
+    fn definition(&self, definition: u64) -> Option<&'a ProductDefinitionId> {
+        match self.of(definition) {
+            Target::Definition(target) => Some(target),
+            Target::Unresolved | Target::Other => None,
         }
     }
 }
@@ -122,7 +125,7 @@ impl<'a> Targets<'a> {
 pub(super) fn decode(
     exchange: &Exchange,
     by_shape: &BTreeMap<u64, ProductDefinitionId>,
-    by_source: &BTreeMap<u64, Vec<ProductDefinitionId>>,
+    by_product: &BTreeMap<u64, Vec<ProductDefinitionId>>,
     ir: &mut CadIr,
     ctx: &DecodeContext<'_>,
 ) -> Result<StageOutcome<()>, CodecError> {
@@ -136,7 +139,7 @@ pub(super) fn decode(
             losses,
         });
     }
-    let targets = Targets::new(exchange, by_shape, by_source);
+    let targets = Targets::new(exchange, by_shape, by_product);
     let mut relations = BTreeMap::<u64, Vec<(u64, Option<u64>)>>::new();
     for (relation, record) in exchange.entities("PROPERTY_DEFINITION_REPRESENTATION") {
         let Some(partial) = record.partial("PROPERTY_DEFINITION_REPRESENTATION") else {
@@ -183,7 +186,7 @@ pub(super) fn decode(
             .push((association, general, name));
     }
 
-    let mut read = BTreeMap::<&ProductDefinitionId, BTreeMap<Kind, usize>>::new();
+    let mut found = BTreeMap::<&ProductDefinitionId, usize>::new();
     let mut attributes = Vec::new();
     for (&property, linked) in &associations {
         let Some(definition) = exchange
@@ -205,25 +208,36 @@ pub(super) fn decode(
         else {
             continue;
         };
-        if !linked
-            .iter()
-            .all(|(_, _, general)| general.as_deref() == Some(name.as_str()))
-        {
-            continue;
-        }
-        let Some(target) = definition
-            .parameters
-            .get(2)
-            .and_then(ValueExt::reference)
-            .and_then(|definition| targets.of(definition))
-        else {
-            continue;
-        };
         let unread = |reason: &str| {
             StepLossCode::UserAttributeUnread.note(format!(
                 "user-defined attribute '{name}' of property #{property} is not read: {reason}"
             ))
         };
+        let target = match definition
+            .parameters
+            .get(2)
+            .and_then(ValueExt::reference)
+            .map(|definition| targets.of(definition))
+        {
+            Some(Target::Definition(target)) => target,
+            Some(Target::Unresolved) => {
+                losses.push(unread(
+                    "its product definition does not resolve to one product definition",
+                ));
+                continue;
+            }
+            Some(Target::Other) | None => continue,
+        };
+        *found.entry(target).or_default() += 1;
+        if !linked
+            .iter()
+            .all(|(_, _, general)| general.as_deref() == Some(name.as_str()))
+        {
+            losses.push(unread(
+                "a general property associated with it has another name",
+            ));
+            continue;
+        }
         let listed = relations.get(&property).map_or(&[][..], Vec::as_slice);
         let representations = listed
             .iter()
@@ -239,14 +253,13 @@ pub(super) fn decode(
             losses.push(unread("its representation has no single item"));
             continue;
         };
-        let (kind, value) = match attribute_value(exchange, item, item_record, &mut losses, ctx)? {
-            Ok(read) => read,
+        let value = match attribute_value(exchange, item, item_record, &mut losses, ctx)? {
+            Ok(value) => value,
             Err(reason) => {
                 losses.push(unread(reason));
                 continue;
             }
         };
-        *read.entry(target).or_default().entry(kind).or_default() += 1;
         attributes.push(SourceAttribute {
             id: AttributeId::from(ids::data(
                 kind!("user_attribute"),
@@ -265,23 +278,13 @@ pub(super) fn decode(
         );
     }
 
-    for (definition, counted) in validation_counts(exchange, &targets, &mut losses) {
-        let found = read.get(definition);
-        for (what, stated) in counted {
-            let actual = match what {
-                Counted::Kind(kind) => found
-                    .and_then(|found| found.get(&kind))
-                    .copied()
-                    .unwrap_or(0),
-                Counted::Part => found.map_or(0, |found| found.values().sum()),
-            };
-            if actual != stated {
-                losses.push(StepLossCode::UserAttributeCountDiffers.note(format!(
-                    "product definition {definition} states {stated} {} and the decode reads \
-                     {actual}",
-                    what.name()
-                )));
-            }
+    for (definition, stated) in part_counts(exchange, &targets, &mut losses) {
+        let actual = found.get(definition).copied().unwrap_or(0);
+        if actual != stated {
+            losses.push(StepLossCode::UserAttributeCountDiffers.note(format!(
+                "product definition {definition} states {stated} {PART_COUNT} and the decode \
+                 finds {actual}"
+            )));
         }
     }
     ir.model.attributes.extend(attributes);
@@ -308,11 +311,27 @@ fn single_item(exchange: &Exchange, representation: u64) -> Option<(u64, &RawRec
     Some((item, exchange.records().get(item)?))
 }
 
-/// The own attribute of the `partial` item of `record` that follows the
-/// inherited `REPRESENTATION_ITEM.name`: its last parameter in a simple
-/// instance and in the item's partial of a complex one.
-fn own_value<'a>(record: &'a RawRecord, partial: &str) -> Option<&'a Value> {
-    record.partial(partial)?.parameters.last()
+/// The value of the item `partial` in `record`: the parameter after the name
+/// of a simple instance of two parameters; in a complex instance, the item
+/// partial's one parameter, or the first parameter of the `literals` partial
+/// that holds the inherited literal.
+fn item_value<'a>(record: &'a RawRecord, partial: &str, literals: &[&str]) -> Option<&'a Value> {
+    let own = record.partial(partial)?;
+    if record.partials.len() == 1 {
+        return match own.parameters.as_slice() {
+            [_, value] => Some(value),
+            _ => None,
+        };
+    }
+    if let [value] = own.parameters.as_slice() {
+        return Some(value);
+    }
+    literals.iter().find_map(
+        |literal| match record.partial(literal)?.parameters.as_slice() {
+            [value] => Some(value),
+            _ => None,
+        },
+    )
 }
 
 /// The `REPRESENTATION_ITEM.name` of an item: the first parameter of its
@@ -325,6 +344,10 @@ fn item_name<'a>(record: &'a RawRecord, partial: &str) -> Option<&'a Value> {
         .first()
 }
 
+const INTEGER_LITERALS: [&str; 2] = ["INT_LITERAL", "LITERAL_NUMBER"];
+const REAL_LITERALS: [&str; 2] = ["REAL_LITERAL", "LITERAL_NUMBER"];
+const BOOLEAN_LITERALS: [&str; 1] = ["BOOLEAN_LITERAL"];
+
 /// The value of an attribute item, or why it is not read.
 fn attribute_value(
     exchange: &Exchange,
@@ -332,7 +355,7 @@ fn attribute_value(
     record: &RawRecord,
     losses: &mut Vec<LossNote>,
     ctx: &DecodeContext<'_>,
-) -> Result<Result<(Kind, AttributeValue), &'static str>, CodecError> {
+) -> Result<Result<AttributeValue, &'static str>, CodecError> {
     let _depth = ctx.enter_nested("step_user_attribute_value")?;
     let mut text = |value: &Value| {
         decode_text(
@@ -346,62 +369,61 @@ fn attribute_value(
     };
     let real = |value: &Value| value.typed_number().and_then(FiniteReal::new);
     let number = |value: &Value| match integral(value) {
-        Some(integer) => Some((Kind::Integer, AttributeValue::Integer(integer))),
-        None => real(value).map(|real| (Kind::Real, AttributeValue::Float(real))),
+        Some(integer) => Some(AttributeValue::Integer(integer)),
+        None => real(value).map(AttributeValue::Float),
     };
-    Ok(
-        if let Some(value) = own_value(record, "DESCRIPTIVE_REPRESENTATION_ITEM") {
-            text(value)
-                .map(|text| (Kind::Text, AttributeValue::String(text)))
-                .ok_or("its descriptive item states no text")
-        } else if let Some(value) = own_value(record, "INTEGER_REPRESENTATION_ITEM") {
-            integral(value)
-                .map(|value| (Kind::Integer, AttributeValue::Integer(value)))
-                .ok_or("its integer item states no integer")
-        } else if let Some(value) = own_value(record, "REAL_REPRESENTATION_ITEM") {
-            real(value)
-                .map(|value| (Kind::Real, AttributeValue::Float(value)))
-                .ok_or("its real item states no finite number")
-        } else if let Some(value) = own_value(record, "BOOLEAN_REPRESENTATION_ITEM") {
-            value
-                .logical()
-                .map(|value| (Kind::Boolean, AttributeValue::Boolean(value)))
-                .ok_or("its boolean item states no true or false")
-        } else if let Some(value) = own_value(record, "VALUE_REPRESENTATION_ITEM") {
-            match value {
-                Value::Typed(kind, inner) if kind == "COUNT_MEASURE" => {
-                    number(inner).ok_or("its count states no finite number")
-                }
-                Value::Typed(kind, inner)
-                    if matches!(
-                        kind.as_str(),
-                        "NUMERIC_MEASURE" | "RATIO_MEASURE" | "POSITIVE_RATIO_MEASURE"
-                    ) =>
-                {
-                    real(inner)
-                        .map(|real| (Kind::Real, AttributeValue::Float(real)))
-                        .ok_or("its number is not finite")
-                }
-                Value::Typed(kind, inner)
-                    if matches!(kind.as_str(), "DESCRIPTIVE_MEASURE" | "LABEL" | "TEXT") =>
-                {
-                    text(inner)
-                        .map(|text| (Kind::Text, AttributeValue::String(text)))
-                        .ok_or("its text value states no text")
-                }
-                Value::Typed(_, _) => Err(UNIT_NOT_CARRIED),
-                _ => Err("its value is not a typed value"),
+    let has = |partial: &str| record.partial(partial).is_some();
+    Ok(if has("DESCRIPTIVE_REPRESENTATION_ITEM") {
+        item_value(record, "DESCRIPTIVE_REPRESENTATION_ITEM", &[])
+            .and_then(&mut text)
+            .map(AttributeValue::String)
+            .ok_or("its descriptive item states no text")
+    } else if has("INTEGER_REPRESENTATION_ITEM") {
+        item_value(record, "INTEGER_REPRESENTATION_ITEM", &INTEGER_LITERALS)
+            .and_then(integral)
+            .map(AttributeValue::Integer)
+            .ok_or("its integer item states no integer")
+    } else if has("REAL_REPRESENTATION_ITEM") {
+        item_value(record, "REAL_REPRESENTATION_ITEM", &REAL_LITERALS)
+            .and_then(real)
+            .map(AttributeValue::Float)
+            .ok_or("its real item states no finite number")
+    } else if has("BOOLEAN_REPRESENTATION_ITEM") {
+        item_value(record, "BOOLEAN_REPRESENTATION_ITEM", &BOOLEAN_LITERALS)
+            .and_then(ValueExt::logical)
+            .map(AttributeValue::Boolean)
+            .ok_or("its boolean item states no true or false")
+    } else if has("VALUE_REPRESENTATION_ITEM") {
+        match item_value(record, "VALUE_REPRESENTATION_ITEM", &[]) {
+            Some(Value::Typed(kind, inner)) if kind == "COUNT_MEASURE" => {
+                number(inner).ok_or("its count states no finite number")
             }
-        } else if record.partial("MEASURE_REPRESENTATION_ITEM").is_some() {
-            Err(UNIT_NOT_CARRIED)
-        } else {
-            Err("its item is of a kind that the decoder does not read")
-        },
-    )
+            Some(Value::Typed(kind, inner))
+                if matches!(
+                    kind.as_str(),
+                    "NUMERIC_MEASURE" | "RATIO_MEASURE" | "POSITIVE_RATIO_MEASURE"
+                ) =>
+            {
+                real(inner)
+                    .map(AttributeValue::Float)
+                    .ok_or("its number is not finite")
+            }
+            Some(Value::Typed(kind, inner))
+                if matches!(kind.as_str(), "DESCRIPTIVE_MEASURE" | "LABEL" | "TEXT") =>
+            {
+                text(inner)
+                    .map(AttributeValue::String)
+                    .ok_or("its text value states no text")
+            }
+            Some(Value::Typed(_, _)) => Err(UNIT_NOT_CARRIED),
+            _ => Err("its value is not a typed value"),
+        }
+    } else if has("MEASURE_REPRESENTATION_ITEM") {
+        Err(UNIT_NOT_CARRIED)
+    } else {
+        Err("its item is of a kind that the decoder does not read")
+    })
 }
-
-const UNIT_NOT_CARRIED: &str =
-    "its value is a measure with a unit, which an attribute value does not carry";
 
 /// The integer that `value` states, also as a real with no fraction.
 fn integral(value: &Value) -> Option<i64> {
@@ -413,15 +435,15 @@ fn integral(value: &Value) -> Option<i64> {
     })
 }
 
-/// The counts that each product definition's `attribute validation
-/// property` states, as `INTEGER_REPRESENTATION_ITEM`s or
-/// `VALUE_REPRESENTATION_ITEM`s. A count that does not read, or two counts of
-/// one kind that differ, is reported and not compared.
-fn validation_counts<'a>(
+/// The number of user-defined attributes of each product definition that its
+/// `attribute validation property` states in a `part user attributes` item.
+/// A count that does not read, or two counts that differ, is reported and not
+/// compared.
+fn part_counts<'a>(
     exchange: &Exchange,
     targets: &Targets<'a>,
     losses: &mut Vec<LossNote>,
-) -> BTreeMap<&'a ProductDefinitionId, BTreeMap<Counted, usize>> {
+) -> BTreeMap<&'a ProductDefinitionId, usize> {
     let mut properties = BTreeMap::new();
     for (id, record) in exchange.entities("PROPERTY_DEFINITION") {
         let Some(partial) = record.partial("PROPERTY_DEFINITION") else {
@@ -435,12 +457,12 @@ fn validation_counts<'a>(
         if let Some(target) = named
             .then(|| partial.parameters.get(2).and_then(ValueExt::reference))
             .flatten()
-            .and_then(|definition| targets.of(definition))
+            .and_then(|definition| targets.definition(definition))
         {
             properties.insert(id, target);
         }
     }
-    let mut stated = BTreeMap::<&ProductDefinitionId, BTreeMap<Counted, Vec<usize>>>::new();
+    let mut stated = BTreeMap::<&ProductDefinitionId, BTreeSet<usize>>::new();
     let mut unreadable = BTreeSet::new();
     for (_, record) in exchange.entities("PROPERTY_DEFINITION_REPRESENTATION") {
         let Some(partial) = record.partial("PROPERTY_DEFINITION_REPRESENTATION") else {
@@ -467,56 +489,50 @@ fn validation_counts<'a>(
             let Some(item) = exchange.records().get(item_id) else {
                 continue;
             };
-            let (partial, value) = match (
-                own_value(item, "INTEGER_REPRESENTATION_ITEM"),
-                own_value(item, "VALUE_REPRESENTATION_ITEM"),
-            ) {
-                (Some(value), _) => ("INTEGER_REPRESENTATION_ITEM", value),
-                (None, Some(value)) => ("VALUE_REPRESENTATION_ITEM", value),
-                (None, None) => continue,
-            };
-            let name = item_name(item, partial)
-                .and_then(|value| string_text(exchange, value, item_id, "item").ok().flatten());
-            let Some(counted) = Counted::ALL.into_iter().find(|counted| {
-                name.as_deref()
-                    .is_some_and(|name| name.eq_ignore_ascii_case(counted.name()))
-            }) else {
+            let named_part = [
+                "INTEGER_REPRESENTATION_ITEM",
+                "VALUE_REPRESENTATION_ITEM",
+                "REPRESENTATION_ITEM",
+            ]
+            .into_iter()
+            .find_map(|partial| item_name(item, partial))
+            .and_then(|value| string_text(exchange, value, item_id, "item").ok().flatten())
+            .is_some_and(|name| name.eq_ignore_ascii_case(PART_COUNT));
+            if !named_part {
                 continue;
-            };
-            match integral(value).and_then(|count| usize::try_from(count).ok()) {
-                Some(count) => stated
-                    .entry(target)
-                    .or_default()
-                    .entry(counted)
-                    .or_default()
-                    .push(count),
+            }
+            let value = item_value(item, "INTEGER_REPRESENTATION_ITEM", &INTEGER_LITERALS)
+                .or_else(|| item_value(item, "VALUE_REPRESENTATION_ITEM", &[]));
+            match value
+                .and_then(integral)
+                .and_then(|count| usize::try_from(count).ok())
+            {
+                Some(count) => {
+                    stated.entry(target).or_default().insert(count);
+                }
                 None => {
-                    unreadable.insert((target, counted));
-                    losses.push(StepLossCode::UserAttributeCountDiffers.note(format!(
-                        "attribute validation property #{property} states no count of {} in \
-                         item #{item_id}; the count is not compared",
-                        counted.name()
+                    unreadable.insert(target);
+                    losses.push(StepLossCode::UserAttributeCountUnread.note(format!(
+                        "attribute validation property #{property} states no readable count of \
+                         {PART_COUNT} in item #{item_id}; the count is not compared"
                     )));
                 }
             }
         }
     }
-    let mut counts = BTreeMap::<&ProductDefinitionId, BTreeMap<Counted, usize>>::new();
-    for (target, by_counted) in stated {
-        for (counted, values) in by_counted {
-            if unreadable.contains(&(target, counted)) {
-                continue;
+    let mut counts = BTreeMap::new();
+    for (target, values) in stated {
+        if unreadable.contains(target) {
+            continue;
+        }
+        match values.into_iter().collect::<Vec<_>>()[..] {
+            [count] => {
+                counts.insert(target, count);
             }
-            let distinct = values.iter().collect::<BTreeSet<_>>();
-            if let [&count] = distinct.into_iter().collect::<Vec<_>>()[..] {
-                counts.entry(target).or_default().insert(counted, count);
-            } else {
-                losses.push(StepLossCode::UserAttributeCountDiffers.note(format!(
-                    "the attribute validation properties of product definition {target} state \
-                     different counts of {}; the count is not compared",
-                    counted.name()
-                )));
-            }
+            _ => losses.push(StepLossCode::UserAttributeCountUnread.note(format!(
+                "the attribute validation properties of product definition {target} state \
+                 different counts of {PART_COUNT}; the count is not compared"
+            ))),
         }
     }
     counts
