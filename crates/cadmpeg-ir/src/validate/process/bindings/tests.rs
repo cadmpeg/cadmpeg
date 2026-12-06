@@ -73,7 +73,7 @@ fn a_parameter_expressions_missing_reference_is_reported_once() {
         ProcessDefinition::Expression(Expression::Neutral(Neutral(Node::Reference(
             ParamRef::Process(id("parameter", "missing")),
         ))));
-    let findings: Vec<_> = crate::validate::validate_neutral(&ir, Vec::new())
+    let findings: Vec<_> = crate::validate::validate_neutral(&ir)
         .unwrap()
         .findings
         .into_iter()

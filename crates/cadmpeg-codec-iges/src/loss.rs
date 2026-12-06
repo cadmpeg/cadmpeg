@@ -22,29 +22,10 @@ use cadmpeg_ir::report::{
     loss::{LossKind, LossNote, LossTaxonomy},
     Severity,
 };
-macro_rules! loss_codes {
-    ($( $(#[$meta:meta])* $variant:ident => $code:literal ),+ $(,)?) => {
-        /// A stable identifier for one IGES transfer loss.
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-        pub(crate) enum IgesLossCode {
-            $( $(#[$meta])* $variant ),+
-        }
-
-        impl IgesLossCode {
-            /// Every code in declaration order.
-            #[cfg(test)]
-            const ALL: &'static [Self] = &[$(Self::$variant),+];
-
-            /// The stable string identifier.
-            #[must_use]
-            pub(crate) const fn code(self) -> &'static str {
-                match self { $(Self::$variant => $code),+ }
-            }
-        }
-    };
-}
-
-loss_codes! {
+cadmpeg_ir::loss_codes! {
+    /// A stable identifier for one IGES transfer loss.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+    pub(crate) enum IgesLossCode {
     /// A Directory presentation or naming field remains source-only.
     DirectoryMetadataUnreadable => "directory.metadata-unreadable",
     /// A readable display field violates a source rule without changing geometry.
@@ -177,6 +158,10 @@ loss_codes! {
     /// A face was written with its model-space boundary, without the parameter
     /// curves that have no exact image on its written support.
     WriterPcurveOmitted => "writer.pcurve-omitted",
+    /// A topology record outside the written faces was omitted.
+    WriterUnownedTopologyOmitted => "writer.unowned-topology-omitted",
+    /// Source pcurve wrapper metadata has no IGES representation.
+    WriterPcurveMetadataNotRepresented => "writer.pcurve-metadata-not-represented",
     /// A face whose outer and inner loops have no Type 142 form was written
     /// as a Type 143 with its loops unclassified.
     WriterLoopClassificationOmitted => "writer.loop-classification-omitted",
@@ -184,6 +169,7 @@ loss_codes! {
     VertexToleranceWidened => "geometry.vertex-tolerance-widened",
     /// The decoded document holds an error-severity validation finding.
     ProjectionInvalid => "projection.invalid",
+    }
 }
 
 impl IgesLossCode {
@@ -248,6 +234,8 @@ impl IgesLossCode {
             | Self::WriterAppearanceNotRepresented
             | Self::WriterEdgeRangeAssumed
             | Self::WriterPcurveOmitted
+            | Self::WriterPcurveMetadataNotRepresented
+            | Self::WriterUnownedTopologyOmitted
             | Self::WriterLoopClassificationOmitted
             | Self::WriterOpenShellUnjoined
             | Self::WriterSolidUnjoined
@@ -264,7 +252,8 @@ impl IgesLossCode {
             | Self::WriterBodyOmitted
             | Self::WriterOpenShellUnjoined
             | Self::WriterSolidUnjoined
-            | Self::WriterLoopClassificationOmitted => LossTaxonomy::TopologyNotTransferred,
+            | Self::WriterLoopClassificationOmitted
+            | Self::WriterUnownedTopologyOmitted => LossTaxonomy::TopologyNotTransferred,
             Self::WriterEdgeRangeAssumed => LossTaxonomy::TopologyGaugeSubstituted,
             Self::VertexToleranceWidened
             | Self::OccurrenceExpansionOutputTruncated
@@ -320,7 +309,8 @@ impl IgesLossCode {
             }
             Self::WriterMinimumResolutionAdjusted
             | Self::WriterGlobalFieldNotRestated
-            | Self::WriterBodyNameNotRepresented => LossTaxonomy::MetadataNotTransferred,
+            | Self::WriterBodyNameNotRepresented
+            | Self::WriterPcurveMetadataNotRepresented => LossTaxonomy::MetadataNotTransferred,
             Self::WriterBodyColorNotRepresented
             | Self::WriterBodyOpacityNotRepresented
             | Self::WriterFaceOpacityNotRepresented
@@ -446,6 +436,8 @@ mod tests {
                 "writer.solid-unjoined",
                 "writer.edge-range-assumed",
                 "writer.pcurve-omitted",
+                "writer.unowned-topology-omitted",
+                "writer.pcurve-metadata-not-represented",
                 "writer.loop-classification-omitted",
                 "geometry.vertex-tolerance-widened",
                 "projection.invalid",

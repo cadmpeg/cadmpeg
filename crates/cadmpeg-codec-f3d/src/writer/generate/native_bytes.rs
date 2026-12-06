@@ -117,22 +117,29 @@ pub(super) fn native_enum(bytes: &mut Vec<u8>, value: i64) {
     bytes.extend_from_slice(&value.to_le_bytes());
 }
 
+/// The stored bytes of `value`, negative zero as zero: a number has one zero
+/// (cadir-v11.md §2.5), so a document writes the same file from memory and
+/// from its CADIR JSON.
+pub(super) fn f64_bytes(value: f64) -> [u8; 8] {
+    (value + 0.0).to_le_bytes()
+}
+
 pub(super) fn native_f64(bytes: &mut Vec<u8>, value: f64) {
     bytes.push(0x06);
-    bytes.extend_from_slice(&value.to_le_bytes());
+    bytes.extend_from_slice(&f64_bytes(value));
 }
 
 pub(super) fn native_point(bytes: &mut Vec<u8>, point: [f64; 3]) {
     bytes.push(0x13);
     for value in point {
-        bytes.extend_from_slice(&value.to_le_bytes());
+        bytes.extend_from_slice(&f64_bytes(value));
     }
 }
 
 pub(super) fn native_vector(bytes: &mut Vec<u8>, vector: [f64; 3]) {
     bytes.push(0x14);
     for value in vector {
-        bytes.extend_from_slice(&value.to_le_bytes());
+        bytes.extend_from_slice(&f64_bytes(value));
     }
 }
 

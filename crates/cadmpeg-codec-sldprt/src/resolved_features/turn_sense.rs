@@ -14,7 +14,7 @@ pub(crate) enum TurnSense {
 }
 
 impl TurnSense {
-    /// The value of [`crate::records::TURN_SENSE_PROPERTY`].
+    /// The value of the `TurnSense` property.
     pub(crate) const fn property(self) -> &'static str {
         match self {
             Self::Stored => "Stored",

@@ -463,8 +463,12 @@ pub(super) struct UserParameter<'a> {
     pub(super) record: &'a crate::records::parameters::DesignParameter,
     pub(super) family_discriminator: crate::records::parameters::DesignParameterDiscriminator,
     pub(super) source_ordinal: u32,
+    pub(super) name: &'a str,
     pub(super) expression: &'a str,
     pub(super) evaluated: f64,
+    /// The design comment, where it differs from the record. `None` keeps
+    /// the record's comment.
+    pub(super) comment: Option<&'a str>,
 }
 
 /// The document parameters as Design records whose tails name the parameter
@@ -480,8 +484,10 @@ pub(super) fn encode_document_parameters(
         record: parameter,
         family_discriminator,
         source_ordinal,
+        name,
         expression,
         evaluated,
+        comment,
     } in parameters
     {
         if !parameter_indices.insert(parameter.record_index)
@@ -501,7 +507,10 @@ pub(super) fn encode_document_parameters(
         out.extend_from_slice(&[0; 11]);
         out.extend_from_slice(&family_discriminator.code().to_le_bytes());
         out.push(0);
-        native_lp_utf16(&mut out, parameter.comment().unwrap_or_default())?;
+        native_lp_utf16(
+            &mut out,
+            comment.unwrap_or_else(|| parameter.comment().unwrap_or_default()),
+        )?;
         out.extend_from_slice(&source_ordinal.to_le_bytes());
         out.push(0);
         native_lp_utf16(&mut out, expression)?;
@@ -513,7 +522,7 @@ pub(super) fn encode_document_parameters(
         } else {
             out.extend_from_slice(&0u32.to_le_bytes());
         }
-        native_lp_utf16(&mut out, parameter.name())?;
+        native_lp_utf16(&mut out, name)?;
         out.extend_from_slice(&evaluated.to_le_bytes());
         out.extend_from_slice(&[0, 1]);
         out.extend_from_slice(&collection_record_index.to_le_bytes());
@@ -735,6 +744,17 @@ fn encode_sketch_curve_identity(
         }
     }
     write_reference(&mut record, owner_reference);
+    if let Some(construction) = curve.construction.filter(|_| {
+        matches!(
+            curve.geometry,
+            Some(SketchCurveGeometry::Line { .. } | SketchCurveGeometry::Arc { .. })
+        )
+    }) {
+        record.extend_from_slice(&[0; 9]);
+        record.extend_from_slice(&u32::from(construction).to_le_bytes());
+        record.push(1);
+        write_reference(&mut record, owner_reference);
+    }
     out.extend_from_slice(&record);
     Ok(())
 }
@@ -1184,7 +1204,6 @@ fn native_lp_utf16(out: &mut Vec<u8>, value: &str) -> Result<(), CodecError> {
 #[cfg(test)]
 mod tests {
     // Hand-built relations assert the written bytes; the drafts are valid by construction.
-    #![allow(clippy::unwrap_used)]
     use super::{encode_sketch_relation, SKETCH_RELATION_RECORD_FILLED_LEN};
     use crate::records::{
         identity::ReferenceRun,
@@ -1348,7 +1367,6 @@ mod tests {
 
 #[cfg(test)]
 mod relation_ordinal_tests {
-    #![allow(clippy::unwrap_used)]
     use super::encode_sketch_relation;
     use crate::records::{
         identity::ReferenceRun,

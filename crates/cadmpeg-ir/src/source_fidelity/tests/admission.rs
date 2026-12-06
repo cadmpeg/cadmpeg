@@ -168,8 +168,9 @@ fn charged_native_unknown_attachment_refuses_nesting_limit() {
 fn complete_sidecar_requires_the_current_ir_version_on_both_read_routes() {
     let valid = sidecar_wire();
     assert_eq!(valid["ir_version"], crate::IR_VERSION);
-    assert!(DecodeSidecar::from_json(&valid.to_string()).is_ok());
-    assert!(json::from_value::<DecodeSidecar>(valid.clone()).is_ok());
+    assert!(DecodeSidecar::read(&valid.to_string())
+        .map(|(sidecar, _)| sidecar)
+        .is_ok());
     for version in [
         None,
         Some(serde_json::Value::Null),
@@ -191,9 +192,9 @@ fn complete_sidecar_requires_the_current_ir_version_on_both_read_routes() {
                 wire.as_object_mut().unwrap().remove("ir_version");
             }
         }
-        let error = DecodeSidecar::from_json(&wire.to_string()).unwrap_err();
-        assert!(error.to_string().contains("ir_version"), "{error}");
-        let error = json::from_value::<DecodeSidecar>(wire).unwrap_err();
+        let error = DecodeSidecar::read(&wire.to_string())
+            .map(|(sidecar, _)| sidecar)
+            .unwrap_err();
         assert!(error.to_string().contains("ir_version"), "{error}");
     }
 }
@@ -201,7 +202,9 @@ fn complete_sidecar_requires_the_current_ir_version_on_both_read_routes() {
 #[test]
 fn complete_sidecar_admission_rejects_malformed_digests_and_record_keys() {
     let valid = sidecar_wire();
-    assert!(DecodeSidecar::from_json(&valid.to_string()).is_ok());
+    assert!(DecodeSidecar::read(&valid.to_string())
+        .map(|(sidecar, _)| sidecar)
+        .is_ok());
     for digest in [
         String::new(),
         "a".repeat(63),
@@ -211,7 +214,9 @@ fn complete_sidecar_admission_rejects_malformed_digests_and_record_keys() {
     ] {
         let mut wire = valid.clone();
         wire["ir_sha256"] = digest.into();
-        assert!(DecodeSidecar::from_json(&wire.to_string()).is_err());
+        assert!(DecodeSidecar::read(&wire.to_string())
+            .map(|(sidecar, _)| sidecar)
+            .is_err());
     }
     for key in ["", "record", "a:b:c#", "a:b:c#with space"] {
         let mut wire = valid.clone();
@@ -221,7 +226,11 @@ fn complete_sidecar_admission_rejects_malformed_digests_and_record_keys() {
         let record = records.remove(id("a").as_str()).unwrap();
         records.insert(key.into(), record);
         assert!(
-            DecodeSidecar::from_json(&wire.to_string()).is_err(),
+            DecodeSidecar::read(&wire.to_string())
+                .unwrap()
+                .0
+                .fidelity
+                .is_none(),
             "{key:?}"
         );
     }
@@ -229,8 +238,9 @@ fn complete_sidecar_admission_rejects_malformed_digests_and_record_keys() {
     wire["fidelity"]["retained_records"][id("a").as_str()]["bytes"] = cadmpeg_core::json!({
         "kind": "digest", "byte_len": 3, "sha256": "wire-value"
     });
-    let error = DecodeSidecar::from_json(&wire.to_string()).unwrap_err();
-    assert!(error.to_string().contains(id("a").as_str()), "{error}");
+    let (sidecar, notes) = DecodeSidecar::read(&wire.to_string()).unwrap();
+    assert!(sidecar.fidelity.is_none());
+    assert!(notes[0].message.contains(id("a").as_str()));
 }
 
 #[test]
@@ -254,20 +264,21 @@ fn complete_sidecar_admission_checks_inline_and_digest_extents() {
         let record = &mut wire["fidelity"]["retained_records"][id("a").as_str()];
         record["offset"] = u64::MAX.into();
         record["bytes"] = image;
-        let parsed = DecodeSidecar::from_json(&wire.to_string());
+        let parsed = DecodeSidecar::read(&wire.to_string()).map(|(sidecar, _)| sidecar);
         if admitted {
             let parsed = parsed.unwrap();
             assert_eq!(
                 parsed
                     .fidelity
+                    .as_ref()
+                    .unwrap()
                     .retained_record(id("a").as_str())
                     .unwrap()
                     .end_offset(),
                 u64::MAX
             );
         } else {
-            let error = parsed.unwrap_err();
-            assert!(error.to_string().contains(id("a").as_str()), "{error}");
+            assert!(parsed.unwrap().fidelity.is_none());
         }
     }
     assert!(RetainedSourceRecord::from_bytes(

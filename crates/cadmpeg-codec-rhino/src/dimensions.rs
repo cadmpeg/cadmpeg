@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Modern Rhino dimension payload decoding.
 
+mod pmi;
+
+pub(crate) use pmi::{project, Site};
+
 use crate::loss::Diagnostics;
-use std::fmt;
 use std::ops::Range;
 
 use crate::chunks::{checked_count_bytes, chunk_at, ArchiveVersion, BoundedReader, FramingError};
@@ -73,15 +76,6 @@ enum OrdinateAxis {
     Y,
 }
 
-impl OrdinateAxis {
-    fn value(self) -> i32 {
-        match self {
-            Self::X => 1,
-            Self::Y => 2,
-        }
-    }
-}
-
 /// Dimension family and defining plane-space geometry.
 #[derive(Debug, Clone, PartialEq)]
 enum Definition {
@@ -147,7 +141,7 @@ pub(crate) struct Dimension {
     user_text_point: CoordinateLane<2>,
     flip_arrows: [bool; 2],
     arrow_position: i32,
-    detail_measured: Uuid,
+    pub(crate) detail_measured: Uuid,
     distance_scale: PositiveReal,
     definition: Definition,
     measurement: f64,
@@ -1117,6 +1111,12 @@ fn read_arrow_position(
     }
 }
 
+impl Dimension {
+    pub(crate) fn plane(&self) -> &Plane {
+        &self.plane
+    }
+}
+
 /// Decodes one modern linear, angular, or radial dimension.
 pub(crate) fn decode(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -1450,397 +1450,6 @@ pub(crate) fn apply_userdata(
     Ok(())
 }
 
-/// Projects a decoded dimension into one measured semantic annotation.
-///
-/// `object` is the 3DM object-record identity (also used as `native_ref`).
-/// `order` must be a globally unique dense `u32`.
-///
-/// Returns the annotation and the codes for every reference the annotation could
-/// not carry.
-fn insert_dimension_property(
-    parameters: &mut std::collections::BTreeMap<cadmpeg_core::text::NonBlankString, String>,
-    key: &'static str,
-    value: fmt::Arguments<'_>,
-) -> Result<(), cadmpeg_core::CodecError> {
-    let key = key.to_owned();
-    let key = cadmpeg_core::text::NonBlankString::new(key)
-        .ok_or_else(|| cadmpeg_core::CodecError::malformed("generated dimension key is blank"))?;
-    let value = value.to_string();
-    parameters.insert(key, value);
-    Ok(())
-}
-
-struct CommaValues<'a>(&'a [f64]);
-
-impl fmt::Display for CommaValues<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (index, value) in self.0.iter().enumerate() {
-            if index > 0 {
-                f.write_str(",")?;
-            }
-            write!(f, "{value}")?;
-        }
-        Ok(())
-    }
-}
-
-struct SemicolonPoints<'a>(&'a [FiniteVector<2>]);
-
-impl fmt::Display for SemicolonPoints<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (index, point) in self.0.iter().enumerate() {
-            if index > 0 {
-                f.write_str(";")?;
-            }
-            write!(f, "{},{}", point[0], point[1])?;
-        }
-        Ok(())
-    }
-}
-
-pub(crate) fn project(
-    dimension: &Dimension,
-    key: &str,
-    name: Option<&str>,
-    object: &str,
-    order: u32,
-) -> Result<
-    (
-        cadmpeg_ir::semantic_annotations::SemanticAnnotation,
-        Vec<crate::loss::RhinoLossCode>,
-    ),
-    cadmpeg_core::CodecError,
-> {
-    use crate::loss::RhinoLossCode;
-    use cadmpeg_ir::semantic_annotations::{
-        SemanticAnnotation, SemanticAnnotationId, SemanticAnnotationKind,
-    };
-    use cadmpeg_ir::{ReferenceSelection, ReferenceTarget};
-    use std::collections::BTreeMap;
-
-    let (runtime_type, value) = match dimension.definition {
-        Definition::Linear { .. } => ("linear_dimension", dimension.measurement),
-        Definition::Angular { .. } => ("angular_dimension", dimension.measurement),
-        Definition::Radial { diameter, .. } => (
-            if diameter {
-                "diameter_dimension"
-            } else {
-                "radius_dimension"
-            },
-            dimension.measurement,
-        ),
-        Definition::Ordinate { .. } => ("ordinate_dimension", dimension.measurement),
-        // A center mark measures nothing, so `measurement` is zero by
-        // construction. Its radius is the one persisted numeric it does carry.
-        Definition::CenterMark { radius } => ("center_mark", radius.get()),
-    };
-    let mut parameters = BTreeMap::new();
-    {
-        macro_rules! put {
-            ($key:expr, $value:expr) => {
-                insert_dimension_property(&mut parameters, $key, $value)
-            };
-        }
-        put!("measurement", format_args!("{}", dimension.measurement))?;
-        put!(
-            "annotation_type",
-            format_args!("{}", dimension.annotation_type)
-        )?;
-        put!(
-            "detail_measured",
-            format_args!("{}", dimension.detail_measured)
-        )?;
-        put!(
-            "distance_scale",
-            format_args!("{}", dimension.distance_scale.get())
-        )?;
-        put!("rich_text", format_args!("{}", dimension.rich_text))?;
-        put!("user_text", format_args!("{}", dimension.user_text))?;
-        put!(
-            "use_default_text_point",
-            format_args!("{}", dimension.use_default_text_point)
-        )?;
-        put!(
-            "user_text_point",
-            format_args!(
-                "{},{}",
-                dimension.user_text_point[0], dimension.user_text_point[1]
-            )
-        )?;
-        put!(
-            "flip_arrows",
-            format_args!("{},{}", dimension.flip_arrows[0], dimension.flip_arrows[1])
-        )?;
-        put!(
-            "arrow_position",
-            format_args!("{}", dimension.arrow_position)
-        )?;
-        put!(
-            "allow_text_scaling",
-            format_args!("{}", dimension.allow_text_scaling)
-        )?;
-        put!(
-            "plane_origin",
-            format_args!("{}", CommaValues(&dimension.plane.origin[..]))
-        )?;
-        put!(
-            "plane_x_axis",
-            format_args!("{}", CommaValues(&dimension.plane.xaxis[..]))
-        )?;
-        put!(
-            "plane_y_axis",
-            format_args!("{}", CommaValues(&dimension.plane.yaxis[..]))
-        )?;
-        put!(
-            "plane_z_axis",
-            format_args!("{}", CommaValues(&dimension.plane.zaxis[..]))
-        )?;
-        put!(
-            "plane_equation",
-            format_args!("{}", CommaValues(&dimension.plane.equation[..]))
-        )?;
-        put!(
-            "horizontal_direction",
-            format_args!("{}", CommaValues(&dimension.horizontal_direction[..]))
-        )?;
-        match &dimension.family {
-            DimensionFamily::Modern { dimstyle_id } => {
-                put!("dimstyle_id", format_args!("{dimstyle_id}"))?;
-            }
-            DimensionFamily::Legacy {
-                dimstyle_index,
-                text_display_mode,
-                text_height,
-                justification,
-            } => {
-                put!("dimstyle_index", format_args!("{dimstyle_index}"))?;
-                put!("text_display_mode", format_args!("{text_display_mode}"))?;
-                put!("text_height", format_args!("{}", text_height.get()))?;
-                put!("justification", format_args!("{justification}"))?;
-            }
-            DimensionFamily::V2 {
-                default_text,
-                points,
-                angular_radius,
-            } => {
-                put!("v2_default_text", format_args!("{default_text}"))?;
-                put!("v2_points", format_args!("{}", SemicolonPoints(points)))?;
-                if let Some(radius) = angular_radius {
-                    let angle = dimension.measurement;
-                    put!("v2_angle_radians", format_args!("{angle}"))?;
-                    put!(
-                        "v2_numeric_value_degrees",
-                        format_args!("{}", angle * 180.0 / std::f64::consts::PI)
-                    )?;
-                    put!("v2_radius", format_args!("{}", radius.get()))?;
-                }
-            }
-        }
-        match &dimension.definition {
-            Definition::Linear {
-                definition_point,
-                dimension_line_point,
-            } => {
-                put!(
-                    "definition_point",
-                    format_args!("{},{}", definition_point[0], definition_point[1])
-                )?;
-                put!(
-                    "dimension_line_point",
-                    format_args!("{},{}", dimension_line_point[0], dimension_line_point[1])
-                )?;
-            }
-            Definition::Angular {
-                first_direction,
-                second_direction,
-                first_extension_offset,
-                second_extension_offset,
-                dimension_line_point,
-            } => {
-                put!(
-                    "first_direction",
-                    format_args!("{},{}", first_direction[0], first_direction[1])
-                )?;
-                put!(
-                    "second_direction",
-                    format_args!("{},{}", second_direction[0], second_direction[1])
-                )?;
-                put!(
-                    "first_extension_offset",
-                    format_args!("{}", first_extension_offset.get())
-                )?;
-                put!(
-                    "second_extension_offset",
-                    format_args!("{}", second_extension_offset.get())
-                )?;
-                put!(
-                    "dimension_line_point",
-                    format_args!("{},{}", dimension_line_point[0], dimension_line_point[1])
-                )?;
-            }
-            Definition::Radial {
-                radius_point,
-                dimension_line_point,
-                ..
-            } => {
-                put!(
-                    "radius_point",
-                    format_args!("{},{}", radius_point[0], radius_point[1])
-                )?;
-                put!(
-                    "dimension_line_point",
-                    format_args!("{},{}", dimension_line_point[0], dimension_line_point[1])
-                )?;
-            }
-            Definition::Ordinate {
-                definition_point,
-                leader_point,
-                measured_direction,
-                kink_offsets,
-            } => {
-                put!(
-                    "definition_point",
-                    format_args!("{},{}", definition_point[0], definition_point[1])
-                )?;
-                put!(
-                    "leader_point",
-                    format_args!("{},{}", leader_point[0], leader_point[1])
-                )?;
-                put!(
-                    "measured_direction",
-                    format_args!("{}", measured_direction.value())
-                )?;
-                put!(
-                    "kink_offsets",
-                    format_args!("{},{}", kink_offsets[0].get(), kink_offsets[1].get())
-                )?;
-            }
-            Definition::CenterMark { radius } => {
-                put!("radius", format_args!("{}", radius.get()))?;
-            }
-        }
-    }
-    if let Some(name) = name {
-        insert_dimension_property(&mut parameters, "object_name", format_args!("{name}"))?;
-    }
-
-    // Model-space text point via the dimension plane (stored UV, not world xyz).
-    let position = (!dimension.use_default_text_point)
-        .then(|| {
-            let [u, v] = dimension.user_text_point.get();
-            let origin = dimension.plane.origin.get();
-            let x_axis = dimension.plane.xaxis.get();
-            let y_axis = dimension.plane.yaxis.get();
-            [0, 1, 2].map(|axis| origin[axis] + u * x_axis[axis] + v * y_axis[axis])
-        })
-        .filter(|point| point.iter().all(|value| value.is_finite()));
-
-    // dimstyle/detail targets are not resolvable here: nil -> null reference;
-    // non-nil -> charge and keep the raw UUID in parameters.
-    let mut references = BTreeMap::new();
-    let mut unresolved = Vec::new();
-    let mut reference = |role: &'static str,
-                         id: Option<Uuid>,
-                         code: RhinoLossCode|
-     -> Result<(), cadmpeg_core::CodecError> {
-        match id {
-            None => Ok(()),
-            Some(id) if id.is_nil() => {
-                let role = role.to_owned();
-                let role = cadmpeg_core::text::NonBlankString::new(role).ok_or_else(|| {
-                    cadmpeg_core::CodecError::malformed(
-                        "generated dimension reference role is blank",
-                    )
-                })?;
-                references.insert(role, vec![ReferenceSelection::new(ReferenceTarget::Null)]);
-                Ok(())
-            }
-            Some(_) => {
-                unresolved.push(code);
-                Ok(())
-            }
-        }
-    };
-    reference(
-        "dimstyle_id",
-        match &dimension.family {
-            DimensionFamily::Modern { dimstyle_id } => Some(*dimstyle_id),
-            DimensionFamily::Legacy { .. } | DimensionFamily::V2 { .. } => None,
-        },
-        RhinoLossCode::DimensionStyleUnresolved,
-    )?;
-    reference(
-        "detail_measured",
-        Some(dimension.detail_measured),
-        RhinoLossCode::DimensionDetailReferenceUnresolved,
-    )?;
-
-    let value = cadmpeg_ir::scalar::FiniteReal::new(value)
-        .ok_or_else(|| cadmpeg_core::CodecError::malformed("dimension value must be finite"))?;
-    let position = position
-        .map(|value| {
-            cadmpeg_ir::units::FiniteVector::new(value).ok_or_else(|| {
-                cadmpeg_core::CodecError::malformed("dimension position must be finite")
-            })
-        })
-        .transpose()?;
-    let key = cadmpeg_ir::ids::IdentityKey::try_new(key.to_owned())
-        .map_err(|error| cadmpeg_core::CodecError::malformed(error.to_string()))?;
-    let annotation_id =
-        SemanticAnnotationId::try_from(format!("rhino:dimension:annotation#{}", key.as_str()))
-            .map_err(|error| cadmpeg_core::CodecError::malformed(error.to_string()))?;
-    let mut text = Vec::new();
-    if !dimension.user_text.is_empty() {
-        text.push(dimension.user_text.clone());
-    }
-    let annotation = SemanticAnnotation {
-        text,
-        references,
-        value: Some(value),
-        format: (!dimension.rich_text.is_empty()).then(|| dimension.rich_text.clone()),
-        position,
-        parameters,
-        assets: Vec::new(),
-        ..SemanticAnnotation::new(
-            annotation_id,
-            cadmpeg_ir::ids::Identity::try_from(object)
-                .map_err(|error| cadmpeg_core::CodecError::malformed(error.to_string()))?,
-            SemanticAnnotationKind::Dimension,
-            runtime_type.to_owned(),
-            order,
-            object.to_owned(),
-        )
-    };
-    Ok((annotation, unresolved))
-}
-
-/// Serializes one decoded dimension without source-record identity.
-pub(crate) fn semantic_json(dimension: &Dimension) -> Result<String, cadmpeg_core::CodecError> {
-    struct DimensionJson<'a>(&'a cadmpeg_ir::semantic_annotations::SemanticAnnotation);
-    impl serde::Serialize for DimensionJson<'_> {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            use serde::ser::SerializeMap;
-            let mut map = serializer.serialize_map(Some(7))?;
-            map.serialize_entry("format", &self.0.format)?;
-            map.serialize_entry("kind", "dimension")?;
-            map.serialize_entry("parameters", &self.0.parameters)?;
-            map.serialize_entry("position", &self.0.position)?;
-            map.serialize_entry("references", &self.0.references)?;
-            map.serialize_entry("runtime_type", &self.0.runtime_type)?;
-            map.serialize_entry("value", &self.0.value)?;
-            map.end()
-        }
-    }
-    let (annotation, _) = project(
-        dimension,
-        "embedded-history-dimension",
-        None,
-        "rhino:dimension:annotation#embedded-history-dimension",
-        0,
-    )?;
-    crate::wire::canonical_json(&DimensionJson(&annotation))
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
 
@@ -1908,10 +1517,10 @@ pub(crate) mod tests {
 
     use super::{
         angular_measurement, apply_userdata, legacy_text_scaling, modern_annotation_type,
-        semantic_json, v2_annotation_direct, v2_effective_text, Definition, DimensionFamily,
-        OrdinateAxis, ANGULAR, ANONYMOUS, CENTERMARK, LINEAR, ORDINATE, RADIAL, V2_ANGULAR,
-        V2_LINEAR, V2_RADIAL, V2_REALLY_BIG_NUMBER, V5_ANGULAR, V5_ANGULAR_EXTRA, V5_DIM_EXTRA,
-        V5_LINEAR, V5_ORDINATE, V5_RADIAL,
+        v2_annotation_direct, v2_effective_text, Definition, DimensionFamily, OrdinateAxis,
+        ANGULAR, ANONYMOUS, CENTERMARK, LINEAR, ORDINATE, RADIAL, V2_ANGULAR, V2_LINEAR, V2_RADIAL,
+        V2_REALLY_BIG_NUMBER, V5_ANGULAR, V5_ANGULAR_EXTRA, V5_DIM_EXTRA, V5_LINEAR, V5_ORDINATE,
+        V5_RADIAL,
     };
     use crate::chunks::{ArchiveVersion, BoundedReader};
     use crate::objects::ClassUserdata;
@@ -2234,7 +1843,7 @@ pub(crate) mod tests {
         )
     }
 
-    fn dimension_payload_with_arrow_fit(
+    pub(crate) fn dimension_payload_with_arrow_fit(
         annotation_type: i32,
         family: &[u8],
         dimstyle_wire: [u8; 16],
@@ -2378,15 +1987,6 @@ pub(crate) mod tests {
         .expect("required invariant");
         assert_eq!(linear.measurement, 60.0);
         assert_eq!(linear.horizontal_direction.get(), [1.0, 0.0]);
-        let semantic: serde_json::Value =
-            serde_json::from_str(&semantic_json(&linear).expect("required invariant"))
-                .expect("required invariant");
-        assert_eq!(semantic["kind"], "dimension");
-        assert_eq!(semantic["runtime_type"], "linear_dimension");
-        assert!(
-            (semantic["value"].as_f64().expect("required invariant") - 60.0).abs() < 1.0e-12,
-            "{semantic:?}"
-        );
 
         let radial_family = [3.0_f64, 4.0, 8.0, 9.0]
             .into_iter()
@@ -2464,43 +2064,6 @@ pub(crate) mod tests {
                 && leader_point.get() == [20.0, 120.0]
                 && kink_offsets.map(FiniteReal::get) == [15.0, 7.5]
         ));
-    }
-
-    #[test]
-    fn dimension_semantic_json_matches_the_projection() {
-        let family = [3.0_f64, 4.0, 8.0, 9.0]
-            .into_iter()
-            .flat_map(f64::to_le_bytes)
-            .collect::<Vec<_>>();
-        let bytes = payload(1, &family);
-        let dimension = test_decode(
-            &bytes,
-            LINEAR,
-            0..bytes.len(),
-            crate::test_support::millimeter_scale(10.0),
-            ArchiveVersion::V8,
-        )
-        .expect("valid linear dimension");
-        let (annotation, _) = super::project(
-            &dimension,
-            "embedded-history-dimension",
-            None,
-            "rhino:dimension:annotation#embedded-history-dimension",
-            0,
-        )
-        .expect("dimension projection");
-        let baseline = cadmpeg_core::json!({
-            "kind": "dimension",
-            "runtime_type": annotation.runtime_type,
-            "value": annotation.value,
-            "format": annotation.format,
-            "position": annotation.position,
-            "references": annotation.references,
-            "parameters": annotation.parameters,
-        })
-        .to_string();
-        let semantic = super::semantic_json(&dimension).expect("semantic JSON");
-        assert_eq!(semantic, baseline);
     }
 
     #[test]

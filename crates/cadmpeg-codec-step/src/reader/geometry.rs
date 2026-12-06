@@ -11,7 +11,6 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::{nurbs_curve_parameter_domain, nurbs_curve_parameter_near_point};
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::legacy_cache::ProceduralGeometryError;
 use cadmpeg_ir::geometry::nurbs::{KnotVector, NurbsCurve, NurbsSurface, NurbsSurfaceAxis};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveNurbs};
@@ -33,6 +32,7 @@ use cadmpeg_ir::scalar::{
 };
 use cadmpeg_ir::topology::Point;
 use cadmpeg_ir::transform::{Transform, Transform2};
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{HypotDirection2, OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::unknown::part::Cause;
 
@@ -128,7 +128,6 @@ fn push_name_attribute(ir: &mut CadIr, carrier: NamedCarrier, name: String) {
         target: target.into(),
         name: "name".to_owned(),
         values: vec![Some(AttributeValue::String(name))],
-        native_ref: None,
     });
 }
 
@@ -140,6 +139,9 @@ pub(super) struct GeometryData {
     pub(super) transformation_operators: BTreeMap<u64, Transform>,
     pub(super) units: UnitScales,
     pub(super) uncertainties: ContextUncertainties,
+    /// The tessellated curve sets whose curves stay in the coordinates of the
+    /// set, because its containers give it no one placement.
+    pub(super) unplaced_curve_sets: BTreeSet<u64>,
 }
 
 /// The linear uncertainties the representation contexts state, in
@@ -536,13 +538,13 @@ fn source_curve_parameter_scale_value(
     exchange: &Exchange,
     unit_scales: &UnitScales,
 ) -> CurveParameterStep {
-    let Some(record) = exchange.records().get(&id) else {
+    let Some(record) = exchange.records().get(id) else {
         return CurveParameterStep::Absent;
     };
     if record.partial("LINE").is_some() {
         let Some(magnitude) = named_parameter(record, "LINE", 2)
             .and_then(Value::reference)
-            .and_then(|vector| exchange.records().get(&vector))
+            .and_then(|vector| exchange.records().get(vector))
             .filter(|vector| vector.partial("VECTOR").is_some())
             .and_then(|vector| named_parameter(vector, "VECTOR", 2))
             .and_then(Value::number)
@@ -749,7 +751,6 @@ pub(super) fn decode(
             _ => {}
         }
     }
-    decode_tessellated_curve_sets(exchange, &unit_scales, ir, &mut typed, &mut losses);
     let mut point_carriers = BTreeSet::new();
     for record in exchange.records().values() {
         if record
@@ -948,6 +949,15 @@ pub(super) fn decode(
             }
         }
     }
+    let unplaced_curve_sets = decode_tessellated_curve_sets(
+        exchange,
+        &unit_scales,
+        &placements,
+        ir,
+        &mut typed,
+        &mut losses,
+        ctx,
+    )?;
     let mut transformation_operators = BTreeMap::new();
     for (id, record) in exchange.entities("CARTESIAN_TRANSFORMATION_OPERATOR_3D") {
         if let Some(transform) = cartesian_transformation_operator(record, &points, &directions) {
@@ -1029,14 +1039,16 @@ pub(super) fn decode(
         }
     }
     let mut pcurve_geometries = BTreeMap::<u64, (PcurveGeometry, BTreeSet<u64>)>::new();
-    let mut pcurve_geometry_records = BTreeSet::new();
+    // Neither a parameter curve nor a curve a drawing view draws has a
+    // three-dimensional carrier.
+    let mut plane_curve_records = super::drawing::curves::plane_curves(exchange);
     for (_, record) in exchange.entities("PCURVE") {
         if record.partial("PCURVE").is_none() {
             continue;
         }
         let representation_id = named_parameter(record, "PCURVE", 2).and_then(Value::reference);
         let Some(items) = representation_id
-            .and_then(|representation| exchange.records().get(&representation))
+            .and_then(|representation| exchange.records().get(representation))
             .and_then(representation_items)
         else {
             continue;
@@ -1068,7 +1080,7 @@ pub(super) fn decode(
         if decoded_count == 1 {
             if let Some((curve, (geometry, records))) = decoded {
                 for &record in &records {
-                    pcurve_geometry_records.insert(record);
+                    plane_curve_records.insert(record);
                 }
                 pcurve_geometries.insert(curve, (geometry, records));
             }
@@ -1081,7 +1093,7 @@ pub(super) fn decode(
         let Some(curve_kind) = LeafCurveEntity::of(record) else {
             continue;
         };
-        if pcurve_geometry_records.contains(&id) {
+        if plane_curve_records.contains(&id) {
             continue;
         }
         if curve_kind == LeafCurveEntity::BSplineWithKnots && record.simple_name().is_none() {
@@ -1221,7 +1233,6 @@ pub(super) fn decode(
                 id: CurveId::from(ids::data(kind!("curve"), id)),
                 geometry,
                 source_object: None,
-                native_ref: None,
             });
             typed.insert(id);
         } else {
@@ -1241,7 +1252,7 @@ pub(super) fn decode(
     for (id, record) in exchange.entities("B_SPLINE_CURVE_WITH_KNOTS") {
         if record.partial("B_SPLINE_CURVE_WITH_KNOTS").is_none()
             || record.simple_name() == Some("B_SPLINE_CURVE_WITH_KNOTS")
-            || pcurve_geometry_records.contains(&id)
+            || plane_curve_records.contains(&id)
         {
             continue;
         }
@@ -1252,7 +1263,6 @@ pub(super) fn decode(
                 id: CurveId::from(ids::data(kind!("curve"), id)),
                 geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
                 source_object: None,
-                native_ref: None,
             });
             typed.insert(id);
         } else {
@@ -1283,7 +1293,7 @@ pub(super) fn decode(
             "OUTER_BOUNDARY_CURVE",
             "OFFSET_CURVE_3D",
         ])
-        .filter(|(id, _)| !pcurve_geometry_records.contains(id))
+        .filter(|(id, _)| !plane_curve_records.contains(id))
     {
         deferred_ids.push(id);
     }
@@ -1294,7 +1304,7 @@ pub(super) fn decode(
         if carrier_index.curves.contains_key(&id) {
             continue;
         }
-        let Some(record) = exchange.records().get(&id) else {
+        let Some(record) = exchange.records().get(id) else {
             continue;
         };
         if let Some(parent_reference_step) = record
@@ -1349,7 +1359,6 @@ pub(super) fn decode(
                 id: curve.clone(),
                 geometry: CurveGeometry::Solved(geometry),
                 source_object: None,
-                native_ref: None,
             });
             let _attached = procedural_admission.add_curve(&mut ir.geometry, &curve, procedural)?;
             carrier_index.curves.insert(id, curve_index);
@@ -1472,7 +1481,6 @@ pub(super) fn decode(
                 id: curve.clone(),
                 geometry,
                 source_object: None,
-                native_ref: None,
             });
 
             let _attached = procedural_admission.add_curve(&mut ir.geometry, &curve, procedural)?;
@@ -1526,7 +1534,6 @@ pub(super) fn decode(
                     self_intersect,
                 }),
                 source_object: None,
-                native_ref: None,
             });
             carrier_index.curves.insert(id, curve_index);
             typed.insert(id);
@@ -1601,7 +1608,6 @@ pub(super) fn decode(
             id: curve.clone(),
             geometry: CurveGeometry::Solved(copied_geometry),
             source_object: None,
-            native_ref: None,
         });
         let _attached = procedural_admission.add_curve(&mut ir.geometry, &curve, procedural)?;
         carrier_index.curves.insert(id, curve_index);
@@ -1613,7 +1619,7 @@ pub(super) fn decode(
     }
     for (id, _) in exchange
         .entities("CURVE_REPLICA")
-        .filter(|(id, _)| !pcurve_geometry_records.contains(id))
+        .filter(|(id, _)| !plane_curve_records.contains(id))
     {
         if let std::collections::hash_map::Entry::Vacant(e) = carrier_index.curves.entry(id) {
             if !past_nesting.contains(&id) {
@@ -1628,19 +1634,18 @@ pub(super) fn decode(
                 geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown {
                     record: exchange
                         .records()
-                        .get(&id)
+                        .get(id)
                         .map(|record| opaque_record_id(id, record))
                         .transpose()?,
                 }),
                 source_object: None,
-                native_ref: None,
             });
             e.insert(curve_index);
         }
     }
     for (id, _) in exchange
         .entities("TRIMMED_CURVE")
-        .filter(|(id, _)| !pcurve_geometry_records.contains(id))
+        .filter(|(id, _)| !plane_curve_records.contains(id))
     {
         if !carrier_index.curves.contains_key(&id) {
             losses.push(StepLossCode::DecodeWarning.note(format!(
@@ -1673,7 +1678,7 @@ pub(super) fn decode(
             "OUTER_BOUNDARY_CURVE",
             "OFFSET_CURVE_3D",
         ])
-        .filter(|(id, _)| !pcurve_geometry_records.contains(id))
+        .filter(|(id, _)| !plane_curve_records.contains(id))
     {
         if let std::collections::hash_map::Entry::Vacant(e) = carrier_index.curves.entry(id) {
             let curve = CurveId::from(ids::data(kind!("curve"), id));
@@ -1684,12 +1689,11 @@ pub(super) fn decode(
                 geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown {
                     record: exchange
                         .records()
-                        .get(&id)
+                        .get(id)
                         .map(|record| opaque_record_id(id, record))
                         .transpose()?,
                 }),
                 source_object: None,
-                native_ref: None,
             });
             losses.push(StepLossCode::DecodeWarning.note(format!(
                 "retained unresolved deferred curve #{id} as an unknown carrier"
@@ -1792,7 +1796,6 @@ pub(super) fn decode(
             id: surface.clone(),
             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
             source_object: None,
-            native_ref: None,
         });
         let _attached = procedural_admission.add_surface(
             &mut ir.geometry,
@@ -1912,7 +1915,6 @@ pub(super) fn decode(
                 id: SurfaceId::from(ids::data(kind!("surface"), id)),
                 geometry,
                 source_object: None,
-                native_ref: None,
             });
             typed.insert(id);
         } else {
@@ -1940,7 +1942,6 @@ pub(super) fn decode(
                 id: SurfaceId::from(ids::data(kind!("surface"), id)),
                 geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)),
                 source_object: None,
-                native_ref: None,
             });
             typed.insert(id);
         } else {
@@ -1976,7 +1977,7 @@ pub(super) fn decode(
         if carrier_index.surfaces.contains_key(&id) {
             continue;
         }
-        let Some(record) = exchange.records().get(&id) else {
+        let Some(record) = exchange.records().get(id) else {
             continue;
         };
         let resolved = if record.partial("RECTANGULAR_TRIMMED_SURFACE").is_some() {
@@ -2115,7 +2116,6 @@ pub(super) fn decode(
                 id: surface.clone(),
                 geometry: SurfaceGeometry::Solved(solved_geometry.clone()),
                 source_object: None,
-                native_ref: None,
             });
             let _attached =
                 procedural_admission.add_surface(&mut ir.geometry, &surface, construction)?;
@@ -2187,7 +2187,6 @@ pub(super) fn decode(
                 id: surface.clone(),
                 geometry: SurfaceGeometry::Solved(copied_geometry),
                 source_object: None,
-                native_ref: None,
             });
             let _attached = procedural_admission.add_surface(
                 &mut ir.geometry,
@@ -2246,7 +2245,6 @@ pub(super) fn decode(
                 id: surface.clone(),
                 geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
                 source_object: None,
-                native_ref: None,
             });
             let _attached =
                 procedural_admission.add_surface(&mut ir.geometry, &surface, construction)?;
@@ -2296,7 +2294,6 @@ pub(super) fn decode(
                 id: surface.clone(),
                 geometry: SurfaceGeometry::Solved(geometry),
                 source_object: None,
-                native_ref: None,
             });
             let _attached = procedural_admission.add_surface(
                 &mut ir.geometry,
@@ -2334,12 +2331,11 @@ pub(super) fn decode(
                 geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
                     record: exchange
                         .records()
-                        .get(&id)
+                        .get(id)
                         .map(|record| opaque_record_id(id, record))
                         .transpose()?,
                 }),
                 source_object: None,
-                native_ref: None,
             });
             e.insert(surface_index);
         }
@@ -2381,12 +2377,11 @@ pub(super) fn decode(
                 geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown {
                     record: exchange
                         .records()
-                        .get(&curve_step)
+                        .get(curve_step)
                         .map(|record| opaque_record_id(curve_step, record))
                         .transpose()?,
                 }),
                 source_object: None,
-                native_ref: None,
             });
             losses.push(StepLossCode::DecodeWarning.note(format!(
                 "retained undecoded topology curve #{curve_step} as an unknown carrier"
@@ -2407,12 +2402,11 @@ pub(super) fn decode(
                 geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
                     record: exchange
                         .records()
-                        .get(&id)
+                        .get(id)
                         .map(|record| opaque_record_id(id, record))
                         .transpose()?,
                 }),
                 source_object: None,
-                native_ref: None,
             });
             losses.push(StepLossCode::DecodeWarning.note(format!(
                 "retained unresolved deferred surface #{id} as an unknown carrier"
@@ -2440,12 +2434,11 @@ pub(super) fn decode(
                 geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
                     record: exchange
                         .records()
-                        .get(&surface_step)
+                        .get(surface_step)
                         .map(|record| opaque_record_id(surface_step, record))
                         .transpose()?,
                 }),
                 source_object: None,
-                native_ref: None,
             });
             losses.push(StepLossCode::DecodeWarning.note(format!(
                 "retained undecoded face surface #{surface_step} from face #{face_id} as an unknown carrier"
@@ -2469,7 +2462,7 @@ pub(super) fn decode(
             losses.push(why);
             return Ok(());
         }
-        let Some(record) = exchange.records().get(&id) else {
+        let Some(record) = exchange.records().get(id) else {
             return Ok(());
         };
         if !super::drop_with_lost_reference(exchange, id, record, ctx)? {
@@ -2513,7 +2506,7 @@ pub(super) fn decode(
         let surface_step = named_parameter(record, "PCURVE", 1).and_then(Value::reference);
         let representation = named_parameter(record, "PCURVE", 2)
             .and_then(Value::reference)
-            .and_then(|representation| exchange.records().get(&representation));
+            .and_then(|representation| exchange.records().get(representation));
         let curve_steps = representation
             .and_then(representation_items)
             .into_iter()
@@ -2565,7 +2558,6 @@ pub(super) fn decode(
             id: PcurveId::from(ids::data(kind!("pcurve"), id)),
             geometry,
             metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::default(),
-            native_ref: None,
         });
         typed.insert(id);
         if let Some(representation) =
@@ -2687,6 +2679,7 @@ pub(super) fn decode(
                 transformation_operators,
                 units: unit_scales,
                 uncertainties,
+                unplaced_curve_sets,
             },
             claims: typed,
             losses,
@@ -2699,14 +2692,35 @@ pub(super) fn decode(
 fn decode_tessellated_curve_sets(
     exchange: &Exchange,
     unit_scales: &UnitScales,
+    placements: &BTreeMap<u64, (FinitePoint3, UnitVector3, UnitVector3)>,
     ir: &mut CadIr,
     typed: &mut HashSet<u64>,
     losses: &mut Vec<LossNote>,
-) {
+    ctx: &DecodeContext<'_>,
+) -> Result<BTreeSet<u64>, CodecError> {
+    let mut containers = TessellatedContainers::of(exchange, placements);
+    let mut unplaced = BTreeSet::new();
     for (&id, record) in exchange.records() {
         if record.partial("TESSELLATED_CURVE_SET").is_none() {
             continue;
         }
+        let placement = match containers.placements(id, ctx)?[..] {
+            [Some(placement)] => placement,
+            [None] => {
+                unplaced.insert(id);
+                losses.push(StepLossCode::TessellationPlacementUnresolved.note(format!(
+                    "tessellated curve set #{id} is repositioned by no valid AXIS2_PLACEMENT_3D; its curves stay in the coordinates of the set, and no presentation holds them"
+                )));
+                Transform::identity()
+            }
+            _ => {
+                unplaced.insert(id);
+                losses.push(StepLossCode::TessellationPlacementAmbiguous.note(format!(
+                    "tessellated curve set #{id} has distinct repositioning placements; its curves stay in the coordinates of the set, and no presentation holds them"
+                )));
+                Transform::identity()
+            }
+        };
         let Some(coordinates_id) =
             tessellated_curve_parameter(record, 0).and_then(ValueExt::reference)
         else {
@@ -2719,7 +2733,7 @@ fn decode_tessellated_curve_sets(
             );
             continue;
         };
-        let Some(coordinates_record) = exchange.records().get(&coordinates_id) else {
+        let Some(coordinates_record) = exchange.records().get(coordinates_id) else {
             exchange.lost().give_up_for(
                 id,
                 Cause::Unreadable,
@@ -2774,14 +2788,15 @@ fn decode_tessellated_curve_sets(
             };
             let mut points = Vec::new();
             for index in indices {
-                points.push(vertices[index]);
+                let point = vertices[index];
+                points.push(placement.apply_point(point.get()).unwrap_or(point));
             }
             let Ok(points) = points.try_into() else {
                 continue;
             };
             let Some(polyline) = PolylineCurve::from_checked_samples(
                 PolylineSamples::Unparameterized { points },
-                0.0,
+                None,
             )
             .ok() else {
                 continue;
@@ -2792,7 +2807,6 @@ fn decode_tessellated_curve_sets(
                 id: curve_id.clone(),
                 geometry: CurveGeometry::Solved(SolvedCurveGeometry::Polyline(polyline)),
                 source_object: Some(super::step_source_association(id)),
-                native_ref: None,
             });
             if let Some(name) = &source_name {
                 push_name_attribute(ir, NamedCarrier::Curve(curve_id), name.clone());
@@ -2802,6 +2816,95 @@ fn decode_tessellated_curve_sets(
             typed.insert(source_id);
         }
     }
+    Ok(unplaced)
+}
+
+/// What holds each tessellated item, the sets and the occurrences that draw it
+/// directly, and the placements that a `REPOSITIONED_TESSELLATED_ITEM` gives to
+/// what it contains.
+struct TessellatedContainers<'a> {
+    exchange: &'a Exchange,
+    placements: &'a BTreeMap<u64, (FinitePoint3, UnitVector3, UnitVector3)>,
+    of: BTreeMap<u64, Vec<u64>>,
+    found: BTreeMap<u64, Vec<Option<Transform>>>,
+}
+
+impl<'a> TessellatedContainers<'a> {
+    fn of(
+        exchange: &'a Exchange,
+        placements: &'a BTreeMap<u64, (FinitePoint3, UnitVector3, UnitVector3)>,
+    ) -> Self {
+        let mut of = BTreeMap::<u64, Vec<u64>>::new();
+        for (id, record) in exchange.entities("TESSELLATED_GEOMETRIC_SET") {
+            let children = record
+                .partial("TESSELLATED_GEOMETRIC_SET")
+                .and_then(|partial| partial.parameters.last())
+                .and_then(ValueExt::list);
+            for child in children.unwrap_or_default() {
+                if let Some(child) = child.reference() {
+                    of.entry(child).or_default().push(id);
+                }
+            }
+        }
+        for (id, record) in exchange.entities("TESSELLATED_ANNOTATION_OCCURRENCE") {
+            if let Some(item) = super::pmi::occurrence_item(record) {
+                of.entry(item).or_default().push(id);
+            }
+        }
+        Self {
+            exchange,
+            placements,
+            of,
+            found: BTreeMap::new(),
+        }
+    }
+
+    /// At most two distinct placements of `id`, `None` for one that does not
+    /// resolve.
+    fn placements(
+        &mut self,
+        id: u64,
+        ctx: &DecodeContext<'_>,
+    ) -> Result<Vec<Option<Transform>>, CodecError> {
+        if let Some(found) = self.found.get(&id) {
+            return Ok(found.clone());
+        }
+        let _depth = ctx.enter_nested("step_tessellated_container_walk")?;
+        let local = match self.exchange.records().get(id) {
+            Some(record) if record.partial("REPOSITIONED_TESSELLATED_ITEM").is_some() => {
+                tessellation_placement(record)
+                    .and_then(|placement| self.placements.get(&placement))
+                    .and_then(|placement| placement_transform(*placement))
+            }
+            _ => Some(Transform::identity()),
+        };
+        // A container that contains itself places nothing.
+        self.found.insert(id, Vec::new());
+        let mut placements = Vec::new();
+        for container in self.of.get(&id).cloned().unwrap_or_default() {
+            for outer in self.placements(container, ctx)? {
+                let placement = outer
+                    .zip(local)
+                    .and_then(|(outer, local)| outer.compose(local).ok());
+                if placements.len() < 2 && !placements.contains(&placement) {
+                    placements.push(placement);
+                }
+            }
+        }
+        if placements.is_empty() {
+            placements.push(local);
+        }
+        self.found.insert(id, placements.clone());
+        Ok(placements)
+    }
+}
+
+fn tessellation_placement(record: &RawRecord) -> Option<u64> {
+    record
+        .partial("REPOSITIONED_TESSELLATED_ITEM")?
+        .parameters
+        .last()?
+        .reference()
 }
 
 fn tessellated_curve_parameter(record: &RawRecord, index: usize) -> Option<&Value> {
@@ -2872,7 +2975,7 @@ pub(super) fn associate_free_geometric_set_members(
         for member in members.iter().filter_map(Value::reference) {
             let name = exchange
                 .records()
-                .get(&member)
+                .get(member)
                 .and_then(representation_item_name)
                 .and_then(|value| {
                     super::decode_text(
@@ -2921,7 +3024,7 @@ pub(super) fn associate_free_representation_members(
 ) {
     for representation in exchange
         .matching_entity_ids(super::representation::is_representation_name)
-        .map(|id| &exchange.records()[&id])
+        .filter_map(|id| exchange.records().get(id))
     {
         let Some(items) = representation_items(representation) else {
             continue;
@@ -2929,7 +3032,7 @@ pub(super) fn associate_free_representation_members(
         for member in items {
             let source_name = exchange
                 .records()
-                .get(&member)
+                .get(member)
                 .and_then(representation_item_name)
                 .and_then(|value| {
                     super::decode_text(
@@ -2989,7 +3092,9 @@ pub(super) fn associate_free_presentation_carriers(
     ctx: &DecodeContext<'_>,
 ) -> Result<(), CodecError> {
     for (style_id, target) in exchange.records().iter().filter_map(|(style_id, record)| {
-        super::presentation::styled_item_target(record).map(|target| (*style_id, target))
+        let target = super::presentation::styled_item_target(record)
+            .or_else(|| super::pmi::drawn_item(record));
+        target.map(|target| (*style_id, target))
     }) {
         associate_presentation_carrier(exchange, ir, index, owned, (target, style_id), losses);
     }
@@ -3027,7 +3132,7 @@ fn associate_presentation_carrier(
 ) {
     let name = exchange
         .records()
-        .get(&target)
+        .get(target)
         .and_then(representation_item_name)
         .and_then(|value| {
             super::decode_text(
@@ -3599,7 +3704,7 @@ fn retained_surface_curve_ids(
         let Some(surface_curve) = edge_curve_geometry_reference(edge) else {
             continue;
         };
-        let Some(record) = exchange.records().get(&surface_curve) else {
+        let Some(record) = exchange.records().get(surface_curve) else {
             continue;
         };
         if !is_surface_curve_record(record) {
@@ -3633,7 +3738,7 @@ fn retained_surface_curve_ids(
 
     for representation in exchange
         .matching_entity_ids(super::representation::is_representation_name)
-        .map(|id| &exchange.records()[&id])
+        .filter_map(|id| exchange.records().get(id))
     {
         let Some(items) = representation_items(representation) else {
             continue;
@@ -3671,7 +3776,7 @@ fn retained_surface_curve_ids(
 }
 
 fn decoded_surface_curve(id: u64, exchange: &Exchange, index: &CarrierIndex) -> bool {
-    let Some(record) = exchange.records().get(&id) else {
+    let Some(record) = exchange.records().get(id) else {
         return false;
     };
     is_surface_curve_record(record)
@@ -3699,7 +3804,7 @@ fn surface_curve_supports<'a>(
         .filter_map(move |associated| {
             let surface = exchange
                 .records()
-                .get(&associated)
+                .get(associated)
                 .and_then(|record| named_parameter(record, "PCURVE", 1))
                 .and_then(Value::reference)
                 .or_else(|| {
@@ -3738,7 +3843,7 @@ fn resolve_unit_scales(
     for representation in exchange
         .records()
         .values()
-        .filter(|record| is_representation_record(record))
+        .filter(|record| is_unit_owning_representation(record))
     {
         let Some(context_id) = representation_context(representation) else {
             continue;
@@ -3764,7 +3869,7 @@ fn resolve_unit_scales(
     let mut length_candidates = BTreeMap::<u64, Option<PositiveReal>>::new();
     let mut angle_candidates = BTreeMap::<u64, Option<PositiveReal>>::new();
     for (&representation_id, representation) in exchange.records() {
-        if !is_representation_record(representation) {
+        if !is_unit_owning_representation(representation) {
             continue;
         }
         let Some(context_id) = representation_context(representation) else {
@@ -3874,6 +3979,25 @@ pub(super) fn is_representation_record(record: &RawRecord) -> bool {
         .any(|partial| super::representation::is_representation_name(&partial.name))
 }
 
+fn is_presentation_or_style_record(record: &RawRecord) -> bool {
+    record.partials.iter().any(|partial| {
+        matches!(
+            partial.name.as_str(),
+            "PRESENTATION_REPRESENTATION"
+                | "GEOMETRIC_PRESENTATION_REPRESENTATION"
+                | "MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION"
+                | "PRESENTATION_AREA"
+                | "PRESENTATION_VIEW"
+                | "PRESENTATION_STYLE_ASSIGNMENT"
+                | "PRESENTATION_STYLE_BY_CONTEXT"
+        )
+    })
+}
+
+fn is_unit_owning_representation(record: &RawRecord) -> bool {
+    is_representation_record(record) && !is_presentation_or_style_record(record)
+}
+
 pub(super) fn representation_context(record: &RawRecord) -> Option<u64> {
     record
         .partials
@@ -3883,12 +4007,13 @@ pub(super) fn representation_context(record: &RawRecord) -> Option<u64> {
         .find_map(Value::reference)
 }
 
-fn context_unit_scales(
+/// Millimetres per length unit and radians per plane-angle unit of a context.
+pub(super) fn context_unit_scales(
     id: u64,
     exchange: &Exchange,
     ctx: &DecodeContext<'_>,
 ) -> Result<(Option<PositiveReal>, Option<PositiveReal>), CodecError> {
-    let Some(context) = exchange.records().get(&id) else {
+    let Some(context) = exchange.records().get(id) else {
         return Ok((None, None));
     };
     let Some(units) = context
@@ -3926,13 +4051,27 @@ fn collect_unit_scope_members(
         let _nested = (current != id)
             .then(|| ctx.enter_nested("step_unit_scope_walk"))
             .transpose()?;
-        let Some(record) = exchange.records().get(&current) else {
+        let Some(record) = exchange.records().get(current) else {
             continue;
         };
-        if is_unit_record(record) || is_representation_context_record(record) {
+        if is_unit_record(record)
+            || is_representation_context_record(record)
+            || is_presentation_or_style_record(record)
+        {
             continue;
         }
         if !members.insert(current) || record.partial("PCURVE").is_some() {
+            continue;
+        }
+        if let Some(target) = super::presentation::styled_item_target(record).or_else(|| {
+            let parameters = &record
+                .partial("CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM")?
+                .parameters;
+            parameters
+                .get(parameters.len().checked_sub(3)?)
+                .and_then(Value::reference)
+        }) {
+            pending.push(target);
             continue;
         }
         if let Some(mapped) = record.partial("MAPPED_ITEM") {
@@ -3950,7 +4089,7 @@ fn collect_unit_scope_members(
         {
             for reference in super::reference::references(parameter, ctx) {
                 let reference = reference?;
-                let Some(referenced) = exchange.records().get(&reference) else {
+                let Some(referenced) = exchange.records().get(reference) else {
                     continue;
                 };
                 if is_representation_record(referenced)
@@ -4055,7 +4194,7 @@ fn document_unit_scale(
         for id in units.iter().filter_map(Value::reference) {
             if exchange
                 .records()
-                .get(&id)
+                .get(id)
                 .is_some_and(|unit| unit.partial(dimension_partial).is_some())
             {
                 unit_ids.push(id);
@@ -4138,7 +4277,7 @@ fn stated_conversion_radians(
     let Some(factor_id) = unit.parameters.get(1).and_then(Value::reference) else {
         return Ok(None);
     };
-    let Some(factor) = exchange.records().get(&factor_id) else {
+    let Some(factor) = exchange.records().get(factor_id) else {
         return Ok(None);
     };
     let Some(value) = record_values(factor).find_map(ValueExt::typed_number) else {
@@ -4188,7 +4327,7 @@ pub(super) fn unit_scale_radians(
     }
     active.insert(id);
     let result = (|| -> Result<Option<f64>, CodecError> {
-        let Some(record) = exchange.records().get(&id) else {
+        let Some(record) = exchange.records().get(id) else {
             return Ok(None);
         };
         if let Some(unit) = record.partial("SI_UNIT") {
@@ -4229,7 +4368,7 @@ pub(super) fn unit_scale_mm(
     }
     active.insert(id);
     let result = (|| -> Result<Option<f64>, CodecError> {
-        let Some(record) = exchange.records().get(&id) else {
+        let Some(record) = exchange.records().get(id) else {
             return Ok(None);
         };
         if let Some(unit) = record.partial("SI_UNIT") {
@@ -4247,7 +4386,7 @@ pub(super) fn unit_scale_mm(
             let Some(factor_id) = unit.parameters.get(1).and_then(Value::reference) else {
                 return Ok(None);
             };
-            let Some(factor) = exchange.records().get(&factor_id) else {
+            let Some(factor) = exchange.records().get(factor_id) else {
                 return Ok(None);
             };
             let Some(value) = record_values(factor).find_map(ValueExt::typed_number) else {
@@ -4322,7 +4461,7 @@ fn context_length_uncertainties(
     let mut named_value = None;
     let mut unresolved = 0;
     for uncertainty_id in references.iter().filter_map(Value::reference) {
-        let Some(measure) = exchange.records().get(&uncertainty_id) else {
+        let Some(measure) = exchange.records().get(uncertainty_id) else {
             unresolved += 1;
             continue;
         };
@@ -4653,14 +4792,14 @@ fn line_parameter_scale(
         }
         let _depth = ctx.enter_nested("step_line_parameter_scale_walk")?;
         visiting.insert(curve);
-        let Some(record) = exchange.records().get(&curve) else {
+        let Some(record) = exchange.records().get(curve) else {
             visiting.remove(&curve);
             return Ok(length_scale);
         };
         let result = if record.partial("LINE").is_some() {
             if let Some(scale) = named_parameter(record, "LINE", 2)
                 .and_then(ValueExt::reference)
-                .and_then(|vector| exchange.records().get(&vector))
+                .and_then(|vector| exchange.records().get(vector))
                 .filter(|record| record.partial("VECTOR").is_some())
                 .and_then(|record| named_parameter(record, "VECTOR", 2))
                 .and_then(ValueExt::number)
@@ -4797,7 +4936,7 @@ fn composite_curve_dependencies<'a>(
         .into_iter()
         .flatten()
         .filter_map(Value::reference)
-        .filter_map(|segment| exchange.records().get(&segment))
+        .filter_map(|segment| exchange.records().get(segment))
         .filter_map(composite_curve_segment_parameters)
         .filter_map(|parameters| parameters.get(2).and_then(Value::reference))
         .filter_map(|curve| curve_carrier_record(curve, exchange))
@@ -4816,7 +4955,7 @@ fn composite_curve(
     for value in values {
         let segment = (|| {
             let id = value.reference()?;
-            let record = exchange.records().get(&id)?;
+            let record = exchange.records().get(id)?;
             let parameters = composite_curve_segment_parameters(record)?;
             let transition = match parameters.first()?.enumeration()? {
                 "DISCONTINUOUS" => CompositeCurveTransition::Discontinuous,
@@ -4872,17 +5011,17 @@ fn boundary_pcurve_steps(
 ) -> impl Iterator<Item = u64> + '_ {
     exchange
         .records()
-        .get(&boundary)
+        .get(boundary)
         .and_then(composite_curve_parameters)
         .and_then(|(parameters, offset)| parameters.get(offset))
         .and_then(Value::list)
         .into_iter()
         .flatten()
         .filter_map(Value::reference)
-        .filter_map(|segment| exchange.records().get(&segment))
+        .filter_map(|segment| exchange.records().get(segment))
         .filter_map(composite_curve_segment_parameters)
         .filter_map(|parameters| parameters.get(2).and_then(Value::reference))
-        .filter_map(|curve| exchange.records().get(&curve))
+        .filter_map(|curve| exchange.records().get(curve))
         .filter(|curve| {
             curve.partials.iter().any(|partial| {
                 matches!(
@@ -4895,7 +5034,7 @@ fn boundary_pcurve_steps(
         .filter(move |pcurve| {
             exchange
                 .records()
-                .get(pcurve)
+                .get(*pcurve)
                 .and_then(|record| named_parameter(record, "PCURVE", 1))
                 .and_then(Value::reference)
                 == Some(support)
@@ -4950,7 +5089,7 @@ fn periodic_value(
 fn coordinate_rows(
     record: &RawRecord,
     scale: f64,
-) -> Option<std::vec::Vec<cadmpeg_ir::features::geometry::FinitePoint3>> {
+) -> Option<std::vec::Vec<cadmpeg_ir::units::FinitePoint3>> {
     for rows in record
         .partials
         .iter()
@@ -5080,15 +5219,15 @@ enum DefaultNurbsKnotKind {
     Bezier,
 }
 
-struct NurbsCurveDefinition {
-    degree: u32,
-    control_points: Vec<u64>,
-    knots: KnotVector,
-    weights: Option<Vec<f64>>,
-    periodic: bool,
+pub(super) struct NurbsCurveDefinition {
+    pub(super) degree: u32,
+    pub(super) control_points: Vec<u64>,
+    pub(super) knots: KnotVector,
+    pub(super) weights: Option<Vec<f64>>,
+    pub(super) periodic: bool,
 }
 
-fn nurbs_curve_definition(
+pub(super) fn nurbs_curve_definition(
     id: u64,
     record: &RawRecord,
     losses: &mut Vec<LossNote>,
@@ -5319,7 +5458,7 @@ fn decode_pcurve_geometry(
     let _depth = ctx.enter_nested("step_pcurve_geometry_walk")?;
     active.insert(id);
     let result = (|| -> Result<Option<_>, CodecError> {
-        let record = geometry_or_none!(exchange.records().get(&id));
+        let record = geometry_or_none!(exchange.records().get(id));
         let mut records = BTreeSet::new();
         records.insert(id);
         let geometry = if record.partials.iter().any(|partial| {
@@ -6281,7 +6420,7 @@ fn references(value: &Value) -> Option<Vec<u64>> {
 }
 
 pub(super) fn curve_carrier_record(id: u64, exchange: &Exchange) -> Option<u64> {
-    let record = exchange.records().get(&id)?;
+    let record = exchange.records().get(id)?;
     if record.partials.iter().any(|partial| {
         matches!(
             partial.name.as_str(),

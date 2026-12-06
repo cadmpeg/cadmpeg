@@ -185,7 +185,7 @@ fn archive_session_limits_match_direct_traversal_refusal_details() {
                 ResourceDimension::RecursionDepth => {
                     options.policy.limits.max_recursion_depth = ceiling;
                 }
-                ResourceDimension::InputBytes => unreachable!(),
+                _ => unreachable!(),
             }
             assert_equal(
                 &traversal_decode(&bytes, &options),
@@ -228,7 +228,7 @@ fn archive_session_repeated_member_refuses_at_the_original_entity_charge() {
 fn archive_session_depth_and_strict_policy_match_direct_traversal() {
     let bytes = archive();
     for depth in [
-        cadmpeg_core::decode::DecodeDepth::Full,
+        cadmpeg_core::decode::DecodeDepth::Design,
         cadmpeg_core::decode::DecodeDepth::Geometry,
         cadmpeg_core::decode::DecodeDepth::Container,
     ] {

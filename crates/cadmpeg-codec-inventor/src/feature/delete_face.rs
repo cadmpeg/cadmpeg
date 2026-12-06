@@ -2,7 +2,6 @@
 //! `DeleteFace` operands, admission, and native losses
 //! ([spec §13.7](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/inventor.md#137-deleteface-property-vector)).
 
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::HashSet;
 
@@ -147,17 +146,11 @@ fn inventory_refusal(inventory: &FeatureInventory, source: &PmDcFeature) -> Nati
 /// as a native feature. A record that no model feature places has no loss.
 pub(crate) fn native_losses(
     inventory: &FeatureInventory,
-    features: &[cadmpeg_ir::features::Feature],
+    nodes: super::node::Nodes<'_>,
 ) -> Vec<LossNote> {
-    let placed = features
-        .iter()
-        .filter(|feature| {
-            matches!(
-                feature.evaluation.definition(),
-                FeatureDefinition::Operation(FeatureOperation::Native { .. })
-            )
-        })
-        .filter_map(|feature| feature.native_ref.as_deref())
+    let placed = nodes
+        .native()
+        .map(|(node, _)| node.record.as_str())
         .collect::<HashSet<_>>();
     let owners = inventory
         .labels

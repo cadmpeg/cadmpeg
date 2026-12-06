@@ -30,6 +30,8 @@ pub(crate) struct Issues {
     pub(crate) malformed: Vec<(String, String)>,
     /// Attributes with time samples or a spline.
     pub(crate) animated: BTreeSet<String>,
+    /// Color attributes whose source space is not converted.
+    pub(crate) color_spaces: BTreeSet<String>,
 }
 
 impl Issues {

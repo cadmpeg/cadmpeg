@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use std::io::Cursor;
 
@@ -390,6 +389,7 @@ fn a_brep_data_stream_that_does_not_open_is_one_unreadable_give_up() {
         ![
             IronCadLossCode::KernelUnverified,
             IronCadLossCode::PlacementBoundByOrder,
+            IronCadLossCode::PlacementBoundByIdentity,
             IronCadLossCode::FeatureShapeRetained,
             IronCadLossCode::BodyExtensionsRetained,
         ]
@@ -756,9 +756,9 @@ fn parasolid_records_rewrite_into_framed_neutral_transmits() {
 #[test]
 fn scene_parts_are_placed_by_their_public_access_matrices() {
     let result = decode(SCENE);
-    assert_eq!(count(&result, IronCadLossCode::PlacementBoundByOrder), 1);
+    assert_eq!(count(&result, IronCadLossCode::PlacementBoundByIdentity), 1);
+    assert_eq!(count(&result, IronCadLossCode::PlacementBoundByOrder), 0);
     assert_eq!(count(&result, IronCadLossCode::PlacementUnbound), 0);
-    assert_eq!(count(&result, IronCadLossCode::AssemblyBoundByOrder), 1);
     assert_eq!(count(&result, IronCadLossCode::AssemblyFlattened), 0);
     let model = &result.ir().model;
     let mut names: Vec<_> = model
@@ -826,10 +826,13 @@ fn part_properties_mass_and_scene_units_are_transferred() {
         .iter()
         .find(|definition| definition.source_name.as_deref() == Some("Compound_part"))
         .unwrap();
-    assert_eq!(
-        part.native_ref.as_deref(),
-        Some("{D511A408-89F1-4138-8BAE-FC2721E6DBAE}")
-    );
+    assert_eq!(part.native_ref, None);
+    let guid = part
+        .bom_properties
+        .iter()
+        .find(|(key, _)| key.as_str() == "ModelGUID")
+        .map(|(_, value)| value.as_str());
+    assert_eq!(guid, Some("{D511A408-89F1-4138-8BAE-FC2721E6DBAE}"));
     let height = part
         .bom_properties
         .iter()
@@ -852,7 +855,10 @@ fn part_properties_mass_and_scene_units_are_transferred() {
         .unwrap();
     let units = root.units.as_ref().unwrap();
     assert_eq!(units.length, cadmpeg_ir::design::units::UnitSymbol::Mm);
-    assert_eq!(units.angle, cadmpeg_ir::design::units::UnitSymbol::Deg);
+    assert_eq!(
+        units.angle,
+        Some(cadmpeg_ir::design::units::UnitSymbol::Deg)
+    );
     assert_eq!(units.mass, Some(cadmpeg_ir::design::units::UnitSymbol::Kg));
 }
 
@@ -925,7 +931,7 @@ fn a_rotated_block_is_turned_30_degrees_about_z() {
 #[test]
 fn an_assembly_matrix_places_its_member_parts() {
     let result = decode("Assembly_moved.ics");
-    assert_eq!(count(&result, IronCadLossCode::AssemblyBoundByOrder), 1);
+    assert_eq!(count(&result, IronCadLossCode::PlacementBoundByIdentity), 1);
     assert_eq!(count(&result, IronCadLossCode::AssemblyFlattened), 0);
     assert_placement(
         placement(&result, "Assembly1"),
@@ -991,7 +997,7 @@ fn a_member_assembly_is_placed_in_the_assembly_that_holds_it() {
         ),
     ] {
         let result = decode(name);
-        assert_eq!(count(&result, IronCadLossCode::AssemblyBoundByOrder), 1);
+        assert_eq!(count(&result, IronCadLossCode::PlacementBoundByIdentity), 1);
         assert_eq!(count(&result, IronCadLossCode::AssemblyFlattened), 0);
         assert_eq!(members(&result, None), ["Outer"]);
         assert_eq!(members(&result, Some("Outer")), ["PartC", "Inner"]);

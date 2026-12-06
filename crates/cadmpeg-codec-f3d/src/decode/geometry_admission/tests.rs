@@ -28,7 +28,6 @@ fn exact_curve() -> CadIr {
         )),
         parameter_range: None,
         source_object: None,
-        native_ref: None,
     });
     ir.geometry
         .add_procedural_curves(vec![(
@@ -134,7 +133,7 @@ fn conic_extrusion_unbound_support_has_one_loss_per_native_pcurve() {
                 ProceduralCurveId::mint("test:model:construction#0").unwrap(),
                 ProceduralCurveDefinition::Intersection {
                     context,
-                    discontinuity_flag: false,
+                    asm: None,
                     cache: None,
                 },
             ));

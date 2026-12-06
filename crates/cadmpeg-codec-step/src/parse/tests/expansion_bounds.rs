@@ -120,16 +120,16 @@ fn exponential_anchor_expansion_omits_the_bounded_items() {
     ] {
         assert!(gives_up(kind, statement), "{statement}");
     }
-    assert!(!exchange.records().contains_key(&2));
+    assert!(!exchange.records().contains_key(2));
     assert!(given_up_with("#1=ITEM(<#a23>);").contains(&String::from("#2")));
-    assert!(exchange.records().contains_key(&3));
+    assert!(exchange.records().contains_key(3));
 }
 
 #[test]
 fn repeated_instances_naming_a_bounded_anchor_are_omitted() {
     let records = DOUBLING.exchange.records();
     for id in REPEATED {
-        assert!(!records.contains_key(&id), "#{id}");
+        assert!(!records.contains_key(id), "#{id}");
         assert!(bounded(&format!("instance #{id}")), "#{id}");
     }
 }

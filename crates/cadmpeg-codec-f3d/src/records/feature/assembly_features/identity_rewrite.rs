@@ -7,7 +7,7 @@ use super::{
     DesignDerivedInstanceAuxiliaryPair, DesignDerivedInstanceCarrier,
     DesignDerivedInstanceConstruction, DesignDerivedInstancePlacement,
     DesignDerivedInstanceReference, DesignDerivedInstanceRelation, DesignDerivedInstanceSource,
-    DesignDerivedInstanceSourcePlacement,
+    DesignDerivedInstanceSourcePlacement, DesignPlacedOccurrences,
 };
 
 rewrite_native_record!(DesignComponentInsertConstruction, []; {relation_record_index, carrier_record_index, occurrence_identity, neutron_role, neutron_role_offset, placement});
@@ -24,3 +24,4 @@ rewrite_native_record!(DesignDerivedInstanceCarrier, []; {component_record_index
 rewrite_native_scalar!(DesignDerivedInstancePlacement);
 
 rewrite_native_record!(DesignDerivedInstanceReference, []; {target, type_guid});
+rewrite_native_record!(DesignPlacedOccurrences, []; {occurrences, unjoined});

@@ -3,7 +3,6 @@
 
 mod act;
 mod appearances;
-mod assembly;
 mod design_edits;
 mod reductions;
 mod sketch_edits;

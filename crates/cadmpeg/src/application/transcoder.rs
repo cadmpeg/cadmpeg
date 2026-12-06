@@ -19,7 +19,9 @@ use clap::ValueEnum;
 
 use cadmpeg_registry::{ForcedInput, Format, InputCatalog};
 
-use crate::application::artifact_store::{self, FileDestination, SidecarPersistOutcome};
+use crate::application::artifact_store::{
+    self, FileDestination, PayloadSpool, SidecarPersistOutcome,
+};
 use crate::application::document::{LoadOrigin, LoadedDocument};
 use crate::application::refusal::{ApplicationError, ConversionRefusal, RefusalStage};
 use crate::application::validators::validate_loaded;
@@ -81,7 +83,7 @@ impl TargetSelection {
         let extension_dialect = inferred
             .zip(extension(out))
             .and_then(|(format, extension)| format.dialect_for_extension(extension))
-            .map(str::to_owned);
+            .map(|id| id.as_str().to_owned());
         Ok(match to {
             None => Self::new(
                 inferred.ok_or_else(|| {
@@ -413,6 +415,8 @@ pub(crate) struct PreparedConversion {
     /// The files that external assets of the document name.
     assets: loader::companions::Directory,
     destination: ResolvedDestination,
+    /// The spool of a CADIR payload.
+    spool: Option<PayloadSpool>,
     write_strictness: Strictness,
     missing_states: MissingStateForm,
     /// The session ceilings, which the write takes as the decode does.
@@ -458,14 +462,24 @@ pub(crate) fn prepare(
         .resolve(source.path)
         .map_err(ApplicationError::from)?;
 
-    let loaded = loader::load_artifact(inputs, source.path, &source.options, source.forced)?;
+    let spool = destination
+        .path()
+        .filter(|_| format == Format::Cadir)
+        .and_then(PayloadSpool::beside);
+    let loaded = loader::load_artifact_spooled(
+        inputs,
+        source.path,
+        &source.options,
+        source.forced,
+        spool.as_ref(),
+    )?;
 
     let validation = match validate_loaded(inputs, &loaded, &source.options.policy, source.work) {
         Ok(report) => Validation::Complete(report),
         Err(error) if !policy.strictness.reject_errors && is_resource_limit(&error) => {
             Validation::Incomplete(error.to_string())
         }
-        Err(error) => return Err(error),
+        Err(error) => return Err(error.with_load(&loaded)),
     };
     Ok(PreparedConversion {
         document: loaded,
@@ -474,6 +488,7 @@ pub(crate) fn prepare(
         selection: target.selection,
         assets: loader::companions::Directory::beside(source.path),
         destination,
+        spool,
         write_strictness: policy.strictness.write(),
         missing_states: policy.missing_states,
         limits: source.options.policy.limits,
@@ -509,14 +524,18 @@ impl PreparedConversion {
         if let Some(names) = &names {
             input = input.with_outputs(Outputs::Named(names));
         }
+        if let Some(spool) = &self.spool {
+            input = input.with_spool(spool, self.document.rendering.as_ref());
+        }
         let plan = match self.encoder.plan(input) {
             Ok(plan) => plan,
             Err(error) => {
                 return Err(plan_refusal(
                     error,
-                    self.document.decode_report().cloned(),
+                    self.document.reported_decode().cloned(),
                     self.validation.report().cloned(),
-                ));
+                )
+                .with_load(&self.document));
             }
         };
         let carried = self.validation.report().map_or(0, |report| {
@@ -611,6 +630,7 @@ impl PlannedConversion {
             self.prepared.selection.format,
             &self.prepared.destination,
             &self.prepared.document.origin,
+            self.prepared.spool,
         )
     }
 }
@@ -635,8 +655,8 @@ pub(crate) enum EmittedArtifact {
     StdoutWithoutSidecar,
 }
 
-/// Restates an unsupported target and a strictness refusal as typed
-/// refusals.
+/// Restates an unsupported target, a strictness refusal, and a writer's
+/// failure as typed refusals.
 ///
 /// Resource failures retain their typed evidence; other plan failures stay
 /// operational.
@@ -658,11 +678,19 @@ fn plan_refusal(
             rejection: Box::new(rejection),
         }
         .into(),
+        EncodeError::Failed(failure) => ConversionRefusal::EncodeFailed {
+            failure,
+            decode_report,
+            validation,
+        }
+        .into(),
         error => ApplicationError::from(error).at_stage(RefusalStage::Plan),
     }
 }
 
 /// Emits one built plan to its destination and maintains CADIR sidecars.
+/// A plan that wrote its payload to `spool` ([`ExportPlan::spooled`]) emits
+/// the spool to its file; standard output takes no spool.
 ///
 /// This operation performs artifact I/O only. The returned outcome carries
 /// every fact the command layer needs for presentation.
@@ -671,6 +699,7 @@ pub(crate) fn emit_export_plan(
     format: Format,
     destination: &ResolvedDestination,
     origin: &LoadOrigin,
+    spool: Option<PayloadSpool>,
 ) -> AnyResult<ExportEmission> {
     let needs_sidecar = format == Format::Cadir
         && matches!(
@@ -679,11 +708,14 @@ pub(crate) fn emit_export_plan(
         );
     if let ResolvedDestination::File(path) = destination {
         let annotations = plan.annotations().cloned();
-        let (report, written) = artifact_store::write_plan_atomic(path, plan)?;
+        let (report, written) = artifact_store::write_plan_atomic(path, plan, spool)?;
         let sidecar = match written.iter().find(|file| &file.path == path) {
-            Some(file) if format == Format::Cadir => {
-                artifact_store::persist_decode_sidecar(path, &file.sha256, origin, annotations)?
-            }
+            Some(file) if format == Format::Cadir => artifact_store::persist_decode_sidecar(
+                path,
+                &file.sha256,
+                origin,
+                annotations.as_ref(),
+            )?,
             Some(_) | None => SidecarPersistOutcome::Absent,
         };
         Ok(ExportEmission {
@@ -691,6 +723,11 @@ pub(crate) fn emit_export_plan(
             artifact: EmittedArtifact::File { written, sidecar },
         })
     } else {
+        if plan.spooled().is_some() {
+            return Err(anyhow!(
+                "the plan wrote its payload to a spool, which standard output does not take"
+            ));
+        }
         let stdout = io::stdout().lock();
         let mut writer = BufWriter::with_capacity(64 * 1024, stdout);
         let report = plan.write_to(&mut writer)?;

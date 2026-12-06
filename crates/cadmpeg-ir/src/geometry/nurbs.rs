@@ -8,9 +8,9 @@ pub mod bounds;
 
 pub(super) mod admitted;
 
-use crate::features::geometry::FinitePoint3;
 use crate::math::Point3;
 use crate::scalar::{FiniteReal, NonZeroReal};
+use crate::units::FinitePoint3;
 use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
@@ -203,9 +203,19 @@ pub enum NurbsPoles3<P = Point3> {
     },
 }
 
+pub(super) mod sealed {
+    pub trait Sealed {}
+    impl Sealed for super::Point3 {}
+    impl Sealed for super::FinitePoint3 {}
+    impl Sealed for crate::math::Point2 {}
+    impl Sealed for crate::units::FinitePoint2 {}
+    impl Sealed for f64 {}
+    impl Sealed for crate::scalar::FiniteReal {}
+}
+
 /// A pole value a producer hands a NURBS store: a raw value, which the store
 /// admits in its own refusal order, or an admitted value, which it keeps.
-pub trait PoleValue<T>: Copy {
+pub trait PoleValue<T>: sealed::Sealed + Copy {
     /// Whether pole admission retains the input vector storage.
     /// The admitted value, absent when a raw value is not finite.
     fn admit(self) -> Option<T>;
@@ -853,6 +863,7 @@ impl<'de> Deserialize<'de> for BsplineSurface {
 
 /// Structural error in a NURBS knot or pole carrier.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[non_exhaustive]
 pub enum NurbsError {
     /// A source stated a weight lane that does not cover its pole lane.
     #[error("{field}: {poles} pole(s) against {weights} weight(s)")]

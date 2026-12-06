@@ -159,6 +159,7 @@ fn parameter_domain<'a>(
                 }
                 ProceduralCurveDefinition::SurfaceCurve {
                     family: SurfaceCurveFamily::Parametric { context, .. },
+                    ..
                 } => {
                     return Some(ParameterDomain::Search(
                         context.parameter_range().endpoints(),

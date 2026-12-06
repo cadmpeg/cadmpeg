@@ -130,6 +130,7 @@ impl TryFrom<Wire> for Entry {
             second_geometry_reference_offset: wire.geometry_reference_offset,
             second_role: wire.geometry_role,
             second_role_offset: wire.geometry_role_offset,
+            kind_mask: None,
             paired_class_tag: wire.paired_class_tag,
             paired_byte_offset: wire.paired_byte_offset,
         })
