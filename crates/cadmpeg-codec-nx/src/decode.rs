@@ -38,6 +38,7 @@ pub(crate) mod emit;
 mod geometry_work;
 pub(crate) mod ids;
 pub(crate) mod jpeg;
+mod lanes;
 mod nurbs_fit;
 mod offset;
 pub(crate) mod pcurves;
