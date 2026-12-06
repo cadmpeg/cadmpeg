@@ -240,7 +240,7 @@ impl ReplaySolves {
         solves: Option<&Self>,
         ctx: &DecodeContext<'_>,
         inputs: &BlendInputs<'_>,
-        stretch: [f64; 2],
+        stretch: blend_surface::SpineExtent,
         fit: &dyn Fn() -> StretchFit,
     ) -> StretchFit {
         let Some(solves) = solves else {
@@ -253,7 +253,8 @@ impl ReplaySolves {
                 key.surface(support)?;
             }
             key.numbers(&[inputs.radius, inputs.tolerance])?;
-            key.numbers(&stretch)?;
+            key.numbers(&stretch.range)?;
+            key.numbers(&[f64::from(u8::from(stretch.full_period))])?;
             Some(key)
         })();
         solves.stretch_fits.solve(
