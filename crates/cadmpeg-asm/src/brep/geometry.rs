@@ -1173,7 +1173,7 @@ pub(super) fn attach_point_edge_carriers(out: &mut AsmBrep, records: &[Record], 
         })
         .filter_map(|record| {
             let index = i64::try_from(record.index).ok()?;
-            Some((EdgeId::from(id(format, index)), index))
+            Some((EdgeId::from(id(format, index)), (index, record.index)))
         })
         .collect::<HashMap<_, _>>();
     if point_edges.is_empty() {
@@ -1191,7 +1191,7 @@ pub(super) fn attach_point_edge_carriers(out: &mut AsmBrep, records: &[Record], 
         .collect::<HashMap<_, _>>();
     let mut curves = Vec::new();
     for edge in &mut out.edges {
-        let Some(index) = point_edges.get(&edge.id) else {
+        let Some(&(index, record)) = point_edges.get(&edge.id) else {
             continue;
         };
         let Some(ends) = edge.ends.as_ref().filter(|ends| ends.start == ends.end) else {
@@ -1203,10 +1203,10 @@ pub(super) fn attach_point_edge_carriers(out: &mut AsmBrep, records: &[Record], 
         let Some(position) = vertex_positions.get(&ends.start) else {
             continue;
         };
-        let curve = brep_id!(format, CurveId, "point-edge-curve", *index);
+        let curve = brep_id!(format, CurveId, "point-edge-curve", index);
         edge.carrier = EdgeCarrier::Curve(curve.clone());
         curves.push((
-            *index,
+            record,
             Curve {
                 id: curve,
                 geometry: CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(
@@ -1217,11 +1217,8 @@ pub(super) fn attach_point_edge_carriers(out: &mut AsmBrep, records: &[Record], 
             },
         ));
     }
-    for (index, curve) in curves {
-        out.mark(
-            super::units::Pass::PointEdges,
-            usize::try_from(index).unwrap_or(usize::MAX),
-        );
+    for (record, curve) in curves {
+        out.mark(super::units::Pass::PointEdges, record);
         out.curves.push(curve);
     }
 }

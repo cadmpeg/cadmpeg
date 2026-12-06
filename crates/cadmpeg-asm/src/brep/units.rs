@@ -21,7 +21,7 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use cadmpeg_core::decode::{DecodeContext, DecodeTrace};
+use cadmpeg_core::decode::{u64_from_index, DecodeContext, DecodeTrace};
 use cadmpeg_core::CodecError;
 
 use super::{asm_arenas, AsmBrep, ChainOrder, Purpose, Stats};
@@ -98,7 +98,7 @@ impl Pass {
 
 /// The order of the rows that `pass` emits for the record `index`.
 fn key(pass: Pass, index: usize) -> u64 {
-    (pass.ordinal() << 48) | (u64::try_from(index).unwrap_or(u64::MAX) & ((1 << 48) - 1))
+    (pass.ordinal() << 48) | (u64_from_index(index) & ((1 << 48) - 1))
 }
 
 /// The rows of one arena that one pass emits for one record of one unit.

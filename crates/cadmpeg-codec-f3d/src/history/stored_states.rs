@@ -620,15 +620,7 @@ impl StateDecoder<'_> {
     ) -> Option<patch::Patched> {
         let arena = DecodeArena::new();
         let attempt = ctx.checkpoint().resume(&arena);
-        let patched = patch.records(
-            &attempt,
-            asm,
-            origins,
-            kept,
-            self.blob.namespace,
-            self.tolerances,
-            sequence,
-        );
+        let patched = patch.records(&attempt, self, asm, origins, kept, sequence);
         let patched = patched
             .ok()
             .filter(|_| attempt.resource_refusal().is_none())?;

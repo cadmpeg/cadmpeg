@@ -5229,10 +5229,9 @@ pub fn emit_containers(
         }
     }
     for &edge in saved_free_edges {
-        out.mark(
-            super::units::Pass::SavedEdges,
-            usize::try_from(edge).unwrap_or(usize::MAX),
-        );
+        let record = usize::try_from(edge)
+            .map_err(|_| cadmpeg_core::CodecError::malformed("ASM saved edge index is negative"))?;
+        out.mark(super::units::Pass::SavedEdges, record);
         let body_id = BodyId::compose(&format.brep_namespace(&SAVED_EDGE_BODY_ORIGIN), edge);
         let region_id = brep_id!(format, RegionId, "saved-edge-region", edge);
         let shell_id = brep_id!(format, ShellId, "saved-edge-shell", edge);

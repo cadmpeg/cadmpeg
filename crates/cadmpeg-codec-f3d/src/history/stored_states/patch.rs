@@ -782,9 +782,9 @@ macro_rules! patch {
             }
 
             /// Whether no entity arena of the graph holds two rows with one
-            /// key, of the `nodes` nodes of the retention graph.
-            fn unique(matches: &AllMatches, nodes: usize) -> bool {
-                let mut seen = vec![false; nodes];
+            /// key, a node of `graph`.
+            fn unique(matches: &AllMatches, graph: &Graph) -> bool {
+                let mut seen = vec![false; graph.out.len()];
                 true $(&& unique(&matches.$entity.keys, &mut seen))*
             }
 
@@ -890,24 +890,21 @@ pub(super) struct Patched {
 }
 
 impl Patch {
-    /// The records of `asm` that the bodies `selected` reach, with the ids
-    /// of the model blob where `namespace` qualifies them, as
-    /// [`super::StateDecoder::fresh`] gives them, numbered `sequence`.
-    /// `origins` names the row of the last graph that each row of `asm`
-    /// is; with none, no row is one. The patch is left for [`Patch::commit`]
-    /// or to be dropped.
-    #[allow(clippy::too_many_arguments)]
+    /// The records of `asm` that the bodies `selected` reach, as
+    /// [`super::StateDecoder::fresh`] of `decoder` gives them, numbered
+    /// `sequence`. `origins` names the row of the last graph that each row
+    /// of `asm` is; with none, no row is one. The patch is left for
+    /// [`Patch::commit`] or to be dropped.
     pub(super) fn records(
         &mut self,
         ctx: &DecodeContext<'_>,
+        decoder: &super::StateDecoder<'_>,
         asm: &AsmBrep,
         origins: Option<&Origins>,
         selected: &[BodyId],
-        namespace: Option<&str>,
-        tolerances: &cadmpeg_ir::units::Tolerances,
         sequence: u64,
     ) -> Result<Patched, CodecError> {
-        let mut qualify = Qualify::new(namespace)
+        let mut qualify = Qualify::new(decoder.blob.namespace)
             .map_err(|()| CodecError::malformed("an F3D blob namespace does not qualify ids"))?;
         let matches = self.arenas.matches(ctx, &mut self.graph, asm, origins)?;
         let native = asm
@@ -955,7 +952,7 @@ impl Patch {
         qualify.finish()?;
 
         let mut scratch = CadIr::empty();
-        scratch.tolerances = *tolerances;
+        scratch.tolerances = *decoder.tolerances;
         cadmpeg_asm::brep::transfer::transfer_state_geometry(
             ctx,
             &mut scratch.geometry,
@@ -965,7 +962,7 @@ impl Patch {
         let mut notes = Vec::new();
         geometry_admission::admit_noted(ctx, &mut scratch, &mut notes)?;
 
-        let unique = Arenas::unique(&matches, self.graph.out.len());
+        let unique = Arenas::unique(&matches, &self.graph);
         let procedurals = (
             scratch.geometry.procedural_surfaces.len(),
             scratch.geometry.procedural_curves.len(),
