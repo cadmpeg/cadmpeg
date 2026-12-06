@@ -322,7 +322,11 @@ pub(super) fn profile(source: &mut Source<'_>) -> OrderedSelection {
         if let Some(exactness) = shown {
             source.mark("value.profile", exactness);
         }
-        return profile;
+        return super::selections::profile_anchor(
+            profile,
+            &source.read.unordered_sketches,
+            &source.read.unordered_profile_entities,
+        );
     }
     let Some(profile) = source.read.stored_profile(source.scope) else {
         return source.unread("the profile selection");
@@ -336,7 +340,11 @@ pub(super) fn profile(source: &mut Source<'_>) -> OrderedSelection {
     if part_of_sketch(&profile.picks) {
         source.unread.push("the regions of the profile selection");
     }
-    profile
+    super::selections::profile_anchor(
+        profile,
+        &source.read.unordered_sketches,
+        &source.read.unordered_profile_entities,
+    )
 }
 
 /// The bodies that an extrusion or a revolution acts on.

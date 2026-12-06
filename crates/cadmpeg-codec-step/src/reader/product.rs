@@ -833,7 +833,7 @@ fn drawing_owned_items(
             )
         }) {
             let Some(values) = partial.parameters.iter().find_map(|value| match value {
-                Value::List(values) => Some(values.as_slice()),
+                Value::List(values) => Some(&values[..]),
                 _ => None,
             }) else {
                 continue;
