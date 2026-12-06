@@ -807,6 +807,7 @@ fn nx_mainstream_operation_labels_project_typed_unresolved_definitions() {
     ] {
         assert_eq!(labeled(label), Definition::Pattern);
     }
+    assert_eq!(labeled("LINE"), Definition::AssociativeLine);
 }
 
 #[test]

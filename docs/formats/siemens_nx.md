@@ -2327,6 +2327,9 @@ body-affecting face-mirror construction. Its source-face, mirror-plane, and
 copy or replace roles remain unresolved until the serialized construction
 relations assign them. A record without the body-write frame remains native.
 
+The `LINE` operation label identifies an associative line: a line segment
+that a construction builds from referenced points, curves, or faces.
+
 The `SUBDIVISION_BODY` operation label with a body-write frame identifies a
 body-affecting subdivision-body construction. Its first payload selector names
 `UGS::ModlSubdiv::SubdivisionBodyFeatureParms` in the owning OM class list. The

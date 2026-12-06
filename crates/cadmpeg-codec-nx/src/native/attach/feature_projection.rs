@@ -991,6 +991,7 @@ pub(super) fn label_definition(kind: &str, sources: LabelSources<'_>) -> Definit
             parameters: sources.native_parameters,
         },
         "ASSOCIATIVE_INTERSECTION" | "Intersection Curve" => Definition::IntersectionCurve,
+        "LINE" => Definition::AssociativeLine,
         "TEXT" => text_curve(sources),
         _ => Definition::Native {
             parameters: sources.native_parameters,

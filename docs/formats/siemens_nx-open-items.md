@@ -706,6 +706,16 @@ assigns control geometry, continuity, or terminal semantics.
 
 **Conflict.** The operation label and body-write relation identify the family, but the admitted object-index and payload lanes do not assign unique source-face, mirror-plane, or copy-or-replace roles.
 
+### OM-69. `LINE` construction roles
+
+**Question.** Which serialized fields define the start and end references, their placement modes, and the limits of an associative `LINE` operation?
+
+**Known.** `siemens_nx.md` §7.1 defines the `LINE` label as an associative line. The decoder states the operation as a constructed curve whose construction inputs are unread; the operation carries the construction-incomplete loss.
+
+**Need.** We must identify the start and end references, their modes, and the limits to construct the neutral line and its resolved segment.
+
+**Conflict.** The operation label identifies the family, but no admitted object-index or payload lane assigns start, end, or limit roles.
+
 ### OM-58. `SUBDIVISION_BODY` construction roles
 
 **Question.** Which serialized fields define the source body and subdivision roles of a body-writing `SUBDIVISION_BODY` operation?

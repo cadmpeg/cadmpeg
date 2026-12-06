@@ -921,6 +921,21 @@ fn a_construction_with_no_unread_form_is_unresolved_with_its_family() {
 }
 
 #[test]
+fn an_associative_line_is_a_constructed_curve_of_unread_references() {
+    let (stated, marked) = operation_of(operation("line", "LINE", Definition::AssociativeLine));
+    assert!(!marked);
+    let FeatureOperation::Curve(curve) = stated else {
+        panic!("a curve feature");
+    };
+    assert_eq!(
+        curve.definition,
+        cadmpeg_ir::design::ops::surface::CurveDefinition::Constructed(
+            super::operation::resolved_construction(None)
+        )
+    );
+}
+
+#[test]
 fn stored_geometry_whose_bodies_are_unread_is_marked() {
     let stored = |bodies| FeatureOperation::Stored {
         bodies,
