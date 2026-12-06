@@ -1801,7 +1801,6 @@ pub(super) const FIXED_TAIL_SECOND_REFERENCE: usize = 30;
 pub(crate) fn parameter_scope_previous_history_offset(
     kind: impl AsRef<str>,
     tail_length: usize,
-    rigid_group: bool,
     second_tail_reference: bool,
 ) -> Option<usize> {
     if kind.as_ref() == "Thread"
@@ -1810,12 +1809,7 @@ pub(crate) fn parameter_scope_previous_history_offset(
     {
         return Some(thread_companion_tail::PREVIOUS_HISTORY_STATE);
     }
-    fixed_tail_previous_history_offset(
-        kind.as_ref(),
-        tail_length,
-        rigid_group,
-        second_tail_reference,
-    )
+    fixed_tail_previous_history_offset(kind.as_ref(), tail_length, second_tail_reference)
 }
 
 pub(crate) fn named_reciprocal_hole_previous_history_offset(
@@ -1854,33 +1848,31 @@ fn unparsed_rigid_group_frame(
     let paired =
         records.first_at_or_after(start.checked_add(ordinary::ZERO_RUN_8)?, record_index)?;
     let stride = ordinary::SECOND_LOCATOR_REFERENCE - ordinary::FIRST_LOCATOR_REFERENCE;
-    let known_tail = [
-        crate::layout::ordinary_rigid_group_tail_76::LEN,
-        crate::layout::ordinary_rigid_group_tail_77::LEN,
-        crate::layout::ordinary_rigid_group_tail_87::LEN,
-        crate::layout::ordinary_rigid_group_tail_88::LEN,
-        crate::layout::assembly_typed_rigid_group_scope::LEN
-            - crate::layout::assembly_typed_rigid_group_scope::SCOPE_TAIL,
-    ]
-    .into_iter()
-    .find_map(|tail_length| {
-        let kind_end = paired.checked_sub(tail_length)?;
-        let kind_at = kind_end.checked_sub(ordinary::SCOPE_TAIL - ordinary::KIND)?;
-        let table = kind_at.checked_sub(ordinary::KIND - ordinary::REFERENCE_COUNT)?;
-        if table < start.checked_add(ordinary::ZERO_RUN_8)? || View::u32_le_at(bytes, table)? != 0 {
-            return None;
-        }
-        let (kind, end) = lp_utf16_bounded(bytes.get(..paired)?, kind_at, 8..=8)?;
-        if kind != "As-built" || end != kind_end {
-            return None;
-        }
-        let guid_at = kind_at.checked_sub(ordinary::KIND - ordinary::JOINT_REFERENCE - stride)?;
-        let guid_end = crate::design::decode::text::fixed_guid_end(bytes, guid_at)?;
-        let padding = ordinary::REFERENCE_COUNT - ordinary::ZERO_RUN_150;
-        (guid_end.checked_add(padding)? == table
-            && bytes.get(guid_end..table)?.iter().all(|byte| *byte == 0))
-        .then_some(tail_length)
-    });
+    let typed_tail = crate::layout::assembly_typed_rigid_group_scope::LEN
+        - crate::layout::assembly_typed_rigid_group_scope::SCOPE_TAIL;
+    let known_tail = crate::design::assembly::OrdinaryRigidGroupTail::lengths()
+        .chain([typed_tail])
+        .find_map(|tail_length| {
+            let kind_end = paired.checked_sub(tail_length)?;
+            let kind_at = kind_end.checked_sub(ordinary::SCOPE_TAIL - ordinary::KIND)?;
+            let table = kind_at.checked_sub(ordinary::KIND - ordinary::REFERENCE_COUNT)?;
+            if table < start.checked_add(ordinary::ZERO_RUN_8)?
+                || View::u32_le_at(bytes, table)? != 0
+            {
+                return None;
+            }
+            let (kind, end) = lp_utf16_bounded(bytes.get(..paired)?, kind_at, 8..=8)?;
+            if kind != "As-built" || end != kind_end {
+                return None;
+            }
+            let guid_at =
+                kind_at.checked_sub(ordinary::KIND - ordinary::JOINT_REFERENCE - stride)?;
+            let guid_end = crate::design::decode::text::fixed_guid_end(bytes, guid_at)?;
+            let padding = ordinary::REFERENCE_COUNT - ordinary::ZERO_RUN_150;
+            (guid_end.checked_add(padding)? == table
+                && bytes.get(guid_end..table)?.iter().all(|byte| *byte == 0))
+            .then_some(tail_length)
+        });
     if let Some(tail_length) = known_tail {
         return Some((tail_length, paired));
     }
@@ -2031,13 +2023,8 @@ pub(crate) fn typed_scope_previous_history_offset(kind: &str, tail_length: usize
 fn fixed_tail_previous_history_offset(
     kind: &str,
     tail_length: usize,
-    rigid_group: bool,
     second_tail_reference: bool,
 ) -> Option<usize> {
-    if rigid_group && kind == "As-built" {
-        return crate::design::assembly::OrdinaryRigidGroupTail::for_length(tail_length)
-            .map(|tail| tail.previous_history);
-    }
     if kind == "Assemble" {
         if let Some((associated, _)) = assemble_extended_tail(tail_length) {
             return associated.checked_mul(11)?.checked_add(41);
@@ -2409,10 +2396,16 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
                     )?
                     .checked_add(label_bytes)
                 }
+                ScopeTailForm::Fixed
+                    if kind == scope::DesignFeatureKind::AsBuilt
+                        && reference_members.is_empty() =>
+                {
+                    crate::design::assembly::OrdinaryRigidGroupTail::read(tail)
+                        .map(|tail| tail.previous_history)
+                }
                 ScopeTailForm::Fixed => fixed_tail_previous_history_offset(
                     kind.as_str(),
                     tail_length,
-                    kind == scope::DesignFeatureKind::AsBuilt && reference_members.is_empty(),
                     tail.get(FIXED_TAIL_SECOND_REFERENCE) == Some(&1),
                 ),
             })
