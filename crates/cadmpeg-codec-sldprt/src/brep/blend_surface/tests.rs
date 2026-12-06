@@ -18,7 +18,7 @@ fn solve_holding(
     ctx: &DecodeContext<'_>,
     inputs: &BlendInputs<'_>,
 ) -> Result<Option<BlendCache>, CodecError> {
-    Ok(solve(ctx, inputs)?
+    Ok(solve(ctx, inputs, |_, fit| fit())?
         .filter(|solved| solved.holds)
         .map(|solved| solved.cache))
 }

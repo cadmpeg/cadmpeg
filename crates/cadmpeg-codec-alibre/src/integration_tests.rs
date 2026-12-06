@@ -21,6 +21,7 @@ use crate::loss::AlibreLossCode;
 use crate::AlibreCodec;
 
 mod history;
+mod selections;
 
 /// Allowance of a measured value beyond its stated numeric error, relative to
 /// the expected magnitude.
@@ -51,9 +52,18 @@ const CYLINDER: &[u8] = include_bytes!("../../../corpus/alibre/cylinder.AD_PRT")
 const CYLINDER_FILLET: &[u8] = include_bytes!("../../../corpus/alibre/cylinder_fillet.AD_PRT");
 const LOFT: &[u8] = include_bytes!("../../../corpus/alibre/loft.AD_PRT");
 const SMP_BOX: &[u8] = include_bytes!("../../../corpus/alibre/smp_box.AD_SMP");
+const T01A: &[u8] = include_bytes!("../../../corpus/alibre/T01a.AD_PRT");
+const T02A: &[u8] = include_bytes!("../../../corpus/alibre/T02a.AD_PRT");
+const T03A: &[u8] = include_bytes!("../../../corpus/alibre/T03a.AD_PRT");
+const T03B: &[u8] = include_bytes!("../../../corpus/alibre/T03b.AD_PRT");
+const T04A: &[u8] = include_bytes!("../../../corpus/alibre/T04a.AD_PRT");
+const T04B: &[u8] = include_bytes!("../../../corpus/alibre/T04b.AD_PRT");
+const T05A: &[u8] = include_bytes!("../../../corpus/alibre/T05a.AD_PRT");
+const T05B: &[u8] = include_bytes!("../../../corpus/alibre/T05b.AD_PRT");
+const T05C: &[u8] = include_bytes!("../../../corpus/alibre/T05c.AD_PRT");
 const LOFT_TWIN: &[u8] = include_bytes!("../../../corpus/alibre/loft.stp");
 
-pub(crate) fn specimens() -> [(&'static str, &'static [u8]); 7] {
+pub(crate) fn specimens() -> [(&'static str, &'static [u8]); 16] {
     [
         ("box", BOX),
         ("box_hole", BOX_HOLE),
@@ -62,6 +72,15 @@ pub(crate) fn specimens() -> [(&'static str, &'static [u8]); 7] {
         ("cylinder_fillet", CYLINDER_FILLET),
         ("loft", LOFT),
         ("smp_box", SMP_BOX),
+        ("T01a", T01A),
+        ("T02a", T02A),
+        ("T03a", T03A),
+        ("T03b", T03B),
+        ("T04a", T04A),
+        ("T04b", T04B),
+        ("T05a", T05A),
+        ("T05b", T05B),
+        ("T05c", T05C),
     ]
 }
 
@@ -203,7 +222,7 @@ fn every_specimen_decodes_to_a_checked_solid() {
         let result = decode(bytes);
         assert!(result.report().geometry_transferred(), "{name}");
         assert_eq!(primary_dialect(&result), "alibre:cfb-acis-binary", "{name}");
-        let report = cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).unwrap();
+        let report = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
         let errors: Vec<_> = report
             .findings
             .iter()

@@ -18,9 +18,9 @@ use super::{
 use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 use crate::records::{SketchInputEntity, SketchInputKind, SketchInputLink};
 use cadmpeg_core::decode::{u64_from_index, DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 fn resolve_connected_arc_test(entities: &mut [SketchEntity], tolerance: f64) {
     super::resolve_connected_marker_arcs(entities, tolerance);
@@ -1438,7 +1438,7 @@ fn packed_slot_descriptor_run_is_not_independent_geometry() {
 #[test]
 fn native_reference_index_matches_the_first_feature_scan() {
     use crate::design_read::nodes::{Node, Role};
-    use cadmpeg_ir::features::FeatureId;
+    use cadmpeg_ir::design::ids::FeatureId;
 
     let mut state = 0x2545_f491_u64;
     let mut next = |bound: u64| {

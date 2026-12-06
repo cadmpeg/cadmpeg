@@ -109,13 +109,12 @@ fn geometry_surface_solver_derives_intersection_pcurve() {
             .unwrap(),
     );
     assert!(decoded.ir().geometry.pcurves.iter().any(|pcurve| {
-        decoded
-            .source_fidelity()
-            .annotations
-            .provenance
-            .get(pcurve.id.as_str())
-            .and_then(|note| note.tag.as_deref())
-            == Some("derived_intersection_nurbs_uv")
+        pcurve.id.as_str().contains("#intersection:")
+            && !decoded
+                .source_fidelity()
+                .annotations
+                .provenance
+                .contains_key(pcurve.id.as_str())
     }));
 }
 

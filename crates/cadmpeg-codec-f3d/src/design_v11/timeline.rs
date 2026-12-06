@@ -23,9 +23,9 @@ use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::ContainerId;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::refs::Member;
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::IdentityKeyTail;
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
@@ -135,6 +135,7 @@ pub(super) fn project(
             let id = container_id(timeline.id());
             let rollback = rollback(&id, &members, &rolled_back, losses);
             projected.containers.push(Container::Ordered {
+                name: None,
                 id,
                 kind: OrderedKind::Timeline,
                 members,

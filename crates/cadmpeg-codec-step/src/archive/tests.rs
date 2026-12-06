@@ -492,7 +492,7 @@ fn caller_composition_resolves_forwarded_zip_target_without_root_import() {
     };
     let target = subsidiary_exchange
         .records()
-        .get(&target_id)
+        .get(target_id)
         .expect("subsidiary target entity");
     assert!(target
         .partials
@@ -1185,8 +1185,7 @@ fn optional_archive_profile_defects_preserve_geometry_and_declarations() {
             .any(|id| id.as_str().contains(":zip-declaration#")));
         assert!(cadmpeg_ir::validate_neutral_with_source_fidelity(
             result.ir(),
-            result.source_fidelity(),
-            Vec::new()
+            result.source_fidelity()
         )
         .unwrap()
         .is_ok());

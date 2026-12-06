@@ -65,9 +65,8 @@ fn empty_solved_partition_retains_the_carrier_and_reports_the_blocking_loss() {
         carriers.as_slice(),
         [crate::native::ActiveCarrierRecord::Selected { .. }]
     ));
-    let validation =
-        cadmpeg_ir::validate::validate_neutral_with_source_fidelity(&ir, &fidelity, report.losses)
-            .expect("validate the empty model and its retained source");
+    let validation = cadmpeg_ir::validate::validate_neutral_with_source_fidelity(&ir, &fidelity)
+        .expect("validate the empty model and its retained source");
     assert!(validation
         .findings
         .iter()

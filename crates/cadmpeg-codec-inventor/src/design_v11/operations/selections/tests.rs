@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 use crate::feature::operation::operands::{GeneratedEdge, InputEdge, InputFace};
-use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::ids::{HistoricalEdgeId, HistoricalFaceId};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
 const GROUP: &str = "inventor:pmdc:selection#synthetic";

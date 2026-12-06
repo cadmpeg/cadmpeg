@@ -22,9 +22,9 @@ use cadmpeg_asm::brep::records::BodyNativeKey;
 use cadmpeg_core::bytes::find_from;
 use cadmpeg_core::decode::{bounded_len, index_from_u32, u64_from_index, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::units::FinitePoint3;
 use std::collections::{HashMap, HashSet};
 
 /// Decode the `BodiesRoot` member list following the doubled `BodiesRoot`

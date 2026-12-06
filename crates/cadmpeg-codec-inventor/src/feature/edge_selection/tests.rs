@@ -201,7 +201,7 @@ fn truncated_selector_cannot_supply_a_persistent_name() {
 
 fn feature_with_generated_group() -> (Vec<Node>, Operations) {
     let node = |ordinal: u64, key: &str| Node {
-        id: cadmpeg_ir::features::FeatureId::mint(format!("inventor:design:feature#{key}"))
+        id: cadmpeg_ir::design::ids::FeatureId::mint(format!("inventor:design:feature#{key}"))
             .expect("id"),
         record: format!("inventor:pmdc:feature#{key}"),
         ordinal,
@@ -267,7 +267,7 @@ fn adding_named_edges_keeps_existing_result_members_and_source_reference() {
 
 #[test]
 fn absent_or_later_producers_keep_the_native_group() {
-    let producer = cadmpeg_ir::features::FeatureId::compose(
+    let producer = cadmpeg_ir::design::ids::FeatureId::compose(
         &cadmpeg_ir::identity_namespace!("inventor", "design", "feature"),
         cadmpeg_ir::ids::IdentityKey::try_new("test-1").expect("valid edge selection fixture"),
     );

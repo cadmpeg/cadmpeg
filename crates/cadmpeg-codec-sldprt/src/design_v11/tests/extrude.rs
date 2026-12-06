@@ -10,18 +10,18 @@ use crate::design_read::DesignRead;
 use cadmpeg_core::decode::test_support::service_decode_context;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::SketchEntityId;
+use cadmpeg_ir::design::ids::{ConfigurationId, ParameterId};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin};
 use cadmpeg_ir::design::options::{BodyForm, BooleanOp, NativeOption, SymmetricMeasure};
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::document::{CadIr, Topology};
-use cadmpeg_ir::features::{ConfigurationId, ParameterId};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::SketchEntityId;
 use cadmpeg_ir::topology::Unstated;
 
 use super::{
@@ -612,10 +612,12 @@ fn a_dimension_that_no_operand_holds_leaves_an_extrude_marked() {
     let free = "a dimension that no operand holds";
     let thin = boss(&[("D1", "10"), ("D5", "2")], None, |_, _| {});
     assert!(thin.unread(free));
+    assert!(thin.unread("the body form of an extrude"));
     assert_eq!(thin.extrude.output.body, None);
     let offset = boss(&[("D1", "10"), ("D19", "8")], None, |_, _| {});
     assert!(offset.unread(free));
     assert_eq!(offset.extrude.output.body, Some(BodyForm::Solid));
     let held = boss(&[("D1", "10")], None, |_, _| {});
     assert!(!held.unread(free));
+    assert!(!held.unread("the body form of an extrude"));
 }

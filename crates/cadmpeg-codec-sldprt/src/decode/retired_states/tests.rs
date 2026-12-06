@@ -10,14 +10,14 @@ use cadmpeg_ir::design::evaluation::{
     Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
 use cadmpeg_ir::design::ids::EvaluationId;
+use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::refs::Evaluated;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::document::Topology;
-use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::{ConfigurationId, FeatureId};
 use cadmpeg_ir::ids::{PointId, ProductDefinitionId, UnknownId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::Point;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_ir::Exactness;
@@ -168,7 +168,7 @@ fn a_retired_record_keeps_its_annotations_under_its_evaluation() {
             record: id.as_str(),
         }
     );
-    assert_eq!(annotations.provenance[&key].offset, 40);
+    assert_eq!(annotations.provenance[&key].offset, Some(40));
     assert_eq!(annotations.exactness()[&key].entity(), Exactness::Inferred);
     assert!(!annotations.provenance.contains_key(id.as_str()));
     assert!(!annotations.exactness().contains_key(id.as_str()));

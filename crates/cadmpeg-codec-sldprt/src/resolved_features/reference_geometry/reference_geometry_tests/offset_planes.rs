@@ -2,10 +2,11 @@ use super::super::{
     classed_offset_plane_sources, legacy_offset_plane_face_alias, offset_plane_reference_source,
     select_reference_plane_frame_source, structured_offset_plane_sources,
 };
+use crate::classification::PrincipalPlane;
 use crate::records::{Feature, FeatureInputLane, FeatureInputName, FeatureSource, ObjectId};
 use crate::resolved_features::curves::{sketch_plane_frames, SketchPlaneUAxisSource};
 use crate::resolved_features::datums::{Datums, Plane};
-use cadmpeg_ir::features::{FeatureId, PrincipalPlane};
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
 use std::collections::{BTreeMap, HashSet};

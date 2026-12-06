@@ -12,8 +12,8 @@ use crate::records::feature::patterns::{
 use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
 use crate::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::body::PatternInstances;
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::math::Vector3;
 
 fn scope(
@@ -186,7 +186,7 @@ fn pattern_runs_bind_their_native_owners_and_type_counts_as_integers() {
     // Two parameters of one owner record bind neither.
     let mut duplicate = parameters[0].clone();
     duplicate.id =
-        cadmpeg_ir::features::ParameterId::mint("f3d:model:parameter#duplicate").unwrap();
+        cadmpeg_ir::design::ids::ParameterId::mint("f3d:model:parameter#duplicate").unwrap();
     document.parameters.push(duplicate);
     let stated = document.stated();
     let (first, _) = linear(&stated.operation);

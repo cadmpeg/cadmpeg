@@ -2960,6 +2960,10 @@ Parsed by:
 | 32 | 24 | `direction` | `f64[3]` | little | spec | the unit axis direction at tail offset `+32` |
 | 56 | 1 | `zero` | `bytes[1]` | little | spec | one zero byte at tail offset `+56` · value `[0]` |
 
+Cross-checked against code:
+
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/axes.rs` — The three-handle addressed prefix also applies to moCompRefAxis_c references.
+
 ## `blend_options_block`
 
 Spec §Extrusion feature objects · layout: byte offsets · size: 201 B
@@ -3715,7 +3719,7 @@ Parsed by:
 
 Spec §2.3 · layout: byte offsets · size: 64 B
 
-Offsets from the end of the head's +55 CString. A file whose swVersion is 11000 or above writes one more u32 at +64.
+Offsets from the end of the head's +55 CString. The tail has 60, 64 or 68 bytes; the last two u32 fields are optional.
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -3729,7 +3733,7 @@ Offsets from the end of the head's +55 CString. A file whose swVersion is 11000 
 | 50 | 4 | `filetime_low` | `u32` | little | spec | FILETIME, its high u32 first and then its low u32 |
 | 54 | 2 | `two` | `u16` | little | spec | \| +54 \| little-endian u16 `2` \| |
 | 56 | 4 | `word_56` | `u32` | little | spec | \| +56 \| little-endian u32 \| |
-| 60 | 4 | `word_60` | `u32` | little | spec | \| +60 \| little-endian u32 \| |
+| 60 | 4 | `word_60` | `u32` | little | spec | \| +60 \| optional little-endian u32 \| |
 
 ## `ref_plane_body`
 

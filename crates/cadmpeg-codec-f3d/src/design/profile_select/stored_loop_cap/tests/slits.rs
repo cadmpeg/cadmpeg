@@ -9,10 +9,10 @@ use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profiles::{SketchProfileBoundaryUse, SketchProfileRegion};
 use crate::design::sketches::{SketchEntity, SketchGeometry};
 use crate::loss::F3dLossCode;
+use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::SketchEntityId;
 
 fn line(name: &str, start: (f64, f64), end: (f64, f64)) -> SketchEntity {
     SketchEntity::new(

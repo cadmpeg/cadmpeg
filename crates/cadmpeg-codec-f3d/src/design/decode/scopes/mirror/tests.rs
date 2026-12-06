@@ -103,6 +103,53 @@ fn class_413_mirror_scope_decodes_inline_tolerance() {
     assert_eq!(carrier.second_reference, 11);
 }
 
+/// The class-413 tail starts after the stored feature-family name, so its
+/// offsets move by two bytes per UTF-16 code unit of that name. Both names
+/// have 8 code units; their UTF-8 byte and `char` counts differ from 8.
+#[test]
+fn class_413_mirror_scope_tail_follows_the_stored_localized_name() {
+    for stored in ["Symétrie", "Mirror\u{1d510}"] {
+        let kind_end = 32 + 2 * stored.encode_utf16().count();
+        assert_eq!(kind_end, 48);
+        let mut bytes = vec![0; kind_end + 77];
+        let mut scope = DesignParameterScope::empty(
+            "scope",
+            crate::records::feature::scope::DesignFeatureKind::Mirror,
+            10,
+        );
+        scope.class_tag =
+            crate::records::references::DesignClassTag::try_from("413".to_owned()).unwrap();
+        scope.paired_class_tag =
+            crate::records::references::DesignClassTag::try_from("262".to_owned()).unwrap();
+        scope
+            .try_edit(|draft| {
+                draft.kind_offset = 32;
+                draft.feature_ordinal_offset = u64_from_index(kind_end);
+                draft.previous_history_state_id_offset = Some(u64_from_index(kind_end + 31));
+                draft.frame_length = u64_from_index(kind_end + 77);
+                draft.paired_byte_offset = u64_from_index(kind_end + 77);
+            })
+            .unwrap();
+        bytes[kind_end + 35..kind_end + 39].copy_from_slice(&89_u32.to_le_bytes());
+        bytes[kind_end + 39..kind_end + 47].copy_from_slice(&0.25_f64.to_le_bytes());
+        bytes[kind_end + 47..kind_end + 51].copy_from_slice(&89_u32.to_le_bytes());
+        bytes[kind_end + 51] = 1;
+        bytes[kind_end + 52..kind_end + 56].copy_from_slice(&12_u32.to_le_bytes());
+        bytes[kind_end + 64] = 1;
+        bytes[kind_end + 65..kind_end + 69].copy_from_slice(&11_u32.to_le_bytes());
+
+        assert_eq!(exact_legacy_mirror_scope_tolerance(&bytes, &scope), None);
+        scope.source_kind = Some(stored.to_owned());
+        let (value, offset, carrier) = exact_legacy_mirror_scope_tolerance(&bytes, &scope)
+            .expect("localized class-413 tolerance");
+        assert_eq!(value.get(), 0.25);
+        assert_eq!(offset, u64_from_index(kind_end + 39));
+        assert_eq!(carrier.marker_offset, u64_from_index(kind_end + 35));
+        assert_eq!(carrier.first_reference, 12);
+        assert_eq!(carrier.second_reference, 11);
+    }
+}
+
 #[test]
 fn class_369_mirror_scope_decodes_inline_tolerance() {
     let mut bytes = vec![0; 32 + 89];

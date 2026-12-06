@@ -6,7 +6,7 @@ use crate::feature::operation::operands::{GeneratedEdge, InputEdge};
 use crate::feature::result::FeatureResult;
 use crate::test_support::sheet_metal::Fixture;
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::ids::IdentityKey;
 
 #[derive(Clone)]
@@ -748,10 +748,8 @@ fn a_repeated_generated_edge_is_refused_as_an_edge_name() {
 
 fn stored_edge(item: u32) -> historical::SelectedEdge {
     let point = |x| {
-        cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
-            x, 0.0, 0.0,
-        ))
-        .expect("point")
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(x, 0.0, 0.0))
+            .expect("point")
     };
     historical::SelectedEdge {
         owner: 7,

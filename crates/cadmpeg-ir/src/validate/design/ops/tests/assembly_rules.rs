@@ -99,6 +99,7 @@ fn placed_twice(ordered: bool) -> CadIr {
     grouped.definition.operation = set;
     ir.design.features.push(grouped);
     ir.design.containers.push(Container::Unordered {
+        name: None,
         id: id("container", "group"),
         kind: UnorderedKind::Group,
         members: BTreeSet::from([Member::Feature(feature("set"))]),
@@ -276,6 +277,7 @@ fn driven(prototype: &str) -> CadIr {
     });
     ir.design.features.push(cut);
     ir.design.containers.push(Container::Ordered {
+        name: None,
         id: id("container", "assembly"),
         kind: OrderedKind::Timeline,
         members: vec![Member::Feature(feature("cut"))],

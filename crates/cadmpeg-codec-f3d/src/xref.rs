@@ -576,8 +576,9 @@ pub(crate) fn docstruct(
 }
 
 /// An outgoing XREF document with explicitly empty model-body maps is an
-/// assembly. Without that map state, require the document-type declaration
-/// and absence of BREP streams.
+/// assembly. Without that map state, require the absence of BREP streams and
+/// a document-type declaration that is either `assembly-design` or absent
+/// (the empty `Properties.dat` slot or no such entry).
 pub(crate) fn is_assembly(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -593,7 +594,7 @@ pub(crate) fn is_assembly(
     if crate::container::design_breps(scan).next().is_some() {
         return Ok(false);
     }
-    Ok(docstruct(ctx, scan)?.is_some_and(|docstruct| docstruct.doc_type == "assembly-design"))
+    Ok(docstruct(ctx, scan)?.is_none_or(|docstruct| docstruct.doc_type == "assembly-design"))
 }
 
 /// The lineage/version design entry for one reference: the entry whose
@@ -816,17 +817,13 @@ pub(crate) fn project_occurrences(
             let used = cadmpeg_core::decode::u64_from_index(local.len())
                 + cadmpeg_core::decode::u64_from_index(projection.occurrences.len());
             if used >= sources.limits.max_entities {
-                return Err(cadmpeg_core::decode::ResourceLimit {
-                    scope: cadmpeg_core::decode::LimitScope::for_dimension(
-                        cadmpeg_core::decode::ResourceDimension::Entities,
-                    ),
-                    dimension: cadmpeg_core::decode::ResourceDimension::Entities,
-                    reason: cadmpeg_core::decode::ResourceFailure::BudgetExceeded,
-                    limit: sources.limits.max_entities,
+                return Err(cadmpeg_core::decode::ResourceLimit::budget_exceeded(
+                    cadmpeg_core::decode::ResourceDimension::Entities,
+                    sources.limits.max_entities,
                     used,
-                    additional: 1,
-                    operation: "expand F3D external occurrences",
-                }
+                    1,
+                    "expand F3D external occurrences",
+                )
                 .into());
             }
             let mut child = occurrence.clone();

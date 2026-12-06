@@ -286,18 +286,19 @@ fn unreadable_step_without_history_remains_an_error() {
 
 #[test]
 fn step_session_budget_failures_remain_errors_with_readable_history() {
-    use cadmpeg_core::decode::{LimitScope, ResourceDimension, ResourceFailure, ResourceLimit};
+    use cadmpeg_core::decode::{LimitScope, ResourceDimension, ResourceLimit};
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
     let codec = crate::OnshapeCodec::new(|_, _| {
-        Err(cadmpeg_core::CodecError::ResourceLimit(ResourceLimit {
-            scope: LimitScope::Session,
-            dimension: ResourceDimension::Entities,
-            reason: ResourceFailure::BudgetExceeded,
-            limit: 1,
-            used: 1,
-            additional: 1,
-            operation: "synthetic STEP entity admission",
-        }))
+        Err(cadmpeg_core::CodecError::ResourceLimit(
+            ResourceLimit::budget_exceeded(
+                ResourceDimension::Entities,
+                1,
+                1,
+                1,
+                "synthetic STEP entity admission",
+            )
+            .with_scope(LimitScope::Session),
+        ))
     });
     let error = codec
         .decode(

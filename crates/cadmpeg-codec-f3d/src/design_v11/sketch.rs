@@ -31,6 +31,8 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::ContainerId;
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{SketchId, SpatialSketchId};
 use cadmpeg_ir::design::ops::sketch::{
     EntityDefinition, EntityForm, Operand, Planar, PlanarCurve, Sketch, SketchConstraint,
     SketchEntity, SketchPlane, SketchRelation, SketchSolve, Spatial, SpatialSketch,
@@ -42,12 +44,10 @@ use cadmpeg_ir::design::parameter::{
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
-use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::ids::{IdentityKeyTail, ProductDefinitionId};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::sketches::{SketchId, SpatialSketchId};
 use cadmpeg_ir::units::UnitVector3;
 
 use self::points::Points;
@@ -216,6 +216,7 @@ pub(super) fn hold(
     let group = group_id(prefix);
     ctx.charge_entities(1, "project F3D v11 sketch group")?;
     into.containers.push(Container::Unordered {
+        name: None,
         id: group,
         kind: UnorderedKind::Group,
         members: owners

@@ -52,11 +52,9 @@ fn decode_projects_part_attributes_to_document_attributes() {
             "Steel".to_string()
         ))]
     );
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]

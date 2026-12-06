@@ -42,7 +42,6 @@ mod index;
 mod intersection;
 mod mesh;
 mod offset;
-pub(crate) mod read_ledger;
 pub(crate) mod replay_solves;
 mod sp_curve;
 pub(crate) mod spline;
@@ -320,45 +319,6 @@ pub(crate) fn parse_carrier(body: &[u8], off: usize) -> Option<Carrier> {
         .filter_map(|(attr, marker)| parse_carrier_at_marker(body, off, tt, attr, n, marker));
     let carrier = carriers.next()?;
     carriers.next().is_none().then_some(carrier)
-}
-
-/// Every compact analytic carrier the body admits, as body-relative spans.
-///
-/// The sweep matches the carrier scan of `index`: each `00 TT` offset is
-/// parsed with the same structural and geometry invariants, and every success
-/// names its record extent. `Some(deltas)` selects the record framing of one
-/// stream role, as [`parse_carrier_for_role`] does. Spline tags are not
-/// analytic carriers and never match.
-pub(crate) fn analytic_spans(body: &[u8], role: Option<bool>) -> Vec<read_ledger::RawSpan> {
-    let mut spans = Vec::new();
-    let mut i = 0usize;
-    while i + 2 <= body.len() {
-        if body[i] == 0x00 {
-            let carrier = match role {
-                Some(deltas) => parse_carrier_for_role(body, i, deltas),
-                None => parse_carrier(body, i),
-            };
-            if let Some(carrier) = carrier {
-                let (attr, end) = match &carrier {
-                    Carrier::Curve(carrier) => (carrier.attr, carrier.end),
-                    Carrier::Surface(carrier) => (carrier.attr, carrier.end),
-                };
-                if let (Some(tag), Some(length)) = (
-                    body.get(i + 1).copied(),
-                    end.checked_sub(i).filter(|length| *length > 0),
-                ) {
-                    spans.push(read_ledger::RawSpan {
-                        offset: i,
-                        length,
-                        tag,
-                        record: attr,
-                    });
-                }
-            }
-        }
-        i += 1;
-    }
-    spans
 }
 
 pub(super) fn parse_carrier_for_role(body: &[u8], off: usize, deltas: bool) -> Option<Carrier> {

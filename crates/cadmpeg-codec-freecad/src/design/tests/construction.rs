@@ -19,7 +19,7 @@ fn scale_factors(result: &cadmpeg_ir::codec::DecodeResult, name: &str) -> Vec<f6
         .design
         .features
         .iter()
-        .find(|feature| feature.name.as_deref() == Some(name))
+        .find(|feature| crate::test_support::of_object(feature, name))
         .unwrap();
     let FeatureOperation::TransformBodies(transform) = &feature.definition.operation else {
         panic!("{name}")
@@ -102,7 +102,7 @@ fn transfers_partdesign_refine_and_fuzzy_post_processing() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap()
             .definition
     };
@@ -202,7 +202,7 @@ fn retains_native_for_malformed_post_process_controls() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap()
             .definition
     };
@@ -299,7 +299,7 @@ pub(crate) fn transfers_part_construction_geometry_features() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap()
     };
     let operation =
@@ -409,7 +409,7 @@ fn rejects_nested_polygon_vector_list_root() {
         .design
         .features
         .iter()
-        .find(|feature| feature.name.as_deref() == Some("Polygon"))
+        .find(|feature| crate::test_support::of_object(feature, "Polygon"))
         .expect("polygon feature");
     assert!(matches!(
         feature.definition.operation,
@@ -457,7 +457,7 @@ fn rejects_malformed_polygon_vector_list_side_streams() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some("Polygon"))
+            .find(|feature| crate::test_support::of_object(feature, "Polygon"))
             .expect("polygon feature");
         assert!(matches!(
             feature.definition.operation,
@@ -485,7 +485,7 @@ fn rejects_malformed_polygon_vector_list_side_streams() {
         .design
         .features
         .iter()
-        .find(|feature| feature.name.as_deref() == Some("Polygon"))
+        .find(|feature| crate::test_support::of_object(feature, "Polygon"))
         .expect("polygon feature");
     assert!(matches!(
         feature.definition.operation,
@@ -594,7 +594,7 @@ fn distinguishes_absent_and_malformed_part_scale_uniform_flag() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some("Scale"))
+            .find(|feature| crate::test_support::of_object(feature, "Scale"))
             .unwrap();
         assert!(
             matches!(&feature.definition.operation, cadmpeg_ir::design::feature::FeatureOperation::Native { kind, .. } if kind.as_str() == "fcstd:Part::Scale")
@@ -640,7 +640,7 @@ fn transfers_part_compound_refine_and_reverse_operations() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap()
     };
     for (name, expected) in [("Compound", ["A", "B"]), ("Compound2", ["B", "A"])] {
@@ -716,7 +716,7 @@ fn transfers_part_ruled_surface_and_section_intersection() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap();
         cadmpeg_core::serde_erase::json::to_value(&feature.definition.operation).unwrap()
     };
@@ -789,7 +789,7 @@ fn transfers_standalone_part_mirror_plane_semantics() {
         .design
         .features
         .iter()
-        .find(|feature| feature.name.as_deref() == Some("Mirror"))
+        .find(|feature| crate::test_support::of_object(feature, "Mirror"))
         .unwrap();
     let Operation::Pattern(pattern) = &feature.definition.operation else {
         panic!("mirror")
@@ -860,7 +860,7 @@ fn transfers_part_projection_on_surface_construction() {
         .design
         .features
         .iter()
-        .find(|feature| feature.name.as_deref() == Some("Projection"))
+        .find(|feature| crate::test_support::of_object(feature, "Projection"))
         .unwrap();
     let operation =
         cadmpeg_core::serde_erase::json::to_value(&feature.definition.operation).unwrap();
@@ -982,7 +982,7 @@ fn transfers_ordered_loft_sections_and_subtractive_pipe_path() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap()
     };
     let loft = |name: &str| {
@@ -1086,7 +1086,16 @@ fn transfers_ordered_loft_sections_and_subtractive_pipe_path() {
         assert!(link.object().unwrap().ends_with("#Path"));
         assert_eq!(link.subelements(), [subelement]);
     }
-    assert!(result.report().losses.is_empty());
+    let losses = &result.report().losses;
+    assert_eq!(losses.len(), 2);
+    for owner in ["Pipe", "SurfaceSweep"] {
+        assert!(losses.iter().any(|loss| {
+            loss.code.local_code() == "feature.operand-not-transferred"
+                && loss
+                    .message
+                    .contains(&format!("#{owner}: sweep corner transition"))
+        }));
+    }
 }
 
 #[test]
@@ -1159,7 +1168,7 @@ fn transfers_remaining_pipe_orientation_and_transformation_modes() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap();
         let Operation::Sweep(sweep) = &feature.definition.operation else {
             panic!("{name}")
@@ -1309,7 +1318,7 @@ fn distinguishes_absent_and_malformed_loft_sweep_boolean_flags() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap()
     };
     for (name, closed, ruled, linearize, allow) in [
@@ -1448,7 +1457,7 @@ TShapes 0
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap();
         assert!(
             matches!(
@@ -1494,7 +1503,7 @@ fn rejects_noncanonical_subshape_binder_context_carrier() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap();
         assert!(
             matches!(&feature.definition.operation, cadmpeg_ir::design::feature::FeatureOperation::Native { kind, .. } if kind.as_str() == "fcstd:PartDesign::SubShapeBinder")
@@ -1537,7 +1546,7 @@ fn transfers_complete_thickness_construction_controls() {
         .design
         .features
         .iter()
-        .find(|feature| feature.name.as_deref() == Some("Wall"))
+        .find(|feature| crate::test_support::of_object(feature, "Wall"))
         .unwrap();
     let operation = cadmpeg_core::serde_erase::json::to_value(&wall.definition.operation).unwrap();
     assert_eq!(operation["kind"], "shell");
@@ -1633,7 +1642,7 @@ fn transfers_part_thickness_and_shape_offset_construction() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap();
         cadmpeg_core::serde_erase::json::to_value(&feature.definition.operation).unwrap()
     };
@@ -1690,7 +1699,7 @@ fn distinguishes_absent_and_malformed_shell_and_surface_selectors() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some("Target"))
+            .find(|feature| crate::test_support::of_object(feature, "Target"))
             .unwrap();
         assert!(
             matches!(&feature.definition.operation, cadmpeg_ir::design::feature::FeatureOperation::Native { kind: actual, .. } if actual.as_str() == format!("fcstd:{kind}"))
@@ -1703,7 +1712,7 @@ fn distinguishes_absent_and_malformed_shell_and_surface_selectors() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some("Target"))
+            .find(|feature| crate::test_support::of_object(feature, "Target"))
             .unwrap();
         cadmpeg_core::serde_erase::json::to_value(&feature.definition.operation).unwrap()
     }
@@ -1926,7 +1935,7 @@ fn transfers_draft_with_resolved_neutral_plane_and_pull_direction() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap()
     };
     let Operation::Draft(draft) = &feature("Draft").definition.operation else {

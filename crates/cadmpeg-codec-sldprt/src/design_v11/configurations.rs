@@ -13,7 +13,7 @@
 //! suppression of its own, and a loss names each configuration whose own
 //! suppression is unread (DI-110).
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
@@ -21,8 +21,8 @@ use cadmpeg_ir::design::configuration::{
     DesignConfiguration, MaterialOverride, MaterialRef, Overrides,
 };
 use cadmpeg_ir::design::feature::Feature;
+use cadmpeg_ir::design::ids::ConfigurationId;
 use cadmpeg_ir::document::SourceMeta;
-use cadmpeg_ir::features::ConfigurationId;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
@@ -139,6 +139,36 @@ pub(super) fn unplaced(geometry: &[Body], current: &[BodyId]) -> Option<LossNote
             named.count()
         ))
     })
+}
+
+/// Bodies outside the current state whose configuration evaluation is unresolved.
+pub(super) fn unassigned_bodies(
+    geometry: &[Body],
+    current: &[BodyId],
+    retired: &BTreeMap<String, ConfigurationId>,
+    losses: &mut Vec<LossNote>,
+) -> BTreeSet<BodyId> {
+    let current = current.iter().collect::<HashSet<_>>();
+    let bodies = geometry
+        .iter()
+        .filter(|body| !current.contains(&body.id) && !retired.contains_key(body.id.as_str()))
+        .map(|body| body.id.clone())
+        .collect::<BTreeSet<_>>();
+    if !bodies.is_empty() {
+        let mut named = NamedCount::default();
+        for body in &bodies {
+            named.push(body.as_str());
+        }
+        losses.push(
+            SldprtLossCode::DesignConfigurationBodyUnplaced.note(format!(
+                "{} bodies outside the current state have no resolved configuration evaluation; \
+                 they are retained under the root definition without a configuration \
+                 assignment: {named}",
+                bodies.len()
+            )),
+        );
+    }
+    bodies
 }
 
 /// The note naming the configurations that are not active and state no

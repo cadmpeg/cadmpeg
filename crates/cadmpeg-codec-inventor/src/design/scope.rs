@@ -11,7 +11,7 @@ use std::collections::HashMap;
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
 use serde::{Deserialize, Serialize};
 
 use crate::feature::node::{Node, NodeKind};

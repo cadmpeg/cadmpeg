@@ -43,7 +43,7 @@ fn numerical_0922_small_domain_keeps_fit_samples() {
     s.try_map_control_points(|_, p| {
         let mut p = p.get();
         p.z = p.x * p.y;
-        cadmpeg_ir::features::geometry::FinitePoint3::new(p).ok_or_else(|| {
+        cadmpeg_ir::units::FinitePoint3::new(p).ok_or_else(|| {
             cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
                 "control_points contains a non-finite point".into(),
             )
@@ -156,13 +156,8 @@ fn derive_sphere(out: &mut Brep) {
         &cadmpeg_core::decode::DecodePolicy::service(),
     )
     .unwrap();
-    derive_spherical_pcurves(
-        &ctx,
-        out,
-        &mut AnnotationBuilder::new(),
-        &StreamHandle::new(cadmpeg_ir::StreamName::try_from("audit".to_owned()).unwrap()),
-    )
-    .expect("spherical pcurve derivation");
+    derive_spherical_pcurves(&ctx, out, &mut AnnotationBuilder::new())
+        .expect("spherical pcurve derivation");
 }
 fn error_at(out: &Brep, t: f64) -> f64 {
     let uv = cadmpeg_ir::eval::decode::pcurve_uv(

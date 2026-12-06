@@ -108,7 +108,7 @@ fn authored_drawing_keeps_page_view_dimension_and_note() {
         .design
         .features
         .iter()
-        .find(|feature| feature.name.as_deref() == Some("Model"))
+        .find(|feature| crate::test_support::of_object(feature, "Model"))
         .unwrap();
     assert!(view.shows.iter().any(|shown| matches!(
         &shown.entity,

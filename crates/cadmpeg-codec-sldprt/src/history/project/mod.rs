@@ -4,7 +4,7 @@
 use crate::records::{Feature, FeatureContent, FeatureHistory};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
-use cadmpeg_ir::features::{ConfigurationId, FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::ids::{AttributeId, PmiId};
 use cadmpeg_ir::pmi::{PmiAnnotation, PmiDefinition, Presentation, PresentationForm};
 use std::collections::{BTreeMap, HashMap, HashSet};

@@ -954,6 +954,28 @@ fn listed_type_guid_family_wins_over_stored_name() {
 }
 
 #[test]
+fn the_mirror_class_guid_selects_the_mirror_family_for_any_stored_name() {
+    use crate::records::feature::scope::DesignFeatureKind;
+
+    let mirror = super::family::from_type_guid("d1728651-3640-4ccf-8083-af7703013978");
+    assert_eq!(mirror, Some(DesignFeatureKind::Mirror));
+    for stored in ["Mirror", "Symétrie", "Mirror\u{1d510}", "Thread"] {
+        assert_eq!(
+            super::scope_feature_kind(stored, mirror.as_ref()),
+            Some(DesignFeatureKind::Mirror)
+        );
+    }
+    assert!(matches!(
+        super::scope_feature_kind("Symétrie", None),
+        Some(DesignFeatureKind::Native(_))
+    ));
+    assert_eq!(
+        crate::design::design_feature_family(&DesignFeatureKind::Mirror),
+        Some(crate::design::DesignFeatureFamily::Mirror)
+    );
+}
+
+#[test]
 fn the_modify_class_guid_selects_the_modify_family() {
     use crate::records::feature::scope::DesignFeatureKind;
 

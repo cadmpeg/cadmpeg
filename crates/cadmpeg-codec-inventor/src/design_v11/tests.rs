@@ -4,7 +4,7 @@ use crate::test_support::root_part_ir;
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::container::UnorderedKind;
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
 
 use super::*;
 
@@ -314,6 +314,7 @@ fn members_after_the_rollback_or_suppressed_produce_no_current_body() {
 fn timeline_production_reads_only_ordered_containers() {
     let ir = part(Vec::new());
     let group = Container::Unordered {
+        name: None,
         id: ContainerId::mint("inventor:document:group#blocks").expect("id"),
         kind: UnorderedKind::Group,
         members: BTreeSet::new(),

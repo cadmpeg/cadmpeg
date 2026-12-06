@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::design_v11::body::tests::{
-    edge_at, group, names, picks, referring, scope, state, Document, Stated, STREAM,
+    edge_at, face_operand, group, names, picks, referring, scope, state, Document, Stated, STREAM,
 };
 use crate::loss::F3dLossCode;
 use crate::records::feature::fixed_parameters::{
@@ -16,9 +16,9 @@ use crate::records::topology::fillet::DesignFilletRadiusLaw;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::selection::{Members, OrderedSelection, Picks, Propagation};
 use cadmpeg_ir::design::units::ValueKind;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::units::FinitePoint3;
 use serde_json::Value;
 
 const EDGES: DesignOperandRole = DesignOperandRole::BODIES_B;
@@ -744,4 +744,63 @@ fn the_only_lane_of_a_fixed_fillet_belongs_to_its_only_group() {
     let (edges, section) = section(set);
     assert_eq!(names(edges), [101]);
     assert_eq!(section.size, Some(radius(5.0)));
+}
+
+/// One group of role `BODIES_A` whose one member is `member` and whose trailing
+/// run names one set flag.
+fn full_round_group(member: u32) -> DesignConstructionOperandGroup {
+    let mut wire = json::to_value(group(0, 100, &[member], DesignOperandRole::BODIES_A)).unwrap();
+    wire["frame"]["trailing_record_indices"] = cadmpeg_core::json!([225]);
+    wire["frame"]["trailing_record_offsets"] = cadmpeg_core::json!([40]);
+    wire["frame"]["trailing_flags"] = cadmpeg_core::json!([{
+        "record_index": 225, "byte_offset": 40, "class_tag": "321",
+        "value": true, "value_offset": 52
+    }]);
+    json::from_value(wire).unwrap()
+}
+
+#[test]
+fn a_bounded_center_face_without_a_scalar_owner_is_a_full_round() {
+    let document = |owned: bool, face: bool| {
+        let fillet = scope(DesignFeatureKind::Fillet);
+        let fillet = if owned {
+            referring(fillet, &[20])
+        } else {
+            fillet
+        };
+        let mut document = Document::new([fillet]).groups([full_round_group(101)]);
+        if owned {
+            document = document.owners([(20, 0.5)]);
+        }
+        if face {
+            document
+                .records
+                .design_face_operands
+                .push(face_operand(101, 7));
+        }
+        document
+    };
+    let round = document(false, true).stated();
+    let [FilletSet::FullRound {
+        first,
+        center,
+        second,
+    }] = fillet(&round).sets.as_slice()
+    else {
+        panic!("expected one full round")
+    };
+    assert!(matches!(first, RoundSide::Automatic {}));
+    assert!(matches!(second, RoundSide::Automatic {}));
+    assert_eq!(names(center), [101]);
+
+    for (owned, face) in [(false, false), (true, true)] {
+        let stated = document(owned, face).stated();
+        assert!(
+            fillet(&stated)
+                .sets
+                .iter()
+                .all(|set| matches!(set, FilletSet::Edges { .. })),
+            "owned {owned}, face {face}"
+        );
+    }
 }

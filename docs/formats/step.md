@@ -1295,6 +1295,13 @@ globally within that context. ISO 10303-43 requires a
 must receive the same unit. The format defines no document-wide unit
 occurrence or precedence between independent contexts.
 
+CADIR decision: a unit-owning representation reaches geometry through the
+`item` of `STYLED_ITEM`, `OVER_RIDING_STYLED_ITEM`, and
+`CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM`. This includes a
+`DRAUGHTING_MODEL` with a `REPRESENTATION` partial. Presentation representation
+types contribute styles; unit candidates come from the unit-owning
+representations that reach the geometry.
+
 CADIR decision: a carrier used by several representation contexts receives a
 per-carrier scale only when all length or plane-angle scales for that carrier
 agree. A conflict does not select a context or source occurrence; the carrier
@@ -1506,6 +1513,12 @@ Bounded-surface boundaries use `BOUNDARY_CURVE` or a degenerate pcurve. A
 segments resolve to bounded surface curves, bounded pcurves, or nested
 composite curves on that surface. A plain three-dimensional composite curve
 has a general curve role.
+
+ISO 10303-42 defines `OFFSET_SURFACE` by a basis surface, a signed
+normal distance in the active length unit, and a `self_intersect` logical.
+The surface retains the basis parameterization. Its point is the basis point
+plus the distance times the oriented unit normal of the basis. The logical
+can be TRUE, FALSE, or UNKNOWN.
 
 ISO 10303-42 defines `RECTANGULAR_TRIMMED_SURFACE` by applying the
 `TRIMMED_CURVE` interval construction independently to its U and V boundary

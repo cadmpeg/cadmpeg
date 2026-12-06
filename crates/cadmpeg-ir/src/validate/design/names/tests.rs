@@ -59,6 +59,7 @@ fn named_by_prototype(instance: bool) -> CadIr {
         unstated: None,
     });
     ir.design.containers.push(Container::Ordered {
+        name: None,
         id: id("container", "child-timeline"),
         kind: OrderedKind::Timeline,
         members: vec![Member::Feature(feature("proto"))],

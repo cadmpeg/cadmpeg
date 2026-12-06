@@ -18,9 +18,11 @@ use crate::layout::loft_scope_body_head as loft_body;
 use crate::layout::marked_to_object_revolve_prologue as marked_to_object;
 use crate::layout::marker_one_revolve_prologue as revolve;
 use crate::layout::referenced_angle_revolve_prologue as referenced_revolve;
+use crate::layout::six_lane_sweep_controls as six_lane_sweep;
 use crate::layout::standard_loft_operation_prefix as standard_loft;
 use crate::layout::three_flag_compact_loft_operation_prefix as three_flag_compact_loft;
 use crate::layout::three_flag_standard_loft_operation_prefix as three_flag_standard_loft;
+use crate::layout::two_lane_sweep_controls as two_lane_sweep;
 use crate::layout::two_sided_revolve_prologue as two_sided_revolve;
 use crate::layout::unmarked_referenced_angle_revolve_prologue as unmarked_revolve;
 use crate::layout::unmarked_to_object_revolve_prologue as unmarked_to_object;
@@ -860,6 +862,7 @@ pub(super) fn exact_path_feature_construction(
                                 .iter()
                                 .map(|(_, scalar)| scalar.value_offset)
                                 .collect(),
+                            orientation: sweep_orientation(bytes, op_offset, 6),
                         },
                     ))
                 }
@@ -885,6 +888,7 @@ pub(super) fn exact_path_feature_construction(
                                 .iter()
                                 .map(|(_, scalar)| scalar.value_offset)
                                 .collect(),
+                            orientation: sweep_orientation(bytes, op_offset, 2),
                         },
                     ))
                 }
@@ -893,6 +897,39 @@ pub(super) fn exact_path_feature_construction(
         }
         _ => None,
     }
+}
+
+/// The section-orientation word in the body of a Sweep scope with `lanes`
+/// scalar lanes whose result-operation u32 starts at `operation`. The word is
+/// a known orientation, follows a marked reference and precedes a u32 one.
+fn sweep_orientation(
+    bytes: &[u8],
+    operation: usize,
+    lanes: usize,
+) -> Option<path_features::DesignSweepOrientation> {
+    let (orientation, follow, follow_value) = match lanes {
+        6 => (
+            six_lane_sweep::ORIENTATION,
+            six_lane_sweep::ORIENTATION_FOLLOW,
+            six_lane_sweep::ORIENTATION_FOLLOW_VALUE,
+        ),
+        2 => (
+            two_lane_sweep::ORIENTATION,
+            two_lane_sweep::ORIENTATION_FOLLOW,
+            two_lane_sweep::ORIENTATION_FOLLOW_VALUE,
+        ),
+        _ => return None,
+    };
+    let at = operation.checked_add(orientation)?;
+    let value = View::u32_le_at(bytes, at)?;
+    path_features::DesignSweepOrientationKind::from_stored(value)?;
+    (View::u32_le_at(bytes, operation.checked_add(follow)?) == Some(follow_value)
+        && bytes.get(at.checked_sub(2)?..at) == Some(&[0, 0]))
+    .then_some(())?;
+    Some(path_features::DesignSweepOrientation {
+        value,
+        offset: u64::try_from(at).ok()?,
+    })
 }
 
 #[cfg(test)]

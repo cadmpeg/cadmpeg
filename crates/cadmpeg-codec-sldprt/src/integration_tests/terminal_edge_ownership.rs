@@ -57,7 +57,7 @@ fn source(terminals: &[u32]) -> Vec<u8> {
     source
 }
 
-fn owner(definition: &FeatureDefinition) -> Option<&cadmpeg_ir::features::FeatureId> {
+fn owner(definition: &FeatureDefinition) -> Option<&cadmpeg_ir::design::ids::FeatureId> {
     let FeatureOperation::Fillet(fillet) = &definition.operation else {
         panic!("fillet")
     };

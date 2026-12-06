@@ -66,7 +66,7 @@ fn implicit_extrusion_length_preserves_a_large_finite_direction() {
         .design
         .features
         .iter()
-        .find(|feature| feature.name.as_deref() == Some("Extrusion"))
+        .find(|feature| crate::test_support::of_object(feature, "Extrusion"))
         .unwrap();
     let cadmpeg_ir::design::feature::FeatureOperation::Extrude(extrude) =
         &feature.definition.operation

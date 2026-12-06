@@ -28,7 +28,7 @@ fn operation<'a>(ir: &'a CadIr, name: &str) -> &'a FeatureOperation {
 }
 
 fn length(ir: &CadIr, value: &Dimension<Length>) -> f64 {
-    let parameter = |id: &cadmpeg_ir::features::ParameterId| {
+    let parameter = |id: &cadmpeg_ir::design::ids::ParameterId| {
         let value = ir
             .design
             .parameters

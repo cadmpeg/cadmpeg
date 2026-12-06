@@ -168,13 +168,6 @@ pub fn select(
         .iter()
         .chain(&finding.related)
         .filter(|id| !graph.ids.contains_key(id.as_str()))
-        .chain(
-            selected
-                .model
-                .features
-                .iter()
-                .filter_map(|feature| feature.native_ref.as_ref()),
-        )
         .filter_map(|id| stream(id))
         .collect();
     let companions: Vec<String> = streams

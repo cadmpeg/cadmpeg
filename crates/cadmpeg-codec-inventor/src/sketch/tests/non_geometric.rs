@@ -176,11 +176,13 @@ fn a_polygon_control_relation_keeps_the_sketch_closed_and_stays_a_native_constra
 }
 
 #[test]
-fn a_polygon_control_member_without_a_record_keeps_the_sketch_unresolved() {
+fn a_polygon_control_member_without_a_record_keeps_a_partial_sketch() {
     let (mut inventory, _) = closed_square_inventory();
     add_members(&mut inventory, &[12]);
     let projected = projection(&inventory);
     assert!(projected.reads.sketches.is_empty());
+    assert_eq!(projected.reads.partial_sketches.len(), 1);
+    assert!(projected.reads.partial_sketches[0].profiles.is_empty());
     assert!(projected.reads.entities.is_empty());
     assert_eq!(projected.unresolved_sketches, 1);
 }

@@ -96,7 +96,7 @@ scored = [
 ]
 
 [format.rhino]
-level = 2
+level = 3
 scored = [
   "rhino:archive-2",
   "rhino:archive-3",
@@ -131,7 +131,7 @@ level = 1
 scored = ["creo:depdb", "creo:nd", "creo:legacy-ascii"]
 
 [format.sldprt]
-level = 3
+level = 4
 scored = ["sldprt:sw-version-pre-12000", "sldprt:sw-version-12000-plus"]
 
 [format.inventor]
@@ -139,11 +139,11 @@ level = 3
 scored = ["inventor:cfb3-rse31-meta8"]
 
 [format.nx]
-level = 1
+level = 3
 scored = ["nx:splmsstr", "nx:legacy-cfb"]
 
 [format.alibre]
-level = 3
+level = 4
 scored = ["alibre:cfb-acis-binary"]
 
 [format.sat]
@@ -1292,14 +1292,14 @@ reason = """
 returns Confidence::No and the forced codec path returns WrongFormat"""
 
 [format.ironcad]
-level = 0
+level = 3
 scored = ["ironcad:cfb"]
 
 [[support]]
 dialect = "ironcad:cfb"
 read = "detected"
 write = "none"
-reason = "Content detection, compound stream listing, frame inflation, and kernel record enumeration; body decoding is pending."
+reason = "Content detection, compound stream listing, frame inflation, ACIS and Parasolid B-rep body decoding, units, and scene placement; legacy scenes without Brep Data or with unrecognized kernel record tags and feature history remain open."
 
 [[support]]
 dialect = "ironcad:unknown"

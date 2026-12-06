@@ -1,23 +1,10 @@
 # cadmpeg
 
-Inspect and convert native CAD files from the command line. Add native CAD import to an application.
+Command-line tool and Rust library for inspecting, measuring, and converting native CAD files.
 
-## Purpose
-
-Native CAD formats are proprietary, sparsely documented and cumbersome to work with.
-Building applications that support these formats requires navigating a maze of translator and SDK services without any open source options. cadmpeg aims to offer an open source solution for this problem.
-
-Format knowledge comes from legally possessed CAD files and public documentation. Vendor SDKs, decompiled binaries, and confidential material are prohibited ([LEGAL.md](LEGAL.md)).
+Native CAD formats are proprietary and sparsely documented. cadmpeg implements standalone decoders and writers in Rust using legally possessed CAD files and public specifications. Vendor SDKs, decompiled binaries, and confidential material are prohibited ([LEGAL.md](LEGAL.md)).
 
 ## Install
-
-Build from source with Rust 1.88 or later:
-
-```sh
-git clone https://github.com/cadmpeg/cadmpeg
-cd cadmpeg
-cargo install --path crates/cadmpeg
-```
 
 Homebrew (macOS):
 
@@ -25,27 +12,35 @@ Homebrew (macOS):
 brew install cadmpeg/tap/cadmpeg
 ```
 
-Installer script (macOS, Linux):
+Shell installer (macOS, Linux):
 
 ```sh
 curl --proto '=https' --tlsv1.2 -LsSf https://github.com/cadmpeg/cadmpeg/releases/latest/download/cadmpeg-installer.sh | sh
 ```
 
-Windows:
+PowerShell (Windows):
 
 ```powershell
 powershell -ExecutionPolicy Bypass -c "irm https://github.com/cadmpeg/cadmpeg/releases/latest/download/cadmpeg-installer.ps1 | iex"
 ```
 
+From source (Rust 1.88 or later):
+
+```sh
+git clone https://github.com/cadmpeg/cadmpeg
+cd cadmpeg
+cargo install --path crates/cadmpeg
+```
+
 ## Quick start
 
-Inspect a file:
+Inspect a container and detect its dialect:
 
 ```sh
 cadmpeg inspect part.sldprt
 ```
 
-Convert a file:
+Convert a native file to STEP:
 
 ```sh
 cadmpeg convert part.f3d -o part.step
@@ -58,77 +53,67 @@ check: OK (0 error(s), 0 warning(s))
 wrote part.step (... entities, sha256 ...)
 ```
 
-Measure one face, or every cylindrical face of a part:
+Measure a single face or all cylindrical faces:
 
 ```sh
 cadmpeg measure part.step --face face#46
 cadmpeg measure part.step --faces --kind cylinder --tsv
 ```
 
-Compare the geometry of two files, for example a native file and its STEP export:
+Compare geometry between two files, such as a native part and its STEP export:
 
 ```sh
 cadmpeg diff part.f3d part.step --geometry
 ```
 
-[`docs/measurement.md`](docs/measurement.md) states what each value means and how exact it is.
+Measurement definitions, tolerances, and unavailable-quantity codes are specified in [`docs/measurement.md`](docs/measurement.md).
 
 ## Format support
 
-Each format carries one support level from the ladder; `cadmpeg inspect <file>` answers for a specific file.
+Each format carries an integer level on the support ladder (L0 to L9). Run `cadmpeg inspect <file>` for file-specific capabilities and dialect detection.
 
 <!-- generated: capability-lines -->
 
-- **Autodesk Inventor `.ipt` and `.iam`** — L3 ([profile](docs/format-support.md#autodesk-inventor-ipt-and-iam))
-- **ASM/ACIS bare `.sat`/`.smt`/`.smb`/`.sab` streams** — L3 ([profile](docs/format-support.md#asmacis-bare-satsmtsmbsab-streams))
-- **FreeCAD `.FCStd`** — L5 ([profile](docs/format-support.md#freecad-fcstd))
-- **IGES** — L9 ([profile](docs/format-support.md#iges))
-- **Rhino `.3dm`** — L2 ([profile](docs/format-support.md#rhino-3dm))
-- **SolidWorks `.sldprt`** — L3 ([profile](docs/format-support.md#solidworks-sldprt))
-- **Fusion 360 `.f3d`** — L5 ([profile](docs/format-support.md#fusion-360-f3d))
-- **Siemens NX `.prt`** — L1 ([profile](docs/format-support.md#siemens-nx-prt))
-- **CATIA V5 `.CATPart`** — L3 ([profile](docs/format-support.md#catia-v5-catpart))
-- **Creo Parametric `.prt`** — L1 ([profile](docs/format-support.md#creo-parametric-prt))
-- **Creo View `.pvz`** — L3 ([profile](docs/format-support.md#creo-view-pvz))
-- **SolidWorks eDrawings `.eprt` and `.easm`** — L2 ([profile](docs/format-support.md#solidworks-edrawings-eprt-and-easm))
-- **Alibre Design `.AD_PRT`** — L3 ([profile](docs/format-support.md#alibre-design-adprt))
-- **OpenUSD layers** — L2 ([profile](docs/format-support.md#openusd-layers))
-- **STEP Part 21** — L8 ([profile](docs/format-support.md#step-part-21))
-- **Solid Edge `.par`, `.psm`, and `.asm`** — L2 ([profile](docs/format-support.md#solid-edge-par-psm-and-asm))
-- **IronCAD `.ics`** — L0 ([profile](docs/format-support.md#ironcad-ics))
-- **Onshape bundle** — L4 ([profile](docs/format-support.md#onshape-bundle))
+| Format                                                                                                        | Level | Stage          | Write |
+| ------------------------------------------------------------------------------------------------------------- | ----- | -------------- | ----- |
+| [IGES](docs/format-support.md#iges)                                                                           | L9    | Writes back    | Yes   |
+| [STEP Part 21](docs/format-support.md#step-part-21)                                                           | L8    | Full document  | Yes   |
+| [FreeCAD `.FCStd`](docs/format-support.md#freecad-fcstd)                                                      | L5    | Shape complete | Yes   |
+| [Fusion 360 `.f3d`](docs/format-support.md#fusion-360-f3d)                                                    | L5    | Shape complete | Yes   |
+| [Alibre Design `.AD_PRT`](docs/format-support.md#alibre-design-ad_prt)                                        | L4    | Design records | No    |
+| [Onshape bundle](docs/format-support.md#onshape-bundle)                                                       | L4    | Design records | No    |
+| [SolidWorks `.sldprt`](docs/format-support.md#solidworks-sldprt)                                              | L4    | Design records | Yes   |
+| [ASM/ACIS bare `.sat`/`.smt`/`.smb`/`.sab` streams](docs/format-support.md#asmacis-bare-satsmtsmbsab-streams) | L3    | Model          | No    |
+| [Autodesk Inventor `.ipt` and `.iam`](docs/format-support.md#autodesk-inventor-ipt-and-iam)                   | L3    | Model          | No    |
+| [CATIA V5 `.CATPart`](docs/format-support.md#catia-v5-catpart)                                                | L3    | Model          | No    |
+| [Creo View `.pvz`](docs/format-support.md#creo-view-pvz)                                                      | L3    | Model          | No    |
+| [IronCAD `.ics`](docs/format-support.md#ironcad-ics)                                                          | L3    | Model          | No    |
+| [Rhino `.3dm`](docs/format-support.md#rhino-3dm)                                                              | L3    | Model          | Yes   |
+| [Siemens NX `.prt`](docs/format-support.md#siemens-nx-prt)                                                    | L3    | Model          | No    |
+| [OpenUSD layers](docs/format-support.md#openusd-layers)                                                       | L2    | Geometry       | Yes   |
+| [Solid Edge `.par`, `.psm`, and `.asm`](docs/format-support.md#solid-edge-par-psm-and-asm)                    | L2    | Geometry       | No    |
+| [SolidWorks eDrawings `.eprt` and `.easm`](docs/format-support.md#solidworks-edrawings-eprt-and-easm)         | L2    | Geometry       | No    |
+| [Creo Parametric `.prt`](docs/format-support.md#creo-parametric-prt)                                          | L1    | Opened         | No    |
 
 <!-- /generated: capability-lines -->
 
-[Format support](docs/format-support.md) holds profiles and scoring rules. [`docs/formats/`](docs/formats/) holds byte semantics and open items.
+Profiles and scoring rules live in [docs/format-support.md](docs/format-support.md). Byte-level format specifications and open items live in [`docs/formats/`](docs/formats/).
 
 ## Pipeline
 
 ```text
-input file ──▶ container decoder ──▶ format decoder ──▶ IR ──▶ validator ──▶ exporter ──▶ output + reports
+input file -> container decoder -> format decoder -> CADIR -> validator -> exporter -> output + reports
 ```
 
-- [CADIR version 11](docs/cad-ir.md) and its [specification](docs/cadir-v11.md)
+- [CADIR version 11](docs/cad-ir.md) and [specification](docs/cadir-v11.md)
 - [Upgrading from CADIR 10](docs/upgrading-to-cadir-11.md)
 - [Architecture](docs/architecture.md)
 - [Format support](docs/format-support.md)
 - [Roadmap](docs/roadmap.md)
 
-## Contributing
-
-Public test files are the current need. If you can dedicate a CAD file to the public domain under CC0, [donate it to the corpus](corpus/README.md). A second track holds maintainer-curated NIST MBE PMI specimens under `LicenseRef-NIST-PD`; see [corpus/nist-pmi/README.md](corpus/nist-pmi/README.md).
-
-Other contributions:
-
-- Implement a codec from a format specification.
-- Resolve an open format item with byte-backed evidence.
-- Add validators, exporters, IR tooling, corpus tooling, or CLI improvements.
-
-Pull requests require a DCO sign-off; decoder and specification changes also require a provenance declaration. See [CONTRIBUTING.md](CONTRIBUTING.md), [LEGAL.md](LEGAL.md), and the [roadmap](docs/roadmap.md).
-
 ## Development
 
-From the repository root:
+Build and run the fast test suite from the repository root:
 
 ```sh
 cargo build --workspace
@@ -142,10 +127,20 @@ cargo run -p cadmpeg-ir --example emit_cube > cube.cadir.json
 cadmpeg convert cube.cadir.json -f step -o cube.step
 ```
 
-AI-assisted contributions are welcome when reviewed and concise. Clean-room rules apply: do not pass vendor SDK knowledge through a model.
+## Contributing
+
+Public test files are the primary need. Files dedicated to the public domain under CC0 can be contributed to the [corpus](corpus/README.md). Maintainer-curated NIST MBE PMI specimens sit on a separate track under `LicenseRef-NIST-PD` ([corpus/nist-pmi/README.md](corpus/nist-pmi/README.md)).
+
+Code and specification work:
+
+- Implement or extend a codec from its format specification.
+- Settle an open format item with byte-backed evidence.
+- Contribute to validators, exporters, IR tooling, corpus tooling, or the CLI.
+
+Pull requests require a DCO sign-off. Decoder and specification changes also require a provenance declaration. AI-assisted contributions are accepted when reviewed and concise, under the same clean-room rules: never pass vendor SDK material through a model. See [CONTRIBUTING.md](CONTRIBUTING.md), [LEGAL.md](LEGAL.md), and the [roadmap](docs/roadmap.md).
 
 ## Licensing
 
-Code uses the [Apache License 2.0](LICENSE); documentation and specifications use [CC BY 4.0](LICENSE-docs). Contributions use the corresponding license.
+Code is licensed under [Apache-2.0](LICENSE). Documentation and format specifications are licensed under [CC BY 4.0](LICENSE-docs).
 
-SolidWorks, Rhino, CATIA, Autodesk Fusion, Autodesk Inventor, Creo, NX, Parasolid, ShapeManager, ACIS, and other product names are trademarks of their respective owners. cadmpeg uses them only to identify the file formats its decoders target. cadmpeg is an independent project and is not affiliated with, endorsed by, or sponsored by any CAD vendor. See [LEGAL.md](LEGAL.md).
+SolidWorks, Rhino, CATIA, Autodesk Fusion, Autodesk Inventor, Creo, NX, Parasolid, ShapeManager, ACIS, and other product names are trademarks of their respective owners. cadmpeg uses them solely to identify target file formats and is unaffiliated with any CAD vendor. See [LEGAL.md](LEGAL.md).

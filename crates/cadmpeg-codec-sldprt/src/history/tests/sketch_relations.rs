@@ -119,7 +119,7 @@ fn decode_projects_owned_native_sketch_relation() {
     assert_eq!(relation.operands.len(), 2);
     assert_eq!(relation.operands[0].entity_index, 0);
     assert_eq!(relation.operands[1].entity_index, 2);
-    let findings = cadmpeg_ir::validate_neutral(decoded.ir(), Vec::new())
+    let findings = cadmpeg_ir::validate_neutral(decoded.ir())
         .expect("validate the neutral model")
         .findings;
     assert!(findings.is_empty(), "{findings:#?}");

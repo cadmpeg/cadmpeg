@@ -2,7 +2,7 @@
 
 use super::super::{bind_parameter_scalars, synthesize_display_relation_parameters};
 use crate::records::{FeatureInputComponentPathEntry, FeatureInputLane};
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
 use std::collections::BTreeMap;
 
 fn parameter_scalar_binding_fixture() -> (
@@ -13,7 +13,7 @@ fn parameter_scalar_binding_fixture() -> (
 ) {
     use crate::design_read::parameters::{Parameter, ParameterValue};
     use crate::records::{FeatureInputName, FeatureInputScalar, FeatureInputScalarRole};
-    use cadmpeg_ir::features::ParameterId;
+    use cadmpeg_ir::design::ids::ParameterId;
 
     let feature = crate::design_read::nodes::Node {
         id: FeatureId::mint("synthetic:test:id#native-feature").expect("identity grammar"),
@@ -93,9 +93,9 @@ fn parameter_scalar_binding_fixture() -> (
             feature_ref: Some("native-feature".into()),
             ordinal: 0,
             offset: 20,
-            object_id: 0,
+            object_id: Some(0),
             name: "parameter-name".into(),
-            value: cadmpeg_ir::scalar::FiniteReal::new(2.0).unwrap(),
+            value: Some(cadmpeg_ir::scalar::FiniteReal::new(2.0).unwrap()),
             role: FeatureInputScalarRole::Native,
             operands: Vec::new(),
             archive_class: None,
@@ -142,7 +142,7 @@ fn archive_length_class_types_a_raw_scalar_value_as_a_length() {
         parameters[0].value = Some(ParameterValue::Real(
             cadmpeg_ir::scalar::FiniteReal::new(0.00635).unwrap(),
         ));
-        lanes[0].scalars[0].value = cadmpeg_ir::scalar::FiniteReal::new(0.00635).unwrap();
+        lanes[0].scalars[0].value = Some(cadmpeg_ir::scalar::FiniteReal::new(0.00635).unwrap());
         lanes[0].scalars[0].archive_class = class;
         bind_parameter_scalars(&mut parameters, &features, &histories, &lanes)
             .expect("scalar binding");
@@ -181,7 +181,7 @@ fn tied_object_names_bind_unowned_scalars_to_the_later_history_feature() {
     let parameters = features
         .each_ref()
         .map(|feature| crate::design_read::parameters::Parameter {
-            id: cadmpeg_ir::features::ParameterId::mint(format!("{}-parameter", feature.id))
+            id: cadmpeg_ir::design::ids::ParameterId::mint(format!("{}-parameter", feature.id))
                 .expect("identity grammar"),
             owner: Some(feature.id.clone()),
             ..parameters[0].clone()
@@ -208,7 +208,7 @@ fn display_relation_synthesis_fixture() -> (
     };
     let (_, features, _, mut lanes) = parameter_scalar_binding_fixture();
     lanes[0].scalars[0].role = FeatureInputScalarRole::Display;
-    lanes[0].scalars[0].value = cadmpeg_ir::scalar::FiniteReal::new(0.012).unwrap();
+    lanes[0].scalars[0].value = Some(cadmpeg_ir::scalar::FiniteReal::new(0.012).unwrap());
     lanes[0]
         .relation_instances
         .push(FeatureInputRelationInstance {
@@ -507,7 +507,7 @@ fn a_blend_whose_path_faces_all_have_generators_charges_no_loss() {
         losses.len()
     };
     let entity = |name: &str| {
-        cadmpeg_ir::sketches::SketchEntityId::mint(format!("synthetic:test:id#{name}"))
+        cadmpeg_ir::design::ids::SketchEntityId::mint(format!("synthetic:test:id#{name}"))
             .expect("identity grammar")
     };
     let both = SideGenerators::default()

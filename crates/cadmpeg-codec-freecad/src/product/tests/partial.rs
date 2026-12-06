@@ -370,6 +370,23 @@ fn a_link_with_an_unreadable_prototype_keeps_its_elements_under_it() {
     );
     let node = product_node(&result, "Array").expect("the link keeps its record");
     assert_eq!(node.prototype(), None);
+    let unread = result
+        .ir()
+        .model
+        .product_definitions
+        .iter()
+        .filter(|definition| {
+            definition.storage
+                == cadmpeg_ir::products::Storage::External(
+                    cadmpeg_ir::products::ExternalDocument::default(),
+                )
+        })
+        .map(|definition| definition.unstated)
+        .collect::<Vec<_>>();
+    assert!(!unread.is_empty());
+    assert!(unread
+        .iter()
+        .all(|unstated| *unstated == Some(cadmpeg_ir::topology::Unstated::Members)));
     assert_eq!(
         result
             .ir()
@@ -504,9 +521,11 @@ fn a_miscounted_array_list_gives_up_its_elements_and_keeps_a_dependent_link() {
         .iter()
         .find(|row| row.id == occurrence.prototype)
         .expect("unresolved prototype of dependent link");
+    assert_eq!(prototype.storage, cadmpeg_ir::products::Storage::Embedded);
+    assert_eq!(prototype.source_name.as_deref(), Some("Element"));
     assert_eq!(
-        prototype.storage,
-        cadmpeg_ir::products::Storage::External(cadmpeg_ir::products::ExternalDocument::default())
+        prototype.unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
     );
     assert_eq!(prototype.native_ref, None);
     let message = result

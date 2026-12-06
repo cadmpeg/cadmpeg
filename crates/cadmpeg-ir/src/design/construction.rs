@@ -19,17 +19,21 @@ use super::dimension::Dimension;
 use super::names::{CodecId, CodecName, NativeNameValue};
 use super::options::NativeOptions;
 use super::selection::OrderedSelection;
-use crate::features::geometry::FinitePoint3;
-use crate::features::ConfigurationId;
+use crate::design::ids::ConfigurationId;
 use crate::math::portable::Portable;
 use crate::math::Vector3;
 use crate::scalar::{Angle, FiniteReal, Length, PositiveLength};
 use crate::transform::Transform;
+use crate::units::FinitePoint3;
 use crate::units::{Tolerances, UnitVector3};
+
+mod sealed {
+    pub trait Sealed {}
+}
 
 /// The kind of element that a construction builds. Its `Value` is the
 /// construction's resolved value.
-pub trait ConstructionKind {
+pub trait ConstructionKind: sealed::Sealed {
     /// The value that a construction of this kind resolves to.
     type Value: Debug + Clone + PartialEq + Serialize + DeserializeOwned;
 }
@@ -41,7 +45,7 @@ pub mod kinds {
     use schemars::JsonSchema;
 
     use super::{AxisValue, ConstructionKind, CurveValue, FrameValue, PlaneValue};
-    use crate::features::geometry::FinitePoint3;
+    use crate::units::FinitePoint3;
     use crate::units::UnitVector3;
 
     macro_rules! kinds {
@@ -50,7 +54,9 @@ pub mod kinds {
             #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
             #[cfg_attr(feature = "schema", derive(JsonSchema))]
             pub struct $name;
+            impl crate::one_zero::OneZero for $name { fn one_zero(&mut self) {} }
 
+            impl super::sealed::Sealed for $name {}
             impl ConstructionKind for $name {
                 type Value = $value;
             }
@@ -267,6 +273,7 @@ pub struct InputRole {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum Subject {
     /// The result itself; for a frame, the frame's XY plane.
     Whole,
@@ -289,6 +296,7 @@ pub enum Subject {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum Relation {
     /// Incidence: the lower-dimensional of subject and reference lies in the
     /// other.

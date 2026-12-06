@@ -143,7 +143,7 @@ fn has(losses: &[(cadmpeg_ir::report::loss::LossKind, String)], code: SldprtLoss
 /// writes its edit and regenerates no state (§3.4, States).
 fn stale_evaluation(
     losses: &[(cadmpeg_ir::report::loss::LossKind, String)],
-    feature: &cadmpeg_ir::features::FeatureId,
+    feature: &cadmpeg_ir::design::ids::FeatureId,
 ) -> bool {
     losses.iter().any(|(kind, message)| {
         kind.local_code() == "evaluation.stale" && message.contains(feature.as_str())
@@ -805,7 +805,7 @@ fn a_cleared_reversal_is_cleared_in_the_definition_of_a_configuration() {
 
 /// The `Depth` parameter of `Extrude` and its value in the configuration
 /// `Alternate`.
-fn alternate_depth(ir: &cadmpeg_ir::CadIr) -> (cadmpeg_ir::features::ParameterId, f64) {
+fn alternate_depth(ir: &cadmpeg_ir::CadIr) -> (cadmpeg_ir::design::ids::ParameterId, f64) {
     let parameter = design_parameter(ir, "Extrude", "Depth");
     (
         parameter.id.clone(),
@@ -870,7 +870,7 @@ fn alternate_parameter_value(
 /// configuration `Alternate`.
 fn override_alternate(
     ir: &mut cadmpeg_ir::CadIr,
-    name: &cadmpeg_ir::features::ParameterId,
+    name: &cadmpeg_ir::design::ids::ParameterId,
     millimetres: f64,
 ) {
     use cadmpeg_ir::design::configuration::ParameterOverride;

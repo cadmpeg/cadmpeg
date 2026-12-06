@@ -39,7 +39,7 @@ fn pocket_sweeps_against_the_sketch_normal() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some("Feature"))
+            .find(|feature| crate::test_support::of_object(feature, "Feature"))
             .unwrap();
         let FeatureOperation::Extrude(extrude) = &feature.definition.operation else {
             panic!("{kind}: not a neutral extrusion")
