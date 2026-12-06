@@ -1919,6 +1919,14 @@ pub(crate) enum SketchCurveGeometry {
         /// Admitted degree, fit tolerance, knots and poles; source scalar width is eight.
         geometry: SketchNurbsGeometry,
     },
+    /// A conic: a rational quadratic arc from its start through the pull of
+    /// its apex to its end.
+    Conic {
+        /// Shape ratio in `(0, 1)`; the middle weight is `rho / (1 - rho)`.
+        rho: PositiveReal,
+        /// Degree-2 rational poles start, apex and end, in millimetres.
+        geometry: SketchNurbsGeometry,
+    },
 }
 
 #[cfg(test)]
@@ -1966,6 +1974,10 @@ impl Clone for SketchCurveGeometry {
                 carrier_reference: *carrier_reference,
                 subtype_class_tag: subtype_class_tag.clone(),
                 subtype_record_index: *subtype_record_index,
+                geometry: geometry.clone(),
+            },
+            Self::Conic { rho, geometry } => Self::Conic {
+                rho: *rho,
                 geometry: geometry.clone(),
             },
         }
@@ -2019,6 +2031,13 @@ impl Serialize for SketchCurveGeometry {
                 weights: NurbsWeights<'a>,
                 control_points: NurbsPoints<'a>,
             },
+            Conic {
+                rho: f64,
+                degree: u32,
+                knots: &'a [f64],
+                weights: NurbsWeights<'a>,
+                control_points: NurbsPoints<'a>,
+            },
         }
         let view = match self {
             Self::Line {
@@ -2059,6 +2078,13 @@ impl Serialize for SketchCurveGeometry {
                 degree: geometry.degree,
                 fit_tolerance: geometry.fit_tolerance.get(),
                 scalar_width: 8,
+                knots: &geometry.knots,
+                weights: NurbsWeights(&geometry.poles),
+                control_points: NurbsPoints(&geometry.poles),
+            },
+            Self::Conic { rho, geometry } => WireRef::Conic {
+                rho: rho.get(),
+                degree: geometry.degree,
                 knots: &geometry.knots,
                 weights: NurbsWeights(&geometry.poles),
                 control_points: NurbsPoints(&geometry.poles),
@@ -2188,7 +2214,40 @@ impl SketchCurveGeometry {
             geometry,
         }
     }
+
+    /// A conic whose rational quadratic poles carry the weights `1, rho / (1 -
+    /// rho), 1`.
+    pub(crate) fn conic_from_parts(
+        rho: f64,
+        geometry: SketchNurbsGeometry,
+    ) -> Result<Self, String> {
+        if !(rho > 0.0 && rho < 1.0) {
+            return Err("conic rho must lie strictly between 0 and 1".into());
+        }
+        let weights = geometry.poles.weights().collect::<Vec<_>>();
+        let middle = rho / (1.0 - rho);
+        let expected = [1.0, middle, 1.0];
+        if geometry.degree != 2
+            || geometry.poles.point_count() != 3
+            || weights.len() != 3
+            || weights.iter().zip(expected).any(|(weight, expected)| {
+                (weight - expected).abs() > EPS_SKETCH_CONIC_WEIGHT * (1.0 + expected.abs())
+            })
+        {
+            return Err(
+                "conic poles must be a rational quadratic with weights 1, rho / (1 - rho), 1"
+                    .into(),
+            );
+        }
+        Ok(Self::Conic {
+            rho: PositiveReal::new(rho).ok_or("conic rho is not finite")?,
+            geometry,
+        })
+    }
 }
+
+/// Relative tolerance between a conic's stored middle weight and its rho.
+const EPS_SKETCH_CONIC_WEIGHT: f64 = 1.0e-9;
 
 /// Control lanes and their shared source and native admission for one sketch spline.
 #[derive(Debug, Clone, PartialEq)]
@@ -2330,6 +2389,19 @@ enum SketchCurveGeometryWire {
         /// Control points in sketch space, millimetres, parallel to `weights`.
         control_points: Vec<Point3>,
     },
+    /// A conic as its rational quadratic poles.
+    Conic {
+        /// Shape ratio in `(0, 1)`.
+        rho: f64,
+        /// Polynomial degree, `2`.
+        degree: u32,
+        /// Knot vector, non-decreasing, length `control_points.len() + degree + 1`.
+        knots: Vec<f64>,
+        /// Weights `1, rho / (1 - rho), 1`, parallel to `control_points`.
+        weights: Vec<f64>,
+        /// Start, apex and end in sketch space, millimetres.
+        control_points: Vec<Point3>,
+    },
 }
 
 impl TryFrom<SketchCurveGeometryWire> for SketchCurveGeometry {
@@ -2380,6 +2452,22 @@ impl TryFrom<SketchCurveGeometryWire> for SketchCurveGeometry {
                     SketchNurbsPoles::from_wire(control_points, weights)?,
                 )?,
             ),
+            SketchCurveGeometryWire::Conic {
+                rho,
+                degree,
+                knots,
+                weights,
+                control_points,
+            } => Self::conic_from_parts(
+                rho,
+                SketchNurbsGeometry::from_parts(
+                    degree,
+                    0.0,
+                    8,
+                    knots,
+                    SketchNurbsPoles::from_wire(control_points, weights)?,
+                )?,
+            )?,
         })
     }
 }
@@ -2437,6 +2525,17 @@ impl From<SketchCurveGeometry> for SketchCurveGeometryWire {
                     degree: geometry.degree,
                     fit_tolerance: geometry.fit_tolerance.get(),
                     scalar_width: 8,
+                    knots: geometry.knots,
+                    weights,
+                    control_points,
+                }
+            }
+            SketchCurveGeometry::Conic { rho, geometry } => {
+                let control_points = geometry.poles.points().copied().collect();
+                let weights = geometry.poles.weights().collect();
+                Self::Conic {
+                    rho: rho.get(),
+                    degree: geometry.degree,
                     knots: geometry.knots,
                     weights,
                     control_points,

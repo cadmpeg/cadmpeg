@@ -4485,6 +4485,7 @@ const SKETCH_CIRCULAR_TYPES: [(&str, u32, &str); 2] = [
     ("FF23079A-D99C-47AB-940E-2F4E18F022AB", 2, "Geometry"),
 ];
 const SKETCH_TEXT_FRAME_LINE_TYPE_GUID: &str = "16DEFC4D-1816-4FB0-8E39-9BDA23954248";
+const SKETCH_CONIC_TYPE: (&str, u32, &str) = ("111A78C2-801B-4D1D-B92D-05E2B34D991F", 1, "MSketch");
 
 /// Geometry grammar selected by a sketch curve's stable type identity and
 /// record version. Dynamic class tags are segment-local table ordinals and do
@@ -4495,6 +4496,7 @@ enum SketchCurveClass {
     Circular,
     Nurbs,
     TextFrameLine,
+    Conic,
 }
 
 impl SketchCurveClass {
@@ -4518,6 +4520,11 @@ impl SketchCurveClass {
             && module == "MSketch"
         {
             Some(Self::TextFrameLine)
+        } else if type_guid.eq_ignore_ascii_case(SKETCH_CONIC_TYPE.0)
+            && version == SKETCH_CONIC_TYPE.1
+            && module == SKETCH_CONIC_TYPE.2
+        {
+            Some(Self::Conic)
         } else {
             None
         }
@@ -4549,6 +4556,7 @@ fn decode_sketch_curve_identities_with_frames(
     given_up: &mut Vec<GivenUpFrame>,
 ) -> Result<Vec<SketchCurveIdentity>, CodecError> {
     let groups = collect_sketch_geometry_groups(bytes, meta, stream, frames)?;
+    let mut conics = 0usize;
     let mut unlisted = Vec::new();
     let mut short_tails = 0usize;
     let mut out = Vec::new();
@@ -4627,11 +4635,15 @@ fn decode_sketch_curve_identities_with_frames(
             .as_ref()
             .filter(|geometry| !matches!(geometry, SketchCurveGeometry::Nurbs { .. }))
             .and_then(|_| planar_curve_tail(payload, geometry_offset));
+        let conic = matches!(geometry, Some(SketchCurveGeometry::Conic { .. }));
+        conics += usize::from(conic);
+        let planar_tail = planar_tail.filter(|_| !conic);
         if planar_tail.is_some_and(|tail| tail.short) {
             short_tails += 1;
         }
         let tail_marker = planar_tail.map(|tail| tail.marker);
         let analytic = match geometry.as_ref() {
+            Some(SketchCurveGeometry::Conic { .. }) => false,
             Some(SketchCurveGeometry::Line { .. }) => geometry_offset
                 .checked_add(72)
                 .and_then(|offset| {
@@ -4693,6 +4705,11 @@ fn decode_sketch_curve_identities_with_frames(
         )));
         losses.push(F3dLossCode::SketchCurveTailConstructionAssumed.note(format!(
             "{short_tails} planar sketch curve(s) in {stream} store two opaque bytes in the tail; a u32 lane of 1 is read as construction geometry."
+        )));
+    }
+    if conics != 0 {
+        losses.push(F3dLossCode::SketchConicConstructionAssumed.note(format!(
+            "{conics} conic sketch curve(s) in {stream} keep their tail unread; each is read as profile geometry."
         )));
     }
     Ok(out)
@@ -5284,6 +5301,9 @@ fn decode_sketch_curve_geometry(
                 },
             )
         }
+        SketchCurveClass::Conic => {
+            decode_conic(geometry_payload, record_at)?.map(|geometry| (geometry, 133))
+        }
     };
     Ok(
         decoded.map(|(geometry, offset)| DecodedSketchCurveGeometry {
@@ -5487,6 +5507,66 @@ fn decode_sketch_nurbs(
         ),
         points_at + 12 + point_count * 24,
     )))
+}
+
+/// Read a conic at offset 133: the f64 rho, a marked reference, the bytes `01
+/// 00`, the u32 degree, the outline-curve token, the knot, weight and
+/// control-point arrays, an f64, two Boolean bytes, and the first and last
+/// knots.
+fn decode_conic(
+    payload: &[u8],
+    record_at: usize,
+) -> Result<Option<SketchCurveGeometry>, CodecError> {
+    let parsed = (|| {
+        let rho = View::f64_le_at(payload, 133)?;
+        let mut cursor = 141usize;
+        take_reference(payload, &mut cursor)?;
+        if payload.get(cursor..cursor.checked_add(2)?)? != [1, 0] {
+            return None;
+        }
+        let degree = View::u32_le_at(payload, cursor.checked_add(2)?)?;
+        cursor = cursor.checked_add(6)?;
+        if payload.get(cursor..cursor.checked_add(8)?)? != TXT_TAG_OUTLINE_CURVE_TOKEN {
+            return None;
+        }
+        cursor = cursor.checked_add(8)?;
+        let mut arrays = [Vec::new(), Vec::new(), Vec::new()];
+        for (lanes, values) in [1usize, 1, 3].into_iter().zip(arrays.iter_mut()) {
+            let count = usize::try_from(View::u32_le_at(payload, cursor)?).ok()?;
+            if usize::try_from(View::u32_le_at(payload, cursor.checked_add(4)?)?).ok()? != count
+                || View::u32_le_at(payload, cursor.checked_add(8)?)? != 8
+                || count > 100_000
+            {
+                return None;
+            }
+            *values =
+                sketch_scalar_values(payload, cursor.checked_add(12)?, count.checked_mul(lanes)?)?;
+            cursor = cursor
+                .checked_add(12)?
+                .checked_add(count.checked_mul(lanes)?.checked_mul(8)?)?;
+        }
+        let [knots, weights, coordinates] = arrays;
+        View::f64_le_at(payload, cursor)?;
+        if payload
+            .get(cursor.checked_add(8)?..cursor.checked_add(10)?)?
+            .iter()
+            .any(|byte| *byte > 1)
+            || View::f64_le_at(payload, cursor.checked_add(10)?)? != *knots.first()?
+            || View::f64_le_at(payload, cursor.checked_add(18)?)? != *knots.last()?
+        {
+            return None;
+        }
+        Some((rho, degree, knots, weights, coordinates))
+    })();
+    let Some((rho, degree, knots, weights, coordinates)) = parsed else {
+        return Ok(None);
+    };
+    let Some(geometry) =
+        admit_source_sketch_nurbs(degree, 0.0, knots, weights, &coordinates, record_at)?
+    else {
+        return Ok(None);
+    };
+    Ok(SketchCurveGeometry::conic_from_parts(rho, geometry).ok())
 }
 
 fn decode_legacy_sketch_nurbs(

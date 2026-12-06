@@ -1980,6 +1980,9 @@ pub(super) fn sketch_curve_is_spatial(curve: &SketchCurveIdentity) -> bool {
         Some(SketchCurveGeometry::Nurbs { geometry, .. }) => {
             geometry.poles().points().any(|point| !planar_point(point))
         }
+        Some(SketchCurveGeometry::Conic { geometry, .. }) => {
+            geometry.poles().points().any(|point| !planar_point(point))
+        }
         None => false,
     }
 }

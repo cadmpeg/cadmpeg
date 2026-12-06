@@ -443,6 +443,23 @@ pub(crate) fn project_planar_sketches(
                     )?,
                 ))
             }
+            SketchCurveGeometry::Conic { geometry, .. }
+                if geometry.poles().points().all(planar_point) =>
+            {
+                let poles = geometry.poles();
+                SketchGeometry::Curve(PlanarCurve::Nurbs(
+                    cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+                        geometry.degree(),
+                        geometry.knots_copy(),
+                        poles
+                            .points()
+                            .map(|point| Point2::new(point.x, point.y))
+                            .collect(),
+                        Some(poles.weights().collect()),
+                        false,
+                    )?,
+                ))
+            }
             _ => continue,
         };
         let sketch = crate::ids::neutral_sketch_id(placement);
@@ -740,6 +757,7 @@ pub(crate) fn project_spatial_sketch_design(
                     };
                     geometry
                 }
+                SketchCurveGeometry::Conic { .. } => continue,
             }
         };
         let sketch = crate::ids::neutral_spatial_sketch_id(placement);

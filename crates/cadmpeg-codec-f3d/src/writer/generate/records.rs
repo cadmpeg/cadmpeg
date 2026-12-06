@@ -724,6 +724,12 @@ fn encode_sketch_curve_identity(
             ];
             encode_f64_sequence(&mut record, &values);
         }
+        Some(SketchCurveGeometry::Conic { .. }) => {
+            return Err(CodecError::NotImplemented(format!(
+                "sketch conic {} has no writable geometry",
+                curve.id
+            )));
+        }
         Some(SketchCurveGeometry::Nurbs {
             carrier_reference,
             subtype_class_tag,
