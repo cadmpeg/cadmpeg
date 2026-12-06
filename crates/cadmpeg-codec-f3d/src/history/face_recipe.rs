@@ -340,6 +340,19 @@ impl FaceRecipeIndex {
         self.resolve_boundary(operand, false)
     }
 
+    pub(super) fn resolve_prior_feature(&self, operand: &DesignFaceOperand) -> Option<i64> {
+        let reference = operand.recipe_references.first()?.design_reference;
+        if reference >= 0
+            || operand
+                .recipe_references
+                .iter()
+                .any(|held| held.design_reference != reference)
+        {
+            return None;
+        }
+        self.resolve_prepared_boundary(self.prepare(operand, true)?, false)
+    }
+
     pub(super) fn resolve_loop(&self, operand: &DesignFaceOperand) -> Option<i64> {
         if operand
             .recipe_nodes
@@ -351,7 +364,11 @@ impl FaceRecipeIndex {
         self.resolve_boundary(operand, true)
     }
 
-    fn prepare<'a>(&self, operand: &'a DesignFaceOperand) -> Option<BoundaryRecipe<'a>> {
+    fn prepare<'a>(
+        &self,
+        operand: &'a DesignFaceOperand,
+        prior_feature: bool,
+    ) -> Option<BoundaryRecipe<'a>> {
         use crate::design::decode::operands::{face_recipe_program_kind, FaceRecipeProgramKind};
         if operand.recipe_kind != crate::records::recipes::ConstructionRecipeKind::BoundedFace {
             return None;
@@ -371,7 +388,7 @@ impl FaceRecipeIndex {
                 lanes.push(BTreeSet::new());
             }
             let lane = lanes.get_mut(ordinal)?;
-            if reference.design_reference < 0 {
+            if reference.design_reference < 0 && !prior_feature {
                 continue;
             }
             for face in super::face_resolution::effective_faces(reference) {
@@ -410,7 +427,7 @@ impl FaceRecipeIndex {
     }
 
     fn resolve_boundary(&self, operand: &DesignFaceOperand, single_loop: bool) -> Option<i64> {
-        self.resolve_prepared_boundary(self.prepare(operand)?, single_loop)
+        self.resolve_prepared_boundary(self.prepare(operand, false)?, single_loop)
     }
 
     fn resolve_prepared_boundary(
@@ -467,7 +484,7 @@ impl FaceRecipeIndex {
         operand: &DesignFaceOperand,
         work: &WorkBudget,
     ) -> Result<Option<i64>, BudgetExhausted> {
-        let Some(recipe) = self.prepare(operand) else {
+        let Some(recipe) = self.prepare(operand, false) else {
             return Ok(None);
         };
         let mut resolved = None;
