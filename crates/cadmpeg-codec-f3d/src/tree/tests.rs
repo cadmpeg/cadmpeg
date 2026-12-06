@@ -60,7 +60,7 @@ fn own_once_with(
     let policy = cadmpeg_core::decode::DecodePolicy::default();
     let (ctx, _) =
         cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    super::own_once(&ctx, ir, joints, scopes)
+    super::own_once(&ctx, ir, joints, &mut [], scopes)
         .unwrap()
         .into_iter()
         .map(|loss| loss.code)
@@ -220,6 +220,102 @@ fn a_definition_placed_twice_owns_its_children_once() {
         })
         .collect::<Vec<_>>();
     assert_eq!(owners, [1; 4], "every occurrence has one owner");
+}
+
+#[test]
+fn a_scope_placement_follows_its_occurrence_when_the_tree_is_folded() {
+    use crate::records::feature::assembly_features::DesignPlacedOccurrences;
+    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    let mut ir = shared_bracket();
+    let mut scope = DesignParameterScope::empty(
+        "f3d:Design/BulkStream.dat:design-parameter-scope#10",
+        DesignFeatureKind::ComponentInsert,
+        10,
+    );
+    scope.placed_occurrences = Some(DesignPlacedOccurrences::joined(occurrence_id(
+        "f3d:model:occurrence#b:bolt",
+    )));
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let policy = cadmpeg_core::decode::DecodePolicy::default();
+    let (ctx, _) =
+        cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    ir.native
+        .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+        .set_arena(
+            &ctx,
+            "design_parameter_scopes",
+            std::slice::from_ref(&scope),
+        )
+        .unwrap();
+    let mut scopes = [scope];
+    super::own_once(
+        &ctx,
+        &mut ir,
+        &mut Vec::new(),
+        &mut scopes,
+        &BTreeMap::new(),
+    )
+    .unwrap();
+    let expected = occurrence_id("f3d:model:occurrence#bolt");
+    assert_eq!(
+        scopes[0]
+            .placed_occurrences
+            .as_ref()
+            .unwrap()
+            .occurrences
+            .as_slice(),
+        std::slice::from_ref(&expected)
+    );
+    let stored: Vec<DesignParameterScope> = ir
+        .native
+        .namespace("f3d")
+        .unwrap()
+        .arena_as_for_decode(&ctx, "design_parameter_scopes")
+        .unwrap();
+    assert_eq!(
+        stored[0].placed_occurrences.as_ref().unwrap().occurrences,
+        [expected]
+    );
+}
+
+#[test]
+fn a_scope_does_not_merge_two_placements_that_fold_to_one_occurrence() {
+    use crate::records::feature::assembly_features::DesignPlacedOccurrences;
+    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    let mut ir = shared_bracket();
+    let mut scope = DesignParameterScope::empty(
+        "f3d:Design/BulkStream.dat:design-parameter-scope#10",
+        DesignFeatureKind::ComponentInsert,
+        10,
+    );
+    let original = vec![
+        occurrence_id("f3d:model:occurrence#a:bolt"),
+        occurrence_id("f3d:model:occurrence#b:bolt"),
+    ];
+    scope.placed_occurrences = Some(DesignPlacedOccurrences {
+        occurrences: original.clone(),
+        unjoined: Vec::new(),
+    });
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let policy = cadmpeg_core::decode::DecodePolicy::default();
+    let (ctx, _) =
+        cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let mut scopes = [scope];
+    let losses = super::own_once(
+        &ctx,
+        &mut ir,
+        &mut Vec::new(),
+        &mut scopes,
+        &BTreeMap::new(),
+    )
+    .unwrap();
+    assert_eq!(
+        scopes[0].placed_occurrences.as_ref().unwrap().occurrences,
+        original
+    );
+    assert!(losses.iter().any(|loss| loss.code
+        == crate::loss::F3dLossCode::FeatureOccurrencePathUnresolved.kind()
+        && loss.message.contains(&scopes[0].id)));
 }
 
 #[test]

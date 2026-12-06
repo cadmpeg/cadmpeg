@@ -11,14 +11,16 @@
 //! The check findings pass draws the same allowance and slices. An item
 //! whose slice runs out is not checked.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::EvaluationFailure;
+use cadmpeg_ir::units::FinitePoint2;
 
 use crate::failure::{Measure, MeasureFailure};
 use crate::reason::UnavailableReason;
+use crate::{fast_map, FastMap};
 
 /// The smallest pass allowance: one full face slice.
 pub const MEASURE_PASS_WORK_FLOOR: usize = 1 << 26;
@@ -56,6 +58,11 @@ const MAX_FACE_MEASURE_WORK: usize = 1 << 26;
 // resource-cap: MAX_EDGE_MEASURE_WORK = 4
 const MAX_EDGE_MEASURE_WORK: usize = 1 << 22;
 
+/// Values of reusable evaluator calls one item slice keeps. A call past the
+/// cap runs again each time, with the same value and charge.
+// resource-cap: MAX_REUSED_EVALUATIONS = N
+const MAX_REUSED_EVALUATIONS: usize = 1 << 16;
+
 /// The work profile of a measurement pass.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum WorkProfile {
@@ -92,6 +99,13 @@ impl WorkProfile {
             .checked_mul(per_body)
             .map(|scaled| scaled.max(COMPARE_PAIR_WORK_FLOOR))
     }
+}
+
+/// The kind of item a slice of a pass measures.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum ItemKind {
+    Face,
+    Edge,
 }
 
 /// The work allowance of one measurement pass.
@@ -170,13 +184,37 @@ impl PassAllowance {
         self.slice(self.edge_limit)
     }
 
+    /// Per-item slice cap of this pass for `kind`.
+    pub(crate) const fn limit(&self, kind: ItemKind) -> usize {
+        match kind {
+            ItemKind::Face => self.face_limit,
+            ItemKind::Edge => self.edge_limit,
+        }
+    }
+
+    /// The slice of one item of `kind`.
+    pub(crate) fn item_slice(&self, kind: ItemKind) -> ItemBudget<'_> {
+        self.slice(self.limit(kind))
+    }
+
     fn slice(&self, limit: usize) -> ItemBudget<'_> {
         ItemBudget {
             work: self.work.charging_slice(limit),
             truncated: self.work.remaining() < limit,
             pass: self,
+            reused: RefCell::new(fast_map()),
         }
     }
+}
+
+/// An evaluator call whose value depends only on what it evaluates and
+/// where: the geometry's address and the parameter's bits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Reusable {
+    /// The parameter-plane point of a pcurve.
+    PcurvePoint(usize, u64),
+    /// The parameter-plane tangent of a pcurve.
+    PcurveTangent(usize, u64),
 }
 
 /// The capped work slice of one face or edge.
@@ -184,6 +222,9 @@ pub(crate) struct ItemBudget<'pass> {
     work: WorkBudget,
     truncated: bool,
     pass: &'pass PassAllowance,
+    /// Values of reusable calls made under this slice, with the work each
+    /// charged.
+    reused: RefCell<FastMap<Reusable, (FinitePoint2, usize)>>,
 }
 
 impl ItemBudget<'_> {
@@ -193,6 +234,7 @@ impl ItemBudget<'_> {
             work: self.work.charging_slice(limit),
             truncated: self.truncated && self.work.remaining() < limit,
             pass: self.pass,
+            reused: RefCell::new(fast_map()),
         }
     }
 
@@ -236,6 +278,69 @@ impl ItemBudget<'_> {
         result.map_err(MeasureFailure::from)
     }
 
+    /// Run one reusable evaluator call under the item slice. A call this
+    /// slice made before returns its value again and charges the work it
+    /// charged, when the slice can pay that work; otherwise it runs again.
+    pub(crate) fn evaluate_reusable<R>(
+        &self,
+        ctx: &DecodeContext<'_>,
+        call: Reusable,
+        run: impl for<'slice> FnOnce(
+            EvaluationAdmission<'slice, 'slice>,
+        ) -> Result<FinitePoint2, EvaluationFailure<R>>,
+    ) -> Measure<FinitePoint2> {
+        let known = self.reused.borrow().get(&call).copied();
+        if let Some((value, units)) = known {
+            if self.repay(ctx, units) {
+                return Ok(value);
+            }
+        }
+        let (result, units) = self.charged(ctx, || self.evaluate(ctx, run));
+        if let (Ok(value), Some(units)) = (&result, units) {
+            let mut reused = self.reused.borrow_mut();
+            if reused.len() < MAX_REUSED_EVALUATIONS {
+                reused.insert(call, (*value, units));
+            }
+        }
+        result
+    }
+
+    /// Run `compute` under this slice, with the work units it charged when
+    /// they can be repaid in place of running it again: no charge was
+    /// refused and the session is not refused.
+    ///
+    /// Every charge under an item slice debits the slice and the counters
+    /// it was drawn from, directly or through an evaluator slice that is
+    /// capped at their remainder and exhausts this slice when it runs out.
+    /// A run that refused nothing therefore made charges that sum to the
+    /// units returned, and a later run from any state that can pay them
+    /// makes the same charges and returns the same value. A local slice
+    /// can run out and leave this slice usable, so a computation that draws
+    /// one is not run through here.
+    pub(crate) fn charged<T>(
+        &self,
+        ctx: &DecodeContext<'_>,
+        compute: impl FnOnce() -> T,
+    ) -> (T, Option<usize>) {
+        let before = self.work.consumed();
+        let value = compute();
+        let repayable = !self.work.exhausted() && ctx.resource_refusal().is_none();
+        (value, repayable.then(|| self.work.consumed() - before))
+    }
+
+    /// Charge `units` recorded by [`Self::charged`] when this slice and
+    /// every counter it was drawn from can pay all of them, which leaves
+    /// them where running the computation again would. Returns false,
+    /// charging nothing, when they cannot: the computation then runs
+    /// again and is refused where it would be.
+    pub(crate) fn repay(&self, ctx: &DecodeContext<'_>, units: usize) -> bool {
+        let remaining = self.work.remaining();
+        ctx.resource_refusal().is_none()
+            && remaining > 0
+            && units <= remaining
+            && self.work.charge_by(units)
+    }
+
     fn note_exhaustion(&self) {
         if self.truncated {
             self.pass.starved.set(true);
@@ -255,9 +360,12 @@ impl ItemBudget<'_> {
 
 #[cfg(test)]
 mod tests {
+    use cadmpeg_ir::math::Point2;
+
     use super::{
-        PassAllowance, WorkProfile, MAX_FACE_MEASURE_WORK, MAX_MEASURE_PASS_WORK_PER_ITEM,
-        MAX_MEASURE_PASS_WORK_PER_ITEM_SERVICE, MEASURE_PASS_WORK_FLOOR,
+        PassAllowance, Reusable, WorkProfile, MAX_FACE_MEASURE_WORK,
+        MAX_MEASURE_PASS_WORK_PER_ITEM, MAX_MEASURE_PASS_WORK_PER_ITEM_SERVICE,
+        MEASURE_PASS_WORK_FLOOR,
     };
     use crate::failure::MeasureFailure;
     use crate::reason::UnavailableReason;
@@ -313,6 +421,129 @@ mod tests {
         face.charge(1000).unwrap();
         assert_eq!(pass.used(), 1000);
         assert!(!pass.exhausted());
+    }
+
+    /// One pcurve point or tangent evaluation at `t`.
+    fn pcurve_call(
+        admission: cadmpeg_ir::eval::admission::EvaluationAdmission<'_, '_>,
+        geometry: &cadmpeg_ir::geometry::pcurve::PcurveGeometry,
+        tangent: bool,
+        t: f64,
+    ) -> Result<cadmpeg_ir::units::FinitePoint2, cadmpeg_ir::eval::EvaluationFailure<Point2>> {
+        if tangent {
+            cadmpeg_ir::eval::pcurve_tangent(admission, geometry, t)
+        } else {
+            cadmpeg_ir::eval::decode::pcurve_uv(admission, geometry, t)
+        }
+    }
+
+    #[test]
+    fn a_reused_evaluation_charges_and_refuses_as_running_it_again() {
+        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+        use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs, PcurveNurbsPoles};
+
+        let poles = PcurveNurbsPoles::from_lanes(
+            vec![
+                Point2::new(0.0, 0.0),
+                Point2::new(0.5, 1.0),
+                Point2::new(1.0, 0.0),
+            ],
+            Some(vec![1.0, 2.0, 1.0]),
+        )
+        .unwrap();
+        let nurbs = PcurveNurbs::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], poles, false).unwrap();
+        let geometry = PcurveGeometry::Nurbs { nurbs };
+        let address = std::ptr::from_ref(&geometry).addr();
+        let calls = [
+            (false, 0.25),
+            (false, 0.25),
+            (true, 0.25),
+            (false, 0.75),
+            (true, 0.25),
+            (false, 0.25),
+            (true, 0.75),
+        ];
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+        let ample = PassAllowance::new(MAX_FACE_MEASURE_WORK);
+        let slice = ample.face_slice();
+        for (tangent, t) in calls {
+            slice
+                .evaluate(&ctx, |admission| {
+                    pcurve_call(admission, &geometry, tangent, t)
+                })
+                .unwrap();
+        }
+        let total = ample.used();
+        assert!(total > calls.len());
+        let mut reuses = 0;
+        for allowance in 0..=total + 1 {
+            let (fresh, reused) = (PassAllowance::new(allowance), PassAllowance::new(allowance));
+            let (fresh_slice, reused_slice) = (fresh.face_slice(), reused.face_slice());
+            for (tangent, t) in calls {
+                let call = if tangent {
+                    Reusable::PcurveTangent(address, t.to_bits())
+                } else {
+                    Reusable::PcurvePoint(address, t.to_bits())
+                };
+                let expected = fresh_slice.evaluate(&ctx, |admission| {
+                    pcurve_call(admission, &geometry, tangent, t)
+                });
+                let mut ran = false;
+                let got = reused_slice.evaluate_reusable(&ctx, call, |admission| {
+                    ran = true;
+                    pcurve_call(admission, &geometry, tangent, t)
+                });
+                reuses += usize::from(!ran);
+                assert_eq!(format!("{expected:?}"), format!("{got:?}"), "{allowance}");
+                assert_eq!(
+                    (fresh.used(), fresh_slice.exhausted(), fresh.exhausted()),
+                    (reused.used(), reused_slice.exhausted(), reused.exhausted()),
+                    "{allowance}"
+                );
+            }
+        }
+        assert!(reuses > 0);
+    }
+
+    #[test]
+    fn repaid_work_leaves_the_pass_where_running_again_would() {
+        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+        let compute = |slice: &super::ItemBudget<'_>| -> Result<usize, String> {
+            for units in [3, 4, 2] {
+                slice
+                    .charge(units)
+                    .map_err(|failure| format!("{failure:?}"))?;
+            }
+            Ok(9)
+        };
+        let recorder = PassAllowance::new(MAX_FACE_MEASURE_WORK);
+        let slice = recorder.face_slice();
+        let (value, units) = slice.charged(&ctx, || compute(&slice));
+        assert_eq!((value, units), (Ok(9), Some(9)));
+        for allowance in 0..=20 {
+            let (fresh, reused) = (PassAllowance::new(allowance), PassAllowance::new(allowance));
+            let (fresh_slice, reused_slice) = (fresh.face_slice(), reused.face_slice());
+            for _ in 0..2 {
+                let expected = compute(&fresh_slice);
+                let got = if reused_slice.repay(&ctx, 9) {
+                    Ok(9)
+                } else {
+                    compute(&reused_slice)
+                };
+                assert_eq!(expected, got, "{allowance}");
+                assert_eq!(
+                    (fresh.used(), fresh_slice.exhausted(), fresh.exhausted()),
+                    (reused.used(), reused_slice.exhausted(), reused.exhausted()),
+                    "{allowance}"
+                );
+            }
+        }
     }
 
     #[test]
