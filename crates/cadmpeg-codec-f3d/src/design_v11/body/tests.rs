@@ -805,6 +805,41 @@ fn body_split_names_its_plane_or_its_tool_records() {
 }
 
 #[test]
+fn body_split_by_an_origin_plane_alone_is_a_split_by_that_plane() {
+    use crate::test_support::origin_types::{component_row, origin_design_types};
+    use cadmpeg_ir::design::selection::PrincipalEntity;
+    let mut document = Document::new([split_scope(false)])
+        .groups([
+            group(0, 100, &[101], DesignOperandRole::ROLE_0X21),
+            group(2, 102, &[103], DesignOperandRole::BODIES_A),
+        ])
+        .entities([entity(101, 44, None)]);
+    document.records.design_types = origin_design_types("f3d:Design/MetaStream.dat", 40);
+    document
+        .records
+        .design_types
+        .push(component_row("f3d:Design/MetaStream.dat", [1]));
+    let stated = document.stated();
+    let FeatureOperation::Split(split) = stated.operation else {
+        panic!("expected a split")
+    };
+    let SplitMode::ByTools {
+        tools: SplitTool::Plane(tool),
+        ..
+    } = &split.mode
+    else {
+        panic!("expected a split by a plane")
+    };
+    assert_eq!(
+        picks(reference(&tool.inputs[0]))[0].target,
+        PickTarget::Principal {
+            entity: PrincipalEntity::XzPlane,
+            container: None,
+        }
+    );
+}
+
+#[test]
 fn face_split_of_unread_method_keeps_its_operands_under_the_mark() {
     let stated = Document::new([scope(DesignFeatureKind::SplitFace)])
         .groups([
