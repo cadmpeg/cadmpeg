@@ -81,12 +81,14 @@ fn chart_key_records_shared_support_state_independently_of_allocation() {
     let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
     let surface = SurfaceGeometry::Solved(plane());
     let spine = line();
+    let solved_spines = SolvedSpines::default();
     let blend = || {
         BlendGeometry::new(
             &ctx,
             &spine,
             [vec![Side::Surface(&surface)], vec![Side::Surface(&surface)]],
             1.0,
+            &solved_spines,
         )
         .unwrap()
     };
@@ -119,6 +121,7 @@ fn a_reused_fit_replays_admission_and_reruns_at_the_original_refusal() {
     let solve = || {
         budget.solve(
             &ctx,
+            &[&memo],
             &memo,
             Some(InputKey::default()),
             || {
@@ -153,7 +156,7 @@ fn edge_solves_that_fill_their_budget_leave_the_fits_their_entries() {
     assert_eq!(replay.edges.entries.get(), CACHE_ENTRIES);
     let calls = Cell::new(0);
     let fit = || {
-        replay.fits.solve(
+        replay.fit(
             &ctx,
             &replay.sections,
             Some(InputKey::default()),
@@ -170,6 +173,78 @@ fn edge_solves_that_fill_their_budget_leave_the_fits_their_entries() {
 }
 
 #[test]
+fn a_full_budget_evicts_the_entries_of_the_least_recent_state() {
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let replay = ReplaySolves::default();
+    let calls = Cell::new(0);
+    let solve = |word: u64| {
+        let mut key = InputKey::default();
+        key.add([word].into_iter()).unwrap();
+        replay.fit(
+            &ctx,
+            &replay.sections,
+            Some(key),
+            || {
+                calls.set(calls.get() + 1);
+                Ok(None)
+            },
+            |_| Some(0),
+        )
+    };
+    let full = u64::try_from(CACHE_ENTRIES).unwrap();
+    for word in 0..full {
+        solve(word).unwrap();
+    }
+    replay.next_state();
+    solve(0).unwrap();
+    solve(full).unwrap();
+    let solved = calls.get();
+    solve(0).unwrap();
+    solve(full).unwrap();
+    assert_eq!(calls.get(), solved);
+    solve(1).unwrap();
+    assert_eq!(calls.get(), solved + 1);
+}
+
+#[test]
+fn a_budget_full_of_its_own_state_admits_what_fits_and_evicts_in_the_next_state() {
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let replay = ReplaySolves::default();
+    let calls = Cell::new(0);
+    let solve = |word: u64, bytes: u64| {
+        let mut key = InputKey::default();
+        key.add([word].into_iter()).unwrap();
+        replay.fit(
+            &ctx,
+            &replay.sections,
+            Some(key),
+            || {
+                calls.set(calls.get() + 1);
+                Ok(None)
+            },
+            |_| Some(bytes),
+        )
+    };
+    let large = CACHE_BYTES / 16 * 5;
+    for word in 0..3 {
+        solve(word, large).unwrap();
+    }
+    solve(3, CACHE_BYTES / 8).unwrap();
+    solve(4, 1024).unwrap();
+    let solved = calls.get();
+    solve(4, 1024).unwrap();
+    assert_eq!(calls.get(), solved);
+    solve(3, CACHE_BYTES / 8).unwrap();
+    assert_eq!(calls.get(), solved + 1);
+    replay.next_state();
+    solve(3, CACHE_BYTES / 8).unwrap();
+    solve(3, CACHE_BYTES / 8).unwrap();
+    assert_eq!(calls.get(), solved + 2);
+}
+
+#[test]
 fn a_memoized_key_is_charged_for_its_words_only() {
     let arena = DecodeArena::new();
     let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
@@ -178,7 +253,7 @@ fn a_memoized_key_is_charged_for_its_words_only() {
     let mut key = InputKey(Vec::with_capacity(64));
     key.add([1, 2, 3].into_iter()).unwrap();
     budget
-        .solve(&ctx, &memo, Some(key), || Ok(()), |()| Some(0))
+        .solve(&ctx, &[&memo], &memo, Some(key), || Ok(()), |()| Some(0))
         .unwrap();
     assert_eq!(budget.bytes.get(), 3 * 8);
 }
@@ -247,4 +322,69 @@ fn a_reused_surface_curve_fit_answers_for_its_own_range() {
     assert_eq!(fit(Some(&replay), [0.0, 1.0]), whole);
     assert_eq!(fit(Some(&replay), [0.0, 0.5]), half);
     assert_eq!(fit(None, [0.0, 0.5]), half);
+}
+
+#[test]
+fn a_section_fit_over_a_fitted_stretch_reuses_that_fit() {
+    let floor = plane();
+    let wall = SolvedSurfaceGeometry::Plane(
+        PlaneSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap(),
+    );
+    let spine = CurveGeometry::Solved(SolvedCurveGeometry::Line(
+        LineCurve::try_new(Point3::new(0.0, 2.0, 2.0), Vector3::new(1.0, 0.0, 0.0)).unwrap(),
+    ));
+    let whole = [
+        Point3::new(0.0, 2.0, 0.0),
+        Point3::new(10.0, 2.0, 0.0),
+        Point3::new(0.0, 0.0, 2.0),
+        Point3::new(10.0, 0.0, 2.0),
+    ];
+    // A later feature splits the face's edge on the floor: its boundary
+    // changes and still spans the same stretch of spine.
+    let split = [
+        whole[0],
+        Point3::new(5.0, 2.0, 0.0),
+        whole[1],
+        whole[2],
+        whole[3],
+    ];
+    let inputs = |boundary| BlendInputs {
+        spine: &spine,
+        supports: [&floor, &wall],
+        radius: 2.0,
+        boundary,
+        vertices: boundary,
+        tolerance: 1.0e-6,
+    };
+    let arena = DecodeArena::new();
+    let fresh = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    ReplaySolves::fit_sections(None, &fresh, &inputs(&whole)).unwrap();
+    let expected = ReplaySolves::fit_sections(None, &fresh, &inputs(&split))
+        .unwrap()
+        .expect("a quarter cylinder");
+
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let replay = ReplaySolves::default();
+    ReplaySolves::fit_sections(Some(&replay), &ctx, &inputs(&whole)).unwrap();
+    replay.next_state();
+    let reused = ReplaySolves::fit_sections(Some(&replay), &ctx, &inputs(&split))
+        .unwrap()
+        .expect("a quarter cylinder");
+    assert_eq!(replay.sections.borrow().0.len(), 2);
+    assert_eq!(replay.stretches.borrow().0.len(), 1);
+    assert_eq!(reused.cache.surface, expected.cache.surface);
+    assert_eq!(
+        reused.cache.fit_tolerance.to_bits(),
+        expected.cache.fit_tolerance.to_bits()
+    );
+    assert_eq!(reused.holds, expected.holds);
+    assert_eq!(
+        format!("{:?}", ctx.checkpoint()),
+        format!("{:?}", fresh.checkpoint())
+    );
 }

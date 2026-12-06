@@ -8,12 +8,13 @@
 //! describe the CADIR bytes is ignored with `sidecar.stale`, and the document
 //! loads without it.
 
+use std::cell::{Cell, RefCell};
 use std::fs::File;
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, bail, Context, Result};
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, Spool};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{ExportPlan, PlannedOutput};
 use cadmpeg_ir::hash::digest::Sha256Digest;
@@ -248,10 +249,7 @@ pub(crate) fn check_distinct_output_paths(
 }
 
 fn absolute_output_path(output: &Path) -> Result<PathBuf> {
-    let parent = output
-        .parent()
-        .filter(|path| !path.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
+    let parent = parent_dir(output);
     if output.exists() {
         Ok(std::fs::canonicalize(output)?)
     } else {
@@ -274,10 +272,7 @@ pub(crate) fn output_paths(destination: &Path, outputs: &[PlannedOutput]) -> Vec
 }
 
 fn output_path(destination: &Path, output: &PlannedOutput) -> PathBuf {
-    let parent = destination
-        .parent()
-        .filter(|path| !path.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
+    let parent = parent_dir(destination);
     output
         .name
         .as_ref()
@@ -309,10 +304,7 @@ pub(crate) fn check_plan_outputs(
 
 /// Stage bytes then atomically replace `output`.
 fn write_bytes_atomic(output: &Path, bytes: &[u8]) -> Result<()> {
-    let parent = output
-        .parent()
-        .filter(|path| !path.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
+    let parent = parent_dir(output);
     let mut temporary = tempfile::NamedTempFile::new_in(parent)
         .with_context(|| format!("creating temporary output in {}", parent.display()))?;
     temporary
@@ -333,15 +325,123 @@ pub(crate) struct WrittenFile {
     pub(crate) sha256: Sha256Digest,
 }
 
+/// The temporary file beside a CADIR output that receives the payload as
+/// the decode and the plan render it. Standard output has none: its plan
+/// holds the payload.
+#[derive(Debug)]
+pub(crate) struct PayloadSpool {
+    dir: PathBuf,
+    file: RefCell<BufWriter<tempfile::NamedTempFile>>,
+    /// The spool holds bytes appended since its file was created.
+    holds: Cell<bool>,
+    failure: RefCell<Option<io::Error>>,
+}
+
+impl PayloadSpool {
+    /// The spool of a payload for `output`; `None` where its temporary file
+    /// cannot be created, and the plan then holds the payload.
+    pub(crate) fn beside(output: &Path) -> Option<Self> {
+        let dir = parent_dir(output).to_owned();
+        let file = Self::create(&dir).ok()?;
+        Some(Self {
+            dir,
+            file: RefCell::new(file),
+            holds: Cell::new(false),
+            failure: RefCell::new(None),
+        })
+    }
+
+    fn create(dir: &Path) -> io::Result<BufWriter<tempfile::NamedTempFile>> {
+        tempfile::NamedTempFile::new_in(dir).map(|file| BufWriter::with_capacity(1 << 20, file))
+    }
+
+    fn record(&self, result: io::Result<()>) {
+        if let Err(error) = result {
+            self.failure.borrow_mut().get_or_insert(error);
+        }
+    }
+
+    /// Atomically replaces `output` with the spooled payload, or refuses
+    /// with the first failure of a write to it.
+    fn persist(self, output: &Path) -> Result<()> {
+        if let Some(error) = self.failure.into_inner() {
+            return Err(error)
+                .with_context(|| format!("writing temporary output for {}", output.display()));
+        }
+        self.file
+            .into_inner()
+            .into_inner()
+            .map_err(io::IntoInnerError::into_error)
+            .with_context(|| format!("flushing temporary output for {}", output.display()))?
+            .persist(output)
+            .map_err(|error| error.error)
+            .with_context(|| format!("persisting temporary output to {}", output.display()))?;
+        Ok(())
+    }
+}
+
+impl Spool for PayloadSpool {
+    /// Discards the spooled bytes by replacing the file with a new one. A
+    /// file truncated to zero length is written back to the disk when it is
+    /// closed on some file systems (ext4 `auto_da_alloc`), which blocks the
+    /// rename for as long as the write-back takes.
+    fn restart(&self) {
+        if self.failure.borrow().is_some() || !self.holds.get() {
+            return;
+        }
+        match Self::create(&self.dir) {
+            Ok(file) => {
+                drop(self.file.replace(file).into_parts());
+                self.holds.set(false);
+            }
+            Err(error) => self.record(Err(error)),
+        }
+    }
+
+    fn append(&self, bytes: &[u8]) {
+        if self.failure.borrow().is_some() {
+            return;
+        }
+        self.holds.set(true);
+        let result = self.file.borrow_mut().write_all(bytes);
+        self.record(result);
+    }
+}
+
+fn parent_dir(output: &Path) -> &Path {
+    output
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."))
+}
+
 /// Stage each output of an export plan at its path ([`output_paths`]) and
 /// return the report with each file written, in the plan's output order.
 /// The files are not written as one transaction: where a write fails, the
-/// error names the files written before it.
+/// error names the files written before it. A plan that wrote its payload
+/// to `spool` ([`ExportPlan::spooled`]) persists the spool at `output`.
 pub(super) fn write_plan_atomic(
     output: &Path,
     plan: ExportPlan,
+    spool: Option<PayloadSpool>,
 ) -> Result<(ExportReport, Vec<WrittenFile>)> {
     let entities: Vec<usize> = plan.censuses().iter().map(EntityCensus::total).collect();
+    if let Some(sha256) = plan.spooled().cloned() {
+        let spool = spool.ok_or_else(|| {
+            anyhow!(
+                "the plan for {} wrote its payload to a spool the write does not hold",
+                output.display()
+            )
+        })?;
+        spool.persist(output)?;
+        let report = plan.write_to(&mut io::sink())?;
+        let written = WrittenFile {
+            path: output.to_owned(),
+            entities: entities.first().copied().unwrap_or_default(),
+            sha256,
+        };
+        return Ok((report, vec![written]));
+    }
     if output_paths(output, plan.outputs()) != [output] {
         let mut written = Vec::new();
         let result = plan.write_each(|planned, bytes| {
@@ -367,10 +467,7 @@ pub(super) fn write_plan_atomic(
         })?;
         return Ok((report, written));
     }
-    let parent = output
-        .parent()
-        .filter(|path| !path.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
+    let parent = parent_dir(output);
     let mut temporary = tempfile::NamedTempFile::new_in(parent)
         .with_context(|| format!("creating temporary output in {}", parent.display()))?;
     let mut sink = TempFileWriter {

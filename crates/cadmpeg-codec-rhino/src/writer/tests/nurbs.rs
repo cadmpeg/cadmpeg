@@ -909,6 +909,7 @@ fn reversed_trim_reflects_interior_knots_without_domain_sum_overflow() {
         &surface,
         0.001,
         &edge,
+        &std::cell::OnceCell::new(),
         [Point3::new(1.0, 0.0, 0.0), Point3::new(0.0, 0.0, 0.0)],
         &explicit,
     )
@@ -989,6 +990,7 @@ fn numerical_ranges_trim_sampling_avoids_wide_domain_subtraction() {
         &surface,
         0.001,
         &edge,
+        &std::cell::OnceCell::new(),
         [Point3::new(1.0, 0.0, 0.0), Point3::new(0.0, 0.0, 0.0)],
         &explicit,
     )
