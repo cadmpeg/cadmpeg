@@ -23,6 +23,8 @@ use crate::test_support::parasolid::triangle_body;
 use crate::test_support::tessellation::display_list_payload;
 use crate::SldprtCodec;
 
+const EPS_COORD: f64 = 1.0e-9;
+
 /// A part whose history holds one extrusion with a 12 mm depth.
 fn part() -> Vec<u8> {
     part_with_history(&triangle_body())
@@ -193,7 +195,7 @@ fn the_native_patch_and_history_comparison_share_the_partition() {
     plan.write_to(&mut bytes).unwrap();
     let regenerated = decode(bytes);
     assert!(regenerated.ir().geometry.points.iter().any(|point| {
-        point.id == id && (point.position().get().x - moved.get().x).abs() < 1.0e-9
+        point.id == id && (point.position().get().x - moved.get().x).abs() < EPS_COORD
     }));
 }
 
