@@ -10,9 +10,9 @@ use serde::{Deserialize, Serialize};
 use crate::design::construction::{kinds, Construction, FrameAxis, ScalarDimension};
 use crate::design::dimension::Dimension;
 use crate::design::expr::Expression;
+use crate::design::ids::ParameterId;
 use crate::design::options::{LimitOffset, NativeOptions, PathRef, SymmetricMeasure};
 use crate::design::selection::{OrderedSelection, SetSelection};
-use crate::features::ParameterId;
 use crate::scalar::{
     Angle, FiniteReal, Fraction, Length, NonNegativeLength, NonNegativeReal, PositiveReal,
 };
@@ -32,6 +32,7 @@ use crate::scalar::{
         deserialize = "Q: ::serde::de::DeserializeOwned, P: ::serde::de::DeserializeOwned"
     )
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum RadialDimension<Q, P = ParameterId> {
     /// The size on the radius.
     Radius(Dimension<Q, P>),
@@ -53,6 +54,7 @@ pub enum RadialDimension<Q, P = ParameterId> {
         deserialize = "Q: ::serde::de::DeserializeOwned"
     )
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum Span<Q> {
     /// From `start` to `end`. `end` is measured along the direction and
     /// `start` against it.
@@ -65,7 +67,12 @@ pub enum Span<Q> {
     /// Both sides of the origin equally.
     Symmetric {
         /// The amount.
-        amount: Dimension<Q>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_amount"
+        )]
+        amount: Option<Dimension<Q>>,
         /// Whether `amount` is the extent of each side or the total.
         #[serde(
             default,
@@ -90,6 +97,7 @@ pub enum Span<Q> {
         deserialize = "Q: ::serde::de::DeserializeOwned"
     )
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum Limit<Q> {
     /// At the operation's origin.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -138,6 +146,9 @@ pub enum Limit<Q> {
     ToPoint(Construction<kinds::Point>),
     /// A source limit kind whose meaning is not established.
     Native(NonBlankString),
+    /// A limit the source states but the decoder did not read.
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
+    Unread,
 }
 
 /// A function of a quantity along a path parameter from 0 to 1.
@@ -154,15 +165,26 @@ pub enum Limit<Q> {
         deserialize = "Q: ::serde::de::DeserializeOwned"
     )
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum Law<Q> {
     /// A constant.
     Constant(Dimension<Q>),
     /// A linear ramp.
     Linear {
         /// The value at the path's start.
-        start: Dimension<Q>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_start"
+        )]
+        start: Option<Dimension<Q>>,
         /// The value at the path's end.
-        end: Dimension<Q>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_end"
+        )]
+        end: Option<Dimension<Q>>,
     },
     /// A law curve that the source selects.
     Curve(OrderedSelection),
@@ -182,6 +204,7 @@ pub enum Law<Q> {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum Interpolation {
     /// Each consecutive pair blends linearly, which leaves an edge at each
     /// intermediate section.
@@ -203,6 +226,7 @@ pub enum Interpolation {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum OffsetJoin {
     /// Rounded arcs.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -219,6 +243,7 @@ pub enum OffsetJoin {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum SheetCutNormal {
     /// The face the wall is built from.
     Defining,
@@ -238,6 +263,7 @@ pub enum SheetCutNormal {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum PatternLayout {
     /// One or two runs, each along its own direction.
     Linear(LinearLayout),
@@ -311,6 +337,7 @@ pub enum PatternLayout {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum CompositeStage {
     /// A linear layout.
     Linear(LinearLayout),
@@ -328,6 +355,7 @@ pub enum CompositeStage {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct LinearLayout {
     /// The first run.
     pub first: LinearRun,
@@ -353,6 +381,7 @@ pub struct LinearLayout {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct CircularLayout {
     /// The axis of the angular run.
     pub axis: Construction<kinds::Axis>,
@@ -379,6 +408,7 @@ pub struct CircularLayout {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct MirrorLayout {
     /// The mirror plane.
     pub plane: Construction<kinds::Plane>,
@@ -398,11 +428,22 @@ pub struct MirrorLayout {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct ScaleLayout {
     /// The scale of the last instance.
-    pub factor: Dimension<PositiveReal>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_factor"
+    )]
+    pub factor: Option<Dimension<PositiveReal>>,
     /// The number of instances, the seed included.
-    pub count: Dimension<u32>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_count"
+    )]
+    pub count: Option<Dimension<u32>>,
     /// The point the instances are scaled about.
     pub center: Locus,
 }
@@ -411,6 +452,7 @@ pub struct ScaleLayout {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct ChainLayout {
     /// The path, which lies in one plane.
     pub path: PathRef,
@@ -427,6 +469,7 @@ pub struct ChainLayout {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum ChainLinks {
     /// One link per seed, in the order the seeds alternate. Each link's first
     /// pin axis is the previous link's second, both pin axes of every link
@@ -446,6 +489,7 @@ pub enum ChainLinks {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct ChainLink {
     /// Two axes of the seed's own geometry, both on the path.
     pub pins: [Construction<kinds::Axis>; 2],
@@ -455,6 +499,7 @@ pub struct ChainLink {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct LinearRun {
     /// The direction of the run.
     pub direction: Construction<kinds::Direction>,
@@ -473,6 +518,7 @@ pub struct LinearRun {
         deserialize = "Q: ::serde::de::DeserializeOwned"
     )
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct PatternRun<Q> {
     /// How the run spaces its instances.
     pub spacing: Spacing<Q>,
@@ -511,6 +557,7 @@ pub struct PatternRun<Q> {
         deserialize = "Q: ::serde::de::DeserializeOwned"
     )
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum RunSides<Q> {
     /// Along the run's direction from the seed.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -555,39 +602,80 @@ pub enum RunSides<Q> {
         deserialize = "Q: ::serde::de::DeserializeOwned"
     )
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum Spacing<Q> {
     /// Count and spacing between neighbours.
     Pitch {
         /// The number of instances.
-        count: Dimension<u32>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_count"
+        )]
+        count: Option<Dimension<u32>>,
         /// The spacing between neighbours.
-        pitch: Dimension<Q>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_pitch"
+        )]
+        pitch: Option<Dimension<Q>>,
     },
     /// Count and the distance or angle from the first instance to the last.
     Span {
         /// The number of instances.
-        count: Dimension<u32>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_count"
+        )]
+        count: Option<Dimension<u32>>,
         /// The distance or angle from the first instance to the last.
-        span: Dimension<Q>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_span"
+        )]
+        span: Option<Dimension<Q>>,
     },
     /// Spacing and total extent, with the count derived.
     PitchSpan {
         /// The spacing between neighbours.
-        pitch: Dimension<Q>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_pitch"
+        )]
+        pitch: Option<Dimension<Q>>,
         /// The total extent.
-        span: Dimension<Q>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_span"
+        )]
+        span: Option<Dimension<Q>>,
     },
     /// `count` instances spread over the whole path or the whole turn.
     Fit {
         /// The number of instances.
-        count: Dimension<u32>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_count"
+        )]
+        count: Option<Dimension<u32>>,
     },
     /// A linear run filled up to a reference.
     UpTo {
         /// The reference the run fills up to.
         reference: Box<OrderedSelection>,
         /// The count or the spacing.
-        fill: UpToFill<Q>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_fill"
+        )]
+        fill: Option<UpToFill<Q>>,
         /// The distance short of the reference at which the run stops.
         #[serde(
             default,
@@ -605,7 +693,7 @@ pub enum Spacing<Q> {
     },
     /// The spacing between each neighbour pair, in order, so the count is its
     /// length plus one.
-    List(Vec<Dimension<Q>>),
+    List(Vec<Option<Dimension<Q>>>),
     /// A spacing whose meaning is not established.
     Native(NonBlankString),
 }
@@ -624,6 +712,7 @@ pub enum Spacing<Q> {
         deserialize = "Q: ::serde::de::DeserializeOwned"
     )
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum UpToFill<Q> {
     /// A number of instances.
     Count(Dimension<u32>),
@@ -635,6 +724,7 @@ pub enum UpToFill<Q> {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum Locus {
     /// The seed's centroid.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
@@ -653,6 +743,7 @@ pub enum Locus {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum InstanceOrientation {
     /// Keeps the seed's orientation.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -689,6 +780,7 @@ pub enum InstanceOrientation {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum PathReference {
     /// The normal of the path's plane on the side of the z axis of the path's
     /// placement, and the definition's +Z for a path that is not planar.
@@ -702,21 +794,33 @@ pub enum PathReference {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Increment {
     /// The parameter of the seed definition.
     pub parameter: ParameterId,
     /// The change per coordinate. It is a dimension, so a parameter can
     /// drive it.
-    pub step: ScalarDimension,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_step"
+    )]
+    pub step: Option<ScalarDimension>,
 }
 
 /// One run of a dimension pattern.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct DimensionRun {
     /// The number of instances.
-    pub count: Dimension<u32>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_count"
+    )]
+    pub count: Option<Dimension<u32>>,
     /// The seed dimensions it increments.
     pub increments: Vec<Increment>,
 }
@@ -725,6 +829,7 @@ pub struct DimensionRun {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct DimensionTable {
     /// The table dimensions.
     pub parameters: Vec<ParameterId>,
@@ -736,6 +841,7 @@ pub struct DimensionTable {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct TableRow {
     /// The instance's coordinate.
     pub instance: u32,
@@ -750,6 +856,7 @@ pub struct TableRow {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum ToolDisposition {
     /// The tools stay as bodies.
     Kept,
@@ -763,6 +870,7 @@ pub enum ToolDisposition {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum PairElement {
     /// The first member.
     First,
@@ -774,6 +882,7 @@ pub enum PairElement {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Joint {
     /// The two connectors the joint relates.
     pub connectors: [JointConnector; 2],
@@ -800,6 +909,7 @@ pub struct Joint {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum JointConnector {
     /// A frame.
     Frame(Construction<kinds::Frame>),
@@ -824,6 +934,7 @@ pub enum JointConnector {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum Alignment {
     /// The same sense.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -848,6 +959,7 @@ pub enum Alignment {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum JointKind {
     /// The degrees of freedom the joint leaves.
     Motion {
@@ -1041,6 +1153,7 @@ pub enum JointKind {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum JointMotion {
     /// None: the current relative placement of the two connectors is fixed. It
     /// needs no frame, so its connectors may be any variant.
@@ -1085,6 +1198,7 @@ pub enum JointMotion {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct JointOffset {
     /// Connector 1's x coordinate in connector 0's motion frame.
     #[serde(
@@ -1122,6 +1236,7 @@ pub struct JointOffset {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum AxisLimits {
     /// A rotation about an axis.
     Rotation {
@@ -1174,6 +1289,7 @@ pub enum AxisLimits {
         deserialize = "Q: ::serde::de::DeserializeOwned"
     )
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Bounds<Q> {
     /// The lower bound.
     #[serde(
@@ -1200,6 +1316,7 @@ pub struct Bounds<Q> {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum Coupling {
     /// A gear.
     Gear {
@@ -1268,6 +1385,7 @@ pub enum Coupling {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct JointDrive {
     /// The freedom it drives.
     pub axis: DriveAxis,
@@ -1301,13 +1419,13 @@ pub struct JointDrive {
         deserialize_with = "deserialize_damping"
     )]
     pub damping: Option<NonNegativeReal>,
-    /// The limit of the output; `None` is unlimited.
+    /// The limit of the output; 0 is no output and `None` is unlimited.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_max_force"
     )]
-    pub max_force: Option<PositiveReal>,
+    pub max_force: Option<NonNegativeReal>,
 }
 
 /// The degree of freedom a drive acts on, an axis of the first connector's
@@ -1315,6 +1433,7 @@ pub struct JointDrive {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum DriveAxis {
     /// A rotation about the axis.
     Rotation {
@@ -1332,6 +1451,7 @@ pub enum DriveAxis {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum DriveMode {
     /// As a force or a torque.
     Force,
@@ -1343,6 +1463,7 @@ pub enum DriveMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum TangentContact {
     /// From outside.
     Outside,
@@ -1359,6 +1480,7 @@ pub enum TangentContact {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum WidthMode {
     /// Centred, so the two gaps are equal.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -1370,7 +1492,12 @@ pub enum WidthMode {
     /// element to the held element's face that faces it.
     Gap {
         /// The distance.
-        distance: Dimension<NonNegativeLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_distance"
+        )]
+        distance: Option<Dimension<NonNegativeLength>>,
         /// The element of the pair the distance is measured from. `None` does
         /// not state which.
         #[serde(
@@ -1393,6 +1520,7 @@ pub enum WidthMode {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum SlotPosition {
     /// Anywhere.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -1408,6 +1536,7 @@ pub enum SlotPosition {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum PathPosition {
     /// Anywhere.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
@@ -1415,7 +1544,12 @@ pub enum PathPosition {
     /// At a distance along the path.
     Distance {
         /// The distance.
-        distance: Dimension<NonNegativeLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_distance"
+        )]
+        distance: Option<Dimension<NonNegativeLength>>,
         /// Whether the distance is measured from the path's end, not its start.
         /// It decides how the value is read.
         #[serde(
@@ -1428,7 +1562,12 @@ pub enum PathPosition {
     /// At a fraction of the path's length.
     Percent {
         /// The fraction.
-        fraction: Dimension<Fraction>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_fraction"
+        )]
+        fraction: Option<Dimension<Fraction>>,
         /// Whether the fraction is measured from the path's end, not its start.
         /// It decides how the value is read.
         #[serde(
@@ -1445,6 +1584,7 @@ pub enum PathPosition {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum PathAxisControl {
     /// Not held.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
@@ -1468,6 +1608,7 @@ pub enum PathAxisControl {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum PathRollControl {
     /// Not held.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
@@ -1528,6 +1669,7 @@ cadmpeg_core::named_optional_field!(deserialize_seed<T>, T, "seed");
 cadmpeg_core::named_optional_field!(deserialize_seed_axis<T>, T, "seed_axis");
 cadmpeg_core::named_optional_field!(deserialize_seed_only<T>, T, "seed_only");
 cadmpeg_core::named_optional_field!(deserialize_sides<T>, T, "sides");
+cadmpeg_core::named_optional_field!(deserialize_span<T>, T, "span");
 cadmpeg_core::named_optional_field!(deserialize_start<T>, T, "start");
 cadmpeg_core::named_optional_field!(deserialize_stiffness<T>, T, "stiffness");
 cadmpeg_core::named_optional_field!(deserialize_stitch_tolerance<T>, T, "stitch_tolerance");
@@ -1537,6 +1679,11 @@ cadmpeg_core::named_optional_field!(deserialize_target_velocity<T>, T, "target_v
 cadmpeg_core::named_optional_field!(deserialize_x<T>, T, "x");
 cadmpeg_core::named_optional_field!(deserialize_y<T>, T, "y");
 cadmpeg_core::named_optional_field!(deserialize_z<T>, T, "z");
+cadmpeg_core::named_optional_field!(deserialize_amount<T>, T, "amount");
+cadmpeg_core::named_optional_field!(deserialize_factor<T>, T, "factor");
+cadmpeg_core::named_optional_field!(deserialize_fill<T>, T, "fill");
+cadmpeg_core::named_optional_field!(deserialize_step<T>, T, "step");
+cadmpeg_core::named_optional_field!(deserialize_fraction<T>, T, "fraction");
 
 #[cfg(test)]
 pub(super) mod tests;

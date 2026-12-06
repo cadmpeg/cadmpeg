@@ -36,21 +36,23 @@ pub(super) fn visit_pole_use_lists(loop_: &mut Loop, mut visit: impl FnMut(&mut 
     }
 }
 
-/// `pcurve` over `range`, or none where its metadata states no range.
-pub(super) fn over(pcurve: &Pcurve, id: PcurveId, range: FiniteVector<2>) -> Option<Pcurve> {
-    let PcurveMetadata::General { form } = &pcurve.metadata else {
-        return None;
+/// `pcurve` over `range`.
+pub(super) fn over(pcurve: &Pcurve, id: PcurveId, range: FiniteVector<2>) -> Pcurve {
+    let covered = match &pcurve.metadata {
+        PcurveMetadata::General { form } => {
+            let mut covered =
+                PcurveGeneralForm::new(form.wrapper_reversed, Some(range), form.fit_tolerance());
+            covered.support_surface.clone_from(&form.support_surface);
+            covered.uv_offset = form.uv_offset;
+            covered
+        }
+        PcurveMetadata::AsmInline { .. } => PcurveGeneralForm::new(None, Some(range), None),
     };
-    let mut covered =
-        PcurveGeneralForm::new(form.wrapper_reversed, Some(range), form.fit_tolerance());
-    covered.support_surface.clone_from(&form.support_surface);
-    covered.uv_offset = form.uv_offset;
-    Some(Pcurve {
+    Pcurve {
         id,
         geometry: pcurve.geometry.clone(),
         metadata: PcurveMetadata::General { form: covered },
-        native_ref: pcurve.native_ref.clone(),
-    })
+    }
 }
 
 /// The document with each parameter curve use whose interval differs from
@@ -121,7 +123,7 @@ pub(super) fn covered_pcurve_uses(ir: &CadIr) -> Cow<'_, CadIr> {
         }
         let Some(copy) = pcurves
             .get(source)
-            .and_then(|pcurve| over(pcurve, id.clone(), range))
+            .map(|pcurve| over(pcurve, id.clone(), range))
         else {
             return;
         };

@@ -86,11 +86,11 @@ impl<'a> Reading<'a> {
     }
 
     /// Whether a feature is suppressed; `None` where that is a dimension
-    /// that is not literal (§10, Bounded values).
+    /// that is not literal (§10, Bounded values), or is not known.
     fn suppressed(self, index: &DesignIndex<'a>, feature: &Feature) -> Option<bool> {
         match index
             .records
-            .feature_overrides(&feature.id, self.configuration, self.arrangement)
+            .feature_overrides(&feature.id, self.configuration, self.arrangement)?
             .into_iter()
             .find_map(|stated| stated.suppressed)
         {
@@ -131,7 +131,7 @@ pub(super) fn entering<'a>(
             index,
             &index
                 .records
-                .definition_in(record, reading.configuration, reading.arrangement)
+                .definition_in(record, reading.configuration, reading.arrangement)?
                 .operation,
         ) {
             Effect::Keeps => {}
@@ -268,7 +268,8 @@ fn effect<'a>(index: &DesignIndex<'_>, operation: &'a FeatureOperation) -> Effec
         | FeatureOperation::Combine(_)
         | FeatureOperation::Split(_)
         | FeatureOperation::Extract(_)
-        | FeatureOperation::TransformBodies(_) => Effect::Reshapes,
+        | FeatureOperation::TransformBodies(_)
+        | FeatureOperation::MaterialRemoval => Effect::Reshapes,
         FeatureOperation::SheetMetal(sheet) => Effect::Sheet(thicknesses(index, &sheet.kind)),
         _ => Effect::Unknown,
     }
@@ -303,7 +304,7 @@ fn thicknesses(index: &DesignIndex<'_>, kind: &SheetMetalKind) -> Option<Vec<f64
                 rule?;
             }
         },
-        SheetMetalKind::Convert(convert) => found.push(literal(&convert.thickness)?.get()),
+        SheetMetalKind::Convert(convert) => found.push(literal(convert.thickness.as_ref()?)?.get()),
         SheetMetalKind::Stamp { .. }
         | SheetMetalKind::ToolForm { .. }
         | SheetMetalKind::Connect { .. }
@@ -316,11 +317,10 @@ fn thicknesses(index: &DesignIndex<'_>, kind: &SheetMetalKind) -> Option<Vec<f64
 /// The whole thickness a literal `Thickness` states.
 fn whole(thickness: &Thickness) -> Option<f64> {
     match thickness {
-        Thickness::OneSide { value, .. } | Thickness::Symmetric(value) => {
-            Some(literal(value)?.get())
-        }
+        Thickness::OneSide { value, .. } => Some(literal(value.as_ref()?)?.get()),
+        Thickness::Symmetric(value) => Some(literal(value)?.get()),
         Thickness::Offsets { outside, inside } => {
-            let total = literal(outside)?.get() + literal(inside)?.get();
+            let total = literal(outside.as_ref()?)?.get() + literal(inside.as_ref()?)?.get();
             (total > 0.0).then_some(total)
         }
         Thickness::Native(_) => None,
@@ -350,11 +350,10 @@ pub(super) fn check(index: &DesignIndex<'_>, findings: &mut Vec<Finding>) {
             .into_iter()
             .any(|reading| {
                 reading.suppressed(index, feature) == Some(false)
-                    && sheet_cut(index.records.definition_in(
-                        feature,
-                        reading.configuration,
-                        reading.arrangement,
-                    ))
+                    && index
+                        .records
+                        .definition_in(feature, reading.configuration, reading.arrangement)
+                        .is_some_and(sheet_cut)
                     && entering(index, id, reading).is_some_and(|state| !state.sheet_metal)
             });
         if uncut {
@@ -397,10 +396,10 @@ fn check_applied_rules<'a>(
             if reading.suppressed(index, feature) != Some(false) {
                 continue;
             }
-            if let FeatureOperation::SheetMetal(sheet) = &index
+            if let Some(FeatureOperation::SheetMetal(sheet)) = index
                 .records
                 .definition_in(feature, reading.configuration, reading.arrangement)
-                .operation
+                .map(|definition| &definition.operation)
             {
                 if let SheetMetalKind::ApplyRule {
                     rule,

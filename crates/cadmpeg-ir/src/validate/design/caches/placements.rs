@@ -120,7 +120,7 @@ fn step_transform(step: &TransformStep) -> Option<Transform> {
             distance,
         } => {
             let direction = direction.resolved.map(Vector3::from)?;
-            translation(direction.scale(literal(distance)?.get()))
+            translation(direction.scale(literal(distance.as_ref()?)?.get()))
         }
         TransformStep::Components {
             frame: Some(frame),
@@ -128,9 +128,9 @@ fn step_transform(step: &TransformStep) -> Option<Transform> {
         } => {
             let frame = frame.resolved.as_ref()?;
             let [x, y, z] = [
-                literal(&delta[0])?.get(),
-                literal(&delta[1])?.get(),
-                literal(&delta[2])?.get(),
+                literal(delta[0].as_ref()?)?.get(),
+                literal(delta[1].as_ref()?)?.get(),
+                literal(delta[2].as_ref()?)?.get(),
             ];
             translation(
                 Vector3::from(frame.x_axis).scale(x)
@@ -142,7 +142,7 @@ fn step_transform(step: &TransformStep) -> Option<Transform> {
             translation(to.resolved?.get().vector_from(from.resolved?.get()))
         }
         TransformStep::Rotate { axis, angle } => {
-            rotation(axis.resolved.as_ref()?, literal(angle)?.get())
+            rotation(axis.resolved.as_ref()?, literal(angle.as_ref()?)?.get())
         }
         TransformStep::FrameToFrame { from, to } => {
             let from = frame_transform(from.resolved.as_ref()?)?;
@@ -421,9 +421,9 @@ fn scale_transform(scale: &ScaleFactors) -> Option<Transform> {
             factors,
             frame: None,
         } => [
-            literal(&factors[0])?.get(),
-            literal(&factors[1])?.get(),
-            literal(&factors[2])?.get(),
+            literal(factors[0].as_ref()?)?.get(),
+            literal(factors[1].as_ref()?)?.get(),
+            literal(factors[2].as_ref()?)?.get(),
         ],
         ScaleFactors::PerAxis { frame: Some(_), .. } => return None,
     };

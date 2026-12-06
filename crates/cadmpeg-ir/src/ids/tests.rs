@@ -213,21 +213,17 @@ fn arena_identity_types_enforce_the_entity_identity_grammar() {
         }};
     }
 
-    check!(crate::features::FeatureId, "f3d:model:feature#fillet");
+    check!(crate::design::ids::FeatureId, "f3d:model:feature#fillet");
     check!(
-        crate::features::ConfigurationId,
+        crate::design::ids::ConfigurationId,
         "sldprt:model:configuration#0"
     );
-    check!(crate::features::ParameterId, "f3d:model:parameter#width");
+    check!(crate::design::ids::ParameterId, "f3d:model:parameter#width");
     check!(crate::assets::AssetId, "f3d:model:asset#preview");
     check!(crate::products::JointId, "f3d:model:joint#root");
     check!(
-        crate::spreadsheets::SpreadsheetId,
+        crate::design::ids::SpreadsheetId,
         "fcstd:design:spreadsheet#Sheet"
-    );
-    check!(
-        crate::semantic_annotations::SemanticAnnotationId,
-        "rhino:dimension:annotation#4"
     );
     check!(crate::drawings::DrawingId, "fcstd:drawing:page#Page");
 }

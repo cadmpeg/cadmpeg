@@ -3,7 +3,7 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
-use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_core::decode::{u64_from_index, View};
 
 use crate::layout::dimension_annotation_absent_metadata as annotation_absent_metadata;
 use crate::layout::dimension_annotation_genesis_metadata as annotation_genesis;
@@ -28,6 +28,11 @@ cadmpeg_core::named_optional_field!(
 cadmpeg_core::named_optional_field!(deserialize_entity_genesis, u64, "entity_genesis");
 cadmpeg_core::named_optional_field!(deserialize_opaque_index, u32, "opaque_index");
 cadmpeg_core::named_optional_field!(deserialize_opaque_index_offset, u64, "opaque_index_offset");
+cadmpeg_core::named_optional_field!(deserialize_kind_mask, u64, "kind_mask");
+
+/// The length of the kind mask that ends an annotation payload.
+const KIND_MASK_LENGTH: usize = 8;
+
 /// Indexed record that directly contains one construction recipe owned by a
 /// dimensional parameter companion.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -171,6 +176,7 @@ pub(crate) struct DesignDimensionLocusPair {
     first: DimensionFirstLocus,
     second_geometry_record_index: NonZeroU32,
     roles: [u32; 2],
+    kind_mask: Option<u64>,
     /// Per-file paired class tag.
     pub(crate) paired_class_tag: DesignClassTag,
 }
@@ -195,6 +201,7 @@ impl Clone for DesignDimensionLocusPair {
             first: self.first,
             second_geometry_record_index: self.second_geometry_record_index,
             roles: self.roles,
+            kind_mask: self.kind_mask,
             paired_class_tag: self.paired_class_tag.clone(),
         }
     }
@@ -233,6 +240,8 @@ pub(crate) struct DesignDimensionLocusPairDraft {
     /// The two ordered loci. `loci[0].geometry_record_index` is `None` in the
     /// null-locus form, where the frame stores a fixed zero record reference.
     pub(crate) loci: [DesignDimensionAnnotationOperand; 2],
+    /// Kind mask, absent where the frame ends in another form.
+    pub(crate) kind_mask: Option<u64>,
     /// Per-file dynamic class tag of the paired header.
     pub(crate) paired_class_tag: DesignClassTag,
     /// Byte offset of the paired indexed record header.
@@ -303,6 +312,7 @@ impl DesignDimensionLocusPair {
             first,
             second_geometry_record_index,
             roles: [draft.loci[0].role, draft.loci[1].role],
+            kind_mask: draft.kind_mask,
             paired_class_tag: draft.paired_class_tag,
         })
     }
@@ -320,6 +330,11 @@ impl DesignDimensionLocusPair {
     /// Paired indexed header byte offset.
     pub(crate) fn paired_byte_offset(&self) -> u64 {
         self.byte_offset + self.frame_length
+    }
+
+    /// The kind of the dimension, where the frame states it.
+    pub(crate) fn kind_mask(&self) -> Option<u64> {
+        self.kind_mask
     }
 
     /// Opaque index and its derived offset in the ordinary two-locus form.
@@ -371,6 +386,7 @@ impl DesignDimensionLocusPair {
             frame_length: self.frame_length,
             opaque_index,
             loci,
+            kind_mask: self.kind_mask,
             paired_class_tag: self.paired_class_tag,
             paired_byte_offset,
         }
@@ -406,6 +422,12 @@ pub(super) struct DesignDimensionLocusPairWire {
     pub(super) second_geometry_reference_offset: u64,
     pub(super) second_role: u32,
     pub(super) second_role_offset: u64,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_kind_mask"
+    )]
+    pub(super) kind_mask: Option<u64>,
     pub(super) paired_class_tag: String,
     pub(super) paired_byte_offset: u64,
 }
@@ -433,6 +455,8 @@ impl Serialize for DesignDimensionLocusPair {
             second_geometry_reference_offset: u64,
             second_role: u32,
             second_role_offset: u64,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            kind_mask: Option<u64>,
             paired_class_tag: &'a str,
             paired_byte_offset: u64,
         }
@@ -456,6 +480,7 @@ impl Serialize for DesignDimensionLocusPair {
             second_geometry_reference_offset: second.geometry_reference_offset,
             second_role: second.role,
             second_role_offset: second.role_offset,
+            kind_mask: self.kind_mask,
             paired_class_tag: self.paired_class_tag.as_str(),
             paired_byte_offset: self.paired_byte_offset(),
         }
@@ -497,6 +522,7 @@ impl TryFrom<DesignDimensionLocusPairWire> for DesignDimensionLocusPair {
                     role_offset: wire.second_role_offset,
                 },
             ],
+            kind_mask: wire.kind_mask,
             paired_class_tag: wire.paired_class_tag.try_into()?,
             paired_byte_offset: wire.paired_byte_offset,
         })
@@ -526,6 +552,7 @@ impl From<DesignDimensionLocusPair> for DesignDimensionLocusPairWire {
             second_geometry_reference_offset: second.geometry_reference_offset,
             second_role: second.role,
             second_role_offset: second.role_offset,
+            kind_mask: pair.kind_mask,
             paired_class_tag: pair.paired_class_tag.into(),
             paired_byte_offset: pair.paired_byte_offset,
         }
@@ -885,6 +912,12 @@ impl DesignDimensionAnnotationFrame {
     /// Opaque annotation bytes between the metadata block and governing owner.
     pub(crate) fn annotation_bytes(&self) -> &[u8] {
         self.annotation_bytes.as_ref()
+    }
+
+    /// The kind of the dimension: the last word of the annotation bytes.
+    pub(crate) fn kind_mask(&self) -> Option<u64> {
+        let bytes = self.annotation_bytes();
+        View::u64_le_at(bytes, bytes.len().checked_sub(KIND_MASK_LENGTH)?)
     }
 
     /// Derived annotation byte offset.

@@ -73,7 +73,9 @@ impl<'a> Site<'_, 'a> {
             return;
         };
         for configuration in self.configurations() {
-            let chain = index.configuration_chain(configuration);
+            let Some(chain) = index.configuration_chain(self.scope, configuration) else {
+                continue;
+            };
             let values = Values::new(Some((index, &chain)));
             if let Some(message) = breach(&values) {
                 let at = configuration.map_or_else(
@@ -130,10 +132,9 @@ impl<'a> Site<'_, 'a> {
             return Vec::new();
         }
         let in_force = |configuration: Option<&str>| {
-            std::ptr::eq(
-                index.definition_in(feature, configuration, None),
-                definition,
-            )
+            index
+                .definition_in(feature, configuration, None)
+                .is_some_and(|stated| std::ptr::eq(stated, definition))
         };
         if configurations.is_empty() {
             return if in_force(None) {

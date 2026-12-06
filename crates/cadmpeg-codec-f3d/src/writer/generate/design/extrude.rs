@@ -8,11 +8,11 @@
 use std::collections::HashMap;
 
 use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin};
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::{BodyId, CoedgeId, EdgeId, FaceId};
 use cadmpeg_ir::topology::Sense;
@@ -22,7 +22,7 @@ use super::item::{new_solid, Profiled, Rows};
 use super::parameters::{OwnedParameter, ParameterPlan};
 use super::sketch::{CurveGeometry, PlannedSketch};
 
-use profile::ProfileLoop;
+use profile::{ProfileLoop, ProfileRegion};
 
 pub(super) mod profile;
 
@@ -43,6 +43,8 @@ pub(super) struct ExtrudePlan<'a> {
     /// The loops of the profile region in stored order: the exterior loop
     /// in ring order from the curve of side token `3`, then the holes.
     pub(super) profile: Vec<ProfileLoop>,
+    /// Whether a curve that bounds nothing runs inside the profile region.
+    pub(super) open_curve: bool,
     /// Whether the extrude travels against its sketch's normal: its
     /// `AlongDistance` is negative and its side tokens run against each
     /// loop's ring (f3d.md §3.1, "Side-face walk").
@@ -97,7 +99,7 @@ pub(super) fn entries(
 /// The distance of a one-sided blind span, in mm, and its binding.
 enum Amount<'a> {
     Literal(f64),
-    Parameter(&'a cadmpeg_ir::features::ParameterId),
+    Parameter(&'a cadmpeg_ir::design::ids::ParameterId),
 }
 
 /// The rows of `extrude` after the shared rows of `rows`, in order; the
@@ -117,7 +119,7 @@ pub(super) fn plan<'a>(
         planned,
         after,
         preceding,
-        loops,
+        region: ProfileRegion { loops, open_curve },
         linear,
     } = rows.profiled(&extrude.profile)?;
     let reversed = direction(extrude)?;
@@ -195,6 +197,7 @@ pub(super) fn plan<'a>(
         after,
         preceding,
         profile: loops,
+        open_curve,
         reversed,
         along,
         taper,

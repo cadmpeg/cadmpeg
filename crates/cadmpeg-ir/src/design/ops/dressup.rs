@@ -19,12 +19,12 @@ use serde::{Deserialize, Deserializer, Serialize};
 use crate::assets::AssetId;
 use crate::design::construction::{kinds, Construction};
 use crate::design::dimension::Dimension;
+use crate::design::ids::FeatureId;
 use crate::design::ops::shared::{Interpolation, Limit, OffsetJoin};
 use crate::design::options::{
     Boolean, Hand, NativeOptions, PathRef, ProfileRef, SheetOutput, Targets, Thickness,
 };
 use crate::design::selection::{OrderedSelection, SetSelection};
-use crate::features::FeatureId;
 use crate::scalar::{
     Fraction, InteriorAngle, Length, NonNegativeLength, PositiveLength, PositiveReal, SlopeAngle,
 };
@@ -44,6 +44,7 @@ mod tests;
         deserialize = "Q: ::serde::de::DeserializeOwned"
     )
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Stations<Q> {
     /// The stations, each a position on the chain and the value there.
     pub points: Vec<ValueStation<Q>>,
@@ -79,11 +80,17 @@ pub struct Stations<Q> {
         deserialize = "Q: ::serde::de::DeserializeOwned"
     )
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct ValueStation<Q> {
     /// Where the station lies.
     pub at: StationAt,
     /// The value at the station.
-    pub value: Dimension<Q>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_value"
+    )]
+    pub value: Option<Dimension<Q>>,
 }
 
 /// Where a station lies on the chain.
@@ -95,6 +102,7 @@ pub struct ValueStation<Q> {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum StationAt {
     /// At a fraction of the whole chain, or of one edge in the edge's own
     /// direction.
@@ -102,7 +110,12 @@ pub enum StationAt {
         /// What the fraction runs along.
         along: Along,
         /// The fraction, 0 at the start and 1 at the end.
-        fraction: Dimension<Fraction>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_fraction"
+        )]
+        fraction: Option<Dimension<Fraction>>,
     },
     /// At a constructed point on the chain: a vertex, a datum point, or a
     /// point at a distance along an edge.
@@ -116,6 +129,7 @@ pub enum StationAt {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum Along {
     /// The whole chain of the set.
     Chain {},
@@ -128,6 +142,7 @@ pub enum Along {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Fillet {
     /// The sets, each with its own size and profile.
     pub sets: Vec<FilletSet>,
@@ -146,6 +161,7 @@ pub struct Fillet {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum FilletSet {
     /// Rounds the edges the selection reaches, in source order.
     Edges {
@@ -210,6 +226,7 @@ pub enum FilletSet {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct FaceSide {
     /// The faces.
     pub faces: SetSelection,
@@ -226,6 +243,7 @@ pub struct FaceSide {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum RoundSide {
     /// The source computes the side from the center faces.
     Automatic {},
@@ -237,6 +255,7 @@ pub enum RoundSide {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct FilletSection {
     /// The size.
     #[serde(
@@ -271,6 +290,7 @@ pub struct FilletSection {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum FilletSize {
     /// A constant rolling-ball radius.
     Radius(Dimension<PositiveLength>),
@@ -281,9 +301,19 @@ pub enum FilletSize {
     /// and on the first face set for a face set.
     Offsets {
         /// The setback on the first support.
-        first: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_first"
+        )]
+        first: Option<Dimension<PositiveLength>>,
         /// The setback on the second support.
-        second: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_second"
+        )]
+        second: Option<Dimension<PositiveLength>>,
     },
     /// A radius by stations along the set's chain.
     Variable(Stations<NonNegativeLength>),
@@ -307,6 +337,7 @@ pub enum FilletSize {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum FilletProfile {
     /// A circular section.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -336,6 +367,7 @@ pub enum FilletProfile {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum ConicShape {
     /// The conic ratio, with the width from the set's size.
     Rho {
@@ -350,14 +382,29 @@ pub enum ConicShape {
     /// The boundary from the set's size, and the center distance.
     BoundaryAndCenter {
         /// The center distance.
-        center: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_center"
+        )]
+        center: Option<Dimension<PositiveLength>>,
     },
     /// The center distance and the conic ratio, which fix the width.
     CenterAndRho {
         /// The center distance.
-        center: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_center"
+        )]
+        center: Option<Dimension<PositiveLength>>,
         /// The conic ratio.
-        rho: Dimension<Fraction>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_rho"
+        )]
+        rho: Option<Dimension<Fraction>>,
     },
     /// The radius at the shoulder point of a symmetric fillet.
     ShoulderRadius(Dimension<PositiveLength>),
@@ -369,6 +416,7 @@ pub enum ConicShape {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Chamfer {
     /// The sets.
     pub sets: Vec<ChamferSet>,
@@ -387,6 +435,7 @@ pub struct Chamfer {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct ChamferSet {
     /// The edges.
     pub edges: SetSelection,
@@ -430,39 +479,80 @@ pub struct ChamferSet {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum ChamferSize {
     /// An equal setback on both faces.
     Distance(Dimension<PositiveLength>),
     /// A setback on each face.
     Distances {
         /// The setback on the reference side.
-        first: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_first"
+        )]
+        first: Option<Dimension<PositiveLength>>,
         /// The setback on the other side.
-        second: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_second"
+        )]
+        second: Option<Dimension<PositiveLength>>,
     },
     /// A setback on the reference side and the angle from the reference
     /// face.
     DistanceAngle {
         /// The setback on the reference side.
-        distance: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_distance"
+        )]
+        distance: Option<Dimension<PositiveLength>>,
         /// The angle from the reference face.
-        angle: Dimension<InteriorAngle>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_angle"
+        )]
+        angle: Option<Dimension<InteriorAngle>>,
     },
     /// The chamfer face's width across the edge and its angle from the
     /// reference face.
     WidthAngle {
         /// The width of the chamfer face across the edge.
-        width: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_width"
+        )]
+        width: Option<Dimension<PositiveLength>>,
         /// The angle from the reference face.
-        angle: Dimension<InteriorAngle>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_angle"
+        )]
+        angle: Option<Dimension<InteriorAngle>>,
     },
     /// The distance from the edge where the two faces meet to the chamfer
     /// face, and the angle from the reference face.
     HeightAngle {
         /// The distance from the edge to the chamfer face.
-        height: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_height"
+        )]
+        height: Option<Dimension<PositiveLength>>,
         /// The angle from the reference face.
-        angle: Dimension<InteriorAngle>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_angle"
+        )]
+        angle: Option<Dimension<InteriorAngle>>,
     },
     /// Cuts one vertex where three edges of one convexity meet by the plane
     /// through the three points at its distances from the vertex along those
@@ -482,6 +572,7 @@ pub enum ChamferSize {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum ChamferMeasure {
     /// The distances run along the faces.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -497,6 +588,7 @@ pub enum ChamferMeasure {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct BlendControls {
     /// The feature's choice of how blends meet at a vertex.
     #[serde(
@@ -552,6 +644,7 @@ pub struct BlendControls {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum CornerStyle {
     /// A rolling-ball corner.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -567,6 +660,7 @@ pub enum CornerStyle {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Corner {
     /// The vertex.
     pub vertex: SetSelection,
@@ -590,6 +684,7 @@ pub struct Corner {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum Setbacks {
     /// One distance for every edge at the vertex.
     Uniform(Dimension<NonNegativeLength>),
@@ -601,11 +696,17 @@ pub enum Setbacks {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct EdgeSetback {
     /// The edge.
     pub edge: SetSelection,
     /// The distance from the vertex along the edge.
-    pub distance: Dimension<NonNegativeLength>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_distance"
+    )]
+    pub distance: Option<Dimension<NonNegativeLength>>,
 }
 
 /// Stops a blend at an element or at a point on the chain. The blend keeps
@@ -613,6 +714,7 @@ pub struct EdgeSetback {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct BlendLimit {
     /// Where the blend stops.
     pub at: LimitAt,
@@ -629,6 +731,7 @@ pub struct BlendLimit {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum LimitAt {
     /// At an element: a plane, face, surface, or curve.
     Element(SetSelection),
@@ -640,6 +743,7 @@ pub enum LimitAt {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Transition {
     /// The indices of the sets that meet.
     #[serde(with = "cadmpeg_core::distinct_keys::set")]
@@ -674,6 +778,7 @@ pub struct Transition {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum TransitionKind {
     /// Carries the round through the junction as one rolling round and adds
     /// no surface of another kind: where the two listed pieces' ends do not
@@ -705,7 +810,7 @@ pub enum TransitionKind {
         )]
         radius: Option<Dimension<PositiveLength>>,
         /// The transition distances along the edges.
-        lengths: Vec<Dimension<NonNegativeLength>>,
+        lengths: Vec<Option<Dimension<NonNegativeLength>>>,
     },
     /// A ball of radius r stays tangent to the listed pieces and to the faces
     /// in `against`, inside every listed piece and outside only a piece in
@@ -783,6 +888,7 @@ pub enum TransitionKind {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum Overflow {
     /// The source's default.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -801,6 +907,7 @@ pub enum Overflow {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct ShellFeature {
     /// The bodies to shell, where the source names them.
     #[serde(
@@ -851,17 +958,24 @@ pub struct ShellFeature {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct FaceThickness {
     /// The faces.
     pub faces: SetSelection,
     /// Their thickness.
-    pub thickness: Dimension<PositiveLength>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_thickness"
+    )]
+    pub thickness: Option<Dimension<PositiveLength>>,
 }
 
 /// Which offset faces trim each other where their offsets meet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum FaceMeeting {
     /// Each offset face is intersected with its neighbours only. This gives
     /// the result of `All` wherever no faces that are not adjacent meet, and
@@ -877,6 +991,7 @@ pub enum FaceMeeting {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Thicken {
     /// The faces.
     pub faces: SetSelection,
@@ -908,6 +1023,7 @@ pub struct Thicken {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Offset {
     /// The face sets, each with its distance.
     pub sets: Vec<OffsetSet>,
@@ -940,6 +1056,7 @@ pub struct Offset {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct OffsetSet {
     /// The faces.
     pub faces: SetSelection,
@@ -957,6 +1074,7 @@ pub struct OffsetSet {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum OffsetResult {
     /// Changes the faces in place.
     Move {},
@@ -969,6 +1087,7 @@ pub enum OffsetResult {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Draft {
     /// The sets, each with its angle.
     pub sets: Vec<DraftSet>,
@@ -1018,6 +1137,7 @@ pub struct Draft {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct DraftSet {
     /// The drafted faces. `None` where the source drafts the faces adjacent
     /// to the `fixed` edges without stating them.
@@ -1052,6 +1172,7 @@ pub struct DraftSet {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum DraftAngle {
     /// One angle.
     One(Dimension<SlopeAngle>),
@@ -1059,9 +1180,19 @@ pub enum DraftAngle {
     /// direction points to by `first`, and on the other side by `second`.
     Two {
         /// The angle on the side the pull direction points to.
-        first: Dimension<SlopeAngle>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_first"
+        )]
+        first: Option<Dimension<SlopeAngle>>,
         /// The angle on the other side.
-        second: Dimension<SlopeAngle>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_second"
+        )]
+        second: Option<Dimension<SlopeAngle>>,
     },
     /// One angle on both sides.
     Symmetric(Dimension<SlopeAngle>),
@@ -1075,6 +1206,7 @@ pub enum DraftAngle {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum StepFaces {
     /// Steps generated as the tapered faces are.
     Tapered,
@@ -1086,6 +1218,7 @@ pub enum StepFaces {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Hole {
     /// The positions.
     pub positions: HolePositions,
@@ -1154,6 +1287,7 @@ pub struct Hole {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct SeriesStage {
     /// The parts the stage names, each a participant of the assembly
     /// feature.
@@ -1171,6 +1305,7 @@ pub struct SeriesStage {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum StageHole {
     /// The stage's own hole, which the assembly feature cuts in each picked
     /// part.
@@ -1214,6 +1349,7 @@ pub enum StageHole {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum HolePositions {
     /// Picked sketch points, vertices, or datum points, or a whole sketch
     /// whose points are positions.
@@ -1238,6 +1374,7 @@ pub enum HolePositions {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum CenterSource {
     /// Sketch points.
     Points,
@@ -1251,6 +1388,7 @@ pub enum CenterSource {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum HoleShape {
     /// A bore, from entry to bottom.
     Bore(Bore),
@@ -1263,7 +1401,12 @@ pub enum HoleShape {
         /// The section.
         bore: Bore,
         /// The slot's length, read by `measure`.
-        length: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_length"
+        )]
+        length: Option<Dimension<PositiveLength>>,
         /// How `length` is read.
         #[serde(
             default,
@@ -1280,6 +1423,7 @@ pub enum HoleShape {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum SlotLength {
     /// The end-arc centres lie `length` apart.
     CenterToCenter,
@@ -1291,6 +1435,7 @@ pub enum SlotLength {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Bore {
     /// The bore diameter.
     #[serde(
@@ -1352,6 +1497,7 @@ pub struct Bore {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum HoleHead {
     /// No recess.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -1427,6 +1573,7 @@ pub enum HoleHead {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Cone {
     /// The diameter.
     #[serde(
@@ -1460,6 +1607,7 @@ pub struct Cone {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum HoleBottom {
     /// A flat bottom.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -1493,6 +1641,7 @@ pub enum HoleBottom {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum DepthTo {
     /// To the shoulder.
     Shoulder,
@@ -1505,6 +1654,7 @@ pub enum DepthTo {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct StandardSize {
     /// The standard.
     pub standard: NonBlankString,
@@ -1537,6 +1687,7 @@ pub struct StandardSize {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Thread {
     /// The cylindrical face.
     pub face: SetSelection,
@@ -1562,6 +1713,7 @@ pub struct Thread {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct ThreadSpec {
     /// The standard, the size designation, and the tolerance class.
     #[serde(
@@ -1631,6 +1783,7 @@ pub struct ThreadSpec {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum ThreadLength {
     /// Over the whole face or hole depth.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -1660,6 +1813,7 @@ pub enum ThreadLength {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Emboss {
     /// The profile.
     pub profile: ProfileRef,
@@ -1711,6 +1865,7 @@ pub struct Emboss {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum EmbossEffect {
     /// Raises the profile.
     Emboss {
@@ -1748,6 +1903,7 @@ pub enum EmbossEffect {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum EmbossMapping {
     /// Maps the profile onto the face by arc length.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -1763,6 +1919,7 @@ pub enum EmbossMapping {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Dome {
     /// The faces.
     pub faces: SetSelection,
@@ -1817,6 +1974,7 @@ pub struct Dome {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum DomeShape {
     /// The cap rises normal to a polygonal face's edges.
     Default,
@@ -1832,6 +1990,7 @@ pub enum DomeShape {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Decal {
     /// The image.
     pub image: AssetId,
@@ -1876,6 +2035,7 @@ pub struct Decal {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct DecalPlacement {
     /// The image frame: its origin at the image's centre on the faces, its x
     /// axis along the image's width, from left to right, its y axis along
@@ -1883,12 +2043,27 @@ pub struct DecalPlacement {
     /// faces' outward normal at the origin.
     pub frame: Construction<kinds::Frame>,
     /// The image's width on the faces.
-    pub width: Dimension<PositiveLength>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_width"
+    )]
+    pub width: Option<Dimension<PositiveLength>>,
     /// The image's height on the faces.
-    pub height: Dimension<PositiveLength>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_height"
+    )]
+    pub height: Option<Dimension<PositiveLength>>,
     /// Whether the image is reflected across its height axis, so that its
     /// width runs against x.
-    pub mirrored: bool,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_mirrored"
+    )]
+    pub mirrored: Option<bool>,
 }
 
 /// Reads a stated `centers` set, refusing `null`, a repeated member, and
@@ -1907,7 +2082,7 @@ struct CenterSet(#[serde(with = "cadmpeg_core::distinct_keys::set")] BTreeSet<Ce
 cadmpeg_core::named_optional_field!(deserialize_center_set, CenterSet, "centers");
 
 cadmpeg_core::named_optional_field!(deserialize_against, SetSelection, "against");
-cadmpeg_core::named_optional_field!(deserialize_angle, Dimension<InteriorAngle>, "angle");
+cadmpeg_core::named_optional_field!(deserialize_angle<T>, T, "angle");
 cadmpeg_core::named_optional_field!(deserialize_at, SetSelection, "at");
 cadmpeg_core::named_optional_field!(deserialize_bodies, SetSelection, "bodies");
 cadmpeg_core::named_optional_field!(deserialize_boolean, Boolean, "boolean");
@@ -1928,7 +2103,7 @@ cadmpeg_core::named_optional_field!(
     Construction<kinds::Direction>,
     "direction"
 );
-cadmpeg_core::named_optional_field!(deserialize_distance, Dimension<Length>, "distance");
+cadmpeg_core::named_optional_field!(deserialize_distance<T>, T, "distance");
 cadmpeg_core::named_optional_field!(deserialize_dome_shape, DomeShape, "shape");
 cadmpeg_core::named_optional_field!(deserialize_draft_angle, DraftAngle, "angle");
 cadmpeg_core::named_optional_field!(deserialize_extent, Limit<Length>, "extent");
@@ -1942,13 +2117,13 @@ cadmpeg_core::named_optional_field!(deserialize_fixed, SetSelection, "fixed");
 cadmpeg_core::named_optional_field!(deserialize_flip, Dimension<bool>, "flip");
 cadmpeg_core::named_optional_field!(deserialize_hand, Hand, "hand");
 cadmpeg_core::named_optional_field!(deserialize_head, HoleHead, "head");
-cadmpeg_core::named_optional_field!(deserialize_height, Dimension<NonNegativeLength>, "height");
+cadmpeg_core::named_optional_field!(deserialize_height<T>, T, "height");
 cadmpeg_core::named_optional_field!(deserialize_hold, SetSelection, "hold");
 cadmpeg_core::named_optional_field!(deserialize_join, OffsetJoin, "join");
 cadmpeg_core::named_optional_field!(deserialize_keep, SetSelection, "keep");
 cadmpeg_core::named_optional_field!(deserialize_keep_features, Dimension<bool>, "keep_features");
 cadmpeg_core::named_optional_field!(deserialize_law, Interpolation, "law");
-cadmpeg_core::named_optional_field!(deserialize_length, ThreadLength, "length");
+cadmpeg_core::named_optional_field!(deserialize_length<T>, T, "length");
 cadmpeg_core::named_optional_field!(
     deserialize_major_diameter,
     Dimension<PositiveLength>,
@@ -1982,7 +2157,7 @@ cadmpeg_core::named_optional_field!(deserialize_pull, Construction<kinds::Direct
 cadmpeg_core::named_optional_field!(deserialize_radius, Dimension<PositiveLength>, "radius");
 cadmpeg_core::named_optional_field!(deserialize_reference, SetSelection, "reference");
 cadmpeg_core::named_optional_field!(deserialize_reversed, Dimension<bool>, "reversed");
-cadmpeg_core::named_optional_field!(deserialize_rho, Dimension<Fraction>, "rho");
+cadmpeg_core::named_optional_field!(deserialize_rho<T>, T, "rho");
 cadmpeg_core::named_optional_field!(deserialize_round_corners, Dimension<bool>, "round_corners");
 cadmpeg_core::named_optional_field!(deserialize_setbacks, Setbacks, "setbacks");
 cadmpeg_core::named_optional_field!(deserialize_shape_factor, Dimension<Fraction>, "shape");
@@ -2000,8 +2175,15 @@ cadmpeg_core::named_optional_field!(deserialize_start, SetSelection, "start");
 cadmpeg_core::named_optional_field!(deserialize_steps, StepFaces, "steps");
 cadmpeg_core::named_optional_field!(deserialize_taper, Dimension<SlopeAngle>, "taper");
 cadmpeg_core::named_optional_field!(deserialize_targets, Targets, "targets");
-cadmpeg_core::named_optional_field!(deserialize_thickness, Thickness, "thickness");
+cadmpeg_core::named_optional_field!(deserialize_thickness<T>, T, "thickness");
 cadmpeg_core::named_optional_field!(deserialize_thread, ThreadSpec, "thread");
 cadmpeg_core::named_optional_field!(deserialize_transition_kind, TransitionKind, "kind");
 cadmpeg_core::named_optional_field!(deserialize_trim, Dimension<bool>, "trim");
 cadmpeg_core::named_optional_field!(deserialize_weight, Dimension<PositiveReal>, "weight");
+cadmpeg_core::named_optional_field!(deserialize_value<T>, T, "value");
+cadmpeg_core::named_optional_field!(deserialize_fraction<T>, T, "fraction");
+cadmpeg_core::named_optional_field!(deserialize_first<T>, T, "first");
+cadmpeg_core::named_optional_field!(deserialize_second<T>, T, "second");
+cadmpeg_core::named_optional_field!(deserialize_center<T>, T, "center");
+cadmpeg_core::named_optional_field!(deserialize_width<T>, T, "width");
+cadmpeg_core::named_optional_field!(deserialize_mirrored<T>, T, "mirrored");

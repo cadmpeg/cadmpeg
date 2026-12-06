@@ -6,9 +6,10 @@
 use schemars::{JsonSchema, SchemaGenerator};
 
 mod design;
-mod features;
 mod json_schema;
+mod members;
 mod ops;
+mod process;
 mod root;
 
 pub(crate) fn generates<T: JsonSchema>(generator: &mut SchemaGenerator) {

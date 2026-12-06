@@ -5,7 +5,11 @@ use cadmpeg_test_support::EditableDecodeResult;
 
 use super::fixtures::{anonymous_major, plane};
 use super::{assert_valid, decode};
+use cadmpeg_ir::design::options::NativeOption;
+use cadmpeg_ir::pmi::{PmiDimensionKind, PmiQuantity, PmiValue};
+
 use crate::chunks::{ArchiveVersion, TCODE_CRC};
+use crate::test_support::length_option;
 use crate::test_support::test_archive as support;
 use crate::wire::Uuid;
 
@@ -111,17 +115,19 @@ fn current_v5_angular_dimension_extension_reaches_dimension_semantics() {
         std::slice::from_ref(&record),
     ));
 
-    assert_eq!(result.ir().model.semantic_annotations.len(), 1);
-    let annotation = &result.ir().model.semantic_annotations[0];
+    let (_, dimension) = crate::test_support::dimension(result.ir());
+    assert_eq!(dimension.dimension, PmiDimensionKind::Angular);
     assert_eq!(
-        annotation.runtime_type.as_deref(),
-        Some("angular_dimension")
+        dimension.literal_nominal(),
+        PmiValue::new(EXPECTED_ANGLE, PmiQuantity::Angle)
     );
-    assert_eq!(annotation.parameters["first_extension_offset"], "2.5");
-    assert_eq!(annotation.parameters["second_extension_offset"], "4");
+    let (shown, _) = crate::test_support::presentation(result.ir());
     assert_eq!(
-        annotation.value.map(cadmpeg_ir::scalar::FiniteReal::get),
-        Some(EXPECTED_ANGLE)
+        shown.native_options.get("rhino:extension_offsets"),
+        Some(&NativeOption::List(vec![
+            length_option(2.5),
+            length_option(4.0)
+        ]))
     );
     assert_object_record(&result, &record);
     assert_valid(&result);
@@ -138,7 +144,7 @@ fn future_v5_angular_dimension_extension_keeps_record_and_drops_dimension() {
         std::slice::from_ref(&record),
     ));
 
-    assert!(result.ir().model.semantic_annotations.is_empty());
+    assert!(result.ir().model.pmi.is_empty());
     assert_object_record(&result, &record);
     assert!(result.report().losses.iter().any(|loss| {
         loss.message.contains("dimension extension retained")
@@ -158,7 +164,7 @@ fn malformed_v5_angular_dimension_extension_keeps_record_and_drops_dimension() {
         std::slice::from_ref(&record),
     ));
 
-    assert!(result.ir().model.semantic_annotations.is_empty());
+    assert!(result.ir().model.pmi.is_empty());
     assert_object_record(&result, &record);
     assert!(result.report().losses.iter().any(|loss| {
         loss.message.contains("dimension extension retained")

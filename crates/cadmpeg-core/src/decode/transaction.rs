@@ -80,6 +80,7 @@ pub(super) fn record(events: &mut Vec<Event>, event: Event) {
             batch.depth = depth;
             batch.minimum = batch.minimum.min(depth);
         }),
+        Event::Batch(next) => batch.then(next).map(|joined| batch = joined),
         _ => {
             events.push(event);
             return;
@@ -95,6 +96,23 @@ pub(super) fn record(events: &mut Vec<Event>, event: Event) {
 }
 
 impl Charges {
+    /// The charges of `self` followed by those of `next`, or `None` on
+    /// overflow. Replay accepts the result exactly when it accepts `self` and
+    /// then `next`: the counters only grow and keep the same limits between
+    /// two adjacent groups, and the depth bounds are taken over both groups.
+    fn then(self, next: Self) -> Option<Self> {
+        let mut amounts = self.amounts;
+        for (total, amount) in amounts.iter_mut().zip(next.amounts) {
+            *total = total.checked_add(amount)?;
+        }
+        Some(Self {
+            amounts,
+            depth: self.depth.checked_add(next.depth)?,
+            peak: self.peak.max(self.depth.checked_add(next.peak)?),
+            minimum: self.minimum.min(self.depth.checked_add(next.minimum)?),
+        })
+    }
+
     fn replay(self, candidate: &DecodeContext<'_>) -> bool {
         let initial = candidate.budget.state().depth;
         let minimum = i128::from(initial) + self.minimum;
@@ -157,7 +175,9 @@ impl TraceCapture<'_> {
     fn finish(mut self, refused: bool) -> DecodeTrace {
         let events = self.slot.borrow_mut().take().unwrap_or_default();
         if let Some(outer) = &mut self.outer {
-            outer.extend_from_slice(&events);
+            for &event in &events {
+                record(outer, event);
+            }
         }
         DecodeTrace::new(events, refused)
     }
@@ -167,7 +187,9 @@ impl Drop for TraceCapture<'_> {
     fn drop(&mut self) {
         let mut slot = self.slot.borrow_mut();
         if let (Some(outer), Some(events)) = (&mut self.outer, slot.take()) {
-            outer.extend(events);
+            for event in events {
+                record(outer, event);
+            }
         }
         *slot = self.outer.take();
     }
@@ -405,14 +427,19 @@ impl DecodeContext<'_> {
             return false;
         }
         if let Some(events) = self.budget.trace.borrow_mut().as_mut() {
-            events.extend(trace.events.iter().map(|event| match *event {
-                Event::Space(expected) => {
-                    let mut space = SpaceId::from_index(expected + 1);
-                    spaces.rebind(&mut space);
-                    Event::Space(space.index() - 1)
-                }
-                event => event,
-            }));
+            for &event in &trace.events {
+                record(
+                    events,
+                    match event {
+                        Event::Space(expected) => {
+                            let mut space = SpaceId::from_index(expected + 1);
+                            spaces.rebind(&mut space);
+                            Event::Space(space.index() - 1)
+                        }
+                        event => event,
+                    },
+                );
+            }
         }
         self.budget.restore(&candidate.budget.state());
         self.derived_spaces.set(candidate.derived_spaces.get());

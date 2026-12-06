@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+use crate::feature::node::Nodes;
 use crate::feature::tests::{reference_list, test_feature, test_label, test_property};
 use std::collections::HashMap;
 
@@ -177,31 +178,15 @@ fn delete_face_refusals_name_the_failing_slot() {
     assert_eq!(read(&source(), &ok, &foreign), NativeReason::Selection);
 }
 
-fn placed(source: &PmDcFeature) -> Vec<cadmpeg_ir::features::Feature> {
-    use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-    use cadmpeg_ir::features::{Feature, FeatureContent, FeatureId, NativeFeatureKind};
-    vec![Feature {
-        id: FeatureId::compose(
-            &cadmpeg_ir::identity_namespace!("inventor", "design", "feature"),
-            cadmpeg_ir::identity_key!("generated"),
+fn placed(source: &PmDcFeature) -> Nodes<'static> {
+    crate::test_support::records::read(vec![(
+        crate::test_support::records::feature(
+            "inventor:design:feature#generated",
+            &source.id(),
+            "DeleteFace",
         ),
-        ordinal: 0,
-        name: None,
-        suppressed: None,
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: std::collections::BTreeMap::default(),
-        source_tag: None,
-        source_text: None,
-        source_content: FeatureContent::default(),
-        evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-            FeatureOperation::Native {
-                kind: NativeFeatureKind::DeleteFace,
-                parameters: std::collections::BTreeMap::default(),
-            },
-        )),
-        native_ref: Some(source.id()),
-        product_definition: None,
-    }]
+        None,
+    )])
 }
 
 fn inventory(source: PmDcFeature, class: ClassId, pair: (bool, bool)) -> FeatureInventory {
@@ -224,10 +209,10 @@ fn inventory(source: PmDcFeature, class: ClassId, pair: (bool, bool)) -> Feature
 #[test]
 fn a_refused_record_that_stays_native_emits_the_pinned_loss() {
     let source = source();
-    let features = placed(&source);
+    let nodes = placed(&source);
     let inventory = inventory(source, CLASS_ID, (false, true));
-    assert!(native_losses(&inventory, &[]).is_empty());
-    let losses = native_losses(&inventory, &features);
+    assert!(native_losses(&inventory, Nodes::EMPTY).is_empty());
+    let losses = native_losses(&inventory, nodes);
     assert_eq!(losses.len(), 1);
     assert_eq!(
         losses[0].code.local_code(),
@@ -244,12 +229,12 @@ fn a_refused_record_that_stays_native_emits_the_pinned_loss() {
 #[test]
 fn the_native_loss_uses_the_label_class_and_record_owner() {
     let source = source();
-    let features = placed(&source);
+    let nodes = placed(&source);
     let mut inventory = inventory(source, CLASS_ID, (false, true));
     inventory.labels = vec![test_label(1, 1, CLASS_ID, &[])];
-    assert!(native_losses(&inventory, &features).is_empty());
+    assert!(native_losses(&inventory, nodes).is_empty());
     inventory.labels = vec![test_label(0, 1, super::super::THREAD_CLASS_ID, &[])];
-    assert!(native_losses(&inventory, &features).is_empty());
+    assert!(native_losses(&inventory, nodes).is_empty());
     inventory.labels = vec![test_label(0, 1, CLASS_ID, &[])];
-    assert_eq!(native_losses(&inventory, &features).len(), 1);
+    assert_eq!(native_losses(&inventory, nodes).len(), 1);
 }

@@ -45,7 +45,6 @@ use crate::native::owner_numeric_tail::CatiaOwnerNumericTail;
 use crate::test_support::test_e5::{append_e5_record, e5_d8_rolling_ball_stream, e5_torus_stream};
 use cadmpeg_ir::document::CadIr;
 
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -66,6 +65,7 @@ use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::topology::Face;
 use cadmpeg_ir::topology::Point;
 use cadmpeg_ir::topology::Sense;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::AnnotationBuilder;
 use std::collections::BTreeMap;
 use std::collections::HashMap;
@@ -450,13 +450,13 @@ fn standard_circle_endpoint_domain_uses_the_explicit_curve_carrier() {
     let points = [
         Point::new(
             PointId::mint("catia:test:point#on".to_string()).expect("identity grammar"),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(3.0, 4.0, 7.0))
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(3.0, 4.0, 7.0))
                 .expect("a finite position is a point"),
             None,
         ),
         Point::new(
             PointId::mint("catia:test:point#off".to_string()).expect("identity grammar"),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(3.0, 4.01, 7.0))
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(3.0, 4.01, 7.0))
                 .expect("a finite position is a point"),
             None,
         ),
@@ -477,14 +477,14 @@ fn standard_circle_endpoint_domain_requires_both_face_carriers() {
     let points = [
         Point::new(
             PointId::mint("catia:test:point#incident".to_string()).expect("identity grammar"),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(3.0, 4.0, 0.0))
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(3.0, 4.0, 0.0))
                 .expect("a finite position is a point"),
             None,
         ),
         Point::new(
             PointId::mint("catia:test:point#other-occurrence".to_string())
                 .expect("identity grammar"),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(3.0, -4.0, 0.0))
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(3.0, -4.0, 0.0))
                 .expect("a finite position is a point"),
             None,
         ),
@@ -520,14 +520,14 @@ fn standard_circle_endpoint_domain_requires_both_trimmed_face_bounds() {
     let points = [
         Point::new(
             PointId::mint("catia:test:point#incident".to_string()).expect("identity grammar"),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(3.0, 4.0, 0.0))
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(3.0, 4.0, 0.0))
                 .expect("a finite position is a point"),
             None,
         ),
         Point::new(
             PointId::mint("catia:test:point#other-occurrence".to_string())
                 .expect("identity grammar"),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(3.0, -4.0, 0.0))
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(3.0, -4.0, 0.0))
                 .expect("a finite position is a point"),
             None,
         ),
@@ -626,13 +626,13 @@ fn native_identity_locus_binds_only_one_coordinate_row_within_tolerance() {
     let points = [
         Point::new(
             PointId::mint("catia:test:point#a".to_string()).expect("identity grammar"),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
                 .expect("a finite position is a point"),
             None,
         ),
         Point::new(
             PointId::mint("catia:test:point#b".to_string()).expect("identity grammar"),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(1.01, 0.0, 0.0))
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.01, 0.0, 0.0))
                 .expect("a finite position is a point"),
             None,
         ),
@@ -958,13 +958,13 @@ fn cached_face_point_membership_matches_the_source_predicate() {
     ir.geometry.points.extend([
         Point::new(
             PointId::mint("catia:test:point#point-0").expect("identity grammar"),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(1.0, 2.0, 0.0))
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 0.0))
                 .expect("a finite position is a point"),
             None,
         ),
         Point::new(
             PointId::mint("catia:test:point#point-1").expect("identity grammar"),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(1.0, 2.0, 1.0))
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 1.0))
                 .expect("a finite position is a point"),
             None,
         ),
@@ -981,7 +981,6 @@ fn cached_face_point_membership_matches_the_source_predicate() {
             .expect("valid PlaneSurface fixture"),
         )),
         source_object: None,
-        native_ref: None,
     });
     let bindings = [(surface_id.clone(), false, 0)];
     let surface_indices = HashMap::from([(surface_id, 0)]);
@@ -1068,7 +1067,6 @@ fn point_face_membership_matches_a_dense_face_point_table() {
             id: id.clone(),
             geometry,
             source_object: None,
-            native_ref: None,
         });
     }
     let surface_indices = surface_ids
@@ -1228,13 +1226,13 @@ fn standard_emission_reverses_face_pcurve_range() {
         ir.geometry.points.extend([
             Point::new(
                 PointId::mint("catia:test:point#point-0").expect("identity grammar"),
-                cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+                cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                     .expect("a finite position is a point"),
                 None,
             ),
             Point::new(
                 PointId::mint("catia:test:point#point-1").expect("identity grammar"),
-                cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
+                cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
                     .expect("a finite position is a point"),
                 None,
             ),
@@ -1250,7 +1248,6 @@ fn standard_emission_reverses_face_pcurve_range() {
                 .expect("valid PlaneSurface fixture"),
             )),
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.faces.push(Face {
             id: FaceId::mint("catia:standard:face#0").expect("identity grammar"),
@@ -1261,7 +1258,6 @@ fn standard_emission_reverses_face_pcurve_range() {
             name: None,
             color: None,
             tolerance: None,
-            native_ref: None,
         });
         let bindings = [(
             SurfaceId::mint("catia:test:surface#surface-0").expect("identity grammar"),
@@ -1400,7 +1396,6 @@ fn standard_planar_solid_emission_preserves_native_face_sense() {
             .expect("fixture plane"),
         )),
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.bodies.push(Body {
         id: BodyId::mint("catia:test:body#0").expect("fixture body id"),
@@ -1409,7 +1404,6 @@ fn standard_planar_solid_emission_preserves_native_face_sense() {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
     ir.geometry.faces.push(Face {
@@ -1421,7 +1415,6 @@ fn standard_planar_solid_emission_preserves_native_face_sense() {
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     });
     let edge_vertices = [[0, 1], [1, 2], [2, 0]];
     let supports = [1, 2, 3].map(|tag| StandardCurveSupport {
@@ -1712,7 +1705,6 @@ fn a5_owner_binding_binds_no_surface_without_face_bounds() {
         id: surface_id.clone(),
         geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.faces.push(Face {
         id: FaceId::mint("catia:standard:face#0").expect("identity grammar"),
@@ -1723,7 +1715,6 @@ fn a5_owner_binding_binds_no_surface_without_face_bounds() {
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     });
     let source = StandardConsolidatedSource {
         data: &bytes,

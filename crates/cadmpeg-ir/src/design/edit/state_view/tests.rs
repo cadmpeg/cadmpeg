@@ -53,7 +53,6 @@ fn body(key: u32) -> Body {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
     }
 }
 
@@ -103,6 +102,7 @@ fn current_document() -> CadIr {
             native_ref: None,
         }],
         unproduced: BTreeSet::new(),
+        unstated: None,
     });
     ir
 }

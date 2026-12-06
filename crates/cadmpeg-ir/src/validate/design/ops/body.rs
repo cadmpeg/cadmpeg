@@ -10,6 +10,7 @@ use super::{assembly, error, Site};
 use crate::design::container::Container;
 use crate::design::dimension::Dimension;
 use crate::design::feature::{Feature, FeatureOperation, OperationFamily};
+use crate::design::ids::{FeatureId, ParameterId};
 use crate::design::names::InstanceIndex;
 use crate::design::ops::body::{
     Combine, DeleteFaces, Flex, Graft, InstanceChange, Kept, MoveFaces, Pattern, PatternInstances,
@@ -22,7 +23,6 @@ use crate::design::ops::shared::{
 };
 use crate::design::options::{BooleanOp, ProjectionDirection};
 use crate::design::selection::{OrderedSelection, PickDomain, PickTarget};
-use crate::features::{FeatureId, ParameterId};
 use crate::report::check::Finding;
 
 use super::super::records::{DesignRecords, MemberKey};
@@ -74,10 +74,10 @@ pub(super) fn check_spacing<Q>(
 fn spacing_count<Q>(spacing: &Spacing<Q>) -> Option<&Dimension<u32>> {
     match spacing {
         Spacing::Pitch { count, .. } | Spacing::Span { count, .. } | Spacing::Fit { count } => {
-            Some(count)
+            count.as_ref()
         }
         Spacing::UpTo {
-            fill: UpToFill::Count(count),
+            fill: Some(UpToFill::Count(count)),
             ..
         } => Some(count),
         _ => None,
@@ -290,7 +290,7 @@ fn check_member_containers(
     };
     if matches!(
         index.containers.get(container),
-        Some(Container::Ordered { .. })
+        Some(Container::Ordered { .. } | Container::Unstated { .. })
     ) {
         return;
     }
@@ -349,7 +349,7 @@ pub(super) fn check_generators(index: &DesignRecords<'_>, findings: &mut Vec<Fin
     }
 }
 
-/// Generated members exist and follow the generating
+/// Generated members exist, are not driven, and follow the generating
 /// feature contiguously in its container.
 fn check_generated_members(
     index: &DesignRecords<'_>,
@@ -359,15 +359,21 @@ fn check_generated_members(
     findings: &mut Vec<Finding>,
 ) {
     for &feature in listed {
-        if !index.features.contains_key(feature) {
-            error(
+        match index.features.get(feature) {
+            None => error(
                 findings,
                 site.entity,
                 crate::rule!(
                     "design.no-feature-design",
                     "{what} {feature} is no feature of the design"
                 ),
-            );
+            ),
+            Some(record) if record.driven_by.is_some() => error(
+                findings,
+                site.entity,
+                crate::rule!("design.driven", "{what} {feature} has driven_by"),
+            ),
+            Some(_) => {}
         }
     }
     let Some(container) = index.parents.get(&MemberKey::Feature(site.feature)) else {
@@ -580,7 +586,7 @@ pub(super) fn check_layout(
                     );
                 }
                 site.bound(findings, |values| {
-                    (values.get(&run.count)? == 0)
+                    (values.get(run.count.as_ref()?)? == 0)
                         .then(|| "a Dimensions run has a count of 0".to_owned())
                 });
                 check_increments(site, &run.increments, bound, findings);
@@ -640,7 +646,7 @@ pub(super) fn check_layout(
             let mut made: Option<u64> = Some(1);
             for (at, stage) in stages.iter().enumerate() {
                 if let CompositeStage::Scale(ScaleLayout {
-                    count: Dimension::Literal(count),
+                    count: Some(Dimension::Literal(count)),
                     ..
                 }) = stage
                 {
@@ -773,7 +779,8 @@ fn check_circular(
 
 fn check_scale(site: Site<'_, '_>, layout: &ScaleLayout, findings: &mut Vec<Finding>) {
     site.bound(findings, |values| {
-        (values.get(&layout.count)? < 2).then(|| "a Scale layout's count is below 2".to_owned())
+        (values.get(layout.count.as_ref()?)? < 2)
+            .then(|| "a Scale layout's count is below 2".to_owned())
     });
 }
 
@@ -798,7 +805,7 @@ fn instances(stage: &CompositeStage) -> Option<u64> {
             }
         }
         CompositeStage::Scale(ScaleLayout {
-            count: Dimension::Literal(count),
+            count: Some(Dimension::Literal(count)),
             ..
         }) => Some(u64::from(*count)),
         CompositeStage::Scale(_) | CompositeStage::Mirror(_) | CompositeStage::Native(_) => None,
@@ -955,6 +962,7 @@ fn check_follow(
             Some(
                 FeatureOperation::Unresolved {
                     family: OperationFamily::Pattern | OperationFamily::ComponentPattern,
+                    ..
                 }
                 | FeatureOperation::Native { .. },
             ) => return,
@@ -1049,7 +1057,7 @@ pub(super) fn check_combine(site: Site<'_, '_>, combine: &Combine, findings: &mu
             site.entity,
             crate::rule!(
                 "design.combine-op-sew-join-cut-intersect",
-                "Combine.op is Sew; it is Join, Cut, Intersect, Assemble, UnionTrim, or Compound"
+                "Combine.op is Sew; it is Join, Cut, Intersect, Assemble, Compound, or Native"
             ),
         );
     }
@@ -1084,7 +1092,7 @@ pub(super) fn check_combine(site: Site<'_, '_>, combine: &Combine, findings: &mu
     } else if !site.assembly
         && matches!(
             combine.op,
-            Some(BooleanOp::Cut | BooleanOp::Assemble | BooleanOp::UnionTrim | BooleanOp::Sew)
+            Some(BooleanOp::Cut | BooleanOp::Assemble | BooleanOp::Sew)
         )
     {
         error(
@@ -1302,7 +1310,8 @@ pub(super) fn check_transform_bodies(
     check_transformation(site, &transform.transformation, findings);
     if let Some(TransformMode::Copy { count, divisions }) = &transform.mode {
         site.bound(findings, |values| {
-            (values.get(count)? == 0).then(|| "Copy.count is 0; it is at least 1".to_owned())
+            (values.get(count.as_ref()?)? == 0)
+                .then(|| "Copy.count is 0; it is at least 1".to_owned())
         });
         if let Some(divisions) = divisions {
             site.bound(findings, |values| {
