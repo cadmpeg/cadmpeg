@@ -16427,6 +16427,38 @@ Spec §Assembly operands · layout: byte offsets · size: 59 B
 | 51 | 4 | `one` | `u32` | little | spec | the typed body-operand reference prefix has 59 bytes |
 | 55 | 4 | `asset_guid_length` | `u32` | little | spec | the typed body-operand reference prefix has 59 bytes |
 
+## `coil_matrix_boolean_section`
+
+Spec §3.1 · layout: byte offsets · size: 239 B
+
+Offsets are relative to the primary indexed scope header.
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 220 | 4 | `section_placement` | `u32` | little | spec | The matrix forms store the section position |
+| 235 | 4 | `section_shape` | `u32` | little | spec | The section-shape word is 15 bytes after the position word |
+
+Unstated regions:
+
+- `0..220` (220 B): The scope prologue and matrix precede the section fields.
+- `224..235` (11 B): The section fields have eleven intervening bytes.
+
+## `coil_matrix_new_body_section`
+
+Spec §3.1 · layout: byte offsets · size: 235 B
+
+Offsets are relative to the primary indexed scope header.
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 216 | 4 | `section_placement` | `u32` | little | spec | The matrix forms store the section position |
+| 231 | 4 | `section_shape` | `u32` | little | spec | The section-shape word is 15 bytes after the position word |
+
+Unstated regions:
+
+- `0..216` (216 B): The scope prologue and matrix precede the section fields.
+- `220..231` (11 B): The section fields have eleven intervening bytes.
+
 ## Not tabulated
 
 | Area | Spec | Reason |

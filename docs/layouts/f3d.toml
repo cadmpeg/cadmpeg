@@ -57405,3 +57405,67 @@ offset = 55
 type = "u32"
 source = "spec"
 anchor = "the typed body-operand reference prefix has 59 bytes"
+
+[[record]]
+name = "coil_matrix_boolean_section"
+kind = "byte"
+section = "3.1"
+anchor = "The matrix forms store the section position"
+size = 239
+note = "Offsets are relative to the primary indexed scope header."
+
+[[record.gap]]
+offset = 0
+size = 220
+note = "The scope prologue and matrix precede the section fields."
+
+[[record.field]]
+name = "section_placement"
+offset = 220
+type = "u32"
+source = "spec"
+anchor = "The matrix forms store the section position"
+
+[[record.gap]]
+offset = 224
+size = 11
+note = "The section fields have eleven intervening bytes."
+
+[[record.field]]
+name = "section_shape"
+offset = 235
+type = "u32"
+source = "spec"
+anchor = "The section-shape word is 15 bytes after the position word"
+
+[[record]]
+name = "coil_matrix_new_body_section"
+kind = "byte"
+section = "3.1"
+anchor = "The matrix forms store the section position"
+size = 235
+note = "Offsets are relative to the primary indexed scope header."
+
+[[record.gap]]
+offset = 0
+size = 216
+note = "The scope prologue and matrix precede the section fields."
+
+[[record.field]]
+name = "section_placement"
+offset = 216
+type = "u32"
+source = "spec"
+anchor = "The matrix forms store the section position"
+
+[[record.gap]]
+offset = 220
+size = 11
+note = "The section fields have eleven intervening bytes."
+
+[[record.field]]
+name = "section_shape"
+offset = 231
+type = "u32"
+source = "spec"
+anchor = "The section-shape word is 15 bytes after the position word"
