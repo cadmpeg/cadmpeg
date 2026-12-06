@@ -606,7 +606,9 @@ fn revolution_line_reference_inputs(
         })
     };
     let leading_values_are_zero = |frame: usize, scalar_count: usize| {
-        (0..scalar_count.saturating_sub(7)).all(|index| scalar(frame + index * 8) == Some(0.0))
+        (7..scalar_count)
+            .enumerate()
+            .all(|(index, _)| scalar(frame + index * 8) == Some(0.0))
     };
     let longest_terminated = |frame: usize, scalar_counts: &[usize]| {
         scalar_counts.iter().rev().find_map(|&scalar_count| {
