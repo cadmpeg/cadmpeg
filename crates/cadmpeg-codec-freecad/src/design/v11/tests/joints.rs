@@ -13,6 +13,8 @@ use super::{cadir_round_trip, decode, group_members};
 use crate::test_support::test_archive::{archive, assert_valid_document};
 use crate::FcstdCodec;
 
+const EPS_ANGLE_DEGREES: f64 = 1.0e-9;
+
 const ASSEMBLY: &str = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="9">
  <Object type="Assembly::AssemblyObject" name="Assembly" id="1"/>
@@ -218,8 +220,8 @@ fn an_assembly_joint_is_a_joint_feature_of_its_joint_group() {
         Some(Dimension::Literal(angle)) => angle.get().to_degrees(),
         other => panic!("{other:?}"),
     };
-    assert!((degrees(&bounds.min) + 30.0).abs() < 1e-9);
-    assert!((degrees(&bounds.max) - 45.0).abs() < 1e-9);
+    assert!((degrees(&bounds.min) + 30.0).abs() < EPS_ANGLE_DEGREES);
+    assert!((degrees(&bounds.max) - 45.0).abs() < EPS_ANGLE_DEGREES);
 
     // A connector picks its elements in the occurrence the sub-name names;
     // its offset is its step and its placement its resolved frame.
@@ -264,7 +266,7 @@ fn an_assembly_joint_is_a_joint_feature_of_its_joint_group() {
     else {
         panic!("{:?}", hinge.source_settings);
     };
-    assert!((angle.get().to_degrees() - 15.0).abs() < 1e-9);
+    assert!((angle.get().to_degrees() - 15.0).abs() < EPS_ANGLE_DEGREES);
     let Some(NativeOption::Length(Dimension::Literal(length))) =
         option(&hinge.source_settings, "LengthMin")
     else {
@@ -450,14 +452,14 @@ fn joint_values_follow_what_the_joint_type_uses() {
     let JointKind::Angle { angle, .. } = &turn.kind else {
         panic!("{:?}", turn.kind);
     };
-    assert!((degrees(angle) - 30.0).abs() < 1e-9);
+    assert!((degrees(angle) - 30.0).abs() < EPS_ANGLE_DEGREES);
     assert_eq!(turn.alignment, None);
     let Some(NativeOption::Angle(Dimension::Literal(signed))) =
         option(&turn.source_settings, "Angle")
     else {
         panic!("{:?}", turn.source_settings);
     };
-    assert!((signed.get().to_degrees() + 330.0).abs() < 1e-9);
+    assert!((signed.get().to_degrees() + 330.0).abs() < EPS_ANGLE_DEGREES);
     assert!(matches!(
         option(&turn.source_settings, "Distance"),
         Some(NativeOption::Length(Dimension::Literal(length))) if length.get() == 5.0
@@ -470,7 +472,7 @@ fn joint_values_follow_what_the_joint_type_uses() {
     let JointKind::Angle { angle, .. } = &old.kind else {
         panic!("{:?}", old.kind);
     };
-    assert!((degrees(angle) - 40.0).abs() < 1e-9);
+    assert!((degrees(angle) - 40.0).abs() < EPS_ANGLE_DEGREES);
     assert!(old.source_settings.is_empty(), "{:?}", old.source_settings);
 
     // FreeCAD solves a Distance joint between faces of no shape in its

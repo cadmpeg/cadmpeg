@@ -14,6 +14,8 @@ use crate::loss::FreecadLossCode;
 use crate::test_support::test_archive::{archive, assert_valid_document};
 use crate::FcstdCodec;
 
+const EPS_NEAR_VALUE: f64 = 1.0e-6;
+
 const CAM: [(&str, &[u8]); 2] = [
     (
         "1.0.2",
@@ -207,7 +209,10 @@ fn cell(address: &str) -> Value {
 
 fn near(value: &Value, expected: f64) {
     let value = value.as_f64().expect("number");
-    assert!((value - expected).abs() < 1e-6, "{value} {expected}");
+    assert!(
+        (value - expected).abs() < EPS_NEAR_VALUE,
+        "{value} {expected}"
+    );
 }
 
 /// The picked subelements of one geometry, by workpiece.
