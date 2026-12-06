@@ -233,6 +233,7 @@ pub(crate) enum RelationDecision {
         first: SketchEntityId,
         second: SketchEntityId,
         parameter: ParameterId,
+        doubled: bool,
     },
     Fixed(SketchEntityId),
     SameCoordinate {
@@ -467,11 +468,12 @@ fn design_relation(
             first,
             second,
             parameter,
+            doubled,
         } => SketchRelation::Distance {
             a: entity(first),
             b: entity(second),
             along: Some(DistanceAxis::Aligned),
-            doubled: None,
+            doubled: doubled.then_some(true),
             value: Dimension::Parameter(parameter.clone()),
         },
         RelationDecision::HorizontalDistance {
