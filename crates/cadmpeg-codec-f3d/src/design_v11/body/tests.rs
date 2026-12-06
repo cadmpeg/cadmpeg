@@ -187,7 +187,7 @@ pub(in crate::design_v11) struct Document {
     pub(in crate::design_v11) ir: cadmpeg_ir::CadIr,
     pub(in crate::design_v11) sketches: super::super::sketch::Sketches,
     definitions: Vec<ProductDefinition>,
-    occurrences: Vec<Occurrence>,
+    pub(in crate::design_v11) occurrences: Vec<Occurrence>,
 }
 
 pub(in crate::design_v11) struct Stated {
@@ -373,6 +373,20 @@ impl Document {
                 self.records.design_parameter_scopes[0].id.clone(),
             ),
         }];
+        let mut joined = super::super::place::creations(
+            &mut features,
+            &[],
+            &BTreeMap::new(),
+            &self.records,
+            &places,
+            &spanned,
+        );
+        joined.extend(
+            transfers
+                .iter()
+                .map(|(feature, occurrence)| (feature.clone(), occurrence.clone())),
+        );
+        let transfers = &joined;
         let mut losses = Vec::new();
         let (marks, _) = crate::test_support::with_decode_context(|ctx| {
             project(
