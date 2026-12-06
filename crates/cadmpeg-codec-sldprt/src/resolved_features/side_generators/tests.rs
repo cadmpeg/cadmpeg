@@ -164,6 +164,58 @@ fn a_line_whose_geometry_is_not_read_does_not_break_the_contour() {
     assert!(records[1].read.is_none());
 }
 
+/// A record whose `+84` word is the direct-form selector.
+fn direct_form(line: Option<([f64; 2], [f64; 2])>) -> Record {
+    Record {
+        sides: LineSides {
+            state: 0,
+            next_side: None,
+        },
+        read: line.map(|(a, b)| (a, b, entity("line"))),
+    }
+}
+
+#[test]
+fn a_direct_form_word_names_side_face_one_where_no_other_record_does() {
+    // A centre rectangle: bottom, left, top, right. The left record stores
+    // `1` beside its identity, and a fillet between faces 1 and 4 rounds the
+    // corner of the top and right lines.
+    let records = [
+        record(0, 2, None),
+        direct_form(None),
+        record(0, 4, None),
+        record(0x20000, 0, None),
+    ];
+    assert_eq!(
+        join(&records, &ids(&[1, 2, 3, 4])),
+        [Some(3), Some(2), Some(1), Some(4)]
+    );
+}
+
+#[test]
+fn a_direct_form_word_names_no_face_where_one_is_no_side_or_is_named() {
+    let records = [
+        record(0, 2, None),
+        direct_form(None),
+        record(0, 4, None),
+        record(0, 0, None),
+    ];
+    assert_eq!(
+        join(&records, &ids(&[2, 3, 4, 5])),
+        [None, Some(2), None, Some(4)]
+    );
+    let records = [
+        record(0, 1, None),
+        direct_form(None),
+        record(0, 4, None),
+        record(0, 0, None),
+    ];
+    assert_eq!(
+        join(&records, &ids(&[1, 2, 3, 4])),
+        [None, Some(1), None, Some(4)]
+    );
+}
+
 #[test]
 fn fewer_than_three_records_are_no_polygon() {
     let records = [record(0, 1, None), record(0, 0, None)];
@@ -259,6 +311,17 @@ fn the_first_inline_identity_of_the_side_class_is_a_side_face() {
         .map(|identity| identity.local_identity)
         .collect::<BTreeSet<_>>();
     assert_eq!(sides, ids(&[2, 4, 6]));
+}
+
+#[test]
+fn a_class_with_no_inline_identity_still_takes_its_cell() {
+    // The end-face class holds no inline identity, so the inline identities
+    // are one fewer than the cells; the two declared classes take the two
+    // cells in order.
+    let mut lane = surface_lane(0x814e, 0x814b);
+    lane.generated_surface_identities.remove(0);
+    let classes = SurfaceClasses::of(&lane).expect("classes");
+    assert_eq!((classes.side, classes.end), (0x814e, 0x814b));
 }
 
 #[test]
@@ -395,10 +458,10 @@ fn direct_record() -> Record {
 }
 
 #[test]
-fn a_direct_form_record_in_a_polygon_is_not_read_as_a_side_identifier() {
-    // Side identifier 1 exists and no other record names it. The direct-form
-    // record in the middle names no face for its successor, so the join
-    // leaves two lines unnamed and states nothing for the first.
+fn a_direct_form_record_in_a_polygon_names_side_face_one_for_its_successor() {
+    // Side identifier 1 exists and no other record names it, so the
+    // direct-form record in the middle names it for its successor and the
+    // first line takes the one identifier left.
     let records = [
         record(0, 3, None),
         direct_record(),
@@ -407,9 +470,9 @@ fn a_direct_form_record_in_a_polygon_is_not_read_as_a_side_identifier() {
     ];
     assert_eq!(
         join(&records, &ids(&[1, 2, 3, 4])),
-        [None, Some(3), None, Some(4)]
+        [Some(2), Some(3), Some(1), Some(4)]
     );
-    // As the last record it does not void the join.
+    // As the last record it names no successor and does not void the join.
     let records = [
         record(0, 3, None),
         record(0, 2, None),
@@ -503,11 +566,37 @@ fn inline_identity_reuse_leaves_one_end_face_cell() {
         identity(320, Some(0x814e), 2),
         identity(400, Some(0x814b), 1),
     ];
-    let classes = SurfaceClasses::of(&lane).expect("one unmatched end cell");
+    // The two declared classes pair with the two cells in turn, so the end
+    // cell is stated, not assumed.
+    let classes = SurfaceClasses::of(&lane).expect("declared classes pair with cells");
+    assert_eq!((classes.side, classes.end), (0x814e, 0x814b));
+    assert!(!classes.assumed);
+    lane.generated_surface_identities
+        .push(identity(420, Some(0x8150), 3));
+    assert!(SurfaceClasses::of(&lane).is_none());
+}
+
+#[test]
+fn an_end_class_without_its_inline_identity_takes_the_one_unbound_cell_as_assumed() {
+    // Four declared classes and two cells do not pair, so the end class,
+    // whose first identity the lane does not hold inline, takes the one cell
+    // no other class binds.
+    let mut lane = surface_lane(0x814e, 0x814b);
+    lane.classes.push(class(500, "moSimpleSurfIdRep_c"));
+    lane.classes.push(class(600, "moFilletSurfIdRep_c"));
+    lane.generated_surface_identities = vec![
+        identity(231, None, 6),
+        identity(300, Some(0x814e), 6),
+        identity(320, Some(0x814e), 2),
+        identity(400, Some(0x814b), 1),
+        identity(527, None, 9),
+        identity(627, None, 10),
+    ];
+    let classes = SurfaceClasses::of(&lane).expect("one unbound end cell");
     assert_eq!((classes.side, classes.end), (0x814e, 0x814b));
     assert!(classes.assumed);
     lane.generated_surface_identities
-        .push(identity(420, Some(0x8150), 3));
+        .push(identity(700, Some(0x8150), 3));
     assert!(SurfaceClasses::of(&lane).is_none());
 }
 
