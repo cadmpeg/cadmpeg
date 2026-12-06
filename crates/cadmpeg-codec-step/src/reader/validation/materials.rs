@@ -25,10 +25,8 @@ use super::collect_unit_records;
 /// Kilograms in one gram.
 const GRAM_IN_KILOGRAMS: f64 = 1.0e-3;
 
-/// Two densities agree within this fraction. One density stated in two unit
-/// forms converts through different factors and differs by a few units in the
-/// last place of an f64 (about 2.2e-16 each); the bound keeps a wide margin
-/// above that and far below any difference between distinct materials.
+/// Two densities that differ by at most this fraction of the larger state
+/// the same density.
 const DENSITY_AGREEMENT_RELATIVE_TOLERANCE: f64 = 1.0e-12;
 
 /// What a material property states.
@@ -206,7 +204,10 @@ pub(super) fn decode(
     let mut claims = HashSet::new();
     let mut targets = BTreeMap::<&ProductDefinitionId, (Vec<Read>, Vec<Read>)>::new();
     for ((target, kind), reads) in by_target {
-        if reads.iter().any(|read| !read.value.agrees(&reads[0].value)) {
+        if !reads
+            .iter()
+            .all(|read| reads.iter().all(|other| read.value.agrees(&other.value)))
+        {
             let listed = reads
                 .iter()
                 .map(|read| format!("#{}", read.property))
@@ -218,15 +219,19 @@ pub(super) fn decode(
             )));
             continue;
         }
-        if let (Some(read), Some(passed)) = (reads.first(), unread_of.get(&(target, kind))) {
-            let listed = passed
+        if let Some(passed) = unread_of.get(&(target, kind)) {
+            let read = reads
+                .iter()
+                .map(|read| format!("#{}", read.property))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let passed = passed
                 .iter()
                 .map(|property| format!("#{property}"))
                 .collect::<Vec<_>>()
                 .join(", ");
             losses.push(StepLossCode::MaterialPropertyUnread.note(format!(
-                "material property #{} of product definition {target} is read beside the unread properties {listed} of the same quantity",
-                read.property
+                "material properties {read} of product definition {target} are read beside the unread properties {passed} of the same quantity"
             )));
         }
         let slot = targets.entry(target).or_default();
@@ -435,6 +440,9 @@ fn mass_scale_kg(
         };
         prefix.map(|prefix| prefix * GRAM_IN_KILOGRAMS)
     } else {
+        if record.partial("MASS_UNIT").is_none() {
+            return Ok(None);
+        }
         let Some((value, base)) = conversion_factor(exchange, record) else {
             return Ok(None);
         };

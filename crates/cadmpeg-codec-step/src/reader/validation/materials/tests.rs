@@ -417,9 +417,9 @@ fn a_property_read_beside_an_unread_one_is_named() {
         "material property #940 is not read: its item states no material name in its description"
     );
     assert!(
-        read_message.starts_with("material property #920 of product definition ")
+        read_message.starts_with("material properties #920 of product definition ")
             && read_message
-                .ends_with("is read beside the unread properties #940 of the same quantity"),
+                .ends_with("are read beside the unread properties #940 of the same quantity"),
         "{read_message}"
     );
 }
@@ -466,4 +466,60 @@ fn the_records_of_a_conversion_based_mass_unit_are_read() {
                 || message.contains("DIMENSIONAL_EXPONENTS")),
         "{losses:?}"
     );
+}
+
+#[test]
+fn material_names_compare_exactly() {
+    let part = part(&[CUBE]);
+    let (ir, unread) = decode(&format!(
+        "{}{}",
+        name_property(&part, 920, 6, "Steel"),
+        name_property(&part, 940, 6, "STEEL")
+    ));
+    let [message] = unread.as_slice() else {
+        panic!("one loss: {unread:?}");
+    };
+    assert!(
+        message.starts_with("material properties #920, #940 state different values"),
+        "{message}"
+    );
+    assert!(ir.model.physical_materials.is_empty());
+}
+
+#[test]
+fn densities_agree_only_when_every_two_agree() {
+    let part = part(&[CUBE]);
+    let (ir, unread) = decode(&format!(
+        "{KG_PER_M3}{}{}{}",
+        density_property(&part, 930, 6, 1000.0),
+        density_property(&part, 940, 6, 1000.000_000_000_9),
+        density_property(&part, 950, 6, 999.999_999_999_1)
+    ));
+    let [message] = unread.as_slice() else {
+        panic!("one loss: {unread:?}");
+    };
+    assert!(
+        message.starts_with("material properties #930, #940, #950 state different values"),
+        "{message}"
+    );
+    assert!(ir.model.mass_properties.is_empty());
+}
+
+#[test]
+fn a_conversion_based_unit_without_the_mass_kind_is_no_mass_unit() {
+    let part = part(&[CUBE]);
+    let length_kind = LB_PER_IN3.replace(
+        "#901=(CONVERSION_BASED_UNIT('POUND',#910) MASS_UNIT() NAMED_UNIT(#911));",
+        "#901=(CONVERSION_BASED_UNIT('POUND',#910) LENGTH_UNIT() NAMED_UNIT(#911));",
+    );
+    assert_ne!(length_kind, LB_PER_IN3);
+    let (ir, unread) = decode(&format!(
+        "{length_kind}{}",
+        density_property(&part, 930, 6, 0.1)
+    ));
+    assert_eq!(
+        unread,
+        ["material property #930 is not read: its unit is not one mass unit over the cube of one length unit"]
+    );
+    assert!(ir.model.mass_properties.is_empty());
 }
