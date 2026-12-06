@@ -1166,7 +1166,7 @@ The face geometry after a `moFaceRefPlnData_c` in an in-context part has two obs
 
 **Need.** A plane through a vertex and a line, saved again with the vertex moved and with the line replaced, compared byte by byte to show which of the two entities the identifier and the f64 follow.
 
-### DR-1164. Header and cabinet forms of older feature streams
+### DR-1245. Header and cabinet forms of older feature streams
 
 **Question.** Which field selects the named-object header of a `Config-N-ResolvedFeatures` stream when the file declares `swVersion` 11000 and the header has no Unicode `CString` at +16, and which field selects the detail-cabinet form that ends in a u16 word at once after its two f64, with no zero bytes before the word?
 

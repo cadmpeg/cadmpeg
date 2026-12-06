@@ -43,7 +43,7 @@ mod hole_data;
 
 const FFFEFF: [u8; 3] = [0xff, 0xfe, 0xff];
 
-/// Version preference for the named-object header (DR-1164).
+/// Version preference for the named-object header (DR-1245).
 const NAMED_STRING_VERSION: u32 = 10000;
 
 /// Preferred block tail length from version 10000.
