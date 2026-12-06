@@ -1945,4 +1945,5 @@ fn a_binding_on_a_charged_record_is_dropped() {
 }
 
 mod one_zero;
+mod spool;
 mod unread_xml;
