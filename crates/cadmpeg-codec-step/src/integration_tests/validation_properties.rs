@@ -271,7 +271,10 @@ fn a_measure_of_the_bodies_of_a_document_reads_back() {
     let [read_back] = reread.model.declared_measures.as_slice() else {
         panic!("one measure: {:?}", reread.model.declared_measures);
     };
-    assert!(same_measure(&ir, &written, &reread, read_back), "{read_back:?}");
+    assert!(
+        same_measure(&ir, &written, &reread, read_back),
+        "{read_back:?}"
+    );
     assert_eq!(read_back.label, None);
 }
 
@@ -310,10 +313,8 @@ fn a_state_or_an_unwritten_definition_takes_no_measure() {
     ir.model.declared_measures = vec![measure(
         "synthetic:test:declared_measure#definition",
         DeclaredTarget::Definition {
-            definition: ProductDefinitionId::mint(
-                "synthetic:test:product_definition#absent",
-            )
-            .expect("identity"),
+            definition: ProductDefinitionId::mint("synthetic:test:product_definition#absent")
+                .expect("identity"),
         },
         Some(MeasureBasis::Validation),
     )];
@@ -455,7 +456,10 @@ fn a_measure_of_the_document_definition_reads_back() {
     let [read_back] = reread.model.declared_measures.as_slice() else {
         panic!("one measure: {:?}", reread.model.declared_measures);
     };
-    assert!(same_measure(&ir, &written, &reread, read_back), "{read_back:?}");
+    assert!(
+        same_measure(&ir, &written, &reread, read_back),
+        "{read_back:?}"
+    );
 }
 
 #[test]
@@ -515,7 +519,9 @@ fn an_absent_body_takes_no_measure() {
     let (_, losses) = write(&ir);
     assert_eq!(
         named(&losses, StepLossCode::DeclaredMeasureNotWritten),
-        ["declared measure 'synthetic:test:declared_measure#absent' is not written as a \
-          geometric validation property: a target body is not written"]
+        [
+            "declared measure 'synthetic:test:declared_measure#absent' is not written as a \
+          geometric validation property: a target body is not written"
+        ]
     );
 }
