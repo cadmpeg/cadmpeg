@@ -38,9 +38,19 @@ pub(crate) struct TreeSection<'a> {
 #[derive(Debug, Default)]
 pub(super) struct NativeAssembly {
     definitions: Vec<NativeDefinition>,
+    links: Vec<AssemblyLink>,
     placements: Vec<NativePlacement>,
     losses: Vec<LossNote>,
     given_up: Vec<GivenUpPart>,
+}
+
+/// The document and configuration of a sub-assembly definition, which
+/// neutral `Embedded` storage cannot name.
+#[derive(Debug, serde::Serialize)]
+pub(super) struct AssemblyLink {
+    pub(super) id: String,
+    pub(super) definition: ProductDefinitionId,
+    pub(super) document: ExternalDocument,
 }
 
 impl NativeAssembly {
@@ -81,6 +91,10 @@ impl NativeAssembly {
             )?);
         }
         Ok(assembly)
+    }
+
+    pub(super) fn push_link(&mut self, link: AssemblyLink) {
+        self.links.push(link);
     }
 
     pub(super) fn push_definition(&mut self, definition: NativeDefinition) {
@@ -186,6 +200,7 @@ impl NativeAssembly {
             occurrences.push(occurrence);
         }
         AssemblyProjection {
+            links: self.links,
             definitions,
             occurrences,
             losses: self.losses,

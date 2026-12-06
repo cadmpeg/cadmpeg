@@ -19,6 +19,7 @@ mod probe;
 mod scope;
 mod scratch;
 mod space;
+mod spool;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub mod test_support;
@@ -44,6 +45,7 @@ pub use probe::{ParseError, ParseErrorKind};
 pub use scope::{ArenaClass, ArenaClasses, ContentScope, ScopeDependency};
 pub use scratch::ScratchContext;
 pub use space::{ByteRange, SpaceId};
+pub use spool::Spool;
 pub use transaction::{DecodeCheckpoint, DecodeSpaceRebinding, DecodeTrace};
 pub use unique::unique_index;
 pub use view::{
