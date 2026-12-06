@@ -1486,9 +1486,7 @@ impl SourcePosition {
 /// Definition naming before and after a join selects the owner as its identity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DefinitionIdentity {
-    /// A recorded or inherited identifier and the owner that the record or a
-    /// join names. A definition without an identifier takes the owner as its
-    /// identity.
+    /// A recorded or inherited identifier, with ownership independent of its name.
     Parsed {
         schema_id: Option<NonZeroU32>,
         owner_feature_id: Option<u32>,
@@ -1501,17 +1499,10 @@ pub(crate) enum DefinitionIdentity {
 }
 
 impl DefinitionIdentity {
-    /// Numeric record identity. A definition with neither an identifier nor an
-    /// owner retains zero.
+    /// Numeric record identity. Anonymous source definitions retain zero on the wire.
     pub(crate) fn id(self) -> u32 {
         match self {
-            Self::Parsed {
-                schema_id,
-                owner_feature_id,
-            } => schema_id
-                .map(NonZeroU32::get)
-                .or(owner_feature_id)
-                .unwrap_or(0),
+            Self::Parsed { schema_id, .. } => schema_id.map_or(0, NonZeroU32::get),
             Self::BoundOwner {
                 owner_feature_id, ..
             } => owner_feature_id,
@@ -7823,6 +7814,44 @@ pub(crate) fn bind_section_owners(
             },
         };
         definition.identity = identity;
+    }
+    definitions
+}
+
+/// Name each definition that stores no identifier by its owner, as a bound
+/// owner, when no other definition has that number as its identity or owner.
+/// Otherwise the definition keeps identity zero, so the definition and feature
+/// namespaces never meet in one name.
+pub(crate) fn name_definitions_by_owner(
+    mut definitions: Vec<FeatureDefinition>,
+) -> Vec<FeatureDefinition> {
+    let unnamed_owner = |identity: DefinitionIdentity| match identity {
+        DefinitionIdentity::Parsed {
+            schema_id: None,
+            owner_feature_id,
+        } => owner_feature_id,
+        DefinitionIdentity::Parsed { .. } | DefinitionIdentity::BoundOwner { .. } => None,
+    };
+    let mut uses = BTreeMap::new();
+    for definition in &definitions {
+        let identity = definition.identity;
+        for number in [Some(identity.id()), identity.owner_feature_id()]
+            .into_iter()
+            .flatten()
+        {
+            *uses.entry(number).or_insert(0usize) += 1;
+        }
+    }
+    for definition in &mut definitions {
+        let Some(owner) = unnamed_owner(definition.identity) else {
+            continue;
+        };
+        if uses.get(&owner) == Some(&1) {
+            definition.identity = DefinitionIdentity::BoundOwner {
+                schema_id: None,
+                owner_feature_id: owner,
+            };
+        }
     }
     definitions
 }

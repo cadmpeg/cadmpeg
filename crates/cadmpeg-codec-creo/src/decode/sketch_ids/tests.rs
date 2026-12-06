@@ -154,32 +154,43 @@ fn sketch_headers_keep_source_offset_order_and_bucket_values() {
 }
 
 #[test]
-fn an_owned_definition_without_an_identifier_names_its_sketch_by_its_owner() {
-    for identity in [
-        DefinitionIdentity::Parsed {
-            schema_id: None,
-            owner_feature_id: Some(40),
+fn an_owner_names_the_sketch_of_a_definition_without_an_identifier() {
+    let owned = |schema_id: Option<u32>, owner: u32, offset: usize| FeatureDefinition {
+        identity: DefinitionIdentity::Parsed {
+            schema_id: schema_id.and_then(std::num::NonZeroU32::new),
+            owner_feature_id: Some(owner),
         },
-        DefinitionIdentity::BoundOwner {
-            schema_id: None,
-            owner_feature_id: 40,
-        },
-    ] {
+        offset,
+        ..definition()
+    };
+    let names = |definitions: Vec<FeatureDefinition>| {
         let mut scan = crate::test_support::empty_container_scan();
-        let mut source = definition();
-        source.identity = identity;
-        source.offset = 9;
-        scan.features.definitions.push(source);
-        let source = &scan.features.definitions[0];
-        assert_eq!(
-            feature_sketch_record_id_in_scan(&scan, source),
-            "creo:featdefs:sketch#40"
-        );
-        assert_eq!(
-            model_sketch_id(&scan, source)
-                .expect("build the model sketch identity")
-                .as_str(),
-            "creo:model:sketch#40"
-        );
-    }
+        scan.features.definitions =
+            crate::feature::definitions::name_definitions_by_owner(definitions);
+        scan.features
+            .definitions
+            .iter()
+            .map(|source| {
+                (
+                    feature_sketch_record_id_in_scan(&scan, source),
+                    model_sketch_id(&scan, source)
+                        .expect("build the model sketch identity")
+                        .as_str()
+                        .to_owned(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        names(vec![owned(None, 40, 9)]),
+        [(
+            "creo:featdefs:sketch#40".to_owned(),
+            "creo:model:sketch#40".to_owned()
+        )]
+    );
+    // Feature 40 does not take the name of definition 40.
+    let names = names(vec![owned(None, 40, 9), owned(Some(40), 7, 30)]);
+    assert_ne!(names[0].0, "creo:featdefs:sketch#40");
+    assert_eq!(names[1].0, "creo:featdefs:sketch#40");
+    assert_eq!(names[1].1, "creo:model:sketch#40");
 }
