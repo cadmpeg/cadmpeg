@@ -336,6 +336,7 @@ fn ownb(c: &str) -> Option<&'static [u8]> {
     match c {
         "moHistoryFolder_c" => Some(&[0, 0]),
         "moSelectionSetFolder_c" => Some(&[0, 0, 1, 0, 0, 0]),
+        "moLiveSectionFolder_c" => Some(&[1, 0, 0, 0]),
         _ => None,
     }
 }
@@ -1019,7 +1020,7 @@ pub(crate) fn detailcabinet(r: &mut Reader<'_>) -> Res<V> {
 }
 
 /// `cabinettail`: the detail cabinet's own fields after its block.
-fn cabinettail(r: &mut Reader<'_>, n: V) -> Res<V> {
+fn cabinettail(r: &mut Reader<'_>, mut n: V) -> Res<V> {
     let k = r.u16()?;
     if k == 1 {
         r.u16()?;
@@ -1034,6 +1035,11 @@ fn cabinettail(r: &mut Reader<'_>, n: V) -> Res<V> {
             r.skip(z);
             return Ok(n);
         }
+    }
+    if ver_or(r, 99999) < 12000 && r.zeros(r.p, 2) && objat(r, r.p + 4) {
+        r.skip(2);
+        n.set("cabinet_word", V::from(r.u16()?));
+        return Ok(n);
     }
     Err(bad("detail cabinet zero bytes"))
 }
@@ -1310,6 +1316,13 @@ pub(crate) fn favfolder(r: &mut Reader<'_>, _c: &str) -> Res<V> {
 pub(crate) fn selfolder(r: &mut Reader<'_>) -> Res<V> {
     let n = feature(r, "moSelectionSetFolder_c")?;
     r.expect_bytes(&[0, 0], "")?;
+    r.expect_bytes(&[1, 0, 0, 0], "")?;
+    Ok(n)
+}
+
+/// `moLiveSectionFolder_c`: the folder and little-endian u32 `1`.
+pub(crate) fn livesectionfolder(r: &mut Reader<'_>) -> Res<V> {
+    let n = feature(r, "moLiveSectionFolder_c")?;
     r.expect_bytes(&[1, 0, 0, 0], "")?;
     Ok(n)
 }

@@ -1871,7 +1871,7 @@ After the feature-object block and its u32 `0`, a folder class writes these byte
 
 | Class | Own bytes |
 | --- | --- |
-| `moDocsFolder_c`, `moCommentsFolder_c`, `moEqnFolder_c`, `moSensorFolder_c`, `moNotesAreaFtrFolder_c`, `moConfigTableFolder_c`, `moRefAxisFtrFolder_c`, `moMateReferenceGroupFolder_c`, `moFoldUpDownSketchFolder_c` | none |
+| `moDocsFolder_c`, `moCommentsFolder_c`, `moEqnFolder_c`, `moSensorFolder_c`, `moNotesAreaFtrFolder_c`, `moConfigTableFolder_c`, `moRefAxisFtrFolder_c`, `moMateReferenceGroupFolder_c`, `moFoldUpDownSketchFolder_c`, `moMateGroup_c` | none |
 | `moSurfaceBodyFolder_c`, `moFeatSurfaceBodyFolder_c`, `moFeatSolidBodyFolder_c` | twelve zero bytes |
 | `moSolidBodyFolder_c` | twelve zero bytes, then a reference to an object already written, or nothing when the next object is written in place |
 | `moInkMarkupFolder_c` | a reference to an object already written, or nothing when the next object is written in place |
@@ -1879,6 +1879,7 @@ After the feature-object block and its u32 `0`, a folder class writes these byte
 | `moHistoryFolder_c` | a little-endian u16 count, then that many `moHistoryFeatItemData_c` or `moHistoryCompItemData_c` objects |
 | `moFavoriteFolder_c` | little-endian u32 `0` and u32 `1` |
 | `moSelectionSetFolder_c` | little-endian u16 `0` and u32 `1` |
+| `moLiveSectionFolder_c` | little-endian u32 `1` (open item EV-45) |
 
 `moFeatSurfaceBodyFolder_c` has the same surface-bodies tree role as `moSurfaceBodyFolder_c`.
 
@@ -2030,7 +2031,7 @@ The parameter classes `moLengthParameter_c`, `moAngleParameter_c`, `moIntegerPar
 
 A `moLengthParameter_c`, `moAngleParameter_c` or `moScalerParameter_c` object writes its named-object header, little-endian u16 `0`, its little-endian f64 value and a trailer; a `moIntegerParameter_c` writes a little-endian u32 value in place of the f64. The trailer is a zero byte, an object pointer to the parameter's `moDimTolerance_c` (a null pointer, two zero bytes, when it has none), the little-endian u32 object identifier, and 28 more bytes, among them a little-endian u16 operand count at identifier +24 and a little-endian u32 role at identifier +26 (`0` driving, `1` display); in files of `swVersion` 18000 and above one more byte precedes the count. A parameter with no tolerance has a 35-byte trailer with its identifier at trailer +3. That many operand objects follow the trailer; §2's 12-byte operand cells are these objects, each a class tag and a 10-byte handle body.
 
-A `moDetailCabinet_c` object writes, after its feature-object block, little-endian u16 `0`, two little-endian f64 and ten zero bytes.
+A `moDetailCabinet_c` object writes, after its feature-object block, little-endian u16 `0`, two little-endian f64 and ten zero bytes. In a file of `swVersion` below 12000 the ten zero bytes are six, or a little-endian u16 `0` and a little-endian u16 word (open item EV-46) when the next object follows at once.
 
 A `moDefaultRefPlnData_c` object, written after each default reference plane, holds six little-endian f64 (a point and a normal), a flag byte, nine further f64 when the flag is `1`, four f64, a byte, four f64 (the plane's display half-extents), six bytes, two little-endian i32, a byte, three f64, little-endian u32 `1` and twelve bytes: 169 bytes, or 241 with the flag set.
 

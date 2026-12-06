@@ -1,6 +1,6 @@
 use super::{
-    at_cut_list_tail, axistail, cut_list_sort_head, favhandle, is_turn_block, scaled_bodies,
-    solidfolder, turn_block_after_zeros, weldment, M12345,
+    at_cut_list_tail, axistail, cabinettail, cut_list_sort_head, favhandle, is_turn_block,
+    livesectionfolder, scaled_bodies, solidfolder, turn_block_after_zeros, weldment, M12345,
 };
 use crate::carchive::reader::Reader;
 use crate::carchive::reader::V;
@@ -378,6 +378,124 @@ fn a_weldment_feature_ends_where_the_next_object_starts() {
     bytes.extend(2u32.to_le_bytes());
     bytes.extend(LIST);
     assert!(read_weldment(&bytes).is_err());
+}
+
+/// The fields of a detail cabinet after its block: u16 `0`, f64 `1`, f64 `1`
+/// and `rest`, then an object.
+fn cabinet_fields(rest: &[u8]) -> Vec<u8> {
+    let mut bytes = vec![0, 0];
+    bytes.extend(1f64.to_le_bytes());
+    bytes.extend(1f64.to_le_bytes());
+    bytes.extend(rest);
+    bytes.extend(LIST);
+    bytes
+}
+
+fn read_cabinet_tail(bytes: &[u8], version: u32) -> Result<(usize, V), String> {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(version));
+    let node = V::map([("name", V::from("cabinet"))]);
+    cabinettail(&mut reader, node)
+        .map(|node| (reader.p, node))
+        .map_err(|error| format!("{error:?}"))
+}
+
+#[test]
+fn a_detail_cabinet_before_12000_reads_a_zero_and_a_word_after_its_floats() {
+    let bytes = cabinet_fields(&[0, 0, 168, 0]);
+    let (end, node) = read_cabinet_tail(&bytes, 10000).expect("cabinet");
+    assert_eq!(end, bytes.len() - LIST.len());
+    assert_eq!(node.get("cabinet_word").as_int(), Some(168));
+}
+
+#[test]
+fn a_detail_cabinet_with_six_zero_bytes_after_its_floats_has_no_word() {
+    let bytes = cabinet_fields(&[0; 6]);
+    let (end, node) = read_cabinet_tail(&bytes, 10000).expect("cabinet");
+    assert_eq!(end, bytes.len() - LIST.len());
+    assert!(node.get("cabinet_word").as_int().is_none());
+}
+
+#[test]
+fn a_detail_cabinet_word_needs_a_zero_before_it_and_an_object_after_it() {
+    for rest in [&[1, 0, 168, 0][..], &[0, 0, 168][..]] {
+        let bytes = cabinet_fields(rest);
+        assert!(read_cabinet_tail(&bytes, 10000).is_err(), "{rest:?}");
+    }
+    let bytes = cabinet_fields(&[0, 0, 168, 0]);
+    assert!(read_cabinet_tail(&bytes, 12000).is_err());
+}
+
+#[test]
+fn a_mate_group_is_a_feature_object_with_no_bytes_of_its_own() {
+    let mut bytes = b"\xff\xff\x01\x00\x0d\x00moMateGroup_c".to_vec();
+    bytes.extend(solid_body_folder_feature());
+    bytes.truncate(bytes.len() - 4);
+    let end = bytes.len();
+    bytes.extend(LIST);
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+    let group = reader.ptr(None).expect("mate group");
+    assert_eq!(group.obj_class(), Some("moMateGroup_c"));
+    assert_eq!(reader.p, end);
+}
+
+/// A `moLiveSectionFolder_c` feature with an empty block, the block u32, and
+/// `own` as the folder's own bytes.
+fn live_section_folder(own: &[u8]) -> Vec<u8> {
+    let mut bytes = solid_body_folder_feature();
+    bytes.truncate(bytes.len() - 4);
+    bytes.extend(own);
+    bytes
+}
+
+fn read_live_section_folder(bytes: &[u8]) -> Result<usize, String> {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, None);
+    livesectionfolder(&mut reader)
+        .map(|_| reader.p)
+        .map_err(|error| format!("{error:?}"))
+}
+
+#[test]
+fn a_live_section_folder_reads_u32_one_of_its_own() {
+    let mut bytes = live_section_folder(&1u32.to_le_bytes());
+    let end = bytes.len();
+    bytes.extend(LIST);
+    assert_eq!(read_live_section_folder(&bytes), Ok(end));
+    let mut bytes = b"\xff\xff\x01\x00\x15\x00moLiveSectionFolder_c".to_vec();
+    bytes.extend(live_section_folder(&1u32.to_le_bytes()));
+    let end = bytes.len();
+    bytes.extend(LIST);
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+    let folder = reader.ptr(None).expect("live section folder");
+    assert_eq!(folder.obj_class(), Some("moLiveSectionFolder_c"));
+    assert_eq!(reader.p, end);
+}
+
+#[test]
+fn a_live_section_folder_with_another_own_word_is_refused() {
+    for word in [0u32, 2, 0x0100_0000] {
+        let mut bytes = live_section_folder(&word.to_le_bytes());
+        bytes.extend(LIST);
+        assert!(read_live_section_folder(&bytes).is_err(), "{word}");
+    }
+}
+
+#[test]
+fn a_live_section_folder_cut_short_by_the_stream_end_is_refused() {
+    let mut bytes = live_section_folder(&1u32.to_le_bytes());
+    bytes.truncate(bytes.len() - 3);
+    assert!(read_live_section_folder(&bytes).is_err());
 }
 
 /// A `moFavoriteHandle_c` with empty strings and flag word `0x380096` (bit 7
