@@ -80,8 +80,8 @@ pub(crate) struct Operand {
 pub(crate) enum OperandContainer {
     /// The document root.
     Root,
-    /// An occurrence, and the native keys of the occurrences nested below it,
-    /// outermost first.
+    /// An occurrence, and the final identity segments of the occurrences
+    /// nested below it, outermost first.
     Occurrence {
         occurrence: OccurrenceId,
         occurrence_path: Vec<String>,
