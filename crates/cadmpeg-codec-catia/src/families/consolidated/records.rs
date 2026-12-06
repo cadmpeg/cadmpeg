@@ -438,9 +438,12 @@ pub(crate) struct ResolvedConsolidatedEdgeBlock {
     pub(crate) endpoint_loci: Option<[Point3; 2]>,
 }
 
+/// The points of each grid cell with their indices, keyed by cell coordinates.
+type GridCells = HashMap<(i64, i64, i64), Vec<(Point3, usize)>, cadmpeg_ir::index::FastBuildHasher>;
+
 struct PointGrid3 {
     cell_size: f64,
-    cells: HashMap<(i64, i64, i64), Vec<(Point3, usize)>>,
+    cells: GridCells,
     overflow: Vec<(Point3, usize)>,
 }
 
@@ -448,7 +451,7 @@ impl PointGrid3 {
     fn new(cell_size: f64) -> Self {
         Self {
             cell_size,
-            cells: HashMap::new(),
+            cells: HashMap::default(),
             overflow: Vec::new(),
         }
     }
