@@ -749,6 +749,12 @@ fn extrusion_termination_admits_retained_dimension_with_an_existing_depth() {
     through_next.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0x80, 0xbf]);
     through_next.resize(anchor + 200, 0);
     assert_eq!(
+        resolve(through_next.clone().into()),
+        (Some(String::from("ThroughNext")), Some(String::from("5mm")))
+    );
+
+    through_next[anchor..anchor + 2].copy_from_slice(&[3, 0]);
+    assert_eq!(
         resolve(through_next.into()),
         (Some(String::from("ThroughNext")), Some(String::from("5mm")))
     );
@@ -1985,5 +1991,6 @@ mod end_spec_reversal;
 mod route_limits;
 mod surface_sweep_projection;
 mod sweep_operands;
+mod through_next;
 
 mod component_text;
