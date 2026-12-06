@@ -301,3 +301,54 @@ fn a_coil_that_cuts_states_its_target_bodies() {
     assert!(stated.lost("the target bodies"));
     assert_eq!(targets(&stated).picks, Picks::Unread);
 }
+
+#[test]
+fn a_matrix_form_coil_states_its_located_section() {
+    let mut coil = stored();
+    coil.section = Some(MaybeRecordedValue::Located(RecordedValue {
+        value: DesignCoilSection::InternalTriangle,
+        offset: 231,
+    }));
+    coil.section_placement = Some(MaybeRecordedValue::Located(RecordedValue {
+        value: DesignCoilSectionPlacement::Center,
+        offset: 216,
+    }));
+    let stated = document(coil, None).stated();
+    assert!(stated.complete());
+    assert_eq!(
+        section(&stated),
+        (
+            &SectionShape::Triangle {
+                size: Some(dimension("SectionSize")),
+                apex: Some(Apex::Inward),
+            },
+            Some(SectionPlacement::Center)
+        )
+    );
+    assert!(swept(&stated).helix.placement.resolved.is_some());
+}
+
+#[test]
+fn a_coil_with_an_unread_section_keeps_its_operation() {
+    let mut coil = stored();
+    coil.operation = Some(RecordedValue {
+        value: DesignExtrudeOperation::Cut,
+        offset: 22,
+    });
+    coil.section = None;
+    coil.section_placement = None;
+    let stated = document(coil, None)
+        .groups([group(0, 100, &[101], DesignOperandRole::BODIES_B)])
+        .stated();
+    assert!(stated.marked);
+    assert!(stated.lost("the section"));
+    assert!(stated.lost("the section position"));
+    assert!(!stated.lost("the result operation"));
+    assert!(matches!(
+        swept(&stated).output.boolean,
+        Some(Boolean::Apply {
+            op: BooleanOp::Cut,
+            ..
+        })
+    ));
+}
