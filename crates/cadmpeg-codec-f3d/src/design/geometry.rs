@@ -91,6 +91,8 @@ pub(crate) struct ProfileGeometryWork {
     island_absence_assumed_selections: Cell<usize>,
     piece_partition_assumed: Cell<bool>,
     piece_partition_assumed_selections: Cell<usize>,
+    coincident_circle_piece_assumed: Cell<bool>,
+    coincident_circle_piece_assumed_selections: Cell<usize>,
     polyline_side_assumed: Cell<bool>,
     polyline_side_assumed_selections: Cell<usize>,
     cap_outline_assumed: Cell<bool>,
@@ -191,6 +193,8 @@ impl ProfileGeometryWork {
             island_absence_assumed_selections: Cell::new(0),
             piece_partition_assumed: Cell::new(false),
             piece_partition_assumed_selections: Cell::new(0),
+            coincident_circle_piece_assumed: Cell::new(false),
+            coincident_circle_piece_assumed_selections: Cell::new(0),
             polyline_side_assumed: Cell::new(false),
             polyline_side_assumed_selections: Cell::new(0),
             cap_outline_assumed: Cell::new(false),
@@ -426,7 +430,7 @@ impl ProfileGeometryWork {
         self.region_hole_inferred_selections.set(counts.1);
     }
 
-    pub(crate) fn assumed_flags(&self) -> [bool; 11] {
+    pub(crate) fn assumed_flags(&self) -> [bool; 12] {
         [
             self.crossing_loop_assumed.get(),
             self.loop_flags_assumed.get(),
@@ -439,10 +443,11 @@ impl ProfileGeometryWork {
             self.cap_carrier_assumed.get(),
             self.crossing_runs_assumed.get(),
             self.piece_partition_assumed.get(),
+            self.coincident_circle_piece_assumed.get(),
         ]
     }
 
-    pub(crate) fn set_assumed_flags(&self, flags: [bool; 11]) {
+    pub(crate) fn set_assumed_flags(&self, flags: [bool; 12]) {
         self.crossing_loop_assumed.set(flags[0]);
         self.loop_flags_assumed.set(flags[1]);
         self.coincident_direction_assumed.set(flags[2]);
@@ -454,6 +459,7 @@ impl ProfileGeometryWork {
         self.cap_carrier_assumed.set(flags[8]);
         self.crossing_runs_assumed.set(flags[9]);
         self.piece_partition_assumed.set(flags[10]);
+        self.coincident_circle_piece_assumed.set(flags[11]);
     }
 
     /// The number of assumptions that the closed selections made.
@@ -467,6 +473,7 @@ impl ProfileGeometryWork {
             &self.cut_regions_beyond_profile_selections,
             &self.island_absence_assumed_selections,
             &self.piece_partition_assumed_selections,
+            &self.coincident_circle_piece_assumed_selections,
             &self.polyline_side_assumed_selections,
             &self.cap_outline_assumed_selections,
             &self.cap_carrier_assumed_selections,
@@ -546,6 +553,10 @@ impl ProfileGeometryWork {
                 &self.piece_partition_assumed_selections,
             ),
             (
+                &self.coincident_circle_piece_assumed,
+                &self.coincident_circle_piece_assumed_selections,
+            ),
+            (
                 &self.polyline_side_assumed,
                 &self.polyline_side_assumed_selections,
             ),
@@ -613,6 +624,12 @@ impl ProfileGeometryWork {
     /// face ring through the member-list piece partition.
     pub(crate) fn note_piece_partition_assumed(&self) {
         self.piece_partition_assumed.set(true);
+    }
+
+    /// Record that the open selection read a piece of a circle with a
+    /// coincident twin over a partition with an assumed node at angle pi.
+    pub(crate) fn note_coincident_circle_piece_assumed(&self) {
+        self.coincident_circle_piece_assumed.set(true);
     }
 
     /// Record that the polyline side of a projected point decided the face
@@ -706,6 +723,12 @@ impl ProfileGeometryWork {
         if piece_partition != 0 {
             losses.push(F3dLossCode::FeatureProfilePiecePartitionAssumed.note(format!(
                 "{piece_partition} extrude profile selection(s) matched counted members to a face whose edges curves outside the member list split. The reading takes the participating curves of each member's piece words from its member list; whether the serialized tracking graph names other curves is open (DR-500)."
+            )));
+        }
+        let coincident_circle = self.coincident_circle_piece_assumed_selections.get();
+        if coincident_circle != 0 {
+            losses.push(F3dLossCode::FeatureProfileCoincidentCirclePieceAssumed.note(format!(
+                "{coincident_circle} extrude profile selection(s) read a member of a circle whose coincident twin has a member with the same words, where the piece count exceeds the nodes of the member-list partition by one. The reading adds a node at angle pi and takes a piece that this node does not bound; the cause and position of the extra piece are open (DR-500)."
             )));
         }
         let island_absence = self.island_absence_assumed_selections.get();
