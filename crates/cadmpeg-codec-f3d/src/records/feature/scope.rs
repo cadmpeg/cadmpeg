@@ -3657,6 +3657,9 @@ impl DesignParameterScope {
                     vec![relative]
                 } else if typed {
                     crate::design::decode::scopes::parameter_scope::typed_scope_previous_history_offset(kind, tail).into_iter().collect()
+                } else if kind == "As-built" && draft.reference_members.is_empty() {
+                    crate::design::assembly::OrdinaryRigidGroupTail::previous_history_offsets(tail)
+                        .collect()
                 } else {
                     [false, true]
                         .into_iter()
@@ -3664,7 +3667,6 @@ impl DesignParameterScope {
                             crate::design::decode::scopes::parameter_scope::parameter_scope_previous_history_offset(
                                 kind,
                                 tail,
-                                draft.reference_members.is_empty(),
                                 second_tail_reference,
                             )
                         })
@@ -3681,7 +3683,12 @@ impl DesignParameterScope {
                         .checked_add(u64_from_index(*relative))
                         == Some(offset)
                 }) || (draft.history_state_id.is_some()
-                    && draft.previous_history_state_id.is_none())
+                    && draft.previous_history_state_id.is_none()
+                    && !(kind == "Hole"
+                        && ((!typed
+                            && draft.label.is_none()
+                            && matches!(tail, 98 | 108 | 109 | 119))
+                            || named_hole_history.is_some())))
                 {
                     return Err(fail(
                         "previous_history_state_id_offset/history_state_id/previous_history_state_id",

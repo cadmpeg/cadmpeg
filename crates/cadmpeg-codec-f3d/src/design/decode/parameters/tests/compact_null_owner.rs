@@ -91,10 +91,23 @@ fn compact_null_owner_parameter_requires_its_zero_run_trailer_and_tail() {
 }
 
 #[test]
-fn compact_null_owner_form_requires_class_372() {
-    let mut frame = compact_null_owner_parameter_record("6.35 mm", [0, 0, 0, 1, 0]);
-    frame[4..7].copy_from_slice(b"373");
-    assert!(parse_design_parameter_record(&frame).is_none());
+fn compact_null_owner_feature_parameter_reads_under_each_class_tag() {
+    for class_tag in [b"256", b"373", b"999"] {
+        for trailer in [[0, 0, 0, 1, 0], [0; 5]] {
+            let mut frame = compact_null_owner_parameter_record("6.35 mm", trailer);
+            frame[4..7].copy_from_slice(class_tag);
+            let parameter =
+                parse_design_parameter_record(&frame).expect("compact null-owner parameter");
+            assert_eq!(parameter.class_tag.as_str().as_bytes(), class_tag);
+            assert_eq!(parameter.record_index, 901);
+            assert_eq!(parameter.source_ordinal, 87);
+            assert_eq!(parameter.owner_record_index(), None);
+            assert_eq!(parameter.expression(), "6.35 mm");
+            assert_eq!(parameter.source_kind(), "Linear Dimension-2");
+            assert_eq!(parameter.name(), "d87");
+            assert_eq!(parameter.evaluated_value().get(), 0.635);
+        }
+    }
 }
 
 /// A compact document parameter frame: the null owner, the document
@@ -159,8 +172,29 @@ fn compact_document_trailer_requires_a_document_source_kind() {
     assert!(parse_design_parameter_record(&frame).is_none());
 
     let mut frame = compact_document_parameter_record(b"280", "User Parameter");
-    frame[trailer + 4] = 0;
+    frame[trailer + 4] = 2;
     assert!(parse_design_parameter_record(&frame).is_none());
+}
+
+#[test]
+fn compact_null_owner_feature_trailer_reads_a_document_source_kind() {
+    for class_tag in [b"280", b"372"] {
+        let mut frame = compact_document_parameter_record(class_tag, "User Parameter");
+        let trailer = 31 + 4 + 2 * "200 mm".len();
+        frame[trailer + 4] = 0;
+        let parameter = parse_design_parameter_record(&frame).expect("compact null-owner form");
+        assert!(matches!(
+            parameter.source(),
+            crate::records::parameters::DesignParameterSource::User {
+                family_discriminator: None,
+                ..
+            }
+        ));
+        assert_eq!(parameter.owner_record_index(), None);
+        assert_eq!(parameter.expression(), "200 mm");
+        assert_eq!(parameter.source_kind(), "User Parameter");
+        assert_eq!(parameter.name(), "Ex");
+    }
 }
 
 #[test]

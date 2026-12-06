@@ -1490,3 +1490,35 @@ fn component_path_continuation_accepts_both_entry_grammars() {
     assert!(!component_path_continues(&root_slot, 0, false));
     assert!(component_path_continues(&root_slot, 0, true));
 }
+
+#[test]
+fn counted_role_three_face_path_preserves_root_slot() {
+    for marker in [104, 108] {
+        let mut payload = vec![0; marker + 18];
+        payload[marker - 12..marker - 8].copy_from_slice(&6u32.to_le_bytes());
+        payload[marker - 8..marker - 4].copy_from_slice(&[0, 3, 0, 0]);
+        payload[marker..marker + 16].copy_from_slice(&COMPACT_EDGE_VECTOR_MARKER);
+        payload[..2].copy_from_slice(&0x802bu16.to_le_bytes());
+        payload[2..6].copy_from_slice(&2u32.to_le_bytes());
+        payload[6..8].copy_from_slice(&[0x40, 0]);
+        for local in [1u32, 3, 1, 2, 4] {
+            payload.extend(0x8115u16.to_le_bytes());
+            payload.extend([0, 0]);
+            payload.extend([7, 0x81, 10, 1, 39, 0, 0, 0, 56, 89, 254, 106]);
+            payload.extend(local.to_le_bytes());
+        }
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+            &[],
+            &arena,
+            &cadmpeg_core::decode::DecodePolicy::service(),
+        )
+        .unwrap();
+        let (offset, path) = component_face_reference_at_for_operation(&ctx, &payload, 0)
+            .unwrap()
+            .unwrap();
+        assert_eq!(offset, marker);
+        assert_eq!(path.len(), 5);
+        assert_eq!(path.last().unwrap().local_id, Some(4));
+    }
+}

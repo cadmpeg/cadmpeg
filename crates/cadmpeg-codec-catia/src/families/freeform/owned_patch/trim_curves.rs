@@ -46,6 +46,19 @@ pub(super) fn circle(circle: &B2Circle) -> Option<(PcurveGeometry, [f64; 2])> {
     fit_circle([u, v], circle.radius.get(), circle.range.endpoints())
 }
 
+pub(super) fn plain_circle(bytes: &[u8]) -> Option<(PcurveGeometry, [f64; 2])> {
+    let mut at = 0;
+    compact_int(bytes, &mut at)?;
+    let mut view = View::over_retained(bytes.get(at..)?);
+    let center = [view.f64_le()?, view.f64_le()?];
+    let radius = PositiveReal::new(view.f64_le()?)?.get();
+    let range = IncreasingParameterInterval::new([view.f64_le()?, view.f64_le()?])?;
+    if view.u8()? != 1 || !view.f64_le()?.is_finite() || !view.is_empty() {
+        return None;
+    }
+    fit_circle(center, radius, range.endpoints())
+}
+
 pub(super) fn owned_circle(bytes: &[u8]) -> Option<(PcurveGeometry, [f64; 2])> {
     let mut at = 0;
     compact_int(bytes, &mut at)?;
@@ -199,6 +212,9 @@ fn sphere_equation(
 }
 
 pub(super) fn spline(bytes: &[u8]) -> Option<(PcurveGeometry, [f64; 2])> {
+    if let Some(decoded) = uncompressed_spline(bytes) {
+        return Some(decoded);
+    }
     let mut at = 0;
     compact_int(bytes, &mut at)?;
     let mut view = View::over_retained(bytes.get(at..)?);
@@ -273,6 +289,86 @@ pub(super) fn spline(bytes: &[u8]) -> Option<(PcurveGeometry, [f64; 2])> {
             let multiplicity = if i == 0 || i == last { degree + 1 } else { 3 };
             (0..multiplicity).map(move |_| t)
         })
+        .collect();
+    let nurbs = PcurveNurbs::from_lanes(degree, knots, points, None, false).ok()?;
+    Some((PcurveGeometry::Nurbs { nurbs }, range))
+}
+
+fn uncompressed_spline(bytes: &[u8]) -> Option<(PcurveGeometry, [f64; 2])> {
+    let mut at = 0;
+    compact_int(bytes, &mut at)?;
+    let mut view = View::over_retained(bytes.get(at..)?);
+    if view.take(2)? != [0x00, 0x00] {
+        return None;
+    }
+    let degree = view.u32_le()?;
+    let count = usize::try_from(view.u32_le()?).ok()?;
+    if degree == 0 || degree > 15 || count < 2 || view.u8()? != 0x04 {
+        return None;
+    }
+    let distinct = (0..count)
+        .map(|_| view.f64_le())
+        .collect::<Option<Vec<_>>>()?;
+    if !cadmpeg_ir::geometry::nurbs::knots_strictly_increasing(&distinct) {
+        return None;
+    }
+    let multiplicities: Vec<u32> = match view.u8()? {
+        0x01 => (0..count)
+            .map(|i| {
+                if i == 0 || i + 1 == count {
+                    degree + 1
+                } else {
+                    3
+                }
+            })
+            .collect(),
+        0x00 => {
+            let mults = (0..count)
+                .map(|_| view.u32_le())
+                .collect::<Option<Vec<_>>>()?;
+            if *mults.first()? != degree + 1
+                || *mults.last()? != degree + 1
+                || mults[1..count - 1].iter().any(|&m| m == 0 || m > degree)
+            {
+                return None;
+            }
+            mults
+        }
+        _ => return None,
+    };
+    let knot_sum: usize = multiplicities
+        .iter()
+        .try_fold(0usize, |acc, &m| acc.checked_add(usize::try_from(m).ok()?))?;
+    let pole_count = knot_sum.checked_sub(usize::try_from(degree + 1).ok()?)?;
+    let points = (0..pole_count)
+        .map(|_| Some(Point2::new(view.f64_le()?, view.f64_le()?)))
+        .collect::<Option<Vec<_>>>()?;
+    if view.take(2)? != [0x01, 0x00] {
+        return None;
+    }
+    let spans = usize::try_from(view.u32_le()?).ok()?;
+    let leading = usize::try_from(view.u32_le()?).ok()?;
+    if view.take(2)? != [0x00, 0x00] {
+        return None;
+    }
+    let stored_span = view.f64_le()?;
+    let scale = view.f64_le()?;
+    let shift = view.f64_le()?;
+    if scale != 1.0 || shift != 0.0 || view.take(3)? != [0x00, 0xfe, 0xff] || !view.is_empty() {
+        return None;
+    }
+    let stop = leading.checked_add(spans)?;
+    if spans == 0
+        || stop >= distinct.len()
+        || !near(distinct[stop] - distinct[stop - 1], stored_span)
+    {
+        return None;
+    }
+    let range = [distinct[leading], distinct[stop]];
+    let knots: Vec<f64> = distinct
+        .into_iter()
+        .zip(multiplicities)
+        .flat_map(|(t, m)| (0..m).map(move |_| t))
         .collect();
     let nurbs = PcurveNurbs::from_lanes(degree, knots, points, None, false).ok()?;
     Some((PcurveGeometry::Nurbs { nurbs }, range))
@@ -406,6 +502,57 @@ mod tests {
         }
         bytes.pop();
         assert!(spline(&bytes).is_none());
+    }
+
+    #[test]
+    fn uncompressed_spline_decodes_uniform_and_explicit_multiplicities() {
+        for explicit_mults in [false, true] {
+            let mut bytes = vec![0x05, 0x00, 0x00];
+            bytes.extend(3_u32.to_le_bytes());
+            bytes.extend(2_u32.to_le_bytes());
+            bytes.push(0x04);
+            bytes.extend(0.0_f64.to_le_bytes());
+            bytes.extend(2.0_f64.to_le_bytes());
+            if explicit_mults {
+                bytes.push(0x00);
+                bytes.extend(4_u32.to_le_bytes());
+                bytes.extend(4_u32.to_le_bytes());
+            } else {
+                bytes.push(0x01);
+            }
+            for i in 0..4 {
+                bytes.extend(f64::from(i).to_le_bytes());
+                bytes.extend(1.0_f64.to_le_bytes());
+            }
+            bytes.extend([0x01, 0x00]);
+            bytes.extend(1_u32.to_le_bytes());
+            bytes.extend(0_u32.to_le_bytes());
+            bytes.extend([0x00, 0x00]);
+            bytes.extend(2.0_f64.to_le_bytes());
+            bytes.extend(1.0_f64.to_le_bytes());
+            bytes.extend(0.0_f64.to_le_bytes());
+            bytes.extend([0x00, 0xfe, 0xff]);
+            let (curve, range) = spline(&bytes).expect("uncompressed spline");
+            assert_eq!(range, [0.0, 2.0]);
+            let mid = pcurve_uv(EvaluationAdmission::Standard, &curve, 1.0)
+                .expect("midpoint")
+                .get();
+            assert!((mid.u - 1.5).abs() < CHART_FIT_ERROR);
+            assert!((mid.v - 1.0).abs() < CHART_FIT_ERROR);
+        }
+    }
+
+    #[test]
+    fn plain_circle_accepts_wide_surface_reference() {
+        let mut bytes = vec![0x0c, 0x01, 0x02, 0x00];
+        for value in [1.0_f64, -2.0, 3.0, 0.0, 1.5] {
+            bytes.extend(value.to_le_bytes());
+        }
+        bytes.push(1);
+        bytes.extend(0.0_f64.to_le_bytes());
+        assert_eq!(bytes.len(), 53);
+        let (_, range) = super::plain_circle(&bytes).expect("wide plain circle");
+        assert_eq!(range, [0.0, 1.5]);
     }
 
     #[test]
