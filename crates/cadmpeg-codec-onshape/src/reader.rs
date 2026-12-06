@@ -118,6 +118,8 @@ fn mapping_loss_code(
         && *cause != refusal::Cause::PathBudget
     {
         OnshapeLossCode::SweepNotSupported
+    } else if feature.get("featureType").and_then(Value::as_str) == Some("loft") {
+        OnshapeLossCode::LoftNotSupported
     } else if feature.get("featureType").and_then(Value::as_str) == Some("cPlane") {
         planes::loss_code(feature, cause)
     } else if valid_suppression
