@@ -18,7 +18,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::{AnnotationBuilder, Annotations, FieldName};
 use cadmpeg_ir::design::configuration::DesignConfiguration;
 use cadmpeg_ir::design::evaluation::{
-    ChainBack, Evaluation, EvaluationStatus, HeldState, StateBase, StateContent,
+    ChainBack, Evaluation, EvaluationStatus, HeldState, StateBase,
 };
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::EvaluationId;
@@ -32,10 +32,7 @@ use cadmpeg_parasolid::deltas::replay::{MainLine, Written};
 use cadmpeg_parasolid::records::deltas::{EventContent, Metadata};
 use cadmpeg_parasolid::records::PrimaryRecords;
 
-use super::{
-    admit_state, resolved_stateless, stateless, topology_ids, topology_len, GraphState, Reach,
-    Scope, StateGraph,
-};
+use super::{admit_state, resolved_stateless, stateless, topology_ids, topology_len, Reach, Scope};
 use crate::brep::replay_solves::ReplaySolves;
 use crate::container::{contains_ascii_case_insensitive, ContainerScan, Section};
 use crate::design_v11::names::{Names, Persistent};
@@ -521,20 +518,16 @@ impl Reader<'_, '_> {
         } else {
             end
         };
-        let mut graph = StateGraph::default();
         let read = |transmit: &PrimaryRecords<'_>, mark: u32, prefix: &Prefix| {
-            self.read(site, &mut graph, transmit, mark, prefix)
+            self.read(site, transmit, mark, prefix)
         };
         self.replay(end, &line, &primary, &mut joined, read, output)?;
         Ok(joined.unread)
     }
 
-    /// The state that `transmit` writes. `graph` holds the last state read
-    /// of the site, which the chain holds as its later state.
     fn read(
         &self,
         site: &Site<'_>,
-        graph: &mut StateGraph,
         transmit: &PrimaryRecords<'_>,
         mark: u32,
         prefix: &Prefix,
@@ -549,8 +542,7 @@ impl Reader<'_, '_> {
             Ok(decoded) => decoded,
             Err(reason) => return Ok(Err(reason)),
         };
-        let GraphState { records, changed } =
-            graph.state(self.ctx, decoded.geometry, &decoded.bodies)?;
+        let records = Reach::new(self.ctx, &decoded.geometry)?.state(self.ctx, &decoded.bodies)?;
         let names = self.names.state_entries(
             Persistent {
                 faces: &decoded.faces,
@@ -562,7 +554,6 @@ impl Reader<'_, '_> {
         );
         Ok(Ok(Read {
             held: HeldState { records, names },
-            changed,
             annotations: decoded.annotations,
             losses: decoded.losses,
         }))
@@ -638,7 +629,7 @@ impl Reader<'_, '_> {
                         chain.insert(ChainBack::new(end.base.clone(), end.held.state(self.ctx)?))
                     }
                 };
-                let content = push(chain, id.clone(), state.held, state.changed.as_ref());
+                let content = chain.push(id.clone(), state.held);
                 annotate_losses(&id, mark, state.losses, output.losses)?;
                 changed = false;
                 generated = None;
@@ -764,26 +755,8 @@ fn evaluation_id(configuration: Option<&ConfigurationId>, feature: &FeatureId) -
 
 struct Read {
     held: HeldState,
-    /// The ids of the records that can differ from the chain's later state's
-    /// records of the same id, or `None` where every record can.
-    changed: Option<HashSet<String>>,
     annotations: Annotations,
     losses: Vec<LossNote>,
-}
-
-/// Push `held`, the state read after the state `chain` holds, onto `chain`.
-/// `changed` holds the ids of its records that can differ from the chain's
-/// records of the same id, or is `None` where every record can.
-fn push(
-    chain: &mut ChainBack,
-    id: EvaluationId,
-    held: HeldState,
-    changed: Option<&HashSet<String>>,
-) -> StateContent {
-    match changed {
-        Some(changed) => chain.push_changed(id, held, |record| changed.contains(record)),
-        None => chain.push(id, held),
-    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

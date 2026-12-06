@@ -25,7 +25,6 @@
 //! has no evaluation, which §5.4 reads as not read, and charges a loss of
 //! its configuration.
 
-use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, LimitScope, ResourceDimension, ResourceLimit};
@@ -50,8 +49,6 @@ use cadmpeg_ir::schema::{EntityKind, EntitySchema};
 use super::names::Names;
 
 pub(super) mod between;
-#[cfg(test)]
-mod tests;
 use crate::design_read::configurations::{of_record, Configuration};
 use crate::history::project::neutral_configuration_id;
 use crate::loss::{NamedCount, SldprtLossCode};
@@ -478,158 +475,42 @@ macro_rules! topology_arenas {
             /// The records whose parent pointers lead to a body in `bodies`,
             /// and every record those reference.
             fn state_ids(&self, ctx: &DecodeContext<'_>, bodies: &[BodyId]) -> Result<HashSet<&'g str>, CodecError> {
-                closure(
-                    bodies.iter().filter_map(|body| self.slots.get_key_value(body.as_str()).map(|(id, _)| *id)),
-                    |id, found| found.extend(self.referrers.get(id).into_iter().flatten().copied()),
-                    |id, found| self.references(ctx, id, found),
-                )
+                let mut owned = HashSet::<&str>::new();
+                let mut pending = bodies
+                    .iter()
+                    .filter_map(|body| self.slots.get_key_value(body.as_str()).map(|(id, _)| *id))
+                    .collect::<Vec<_>>();
+                while let Some(id) = pending.pop() {
+                    if owned.insert(id) {
+                        pending.extend(self.referrers.get(id).into_iter().flatten().copied());
+                    }
+                }
+                let mut held = HashSet::<&str>::new();
+                let mut pending = owned.into_iter().collect::<Vec<_>>();
+                while let Some(id) = pending.pop() {
+                    if held.insert(id) {
+                        self.references(ctx, id, &mut pending)?;
+                    }
+                }
+                Ok(held)
             }
 
             /// The records that belong to the state of `bodies`, each arena
             /// sorted by id.
             fn state(&self, ctx: &DecodeContext<'_>, bodies: &[BodyId]) -> Result<Topology, CodecError> {
-                Ok(held_records(self.geometry, &self.state_ids(ctx, bodies)?))
-            }
-        }
-
-        /// The records of `geometry` whose ids `held` holds, each arena sorted
-        /// by id.
-        fn held_records(geometry: &Topology, held: &HashSet<&str>) -> Topology {
-            let mut out = Topology::default();
-            $(
-                out.$field = geometry
-                    .$field
-                    .iter()
-                    .filter(|record| held.contains(record.identity()))
-                    .cloned()
-                    .collect();
-                out.$field.sort_by(|a, b| a.identity().cmp(b.identity()));
-            )*
-            out
-        }
-
-        /// The decoded records of the last stored state that a site's replay
-        /// read, with the references of each, so that the next state reads
-        /// the references of only the records that differ from them.
-        #[derive(Default)]
-        struct StateGraph {
-            /// The last state's decoded records, where no two share an id.
-            records: Option<Topology>,
-            /// The ids each record of the last state references.
-            references: HashMap<String, Vec<String>>,
-            /// The ids of the records of the last state that reference each id.
-            referrers: HashMap<String, Vec<String>>,
-        }
-
-        /// The records of a stored state that belong to its bodies.
-        struct GraphState {
-            /// The records, each arena sorted by id.
-            records: Topology,
-            /// The ids of the records that can differ from the record of the
-            /// same id in the state the graph read before, or `None` where
-            /// every record can.
-            changed: Option<HashSet<String>>,
-        }
-
-        impl StateGraph {
-            /// The records of `geometry`, a state's decoded records, that
-            /// belong to the state of `bodies`: those [`Reach::state`] finds.
-            /// A record whose content and arena the last state holds under
-            /// its id keeps the references read then.
-            fn state(
-                &mut self,
-                ctx: &DecodeContext<'_>,
-                geometry: Topology,
-                bodies: &[BodyId],
-            ) -> Result<GraphState, CodecError> {
-                // Each id's first record, with its position among all records.
-                let mut slots = HashMap::<&str, (EntityKind, usize, usize)>::with_capacity(topology_len(&geometry));
-                let mut unique = true;
-                let mut ordinal = 0;
-                $(for (at, record) in geometry.$field.iter().enumerate() {
-                    match slots.entry(record.identity()) {
-                        Entry::Occupied(_) => unique = false,
-                        Entry::Vacant(slot) => {
-                            slot.insert((kind_of(&geometry.$field), at, ordinal));
-                        }
-                    }
-                    ordinal += 1;
-                })*
-                let mut same = vec![false; ordinal];
-                let previous = self.records.take().filter(|_| unique);
-                if let Some(previous) = &previous {
-                    $(for record in &previous.$field {
-                        let id = record.identity();
-                        match slots.get(id) {
-                            Some(&(kind, at, ordinal))
-                                if kind == kind_of(&previous.$field)
-                                    && geometry.$field[at] == *record =>
-                            {
-                                same[ordinal] = true;
-                            }
-                            _ => self.forget(id),
-                        }
-                    })*
-                } else {
-                    self.references.clear();
-                    self.referrers.clear();
-                }
-                let mut changed = previous.is_some().then(HashSet::new);
-                let mut ordinal = 0;
-                $(for record in &geometry.$field {
-                    let id = record.identity();
-                    if !same[ordinal] && slots.get(id).is_some_and(|slot| slot.2 == ordinal) {
-                        let mut targets = Vec::new();
-                        record.visit_references(ctx, &mut |target| {
-                            targets.push(target.to_owned());
-                            Ok(())
-                        })?;
-                        for target in &targets {
-                            self.referrers.entry(target.clone()).or_default().push(id.to_owned());
-                        }
-                        self.references.insert(id.to_owned(), targets);
-                        if let Some(changed) = &mut changed {
-                            changed.insert(id.to_owned());
-                        }
-                    }
-                    ordinal += 1;
-                })*
-                let held = closure(
-                    bodies.iter().filter_map(|body| slots.get_key_value(body.as_str()).map(|(id, _)| *id)),
-                    |id, found| {
-                        found.extend(self.referrers.get(id).into_iter().flatten().map(String::as_str));
-                    },
-                    |id, found| {
-                        found.extend(
-                            self.references
-                                .get(id)
-                                .into_iter()
-                                .flatten()
-                                .filter_map(|target| slots.get_key_value(target.as_str()).map(|(target, _)| *target)),
-                        );
-                        Ok(())
-                    },
-                )?;
-                let records = held_records(&geometry, &held);
-                drop(held);
-                drop(slots);
-                self.records = unique.then_some(geometry);
-                Ok(GraphState { records, changed })
-            }
-
-            /// Drops the references of the record `id`.
-            fn forget(&mut self, id: &str) {
-                let Some(targets) = self.references.remove(id) else {
-                    return;
-                };
-                for target in targets {
-                    if let Entry::Occupied(mut referrers) = self.referrers.entry(target) {
-                        referrers.get_mut().retain(|referrer| referrer != id);
-                        if referrers.get().is_empty() {
-                            referrers.remove();
-                        }
-                    }
-                }
+                let held = self.state_ids(ctx, bodies)?;
+                let mut out = Topology::default();
+                $(
+                    out.$field = self
+                        .geometry
+                        .$field
+                        .iter()
+                        .filter(|record| held.contains(record.identity()))
+                        .cloned()
+                        .collect();
+                    out.$field.sort_by(|a, b| a.identity().cmp(b.identity()));
+                )*
+                Ok(out)
             }
         }
 
@@ -649,31 +530,6 @@ macro_rules! topology_arenas {
             $(geometry.$field.retain(|record| !ids.contains_key(record.identity()));)*
         }
     };
-}
-
-/// The ids that parent pointers lead from to an id of `bodies`, and every
-/// id those reference: `referrers` pushes the ids whose records reference an
-/// id, `references` the ids an id's record references.
-fn closure<'a>(
-    bodies: impl Iterator<Item = &'a str>,
-    mut referrers: impl FnMut(&'a str, &mut Vec<&'a str>),
-    mut references: impl FnMut(&'a str, &mut Vec<&'a str>) -> Result<(), CodecError>,
-) -> Result<HashSet<&'a str>, CodecError> {
-    let mut owned = HashSet::new();
-    let mut pending = bodies.collect::<Vec<_>>();
-    while let Some(id) = pending.pop() {
-        if owned.insert(id) {
-            referrers(id, &mut pending);
-        }
-    }
-    let mut held = HashSet::new();
-    let mut pending = owned.into_iter().collect::<Vec<_>>();
-    while let Some(id) = pending.pop() {
-        if held.insert(id) {
-            references(id, &mut pending)?;
-        }
-    }
-    Ok(held)
 }
 
 topology_arenas!(

@@ -174,27 +174,21 @@ impl StateDelta {
     /// needs its construction.
     #[must_use]
     pub fn between(state: &HeldState, base: &HeldState) -> Self {
+        let mut names = state
+            .names
+            .iter()
+            .filter(|(entity, entry)| base.names.get(*entity) != Some(*entry))
+            .map(|(entity, entry)| (entity.clone(), Some(entry.clone())))
+            .collect::<BTreeMap<_, _>>();
+        names.extend(
+            base.names
+                .keys()
+                .filter(|entity| !state.names.contains_key(*entity))
+                .map(|entity| (entity.clone(), None)),
+        );
         Self {
-            names: names_between(state, base),
+            names,
             ..Self::between_topologies(&state.records, &base.records)
-        }
-    }
-
-    /// [`StateDelta::between`] where each record of `state` whose id
-    /// `changed` rejects equals the record of `base` with its id, where
-    /// `base` holds one.
-    fn between_changed(
-        state: &HeldState,
-        base: &HeldState,
-        changed: impl Fn(&str) -> bool,
-    ) -> Self {
-        let (records, removed) =
-            super::edit::states::difference_changed(&state.records, &base.records, changed);
-        Self {
-            names: names_between(state, base),
-            records,
-            removed,
-            ..Self::default()
         }
     }
 
@@ -209,24 +203,6 @@ impl StateDelta {
             ..Self::default()
         }
     }
-}
-
-/// Each name entry of `state` that differs from the base's, and `None` for
-/// each entity that `base` names and `state` does not.
-fn names_between(state: &HeldState, base: &HeldState) -> BTreeMap<EntityRef, Option<NameEntry>> {
-    let mut names = state
-        .names
-        .iter()
-        .filter(|(entity, entry)| base.names.get(*entity) != Some(*entry))
-        .map(|(entity, entry)| (entity.clone(), Some(entry.clone())))
-        .collect::<BTreeMap<_, _>>();
-    names.extend(
-        base.names
-            .keys()
-            .filter(|entity| !state.names.contains_key(*entity))
-            .map(|entity| (entity.clone(), None)),
-    );
-    names
 }
 
 /// The states of one kernel index space of a format that chains back from
@@ -252,25 +228,6 @@ impl ChainBack {
     /// the evaluation `id` holds. `state` is the base of the next state.
     pub fn push(&mut self, id: EvaluationId, state: HeldState) -> StateContent {
         let delta = StateDelta::between(&state, &self.later);
-        self.later = state;
-        StateContent {
-            base: std::mem::replace(&mut self.base, StateBase::Evaluation(id)),
-            delta,
-        }
-    }
-
-    /// [`ChainBack::push`] where the caller knows which records of `state`
-    /// can differ from the chain's: each record of `state` whose id
-    /// `changed` rejects equals the record with its id in
-    /// [`ChainBack::state`], where that holds one. The content is the one
-    /// [`ChainBack::push`] gives.
-    pub fn push_changed(
-        &mut self,
-        id: EvaluationId,
-        state: HeldState,
-        changed: impl Fn(&str) -> bool,
-    ) -> StateContent {
-        let delta = StateDelta::between_changed(&state, &self.later, changed);
         self.later = state;
         StateContent {
             base: std::mem::replace(&mut self.base, StateBase::Evaluation(id)),

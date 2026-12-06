@@ -116,61 +116,7 @@ pub(crate) fn difference(state: &Topology, base: &Topology) -> (Topology, Vec<Re
         };
     }
     topology_arenas!(differ);
-    carry_procedural_pairs(state, &mut records);
-    (records, removed)
-}
 
-/// [`difference`] where each record of `state` whose id `changed` rejects
-/// equals the record of `base` with its id, where `base` holds one. Where
-/// every arena of both is sorted by id with no id repeated, only the records
-/// that `changed` accepts are compared.
-pub(crate) fn difference_changed(
-    state: &Topology,
-    base: &Topology,
-    changed: impl Fn(&str) -> bool,
-) -> (Topology, Vec<RecordRef>) {
-    fn ascending<T: ArenaRecord>(records: &[T]) -> bool {
-        records
-            .windows(2)
-            .all(|pair| pair[0].record_identity() < pair[1].record_identity())
-    }
-    macro_rules! sorted {
-        ($($field:ident $arm:ident),*) => {
-            true $(&& ascending(&state.$field) && ascending(&base.$field))*
-        };
-    }
-    if !topology_arenas!(sorted) {
-        return difference(state, base);
-    }
-    let mut records = Topology::default();
-    let mut removed = Vec::new();
-    macro_rules! differ {
-        ($($field:ident $arm:ident),*) => {
-            $(
-                let mut held = base.$field.iter().peekable();
-                for record in &state.$field {
-                    let id = record.record_identity();
-                    while let Some(gone) = held.next_if(|held| held.record_identity() < id) {
-                        removed.push(RecordRef::$arm(gone.id.clone()));
-                    }
-                    match held.next_if(|held| held.record_identity() == id) {
-                        Some(held) if !changed(id) || held == record => {}
-                        _ => records.$field.push(record.clone()),
-                    }
-                }
-                removed.extend(held.map(|gone| RecordRef::$arm(gone.id.clone())));
-            )*
-        };
-    }
-    topology_arenas!(differ);
-    carry_procedural_pairs(state, &mut records);
-    (records, removed)
-}
-
-/// Adds to `records`, the changed records of `state`, the carriers of its
-/// changed procedural constructions and the constructions of its changed
-/// carriers that write a solved cache.
-fn carry_procedural_pairs(state: &Topology, records: &mut Topology) {
     macro_rules! carry_procedural_pairs {
         ($carriers:ident, $constructions:ident) => {
             if !state.$constructions.is_empty()
@@ -216,6 +162,7 @@ fn carry_procedural_pairs(state: &Topology, records: &mut Topology) {
     }
     carry_procedural_pairs!(curves, procedural_curves);
     carry_procedural_pairs!(surfaces, procedural_surfaces);
+    (records, removed)
 }
 
 /// Removes the records whose ids `drop` holds.
