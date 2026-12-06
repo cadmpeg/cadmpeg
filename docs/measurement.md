@@ -91,6 +91,7 @@ Codes follow `family.detail` and are stable (never renamed, removed, or recatego
 | `boundary.inversion-unsupported` | unsupported | 3D-only coedge on a carrier without an inverse. |
 | `boundary.not-closed` | input | Consecutive pieces fail to join within max(allowance, sum of edge tolerances). |
 | `boundary.period-mismatch` | input | Loop closing shift is not an integer number of periods. |
+| `boundary.period-unresolved` | input | Loop parameter magnitudes are so large that shifting by one period leaves them unchanged. |
 | `boundary.loop-degenerate` | input | Zero-shift ring loop encloses zero area relative to its size. |
 | `boundary.nesting-invalid` | input | Loops fail to form a valid domain region. |
 | `boundary.region-ambiguous` | input | Document admits two valid regions. |
@@ -116,7 +117,6 @@ Codes follow `family.detail` and are stable (never renamed, removed, or recatego
 | `placement.occurrence-chain-broken` | input | `--occurrence` chain fails to reach root uniquely, skips an owner, or cycles. |
 | `placement.occurrence-body-repeated` | placement | Two occurrences in `--occurrence` subtree place the same body. |
 | `placement.occurrence-empty` | undefined | `--occurrence` prototype and subtree list no bodies. |
-| `boundary.period-unresolved` | input | Loop parameter magnitudes are so large that shifting by one period leaves them unchanged. |
 
 ## Caveats
 
