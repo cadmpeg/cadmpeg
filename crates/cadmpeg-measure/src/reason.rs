@@ -107,9 +107,6 @@ pub enum UnavailableReason {
     BoundaryNotClosed,
     /// A loop's closing shift is not a whole number of periods.
     BoundaryPeriodMismatch,
-    /// A loop's parameter values are so large that a shift by one period
-    /// does not change them.
-    BoundaryPeriodUnresolved,
     /// A ring loop with zero net shift encloses no area relative to its own
     /// size.
     BoundaryLoopDegenerate,
@@ -168,6 +165,9 @@ pub enum UnavailableReason {
     /// Neither the occurrence's prototype nor a prototype of its subtree
     /// lists a body.
     PlacementOccurrenceEmpty,
+    /// A loop's parameter values are so large that a shift by one period
+    /// does not change them.
+    BoundaryPeriodUnresolved,
 }
 
 impl UnavailableReason {
@@ -195,7 +195,6 @@ impl UnavailableReason {
         Self::BoundaryInversionUnsupported,
         Self::BoundaryNotClosed,
         Self::BoundaryPeriodMismatch,
-        Self::BoundaryPeriodUnresolved,
         Self::BoundaryLoopDegenerate,
         Self::BoundaryNestingInvalid,
         Self::BoundaryRegionAmbiguous,
@@ -221,6 +220,7 @@ impl UnavailableReason {
         Self::PlacementOccurrenceChainBroken,
         Self::PlacementOccurrenceBodyRepeated,
         Self::PlacementOccurrenceEmpty,
+        Self::BoundaryPeriodUnresolved,
     ];
 
     /// The pinned `family.detail` string.
@@ -249,7 +249,6 @@ impl UnavailableReason {
             Self::BoundaryInversionUnsupported => "boundary.inversion-unsupported",
             Self::BoundaryNotClosed => "boundary.not-closed",
             Self::BoundaryPeriodMismatch => "boundary.period-mismatch",
-            Self::BoundaryPeriodUnresolved => "boundary.period-unresolved",
             Self::BoundaryLoopDegenerate => "boundary.loop-degenerate",
             Self::BoundaryNestingInvalid => "boundary.nesting-invalid",
             Self::BoundaryRegionAmbiguous => "boundary.region-ambiguous",
@@ -275,6 +274,7 @@ impl UnavailableReason {
             Self::PlacementOccurrenceChainBroken => "placement.occurrence-chain-broken",
             Self::PlacementOccurrenceBodyRepeated => "placement.occurrence-body-repeated",
             Self::PlacementOccurrenceEmpty => "placement.occurrence-empty",
+            Self::BoundaryPeriodUnresolved => "boundary.period-unresolved",
         }
     }
 
@@ -481,7 +481,6 @@ mod tests {
         ("boundary.inversion-unsupported", Some("unsupported")),
         ("boundary.not-closed", Some("input")),
         ("boundary.period-mismatch", Some("input")),
-        ("boundary.period-unresolved", Some("input")),
         ("boundary.loop-degenerate", Some("input")),
         ("boundary.nesting-invalid", Some("input")),
         ("boundary.region-ambiguous", Some("input")),
@@ -507,6 +506,7 @@ mod tests {
         ("placement.occurrence-chain-broken", Some("input")),
         ("placement.occurrence-body-repeated", Some("placement")),
         ("placement.occurrence-empty", Some("undefined")),
+        ("boundary.period-unresolved", Some("input")),
     ];
 
     #[test]
