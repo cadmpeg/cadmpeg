@@ -246,8 +246,8 @@ fn helper_at_guard_site(items: &[syn::Item], site: &str, field: &str) -> Result<
 /// Every hand-written `Deserialize` reads its optional keys the one way.
 ///
 /// For each impl the coverage census enumerates, the type either declares no
-/// `Option` field -- nothing for `null` to spell twice -- or every such field
-/// is listed in [`HAND_IMPL_NULL_REFUSALS`] with the guard site where the impl
+/// `Option` field that it reads -- nothing for `null` to spell twice -- or
+/// every such field is listed in [`HAND_IMPL_NULL_REFUSALS`] with the guard site where the impl
 /// refuses `null`. A type declared by a macro states `$name` in the census and
 /// declares no fields of its own.
 #[test]
@@ -337,6 +337,9 @@ fn declared_optional_fields(
     };
     let record = |fields: &syn::Fields, generics: &syn::Generics, found: &mut Vec<String>| {
         for field in fields {
+            if field_states(field, "skip") || field_states(field, "skip_deserializing") {
+                continue;
+            }
             let field_name = field
                 .ident
                 .as_ref()
