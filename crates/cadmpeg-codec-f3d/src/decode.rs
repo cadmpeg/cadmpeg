@@ -4519,10 +4519,15 @@ fn try_decode_brep(
     // A stream without a delta-state boundary is history-less: its final
     // `End-of-ASM-data` record ends at EOF without the `0x11` terminator, so
     // it needs the EOF-tolerant framer used for the history partition.
-    let framed = match *solved_record_limit {
-        Some(limit) => sab::frame(ctx, bytes, start, limit, width, None),
-        None => sab::frame_history(ctx, bytes, start, bytes.len(), width, None),
-    };
+    let framed = sab::frame_for_header(
+        ctx,
+        bytes,
+        start,
+        solved_record_limit.unwrap_or(bytes.len()),
+        width,
+        &header.metadata,
+        solved_record_limit.is_none(),
+    );
     let records = match framed {
         Ok(r) if !r.is_empty() => r,
         Err(cadmpeg_asm::stream_error::StreamFailure::Resource(error)) => return Err(error.into()),
