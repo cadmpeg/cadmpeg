@@ -64,7 +64,7 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Question.** Which sense relation, distance band and bounded support domain admit an unchecked offset with negative support sense, a distance within model resolution or a partially typed support graph?
 
-**Known.** `sldprt.md` §7.5 defines the validity-check state, unused logical, support, distance and nullable scale. A complete node graph with unique positively sensed supports carries the unchecked offset equation through typed analytic, NURBS and swept supports. The node reader resolves canonical pointer indexes. Unchecked transfer requires a distance beyond model resolution. Negative support sense, opaque support dependencies and bounded faces with intersection-chart trims retain unresolved validity.
+**Known.** `sldprt.md` §7.5 defines the validity-check state, unused logical, support, distance and nullable scale. A complete node graph with unique positively sensed supports carries the unchecked offset equation through typed analytic, NURBS and swept supports. The node reader resolves canonical pointer indexes. A valid (`V`) offset at zero distance has the support surface, parameterization and normal for either support sense. Unchecked transfer requires a distance beyond model resolution. The loss `geometry.offset-validity-unresolved` names offset claims whose validity remains unresolved. Unchecked negative support sense, opaque support dependencies and bounded faces with intersection-chart trims retain unresolved validity.
 
 **Need.** Resolve negative support orientation against the neutral carrier normal, the validity of offsets within model resolution, and the selected parameter domain when the support graph contains an opaque dependency.
 
@@ -1360,6 +1360,14 @@ In the first form, reverse byte `0` gives the right-handed turn about the stored
 **Known.** `sldprt.md` §2.2 gives the stream framing. The trailing bytes lie outside every top-level object. The specification gives no field that names them.
 
 **Need.** A writer that reemits the stream has to know whether to write them.
+
+### EV-247. Corner relief and hem control semantics
+
+**Question.** Which fields of the corner relief and hem records (`sldprt.md` §2.3) state the relief size and ratio, and which state the hem form, position and input edge?
+
+**Known.** In `corpus/solidworks-2023` S03a, the 64-byte `moCircularCornerReliefParameters_c` object stores f64 `0.002` at +8, u32 `0` at +16 and `2` at +20, u32 `8`, `1`, `1` and `2` at +32 to +44, f64 `0.0001` at +48 and f64 `0.004` at +56. In S04a, the hem's `HemBend` child is written as an object of an earlier-declared class whose bytes after the name follow the `moOneBend_c` layout of the edge flange's `EdgeBend1` child, and its `moHemEdgeChain_c` holds one `moHemEdgeChainElement_c`. The `HemBend` history feature states `D7` and `D8`. The corpus holds no `moRectangularCornerReliefParameters_c` or `moTearCornerReliefParameters_c` object.
+
+**Need.** One relief of each type on the same corner, then each saved again with only its size, ratio or corner changed. Closed, open, tear-drop and rolled hems on the same edge, then each saved again with only its length, gap, radius, angle, side or bend position changed. Compare the parameter records, the `HemBend` object's class declaration, the dimensions and the edge-chain references.
 
 ### GC-31. Mesh facet payload and ownership
 
