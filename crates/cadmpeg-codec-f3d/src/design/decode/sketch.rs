@@ -4635,9 +4635,7 @@ fn decode_sketch_curve_identities_with_frames(
             .as_ref()
             .filter(|geometry| !matches!(geometry, SketchCurveGeometry::Nurbs { .. }))
             .and_then(|_| planar_curve_tail(payload, geometry_offset));
-        let conic = matches!(geometry, Some(SketchCurveGeometry::Conic { .. }));
-        conics += usize::from(conic);
-        let planar_tail = planar_tail.filter(|_| !conic);
+        conics += usize::from(matches!(geometry, Some(SketchCurveGeometry::Conic { .. })));
         if planar_tail.is_some_and(|tail| tail.short) {
             short_tails += 1;
         }
@@ -4709,7 +4707,7 @@ fn decode_sketch_curve_identities_with_frames(
     }
     if conics != 0 {
         losses.push(F3dLossCode::SketchConicConstructionAssumed.note(format!(
-            "{conics} conic sketch curve(s) in {stream} keep their tail unread; each is read as profile geometry."
+            "{conics} conic sketch curve(s) in {stream} keep their construction state unread; each is read as profile geometry."
         )));
     }
     Ok(out)
@@ -5511,16 +5509,20 @@ fn decode_sketch_nurbs(
 
 /// Read a conic at offset 133: the f64 rho, a marked reference, the bytes `01
 /// 00`, the u32 degree, the outline-curve token, the knot, weight and
-/// control-point arrays, an f64, two Boolean bytes, and the first and last
-/// knots.
+/// control-point arrays (each `u32 count, u32 capacity, u32 8`), an f64, two
+/// Boolean bytes, and the first and last knots.
 fn decode_conic(
     payload: &[u8],
     record_at: usize,
 ) -> Result<Option<SketchCurveGeometry>, CodecError> {
     let parsed = (|| {
         let rho = View::f64_le_at(payload, 133)?;
-        let mut cursor = 141usize;
-        take_reference(payload, &mut cursor)?;
+        // A marked same-segment reference: `01`, a u32 record index, six zero
+        // bytes.
+        if payload.get(141) != Some(&1) || payload.get(146..152) != Some(&[0; 6][..]) {
+            return None;
+        }
+        let mut cursor = 152usize;
         if payload.get(cursor..cursor.checked_add(2)?)? != [1, 0] {
             return None;
         }
@@ -5532,18 +5534,20 @@ fn decode_conic(
         cursor = cursor.checked_add(8)?;
         let mut arrays = [Vec::new(), Vec::new(), Vec::new()];
         for (lanes, values) in [1usize, 1, 3].into_iter().zip(arrays.iter_mut()) {
-            let count = usize::try_from(View::u32_le_at(payload, cursor)?).ok()?;
-            if usize::try_from(View::u32_le_at(payload, cursor.checked_add(4)?)?).ok()? != count
+            let stored = View::u32_le_at(payload, cursor)?;
+            if View::u32_le_at(payload, cursor.checked_add(4)?)? < stored
                 || View::u32_le_at(payload, cursor.checked_add(8)?)? != 8
-                || count > 100_000
             {
                 return None;
             }
-            *values =
-                sketch_scalar_values(payload, cursor.checked_add(12)?, count.checked_mul(lanes)?)?;
-            cursor = cursor
-                .checked_add(12)?
-                .checked_add(count.checked_mul(lanes)?.checked_mul(8)?)?;
+            cursor = cursor.checked_add(12)?;
+            let count = cadmpeg_core::decode::bounded_len(
+                u64::from(stored),
+                lanes.checked_mul(8)?,
+                payload.len().checked_sub(cursor)?,
+            )?;
+            *values = sketch_scalar_values(payload, cursor, count.checked_mul(lanes)?)?;
+            cursor = cursor.checked_add(count.checked_mul(lanes)?.checked_mul(8)?)?;
         }
         let [knots, weights, coordinates] = arrays;
         View::f64_le_at(payload, cursor)?;

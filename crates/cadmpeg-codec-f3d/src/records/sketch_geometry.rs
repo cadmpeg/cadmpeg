@@ -1922,7 +1922,7 @@ pub(crate) enum SketchCurveGeometry {
     /// A conic: a rational quadratic arc from its start through the pull of
     /// its apex to its end.
     Conic {
-        /// Shape ratio in `(0, 1)`; the middle weight is `rho / (1 - rho)`.
+        /// Shape ratio in `(0, 1)`.
         rho: PositiveReal,
         /// Degree-2 rational poles start, apex and end, in millimetres.
         geometry: SketchNurbsGeometry,
@@ -2215,8 +2215,7 @@ impl SketchCurveGeometry {
         }
     }
 
-    /// A conic whose rational quadratic poles carry the weights `1, rho / (1 -
-    /// rho), 1`.
+    /// A conic: its shape ratio and its three rational quadratic poles.
     pub(crate) fn conic_from_parts(
         rho: f64,
         geometry: SketchNurbsGeometry,
@@ -2224,20 +2223,11 @@ impl SketchCurveGeometry {
         if !(rho > 0.0 && rho < 1.0) {
             return Err("conic rho must lie strictly between 0 and 1".into());
         }
-        let weights = geometry.poles.weights().collect::<Vec<_>>();
-        let middle = rho / (1.0 - rho);
-        let expected = [1.0, middle, 1.0];
         if geometry.degree != 2
             || geometry.poles.point_count() != 3
-            || weights.len() != 3
-            || weights.iter().zip(expected).any(|(weight, expected)| {
-                (weight - expected).abs() > EPS_SKETCH_CONIC_WEIGHT * (1.0 + expected.abs())
-            })
+            || geometry.poles.weights().len() != 3
         {
-            return Err(
-                "conic poles must be a rational quadratic with weights 1, rho / (1 - rho), 1"
-                    .into(),
-            );
+            return Err("conic poles must be three weighted degree-2 poles".into());
         }
         Ok(Self::Conic {
             rho: PositiveReal::new(rho).ok_or("conic rho is not finite")?,
@@ -2245,9 +2235,6 @@ impl SketchCurveGeometry {
         })
     }
 }
-
-/// Relative tolerance between a conic's stored middle weight and its rho.
-const EPS_SKETCH_CONIC_WEIGHT: f64 = 1.0e-9;
 
 /// Control lanes and their shared source and native admission for one sketch spline.
 #[derive(Debug, Clone, PartialEq)]
@@ -2397,7 +2384,7 @@ enum SketchCurveGeometryWire {
         degree: u32,
         /// Knot vector, non-decreasing, length `control_points.len() + degree + 1`.
         knots: Vec<f64>,
-        /// Weights `1, rho / (1 - rho), 1`, parallel to `control_points`.
+        /// Pole weights, parallel to `control_points`.
         weights: Vec<f64>,
         /// Start, apex and end in sketch space, millimetres.
         control_points: Vec<Point3>,
@@ -3163,5 +3150,48 @@ mod tests {
             "normal": {"x": 0.0, "y": 0.0, "z": 1.0}
         });
         assert!(json::from_value::<SketchCurveGeometry>(geometry).is_err());
+    }
+
+    fn native_conic_wire() -> serde_json::Value {
+        json!({
+            "kind": "conic",
+            "rho": 0.6,
+            "degree": 2,
+            "knots": [0.0, 0.0, 0.0, 4.5, 4.5, 4.5],
+            "weights": [1.0, 1.5, 1.0],
+            "control_points": [
+                {"x": 0.0, "y": 0.0, "z": 0.0},
+                {"x": 20.0, "y": 20.0, "z": 0.0},
+                {"x": 40.0, "y": 0.0, "z": 0.0}
+            ]
+        })
+    }
+
+    #[test]
+    fn native_conic_wire_reads_back_and_matches_the_owned_wire() {
+        let geometry: SketchCurveGeometry = json::from_value(native_conic_wire()).unwrap();
+        assert_eq!(json::to_value(&geometry).unwrap(), native_conic_wire());
+        let owned = super::SketchCurveGeometryWire::from(geometry.clone());
+        assert_eq!(
+            json::to_vec(&geometry).unwrap(),
+            json::to_vec(&owned).unwrap()
+        );
+    }
+
+    #[test]
+    fn native_conic_refuses_a_rho_outside_the_open_unit_interval_or_a_fourth_pole() {
+        for rho in [0.0, 1.0] {
+            let mut wire = native_conic_wire();
+            wire["rho"] = json!(rho);
+            assert!(json::from_value::<SketchCurveGeometry>(wire).is_err());
+        }
+        let mut wire = native_conic_wire();
+        wire["knots"] = json!([0.0, 0.0, 0.0, 1.0, 2.0, 2.0, 2.0]);
+        wire["weights"] = json!([1.0, 1.5, 1.5, 1.0]);
+        wire["control_points"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"x": 60.0, "y": 0.0, "z": 0.0}));
+        assert!(json::from_value::<SketchCurveGeometry>(wire).is_err());
     }
 }

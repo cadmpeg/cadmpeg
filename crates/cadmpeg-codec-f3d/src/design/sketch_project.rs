@@ -757,7 +757,23 @@ pub(crate) fn project_spatial_sketch_design(
                     };
                     geometry
                 }
-                SketchCurveGeometry::Conic { .. } => continue,
+                SketchCurveGeometry::Conic { geometry, .. } => {
+                    let poles = geometry.poles();
+                    let curve3d = cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
+                        geometry.degree(),
+                        geometry.knots_copy(),
+                        poles
+                            .points()
+                            .map(|point| transform_point(placement, point))
+                            .collect(),
+                        Some(poles.weights().collect()),
+                        false,
+                    )?;
+                    let Some(geometry) = SpatialSketchGeometry::nurbs(curve3d) else {
+                        continue;
+                    };
+                    geometry
+                }
             }
         };
         let sketch = crate::ids::neutral_spatial_sketch_id(placement);
