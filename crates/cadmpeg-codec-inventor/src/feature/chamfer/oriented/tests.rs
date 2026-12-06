@@ -116,6 +116,7 @@ fn fixture() -> (FeatureInventory, TestFeature) {
             owner: 1,
             owners: 1,
             generators: 1,
+            secondary: 0,
             item: 2,
             geometry: EdgeGeometry {
                 start: point(0.0),
