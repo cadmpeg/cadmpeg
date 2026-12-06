@@ -784,11 +784,9 @@ impl<'a> Read<'a> {
             faces
                 .iter()
                 .filter(|face| {
-                    face.id
-                        .as_str()
-                        .strip_prefix("f3d:brep/")
-                        .and_then(|tail| tail.strip_prefix(source))
-                        .is_some_and(|tail| tail.starts_with('/'))
+                    crate::history::face_resolution::active_brep_face_matches_source(
+                        &face.id, source,
+                    )
                 })
                 .map(|face| face.id.clone())
                 .collect(),
@@ -1602,5 +1600,25 @@ mod start_face_tests {
             usage: DesignExtrudeFaceRole::Termination,
         };
         assert!(read.members(scope, &start)[0].resolved.is_none());
+        // A document with one BREP entry leaves its face ids unqualified, so
+        // the model faces of the scope's bound source are the unqualified
+        // ones. A qualified face of another source is not one of them: were it
+        // kept, the slot would have two model identities and stay native.
+        let unqualified = "f3d:brep:entity#7";
+        let foreign = "f3d:brep/b/brep:entity#7";
+        read.bind_model_faces(
+            &[
+                crate::test_support::bare_face(unqualified, "test:model:shell#1"),
+                crate::test_support::bare_face(foreign, "test:model:shell#1"),
+            ],
+            &HashMap::from([(
+                scope.id.clone(),
+                "/Breps.BlobParts/BREP.a.smbh:asm-1".to_owned(),
+            )]),
+        );
+        assert_eq!(
+            read.start_face(scope, 121),
+            Some(FaceId::mint(unqualified).unwrap())
+        );
     }
 }
