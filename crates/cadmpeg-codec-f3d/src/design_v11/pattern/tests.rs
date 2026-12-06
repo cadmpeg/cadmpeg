@@ -405,15 +405,30 @@ fn a_direction_selection_that_names_an_origin_axis_picks_that_axis() {
         targets([Some(40), Some(41)], 16),
         ([native(), native()], true, false)
     );
-    // A pick that the operand names keeps its target.
-    let (picked, _, _) = direction_targets(
-        [Some(40), Some(41)],
-        8,
-        vec![crate::design_v11::body::tests::entity(23, 43, None)],
+    // A pick that its operand names keeps its target, and no axis of the
+    // selection identity is weighed against it.
+    let named = |identities| {
+        direction_targets(
+            identities,
+            8,
+            vec![crate::design_v11::body::tests::entity(23, 43, None)],
+        )
+    };
+    assert_eq!(
+        named([Some(40), Some(41)]),
+        (
+            [axis(PrincipalEntity::XyPlane), axis(PrincipalEntity::YAxis)],
+            false,
+            false
+        )
     );
     assert_eq!(
-        picked,
-        [axis(PrincipalEntity::XyPlane), axis(PrincipalEntity::YAxis)]
+        named([Some(42), Some(41)]),
+        (
+            [axis(PrincipalEntity::XyPlane), axis(PrincipalEntity::YAxis)],
+            false,
+            false
+        )
     );
 }
 

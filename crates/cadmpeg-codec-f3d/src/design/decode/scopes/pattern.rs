@@ -8,6 +8,7 @@ use super::shared_frames::exact_fixed_scalar;
 use super::shared_frames::marked_record_reference;
 use crate::bytes::lp_ascii_filtered_view;
 use crate::bytes::{f64s_at, finite_reals_at};
+use crate::design::decode::operands::entity_selections::parse_entity_selection_frame;
 use crate::design::decode::sketch::next_indexed_record_offset;
 use crate::design::decode::sketch::IndexedRecordOffsets;
 use crate::design::decode::text::relaxed_guid_end;
@@ -232,46 +233,26 @@ fn exact_rectangular_pattern_directions(
     directions
 }
 
-/// The entity identity that the tracked entity identity of the direction
-/// selection at `record` stores.
+/// The compact identity of the persistent entity selection at `record`, the
+/// selection operand of a direction record.
 fn selection_identity(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     stream_types: &HashMap<u64, (&str, u32)>,
     record: u32,
 ) -> Option<Located<u64>> {
-    use crate::layout::compact_owner_body_carrier as tracked;
-    use crate::layout::rectangular_pattern_direction_selection as selection;
-    const REFERENCE_LEN: usize = 11;
-
-    let typed = |record: u32, guid: &str, version: u32| {
-        stream_types
-            .get(&u64::from(record))
-            .is_some_and(|(kind, stored)| kind.eq_ignore_ascii_case(guid) && *stored == version)
-    };
-    let mut frames = records.frames(record);
-    let (start, end) = frames.next()?;
-    if frames.next().is_some()
-        || !typed(record, DIRECTION_SELECTION_TYPE_GUID, 1)
-        || end.checked_sub(start)? < selection::TRACKED_IDENTITY_REFERENCE + REFERENCE_LEN
-        || bytes.get(start + selection::ZERO_RUN_10..start + selection::TRACKED_IDENTITY_REFERENCE)
-            != Some(&[0; 10])
+    if stream_types.get(&u64::from(record)) != Some(&(DIRECTION_SELECTION_TYPE_GUID, 1))
+        || stream_types.get(&u64::from(record.checked_add(3)?))
+            != Some(&(TRACKED_ENTITY_IDENTITY_TYPE_GUID, 0))
     {
         return None;
     }
-    let target = marked_record_reference(bytes, start + selection::TRACKED_IDENTITY_REFERENCE)?;
-    let [at] = records.offsets(target) else {
-        return None;
-    };
-    if !typed(target, TRACKED_ENTITY_IDENTITY_TYPE_GUID, 0)
-        || records.next_offset(at + 1) != at.checked_add(tracked::LEN)
-        || bytes.get(at + tracked::ZERO_PREFIX..at + tracked::BODY_SUFFIX) != Some(&[0; 10])
-    {
-        return None;
-    }
-    Some(Located {
-        value: View::u64_le_at(bytes, at + tracked::BODY_SUFFIX)?,
-        offset: u64::try_from(at + tracked::BODY_SUFFIX).ok()?,
+    let start = *records.offsets(record).first()?;
+    let (class_tag, _) = lp_ascii_filtered_view(bytes, start, 3..=3, u8::is_ascii_digit)?;
+    let frame = parse_entity_selection_frame(bytes, record, u64::try_from(start).ok()?, class_tag)?;
+    frame.secondary.is_none().then_some(Located {
+        value: frame.primary_identity,
+        offset: frame.primary_identity_offset,
     })
 }
 

@@ -419,8 +419,14 @@ fn run(
             let mut pick = source
                 .read
                 .pick(source.scope, record.selection_record_index);
-            let unnamed = pick.target == PickTarget::Native { within: None };
-            if let Some(entity) = origin_axis(record, direction, source).filter(|_| unnamed) {
+            // Only a pick that names nothing and caches no geometry takes the axis.
+            let native = pick.target == PickTarget::Native { within: None }
+                && pick.witness.is_none()
+                && pick.resolved.is_none();
+            if let Some(entity) = native
+                .then(|| origin_axis(record, direction, source))
+                .flatten()
+            {
                 pick.target = PickTarget::Principal {
                     entity,
                     container: None,

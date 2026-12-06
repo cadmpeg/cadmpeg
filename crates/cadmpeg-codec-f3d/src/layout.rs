@@ -8785,20 +8785,6 @@ pub(crate) mod circular_pattern_payload_distribution {
     pub(crate) const ENTRY_COUNT: usize = 21;
 }
 
-/// Byte offsets for the `rectangular_pattern_direction_selection` record.
-///
-/// Spec §Assembly operands.
-///
-/// ```text
-/// Offsets are relative to the selection's primary indexed header.
-/// ```
-pub(crate) mod rectangular_pattern_direction_selection {
-    /// Offset of `zero_run_10` (`bytes[10]`). Spec §Assembly operands.
-    pub(crate) const ZERO_RUN_10: usize = 11;
-    /// Offset of `tracked_identity_reference` (`bytes[11]`). Spec §Assembly operands.
-    pub(crate) const TRACKED_IDENTITY_REFERENCE: usize = 21;
-}
-
 /// Byte offsets for the `rectangular_pattern_payload_prefix` record.
 ///
 /// Spec §Assembly operands. Record length 133 B.

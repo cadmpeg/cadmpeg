@@ -10184,21 +10184,6 @@ Parsed by:
 | 20 | 1 | `fixed_one` | `u8` | little | spec | The circular distribution block comes next · value `1` |
 | 21 | 4 | `entry_count` | `u32` | little | spec | A u32 entry count, that many sixteen-byte entries, a u32 instance count equal to the pattern count |
 
-## `rectangular_pattern_direction_selection`
-
-Spec §Assembly operands · layout: byte offsets · size: not stated
-
-Offsets are relative to the selection's primary indexed header.
-
-Parsed by:
-- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/pattern.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | After the indexed header and ten zero bytes, the selection stores a marked reference to a tracked entity identity at offset 21. |
-| 11 | 10 | `zero_run_10` | `bytes[10]` | little | spec | After the indexed header and ten zero bytes, the selection stores a marked reference to a tracked entity identity at offset 21. · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
-| 21 | 11 | `tracked_identity_reference` | `bytes[11]` | little | spec | After the indexed header and ten zero bytes, the selection stores a marked reference to a tracked entity identity at offset 21. |
-
 ## `rectangular_pattern_payload_prefix`
 
 Spec §Assembly operands · layout: byte offsets · size: 133 B
