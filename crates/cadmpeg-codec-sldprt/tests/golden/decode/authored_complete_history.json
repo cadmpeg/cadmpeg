@@ -626,7 +626,7 @@
             "namespace": "sldprt"
           }
         },
-        "message": "sldprt:history:feature-history#350 uses Keywords construction order because Config-0 ResolvedFeatures is absent",
+        "message": "sldprt:history:feature-history#350 keeps Keywords order for 2 features: active configuration roster is absent or conflicting",
         "severity": "warning"
       },
       {

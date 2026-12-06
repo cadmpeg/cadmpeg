@@ -2373,7 +2373,24 @@ fn build_ir(
     let mut supplemental_config_lanes =
         crate::resolved_features::assembly::supplemental_config_lanes(ctx, scan, &mut annotations)?;
     crate::resolved_features::classes::bind_history_classes(&mut histories, &lanes);
-    crate::resolved_features::construction_order::assign(&mut histories, &lanes, &mut pmi_losses);
+    let active_history_configuration = container::active_configuration_index(scan).or_else(|| {
+        if container::has_manifest_configuration_rows(scan) {
+            return None;
+        }
+        let mut configurations = histories.iter().flat_map(|history| &history.configurations);
+        let only = configurations.next()?;
+        if configurations.next().is_some() {
+            return None;
+        }
+        only.partition_index()
+            .and_then(|index| usize::try_from(index).ok())
+    });
+    crate::resolved_features::construction_order::assign(
+        &mut histories,
+        &lanes,
+        &mut pmi_losses,
+        active_history_configuration,
+    );
     crate::resolved_features::walked_patterns::enrich_circular_patterns(
         &mut histories,
         &lanes,

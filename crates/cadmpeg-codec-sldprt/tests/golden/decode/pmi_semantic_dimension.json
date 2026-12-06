@@ -480,18 +480,6 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "history.construction-order-assumed",
-            "kind": "feature_history_retained",
-            "namespace": "sldprt"
-          }
-        },
-        "message": "sldprt:history:feature-history#247 uses Keywords construction order because Config-0 ResolvedFeatures is absent",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
             "code": "design.feature-unresolved",
             "kind": "record_not_typed",
             "namespace": "sldprt"

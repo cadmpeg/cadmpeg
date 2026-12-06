@@ -752,13 +752,19 @@ fn sketch_and_extrude_from(
     crate::native::SldprtNative,
     crate::design_read::DesignRead,
 ) {
+    let mut keywords = keywords.to_vec();
+    let root_end = keywords.iter().position(|byte| *byte == b'>').unwrap() + 1;
+    keywords.splice(
+        root_end..root_end,
+        br#"<Configuration Name="Default" id="0"/>"#.iter().copied(),
+    );
     let ir = part_with_history(
-        keywords,
+        &keywords,
         &[
+            ("moOriginProfileFeature_c", "Origin", 106),
             ("moRefPlane_c", "Front", 2),
             ("moRefPlane_c", "Top", 3),
             ("moRefPlane_c", "Right", 4),
-            ("moOriginProfileFeature_c", "Origin", 106),
             ("moProfileFeature_c", "Sketch1", 8),
             ("moExtrusion_c", "Boss", 7),
         ],
