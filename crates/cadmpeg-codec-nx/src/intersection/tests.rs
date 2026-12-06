@@ -411,14 +411,34 @@ fn declared_intersection_read_by_the_graph_at_its_offset_is_one_record() {
         [construction, declared_at]
     );
 
-    let contradictory = crate::topology::CompositeCurve {
-        sense: !declared.sense,
-        ..declared
-    };
-    let mut framed = vec![contradictory];
-    super::append_declared_composite_curves(&stream, &mut framed);
-    assert_eq!(framed.len(), 2);
-    assert!(framed.iter().all(|curve| curve.pos == declared_at));
+    let other = cadmpeg_parasolid::xmt::XmtTarget::from_wire(99);
+    let mut header_references = declared.header_references;
+    header_references[1] = other;
+    let mut references = declared.references;
+    references[5] = other;
+    for contradictory in [
+        crate::topology::CompositeCurve {
+            xmt: declared.xmt + 1,
+            ..declared
+        },
+        crate::topology::CompositeCurve {
+            header_references,
+            ..declared
+        },
+        crate::topology::CompositeCurve {
+            sense: !declared.sense,
+            ..declared
+        },
+        crate::topology::CompositeCurve {
+            references,
+            ..declared
+        },
+    ] {
+        let mut framed = vec![contradictory];
+        super::append_declared_composite_curves(&stream, &mut framed);
+        assert_eq!(framed.len(), 2);
+        assert!(framed.iter().all(|curve| curve.pos == declared_at));
+    }
 }
 
 #[test]
