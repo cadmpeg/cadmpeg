@@ -13876,3 +13876,131 @@ pub(crate) mod local_component_occurrence_attributed_source_matrix {
     /// Offset of `source_matrix` (`bytes[128]`). Spec §3.1.
     pub(crate) const SOURCE_MATRIX: usize = 1;
 }
+
+/// Byte offsets for the `geometric_relationship_linear_relation` record.
+///
+/// Spec §Assembly operands. Record length 170 B.
+pub(crate) mod geometric_relationship_linear_relation {
+    /// Record length in bytes. Spec §Assembly operands.
+    pub(crate) const LEN: usize = 170;
+    /// Offset of `relation_code` (`u8`). Spec §Assembly operands.
+    pub(crate) const RELATION_CODE: usize = 22;
+    /// Offset of `owner` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const OWNER: usize = 28;
+    /// Offset of `flip_word` (`u32`, little-endian). Spec §Assembly operands.
+    pub(crate) const FLIP_WORD: usize = 39;
+    /// Offset of `first_point` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const FIRST_POINT: usize = 47;
+    /// Offset of `first_locator` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const FIRST_LOCATOR: usize = 62;
+    /// Offset of `component` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const COMPONENT: usize = 73;
+    /// Offset of `first_group` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const FIRST_GROUP: usize = 88;
+    /// Offset of `second_group` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const SECOND_GROUP: usize = 103;
+    /// Offset of `second_point` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const SECOND_POINT: usize = 118;
+    /// Offset of `second_locator` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const SECOND_LOCATOR: usize = 133;
+    /// Offset of `timestamp_table` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const TIMESTAMP_TABLE: usize = 147;
+    /// Offset of `scope_backlink` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const SCOPE_BACKLINK: usize = 159;
+}
+
+/// Byte offsets for the `geometric_relationship_angular_relation` record.
+///
+/// Spec §Assembly operands. Record length 171 B.
+pub(crate) mod geometric_relationship_angular_relation {
+    /// Record length in bytes. Spec §Assembly operands.
+    pub(crate) const LEN: usize = 171;
+    /// Offset of `owner` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const OWNER: usize = 21;
+    /// Offset of `first_point` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const FIRST_POINT: usize = 48;
+    /// Offset of `first_locator` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const FIRST_LOCATOR: usize = 63;
+    /// Offset of `component` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const COMPONENT: usize = 74;
+    /// Offset of `first_group` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const FIRST_GROUP: usize = 89;
+    /// Offset of `second_group` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const SECOND_GROUP: usize = 104;
+    /// Offset of `second_point` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const SECOND_POINT: usize = 119;
+    /// Offset of `second_locator` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const SECOND_LOCATOR: usize = 134;
+    /// Offset of `timestamp_table` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const TIMESTAMP_TABLE: usize = 148;
+    /// Offset of `scope_backlink` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const SCOPE_BACKLINK: usize = 160;
+}
+
+/// Byte offsets for the `geometric_relationship_group` record.
+///
+/// Spec §Assembly operands. Record length 144 B.
+pub(crate) mod geometric_relationship_group {
+    /// Record length in bytes. Spec §Assembly operands.
+    pub(crate) const LEN: usize = 144;
+    /// Offset of `member_count` (`u32`, little-endian). Spec §Assembly operands.
+    pub(crate) const MEMBER_COUNT: usize = 21;
+    /// Offset of `selection` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const SELECTION: usize = 25;
+    /// Offset of `first_locator` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const FIRST_LOCATOR: usize = 36;
+    /// Offset of `second_locator` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const SECOND_LOCATOR: usize = 47;
+}
+
+/// Byte offsets for the `geometric_relationship_point` record.
+///
+/// Spec §Assembly operands. Record length 217 B.
+pub(crate) mod geometric_relationship_point {
+    /// Record length in bytes. Spec §Assembly operands.
+    pub(crate) const LEN: usize = 217;
+    /// Offset of `position` (`f64[3]`, little-endian). Spec §Assembly operands.
+    pub(crate) const POSITION: usize = 42;
+    /// Offset of `reference_type` (`u32`, little-endian). Spec §Assembly operands.
+    pub(crate) const REFERENCE_TYPE: usize = 66;
+    /// Offset of `direction` (`f64[3]`, little-endian). Spec §Assembly operands.
+    pub(crate) const DIRECTION: usize = 70;
+    /// Offset of `selection_count` (`u32`, little-endian). Spec §Assembly operands.
+    pub(crate) const SELECTION_COUNT: usize = 94;
+    /// Offset of `selection` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const SELECTION: usize = 98;
+    /// Offset of `first_locator` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const FIRST_LOCATOR: usize = 109;
+    /// Offset of `second_locator` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const SECOND_LOCATOR: usize = 120;
+}
+
+/// Byte offsets for the `geometric_relationship_operand_locator` record.
+///
+/// Spec §Assembly operands. Record length 97 B.
+pub(crate) mod geometric_relationship_operand_locator {
+    /// Record length in bytes. Spec §Assembly operands.
+    pub(crate) const LEN: usize = 97;
+    /// Offset of `operation_table` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const OPERATION_TABLE: usize = 56;
+    /// Offset of `identity_flag` (`u8`). Spec §Assembly operands.
+    pub(crate) const IDENTITY_FLAG: usize = 67;
+}
+
+/// Byte offsets for the `geometric_relationship_selection_prefix` record.
+///
+/// Spec §Assembly operands. Record length 190 B.
+///
+/// ```text
+/// Offsets are relative to the selection indexed header. The recipe fields follow the prefix.
+/// ```
+pub(crate) mod geometric_relationship_selection_prefix {
+    /// Offset of `asset_length` (`u32`, little-endian). Spec §Assembly operands.
+    pub(crate) const ASSET_LENGTH: usize = 38;
+    /// Offset of `asset_uuid` (`bytes[72]`). Spec §Assembly operands.
+    pub(crate) const ASSET_UUID: usize = 42;
+    /// Offset of `context_length` (`u32`, little-endian). Spec §Assembly operands.
+    pub(crate) const CONTEXT_LENGTH: usize = 114;
+    /// Offset of `context_uuid` (`bytes[72]`). Spec §Assembly operands.
+    pub(crate) const CONTEXT_UUID: usize = 118;
+}

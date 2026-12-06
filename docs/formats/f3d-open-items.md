@@ -2475,6 +2475,26 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Note.** Scopes with decoded connector frames project a neutral relation that preserves their facing, angle, and offsets. Adjacent decoded motion supplies the motion when available; the relation is otherwise fixed. `assembly.motion-binding-assumed` records this binding assumption.
 
+### DR-1187. Forms of a GeometricRelationship scope other than a planar or cylindrical mate
+
+**Question.** What do relation code 6, the center relation record, the tangent relation record, and the angular relation record that names a reference face state about their operands?
+
+**Known.** `f3d.md` "Assembly operands" gives the planar and cylindrical mate with relation codes 5 and 3, and gives the record counts of the center, tangent, and angle scopes. Relation code 6 occurs only with point-data records of reference type 5. The center and tangent scopes store no owner and no parameter. The angle scope that names a reference face stores a reference-entity record.
+
+**Need.** Saves of a mate between circular edges, a center constraint with a different number of selected faces, a tangent constraint with the all-faces option on, and an angle constraint with the reference face changed and with a flip, each with the relation record and the pose of the moved occurrence.
+
+**Conflict.** None.
+
+### DR-1188. Displayed poses that disagree with the entry of the last scope
+
+**Question.** Which state makes the displayed pose of an inserted component differ from the entry of its last `GeometricRelationship` scope, and where does a file store the suppression of such a constraint?
+
+**Known.** `f3d.md` "Assembly operands" gives the entry as the solved world pose. A `Move` feature, a rigid joint, and suppression of the constraint leave the entry unchanged. One design stores a displayed pose for each of its 10 moved inserted components, at scene path `[3, insert record index - 3]`. For 5 of them it equals the entry within the stored float precision. For the other 5 the translation differs by less than 1 mm or by more than 1 mm, and the rotation by up to 1e-2. Those 5 include scopes with one constraint and scopes whose other operand a scope also moved. The other design stores no displayed pose for its moved operands. A save of a suppressed constraint stores zero in both tail suppression bytes.
+
+**Need.** Saves of inserted components that store the scene displayed poses, with a chain of two constraints on inserted components, a constraint after a hand move, and a suppressed constraint, each with the entry, the displayed pose, and the timeline record that differs between the suppressed and unsuppressed save.
+
+**Conflict.** None.
+
 ### DR-248. Legacy closing references and six-name placement bindings
 
 **Question.** How does the closing reference of a 531-byte legacy placement select an owner other than target `4`, and how do the instance key and metadata UUIDs bind the six-name envelope?

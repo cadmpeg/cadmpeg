@@ -16427,6 +16427,151 @@ Spec §Assembly operands · layout: byte offsets · size: 59 B
 | 51 | 4 | `one` | `u32` | little | spec | the typed body-operand reference prefix has 59 bytes |
 | 55 | 4 | `asset_guid_length` | `u32` | little | spec | the typed body-operand reference prefix has 59 bytes |
 
+## `geometric_relationship_linear_relation`
+
+Spec §Assembly operands · layout: byte offsets · size: 170 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/geometric_relationship.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 22 | 1 | `relation_code` | `u8` | little | spec | Its relation code is the u8 at offset 22. |
+| 28 | 11 | `owner` | `bytes[11]` | little | spec | The scalar-parameter owner is the marked reference at offset 28, and the u32 flip word at offset 39 is 1 for a flipped constraint and 2 otherwise. |
+| 39 | 4 | `flip_word` | `u32` | little | spec | The scalar-parameter owner is the marked reference at offset 28, and the u32 flip word at offset 39 is 1 for a flipped constraint and 2 otherwise. |
+| 47 | 11 | `first_point` | `bytes[11]` | little | spec | The linear form places them at offsets 47, 62, 73, 88, 103, 118, and 133 |
+| 62 | 11 | `first_locator` | `bytes[11]` | little | spec | The linear form places them at offsets 47, 62, 73, 88, 103, 118, and 133 |
+| 73 | 11 | `component` | `bytes[11]` | little | spec | The linear form places them at offsets 47, 62, 73, 88, 103, 118, and 133 |
+| 88 | 11 | `first_group` | `bytes[11]` | little | spec | The linear form places them at offsets 47, 62, 73, 88, 103, 118, and 133 |
+| 103 | 11 | `second_group` | `bytes[11]` | little | spec | The linear form places them at offsets 47, 62, 73, 88, 103, 118, and 133 |
+| 118 | 11 | `second_point` | `bytes[11]` | little | spec | The linear form places them at offsets 47, 62, 73, 88, 103, 118, and 133 |
+| 133 | 11 | `second_locator` | `bytes[11]` | little | spec | The linear form places them at offsets 47, 62, 73, 88, 103, 118, and 133 |
+| 147 | 11 | `timestamp_table` | `bytes[11]` | little | spec | follows at offset 147 in the linear form and at offset 148 in the angular form |
+| 159 | 11 | `scope_backlink` | `bytes[11]` | little | spec | The scope backlink is the last eleven bytes of the record. |
+
+Unstated regions:
+
+- `0..22` (22 B): Indexed relation header and zero run.
+- `23..28` (5 B): Zero run before the owner reference.
+- `43..47` (4 B): The u32 one before the first point reference.
+- `58..62` (4 B): The u32 one before the first locator reference.
+- `84..88` (4 B): The u32 one before the first group reference.
+- `99..103` (4 B): The u32 one before the second group reference.
+- `114..118` (4 B): The u32 one before the second point reference.
+- `129..133` (4 B): The u32 one before the second locator reference.
+- `144..147` (3 B): Three bytes before the record-timestamp reference.
+- `158..159` (1 B): Zero byte before the scope backlink.
+
+## `geometric_relationship_angular_relation`
+
+Spec §Assembly operands · layout: byte offsets · size: 171 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/geometric_relationship.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 21 | 11 | `owner` | `bytes[11]` | little | spec | Its scalar-parameter owner is the marked reference at offset 21. |
+| 48 | 11 | `first_point` | `bytes[11]` | little | spec | and the angular form at offsets 48, 63, 74, 89, 104, 119, and 134 |
+| 63 | 11 | `first_locator` | `bytes[11]` | little | spec | and the angular form at offsets 48, 63, 74, 89, 104, 119, and 134 |
+| 74 | 11 | `component` | `bytes[11]` | little | spec | and the angular form at offsets 48, 63, 74, 89, 104, 119, and 134 |
+| 89 | 11 | `first_group` | `bytes[11]` | little | spec | and the angular form at offsets 48, 63, 74, 89, 104, 119, and 134 |
+| 104 | 11 | `second_group` | `bytes[11]` | little | spec | and the angular form at offsets 48, 63, 74, 89, 104, 119, and 134 |
+| 119 | 11 | `second_point` | `bytes[11]` | little | spec | and the angular form at offsets 48, 63, 74, 89, 104, 119, and 134 |
+| 134 | 11 | `second_locator` | `bytes[11]` | little | spec | and the angular form at offsets 48, 63, 74, 89, 104, 119, and 134 |
+| 148 | 11 | `timestamp_table` | `bytes[11]` | little | spec | follows at offset 147 in the linear form and at offset 148 in the angular form |
+| 160 | 11 | `scope_backlink` | `bytes[11]` | little | spec | The scope backlink is the last eleven bytes of the record. |
+
+Unstated regions:
+
+- `0..21` (21 B): Indexed relation header and zero run.
+- `32..48` (16 B): Zero run and two u32 words before the first point reference.
+- `59..63` (4 B): The u32 one before the first locator reference.
+- `85..89` (4 B): The u32 one before the first group reference.
+- `100..104` (4 B): The u32 one before the second group reference.
+- `115..119` (4 B): The u32 one before the second point reference.
+- `130..134` (4 B): The u32 one before the second locator reference.
+- `145..148` (3 B): Three bytes before the record-timestamp reference.
+- `159..160` (1 B): Zero byte before the scope backlink.
+
+## `geometric_relationship_group`
+
+Spec §Assembly operands · layout: byte offsets · size: 144 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/geometric_relationship.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 21 | 4 | `member_count` | `u32` | little | spec | Its u32 member count at offset 21 is 1. |
+| 25 | 11 | `selection` | `bytes[11]` | little | spec | Its marked member reference at offset 25 names a face-recipe selection |
+| 36 | 11 | `first_locator` | `bytes[11]` | little | spec | The marked references at offsets 36 and 47 name the group's two operand locators. |
+| 47 | 11 | `second_locator` | `bytes[11]` | little | spec | The marked references at offsets 36 and 47 name the group's two operand locators. |
+
+Unstated regions:
+
+- `0..21` (21 B): Indexed group header and zero run.
+- `58..144` (86 B): Carrier reference, timestamp reference, and scope backlink.
+
+## `geometric_relationship_point`
+
+Spec §Assembly operands · layout: byte offsets · size: 217 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/geometric_relationship.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 42 | 24 | `position` | `f64[3]` | little | spec | Its point3d in centimetres is three f64 values at offset 42. |
+| 66 | 4 | `reference_type` | `u32` | little | spec | Its u32 reference type at offset 66 is 5 or 11. |
+| 70 | 24 | `direction` | `f64[3]` | little | spec | Three f64 values of -1.0 follow at offset 70. |
+| 94 | 4 | `selection_count` | `u32` | little | spec | Its u32 selection count at offset 94 is 1, and the marked selection reference is at offset 98. |
+| 98 | 11 | `selection` | `bytes[11]` | little | spec | Its u32 selection count at offset 94 is 1, and the marked selection reference is at offset 98. |
+| 109 | 11 | `first_locator` | `bytes[11]` | little | spec | The marked references at offsets 109 and 120 name the point's two operand locators. |
+| 120 | 11 | `second_locator` | `bytes[11]` | little | spec | The marked references at offsets 109 and 120 name the point's two operand locators. |
+
+Unstated regions:
+
+- `0..42` (42 B): Indexed point-data header and prefix.
+- `131..217` (86 B): Carrier reference, timestamp reference, and scope backlink.
+
+## `geometric_relationship_operand_locator`
+
+Spec §Assembly operands · layout: byte offsets · size: 97 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/geometric_relationship.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 56 | 11 | `operation_table` | `bytes[11]` | little | spec | Its marked reference at offset 56 names the operation table of the occurrence that the locator selects. |
+| 67 | 1 | `identity_flag` | `u8` | little | spec | An operand locator of a constraint is a 97-byte version-5 wide operand-path locator with identity flag 1. |
+
+Unstated regions:
+
+- `0..56` (56 B): Indexed locator header and prefix.
+- `68..97` (29 B): Zero separator, scope backlink, wrapper reference, discriminator, and zero tail.
+
+## `geometric_relationship_selection_prefix`
+
+Spec §Assembly operands · layout: byte offsets · size: 190 B
+
+Offsets are relative to the selection indexed header. The recipe fields follow the prefix.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/geometric_relationship.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 38 | 4 | `asset_length` | `u32` | little | spec | Each selection stores a u32 36 at offset 38, the asset UUID as 36 UTF-16 code units, a u32 36, and the context UUID as 36 UTF-16 code units. |
+| 42 | 72 | `asset_uuid` | `bytes[72]` | little | spec | Each selection stores a u32 36 at offset 38, the asset UUID as 36 UTF-16 code units, a u32 36, and the context UUID as 36 UTF-16 code units. |
+| 114 | 4 | `context_length` | `u32` | little | spec | Each selection stores a u32 36 at offset 38, the asset UUID as 36 UTF-16 code units, a u32 36, and the context UUID as 36 UTF-16 code units. |
+| 118 | 72 | `context_uuid` | `bytes[72]` | little | spec | Each selection stores a u32 36 at offset 38, the asset UUID as 36 UTF-16 code units, a u32 36, and the context UUID as 36 UTF-16 code units. |
+
+Unstated regions:
+
+- `0..38` (38 B): Indexed selection header and the nested-record prefix.
+
 ## Not tabulated
 
 | Area | Spec | Reason |

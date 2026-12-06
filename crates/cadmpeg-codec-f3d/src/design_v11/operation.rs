@@ -105,6 +105,7 @@ pub(super) fn family(kind: &Kind) -> Family {
         | Kind::Modify
         | Kind::OffsetFaces
         | Kind::MotionLink
+        | Kind::GeometricRelationship
         | Kind::CopyPaste
         | Kind::CopyPasteBodies
         | Kind::DerivedInstance
