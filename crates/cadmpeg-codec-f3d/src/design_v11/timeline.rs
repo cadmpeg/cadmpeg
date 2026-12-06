@@ -154,8 +154,9 @@ pub(super) fn project(
 /// an unread item that a read built item follows stands before it, and an
 /// unread item after the first rolled-back item stands after it. A loss names
 /// a marker the flags leave open: an unread item after the last read built
-/// item of a timeline with no rolled-back item, or an unread item directly
-/// before the first rolled-back item.
+/// item of a timeline with no rolled-back item, a built item after a
+/// rolled-back item, or an unread item directly before the first rolled-back
+/// item.
 fn rollback(
     id: &ContainerId,
     members: &[Member],
