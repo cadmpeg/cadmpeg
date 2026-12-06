@@ -463,7 +463,10 @@ pub(crate) fn project<'a>(
             .filter(|product| &product.id == definition)
             .flat_map(|product| {
                 product.bodies.iter().chain(
-                    product.instance_bodies.iter().flat_map(|entry| &entry.bodies),
+                    product
+                        .instance_bodies
+                        .iter()
+                        .flat_map(|entry| &entry.bodies),
                 )
             })
             .cloned()
