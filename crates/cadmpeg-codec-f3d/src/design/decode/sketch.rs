@@ -3450,33 +3450,23 @@ fn decode_indexed_sketch_text_tail(
         let vertical_neutral = payload.get(cursor + 4)? == &0;
         let font_weight = View::i32_le_at(payload, cursor.checked_add(5)?)?;
         cursor = cursor.checked_add(9)?;
-        if !matches!(View::u32_le_at(payload, cursor)?, 0 | 1)
-            || View::u32_le_at(payload, cursor.checked_add(4)?)? != 1
-            || View::u32_le_at(payload, cursor.checked_add(8)?)? != 256
-            || View::u32_le_at(payload, cursor.checked_add(12)?)? != 0
-            || View::u32_le_at(payload, cursor.checked_add(16)?)? != 0
-            || payload
-                .get(cursor.checked_add(20)?..cursor.checked_add(22)?)?
-                .iter()
-                .any(|byte| *byte != 0)
-        {
-            return None;
-        }
-        let mut scale_view = View::over_retained(payload);
-        scale_view.seek(cursor.checked_add(22)?)?;
-        let scale_u = scale_view.f32_le()?;
-        let scale_v = scale_view.f32_le()?;
-        if !scale_u.is_finite() || !scale_v.is_finite() || scale_u <= 0.0 || scale_v <= 0.0 {
-            return None;
-        }
-        (payload
-            .get(scale_view.position()..cursor.checked_add(35)?)?
-            .iter()
-            .all(|byte| *byte == 0))
-        .then_some(())?;
-        cursor = cursor.checked_add(35)?;
-        let owner = take_reference(payload, &mut cursor)?;
-        (cursor == payload.len()).then_some(())?;
+        let text_type = View::u32_le_at(payload, cursor)?;
+        let suffix_at = cursor.checked_add(4)?;
+        let (placement, mirrored, owner) = match text_type {
+            0 | 1 if indexed_text_suffix(payload, suffix_at).is_some() => {
+                (None, false, indexed_text_suffix(payload, suffix_at)?)
+            }
+            0 => {
+                let mut at = suffix_at;
+                let placement = read_text_placement(payload, &mut at)?;
+                let owner = indexed_text_suffix(payload, at)?;
+                match placement {
+                    FrameTextPlacement::Planar(placement) => (Some(placement), false, owner),
+                    FrameTextPlacement::Mirrored => (None, true, owner),
+                }
+            }
+            _ => return None,
+        };
         Some(Ok(SketchTextTail {
             layout: SketchTextLayout::TextexTag {
                 width_factor,
@@ -3486,15 +3476,48 @@ fn decode_indexed_sketch_text_tail(
                 }),
                 first_reference: reference_index(&first_reference),
                 second_reference: reference_index(&second_reference),
-                placement: None,
+                placement,
             },
             text,
             font_weight,
-            owner_reference: reference_index(&owner)?,
-            neutral_orientation: horizontal_neutral && vertical_neutral,
+            owner_reference: owner,
+            neutral_orientation: horizontal_neutral && vertical_neutral && !mirrored,
         }))
     })()
     .transpose()
+}
+
+/// Read the suffix of an indexed `textex_tag` record at `at`: u32 values `1,
+/// 256, 0, 0`, two zero bytes, two positive f32 scales, five zero bytes, and
+/// the owning-sketch reference, which ends the record. Returns the owner.
+fn indexed_text_suffix(payload: &[u8], at: usize) -> Option<u32> {
+    if View::u32_le_at(payload, at)? != 1
+        || View::u32_le_at(payload, at.checked_add(4)?)? != 256
+        || View::u32_le_at(payload, at.checked_add(8)?)? != 0
+        || View::u32_le_at(payload, at.checked_add(12)?)? != 0
+        || payload
+            .get(at.checked_add(16)?..at.checked_add(18)?)?
+            .iter()
+            .any(|byte| *byte != 0)
+    {
+        return None;
+    }
+    let mut scale_view = View::over_retained(payload);
+    scale_view.seek(at.checked_add(18)?)?;
+    let scale_u = scale_view.f32_le()?;
+    let scale_v = scale_view.f32_le()?;
+    if !scale_u.is_finite() || !scale_v.is_finite() || scale_u <= 0.0 || scale_v <= 0.0 {
+        return None;
+    }
+    (payload
+        .get(scale_view.position()..at.checked_add(31)?)?
+        .iter()
+        .all(|byte| *byte == 0))
+    .then_some(())?;
+    let mut cursor = at.checked_add(31)?;
+    let owner = take_reference(payload, &mut cursor)?;
+    (cursor == payload.len()).then_some(())?;
+    reference_index(&owner)
 }
 
 fn decode_indexed_sketch_text_record_tail(

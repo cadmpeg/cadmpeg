@@ -399,6 +399,14 @@ The class-290 primary paired with class-261 uses the same six-byte fields on its
 
 **Need.** Controlled producer saves must separate selection creation, occurrence choice, selected entity, reevaluation, source version, and relink operations. A producer trace or documented evaluator contract must establish the scalar unit and event. A stamp derivation must reproduce the known cases and predict held-out saves, or identify the allocation event and persistence boundary if the value is allocated state.
 
+### DR-1242. Placement transform of an indexed frame-text record
+
+**Question.** What selects whether an indexed `textex_tag` frame-text record stores its placement transform?
+
+**Known.** `f3d.md` §3.1 "The indexed Design form of `textex_tag`" places the transform between the text-type discriminator and the u32 `1`. In one sketch, a text whose frame starts at the sketch origin stores none, and a text whose frame starts at `(0, 5)` cm stores a transform with that translation and no rotation. The decoder frames the record by its end: the suffix closes the record either directly after the discriminator or after the transform.
+
+**Need.** Saves of one indexed text at the origin and away from it, each unrotated and rotated, would show whether the transform follows the placement or another setting.
+
 ### DR-62. Producer point-property mapping
 
 **Question.** Which producer properties or creation operations select the opaque point flags and closure state, and what is the exact producer meaning of lanes 5 and 7?

@@ -1447,6 +1447,80 @@ fn indexed_sketch_text_record(text_type: u32) -> Vec<u8> {
     bytes
 }
 
+/// An indexed record that stores `matrix` between its text-type discriminator
+/// and its suffix: the suffix and the padded owner reference are 42 bytes.
+fn indexed_sketch_text_record_with_transform(text_type: u32, matrix: [f64; 16]) -> Vec<u8> {
+    let mut bytes = indexed_sketch_text_record(text_type);
+    let at = bytes.len() - 42;
+    let transform = matrix
+        .iter()
+        .flat_map(|value| value.to_le_bytes())
+        .collect::<Vec<_>>();
+    bytes.splice(at..at, transform);
+    bytes
+}
+
+#[rustfmt::skip]
+const TRANSLATED_FRAME: [f64; 16] = [
+    1.0, 0.0, 0.0, 0.0,
+    0.0, 1.0, 0.0, 5.0,
+    0.0, 0.0, 1.0, 0.0,
+    0.0, 0.0, 0.0, 1.0,
+];
+
+#[test]
+fn indexed_frame_text_reads_a_stored_placement_transform() {
+    #[rustfmt::skip]
+    let rotated = [
+        0.0, -1.0, 0.0, 1.0,
+        1.0, 0.0, 0.0, 2.0,
+        0.0, 0.0, 1.0, 0.0,
+        0.0, 0.0, 0.0, 1.0,
+    ];
+    for (matrix, anchor, rotation) in [
+        (TRANSLATED_FRAME, [0.0, 50.0], 0.0),
+        (rotated, [10.0, 20.0], std::f64::consts::FRAC_PI_2),
+    ] {
+        let bytes = indexed_sketch_text_record_with_transform(0, matrix);
+        let text = decode_sketch_text_at(&bytes, 3).expect("indexed text with a transform");
+        let placement = text.placement().expect("stored placement");
+        let point = placement.anchor.get();
+        assert_eq!([point.u, point.v], anchor);
+        assert!((placement.rotation.get() - rotation).abs() < 1.0e-12);
+        assert_eq!(text.owner_reference, 227);
+        assert_eq!(text.text, "B6 Probe 47");
+        assert_eq!(text.raw_bytes, bytes);
+    }
+}
+
+#[test]
+fn indexed_frame_text_with_a_mirrored_transform_has_no_placement() {
+    #[rustfmt::skip]
+    let mirrored = [
+        1.0, 0.0, 0.0, 0.0,
+        0.0, -1.0, 0.0, 0.0,
+        0.0, 0.0, -1.0, 0.0,
+        0.0, 0.0, 0.0, 1.0,
+    ];
+    let bytes = indexed_sketch_text_record_with_transform(0, mirrored);
+    let text = decode_sketch_text_at(&bytes, 3).expect("indexed text with a mirrored transform");
+    assert!(text.placement().is_none());
+}
+
+#[test]
+fn an_indexed_transform_is_refused_on_path_text_or_when_not_rigid() {
+    assert!(decode_sketch_text_at(
+        &indexed_sketch_text_record_with_transform(1, TRANSLATED_FRAME),
+        3
+    )
+    .is_none());
+    let mut scaled = TRANSLATED_FRAME;
+    scaled[0] = 2.0;
+    assert!(
+        decode_sketch_text_at(&indexed_sketch_text_record_with_transform(0, scaled), 3).is_none()
+    );
+}
+
 /// Decode one sketch-text record at `class_version`, the version its Design
 /// `MetaStream` type table gives its class.
 fn decode_sketch_text_at(
