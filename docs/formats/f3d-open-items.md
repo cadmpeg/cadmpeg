@@ -300,7 +300,6 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Need.** Controlled evaluation and save pairs must distinguish the scalar unit, ordinal allocation event, and ordinary variant meaning. A compact-`false` control must separate invalid, default, identity, and inactive interpretations. Independent occurrence and local-geometry edits must distinguish the dual slots. Auxiliary-path forms without an admitted rigid placement need complete typed grammar before they define a relative-placement equation. Preserve these fields and forms until those distinctions are established.
 
-
 ### DR-261. Different construction-group ordinals in one SurfaceOffset scope
 
 **Question.** What do different construction-group ordinals mean when the support groups of one grouped `SurfaceOffset` scope carry them?
@@ -338,7 +337,6 @@ The class-377 primary paired with class-259 is a separate direct body-reference 
 The class-290 primary paired with class-261 uses the same six-byte fields on its body, repeated passive-reference, and result-record entries. Its non-empty frame length is `261 + 52N`, its count field has six zero bytes before `u32 N`, and its shared metadata field is two bytes.
 
 **Need.** We must know what the per-element u32 selects to write a Base Feature from a neutral model. It takes the values `1` and `0`, and it does not track the body count, so we cannot say what selects it.
-
 
 ### DR-259. Owner of a scope that several timeline objects name
 
@@ -643,7 +641,6 @@ option `2`, and side extents `[1, 0]`.
 **Need.** A writer must emit the selection kind, the origin, and the reference at offset 138 for a direction that does not come from a linear edge, and a reader must know whether a kind-`16` origin is a point of a planar face, an axis, or another entity. The linked forms also need the two further selection links bound to their source objects.
 
 **Note.** A kind-`16` direction record can store displacement `(0, 0, 1)` and U distance `-1.5` cm while a payload record supplies V displacement `(1, 0, 0)`, with both counts two and V distance `1.5` cm. The decoder transfers the two directions and their 15 mm spacings. The linked forms retain their two further selection links with `feature.rectangular-pattern-direction-links-native`.
-
 
 ### DR-654. Stored profile loop curves off the selected material boundary
 
@@ -2579,7 +2576,6 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Note.** None.
 
-
 ### DR-331. Fields of the Loft scope body
 
 **Question.** Which Loft settings do the head words, the three references, the selector, and the six bytes between the rail list and the third reference of the `Loft` scope body select, what does the section record `N` of a section-list entry store, and which stored field makes a `Loft` a surface Loft?
@@ -3230,7 +3226,6 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Note.** None.
 
-
 ### DR-320. Repeated sketch ordinals in one collection
 
 **Question.** What does a sketch Geometry-member ordinal denote when two sketches of one ordinal collection store the same value?
@@ -3242,7 +3237,6 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 **Conflict.** None.
 
 **Note.** None.
-
 
 ### DR-321. Fillet scope without a stored radius
 
@@ -3566,7 +3560,6 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 **Conflict.** None.
 
 **Note.** Zero and nonzero integers use the same pair comparison.
-
 
 ### DR-462. Counted persistent-name candidate composition
 
@@ -3934,7 +3927,6 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Note.** The decoder projects the SplitFace operation with its readable method and records `feature.design-operand-native` or `feature.design-operand-omitted` for unresolved tools or targets.
 
-
 ### DR-574. SplitFace face projection failures
 
 **Question.** Which face selections require additional projection rules?
@@ -4084,16 +4076,6 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 **Need.** A certificate that does not sample regions narrower than two tolerances.
 
 **Note.** The selection stays native with `feature.design-operand-native`.
-
-### DR-791. Placement carriers of 393- and 399-byte Component Insert scopes
-
-**Question.** Which occurrence placement grammar does the 527-byte carrier of a 393- or 399-byte Component Insert scope use, and which occurrence does that scope select?
-
-**Known.** The 393-byte frame stores the fields of the 404-byte frame through its null GUID. A 399-byte frame with fourteen zero bytes after its indexed header stores the fields of the 400-byte frame through its null GUID. Both frames name a 57-byte relation whose first reference names a 527-byte placement record. That record stores, at its offset 307, a rigid matrix equal to the scope transform, and its last LP-UTF16 GUID equals the role of one external-reference entry. One such record and the legacy typed identity placement of a 261-byte scope can have the same role. The legacy typed and repeated-target placement grammars of §1.4 do not admit the 527-byte record, and the external-reference table does not place its entry from it.
-
-**Need.** The grammar of the 527-byte record before its repeated target, and an assembly that inserts one external design twice, so that the pose of the second occurrence can be checked against final geometry.
-
-**Note.** These scopes keep native Component Insert features with `feature.definition-incomplete`.
 
 ### DR-575. SplitFace direction carrier type disagreement
 
@@ -4346,6 +4328,14 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 **Need.** A mesh import saved by Fusion 2706.1.17, and a `MeshTessellate` feature saved by an earlier Fusion version.
 
 **Note.** The mesh graph requires a Scene node in that slot. The decoder gives up the `.paramesh` entries of such a design with `record.undecoded`.
+
+### DR-1083. Pose of an external occurrence below a local owner
+
+**Question.** Which pose does an external occurrence below a local owner take when its typed placement carrier and its component-path carrier state different poses?
+
+**Known.** The typed carrier stores the placement that equals the scope transform of its Component Insert. The component-path carrier stores a world pose for the same occurrence that differs from it. The decoder takes the scope transform and keeps the component-path pose native.
+
+**Need.** A design with such an occurrence and a scene `OverrideTransformAttribute` row or a joint-solved pose for it.
 
 ### DR-1094. Default name of a construction feature
 
