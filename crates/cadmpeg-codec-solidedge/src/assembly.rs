@@ -263,9 +263,9 @@ fn read_occurrence(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<
     };
     Ok(Stored {
         site,
+        shifted_tail,
         grounded,
         transform,
-        shifted_tail,
     })
 }
 
