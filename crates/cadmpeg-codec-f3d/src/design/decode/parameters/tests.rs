@@ -25,6 +25,7 @@ use crate::test_support::lp_utf16;
 use crate::test_support::manifest_fixture::write_synthetic_manifests;
 use crate::test_support::zip_fixture::with_scan;
 
+mod class_287_form;
 mod comment_field;
 mod compact_null_owner;
 mod expression_flags;
