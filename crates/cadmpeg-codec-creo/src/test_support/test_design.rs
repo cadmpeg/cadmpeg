@@ -6,6 +6,7 @@ use cadmpeg_ir::design::construction::{ConstructionInput, FrameValue, InputRefer
 use cadmpeg_ir::design::dimension::RefTarget;
 use cadmpeg_ir::design::expr::{Expression, ExpressionToken, Neutral, Node};
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::ops::dressup::{FilletSet, FilletSize};
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, EntityForm, Planar, SketchEntity};
@@ -15,7 +16,6 @@ use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, Parame
 use cadmpeg_ir::design::selection::{Ordered, PickTarget, Picks};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::ParameterId;
 
 /// The value of a parameter in its kind.
 #[derive(Debug, Clone, PartialEq)]
@@ -63,7 +63,7 @@ pub(crate) fn round(feature: &Feature) -> (&Picks<Ordered>, Vec<&str>, Option<&F
     let native = edges
         .native
         .iter()
-        .flat_map(cadmpeg_ir::features::selections::NativeSelections::as_slice)
+        .flat_map(cadmpeg_ir::design::selection::NativeSelections::as_slice)
         .map(String::as_str)
         .collect();
     (&edges.picks, native, section.size.as_ref())

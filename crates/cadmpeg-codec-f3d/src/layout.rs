@@ -590,8 +590,12 @@ pub(crate) mod design_parameter_compact_owned_expression_trailer {
     pub(crate) const OPAQUE_FLAG: usize = 0;
     /// Offset of `driven` (`u8`). Spec §3.1.
     pub(crate) const DRIVEN: usize = 1;
-    /// Offset of `zero_run_3` (`bytes[3]`). Spec §3.1.
-    pub(crate) const ZERO_RUN_3: usize = 2;
+    /// Offset of `third_flag` (`u8`). Spec §3.1.
+    pub(crate) const THIRD_FLAG: usize = 2;
+    /// Offset of `fourth_flag` (`u8`). Spec §3.1.
+    pub(crate) const FOURTH_FLAG: usize = 3;
+    /// Offset of `zero` (`u8`). Spec §3.1.
+    pub(crate) const ZERO: usize = 4;
 }
 
 /// Byte offsets for the `design_parameter_owner_prefix` record.
@@ -894,8 +898,8 @@ pub(crate) mod chamfer_set_equal {
 pub(crate) mod chamfer_set_two_distances {
     /// Record length in bytes. Spec §3.1.
     pub(crate) const LEN: usize = 93;
-    /// Offset of `flag` (`u8`). Spec §3.1.
-    pub(crate) const FLAG: usize = 21;
+    /// Offset of `tangent_chain` (`u8`). Spec §3.1.
+    pub(crate) const TANGENT_CHAIN: usize = 21;
     /// Offset of `distance_reversed` (`u8`). Spec §3.1.
     pub(crate) const DISTANCE_REVERSED: usize = 22;
     /// Offset of `first_distance_owner_reference` (`bytes[11]`). Spec §3.1.
@@ -924,8 +928,8 @@ pub(crate) mod chamfer_set_two_distances {
 pub(crate) mod chamfer_set_distance_angle {
     /// Record length in bytes. Spec §3.1.
     pub(crate) const LEN: usize = 93;
-    /// Offset of `flag` (`u8`). Spec §3.1.
-    pub(crate) const FLAG: usize = 21;
+    /// Offset of `tangent_chain` (`u8`). Spec §3.1.
+    pub(crate) const TANGENT_CHAIN: usize = 21;
     /// Offset of `distance_reversed` (`u8`). Spec §3.1.
     pub(crate) const DISTANCE_REVERSED: usize = 22;
     /// Offset of `angle_owner_reference` (`bytes[11]`). Spec §3.1.
@@ -3194,6 +3198,38 @@ pub(crate) mod compact_sweep_prologue {
     pub(crate) const OPERATION: usize = 21;
     /// Offset of `marker` (`u8`). Spec §3.1.
     pub(crate) const MARKER: usize = 25;
+}
+
+/// Byte offsets for the `six_lane_sweep_controls` record.
+///
+/// Spec §3.1. Record length 136 B.
+///
+/// ```text
+/// Offsets are relative to the result-operation u32 of the Sweep scope.
+/// ```
+pub(crate) mod six_lane_sweep_controls {
+    /// Offset of `orientation` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const ORIENTATION: usize = 128;
+    /// Offset of `orientation_follow` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const ORIENTATION_FOLLOW: usize = 132;
+    /// Stated value of `orientation_follow` (`u32`). Spec §3.1.
+    pub(crate) const ORIENTATION_FOLLOW_VALUE: u32 = 0x0000_0001;
+}
+
+/// Byte offsets for the `two_lane_sweep_controls` record.
+///
+/// Spec §3.1. Record length 96 B.
+///
+/// ```text
+/// Offsets are relative to the result-operation u32 of the Sweep scope.
+/// ```
+pub(crate) mod two_lane_sweep_controls {
+    /// Offset of `orientation` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const ORIENTATION: usize = 88;
+    /// Offset of `orientation_follow` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const ORIENTATION_FOLLOW: usize = 92;
+    /// Stated value of `orientation_follow` (`u32`). Spec §3.1.
+    pub(crate) const ORIENTATION_FOLLOW_VALUE: u32 = 0x0000_0001;
 }
 
 /// Byte offsets for the `legacy_loft_body_carrier` record.
@@ -6799,6 +6835,20 @@ pub(crate) mod component_insert_grouped_identity_carrier {
     pub(crate) const OCCURRENCE_IDENTITY: usize = 25;
     /// Offset of `first_component_guid` (`bytes[76]`). Spec §3.1.
     pub(crate) const FIRST_COMPONENT_GUID: usize = 38;
+}
+
+/// Byte offsets for the `new_component_group_prefix` record.
+///
+/// Spec §3.1. Record length 36 B.
+///
+/// ```text
+/// The prefix ends after the local occurrence-step reference; the group continues.
+/// ```
+pub(crate) mod new_component_group_prefix {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 36;
+    /// Offset of `step_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const STEP_REFERENCE: usize = 25;
 }
 
 /// Byte offsets for the `canvas_geometry_prefix` record.
@@ -13829,4 +13879,32 @@ pub(crate) mod local_component_occurrence_attributed_source_matrix {
     pub(crate) const SOURCE_FLAG_VALUE: u8 = 0;
     /// Offset of `source_matrix` (`bytes[128]`). Spec §3.1.
     pub(crate) const SOURCE_MATRIX: usize = 1;
+}
+
+/// Byte offsets for the `coil_matrix_boolean_section` record.
+///
+/// Spec §3.1. Record length 239 B.
+///
+/// ```text
+/// Offsets are relative to the primary indexed scope header.
+/// ```
+pub(crate) mod coil_matrix_boolean_section {
+    /// Offset of `section_placement` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const SECTION_PLACEMENT: usize = 220;
+    /// Offset of `section_shape` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const SECTION_SHAPE: usize = 235;
+}
+
+/// Byte offsets for the `coil_matrix_new_body_section` record.
+///
+/// Spec §3.1. Record length 235 B.
+///
+/// ```text
+/// Offsets are relative to the primary indexed scope header.
+/// ```
+pub(crate) mod coil_matrix_new_body_section {
+    /// Offset of `section_placement` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const SECTION_PLACEMENT: usize = 216;
+    /// Offset of `section_shape` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const SECTION_SHAPE: usize = 231;
 }

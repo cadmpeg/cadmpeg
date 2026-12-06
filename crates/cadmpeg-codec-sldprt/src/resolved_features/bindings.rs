@@ -468,7 +468,7 @@ fn bind_detached_spatial_relation_objects(
             .filter_map(|scalar| {
                 Some((
                     names.get(scalar.name.as_str()).copied()?,
-                    scalar.value.get(),
+                    scalar.value?.get(),
                 ))
             })
             .filter(|(name, _)| is_dimension_name(name))

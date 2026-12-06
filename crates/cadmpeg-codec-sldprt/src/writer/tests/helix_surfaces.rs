@@ -14,6 +14,8 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use crate::SldprtCodec;
 
+const EPS_ANGLE: f64 = 1.0e-12;
+
 fn operation<'a>(
     ir: &'a cadmpeg_ir::CadIr,
     name: &str,
@@ -220,9 +222,7 @@ fn decode_reads_native_axis_helix() {
         .losses
         .iter()
         .any(|loss| loss.code == crate::loss::SldprtLossCode::DesignOperandUnread.kind()));
-    let findings = cadmpeg_ir::validate_neutral(decoded.ir(), Vec::new())
-        .unwrap()
-        .findings;
+    let findings = cadmpeg_ir::validate_neutral(decoded.ir()).unwrap().findings;
     assert!(findings.is_empty(), "{findings:#?}");
 }
 
@@ -753,7 +753,7 @@ fn decode_reads_typed_revolution() {
         })
         .unwrap();
     assert!(
-        matches!(angle.value, Some(ParameterValue::Number(value)) if (value.get() - std::f64::consts::PI).abs() < 1e-12)
+        matches!(angle.value, Some(ParameterValue::Number(value)) if (value.get() - std::f64::consts::PI).abs() < EPS_ANGLE)
     );
     assert_native_feature(
         decoded.ir(),

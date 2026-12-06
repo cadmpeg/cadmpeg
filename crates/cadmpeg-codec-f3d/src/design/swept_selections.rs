@@ -6,9 +6,9 @@ use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use std::collections::HashMap;
 
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::regions::Arrangements;
 use cadmpeg_ir::design::selection::{BoundaryUse, SketchRegion};
-use cadmpeg_ir::sketches::SketchId;
 
 use crate::design::extrude_travel::LimitGroups;
 use crate::design::extrusions::Extrusion;
@@ -86,6 +86,16 @@ pub(crate) fn read(
             inferred: revolution.inferred,
         };
         selected.scope(revolution.scope, selection);
+        if let Some(PlanarProfileRef::HistoricalFaces {
+            state_id,
+            slots,
+            native,
+        }) = profile
+        {
+            if let [group] = native.as_slice() {
+                selected.faces(sources, group, *state_id, slots, revolution.inferred);
+            }
+        }
     }
     let mut groups = HashMap::<_, Vec<_>>::new();
     for group in sources.groups {

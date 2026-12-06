@@ -4,6 +4,8 @@ use cadmpeg_core::decode::DecodePolicy;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use std::io::Cursor;
 
+const EPS_VALUE: f64 = 1.0e-12;
+
 fn intersection_surface_source() -> Vec<u8> {
     use crate::test_support::parasolid::{
         be16, be32, bef64, nurbs_surface_carrier, plane_carrier, triangle_body,
@@ -93,7 +95,7 @@ fn intersection_chart_edge_tolerance_is_the_chordal_error() {
         "1 intersection chart curve(s) use approximate carriers; largest fit tolerance 1 mm."
     );
     assert_eq!(tolerances.len(), 1);
-    assert!((tolerances[0] - 1.0).abs() <= 1.0e-12);
+    assert!((tolerances[0] - 1.0).abs() <= EPS_VALUE);
 }
 
 #[test]
