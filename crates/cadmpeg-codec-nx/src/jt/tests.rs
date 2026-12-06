@@ -300,6 +300,28 @@ fn jt_int32_cdp2_frames_zero_chop_nested_packet() {
 }
 
 #[test]
+fn jt_int32_cdp2_reads_a_packet_nested_four_levels_deep() {
+    let nested = [2, 0, 0, 0, 1, 21, 0, 0, 0, 0x00, 0xc0, 0x16, 0x04];
+    let wrap = |levels: usize| {
+        let mut packet = nested.to_vec();
+        for _ in 0..levels {
+            let mut outer = vec![2, 0, 0, 0, 4, 0];
+            outer.extend_from_slice(&packet);
+            packet = outer;
+        }
+        packet
+    };
+
+    let four = wrap(4);
+    assert_eq!(decode_int32_cdp2(&four, 0), Some((vec![1, -1], four.len())));
+    assert_eq!(frame_int32_cdp2(&four, 0), Some((2, 4, four.len())));
+
+    let past_cap = wrap(usize::from(super::MAX_INT32_PACKET_DEPTH) + 1);
+    assert!(decode_int32_cdp2(&past_cap, 0).is_none());
+    assert!(frame_int32_cdp2(&past_cap, 0).is_none());
+}
+
+#[test]
 fn jt_int32_cdp2_rejects_an_oversized_declared_count_before_allocation() {
     let mut packet = u32::MAX.to_le_bytes().to_vec();
     packet.extend_from_slice(&[1, 0, 0, 0, 0]);

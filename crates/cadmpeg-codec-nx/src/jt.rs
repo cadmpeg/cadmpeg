@@ -732,7 +732,7 @@ pub(crate) fn frame_int32_cdp2(
     depth: u8,
 ) -> Result<Option<(u32, u8, usize)>, CodecError> {
     let decoded: Option<Result<_, CodecError>> = (|| {
-        if depth > 3 {
+        if depth > MAX_INT32_PACKET_DEPTH {
             return None;
         }
         let _depth = propagate_resource!(ctx.enter_nested("frame JT integer packet"));
@@ -894,6 +894,9 @@ impl CodeBits<'_> {
     }
 }
 
+/// Deepest nested Int32 packet one top-level packet may hold.
+// resource-cap: MAX_INT32_PACKET_DEPTH = 2
+const MAX_INT32_PACKET_DEPTH: u8 = 8;
 /// Upper bound on values a single arithmetic-coded lane may declare.
 // resource-cap: MAX_ARITHMETIC_VALUES = 2
 const MAX_ARITHMETIC_VALUES: usize = 1_000_000;
@@ -1085,7 +1088,7 @@ pub(crate) fn decode_int32_cdp2(
     depth: u8,
 ) -> Result<Option<(Vec<i32>, usize)>, CodecError> {
     let decoded: Option<Result<_, CodecError>> = (|| {
-        if depth > 3 {
+        if depth > MAX_INT32_PACKET_DEPTH {
             return None;
         }
         let _depth = propagate_resource!(ctx.enter_nested("decode JT integer packet"));
