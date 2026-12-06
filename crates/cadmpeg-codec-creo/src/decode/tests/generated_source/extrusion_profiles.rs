@@ -9,10 +9,10 @@ use crate::decode::sweep::profiles::{
     ordered_extrusion_profiles, oriented_arc_parameterization, oriented_full_turn_angles,
     point_on_profile_arc, profile_arc, resolved_sketch_profiles, ProfileEntity,
 };
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 #[test]
 fn spline_extrusion_preserves_directrix_basis_and_weights() {

@@ -2,7 +2,7 @@
 //! Document parameter name collision guards.
 use super::super::record::{Parameter, Value};
 use super::normalize;
-use cadmpeg_ir::features::ParameterId;
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::scalar::Length;
 use std::collections::BTreeMap;
 

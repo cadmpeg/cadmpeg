@@ -1,31 +1,30 @@
 //! Compact selection projection tests.
 
-use super::super::{
-    bind_parameter_scalars, compact_surface_selection_set_value, draft_face_selection,
-    project_compact_body_selections, project_compact_surface_selections,
-    synthesize_display_relation_parameters,
-};
-use crate::records::{
-    FeatureInputBodySelection, FeatureInputComponentPathEntry, FeatureInputLane,
-    FeatureInputSurfaceSelection, FeatureInputSurfaceSelectionKind,
-};
-use cadmpeg_ir::features::operation_settings::BodyRetentionMode;
-use cadmpeg_ir::features::selections::BodySelection;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureId, FeatureOperation, UnresolvedFamily};
+use super::super::{bind_parameter_scalars, synthesize_display_relation_parameters};
+use crate::records::{FeatureInputComponentPathEntry, FeatureInputLane};
+use cadmpeg_ir::design::ids::FeatureId;
 use std::collections::BTreeMap;
 
 fn parameter_scalar_binding_fixture() -> (
     Vec<crate::design_read::parameters::Parameter>,
-    Vec<cadmpeg_ir::features::Feature>,
+    Vec<crate::design_read::nodes::Node>,
     Vec<crate::records::FeatureHistory>,
     Vec<FeatureInputLane>,
 ) {
     use crate::design_read::parameters::{Parameter, ParameterValue};
     use crate::records::{FeatureInputName, FeatureInputScalar, FeatureInputScalarRole};
-    use cadmpeg_ir::features::ParameterId;
+    use cadmpeg_ir::design::ids::ParameterId;
 
-    let mut feature = compact_edge_projection_feature();
-    feature.native_ref = Some("native-feature".into());
+    let feature = crate::design_read::nodes::Node {
+        id: FeatureId::mint("synthetic:test:id#native-feature").expect("identity grammar"),
+        name: None,
+        suppressed: false,
+        native_ref: "native-feature".into(),
+        role: crate::design_read::nodes::Role::Other,
+        component: None,
+        references: Vec::new(),
+        repeats: None,
+    };
     let parameter = Parameter {
         id: ParameterId::mint("synthetic:test:id#bound-parameter").expect("identity grammar"),
         owner: Some(feature.id.clone()),
@@ -94,9 +93,9 @@ fn parameter_scalar_binding_fixture() -> (
             feature_ref: Some("native-feature".into()),
             ordinal: 0,
             offset: 20,
-            object_id: 0,
+            object_id: Some(0),
             name: "parameter-name".into(),
-            value: cadmpeg_ir::scalar::FiniteReal::new(2.0).unwrap(),
+            value: Some(cadmpeg_ir::scalar::FiniteReal::new(2.0).unwrap()),
             role: FeatureInputScalarRole::Native,
             operands: Vec::new(),
             archive_class: None,
@@ -117,13 +116,7 @@ fn parameter_scalar_binding_fixture() -> (
 #[test]
 fn parameter_scalar_binding_preserves_native_reference_and_value() {
     let (mut parameters, features, histories, lanes) = parameter_scalar_binding_fixture();
-    bind_parameter_scalars(
-        &mut parameters,
-        &crate::test_support::design_read::nodes(&features),
-        &histories,
-        &lanes,
-    )
-    .expect("scalar binding");
+    bind_parameter_scalars(&mut parameters, &features, &histories, &lanes).expect("scalar binding");
     assert_eq!(parameters[0].native_ref.as_deref(), Some("native-scalar"));
     assert!(
         matches!(parameters[0].value, Some(crate::design_read::parameters::ParameterValue::Real(value))
@@ -149,15 +142,10 @@ fn archive_length_class_types_a_raw_scalar_value_as_a_length() {
         parameters[0].value = Some(ParameterValue::Real(
             cadmpeg_ir::scalar::FiniteReal::new(0.00635).unwrap(),
         ));
-        lanes[0].scalars[0].value = cadmpeg_ir::scalar::FiniteReal::new(0.00635).unwrap();
+        lanes[0].scalars[0].value = Some(cadmpeg_ir::scalar::FiniteReal::new(0.00635).unwrap());
         lanes[0].scalars[0].archive_class = class;
-        bind_parameter_scalars(
-            &mut parameters,
-            &crate::test_support::design_read::nodes(&features),
-            &histories,
-            &lanes,
-        )
-        .expect("scalar binding");
+        bind_parameter_scalars(&mut parameters, &features, &histories, &lanes)
+            .expect("scalar binding");
         match millimetres {
             Some(mm) => assert!(
                 matches!(parameters[0].value, Some(ParameterValue::Length(value))
@@ -185,28 +173,22 @@ fn tied_object_names_bind_unowned_scalars_to_the_later_history_feature() {
         })
         .to_vec();
     lanes[0].scalars[0].feature_ref = None;
-    let features = ["native-a", "native-b"].map(|native| cadmpeg_ir::features::Feature {
+    let features = ["native-a", "native-b"].map(|native| crate::design_read::nodes::Node {
         id: FeatureId::mint(format!("synthetic:test:id#{native}")).expect("identity grammar"),
-        native_ref: Some(native.into()),
+        native_ref: native.into(),
         ..features[0].clone()
     });
     let parameters = features
         .each_ref()
         .map(|feature| crate::design_read::parameters::Parameter {
-            id: cadmpeg_ir::features::ParameterId::mint(format!("{}-parameter", feature.id))
+            id: cadmpeg_ir::design::ids::ParameterId::mint(format!("{}-parameter", feature.id))
                 .expect("identity grammar"),
             owner: Some(feature.id.clone()),
             ..parameters[0].clone()
         });
     for _ in 0..32 {
         let mut bound = parameters.clone();
-        bind_parameter_scalars(
-            &mut bound,
-            &crate::test_support::design_read::nodes(&features),
-            &histories,
-            &lanes,
-        )
-        .expect("scalar binding");
+        bind_parameter_scalars(&mut bound, &features, &histories, &lanes).expect("scalar binding");
         assert_eq!(
             bound
                 .each_ref()
@@ -218,7 +200,7 @@ fn tied_object_names_bind_unowned_scalars_to_the_later_history_feature() {
 
 fn display_relation_synthesis_fixture() -> (
     Vec<crate::design_read::parameters::Parameter>,
-    Vec<cadmpeg_ir::features::Feature>,
+    Vec<crate::design_read::nodes::Node>,
     Vec<FeatureInputLane>,
 ) {
     use crate::records::{
@@ -226,7 +208,7 @@ fn display_relation_synthesis_fixture() -> (
     };
     let (_, features, _, mut lanes) = parameter_scalar_binding_fixture();
     lanes[0].scalars[0].role = FeatureInputScalarRole::Display;
-    lanes[0].scalars[0].value = cadmpeg_ir::scalar::FiniteReal::new(0.012).unwrap();
+    lanes[0].scalars[0].value = Some(cadmpeg_ir::scalar::FiniteReal::new(0.012).unwrap());
     lanes[0]
         .relation_instances
         .push(FeatureInputRelationInstance {
@@ -251,12 +233,8 @@ fn display_relation_synthesis_fixture() -> (
 #[test]
 fn display_relation_synthesis_preserves_reference_parameter() {
     let (mut parameters, features, lanes) = display_relation_synthesis_fixture();
-    synthesize_display_relation_parameters(
-        &mut parameters,
-        &crate::test_support::design_read::nodes(&features),
-        &lanes,
-    )
-    .expect("display relation synthesis");
+    synthesize_display_relation_parameters(&mut parameters, &features, &lanes)
+        .expect("display relation synthesis");
     assert_eq!(parameters.len(), 1);
     assert_eq!(parameters[0].name, "D1@reference");
     assert_eq!(parameters[0].owner.as_ref(), Some(&features[0].id));
@@ -268,159 +246,8 @@ fn display_relation_synthesis_preserves_reference_parameter() {
     );
 }
 
-#[test]
-fn compact_surface_projection_binds_generated_thread_face_alias() {
-    use cadmpeg_ir::features::datums::DatumPlaneReference;
-    use cadmpeg_ir::features::selections::{FaceSelection, GeneratedFaceRef};
-    use cadmpeg_ir::scalar::Length;
-
-    let mut thread = compact_edge_projection_feature();
-    thread.native_ref = Some("native-thread".into());
-    let producer = thread.id.clone();
-    let generated =
-        GeneratedFaceRef::new(producer.clone(), "face-1".into()).expect("generated face identity");
-    thread
-        .evaluation
-        .set_definition(FeatureDefinition::Operation(
-            FeatureOperation::CosmeticThread {
-                face: FaceSelection::generated(vec![generated], "native-face".into())
-                    .expect("generated face selection"),
-                diameter: None,
-                extent: None,
-                standard: None,
-                designation: None,
-                pitch: None,
-                modeled: None,
-            },
-        ));
-    let mut plane = compact_edge_projection_feature();
-    plane.id = FeatureId::mint("synthetic:test:id#face-alias-plane").expect("identity grammar");
-    plane.native_ref = Some("native-plane".into());
-    plane.source_properties.insert(
-        cadmpeg_core::nonblank_literal!("ReferenceFaceFeature"),
-        "native-thread".into(),
-    );
-    plane
-        .evaluation
-        .set_definition(FeatureDefinition::Operation(
-            FeatureOperation::DatumOffsetPlane {
-                reference: None,
-                distance: Length::new(2.0).expect("offset distance"),
-            },
-        ));
-    let mut features = [thread, plane];
-    project_compact_surface_selections(&mut features, &[], &[]).expect("face alias projection");
-    assert!(matches!(features[1].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-            reference: Some(DatumPlaneReference::Face {
-                face: FaceSelection::Generated { faces, native }
-            }), ..
-        }) if faces.len() == 1
-            && faces[0].feature == producer
-            && faces[0].local_id.as_str() == "face-1"
-            && native.as_str() == "native-face"));
-    assert!(features[1].dependencies.contains(&producer));
-}
-
-#[test]
-fn compact_generated_edges_match_the_linear_repeat_check() {
-    use crate::records::FeatureInputEdgeSelection;
-    use cadmpeg_ir::features::selections::GeneratedEdgeRef;
-
-    fn linear(
-        selections: &[&FeatureInputEdgeSelection],
-        feature_ids_by_native: &std::collections::HashMap<String, FeatureId>,
-    ) -> Option<Vec<GeneratedEdgeRef>> {
-        let mut generated = Vec::<GeneratedEdgeRef>::new();
-        for selection in selections {
-            let feature_id = feature_ids_by_native.get(selection.terminal_feature_ref.as_ref()?)?;
-            let local_id = super::super::compact_edge_path_value(selection);
-            let edge = GeneratedEdgeRef::new(feature_id.clone(), local_id).ok()?;
-            if !generated.contains(&edge) {
-                generated.push(edge);
-            }
-        }
-        Some(generated)
-    }
-
-    let mut state = 0x2545_f491_u64;
-    let mut next = |bound: u64| {
-        state = state
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1_442_695_040_888_963_407);
-        u32::try_from((state >> 33) % bound).unwrap()
-    };
-    let feature_ids_by_native = (0..3)
-        .map(|native| {
-            (
-                format!("native-{native}"),
-                FeatureId::mint(format!("synthetic:test:id#feature-{native}"))
-                    .expect("identity grammar"),
-            )
-        })
-        .collect::<std::collections::HashMap<_, _>>();
-    let (mut complete, mut repeated) = (0, 0);
-    for _ in 0..256 {
-        let selections = (0..next(40))
-            .map(|ordinal| FeatureInputEdgeSelection {
-                id: format!("edge-{ordinal}"),
-                parent: "lane".into(),
-                ordinal,
-                offset: u64::from(ordinal),
-                object_name_ref: "name".into(),
-                feature_ref: "synthetic:test:record#fillet".into(),
-                local_edge_ids: (0..next(3)).map(|_| next(4)).collect(),
-                components: Vec::new(),
-                references: Vec::new(),
-                producer_feature_refs: Vec::new(),
-                terminal_feature_ref: (next(32) != 0).then(|| format!("native-{}", next(4))),
-                mark_reference: false,
-            })
-            .collect::<Vec<_>>();
-        let selections = selections.iter().collect::<Vec<_>>();
-        let expected = linear(&selections, &feature_ids_by_native);
-        if let Some(edges) = &expected {
-            complete += 1;
-            repeated += usize::from(edges.len() < selections.len());
-        }
-        assert_eq!(
-            super::super::compact_generated_edges(&selections, &feature_ids_by_native),
-            expected
-        );
-    }
-    assert!(complete > 0 && repeated > 0);
-}
-
-fn compact_edge_projection_feature() -> cadmpeg_ir::features::Feature {
-    cadmpeg_ir::features::Feature {
-        product_definition: None,
-        id: FeatureId::mint("synthetic:test:id#fillet").expect("identity grammar"),
-        ordinal: 0,
-        name: None,
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Unresolved {
-                family: UnresolvedFamily::Fillet,
-            }),
-        ),
-        native_ref: Some("synthetic:test:record#fillet".into()),
-    }
-}
-
-fn compact_body_projection_fixture() -> (cadmpeg_ir::features::Feature, FeatureInputLane) {
-    let mut feature = compact_edge_projection_feature();
-    feature
-        .evaluation
-        .set_definition(FeatureDefinition::Operation(FeatureOperation::DeleteBody {
-            bodies: BodySelection::Unresolved,
-            mode: BodyRetentionMode::Unresolved,
-        }));
-    let lane = FeatureInputLane {
+fn empty_lane() -> FeatureInputLane {
+    FeatureInputLane {
         id: "lane".into(),
         configuration: None,
         native_payload: Vec::new().into(),
@@ -429,112 +256,13 @@ fn compact_body_projection_fixture() -> (cadmpeg_ir::features::Feature, FeatureI
         scalars: Vec::new(),
         relation_bindings: Vec::new(),
         relation_instances: Vec::new(),
-        body_selections: vec![FeatureInputBodySelection {
-            id: "body".into(),
-            parent: "lane".into(),
-            ordinal: 0,
-            offset: 0,
-            object_name_ref: "name".into(),
-            feature_ref: "synthetic:test:record#fillet".into(),
-            local_body_ids: vec![3, 4],
-            body_state_ids: Vec::new(),
-            mode: Some(crate::records::BodyRetention::KeepSelected),
-        }],
+        body_selections: Vec::new(),
         edge_selections: Vec::new(),
         surface_selections: Vec::new(),
         generated_surface_identities: Vec::new(),
         references: Vec::new(),
         sketch_entities: Vec::new(),
-    };
-    (feature, lane)
-}
-
-#[test]
-fn compact_body_projection_preserves_selection_and_retention_mode() {
-    let (mut feature, lane) = compact_body_projection_fixture();
-    project_compact_body_selections(std::slice::from_mut(&mut feature), &[lane]);
-    assert!(matches!(feature.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::DeleteBody {
-            bodies: BodySelection::Local { bodies, native },
-            mode: BodyRetentionMode::KeepSelected,
-        }) if bodies.as_slice() == ["3", "4"] && native.as_str() == "sldprt:feature-input:body-ids:3,4"));
-}
-
-#[test]
-fn compact_body_projection_keeps_duplicate_selection_unresolved() {
-    let (mut feature, mut lane) = compact_body_projection_fixture();
-    lane.body_selections[0].local_body_ids = vec![3, 3];
-    project_compact_body_selections(std::slice::from_mut(&mut feature), &[lane]);
-    assert!(matches!(
-        feature.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::DeleteBody {
-            bodies: BodySelection::Unresolved,
-            mode: BodyRetentionMode::Unresolved,
-        })
-    ));
-}
-
-fn full_round_selection() -> FeatureInputSurfaceSelection {
-    FeatureInputSurfaceSelection {
-        id: "surface".into(),
-        parent: "lane".into(),
-        ordinal: 0,
-        offset: 0,
-        selector: 0,
-        kind: FeatureInputSurfaceSelectionKind::Component,
-        object_name_ref: "name".into(),
-        feature_ref: "synthetic:test:record#fillet".into(),
-        producer_feature_refs: Vec::new(),
-        terminal_feature_ref: None,
-        components: Vec::new(),
     }
-}
-
-#[test]
-fn surface_selection_set_preserves_order_and_deduplicates_native_paths() {
-    let mut first = full_round_selection();
-    first.components = vec![FeatureInputComponentPathEntry {
-        instance: None,
-        type_signature: [0; 12].into(),
-        local_id: Some(7),
-    }];
-    let duplicate = first.clone();
-    let mut second = first.clone();
-    second.components[0].local_id = Some(9);
-    let value = compact_surface_selection_set_value(&[&first, &duplicate, &second]);
-    assert_eq!(value, "sldprt:feature-input:surface-selection-vectors:sldprt:feature-input:surface-component-ids:7;sldprt:feature-input:surface-component-ids:9");
-    assert_eq!(
-        compact_surface_selection_set_value(&[&first, &duplicate]),
-        "sldprt:feature-input:surface-component-ids:7"
-    );
-    assert_eq!(
-        compact_surface_selection_set_value(&[]),
-        "sldprt:feature-input:surface-selection-vectors:"
-    );
-}
-
-#[test]
-fn draft_face_selection_preserves_native_path_order_and_deduplicates() {
-    use std::collections::HashMap;
-
-    let path = |local_id| {
-        vec![FeatureInputComponentPathEntry {
-            instance: None,
-            type_signature: [0; 12].into(),
-            local_id: Some(local_id),
-        }]
-    };
-    let paths = [path(7), path(7), path(9)];
-    let selection = draft_face_selection(
-        &paths,
-        "consumer",
-        &[],
-        &HashMap::new(),
-        &mut cadmpeg_ir::features::selections::DistinctMembers::default(),
-    );
-    assert_eq!(selection, cadmpeg_ir::features::selections::FaceSelection::Native(
-        "sldprt:feature-input:draft-surface-vectors:sldprt:feature-input:surface-component-ids:7;sldprt:feature-input:surface-component-ids:9".into()
-    ));
 }
 
 /// A path of four local ids, as an edge vector of `fillet` whose terminal
@@ -568,28 +296,10 @@ fn blend_edge_vector(
 }
 
 /// A fillet over an extrusion, and the lane holding `vectors`.
-fn blend_edge_fixture(
-    vectors: Vec<crate::records::FeatureInputEdgeSelection>,
-) -> (Vec<cadmpeg_ir::features::Feature>, FeatureInputLane) {
-    use cadmpeg_ir::features::edge_treatments::{FilletGroup, RadiusSpec};
-    use cadmpeg_ir::features::selections::{EdgeSelection, NonEmptyMembers};
-
-    let mut fillet = compact_edge_projection_feature();
-    fillet
-        .evaluation
-        .set_definition(FeatureDefinition::Operation(FeatureOperation::Fillet {
-            groups: NonEmptyMembers::one(FilletGroup {
-                edges: EdgeSelection::Unresolved,
-                radius: RadiusSpec::Unresolved { form: None },
-                tangency_weight: None,
-            }),
-        }));
-    let mut extrude = compact_edge_projection_feature();
-    extrude.id = FeatureId::mint("synthetic:test:id#extrude").expect("identity grammar");
-    extrude.native_ref = Some("extrude".into());
-    let mut lane = compact_body_projection_fixture().1;
+fn blend_edge_fixture(vectors: Vec<crate::records::FeatureInputEdgeSelection>) -> FeatureInputLane {
+    let mut lane = empty_lane();
     lane.edge_selections = vectors;
-    (vec![fillet, extrude], lane)
+    lane
 }
 
 /// The design's fillet, with edges that it names or leaves unread.
@@ -610,48 +320,39 @@ fn design_fillet(names: bool) -> cadmpeg_ir::design::feature::Feature {
     .unwrap()
 }
 
-fn blend_generated_paths(feature: &cadmpeg_ir::features::Feature) -> Vec<String> {
-    use cadmpeg_ir::features::selections::EdgeSelection;
-
-    match feature.evaluation.definition() {
-        FeatureDefinition::Operation(FeatureOperation::Fillet { groups }) => groups
-            .iter()
-            .flat_map(|group| match &group.edges {
-                EdgeSelection::Generated { edges, .. } => edges
-                    .iter()
-                    .map(|edge| edge.local_id.as_str().to_owned())
-                    .collect::<Vec<_>>(),
-                _ => Vec::new(),
-            })
-            .collect(),
-        _ => Vec::new(),
+fn operand_paths(lane: &FeatureInputLane) -> Vec<String> {
+    let selections = lane.edge_selections.iter().collect::<Vec<_>>();
+    let mut paths = Vec::new();
+    for selection in super::super::operand_selections(&selections) {
+        let path = crate::resolved_features::component_paths::compact_edge_path_value(selection);
+        if !paths.contains(&path) {
+            paths.push(path);
+        }
     }
+    paths
 }
 
 #[test]
 fn a_blend_selects_the_edges_outside_its_mark_record() {
     // The mark record lists three edge references; the feature's own edge
     // list holds the one edge it blends, written twice.
-    let (mut features, lane) = blend_edge_fixture(vec![
+    let lane = blend_edge_fixture(vec![
         blend_edge_vector(0, [1, 4, 2, 3], true),
         blend_edge_vector(1, [4, 2, 1, 0], true),
         blend_edge_vector(2, [1, 2, 1, 4], true),
         blend_edge_vector(3, [4, 2, 1, 0], false),
         blend_edge_vector(4, [4, 2, 1, 0], false),
     ]);
-    super::super::project_compact_edge_selections(&mut features, &[], &[lane]).unwrap();
-    assert_eq!(blend_generated_paths(&features[0]), ["4,2,1,0"]);
+    assert_eq!(operand_paths(&lane), ["4,2,1,0"]);
 }
 
 #[test]
 fn a_blend_with_no_edge_outside_its_mark_record_keeps_the_record_edges() {
-    let (mut features, lane) = blend_edge_fixture(vec![
+    let lane = blend_edge_fixture(vec![
         blend_edge_vector(0, [1, 4, 2, 3], true),
         blend_edge_vector(1, [4, 2, 1, 0], true),
     ]);
-    super::super::project_compact_edge_selections(&mut features, &[], std::slice::from_ref(&lane))
-        .unwrap();
-    assert_eq!(blend_generated_paths(&features[0]), ["1,4,2,3", "4,2,1,0"]);
+    assert_eq!(operand_paths(&lane), ["1,4,2,3", "4,2,1,0"]);
     let mut losses = Vec::new();
     super::super::note_blend_edge_generators(
         &[design_fillet(true)],
@@ -670,7 +371,7 @@ fn a_blend_with_no_edge_outside_its_mark_record_keeps_the_record_edges() {
 
 #[test]
 fn a_blend_with_an_edge_outside_its_mark_record_assumes_no_references() {
-    let (_, lane) = blend_edge_fixture(vec![
+    let lane = blend_edge_fixture(vec![
         blend_edge_vector(0, [1, 4, 2, 3], true),
         blend_edge_vector(1, [4, 2, 1, 0], false),
     ]);
@@ -791,7 +492,7 @@ fn a_blend_whose_path_faces_all_have_generators_charges_no_loss() {
     {
         component.instance = Some(instance);
     }
-    let (_, lane) = blend_edge_fixture(vec![vector]);
+    let lane = blend_edge_fixture(vec![vector]);
     let lane = surface_class_lane(lane);
     let histories = [extrusion_history()];
     let settled = |generators: &SideGenerators| {
@@ -806,7 +507,7 @@ fn a_blend_whose_path_faces_all_have_generators_charges_no_loss() {
         losses.len()
     };
     let entity = |name: &str| {
-        cadmpeg_ir::sketches::SketchEntityId::mint(format!("synthetic:test:id#{name}"))
+        cadmpeg_ir::design::ids::SketchEntityId::mint(format!("synthetic:test:id#{name}"))
             .expect("identity grammar")
     };
     let both = SideGenerators::default()

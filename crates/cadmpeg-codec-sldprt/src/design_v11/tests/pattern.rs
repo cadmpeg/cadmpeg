@@ -3,15 +3,17 @@
 use cadmpeg_ir::design::construction::{AxisValue, Construction, ConstructionKind, InputReference};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::body::{Pattern, PatternInstances, PatternSeeds};
 use cadmpeg_ir::design::ops::shared::{LinearRun, PatternLayout, Spacing};
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, Picks};
 use cadmpeg_ir::design::units::ValueKind;
-use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::{
@@ -40,7 +42,7 @@ fn pattern(
     class: &str,
     dimensions: &[(&str, &str)],
     stored: Stored<'_>,
-    check: impl FnOnce(&Pattern, &FeatureId, &dyn Fn(&str) -> ParameterId, bool),
+    check: impl FnOnce(&Pattern, &FeatureId, &dyn Fn(&str) -> ParameterId),
 ) {
     let dimensions = dimensions
         .iter()
@@ -101,13 +103,9 @@ fn pattern(
         super::dressup::named_natively(feature, &typed),
         usize::from(native)
     );
-    let assumed = typed
-        .operations
-        .iter()
-        .any(|note| note.code == SldprtLossCode::DesignPatternAngleAssumed.kind());
     let parameter = |name: &str| entries.owned(&feature.id, name).unwrap().clone();
     let sketch = &timeline_feature(&timeline, "Sketch1").id;
-    check(pattern, sketch, &parameter, assumed);
+    check(pattern, sketch, &parameter);
 }
 
 fn seeds(pattern: &Pattern) -> &OrderedSelection {
@@ -137,7 +135,7 @@ fn a_full_turn_spreads_the_count_of_a_circular_pattern_over_the_turn() {
         "moCirPattern_c",
         &dimensions,
         stored,
-        |pattern, sketch, parameter, assumed| {
+        |pattern, sketch, parameter| {
             let Picks::Named(picks) = &seeds(pattern).picks else {
                 panic!("the seeds are named");
             };
@@ -161,31 +159,41 @@ fn a_full_turn_spreads_the_count_of_a_circular_pattern_over_the_turn() {
                 }
             );
             assert_eq!(pattern.instances, PatternInstances::Implicit(Vec::new()));
-            assert!(!assumed);
         },
     );
 }
 
 #[test]
-fn an_angle_d2_that_is_no_full_turn_is_read_as_the_angle_between_neighbours() {
-    for (name, neighbours) in [("D2", true), ("D3", false)] {
+fn an_angle_that_is_no_full_turn_keeps_the_spacing_and_its_dimensions_native() {
+    for name in ["D2", "D3"] {
         let dimensions = [("D1", "3"), (name, "45°")];
         pattern(
             "moCirPattern_c",
             &dimensions,
             Stored::default(),
-            |pattern, _, parameter, assumed| {
+            |pattern, _, parameter| {
                 let PatternLayout::Circular(layout) = &pattern.layout else {
                     panic!("the layout is circular");
                 };
                 assert_eq!(
                     layout.angular.spacing,
-                    Spacing::Pitch {
-                        count: Some(Dimension::Parameter(parameter("D1"))),
-                        pitch: neighbours.then(|| Dimension::Parameter(parameter(name))),
-                    }
+                    Spacing::Native(cadmpeg_core::nonblank_literal!("sldprt:circular_angle"))
                 );
-                assert_eq!(assumed, neighbours);
+                let key =
+                    |name: &str| CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), name).unwrap();
+                assert_eq!(
+                    pattern.native_options,
+                    NativeOptions::from([
+                        (
+                            key("D1"),
+                            NativeOption::Integer(Dimension::Parameter(parameter("D1")))
+                        ),
+                        (
+                            key(name),
+                            NativeOption::Angle(Dimension::Parameter(parameter(name)))
+                        ),
+                    ])
+                );
             },
         );
     }
@@ -194,7 +202,7 @@ fn an_angle_d2_that_is_no_full_turn_is_read_as_the_angle_between_neighbours() {
 #[test]
 fn a_circular_pattern_with_no_objects_and_no_dimensions_keeps_its_operands_unread() {
     let stored = Stored::default();
-    pattern("moCirPattern_c", &[], stored, |pattern, _, _, assumed| {
+    pattern("moCirPattern_c", &[], stored, |pattern, _, _| {
         assert_eq!(seeds(pattern).picks, Picks::Unread);
         let PatternLayout::Circular(layout) = &pattern.layout else {
             panic!("the layout is circular");
@@ -203,12 +211,9 @@ fn a_circular_pattern_with_no_objects_and_no_dimensions_keeps_its_operands_unrea
         assert_eq!(layout.axis.resolved, None);
         assert_eq!(
             layout.angular.spacing,
-            Spacing::Pitch {
-                count: None,
-                pitch: None
-            }
+            Spacing::Native(cadmpeg_core::nonblank_literal!("sldprt:circular_angle"))
         );
-        assert!(!assumed);
+        assert!(pattern.native_options.is_empty());
     });
 }
 
@@ -248,7 +253,7 @@ fn the_dimensions_of_a_linear_pattern_hold_its_two_runs() {
         "moLPattern_c",
         &dimensions,
         stored,
-        |pattern, _, parameter, _| {
+        |pattern, _, parameter| {
             let [Some(first), Some(second)] = runs(pattern) else {
                 panic!("the layout has two runs");
             };
@@ -281,7 +286,7 @@ fn the_typed_dimension_objects_name_the_run_of_a_linear_pattern() {
         "moLPattern_c",
         &dimensions,
         stored,
-        |pattern, _, parameter, _| {
+        |pattern, _, parameter| {
             let [Some(first), None] = runs(pattern) else {
                 panic!("the layout has one run");
             };
@@ -297,22 +302,17 @@ fn the_seed_list_keeps_an_entry_that_names_no_earlier_feature() {
         ..Stored::default()
     };
     let dimensions = [("D1", "3"), ("D3", "10")];
-    pattern(
-        "moLPattern_c",
-        &dimensions,
-        stored,
-        |pattern, sketch, _, _| {
-            let Picks::Named(picks) = &seeds(pattern).picks else {
-                panic!("the seeds are named");
-            };
-            let [seed, native] = picks.as_slice() else {
-                panic!("the list has two entries");
-            };
-            assert_eq!(seed.target, PickTarget::FeatureResult(sketch.clone()));
-            assert_eq!(native.target, PickTarget::Native { within: None });
-            assert!(native.native.is_some());
-        },
-    );
+    pattern("moLPattern_c", &dimensions, stored, |pattern, sketch, _| {
+        let Picks::Named(picks) = &seeds(pattern).picks else {
+            panic!("the seeds are named");
+        };
+        let [seed, native] = picks.as_slice() else {
+            panic!("the list has two entries");
+        };
+        assert_eq!(seed.target, PickTarget::FeatureResult(sketch.clone()));
+        assert_eq!(native.target, PickTarget::Native { within: None });
+        assert!(native.native.is_some());
+    });
 }
 
 #[test]
@@ -328,7 +328,7 @@ fn the_frame_of_a_mirror_is_its_plane() {
         },
         ..Stored::default()
     };
-    pattern("moMirrorPattern_c", &[], stored, |pattern, _, _, _| {
+    pattern("moMirrorPattern_c", &[], stored, |pattern, _, _| {
         let PatternLayout::Mirror(layout) = &pattern.layout else {
             panic!("the layout is a mirror");
         };
@@ -346,7 +346,7 @@ fn a_mirror_of_bodies_with_no_objects_keeps_its_operands_unread() {
         "moMirrorSolid_c",
         &[],
         Stored::default(),
-        |pattern, _, _, _| {
+        |pattern, _, _| {
             let PatternSeeds::Bodies { bodies, join } = &pattern.seeds else {
                 panic!("the mirror repeats bodies");
             };
@@ -368,7 +368,7 @@ fn the_path_of_a_curve_pattern_that_its_objects_do_not_name_is_unread() {
         "moCurvePattern_c",
         &dimensions,
         Stored::default(),
-        |pattern, _, parameter, _| {
+        |pattern, _, parameter| {
             let PatternLayout::Path { path, run, .. } = &pattern.layout else {
                 panic!("the layout follows a path");
             };

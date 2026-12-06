@@ -1,5 +1,4 @@
 //! Line reference directions and revolution axis inputs.
-use cadmpeg_ir::features::profiles::PlanarProfileRef;
 
 use super::component_paths::is_profile_feature_object;
 use super::curves::compact_bounded_curve_tangent;
@@ -10,11 +9,9 @@ use super::endpoints::{
 };
 use super::grid::quantize;
 use super::scalars::FeatureObjectNames;
-use super::transforms::{frame_marker_transform, local_markers, Frame, MarkerTransform};
+use super::transforms::{frame_marker_transform, Frame, MarkerTransform};
 use super::turn_sense::{turn_sense, TurnSense};
 use super::{is_class_token, CLASS_MARKER, SKETCH_MARKER};
-use crate::design_read::nodes::Node;
-use crate::design_read::sketches::Sketch;
 use crate::layout::revolution_line_reference_nested_end as nested_end;
 use crate::layout::revolution_line_reference_record_tail as record_tail;
 use crate::layout::temporary_axis_compact_boundary as axis_compact_end;
@@ -28,17 +25,13 @@ use cadmpeg_core::decode::index_from_u64;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::construction::AxisValue;
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::sketches::SketchId;
+use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::units::{SumSquaresUnitVector3, UnitVector3};
-use cadmpeg_ir::{
-    features::{FeatureDefinition, FeatureOperation},
-    scalar::PositiveLength,
-};
 use std::collections::{HashMap, HashSet};
 
-const EPS_AXES_BIND_PROFILE_REVOLUTION_AXES_E9: f64 = 1e-9;
 const EPS_AXES_PROFILE_ROSTER_CONSTRUCTION_AXIS_E9: f64 = 1e-9;
 const EPS_AXES_PROFILE_GENERATED_SURFACE_AXIS_E9: f64 = 1e-9;
 const EPS_AXES_PROFILE_ROSTER_ORIGIN_AXIS_ENDPOINTS_E9: f64 = 1e-9;
@@ -80,7 +73,7 @@ fn stored_unit_direction(values: [f64; 3]) -> Option<UnitVector3> {
 fn line_reference_tail_axis(
     payload: &[u8],
     tail: usize,
-) -> Option<(cadmpeg_ir::features::geometry::FinitePoint3, UnitVector3)> {
+) -> Option<(cadmpeg_ir::units::FinitePoint3, UnitVector3)> {
     const NATIVE_TO_IR: f64 = 1000.0;
     let value = |offset: usize| {
         let value = View::f64_le_at(payload, tail.checked_add(offset)?)?;
@@ -92,7 +85,7 @@ fn line_reference_tail_axis(
     let point = record_tail::POINT;
     let direction = record_tail::DIRECTION;
     Some((
-        cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
+        cadmpeg_ir::units::FinitePoint3::new(Point3::new(
             value(point)? * NATIVE_TO_IR,
             value(point + 8)? * NATIVE_TO_IR,
             value(point + 16)? * NATIVE_TO_IR,
@@ -115,7 +108,7 @@ fn line_reference_tail_axes(
     payload: &[u8],
     object_start: usize,
     object_end: usize,
-) -> Vec<(cadmpeg_ir::features::geometry::FinitePoint3, UnitVector3)> {
+) -> Vec<(cadmpeg_ir::units::FinitePoint3, UnitVector3)> {
     const HANDLE: [u8; 4] = [0xc7, 0xcf, 0xff, 0xff];
     const ADDRESS: std::ops::Range<usize> = 4..8;
     const GAPS: std::ops::RangeInclusive<usize> = 8..=40;
@@ -384,21 +377,6 @@ pub(super) fn typed_linear_pattern_dimensions<'a>(
     Some(TypedRun { count, spacing })
 }
 
-#[cfg(test)]
-pub(super) fn compact_line_reference_direction(
-    payload: &[u8],
-    object_start: usize,
-    object_end: usize,
-    excluded_handles: &[usize],
-) -> Option<UnitVector3> {
-    let directions =
-        compact_line_reference_directions(payload, object_start, object_end, excluded_handles);
-    let [direction] = directions.as_slice() else {
-        return None;
-    };
-    Some(*direction)
-}
-
 pub(super) fn compact_line_reference_directions(
     payload: &[u8],
     object_start: usize,
@@ -586,11 +564,7 @@ fn revolution_line_reference_inputs(
     object_start: usize,
     object_end: usize,
     profile_sources: &HashSet<u32>,
-) -> Option<(
-    u32,
-    cadmpeg_ir::features::geometry::FinitePoint3,
-    UnitVector3,
-)> {
+) -> Option<(u32, cadmpeg_ir::units::FinitePoint3, UnitVector3)> {
     const HANDLE: [u8; 4] = [0xc7, 0xcf, 0xff, 0xff];
 
     let search_end = super::DeclaredEnd::of(object_end, payload.len())?;
@@ -896,7 +870,7 @@ pub(super) fn temporary_axis_reference(
     payload: &[u8],
     object_start: usize,
     object_end: usize,
-) -> Option<(cadmpeg_ir::features::geometry::FinitePoint3, UnitVector3)> {
+) -> Option<(cadmpeg_ir::units::FinitePoint3, UnitVector3)> {
     const NATIVE_TO_IR: f64 = 1000.0;
 
     let end = super::DeclaredEnd::of(object_end, payload.len())?.get();
@@ -936,7 +910,7 @@ pub(super) fn temporary_axis_reference(
             }
             *scalar = value;
         }
-        let origin = cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
+        let origin = cadmpeg_ir::units::FinitePoint3::new(Point3::new(
             frame[3] * NATIVE_TO_IR,
             frame[4] * NATIVE_TO_IR,
             frame[5] * NATIVE_TO_IR,
@@ -1090,10 +1064,8 @@ pub(crate) fn revolution_inputs<'a>(
         }
     }
     let mut profiles = HashMap::<String, Vec<Option<u32>>>::new();
-    let mut inputs = HashMap::<
-        String,
-        Vec<Option<(cadmpeg_ir::features::geometry::FinitePoint3, UnitVector3)>>,
-    >::new();
+    let mut inputs =
+        HashMap::<String, Vec<Option<(cadmpeg_ir::units::FinitePoint3, UnitVector3)>>>::new();
     let mut senses = HashMap::<String, Vec<Option<TurnSense>>>::new();
     let mut tail_read = HashSet::<String>::new();
     let mut tail_conflict = HashSet::<String>::new();
@@ -1293,142 +1265,6 @@ pub(crate) fn enrich_history_revolution_inputs(
     notes
 }
 
-/// Bind revolution axes from profile records or complete coaxial generated
-/// geometry.
-pub(crate) fn bind_profile_revolution_axes(
-    model_features: &mut [cadmpeg_ir::features::Feature],
-    nodes: &[Node],
-    histories: &[crate::records::FeatureHistory],
-    lanes: &[FeatureInputLane],
-    sketches: &[Sketch],
-    surfaces: &[Surface],
-) {
-    let native_by_id = crate::records::HistoryFeatures::new(histories);
-    let mut model_by_id = HashMap::new();
-    for (index, feature) in model_features.iter().enumerate() {
-        model_by_id.insert(&feature.id, index);
-    }
-    let mut sketch_by_id = HashMap::new();
-    for sketch in sketches {
-        sketch_by_id.insert(&sketch.id, sketch);
-    }
-    let mut assignments = Vec::<(usize, cadmpeg_ir::features::revolve::RevolutionAxis)>::new();
-
-    for (feature_index, feature) in model_features.iter().enumerate() {
-        let FeatureDefinition::Operation(FeatureOperation::Revolve { construction, .. }) =
-            feature.evaluation.definition()
-        else {
-            continue;
-        };
-        if construction.axis().is_some() {
-            continue;
-        }
-        let Some(profile) = construction.profile() else {
-            continue;
-        };
-        let (profile_native, sketch_id) = match profile {
-            PlanarProfileRef::Feature(profile_id) => {
-                let Some(&profile_index) = model_by_id.get(profile_id) else {
-                    continue;
-                };
-                let profile_feature = &model_features[profile_index];
-                let FeatureDefinition::Operation(FeatureOperation::Sketch {
-                    sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch)),
-                }) = profile_feature.evaluation.definition()
-                else {
-                    continue;
-                };
-                let Some(native) = profile_feature.native_ref.as_deref() else {
-                    continue;
-                };
-                (native, sketch)
-            }
-            PlanarProfileRef::Sketch(sketch_id) => {
-                let mut owners = model_features.iter().filter(|candidate| {
-                    matches!(
-                    candidate.evaluation.definition(),
-                    FeatureDefinition::Operation(FeatureOperation::Sketch {
-                        sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(candidate)),
-                    }) if candidate == sketch_id
-                        )
-                });
-                let Some(owner) = owners.next() else {
-                    continue;
-                };
-                if owners.next().is_some() {
-                    continue;
-                }
-                let Some(native) = owner.native_ref.as_deref() else {
-                    continue;
-                };
-                (native, sketch_id)
-            }
-            PlanarProfileRef::Generated { .. }
-            | PlanarProfileRef::SketchProfiles { .. }
-            | PlanarProfileRef::SketchRegions { .. }
-            | PlanarProfileRef::SketchEntities { .. }
-            | PlanarProfileRef::SketchSelection { .. }
-            | PlanarProfileRef::HistoricalFaces { .. }
-            | PlanarProfileRef::Unresolved(_)
-            | PlanarProfileRef::Native(_)
-            | PlanarProfileRef::Faces(_) => continue,
-        };
-        if !native_by_id
-            .get(profile_native)
-            .is_some_and(is_profile_feature_object)
-        {
-            continue;
-        }
-        let Some(sketch) = sketch_by_id.get(sketch_id).copied() else {
-            continue;
-        };
-        let generated_axis_surfaces = if matches!(
-            construction.extent(),
-            Some(cadmpeg_ir::features::revolve::RevolveExtent::OneSided {
-                termination: cadmpeg_ir::features::extents::AngularTermination::Angle { angle },
-            }) if (angle.get().abs() - std::f64::consts::TAU).abs() <= EPS_AXES_BIND_PROFILE_REVOLUTION_AXES_E9
-        ) {
-            surfaces
-        } else {
-            &[]
-        };
-        let Some(frame) = sketch.resolved_placement() else {
-            continue;
-        };
-        let placed = PlacedProfile {
-            record: profile_native,
-            sketch: sketch_id,
-            frame,
-            local: local_markers(sketch_id, nodes),
-        };
-        if let Some(axis) = profile_axis(lanes, &placed, generated_axis_surfaces) {
-            assignments.push((
-                feature_index,
-                cadmpeg_ir::features::revolve::RevolutionAxis {
-                    origin: axis.origin,
-                    direction: cadmpeg_ir::features::geometry::FeatureDirection3::from(
-                        axis.direction,
-                    ),
-                    reference: None,
-                },
-            ));
-        }
-    }
-
-    for (index, axis) in assignments {
-        model_features[index].evaluation.edit(|definition, _| {
-            if let FeatureDefinition::Operation(FeatureOperation::Revolve {
-                construction, ..
-            }) = definition
-            {
-                if construction.axis().is_none() {
-                    construction.set_axis(Some(axis));
-                }
-            }
-        });
-    }
-}
-
 /// The profile of a revolution, as its sketch is placed.
 pub(crate) struct PlacedProfile<'a> {
     /// The id of its history record.
@@ -1460,8 +1296,8 @@ pub(crate) fn profile_axis<'a>(
 pub(crate) fn axis_in_plane(
     point: Point3,
     direction: Vector3,
-    origin: cadmpeg_ir::features::geometry::FinitePoint3,
-    normal: cadmpeg_ir::features::geometry::FiniteVector3,
+    origin: cadmpeg_ir::units::FinitePoint3,
+    normal: cadmpeg_ir::units::FiniteVector3,
 ) -> Option<bool> {
     let normal = normal.get();
     let length = normal.norm();
@@ -1575,7 +1411,7 @@ fn profile_roster_construction_axis(
         return None;
     }
     let (Some(origin), Some(direction)) = (
-        cadmpeg_ir::features::geometry::FinitePoint3::new(start),
+        cadmpeg_ir::units::FinitePoint3::new(start),
         UnitVector3::normalized_by_square_sum_division(delta),
     ) else {
         return None;
@@ -1619,7 +1455,7 @@ fn profile_generated_surface_axis(
         axis.origin = origin;
     } else {
         let projection = origin_offset.dot(direction);
-        let projected_origin = cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
+        let projected_origin = cadmpeg_ir::units::FinitePoint3::new(Point3::new(
             axis.origin.x + projection * direction.x,
             axis.origin.y + projection * direction.y,
             axis.origin.z + projection * direction.z,
@@ -1736,7 +1572,7 @@ fn common_generated_surface_axis(surfaces: &[Surface]) -> Option<AxisValue> {
         origin.z - origin_projection * direction_raw.z,
     );
     Some(AxisValue {
-        origin: cadmpeg_ir::features::geometry::FinitePoint3::new(origin)?,
+        origin: cadmpeg_ir::units::FinitePoint3::new(origin)?,
         direction,
     })
 }

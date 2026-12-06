@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::feature::maps::BoundaryPiece;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 fn id() -> SketchId {
     SketchId::mint("test:model:sketch#section").expect("sketch")
@@ -25,8 +25,6 @@ fn whole_region_curve_membership_checks_the_selected_outer_and_hole_loops() {
     let profile = profile(RegionRead::Loops {
         outer: vec![entity("outer")],
         holes: vec![vec![entity("hole")]],
-        table_outer: 2,
-        table_holes: vec![4],
     });
     let contains =
         |sketch: &SketchId, name| contains_entity(&profile, sketch, entity(name).as_str());

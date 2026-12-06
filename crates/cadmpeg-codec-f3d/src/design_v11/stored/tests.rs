@@ -118,14 +118,36 @@ fn a_base_feature_with_no_body_contributes_none() {
 }
 
 #[test]
-fn a_base_feature_whose_bodies_are_not_current_is_unresolved() {
+fn a_base_feature_whose_bodies_are_not_current_retains_their_suffixes_and_loss() {
     for (keys, pairs) in [
         (&[][..], &[(7, "a")][..]),
         (&["a"][..], &[][..]),
         (&["a", "b"][..], &[(7, "a"), (7, "b")][..]),
     ] {
-        assert!(unresolved(&bound(base(&[7], &[]), keys, pairs).stated()));
+        let stated = bound(base(&[7], &[]), keys, pairs).stated();
+        assert!(stated.lost("the bodies of the base feature"));
+        let FeatureOperation::Native { native_options, .. } = stated.operation else {
+            panic!("expected native base feature")
+        };
+        assert_eq!(
+            native_options.get(&cadmpeg_ir::codec_name!("f3d:body_entity_suffixes")),
+            Some(&NativeOption::List(vec![NativeOption::Integer(
+                Dimension::Literal(7)
+            )]))
+        );
     }
+    let stated = base(&[u64::MAX], &[]).stated();
+    let FeatureOperation::Native { native_options, .. } = stated.operation else {
+        panic!("expected native base feature")
+    };
+    assert_eq!(
+        native_options.get(&cadmpeg_ir::codec_name!("f3d:body_entity_suffixes")),
+        Some(&NativeOption::List(vec![NativeOption::Text(
+            Dimension::Literal(
+                cadmpeg_core::text::NonBlankString::new(u64::MAX.to_string()).unwrap()
+            )
+        )]))
+    );
 }
 
 #[test]
@@ -154,7 +176,7 @@ fn the_derived_bases_of_one_owner_contribute_the_result_body_of_each() {
     };
     let one = |result| bound(Document::new([derived(SCOPE, result)]), &["a"], &[(7, "a")]).stated();
     let stated = one(Some(7));
-    assert!(stated.complete());
+    assert!(stated.lost("the source and the frame of the derived bodies"));
     assert_eq!(contributed(&stated), Some(&[body("a")][..]));
     assert!(unresolved(&one(None)));
 }
@@ -252,4 +274,31 @@ fn a_base_feature_notes_its_null_flag_and_the_order_of_its_runs() {
     let stated = bound(Document::new([scope]), &["a", "b"], &[(7, "a"), (8, "b")]).stated();
     assert!(stated.noted(F3dLossCode::FeatureBaseFeatureNullFlagAssumed));
     assert!(stated.noted(F3dLossCode::FeatureBaseFeatureSuffixRunOrderAssumed));
+}
+
+#[test]
+fn a_derived_base_snapshot_still_reports_the_omitted_source() {
+    use crate::records::feature::derived_base::{
+        DesignDerivedBaseSnapshot, DesignDerivedBaseSource,
+    };
+    let located32 = |value| Located { value, offset: 0 };
+    let located64 = |value| Located { value, offset: 0 };
+    let mut scope = scope_at(DesignFeatureKind::native("Derived Base Feature"), SCOPE);
+    scope.derived_base_owner = Some(DesignDerivedBaseOwner {
+        record_index: located32(OWNER),
+        repeat_offset: 0,
+        result_body: Some(located32(7)),
+    });
+    scope.derived_base_source = Some(DesignDerivedBaseSource {
+        parameter_body: located64(1),
+        result_body: located64(7),
+        owner_record: located64(u64::from(OWNER)),
+        source_body: located64(2),
+        result_repeat_offset: 0,
+        snapshot: Some(DesignDerivedBaseSnapshot { body_slot: 1 }),
+    });
+    let stated = bound(Document::new([scope]), &["a"], &[(7, "a")]).stated();
+    assert_eq!(contributed(&stated), Some(&[body("a")][..]));
+    assert!(stated.lost("the source of the derived bodies"));
+    assert!(!stated.lost("the frame"));
 }

@@ -96,7 +96,7 @@ pub(super) fn attach(
             "PROJECTED_ZONE_DEFINITION" | "PROJECTED_ZONE_DEFINITION_WITH_OFFSET"
         )
     }) {
-        let Some(record) = exchange.records().get(&id) else {
+        let Some(record) = exchange.records().get(id) else {
             continue;
         };
         match projection(id, record, exchange, geometry, aspects, &mut losses, ctx)? {
@@ -184,7 +184,7 @@ pub(super) fn attach(
         } else {
             let cause = if owners
                 .iter()
-                .all(|owner| exchange.records().get(owner).is_some_and(is_zone_target))
+                .all(|owner| exchange.records().get(*owner).is_some_and(is_zone_target))
             {
                 Cause::Undecoded
             } else {
@@ -231,7 +231,7 @@ fn zone_form_of(
     needs_lost(exchange, form_id)?;
     let name = exchange
         .records()
-        .get(&form_id)
+        .get(form_id)
         .and_then(|form| named_parameter(form, "TOLERANCE_ZONE_FORM", 0))
         .ok_or_else(|| {
             unreadable(format!(
@@ -298,7 +298,7 @@ fn settle_zone(
 /// projection end, is a shape aspect.
 fn projection_aspect(exchange: &Exchange, aspect: u64) -> Result<(), Untransferred> {
     needs_lost(exchange, aspect)?;
-    if exchange.records().get(&aspect).is_some_and(|record| {
+    if exchange.records().get(aspect).is_some_and(|record| {
         record
             .partials
             .iter()

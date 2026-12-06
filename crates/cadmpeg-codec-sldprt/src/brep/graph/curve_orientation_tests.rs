@@ -477,8 +477,7 @@ fn a_full_turn_edge_range_starts_at_its_vertex() {
     let point_id = PointId::mint("test:model:point#seam").expect("point id");
     brep.points.push(Point::new(
         point_id.clone(),
-        cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, -1.0, 0.0))
-            .expect("finite point"),
+        cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, -1.0, 0.0)).expect("finite point"),
         None,
     ));
     let vertex_id = VertexId::mint("test:model:vertex#seam").expect("vertex id");
@@ -524,8 +523,7 @@ fn a_full_turn_edge_range_starts_at_its_vertex() {
     // A vertex off the circle does not phase the range.
     brep.points[0] = Point::new(
         brep.points[0].id.clone(),
-        cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(1.0, 1.0, 0.0))
-            .expect("finite point"),
+        cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 1.0, 0.0)).expect("finite point"),
         None,
     );
     super::phase_full_turn_edge_ranges(&mut brep, &mut cadmpeg_ir::AnnotationBuilder::new())
@@ -578,7 +576,7 @@ fn an_edge_on_a_chart_inverts_each_vertex_into_one_run_of_spans() {
     let range = |carrier: &crate::brep::intersection::IntersectionCarrier, ends: [[f64; 3]; 2]| {
         super::chart_edge_range(
             &ctx,
-            carrier,
+            &carrier.carrier.geometry,
             ends.map(|p| Point3::new(p[0], p[1], p[2])),
             0.01,
         )
