@@ -11,6 +11,8 @@ use cadmpeg_ir::math::Point2;
 use crate::resolved_features::hole_profile::{HoleHead, HoleTip};
 use crate::resolved_features::holes::{axial_hole_profile, ProfileGeometry};
 
+const EPS_ANGLE: f64 = 1.0e-12;
+
 fn raw_point_or_line(
     geometry: &crate::design_read::sketches::SketchGeometryKind,
 ) -> SketchGeometryDefinition {
@@ -155,7 +157,7 @@ fn axial_profile_resolves_counterbore_roles() {
                 depth: actual_depth,
             },
             Some(HoleTip::Point(angle)),
-        ) if ((angle.get() - 118_f64.to_radians()).abs() < 1.0e-12) && actual_diameter.get() == 10.0 && actual_depth.get() == 5.7
+        ) if ((angle.get() - 118_f64.to_radians()).abs() < EPS_ANGLE) && actual_diameter.get() == 10.0 && actual_depth.get() == 5.7
     ));
 
     let mut translated_entities = entities.clone();
@@ -360,7 +362,7 @@ fn single_diameter_axial_profile_resolves_flat_and_drilled_holes() {
         profiled_hole_construction(&profile, &sketch, &[]).expect("exact drilled profile");
     assert!(matches!(
         (drilled.head, drilled.tip),
-        (HoleHead::Plain, Some(HoleTip::Point(angle))) if (angle.get() - 118_f64.to_radians()).abs() < 1.0e-12
+        (HoleHead::Plain, Some(HoleTip::Point(angle))) if (angle.get() - 118_f64.to_radians()).abs() < EPS_ANGLE
     ));
     assert_eq!(
         drilled.tip,
@@ -425,7 +427,7 @@ fn closed_tapered_axial_profile_resolves_conical_hole() {
     assert_eq!(construction.head, HoleHead::Plain);
     assert_eq!(construction.tip, Some(HoleTip::Flat));
     let wall = construction.taper.expect("wall angle").get();
-    assert!((wall - ((entry_radius - terminal_radius) / 42.0_f64).atan()).abs() < 1.0e-12);
+    assert!((wall - ((entry_radius - terminal_radius) / 42.0_f64).atan()).abs() < EPS_ANGLE);
 }
 
 #[test]
@@ -479,7 +481,7 @@ fn tapered_profile_reconstructs_missing_edges_from_endpoint_points() {
     assert_eq!(construction.head, HoleHead::Plain);
     assert_eq!(construction.tip, Some(HoleTip::Flat));
     let wall = construction.taper.expect("wall angle").get();
-    assert!((wall - ((6.1 - 6.833_115) / 42.0_f64).atan()).abs() < 1.0e-12);
+    assert!((wall - ((6.1 - 6.833_115) / 42.0_f64).atan()).abs() < EPS_ANGLE);
 }
 
 /// Each size of a counterbored hole is the dimension that draws it, and no
@@ -591,7 +593,7 @@ fn axial_profile_resolves_countersink_and_drill_point_roles() {
         HoleHead::Countersink {
             diameter: actual_diameter,
             angle,
-        } if ((angle.get() - 90_f64.to_radians()).abs() < 1.0e-12) && actual_diameter.get() == 5.0
+        } if ((angle.get() - 90_f64.to_radians()).abs() < EPS_ANGLE) && actual_diameter.get() == 5.0
     ));
     assert_eq!(
         construction.tip,

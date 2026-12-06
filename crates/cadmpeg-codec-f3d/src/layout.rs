@@ -590,8 +590,12 @@ pub(crate) mod design_parameter_compact_owned_expression_trailer {
     pub(crate) const OPAQUE_FLAG: usize = 0;
     /// Offset of `driven` (`u8`). Spec §3.1.
     pub(crate) const DRIVEN: usize = 1;
-    /// Offset of `zero_run_3` (`bytes[3]`). Spec §3.1.
-    pub(crate) const ZERO_RUN_3: usize = 2;
+    /// Offset of `third_flag` (`u8`). Spec §3.1.
+    pub(crate) const THIRD_FLAG: usize = 2;
+    /// Offset of `fourth_flag` (`u8`). Spec §3.1.
+    pub(crate) const FOURTH_FLAG: usize = 3;
+    /// Offset of `zero` (`u8`). Spec §3.1.
+    pub(crate) const ZERO: usize = 4;
 }
 
 /// Byte offsets for the `design_parameter_owner_prefix` record.
@@ -894,8 +898,8 @@ pub(crate) mod chamfer_set_equal {
 pub(crate) mod chamfer_set_two_distances {
     /// Record length in bytes. Spec §3.1.
     pub(crate) const LEN: usize = 93;
-    /// Offset of `flag` (`u8`). Spec §3.1.
-    pub(crate) const FLAG: usize = 21;
+    /// Offset of `tangent_chain` (`u8`). Spec §3.1.
+    pub(crate) const TANGENT_CHAIN: usize = 21;
     /// Offset of `distance_reversed` (`u8`). Spec §3.1.
     pub(crate) const DISTANCE_REVERSED: usize = 22;
     /// Offset of `first_distance_owner_reference` (`bytes[11]`). Spec §3.1.
@@ -924,8 +928,8 @@ pub(crate) mod chamfer_set_two_distances {
 pub(crate) mod chamfer_set_distance_angle {
     /// Record length in bytes. Spec §3.1.
     pub(crate) const LEN: usize = 93;
-    /// Offset of `flag` (`u8`). Spec §3.1.
-    pub(crate) const FLAG: usize = 21;
+    /// Offset of `tangent_chain` (`u8`). Spec §3.1.
+    pub(crate) const TANGENT_CHAIN: usize = 21;
     /// Offset of `distance_reversed` (`u8`). Spec §3.1.
     pub(crate) const DISTANCE_REVERSED: usize = 22;
     /// Offset of `angle_owner_reference` (`bytes[11]`). Spec §3.1.
@@ -13945,4 +13949,32 @@ pub(crate) mod external_derive_element {
     pub(crate) const SEPARATOR: usize = 18;
     /// Offset of `type_guid_length` (`u32`, little-endian). Spec §1.5.
     pub(crate) const TYPE_GUID_LENGTH: usize = 19;
+}
+
+/// Byte offsets for the `coil_matrix_boolean_section` record.
+///
+/// Spec §3.1. Record length 239 B.
+///
+/// ```text
+/// Offsets are relative to the primary indexed scope header.
+/// ```
+pub(crate) mod coil_matrix_boolean_section {
+    /// Offset of `section_placement` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const SECTION_PLACEMENT: usize = 220;
+    /// Offset of `section_shape` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const SECTION_SHAPE: usize = 235;
+}
+
+/// Byte offsets for the `coil_matrix_new_body_section` record.
+///
+/// Spec §3.1. Record length 235 B.
+///
+/// ```text
+/// Offsets are relative to the primary indexed scope header.
+/// ```
+pub(crate) mod coil_matrix_new_body_section {
+    /// Offset of `section_placement` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const SECTION_PLACEMENT: usize = 216;
+    /// Offset of `section_shape` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const SECTION_SHAPE: usize = 231;
 }
