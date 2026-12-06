@@ -1872,6 +1872,26 @@ fn a_prefix_one_object_snapshot_without_proof_stays_native_with_its_subtree() {
 }
 
 #[test]
+fn a_prefix_one_object_snapshot_in_a_stream_without_paths_keeps_its_closing_matrix() {
+    let (original, components) = fixture(1);
+    let expected = project(&original, &components, &[]);
+    let mut carriers = original.clone();
+    module_with_prefix_one(&mut carriers);
+    let projection = project(&carriers, &components, &[]);
+    let module = instance(&carriers, &[100]);
+    assert_close(world(&projection, &module), world(&expected, &module));
+    assert!(!has(&projection, F3dLossCode::LocalOccurrenceUnplaced));
+    assert!(has(
+        &projection,
+        F3dLossCode::LocalOccurrencePathlessPreludeAssumed
+    ));
+    assert!(has(
+        &projection,
+        F3dLossCode::LocalOccurrenceOrdinalPrefixOneAssumed
+    ));
+}
+
+#[test]
 fn a_zero_prefix_object_snapshot_reports_no_prefix_assumption() {
     let (mut carriers, components) = fixture(1);
     snapshot_of_the_module(&mut carriers);
