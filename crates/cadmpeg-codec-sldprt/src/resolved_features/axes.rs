@@ -605,8 +605,14 @@ fn revolution_line_reference_inputs(
             })
         })
     };
+    let leading_values_are_zero = |frame: usize, scalar_count: usize| {
+        (0..scalar_count.saturating_sub(7)).all(|index| scalar(frame + index * 8) == Some(0.0))
+    };
     let longest_terminated = |frame: usize, scalar_counts: &[usize]| {
         scalar_counts.iter().rev().find_map(|&scalar_count| {
+            if !leading_values_are_zero(frame, scalar_count) {
+                return None;
+            }
             next_boundary_after_zeros(frame + scalar_count * 8, 24)?;
             Some((scalar_count, axis_record(frame, scalar_count)?))
         })
@@ -810,7 +816,7 @@ fn revolution_line_reference_inputs(
                     {
                         continue;
                     }
-                    if !(0..scalar_count - 7).all(|index| scalar(frame + index * 8) == Some(0.0)) {
+                    if !leading_values_are_zero(frame, scalar_count) {
                         continue;
                     }
                     let Some((origin, direction)) = axis_record(frame, scalar_count) else {

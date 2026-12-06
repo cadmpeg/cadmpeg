@@ -698,6 +698,11 @@ fn revolution_line_reference_inputs_decode_declared_post_handle_address() {
 /// record at handle `+16` holds `[source cell ... handles, 0, address]`
 /// followed by eight or nine values and one zero byte before the next class.
 fn two_handle_axis_payload(values: &[f64]) -> Vec<u8> {
+    two_handle_axis_payload_padded(values, 1)
+}
+
+/// [`two_handle_axis_payload`] with `padding` zero bytes before the next class.
+fn two_handle_axis_payload_padded(values: &[f64], padding: usize) -> Vec<u8> {
     let mut payload = vec![0; 320];
     let handles = 128;
     let source = handles - 48;
@@ -710,7 +715,7 @@ fn two_handle_axis_payload(values: &[f64]) -> Vec<u8> {
     }
     payload[handles + 12..handles + 16].copy_from_slice(&word(25).to_le_bytes());
     write_values(&mut payload, handles + 16, values);
-    let class = handles + 16 + values.len() * 8 + 1;
+    let class = handles + 16 + values.len() * 8 + padding;
     payload[class..class + 4].copy_from_slice(CLASS_MARKER);
     payload
 }
@@ -737,6 +742,29 @@ fn two_handle_axis_record_takes_nine_values_over_eight() {
             Point3::new(0.0, -mm(7), 0.0),
             Vector3::new(0.0, 1.0, 0.0)
         ))
+    );
+}
+
+#[test]
+fn two_handle_eight_value_record_keeps_its_axis_before_long_zero_padding() {
+    // Sixteen zero bytes after an eight-value record also end a nine-value
+    // read; that read starts with a nonzero second value, so it is not the
+    // record.
+    let values = [0.0, length(6), 0.0, -length(7), 0.0, 0.0, 1.0, 0.0];
+    let expected = Some((
+        SOURCE,
+        Point3::new(0.0, -mm(7), 0.0),
+        Vector3::new(0.0, 1.0, 0.0),
+    ));
+    let short = two_handle_axis_payload_padded(&values, 1);
+    assert_eq!(
+        revolution_line_reference_inputs(&short, 32, short.len(), &HashSet::from([SOURCE])),
+        expected
+    );
+    let padded = two_handle_axis_payload_padded(&values, 16);
+    assert_eq!(
+        revolution_line_reference_inputs(&padded, 32, padded.len(), &HashSet::from([SOURCE])),
+        expected
     );
 }
 
