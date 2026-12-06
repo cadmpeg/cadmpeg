@@ -12,7 +12,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::document::CensusKey;
-use crate::report::{loss::LossNote, Severity};
+use crate::report::Severity;
 
 /// Which invariant a validation finding concerns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, DeserializeName)]
@@ -371,7 +371,7 @@ pub struct Finding {
     pub related: Vec<String>,
 }
 
-/// Entity counts, findings, and propagated decode losses for one document.
+/// Entity counts and findings for one document.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -381,8 +381,6 @@ pub struct ValidationReport {
     pub entity_counts: BTreeMap<CensusKey, usize>,
     /// Findings, in discovery order.
     pub findings: Vec<Finding>,
-    /// Loss notes supplied to validation.
-    pub losses: Vec<LossNote>,
 }
 
 impl ValidationReport {

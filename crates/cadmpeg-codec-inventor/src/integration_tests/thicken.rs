@@ -210,9 +210,8 @@ fn offset_bytes_use_the_selection_dimension() {
         .losses
         .iter()
         .any(|loss| loss.code == InventorLossCode::FeatureThickenConstructionNative.kind()));
-    let neutral =
-        cadmpeg_ir::validate::validate_neutral_with_source_fidelity(&ir, &fidelity, report.losses)
-            .expect("neutral offset validation");
+    let neutral = cadmpeg_ir::validate::validate_neutral_with_source_fidelity(&ir, &fidelity)
+        .expect("neutral offset validation");
     assert!(
         neutral
             .findings
