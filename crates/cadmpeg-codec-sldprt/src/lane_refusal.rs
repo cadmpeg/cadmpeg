@@ -30,6 +30,11 @@ impl LaneRefusals {
         self.records.push(format!("{record}: {error}"));
     }
 
+    /// Note records another collection took, in order.
+    pub(crate) fn extend(&mut self, records: Vec<String>) {
+        self.records.extend(records);
+    }
+
     /// Take every refusal recorded so far, in reader order, and leave the sink
     /// empty.
     pub(crate) fn take_records(&mut self) -> Vec<String> {

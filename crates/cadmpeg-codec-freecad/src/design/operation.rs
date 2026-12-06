@@ -4,8 +4,8 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::features::FeatureId;
-use cadmpeg_ir::sketches::SketchId;
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::SketchId;
 
 use super::binder::ReadBinder;
 use super::body::{ReadBody, ReadImport};

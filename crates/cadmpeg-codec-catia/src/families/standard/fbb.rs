@@ -6,8 +6,8 @@ type ScopedEdgeTableOutput = Option<(Vec<EdgeRow>, Vec<usize>, usize)>;
 
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::FiniteVector;
 
 use crate::families::standard::topology::{
@@ -21,7 +21,7 @@ use crate::solve::incidence::{reconstruct_incidence_candidates, IncidenceEndpoin
 use crate::solve::mesh_quotient::quotient::MeshQuotient;
 use crate::solve::missing_edge::{expand_deferred_edge_port_components, motif_port_points};
 use crate::solve::union_find::UnionFind;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 pub(super) const EDGE_DELIMITER: [u8; 8] = [0x10, 0x24, 0x04, 0xff, 0xff, 0x00, 0x00, 0x00];
@@ -722,16 +722,11 @@ pub(super) fn parse_fbb_edge_tables_width(
 pub(super) fn classify_fbb_edge_layouts(rows: &mut [EdgeRow], trims: &[TrimRecord]) -> Option<()> {
     let mut cycles = Vec::new();
     for trim in trims {
-        let face = boundary_cycles(trim.packet.triangles())?;
-        cycles.push(face);
+        cycles.extend(boundary_cycles(trim.packet.triangles())?);
     }
+    let positions = CyclePositions::new(&cycles);
     for row in rows {
-        let complete_matches = cycles
-            .iter()
-            .flat_map(|face| face.iter())
-            .map(|cycle| pattern_match_count(cycle, row.handles()))
-            .sum::<usize>();
-        if complete_matches != 0 {
+        if positions.match_count(row.handles()).next().is_some() {
             continue;
         }
         let end = row.handles().len().checked_sub(1)?;
@@ -743,8 +738,7 @@ pub(super) fn classify_fbb_edge_layouts(rows: &mut [EdgeRow], trims: &[TrimRecor
         }
         let mut matched = false;
         let mut unique_per_cycle = true;
-        for cycle in cycles.iter().flat_map(|face| face.iter()) {
-            let count = pattern_match_count(cycle, interior);
+        for count in positions.match_count(interior) {
             matched |= count != 0;
             unique_per_cycle &= count <= 1;
         }
@@ -755,23 +749,71 @@ pub(super) fn classify_fbb_edge_layouts(rows: &mut [EdgeRow], trims: &[TrimRecor
     Some(())
 }
 
+/// Boundary-cycle positions of each handle, so a pattern is compared only at
+/// the starts where its first or last handle occurs.
+struct CyclePositions<'a> {
+    cycles: &'a [Vec<u32>],
+    positions: HashMap<u32, Vec<(usize, usize)>>,
+}
+
+impl<'a> CyclePositions<'a> {
+    fn new(cycles: &'a [Vec<u32>]) -> Self {
+        let mut positions = HashMap::<u32, Vec<(usize, usize)>>::new();
+        for (cycle_index, cycle) in cycles.iter().enumerate() {
+            for (position, &handle) in cycle.iter().enumerate() {
+                positions
+                    .entry(handle)
+                    .or_default()
+                    .push((cycle_index, position));
+            }
+        }
+        Self { cycles, positions }
+    }
+
+    /// For each cycle holding the pattern forward or reversed, the number of
+    /// starts where it matches.
+    fn match_count(&self, pattern: &[u32]) -> impl Iterator<Item = usize> + '_ {
+        let mut starts = Vec::new();
+        if let (Some(first), Some(last)) = (pattern.first(), pattern.last()) {
+            for handle in [first, last] {
+                if let Some(found) = self.positions.get(handle) {
+                    starts.extend_from_slice(found);
+                }
+            }
+        }
+        starts.sort_unstable();
+        starts.dedup();
+        let mut counts = BTreeMap::<usize, usize>::new();
+        for (cycle_index, start) in starts {
+            let cycle = &self.cycles[cycle_index];
+            if pattern.len() <= cycle.len() && pattern_matches_at(cycle, pattern, start) {
+                *counts.entry(cycle_index).or_default() += 1;
+            }
+        }
+        counts.into_values()
+    }
+}
+
+fn pattern_matches_at(cycle: &[u32], pattern: &[u32], start: usize) -> bool {
+    let forward = pattern
+        .iter()
+        .enumerate()
+        .all(|(offset, handle)| cycle[(start + offset) % cycle.len()] == *handle);
+    let reversed = pattern
+        .iter()
+        .rev()
+        .enumerate()
+        .all(|(offset, handle)| cycle[(start + offset) % cycle.len()] == *handle);
+    forward || reversed
+}
+
+#[cfg(test)]
 fn pattern_match_count(cycle: &[u32], pattern: &[u32]) -> usize {
     if pattern.is_empty() || pattern.len() > cycle.len() {
         return 0;
     }
     (0..cycle.len())
-        .filter(|start| {
-            let forward = pattern
-                .iter()
-                .enumerate()
-                .all(|(offset, handle)| cycle[(*start + offset) % cycle.len()] == *handle);
-            let reversed = pattern
-                .iter()
-                .rev()
-                .enumerate()
-                .all(|(offset, handle)| cycle[(*start + offset) % cycle.len()] == *handle);
-            forward || reversed
-        })
+        .filter(|start| pattern_matches_at(cycle, pattern, *start))
         .count()
 }
 
@@ -1950,7 +1992,7 @@ mod endpoint_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::{boundary_cycles, fbb_row, FbbFaceRun};
+    use super::{boundary_cycles, fbb_row, pattern_match_count, CyclePositions, FbbFaceRun};
 
     #[test]
     fn face_run_admission_checks_byte_bounds() {
@@ -1975,6 +2017,44 @@ mod tests {
     fn boundary_cycles_reject_duplicate_directed_edges() {
         let triangles = [[0, 1, 2], [0, 1, 3]];
         assert_eq!(boundary_cycles(&triangles), None);
+    }
+
+    #[test]
+    fn indexed_cycle_matches_count_every_start() {
+        let cycles = vec![
+            vec![1, 2, 3, 4],
+            vec![2, 1, 2, 1],
+            vec![5, 5, 5],
+            vec![3, 2],
+            vec![7],
+        ];
+        let positions = CyclePositions::new(&cycles);
+        let patterns: &[&[u32]] = &[
+            &[],
+            &[1],
+            &[2],
+            &[5],
+            &[1, 2],
+            &[2, 1],
+            &[2, 3],
+            &[4, 1],
+            &[3, 2, 1],
+            &[1, 2, 1],
+            &[5, 5],
+            &[5, 5, 5, 5],
+            &[1, 2, 3, 4],
+            &[4, 3, 2, 1, 4],
+            &[9],
+        ];
+        for pattern in patterns {
+            let expected: Vec<usize> = cycles
+                .iter()
+                .map(|cycle| pattern_match_count(cycle, pattern))
+                .filter(|&count| count != 0)
+                .collect();
+            let indexed: Vec<usize> = positions.match_count(pattern).collect();
+            assert_eq!(indexed, expected, "pattern {pattern:?}");
+        }
     }
 }
 
