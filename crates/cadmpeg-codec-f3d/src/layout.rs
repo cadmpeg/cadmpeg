@@ -590,8 +590,12 @@ pub(crate) mod design_parameter_compact_owned_expression_trailer {
     pub(crate) const OPAQUE_FLAG: usize = 0;
     /// Offset of `driven` (`u8`). Spec §3.1.
     pub(crate) const DRIVEN: usize = 1;
-    /// Offset of `zero_run_3` (`bytes[3]`). Spec §3.1.
-    pub(crate) const ZERO_RUN_3: usize = 2;
+    /// Offset of `third_flag` (`u8`). Spec §3.1.
+    pub(crate) const THIRD_FLAG: usize = 2;
+    /// Offset of `fourth_flag` (`u8`). Spec §3.1.
+    pub(crate) const FOURTH_FLAG: usize = 3;
+    /// Offset of `zero` (`u8`). Spec §3.1.
+    pub(crate) const ZERO: usize = 4;
 }
 
 /// Byte offsets for the `design_parameter_owner_prefix` record.
