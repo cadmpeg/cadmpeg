@@ -22,8 +22,7 @@ pub(super) fn patch(
 ) -> Result<FeatureOperation, CodecError> {
     let scope = source.scope;
     let groups = source.read.groups(scope);
-    // The timeline charges the losses of the read.
-    let stored = patch::read(ctx, scope, groups, &mut Vec::new())?;
+    let stored = patch::read(ctx, scope, groups, &mut source.assumed)?;
     let mut native_options = NativeOptions::new();
     match stored.normal {
         Some(DesignSurfacePatchNormalState::Explicit { reversed }) => {

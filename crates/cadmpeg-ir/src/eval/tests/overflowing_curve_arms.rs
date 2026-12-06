@@ -8,7 +8,6 @@ use crate::eval::model_surface_point;
 use crate::eval::model_surface_point_by_id;
 use crate::eval::pcurve_tangent;
 use crate::eval::EvaluationFailure;
-use crate::features::geometry::FinitePoint3;
 use crate::geometry::analytic::LineCurve;
 use crate::geometry::helix::{HelixCurveConstruction, HelixFrame};
 use crate::geometry::pcurve::{CirclePcurve, LinePcurve, OffsetPcurve, PcurveGeometry};
@@ -26,6 +25,7 @@ use crate::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId};
 use crate::math::portable::Portable;
 use crate::math::{Point2, Point3, Vector3};
 use crate::transform::Transform;
+use crate::units::FinitePoint3;
 use crate::CadIr;
 
 /// The line through `(MAX, 0, 0)` along `x`: its point at `t = MAX` has no

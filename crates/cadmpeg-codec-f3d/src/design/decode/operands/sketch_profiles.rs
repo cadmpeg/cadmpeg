@@ -1209,24 +1209,20 @@ pub(crate) fn sketchless_profile_selection_losses(
     scopes: &[DesignParameterScope],
     groups: &[DesignConstructionOperandGroup],
     headers: &[DesignRecordHeader],
-    features: &[cadmpeg_ir::features::Feature],
+    extrusions: &[crate::design::extrusions::Extrusion<'_>],
 ) -> Result<Vec<LossNote>, CodecError> {
-    use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+    use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 
     let headers = indexed_operand_headers(headers);
-    let native_profiles = features
+    let native_profiles = extrusions
         .iter()
-        .filter(|feature| {
+        .filter(|extrusion| {
             matches!(
-                feature.evaluation.definition(),
-                FeatureDefinition::Operation(FeatureOperation::Extrude {
-                    profile: ProfileRef::Planar(PlanarProfileRef::Native(_)),
-                    ..
-                })
+                extrusion.profile,
+                ProfileRef::Planar(PlanarProfileRef::Native(_))
             )
         })
-        .filter_map(|feature| feature.native_ref.as_deref())
+        .map(|extrusion| extrusion.scope.id.as_str())
         .collect::<HashSet<_>>();
     let extrude_scopes = scopes
         .iter()

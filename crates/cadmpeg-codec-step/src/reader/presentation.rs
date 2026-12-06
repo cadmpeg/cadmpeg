@@ -150,7 +150,7 @@ pub(super) fn decode(
         for target in items.iter().filter_map(ValueExt::reference) {
             if exchange
                 .records()
-                .get(&target)
+                .get(target)
                 .is_some_and(|record| record.partial("PRESENTATION_LAYER_ASSIGNMENT").is_some())
             {
                 hidden_layer_ids.insert(target);
@@ -164,7 +164,7 @@ pub(super) fn decode(
                 &cdsr_by_relationship,
             ) {
                 hidden_occurrence_indices.insert(occurrence_idx);
-                if let Some(target_record) = exchange.records().get(&target) {
+                if let Some(target_record) = exchange.records().get(target) {
                     if cdorsi_has_no_color_style(target_record, exchange, ctx)? {
                         typed.insert(target);
                     }
@@ -173,7 +173,7 @@ pub(super) fn decode(
             }
             if exchange
                 .records()
-                .get(&target)
+                .get(target)
                 .is_some_and(|record| styled_item_parts(record).is_some())
             {
                 hidden_style_ids.insert(target);
@@ -182,14 +182,14 @@ pub(super) fn decode(
             }
             if exchange
                 .records()
-                .get(&target)
+                .get(target)
                 .is_some_and(super::drawing::is_supported_invisibility_target)
             {
                 continue;
             }
             if exchange
                 .records()
-                .get(&target)
+                .get(target)
                 .is_some_and(super::pmi::is_supported_invisibility_target)
             {
                 continue;
@@ -296,7 +296,7 @@ pub(super) fn decode(
     }
     let mut overridden_styles = BTreeSet::new();
     for (id, _) in &styles {
-        if let Some(overridden) = overridden_style(&exchange.records()[id]) {
+        if let Some(overridden) = exchange.records().get(*id).and_then(overridden_style) {
             overridden_styles.insert(overridden);
         }
     }
@@ -310,7 +310,9 @@ pub(super) fn decode(
             typed.insert(style_id);
             continue;
         }
-        let style = &exchange.records()[&style_id];
+        let Some(style) = exchange.records().get(style_id) else {
+            continue;
+        };
         let Some(parts) = styled_item_parts(style) else {
             continue;
         };
@@ -346,7 +348,7 @@ pub(super) fn decode(
         for reference in &style_references {
             if exchange
                 .records()
-                .get(reference)
+                .get(*reference)
                 .is_some_and(is_presentation_style_by_context)
             {
                 context_style_ids.insert(*reference);
@@ -703,7 +705,7 @@ fn collect_record_body_ids(
         body_ids.insert(fallback);
         return Ok(true);
     }
-    let Some(record) = exchange.records().get(&id) else {
+    let Some(record) = exchange.records().get(id) else {
         return Ok(false);
     };
     let mut found_reference = false;
@@ -769,7 +771,7 @@ fn expand_style_targets(
     }
     let _nested = ctx.enter_nested("step_presentation_style_target_walk")?;
     visited.insert(id);
-    let Some(record) = exchange.records().get(&id) else {
+    let Some(record) = exchange.records().get(id) else {
         return Ok(vec![id]);
     };
     let Some(set_name) = record.partials.iter().find_map(|partial| {
@@ -861,7 +863,7 @@ fn appearance_targets(
         Some(AppearanceTarget::Tessellation(TessellationId::from(
             tessellation_id,
         )))
-    } else if exchange.records().contains_key(&id) {
+    } else if exchange.records().contains_key(id) {
         Some(AppearanceTarget::Unresolved)
     } else {
         None
@@ -975,7 +977,7 @@ fn presentation_item_one(
             surface: SurfaceId::from(surface),
         };
     }
-    let Some(record) = exchange.records().get(&id) else {
+    let Some(record) = exchange.records().get(id) else {
         return PresentationItem::Source {
             source_id: super::step_source_id(id),
         };
@@ -1156,7 +1158,7 @@ impl std::fmt::Display for ContextStyleDetails<'_> {
             let context = self
                 .exchange
                 .records()
-                .get(context_style_id)
+                .get(*context_style_id)
                 .and_then(presentation_style_context)
                 .and_then(ValueExt::reference);
             match context {
@@ -1228,7 +1230,7 @@ fn style_depth(
     }
     let _nested = ctx.enter_nested("step_presentation_style_depth_walk")?;
     active.insert(id);
-    let result = if let Some(style) = exchange.records().get(&id) {
+    let result = if let Some(style) = exchange.records().get(id) {
         if let Some(base) = overridden_style(style) {
             style_depth(base, exchange, active, ctx)?.and_then(|depth| depth.checked_add(1))
         } else {
@@ -1412,7 +1414,7 @@ fn find_color(
     if let Some(result) = cache.get(&(id, domain)) {
         return Ok(result.clone());
     }
-    let Some(record) = exchange.records().get(&id) else {
+    let Some(record) = exchange.records().get(id) else {
         return Ok(None);
     };
     if is_presentation_style_by_context(record) {
@@ -1645,15 +1647,12 @@ fn surface_transparency(
         })
     {
         let transparent_id = transparent_id?;
-        let misplaced = exchange
-            .records()
-            .get(&transparent_id)
-            .is_some_and(|style| {
-                style
-                    .partials
-                    .iter()
-                    .any(|partial| partial.name == "SURFACE_STYLE_TRANSPARENT")
-            });
+        let misplaced = exchange.records().get(transparent_id).is_some_and(|style| {
+            style
+                .partials
+                .iter()
+                .any(|partial| partial.name == "SURFACE_STYLE_TRANSPARENT")
+        });
         if misplaced {
             losses.push(StepLossCode::SurfaceTransparencyMisplaced.note(format!(
                 "SURFACE_SIDE_STYLE #{id} lists SURFACE_STYLE_TRANSPARENT #{transparent_id} outside a rendering; transparency omitted"
@@ -1673,7 +1672,7 @@ fn surface_transparency(
         })
     {
         let property_id = property_id?;
-        let Some(property) = exchange.records().get(&property_id) else {
+        let Some(property) = exchange.records().get(property_id) else {
             continue;
         };
         let Some(transparency) = property
@@ -1782,7 +1781,7 @@ fn record_style_domain(
     domains: &mut BTreeMap<u64, StyleDomain>,
     ctx: &DecodeContext<'_>,
 ) -> Result<StyleDomain, CodecError> {
-    let Some(record) = exchange.records().get(&id) else {
+    let Some(record) = exchange.records().get(id) else {
         return Ok(StyleDomain::Any);
     };
     let set_name = record.partials.iter().find_map(|partial| {
@@ -1866,7 +1865,7 @@ fn style_is_hidden(
     }
     let _nested = ctx.enter_nested("step_presentation_hidden_style_walk")?;
     active.insert(id);
-    let hidden = if let Some(base) = exchange.records().get(&id).and_then(overridden_style) {
+    let hidden = if let Some(base) = exchange.records().get(id).and_then(overridden_style) {
         style_is_hidden(base, hidden_style_ids, exchange, active, ctx)?
     } else {
         false
@@ -1887,7 +1886,7 @@ fn collect_style_ancestors(
         return Ok(());
     }
     styles_by_ancestor.entry(current).or_default().push(origin);
-    let Some(base) = exchange.records().get(&current).and_then(overridden_style) else {
+    let Some(base) = exchange.records().get(current).and_then(overridden_style) else {
         return Ok(());
     };
     let _nested = ctx.enter_nested("step_presentation_style_inheritance_walk")?;
@@ -1917,7 +1916,7 @@ fn contains_null_style(
         }
         Value::Reference(id) if !visited.contains(id) => {
             visited.insert(*id);
-            if let Some(record) = exchange.records().get(id) {
+            if let Some(record) = exchange.records().get(*id) {
                 for value in record
                     .partials
                     .iter()
@@ -1940,7 +1939,7 @@ fn invisible_occurrence_index(
     occurrence_indices_by_id: &HashMap<String, usize>,
     cdsr_by_relationship: &BTreeMap<u64, Option<u64>>,
 ) -> Option<usize> {
-    let record = exchange.records().get(&target)?;
+    let record = exchange.records().get(target)?;
     let partial = record.partial("CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM")?;
     let context_items = partial.parameters.last().and_then(ValueExt::list)?;
     if context_items.len() != 1 {
@@ -1949,7 +1948,7 @@ fn invisible_occurrence_index(
     let context_id = context_items[0].reference()?;
     let cdsr_id = if exchange
         .records()
-        .get(&context_id)?
+        .get(context_id)?
         .partial("CONTEXT_DEPENDENT_SHAPE_REPRESENTATION")
         .is_some()
     {
@@ -1957,10 +1956,10 @@ fn invisible_occurrence_index(
     } else {
         (*cdsr_by_relationship.get(&context_id)?)?
     };
-    let cdsr_record = exchange.records().get(&cdsr_id)?;
+    let cdsr_record = exchange.records().get(cdsr_id)?;
     let pds_id = named_parameter(cdsr_record, "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION", 1)
         .and_then(ValueExt::reference)?;
-    let pds_record = exchange.records().get(&pds_id)?;
+    let pds_record = exchange.records().get(pds_id)?;
     let usage_id =
         named_parameter(pds_record, "PRODUCT_DEFINITION_SHAPE", 2).and_then(ValueExt::reference)?;
     let expected_id = ids::product(kind!("occurrence"), usage_id);

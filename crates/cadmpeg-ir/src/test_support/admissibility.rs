@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Accept/reject fixtures for the full validator and the admission subsets.
 
-use crate::features::geometry::FinitePoint3;
 use crate::ids::{IdentityError, PointId, RegionId, ShellId, VertexId};
 use crate::math::Point3;
 use crate::topology::{Point, Shell, Vertex};
+use crate::units::FinitePoint3;
 use crate::CadIr;
 
 /// Empty document: accepted by the full neutral validator.

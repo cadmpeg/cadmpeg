@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation, NativeFeatureKind};
+use cadmpeg_ir::design::feature::FeatureOperation;
 use serde_json::Value;
 
 use super::*;
@@ -15,11 +15,10 @@ fn coil_decode_retains_both_boolean_polarities_and_four_selector_candidates() {
                     .decode(&mut std::io::Cursor::new(bytes), &DecodeOptions::default())
                     .expect("synthetic Coil decode")
                     .into_parts();
-                assert_eq!(ir.model.features.len(), 1);
-                assert!(ir.model.feature_result_topologies.is_empty());
-                assert!(matches!(ir.model.features[0].evaluation.definition(),
-                    FeatureDefinition::Operation(FeatureOperation::Native { kind: NativeFeatureKind::Other(kind), parameters })
-                    if kind == "Coil" && parameters.is_empty()));
+                assert_eq!(ir.design.features.len(), 1);
+                assert!(matches!(&ir.design.features[0].definition.operation,
+                    FeatureOperation::Native { kind, native_options, .. }
+                    if kind.as_str() == "inventor:Coil" && native_options.is_empty()));
                 let losses = report
                     .losses
                     .iter()

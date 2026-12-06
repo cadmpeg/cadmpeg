@@ -78,7 +78,7 @@ fn occurrence_mut<'a>(ir: &'a mut CadIr, key: &str) -> &'a mut Occurrence {
 
 /// The severity and entity of each finding whose message holds `fragment`.
 fn found(ir: &CadIr, fragment: &str) -> Vec<(Severity, Option<String>)> {
-    validate_neutral(ir, Vec::new())
+    validate_neutral(ir)
         .unwrap()
         .findings
         .into_iter()

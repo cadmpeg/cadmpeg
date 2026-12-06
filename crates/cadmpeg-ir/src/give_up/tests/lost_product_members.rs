@@ -148,7 +148,7 @@ fn a_member_whose_row_is_lost_keeps_its_factory() {
 
     let mut ir = fixture::document();
     let factory = ir.model.product_definitions[0].id.clone();
-    let row: crate::features::ConfigurationId = fixture::id("configuration", "large");
+    let row: crate::design::ids::ConfigurationId = fixture::id("configuration", "large");
     let mut member = ProductDefinition::new(
         "test:model:product#member".to_owned().try_into().unwrap(),
         Storage::Embedded,

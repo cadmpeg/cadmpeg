@@ -1,15 +1,10 @@
 //! Owned sweep operand roles.
 
 use super::super::{
-    enrich_history_sweep_profiles, project_sweep_reference_paths, COMPACT_EDGE_VECTOR_MARKER,
+    enrich_history_sweep_profiles, sweep_reference_paths, SweepReferencePath,
+    COMPACT_EDGE_VECTOR_MARKER,
 };
 use super::{Feature, FeatureHistory, FeatureInputLane, FeatureInputName, FeatureSource, ObjectId};
-use crate::resolved_features::bindings::bind_sweep_profile_inputs;
-use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::profiles::{PathRef, PlanarProfileRef};
-use cadmpeg_ir::features::sweeps::{SolidSweepOperation, SweepMode, SweepSection, SweepShape};
-use cadmpeg_ir::features::{FeatureDefinition, FeatureId, FeatureOperation, SketchFeatureBinding};
-use cadmpeg_ir::sketches::SketchId;
 use std::collections::BTreeMap;
 
 fn native(id: &str, source: u32, class: Option<&str>) -> Feature {
@@ -29,23 +24,6 @@ fn native(id: &str, source: u32, class: Option<&str>) -> Feature {
         properties: BTreeMap::new(),
         text: None,
         content: Vec::new(),
-    }
-}
-
-fn model(id: &str, ordinal: u64, definition: FeatureDefinition) -> cadmpeg_ir::features::Feature {
-    cadmpeg_ir::features::Feature {
-        product_definition: None,
-        id: FeatureId::mint(format!("test:model:feature#{id}")).unwrap(),
-        ordinal,
-        name: None,
-        suppressed: None,
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        native_ref: Some(id.into()),
-        evaluation: FeatureEvaluation::from_definition(definition),
     }
 }
 
@@ -74,7 +52,6 @@ fn reference(payload: &mut [u8], prefix: usize, source: u32) {
 struct Input {
     history: FeatureHistory,
     lane: FeatureInputLane,
-    features: Vec<cadmpeg_ir::features::Feature>,
     direct_prefix: usize,
 }
 
@@ -173,100 +150,42 @@ fn input(solid: bool, direct: bool, generated: bool) -> Input {
             native("next", 99, None),
         ],
     };
-    let features = vec![
-        model(
-            "prior",
-            0,
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: SketchFeatureBinding::Planar(None),
-            }),
-        ),
-        model(
-            "section",
-            1,
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: SketchFeatureBinding::Planar(Some(
-                    SketchId::mint("test:model:sketch#section").unwrap(),
-                )),
-            }),
-        ),
-        model(
-            "sweep",
-            2,
-            FeatureDefinition::Operation(FeatureOperation::Sweep {
-                shape: SweepShape::sheet_sections(
-                    if solid {
-                        SweepMode::Solid {
-                            op: SolidSweepOperation::Join,
-                        }
-                    } else {
-                        SweepMode::Surface {}
-                    },
-                    SweepSection::Unresolved,
-                    Vec::new(),
-                ),
-                path: None,
-                orientation: None,
-                transition: None,
-                transformation: None,
-                path_tangent: false,
-                linearize: false,
-                twist: None,
-                path_extent: None,
-                guide_rail: None,
-                taper: None,
-                scale: None,
-                allow_multi_profile_faces: None,
-            }),
-        ),
-    ];
     Input {
         history,
         lane,
-        features,
         direct_prefix,
     }
 }
 
-fn apply(input: &mut Input) {
+fn apply(input: &mut Input) -> Option<SweepReferencePath> {
     enrich_history_sweep_profiles(
         std::slice::from_mut(&mut input.history),
         std::slice::from_ref(&input.lane),
     );
-    let profile = input.history.features[2].properties.get("Profile").cloned();
-    if let Some(profile) = profile {
-        input.features[2].evaluation.edit(|definition, _| {
-            if let FeatureDefinition::Operation(FeatureOperation::Sweep { shape, .. }) = definition
-            {
-                shape.set_referenced_profile(PlanarProfileRef::Native(profile));
-            }
-        });
-    }
-    project_sweep_reference_paths(
-        &mut input.features,
+    sweep_reference_paths(
         std::slice::from_ref(&input.history),
         std::slice::from_ref(&input.lane),
-    );
-    bind_sweep_profile_inputs(&mut input.features);
+    )
+    .remove("sweep")
 }
 
 #[test]
 fn explicit_section_and_path_have_independent_roles() {
     let mut input = input(false, true, false);
     let raw = input.lane.native_payload.clone();
-    apply(&mut input);
-    let FeatureDefinition::Operation(FeatureOperation::Sweep { shape, path, .. }) =
-        input.features[2].evaluation.definition()
-    else {
-        panic!("sweep");
-    };
-    assert!(
-        matches!(shape.referenced_profile(), Some(PlanarProfileRef::Sketch(id)) if id.as_str() == "test:model:sketch#section")
+    let path = apply(&mut input).unwrap();
+    assert_eq!(
+        input.history.features[2]
+            .properties
+            .get("Profile")
+            .map(String::as_str),
+        Some("section")
     );
-    assert!(
-        matches!(path, Some(PathRef::Native(id)) if id == "sldprt:feature-input:component-reference-curve:7:600")
+    assert_eq!(
+        path.native,
+        "sldprt:feature-input:component-reference-curve:7:600"
     );
-    assert_eq!(input.features[2].dependencies.len(), 2);
+    assert_eq!(path.records, ["prior"]);
     assert_eq!(input.lane.native_payload, raw);
     assert!(!input.history.features[2].properties.contains_key("Path"));
 }
@@ -275,18 +194,17 @@ fn explicit_section_and_path_have_independent_roles() {
 fn generated_path_keeps_distinct_instances_in_native_bytes() {
     let mut input = input(false, false, true);
     let raw = input.lane.native_payload.clone();
-    apply(&mut input);
-    let FeatureDefinition::Operation(FeatureOperation::Sweep { shape, path, .. }) =
-        input.features[2].evaluation.definition()
-    else {
-        panic!("sweep");
-    };
-    assert!(matches!(
-        shape.referenced_profile(),
-        Some(PlanarProfileRef::Sketch(_))
-    ));
-    assert!(
-        matches!(path, Some(PathRef::Native(id)) if id == "sldprt:feature-input:component-reference-curve:7:1000")
+    let path = apply(&mut input).unwrap();
+    assert_eq!(
+        input.history.features[2]
+            .properties
+            .get("Profile")
+            .map(String::as_str),
+        Some("section")
+    );
+    assert_eq!(
+        path.native,
+        "sldprt:feature-input:component-reference-curve:7:1000"
     );
     assert_eq!(input.lane.native_payload, raw);
     for index in 0..4 {
@@ -301,14 +219,7 @@ fn generated_path_keeps_distinct_instances_in_native_bytes() {
 #[test]
 fn direct_and_generated_conflict_does_not_choose_a_path() {
     let mut input = input(false, true, true);
-    apply(&mut input);
-    assert!(matches!(
-        input.features[2].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Sweep { path: None, .. })
-    ));
-    assert!(!input.features[2]
-        .dependencies
-        .contains(&input.features[0].id));
+    assert!(apply(&mut input).is_none());
 }
 
 #[test]
@@ -316,30 +227,14 @@ fn unsupported_solid_child_retains_identity_without_producer_binding() {
     for class in ["moSweep_c", "moSweepCut_c"] {
         let mut input = input(true, true, false);
         input.history.features[2].input_class = Some(class.into());
-        if class == "moSweepCut_c" {
-            input.features[2].evaluation.edit(|definition, _| {
-                if let FeatureDefinition::Operation(FeatureOperation::Sweep { shape, .. }) =
-                    definition
-                {
-                    *shape = SweepShape::sheet_sections(
-                        SweepMode::Solid {
-                            op: SolidSweepOperation::Cut,
-                        },
-                        SweepSection::Unresolved,
-                        Vec::new(),
-                    );
-                }
-            });
-        }
         let prefix = input.direct_prefix;
         input.lane.native_payload[prefix..prefix + 2].copy_from_slice(&0x0d9bu16.to_le_bytes());
-        apply(&mut input);
-        assert!(
-            matches!(input.features[2].evaluation.definition(), FeatureDefinition::Operation(FeatureOperation::Sweep { path: Some(PathRef::Native(id)), .. }) if id == "sldprt:feature-input:component-reference-curve:7:600")
+        let path = apply(&mut input).unwrap();
+        assert_eq!(
+            path.native,
+            "sldprt:feature-input:component-reference-curve:7:600"
         );
-        assert!(!input.features[2]
-            .dependencies
-            .contains(&input.features[0].id));
+        assert!(path.records.is_empty());
     }
 }
 
@@ -350,22 +245,18 @@ fn self_and_future_sources_do_not_bind_a_producer() {
         input.history.features.push(native("future", 41, None));
         let at = input.direct_prefix + 81;
         input.lane.native_payload[at..at + 4].copy_from_slice(&source.to_le_bytes());
-        apply(&mut input);
-        assert!(!input.features[2]
-            .dependencies
-            .contains(&input.features[0].id));
-        assert!(!input.features[2]
-            .dependencies
-            .contains(&input.features[2].id));
-        assert!(
-            matches!(input.features[2].evaluation.definition(), FeatureDefinition::Operation(FeatureOperation::Sweep { path: Some(PathRef::Native(id)), .. }) if id == "sldprt:feature-input:component-reference-curve:7:600")
+        let path = apply(&mut input).unwrap();
+        assert!(path.records.is_empty());
+        assert_eq!(
+            path.native,
+            "sldprt:feature-input:component-reference-curve:7:600"
         );
     }
 }
 
 #[test]
 fn configuration_native_paths_do_not_become_a_global_choice() {
-    let mut input = input(false, false, true);
+    let input = input(false, false, true);
     let mut other = input.lane.clone();
     other.id = "lane#8".into();
     for name in &mut other.names {
@@ -382,39 +273,23 @@ fn configuration_native_paths_do_not_become_a_global_choice() {
         &[input.lane.clone(), missing],
     );
     assert!(!history.features[2].properties.contains_key("Profile"));
-    project_sweep_reference_paths(
-        &mut input.features,
+    assert!(!sweep_reference_paths(
         std::slice::from_ref(&input.history),
-        &[input.lane.clone(), other],
-    );
-    assert!(matches!(
-        input.features[2].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Sweep { path: None, .. })
-    ));
-    project_sweep_reference_paths(
-        &mut input.features,
-        std::slice::from_ref(&input.history),
-        std::slice::from_ref(&input.lane),
-    );
-    assert!(matches!(
-        input.features[2].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Sweep {
-            path: Some(PathRef::Native(_)),
-            ..
-        })
-    ));
+        &[input.lane.clone(), other]
+    )
+    .contains_key("sweep"));
+    assert!(sweep_reference_paths(&[input.history], &[input.lane]).contains_key("sweep"));
 }
 
 #[test]
 fn duplicate_producer_identity_retains_only_the_record() {
     let mut input = input(false, true, false);
     input.history.features.push(native("duplicate", 11, None));
-    apply(&mut input);
-    assert!(!input.features[2]
-        .dependencies
-        .contains(&input.features[0].id));
-    assert!(
-        matches!(input.features[2].evaluation.definition(), FeatureDefinition::Operation(FeatureOperation::Sweep { path: Some(PathRef::Native(id)), .. }) if id == "sldprt:feature-input:component-reference-curve:7:600")
+    let path = apply(&mut input).unwrap();
+    assert!(path.records.is_empty());
+    assert_eq!(
+        path.native,
+        "sldprt:feature-input:component-reference-curve:7:600"
     );
 }
 
@@ -429,45 +304,36 @@ fn duplicate_general_records_do_not_select_a_neighboring_section() {
     extra.offset = 350;
     input.lane.classes.push(extra);
     apply(&mut input);
-    assert!(
-        matches!(input.features[2].evaluation.definition(), FeatureDefinition::Operation(FeatureOperation::Sweep { shape, .. }) if shape.section_is_unresolved())
-    );
-    assert!(!input.features[2]
-        .dependencies
-        .contains(&input.features[1].id));
+    assert!(!input.history.features[2].properties.contains_key("Profile"));
 }
 
 #[test]
 fn a_reference_cannot_read_its_suffix_from_the_next_owner() {
     let mut input = input(false, true, false);
     input.lane.names[3].offset = u64::try_from(input.direct_prefix + 90).unwrap();
-    apply(&mut input);
-    assert!(!input.features[2]
-        .dependencies
-        .contains(&input.features[0].id));
-    assert!(
-        matches!(input.features[2].evaluation.definition(), FeatureDefinition::Operation(FeatureOperation::Sweep { path: Some(PathRef::Native(id)), .. }) if id == "sldprt:feature-input:component-reference-curve:7:600")
+    let path = apply(&mut input).unwrap();
+    assert!(path.records.is_empty());
+    assert_eq!(
+        path.native,
+        "sldprt:feature-input:component-reference-curve:7:600"
     );
 }
 
 #[test]
-fn authored_operands_survive_unrelated_represented_sketches() {
+fn authored_section_is_not_replaced_by_lane_enrichment() {
     let mut input = input(false, true, false);
     input.history.features[2].properties.insert(
         cadmpeg_core::nonblank_literal!("Profile"),
         "authored-section".into(),
     );
-    input.features[2].evaluation.edit(|definition, _| {
-        if let FeatureDefinition::Operation(FeatureOperation::Sweep { path, .. }) = definition {
-            *path = Some(PathRef::Native("authored-path".into()));
-        }
-    });
     apply(&mut input);
-    assert!(
-        matches!(input.features[2].evaluation.definition(), FeatureDefinition::Operation(FeatureOperation::Sweep { shape, path: Some(PathRef::Native(path)), .. })
-        if matches!(shape.referenced_profile(), Some(PlanarProfileRef::Native(section)) if section == "authored-section") && path == "authored-path")
+    assert_eq!(
+        input.history.features[2]
+            .properties
+            .get("Profile")
+            .map(String::as_str),
+        Some("authored-section")
     );
-    assert!(input.features[2].dependencies.is_empty());
 }
 
 #[test]

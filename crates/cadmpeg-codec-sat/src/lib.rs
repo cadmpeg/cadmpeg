@@ -1,20 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Decode bare Autodesk `ShapeManager` (ASM) B-rep streams.
+//! Read-only decoder for standalone Autodesk `ShapeManager` (ASM) and Spatial
+//! ACIS B-rep streams (`.sat`, `.smt`, `.smb`, `.sab`) outside any container.
 //!
-//! A bare stream is an ASM serialization outside any container: a binary
-//! `.sab`/`.smb` SAB stream or a text `.sat`/`.smt` stream. Content
-//! selects the path, never the file extension: the `ASM BinaryFile` magic
-//! selects the binary framer and the ASCII header lines select the text
-//! parser. Both paths decode through the shared kernel decoders in
-//! [`cadmpeg_asm::brep`] into the neutral model arenas, with the kernel-side
-//! native records under the `sat` namespace.
+//! Stream content selects the parser: binary `ASM BinaryFile` / `ACIS BinaryFile`
+//! headers select the SAB framer, and ASCII header lines select the text
+//! parser. Both paths decode through [`cadmpeg_asm::brep`] into neutral model
+//! arenas with kernel-side native records under the `sat` namespace.
 //!
-//! Spatial ACIS 217 and 218 binary streams use the verified 32-bit SAB grammar.
-//! Other ACIS binary header bands keep an admitted `sat:` host layer and recover
-//! through an unverified `acis:` kernel layer that names the nearest
-//! verified grammar and charges the recovery loss. Inspection and decode emit
-//! both layers. A text stream frames on either branch terminator, and its decode
-//! outcome decides whether the report carries geometry.
+//! Spatial ACIS save-format majors 217 and 218 are verified; other ACIS majors
+//! decode using the nearer verified band's grammar, report
+//! `Admission::Unverified`, and charge `source.kernel-dialect-unverified`.
 //!
 //! <!-- generated: capability sat -->
 //! Support: L3 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#asmacis-bare-satsmtsmbsab-streams)).

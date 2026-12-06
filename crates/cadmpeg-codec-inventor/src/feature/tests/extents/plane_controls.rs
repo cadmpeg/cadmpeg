@@ -64,7 +64,7 @@ fn face_surface_operands_check_every_control() {
         ],
         |_| {},
         |source, label, index, projected| {
-            let definition = projected.expect("planar target").evaluation.definition();
+            let definition = projected.expect("planar target");
             assert!(operands_state(index, source, label, definition));
             for case in 0..=13 {
                 let surface = changed_surface(case);
@@ -92,7 +92,6 @@ fn face_surface_operands_check_every_control() {
 
 #[test]
 fn plane_target_sources_distinguish_face_work_plane_and_work_point() {
-    use cadmpeg_ir::features::extents::PlaneTargetSource;
     for (slots, extra, expected) in [
         (
             vec![(13, 20), (18, 21)],
@@ -100,13 +99,13 @@ fn plane_target_sources_distinguish_face_work_plane_and_work_point() {
                 test_property(20, PmDcFeaturePropertyKind::TerminationFlag { value: 1 }),
                 plane_surface(21),
             ],
-            PlaneTargetSource::FaceSurface,
+            PlaneSource::FaceSurface,
         ),
-        (vec![(11, 40)], vec![], PlaneTargetSource::WorkPlane),
+        (vec![(11, 40)], vec![], PlaneSource::WorkPlane),
         (
             POINT_SLOTS.to_vec(),
             vec![work_point(24, [0.0, 0.0, 2.5])],
-            PlaneTargetSource::WorkPoint,
+            PlaneSource::WorkPoint,
         ),
     ] {
         configured_extent_extrusion(
@@ -116,21 +115,18 @@ fn plane_target_sources_distinguish_face_work_plane_and_work_point() {
             extra,
             |_| {},
             |_, _, _, projected| {
-                let definition = projected.expect("planar target").evaluation.definition();
-                let FeatureDefinition::Operation(FeatureOperation::Extrude {
-                    extent: ExtrudeExtent::OneSided { side },
-                    ..
-                }) = definition
-                else {
-                    panic!("one-sided extrusion");
+                let definition = projected.expect("planar target");
+                let (extent, _) = extrude_definition(definition);
+                let Extent::One(side) = extent else {
+                    panic!("one-sided extrusion")
                 };
-                let LinearTermination::ToPlane { source: actual, .. } = side.termination else {
-                    panic!("planar target");
+                let Termination::ToPlane(target) = &side.termination else {
+                    panic!("planar target")
                 };
-                assert_eq!(actual, Some(expected));
+                assert_eq!(target.source, expected);
                 assert_eq!(
                     super::face_targets::native_face_targets(definition),
-                    usize::from(expected == PlaneTargetSource::FaceSurface)
+                    usize::from(expected == PlaneSource::FaceSurface)
                 );
             },
         )
@@ -140,16 +136,9 @@ fn plane_target_sources_distinguish_face_work_plane_and_work_point() {
 
 #[test]
 fn from_to_plane_sources_have_independent_polarity() {
-    use cadmpeg_ir::features::extents::{ExtrudeStart, PlaneTargetSource};
     for (slots, expected) in [
-        (
-            vec![(8, 41), (13, 20), (18, 21)],
-            PlaneTargetSource::WorkPlane,
-        ),
-        (
-            vec![(10, 20), (17, 21), (11, 40)],
-            PlaneTargetSource::FaceSurface,
-        ),
+        (vec![(8, 41), (13, 20), (18, 21)], PlaneSource::WorkPlane),
+        (vec![(10, 20), (17, 21), (11, 40)], PlaneSource::FaceSurface),
     ] {
         configured_extent_extrusion(
             6,
@@ -161,15 +150,12 @@ fn from_to_plane_sources_have_independent_polarity() {
             ],
             |_| {},
             |_, _, _, projected| {
-                let definition = projected.expect("from-to planes").evaluation.definition();
-                let FeatureDefinition::Operation(FeatureOperation::Extrude {
-                    start: ExtrudeStart::FromPlane { source: actual, .. },
-                    ..
-                }) = definition
-                else {
-                    panic!("from plane");
+                let definition = projected.expect("from-to planes");
+                let (_, origin) = extrude_definition(definition);
+                let ExtrudeOrigin::Plane(target) = origin else {
+                    panic!("from plane")
                 };
-                assert_eq!(*actual, Some(expected));
+                assert_eq!(target.source, expected);
                 assert_eq!(super::face_targets::native_face_targets(definition), 1);
             },
         )
@@ -215,10 +201,7 @@ fn face_surface_projection_requires_the_surface_class() {
                 &changed,
                 source,
                 label,
-                projected
-                    .expect("surface class positive control")
-                    .evaluation
-                    .definition()
+                projected.expect("surface class positive control")
             ));
         },
     )
@@ -288,10 +271,7 @@ fn face_target_requires_the_termination_flag_class() {
                 &changed,
                 source,
                 label,
-                projected
-                    .expect("flag class positive control")
-                    .evaluation
-                    .definition()
+                projected.expect("flag class positive control")
             ));
         },
     )
@@ -329,8 +309,5 @@ fn two_face_surface_targets_have_two_identity_losses() {
         ],
     )
     .expect("two face targets");
-    assert_eq!(
-        super::face_targets::native_face_targets(feature.evaluation.definition()),
-        2
-    );
+    assert_eq!(super::face_targets::native_face_targets(&feature), 2);
 }

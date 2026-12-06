@@ -20,7 +20,7 @@ use crate::records::sketch_geometry::SketchCurveIdentity;
 use crate::records::topology::sketch_profile::{
     DesignSketchProfileOperand, DesignSketchProfileRegion, DesignSketchProfileRegionSelection,
 };
-use cadmpeg_ir::sketches::SpatialSketchEntityId;
+use cadmpeg_ir::design::ids::SpatialSketchEntityId;
 
 /// Inputs that bind one spatial profile frame.
 pub(super) struct SpatialFrame<'a> {

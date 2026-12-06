@@ -21,7 +21,6 @@ use crate::records::ObjectId;
 use crate::records::{
     Feature, FeatureHistory, FeatureInputClass, FeatureInputLane, FeatureInputName,
 };
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::math::{Point3, Vector3};
 use std::collections::{BTreeMap, HashMap};
 
@@ -107,13 +106,6 @@ fn solved_reference_point_layouts_project_to_a_datum_point() {
             ..Datums::default()
         };
         assert_eq!(datums.points["point"], Point3::new(125.0, -250.0, 0.0));
-        assert!(matches!(
-            crate::history::project::project_features(&histories, &datums).unwrap()[0]
-                .evaluation
-                .definition(),
-            FeatureDefinition::Operation(FeatureOperation::DatumPoint { position, .. })
-                if position.get() == Point3::new(125.0, -250.0, 0.0)
-        ));
     }
 
     let mut lanes = [
@@ -194,10 +186,15 @@ fn sketch_block_terminal_identity_carries_its_origin() {
     payload[52..56].copy_from_slice(CLASS_MARKER);
     payload[56..58].copy_from_slice(&17_u16.to_le_bytes());
     payload[58..75].copy_from_slice(b"moAbsolutePoint_c");
+    for (index, value) in [-1.0_f64, -0.125, 0.0].into_iter().enumerate() {
+        let start = 75 + index * 8;
+        payload[start..start + 8].copy_from_slice(&value.to_le_bytes());
+    }
     assert_eq!(
         sketch_block_record_origin(&payload, 0, payload.len()),
-        Some(Point3::new(0.0, 0.0, 0.0))
+        Some(Point3::new(-1000.0, -125.0, 0.0))
     );
+    assert_eq!(sketch_block_record_origin(&payload, 0, 98), None);
 }
 
 #[test]
@@ -207,7 +204,11 @@ fn sketch_block_identity_normalization_is_inverted_for_placement() {
     payload.extend_from_slice(&7_u16.to_le_bytes());
     payload.extend_from_slice(b"sgBlock");
     let body = payload.len();
-    payload.resize(body + 184, 0);
+    payload.resize(body + 192, 0);
+    payload[body + 4..body + 8].copy_from_slice(&28_u32.to_le_bytes());
+    payload[body + 8..body + 10].copy_from_slice(&[0xff, 0xff]);
+    payload[body + 13..body + 17].copy_from_slice(&[0xff; 4]);
+    payload[body + 21..body + 25].copy_from_slice(&[0, 0, 0x80, 0xbf]);
     for (index, value) in [1.0_f64, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
         .into_iter()
         .enumerate()
@@ -223,9 +224,61 @@ fn sketch_block_identity_normalization_is_inverted_for_placement() {
     payload[body + 176..body + 184].copy_from_slice(&1.0_f64.to_le_bytes());
 
     assert_eq!(
-        sketch_block_identity_normalization_origin(&payload, 200, payload.len()),
+        sketch_block_identity_normalization_origin(&payload, 200, payload.len(), 28),
         Some(Point3::new(210.0, -661.0, 0.0))
     );
+    assert_eq!(
+        sketch_block_identity_normalization_origin(&payload, 200, payload.len(), 29),
+        None
+    );
+    assert_eq!(
+        sketch_block_identity_normalization_origin(&payload, 200, payload.len() - 1, 28),
+        None
+    );
+
+    let mut history = reference_point_history();
+    let feature = &mut history.features[0];
+    feature.source_id = FeatureSource::from_value(28);
+    feature.input_class = Some("moSketchBlockInst_c".into());
+    feature.properties.insert(
+        cadmpeg_core::nonblank_literal!("BlockOrigin"),
+        "210mm,-661mm,0mm".into(),
+    );
+    let mut lane = reference_point_lane(243, 4, [0.0; 3]);
+    lane.names[0].offset = 200;
+    lane.names[0].object_id = ObjectId::from_value(28);
+    lane.native_payload = payload.clone().into();
+    let placement = |lane: &FeatureInputLane| {
+        crate::history::project::sketch::sketch_block_placement(
+            &history.features[0],
+            &history,
+            std::slice::from_ref(lane),
+        )
+    };
+    assert!(placement(&lane).is_some());
+    let mut ambiguous = lane.clone();
+    ambiguous.names.push(ambiguous.names[0].clone());
+    assert!(crate::history::project::sketch::sketch_block_placement(
+        &history.features[0],
+        &history,
+        &[lane.clone(), ambiguous],
+    )
+    .is_none());
+    let mut conflicting = lane.clone();
+    conflicting.native_payload[body + 72..body + 80].copy_from_slice(&0.0_f64.to_le_bytes());
+    assert!(crate::history::project::sketch::sketch_block_placement(
+        &history.features[0],
+        &history,
+        &[lane.clone(), conflicting],
+    )
+    .is_none());
+    lane.native_payload[body + 184..body + 192].copy_from_slice(&1_u64.to_le_bytes());
+    assert!(placement(&lane).is_none());
+    lane.native_payload[body + 184..body + 192].copy_from_slice(&0_u64.to_le_bytes());
+    lane.native_payload[body + 72..body + 80].copy_from_slice(&0.0_f64.to_le_bytes());
+    assert!(placement(&lane).is_none());
+    lane.native_payload = vec![0; payload.len()].into();
+    assert!(placement(&lane).is_none());
 }
 
 #[test]

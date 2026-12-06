@@ -14,7 +14,7 @@ use std::num::NonZeroI8;
 use serde_json::Value;
 
 use super::{expression, Sources};
-use crate::reader::expression::{Definition, SourceText};
+use crate::reader::expression::Definition;
 use crate::reader::parameter::{self, Kind, Parameter, Row};
 use crate::reader::{features, id};
 
@@ -23,12 +23,12 @@ use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{
     AddOp, Expression, ExpressionDialect, ExpressionToken, MulOp, Neutral, Node, UnaryOp,
 };
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
-use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
 
@@ -111,14 +111,12 @@ fn assignment(source: &super::Source<'_>, parameters: &[Parameter]) -> Option<Pa
     Some(Parameter {
         id,
         owner: Some(parameter::owner(native).ok()?),
-        ordinal: source.ordinal,
         name: name.to_owned(),
         dimension,
         value: None,
         definition: Definition {
             expression: row.get("expression")?.as_str()?.to_owned(),
             dependencies: Vec::new(),
-            text: SourceText::Untranslated,
         },
         kind: Kind::Variable {
             display_unit: None,

@@ -376,7 +376,7 @@ fn writer_emits_invisibility_for_hidden_occurrences_and_respects_schema() {
         let Value::Reference(cdorsi_id) = inv_items[0] else {
             panic!("INVISIBILITY item must be a reference");
         };
-        let cdorsi_rec = exchange.records().get(&cdorsi_id).expect("CDORSI record");
+        let cdorsi_rec = exchange.records().get(cdorsi_id).expect("CDORSI record");
         assert!(
             cdorsi_rec
                 .partials
