@@ -2328,9 +2328,7 @@ copy or replace roles remain unresolved until the serialized construction
 relations assign them. A record without the body-write frame remains native.
 
 The `Mirror Feature` operation label identifies a mirror of features about a
-plane. Neutral projection preserves a mirror pattern with an unresolved seed
-feature selection and an unresolved mirror plane until its input records supply
-them.
+plane.
 
 The `SUBDIVISION_BODY` operation label with a body-write frame identifies a
 body-affecting subdivision-body construction. Its first payload selector names

@@ -706,6 +706,16 @@ assigns control geometry, continuity, or terminal semantics.
 
 **Conflict.** The operation label and body-write relation identify the family, but the admitted object-index and payload lanes do not assign unique source-face, mirror-plane, or copy-or-replace roles.
 
+### OM-68. `Mirror Feature` construction roles
+
+**Question.** Which serialized fields define the seed features and the mirror plane of a `Mirror Feature` operation?
+
+**Known.** `siemens_nx.md` §7.1 defines the `Mirror Feature` label as a mirror of features about a plane. The decoder states the operation as a mirror pattern whose seed feature selection and mirror plane are unread inputs; the operation carries the construction-incomplete loss.
+
+**Need.** We must identify the seed features and the mirror plane to construct a complete neutral feature-mirror operation.
+
+**Conflict.** The operation label identifies the family, but no admitted object-index or payload lane assigns seed-feature or mirror-plane roles.
+
 ### OM-58. `SUBDIVISION_BODY` construction roles
 
 **Question.** Which serialized fields define the source body and subdivision roles of a body-writing `SUBDIVISION_BODY` operation?
