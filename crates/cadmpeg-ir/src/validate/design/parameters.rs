@@ -8,8 +8,8 @@ use crate::design::configuration::{
 };
 use crate::design::dimension::{ParameterRef, RefTarget};
 use crate::design::expr::{BinaryOp, Expression, ExpressionToken, Neutral, Node, UnaryOp};
+use crate::design::ids::ParameterId;
 use crate::design::parameter::{ParameterDefinition, ParameterValue};
-use crate::features::ParameterId;
 
 /// The Boolean value of `parameter` in the configuration whose chain,
 /// nearest first, is `chain`. `None` where no stated value and no in-IR

@@ -26,6 +26,7 @@ use crate::design::expr::{
     Neutral, Node,
 };
 use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
+use crate::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use crate::design::names::{NameEntry, NameKind, TopoName};
 use crate::design::ops::datum::{Datum, DatumElement};
 use crate::design::options::{NativeOption, NativeOptions};
@@ -37,14 +38,13 @@ use crate::design::refs::{ConfigurationRef, EntityRef, Evaluated, Member, Positi
 use crate::design::scope::{DesignScope, OccurrenceDesign};
 use crate::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};
 use crate::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
-use crate::features::geometry::FinitePoint3;
-use crate::features::{ConfigurationId, FeatureId, ParameterId};
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use crate::pmi::{
     FitZone, LimitsAndFits, PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind,
 };
 use crate::scalar::{FiniteReal, Length};
 use crate::topology::{Body, BodyKind, Region};
+use crate::units::FinitePoint3;
 use crate::CadIr;
 
 mod configuration_switch;
@@ -109,7 +109,7 @@ fn value_of(text: &str) -> Result<Value, EvalError> {
 
 fn number(text: &str) -> (f64, Quantity) {
     match value_of(text).unwrap() {
-        Value::Number { value, quantity } => (value, quantity),
+        Value::Number { value, quantity } => (value.get(), quantity),
         other => panic!("{text} is {other:?}"),
     }
 }
@@ -469,13 +469,17 @@ fn operators_check_their_operands() {
         Err(EvalError::Type(_))
     ));
     assert!(matches!(value_of("1 / 0"), Err(EvalError::Domain(_))));
+    assert!(matches!(
+        value_of("1e308 * 1e308"),
+        Err(EvalError::Domain(_))
+    ));
     assert!(matches!(value_of("sqrt(-1)"), Err(EvalError::Domain(_))));
     assert!(matches!(value_of("mod(1, 0)"), Err(EvalError::Domain(_))));
     assert!(matches!(value_of("t"), Err(EvalError::Unbound(_))));
     assert_eq!(
         value_of("if(true, 1, 1 / 0)"),
         Ok(Value::Number {
-            value: 1.0,
+            value: real(1.0),
             quantity: Quantity::REAL
         })
     );
@@ -510,7 +514,7 @@ fn a_deep_tree_evaluates_on_a_small_thread() {
         (
             Ok(Type::Number(Quantity::LENGTH)),
             Ok(Value::Number {
-                value: 1.0,
+                value: real(1.0),
                 quantity: Quantity::LENGTH
             })
         )

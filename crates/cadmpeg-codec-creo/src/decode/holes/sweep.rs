@@ -372,6 +372,7 @@ pub(in crate::decode) fn circular_sweep_operation(
         profile,
         travel: Travel::new(sweep.direction),
         extent: Some(sweep.extent),
+        measured_from_section: sweep.section_definition_id.is_some(),
         effect,
         solid,
     })

@@ -64,9 +64,9 @@ fn an_explicit_null_mass_is_refused() {
 #[test]
 fn a_rigid_body_keeps_its_initial_velocities_and_rest_state() {
     use super::RigidBody;
-    use crate::features::geometry::FiniteVector3;
     use crate::ids::RigidBodyId;
     use crate::math::Vector3;
+    use crate::units::FiniteVector3;
     let body = RigidBody {
         id: RigidBodyId::mint("test:model:rigid-body#0").unwrap(),
         target: PhysicsTarget::Occurrence {

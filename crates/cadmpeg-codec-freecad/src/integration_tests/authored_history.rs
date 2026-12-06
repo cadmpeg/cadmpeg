@@ -142,7 +142,7 @@ fn authored_design_history_keeps_sketches_constraints_and_operations() {
             &design
                 .features
                 .iter()
-                .find(|f| f.name.as_deref() == Some(name))
+                .find(|f| crate::test_support::of_object(f, name))
                 .unwrap()
                 .definition
                 .operation,
@@ -360,7 +360,7 @@ fn authored_core_product_keeps_primitive_dimensions_and_results() {
         design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap()
     };
     let operation = |name: &str| json::to_value(&feature(name).definition.operation).unwrap();

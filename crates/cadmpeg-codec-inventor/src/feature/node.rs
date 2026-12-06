@@ -3,7 +3,7 @@
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::PlaneValue;
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
 
 use super::operation::{Operation, Operations};
 use super::PmDcFeatureLabel;

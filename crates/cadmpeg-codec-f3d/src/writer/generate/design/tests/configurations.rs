@@ -7,8 +7,8 @@ use cadmpeg_ir::design::configuration::{
     DesignConfiguration, FeatureStateOverride, Overrides, ParameterOverride,
 };
 use cadmpeg_ir::design::expr::{Expression, Neutral};
+use cadmpeg_ir::design::ids::ConfigurationId;
 use cadmpeg_ir::design::parameter::ParameterDefinition;
-use cadmpeg_ir::features::ConfigurationId;
 use cadmpeg_ir::CadIr;
 
 use super::{
@@ -143,10 +143,15 @@ fn assert_no_parameter_value_loss(
 ) {
     let source = parameter_id(key);
     let read = &decoded
-        .model
+        .design
         .parameters
         .iter()
-        .find(|parameter| parameter.name == name)
+        .find(|parameter| {
+            parameter
+                .name
+                .as_ref()
+                .is_some_and(|value| value.as_str() == name)
+        })
         .expect("the written parameter")
         .id;
     assert!(
@@ -175,15 +180,21 @@ fn a_source_less_timeline_writes_active_parameter_cells_and_test_rows() {
     let test = test_row(&decoded, &entry, &column);
     assert_eq!(test["Expression"], "9 mm");
     assert!((test["Value"].as_f64().unwrap() - 0.9).abs() < TOLERANCE);
+    let active = decoded.design.scopes[0]
+        .active_configuration
+        .as_ref()
+        .expect("active configuration");
+    let row = decoded
+        .design
+        .configurations
+        .iter()
+        .find(|row| &row.id == active)
+        .expect("active row");
     assert_eq!(
-        decoded
-            .model
-            .configurations
-            .iter()
-            .filter(|row| row.active)
-            .map(|row| row.name.as_deref())
-            .collect::<Vec<_>>(),
-        [Some("A")]
+        row.name
+            .as_ref()
+            .map(cadmpeg_core::text::NonBlankString::as_str),
+        Some("A")
     );
     assert!(
         loss(
@@ -233,19 +244,13 @@ fn a_timeline_parameter_reference_remains_an_expression_in_design_and_cells() {
     let (report, decoded) = write(&ir);
     assert_length(&decoded, "Copy", "Width", 9.0);
     assert_cell(&decoded, "Copy", "A", "Width", 0.9);
-    let width = decoded
-        .model
-        .parameters
+    let native = f3d_native(&decoded);
+    let copy = native
+        .design_parameters
         .iter()
-        .find(|parameter| parameter.name == "Width")
+        .find(|parameter| parameter.name() == "Copy")
         .unwrap();
-    let copy = decoded
-        .model
-        .parameters
-        .iter()
-        .find(|parameter| parameter.name == "Copy")
-        .unwrap();
-    assert!(copy.dependencies.contains(&width.id), "{copy:#?}");
+    assert_eq!(copy.expression(), "Width");
     assert_no_parameter_value_loss(&report, &decoded, "width", "Width");
     assert_no_parameter_value_loss(&report, &decoded, "copy", "Copy");
 }

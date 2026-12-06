@@ -6,7 +6,6 @@ use std::collections::BTreeSet;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::units::{Feed, Quantity};
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::process::groups::ProcessOwner;
 use cadmpeg_ir::process::operation::{
     GeometryRole, ModifierKind, Operation, OperationKind, ProcessGeometry,
@@ -17,6 +16,7 @@ use cadmpeg_ir::process::settings::{
 use cadmpeg_ir::process::technology::{FeedRate, FeedRole, TabPlacement, TabShape, Tabs};
 use cadmpeg_ir::process::{Choice, ProcessDimension};
 use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_ir::units::FinitePoint3;
 
 use super::operation::blank_linking;
 use super::parameter::Fields;
