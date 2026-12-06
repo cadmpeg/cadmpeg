@@ -1448,8 +1448,8 @@ A record is live in a state when the entity-version map of the state selects its
 
 | Carrier | Record class | Payload after the common fields |
 | --- | --- | --- |
-| Schema 38, 40, 42, or 43 | A class chain that starts with `NMx_` and ends in `NMx_Brep_tag-NamingMatching-attrib` | `schema`, `count`, then `count` pairs `(source_index, name_value)` |
-| Schema 44 | `ATTRIB_CUSTOM-attrib` with a string `INV_NMX_GEN_TAG`, `INV_NMX_SWEEPGENERATED_TAG`, `INV_NMX_FLANGE_TAG`, `INV_NMX_BEND_TAG`, `INV_NMX_BLEND_TAG`, or `INV_NMX_FEATURE_TAG` | 1, 44, `count`, then `count` pairs `(source_index, name_value)` |
+| Schema 38, 40, 41, 42, or 43 | A class chain that starts with `NMx_` and ends in `NMx_Brep_tag-NamingMatching-attrib` | `schema`, `count`, then `count` pairs `(source_index, name_value)` |
+| Schema 41 or 44 | `ATTRIB_CUSTOM-attrib` with a string `INV_NMX_GEN_TAG`, `INV_NMX_SWEEPGENERATED_TAG`, `INV_NMX_FLANGE_TAG`, `INV_NMX_BEND_TAG`, `INV_NMX_BLEND_TAG`, or `INV_NMX_FEATURE_TAG` | 1, 44, `count`, then `count` pairs `(source_index, name_value)` |
 
 `count` is positive and every `source_index` is non-negative. A record with other values, a short pair vector, or a non-integer pair member is not a naming tag. A naming tag lists the source index of each of its pairs.
 
