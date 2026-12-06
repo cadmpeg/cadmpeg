@@ -123,6 +123,9 @@ fn record(ctx: &DecodeContext<'_>, bytes: &[u8], at: usize) -> Option<(Property,
     let name = ctx
         .utf16le_text(raw, length / 2 - 1, false, "Solid Edge property name")
         .ok()?;
+    if name.is_empty() || name.chars().any(char::is_control) {
+        return None;
+    }
     let fields = start + length;
     let kind = View::u32_le_at(bytes, fields + 8)?;
     let value_at = fields + 12;

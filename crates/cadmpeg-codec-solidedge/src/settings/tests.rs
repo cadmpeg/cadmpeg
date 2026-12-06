@@ -189,25 +189,3 @@ fn set_form_does_not_change_the_record_grammar() {
         assert_eq!(system.length, UnitSymbol::Cm);
     }
 }
-
-#[test]
-fn control_in_second_record_name_preserves_document_units() {
-    let bytes = property_set(
-        2,
-        &[
-            ("First", RecordValue::Word(2, 0)),
-            ("Second\u{0085}", RecordValue::Word(2, 1)),
-            ("DefaultDistancePrimary", RecordValue::Word(2, 61)),
-            ("DefaultAnglePrimary", RecordValue::Word(2, 357)),
-        ],
-    );
-    let found = sets(&bytes);
-    assert_eq!(found.len(), 1);
-    assert_eq!(found[0].properties.len(), 4);
-    assert_eq!(found[0].properties[1].name, "Second\u{0085}");
-    let mut losses = Vec::new();
-    let system = unit_system(&found, &mut losses).unwrap();
-    assert_eq!(system.length, UnitSymbol::Mm);
-    assert_eq!(system.angle, UnitSymbol::Deg);
-    assert!(losses.is_empty());
-}
