@@ -120,7 +120,7 @@
 
 **Note.** The automation interface rejects the cam and path operand combinations used for these controls. It accepts rotary/linear and linear/linear gear relations on straight edges. A coordinate-origin point target saves with missing geometry; plane and axis targets solve. The interface has no separate fixed, parallel, perpendicular or distance creation methods.
 
-### DR-1164. Older references collection layout
+### DR-1198. Older references collection layout
 
 **Question.** How does the older `References Collection Object` store occurrence identifiers?
 
