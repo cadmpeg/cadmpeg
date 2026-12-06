@@ -6,9 +6,7 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::parameters::ParameterValue as LegacyValue;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::Length;
 
 use super::super::columns::Columns;
 use super::super::{generated, patched, stated_rows, Destinations};
@@ -199,41 +197,6 @@ fn the_generator_charges_a_definition_a_cell_cannot_state() {
     );
 }
 
-/// An edit of the active cell in the old rows alone is not an edit: the
-/// patch reads the design configuration, so it does not rewrite the table
-/// and does not charge the unseen row.
-#[test]
-fn the_patch_ignores_an_old_row_edit_of_the_active_cell() {
-    let (decoded, fixture) = wire::fixture(true);
-    let mut ir = decoded.ir().clone();
-    let a = wire::named(&ir, "A").id.clone();
-    let row = ir
-        .model
-        .configurations
-        .iter_mut()
-        .find(|row| row.id == a)
-        .expect("row a");
-    row.parameter_overrides
-        .insert(fixture.width.clone(), "3 mm".into());
-    row.parameter_values.insert(
-        fixture.width.clone(),
-        LegacyValue::Length(Length::new(3.0).unwrap()),
-    );
-    let (_expression, _millimetres) = wire::own(&ir, &fixture.width);
-    let (_out, written, losses) = patched_on(&ir);
-    assert!(!written, "{losses:#?}");
-    assert!(
-        wire::pinned(&losses, &a, &fixture.width).is_empty(),
-        "{losses:#?}"
-    );
-    assert!(
-        losses
-            .iter()
-            .all(|loss| loss.code.to_string() != "export/edit.dropped"),
-        "{losses:#?}"
-    );
-}
-
 /// An active row moved in the design: the patch keeps the stored root record
 /// and every row, and charges the move once.
 #[test]
@@ -274,7 +237,6 @@ fn the_patch_retains_a_removed_row_that_the_stored_root_references() {
     ir.design
         .configurations
         .retain(|configuration| configuration.id != a);
-    ir.model.configurations.retain(|row| row.id != a);
 
     let (out, _, losses) = patched_on(&ir);
     assert_eq!(

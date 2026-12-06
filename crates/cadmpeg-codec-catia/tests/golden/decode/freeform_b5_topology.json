@@ -572,7 +572,7 @@
       "provenance": {
         "catia:payload:unknown#brep-stream": {
           "offset": 0,
-          "stream": "catia:MainDataStream+SurfacicReps",
+          "stream": "catia:MainDataStream",
           "tag": "catia:float-packed-inner-no-fbb"
         }
       }
@@ -588,7 +588,7 @@
           "kind": "inline"
         },
         "offset": 0,
-        "stream": "catia:MainDataStream+SurfacicReps",
+        "stream": "catia:MainDataStream",
         "untyped": [
           "model"
         ]

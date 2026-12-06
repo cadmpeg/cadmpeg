@@ -155,9 +155,9 @@ fn a_refused_polygonal_vertex_edit_keeps_the_prior_vertices() {
 
 #[test]
 fn sampled_carriers_hold_their_admitted_chordal_deflection_and_vertices() {
-    use crate::features::geometry::FinitePoint3;
     use crate::geometry::sampled::{PolygonalSurface, PolylineCurve, PolylineSamples};
     use crate::scalar::NonNegativeReal;
+    use crate::units::FinitePoint3;
 
     let vertices = vec![
         Point3::new(0.0, 0.0, 0.0),
@@ -200,9 +200,9 @@ fn sampled_carriers_hold_their_admitted_chordal_deflection_and_vertices() {
 
 #[test]
 fn scaled_deflection_constructors_preserve_output_and_refusal_order() {
-    use crate::features::geometry::FinitePoint3;
     use crate::geometry::sampled::{PolygonalSurface, PolylineCurve, PolylineSamples};
     use crate::scalar::{NonNegativeReal, PositiveReal};
+    use crate::units::FinitePoint3;
 
     let deflection = NonNegativeReal::new(0.25).unwrap();
     let scale = PositiveReal::new(2.0).unwrap();
@@ -258,9 +258,9 @@ fn scaled_deflection_constructors_preserve_output_and_refusal_order() {
 
 #[test]
 fn admitted_polygonal_surface_path_preserves_geometry_and_layout_refusal() {
-    use crate::features::geometry::FinitePoint3;
     use crate::geometry::sampled::PolygonalSurface;
     use crate::scalar::{NonNegativeReal, PositiveReal};
+    use crate::units::FinitePoint3;
 
     let vertices = vec![
         Point3::new(0.0, 0.0, 0.0),
@@ -309,11 +309,11 @@ fn admitted_polygonal_surface_path_preserves_geometry_and_layout_refusal() {
 
 #[test]
 fn admitted_polyline_path_keeps_samples_and_checks_parameter_order() {
-    use crate::features::geometry::FinitePoint3;
     use crate::geometry::sampled::{
         GeometryLayoutError, PolylineCurve, PolylineSamples, PolylineVertex,
     };
     use crate::scalar::{FiniteReal, NonNegativeReal, PositiveReal};
+    use crate::units::FinitePoint3;
 
     let raw = PolylineSamples::Parameterized {
         vertices: vec![
@@ -389,9 +389,9 @@ fn admitted_polyline_path_keeps_samples_and_checks_parameter_order() {
 
 #[test]
 fn a_polyline_holds_its_admitted_samples() {
-    use crate::features::geometry::FinitePoint3;
     use crate::geometry::sampled::{PolylineCurve, PolylineSamples, PolylineVertex};
     use crate::scalar::FiniteReal;
+    use crate::units::FinitePoint3;
     let samples = PolylineSamples::Parameterized {
         vertices: vec![
             PolylineVertex {
@@ -435,9 +435,9 @@ fn a_polyline_holds_its_admitted_samples() {
 
 #[test]
 fn checked_polyline_samples_keep_parameter_order_and_deflection_rules() {
-    use crate::features::geometry::FinitePoint3;
     use crate::geometry::sampled::{PolylineCurve, PolylineSamples, PolylineVertex};
     use crate::scalar::FiniteReal;
+    use crate::units::FinitePoint3;
 
     let point = |x| FinitePoint3::new(Point3::new(x, 0.0, 0.0)).expect("finite point");
     let parameter = |value| FiniteReal::new(value).expect("finite parameter");

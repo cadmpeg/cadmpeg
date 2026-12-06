@@ -244,8 +244,18 @@ fn restate_keyed(
             OperandKeys::new(carriers, &[], &[]),
         ),
     );
+    let owned = features
+        .iter()
+        .map(|feature| feature.component.is_some())
+        .collect::<Vec<_>>();
     let mut losses = Vec::new();
-    let cleared = project(features, &definition("root"), &inputs, &mut losses);
+    project(features, &definition("root"), &inputs, &mut losses);
+    let cleared = features
+        .iter()
+        .zip(owned)
+        .filter(|(feature, owned)| *owned && feature.component.is_none())
+        .map(|(feature, _)| feature.id.clone())
+        .collect();
     (losses, cleared)
 }
 
@@ -1395,7 +1405,12 @@ fn a_joint_feature_binds_the_first_joint_of_its_scope() {
     left.refused = true;
     let mut features = refused.clone();
     let losses = restate(&mut features, &[left], &[]);
-    assert!(losses.is_empty(), "{losses:?}");
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        F3dLossCode::AssemblyDesignJointUnprojected.kind()
+    );
+    assert!(losses[0].message.contains(features[0].id.as_str()));
     assert_eq!(features, refused);
 }
 
@@ -1435,3 +1450,21 @@ fn a_joint_without_a_joint_feature_is_named() {
 }
 
 mod projection;
+
+#[test]
+fn an_unbound_joint_feature_is_reported_by_the_joint_projector() {
+    let source = joint(
+        "missing",
+        90,
+        JointForm::Revolute { angle: finite(0.0) },
+        [connector(on("a"), STORED), connector(on("b"), STORED)],
+    );
+    let mut features = [unresolved("missing", &source)];
+    let losses = restate(&mut features, &[], &[]);
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        F3dLossCode::AssemblyDesignJointUnprojected.kind()
+    );
+    assert!(losses[0].message.contains(features[0].id.as_str()));
+}

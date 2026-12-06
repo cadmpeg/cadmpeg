@@ -125,7 +125,6 @@ fn polyedge_segment_uuid_resolves_to_the_single_record_that_owns_it() {
     let mut scan = scan_with_objects(&polyedge_scan_objects());
     set_identity(&mut scan, 0, POLYEDGE_SEGMENT_TARGET, "target", None, true);
     let result = crate::decode::decode_for_test(&scan);
-    assert!(result.ir().model.features.is_empty());
     let feature = native_feature(result.ir(), "polyedge_reference");
     assert_eq!(
         native_option(feature, "segment.count"),
@@ -143,11 +142,9 @@ fn polyedge_segment_uuid_resolves_to_the_single_record_that_owns_it() {
         .losses
         .iter()
         .any(|loss| loss.message.starts_with("reference.")));
-    assert!(
-        cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -165,11 +162,9 @@ fn polyedge_segment_uuid_that_names_no_record_is_charged_and_left_unbound() {
         charged[0].code,
         crate::loss::RhinoLossCode::ReferenceMemberUnresolved.kind()
     );
-    assert!(
-        cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -193,9 +188,7 @@ fn polyedge_segment_uuid_owned_by_two_records_is_charged_as_ambiguous() {
         .losses
         .iter()
         .any(|loss| { loss.code == crate::loss::RhinoLossCode::ReferenceMemberAmbiguous.kind() }));
-    assert!(
-        cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }

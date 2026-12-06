@@ -3,9 +3,7 @@
 use super::is_class_token;
 use super::scalars::FeatureObjectNames;
 use crate::classification::{classify, FeatureClass};
-use crate::history::classify::{
-    extrude_feature_op, has_default_extrusion_operation, joins_by_default,
-};
+use crate::history::classify::{extrude_feature_op, joins_by_default};
 use crate::layout::extrusion_boundary_operation_trailer as boundary_tr;
 use crate::layout::extrusion_compact_operation_trailer as compact_tr;
 use crate::layout::extrusion_narrow_boundary_operation_trailer as narrow_boundary_tr;
@@ -16,8 +14,6 @@ use crate::records::ObjectId;
 use crate::records::{Feature, FeatureInputLane, FeatureInputName};
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_ir::design::options::BooleanOp;
-use cadmpeg_ir::features::operation_settings::BooleanOp as DecodedOp;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use std::collections::HashMap;
 
 pub(crate) const SPLIT_LINE_MODE_PROPERTY: &str = "SplitLineMode";
@@ -134,28 +130,6 @@ fn extrusion_operation(class: Option<&str>, code: u32) -> Option<BooleanOp> {
     }
 }
 
-/// Bind operation discriminators shared by geometry and metadata decode.
-pub(crate) fn bind_feature_operations(
-    features: &mut [cadmpeg_ir::features::Feature],
-    histories: &[crate::records::FeatureHistory],
-    lanes: &[FeatureInputLane],
-    form_padding: Option<usize>,
-) {
-    bind_extrusion_operations(features, histories, lanes, form_padding);
-    bind_revolution_operations(features, histories, lanes, form_padding);
-    bind_sweep_operations(features, histories, lanes, form_padding);
-}
-
-/// The v10 form of `op`.
-pub(crate) fn decoded(op: &BooleanOp) -> DecodedOp {
-    match op {
-        BooleanOp::Join => DecodedOp::Join,
-        BooleanOp::Cut => DecodedOp::Cut,
-        BooleanOp::Intersect => DecodedOp::Intersect,
-        _ => DecodedOp::Unresolved,
-    }
-}
-
 /// The operation of the revolution `record`: its class's, else the one every
 /// lane that states it agrees on.
 pub(crate) fn revolution_operation_of(
@@ -178,89 +152,6 @@ pub(crate) fn revolution_operation_of(
     operations
         .all(|operation| operation == first)
         .then_some(first)
-}
-
-/// Project revolution Boolean form words from declared and compact objects.
-pub(crate) fn bind_revolution_operations(
-    features: &mut [cadmpeg_ir::features::Feature],
-    histories: &[crate::records::FeatureHistory],
-    lanes: &[FeatureInputLane],
-    form_padding: Option<usize>,
-) {
-    let history_features = crate::records::HistoryFeatures::new(histories);
-    let lane_names = lanes
-        .iter()
-        .map(|lane| (lane, FeatureObjectNames::new(&lane.names)))
-        .collect::<Vec<_>>();
-    for feature in features {
-        let native_ref = feature.native_ref.as_deref();
-        feature.evaluation.edit(|definition, _| {
-            let FeatureDefinition::Operation(FeatureOperation::Revolve { op, .. }) = definition
-            else {
-                return;
-            };
-            if *op != DecodedOp::Unresolved {
-                return;
-            }
-            let stated = native_ref
-                .and_then(|native| history_features.get(native))
-                .and_then(|record| revolution_operation_of(record, &lane_names, form_padding));
-            if let Some(stated) = stated {
-                *op = decoded(&stated);
-            }
-        });
-    }
-}
-
-/// Project compact solid-sweep Boolean operation discriminators.
-pub(crate) fn bind_sweep_operations(
-    features: &mut [cadmpeg_ir::features::Feature],
-    histories: &[crate::records::FeatureHistory],
-    lanes: &[FeatureInputLane],
-    form_padding: Option<usize>,
-) {
-    let history_features = crate::records::HistoryFeatures::new(histories);
-    let lane_names = lanes
-        .iter()
-        .map(|lane| (lane, FeatureObjectNames::new(&lane.names)))
-        .collect::<Vec<_>>();
-    for feature in features {
-        let native_ref = feature.native_ref.as_deref();
-        feature.evaluation.edit(|definition, _| 'feature_edit: {
-            let FeatureDefinition::Operation(FeatureOperation::Sweep { shape, .. }) = definition
-            else {
-                break 'feature_edit;
-            };
-            'sweep_mode: {
-                if !matches!(
-                    shape.mode(),
-                    cadmpeg_ir::features::sweeps::SweepMode::Unresolved { .. }
-                ) {
-                    break 'sweep_mode;
-                }
-                let Some(history) = native_ref.and_then(|native| history_features.get(native))
-                else {
-                    break 'sweep_mode;
-                };
-                if !sweep_joins(history, &lane_names, form_padding) {
-                    break 'sweep_mode;
-                }
-                // The lane always names a solid result, which admits every
-                // cross-section, so the shape is built once from the sections
-                // it already holds.
-                let (section, sections) = std::mem::replace(
-                    shape,
-                    cadmpeg_ir::features::sweeps::SweepShape::unresolved(),
-                )
-                .into_sections();
-                *shape = cadmpeg_ir::features::sweeps::SweepShape::solid_sections(
-                    cadmpeg_ir::features::sweeps::SolidSweepOperation::Join,
-                    section,
-                    sections,
-                );
-            }
-        });
-    }
 }
 
 /// Whether every lane that names the solid sweep `record` states that it
@@ -517,159 +408,23 @@ pub(crate) fn extrusion_operation_of(
     lane_names: &[(&FeatureInputLane, FeatureObjectNames<'_>)],
     form_padding: Option<usize>,
 ) -> Option<BooleanOp> {
-    extrude_feature_op(record).or_else(|| {
-        let default_join = joins_by_default(record, records);
-        lane_operation(record, lane_names, form_padding, default_join)
-    })
+    extrude_feature_op(record)
+        .or_else(|| extrusion_lane_operation_of(record, records, lane_names, form_padding))
 }
 
-/// Project the feature-input operation discriminator onto typed extrusions.
-pub(crate) fn bind_extrusion_operations(
-    features: &mut [cadmpeg_ir::features::Feature],
-    histories: &[crate::records::FeatureHistory],
-    lanes: &[FeatureInputLane],
+/// An operation established by a lane, excluding the history type token.
+pub(crate) fn extrusion_lane_operation_of(
+    record: &Feature,
+    records: &[Feature],
+    lane_names: &[(&FeatureInputLane, FeatureObjectNames<'_>)],
     form_padding: Option<usize>,
-) {
-    let history_by_id = crate::records::HistoryFeatures::new(histories);
-    let lane_names = lanes
-        .iter()
-        .map(|lane| (lane, FeatureObjectNames::new(&lane.names)))
-        .collect::<Vec<_>>();
-    for feature in features {
-        let native_ref = feature.native_ref.as_deref();
-        feature.evaluation.edit(|definition, _| 'feature_edit: {
-            let FeatureDefinition::Operation(FeatureOperation::Extrude { op, .. }) = definition
-            else {
-                break 'feature_edit;
-            };
-            let Some(record) = native_ref.and_then(|native| history_by_id.get(native)) else {
-                break 'feature_edit;
-            };
-            let default_join = *op == DecodedOp::Join && has_default_extrusion_operation(record);
-            if *op != DecodedOp::Unresolved && !default_join {
-                break 'feature_edit;
-            }
-            if let Some(stated) = lane_operation(record, &lane_names, form_padding, default_join) {
-                *op = decoded(&stated);
-            }
-        });
-        crate::history::extrude_direction::settle_reversal(feature);
-    }
-}
-
-#[derive(Clone, Copy)]
-enum OperationKind {
-    Extrusion,
-    Revolution,
-}
-
-/// Preserve a Boolean operation that is invariant across a configuration lane
-/// when that lane carries no independent operation carrier.
-pub(crate) fn inherit_configuration_operations(
-    features: &mut [cadmpeg_ir::features::Feature],
-    base_features: &[cadmpeg_ir::features::Feature],
-    histories: &[crate::records::FeatureHistory],
-    lanes: &[FeatureInputLane],
-    form_padding: Option<usize>,
-) {
-    let history_by_id = crate::records::HistoryFeatures::new(histories);
-    let base_definitions = base_features
-        .iter()
-        .map(|feature| (&feature.id, feature.evaluation.definition()))
-        .collect::<HashMap<_, _>>();
-    for feature in features {
-        let native_ref = feature.native_ref.as_deref();
-        let feature_id = &feature.id;
-        feature.evaluation.edit(|definition, _| 'feature_edit: {
-            let Some(base_definition) = base_definitions.get(feature_id) else {
-                break 'feature_edit;
-            };
-            let Some(history) = native_ref.and_then(|native| history_by_id.get(native)) else {
-                break 'feature_edit;
-            };
-            let operation_kind = match (&*definition, *base_definition) {
-                (
-                    FeatureDefinition::Operation(FeatureOperation::Extrude { op, .. }),
-                    FeatureDefinition::Operation(FeatureOperation::Extrude { op: base_op, .. }),
-                ) if *op == DecodedOp::Unresolved && *base_op != DecodedOp::Unresolved => {
-                    OperationKind::Extrusion
-                }
-                (
-                    FeatureDefinition::Operation(FeatureOperation::Revolve { op, .. }),
-                    FeatureDefinition::Operation(FeatureOperation::Revolve { op: base_op, .. }),
-                ) if *op == DecodedOp::Unresolved && *base_op != DecodedOp::Unresolved => {
-                    OperationKind::Revolution
-                }
-                _ => break 'feature_edit,
-            };
-            if lanes
-                .iter()
-                .any(|lane| operation_carrier_present(operation_kind, history, lane, form_padding))
-            {
-                break 'feature_edit;
-            }
-            match (definition, operation_kind, *base_definition) {
-                (
-                    FeatureDefinition::Operation(FeatureOperation::Extrude { op, .. }),
-                    OperationKind::Extrusion,
-                    FeatureDefinition::Operation(FeatureOperation::Extrude { op: base_op, .. }),
-                )
-                | (
-                    FeatureDefinition::Operation(FeatureOperation::Revolve { op, .. }),
-                    OperationKind::Revolution,
-                    FeatureDefinition::Operation(FeatureOperation::Revolve { op: base_op, .. }),
-                ) if *op == DecodedOp::Unresolved && *base_op != DecodedOp::Unresolved => {
-                    *op = *base_op;
-                }
-                _ => {}
-            }
-        });
-        crate::history::extrude_direction::settle_reversal(feature);
-    }
-}
-
-fn operation_carrier_present(
-    kind: OperationKind,
-    feature: &Feature,
-    lane: &FeatureInputLane,
-    form_padding: Option<usize>,
-) -> bool {
-    let source_id = feature.source_value();
-    let mut source_matches = lane.names.iter().filter(|name| {
-        source_id
-            .is_some_and(|source_id| name.object_id.and_then(ObjectId::value) == Some(source_id))
-    });
-    let name = if let Some(first) = source_matches.next() {
-        if source_matches.next().is_some() {
-            return true;
-        }
-        first
-    } else {
-        let mut name_matches = lane.names.iter().filter(|name| name.value == feature.name);
-        let Some(first) = name_matches.next() else {
-            return false;
-        };
-        if name_matches.next().is_some() {
-            return true;
-        }
-        first
-    };
-    if matches!(kind, OperationKind::Extrusion)
-        && feature_inline_operation_fields(lane, name).is_some()
-    {
-        return true;
-    }
-    let Some(code) =
-        feature_operation_code(lane, name, feature.input_class.as_deref(), form_padding)
-    else {
-        return false;
-    };
-    matches!(kind, OperationKind::Revolution)
-        || !(code == 11
-            && matches!(
-                feature.input_class.as_deref(),
-                Some("moExtrusion_c" | "moICE_c" | "moCut_c")
-            ))
+) -> Option<BooleanOp> {
+    lane_operation(
+        record,
+        lane_names,
+        form_padding,
+        joins_by_default(record, records),
+    )
 }
 
 /// Establish projected split-line mode and source sketch from each

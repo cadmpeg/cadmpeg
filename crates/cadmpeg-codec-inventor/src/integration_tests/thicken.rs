@@ -2,7 +2,10 @@
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::options::Thickness;
+use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::report::Severity;
 
 use crate::{loss::InventorLossCode, InventorCodec};
@@ -15,25 +18,40 @@ fn thicken_bytes_reach_the_admitted_partial_operation_and_native_refusal() {
             .decode(&mut std::io::Cursor::new(&bytes), &DecodeOptions::default())
             .expect("synthetic Thicken decode");
         let (ir, report, _) = decoded.into_parts();
-        assert_eq!(ir.model.features.len(), 1);
-        let feature = &ir.model.features[0];
+        assert_eq!(ir.design.features.len(), 1);
+        let feature = &ir.design.features[0];
         if slot_two {
-            let FeatureDefinition::Operation(FeatureOperation::Thicken {
-                thickness, side, ..
-            }) = feature.evaluation.definition()
-            else {
+            let FeatureOperation::Thicken(thicken) = &feature.definition.operation else {
                 panic!("admitted synthetic Thicken")
             };
-            assert_eq!(thickness.expect("positive thickness").get(), 2.5);
-            assert_eq!(*side, None);
-            assert_eq!(ir.model.feature_result_topologies.len(), 1);
+            let Some(Thickness::OneSide {
+                value: Some(value),
+                side: None,
+            }) = &thicken.thickness
+            else {
+                panic!("thickness")
+            };
+            let amount = match value {
+                Dimension::Literal(value) => value.get(),
+                Dimension::Parameter(id) => {
+                    let parameter = ir
+                        .design
+                        .parameters
+                        .iter()
+                        .find(|parameter| &parameter.id == id)
+                        .expect("bound thickness");
+                    let Some(ParameterValue::Number(value)) = &parameter.value else {
+                        panic!("parameter value")
+                    };
+                    value.get()
+                }
+                Dimension::Negated(_) => panic!("negated thickness"),
+            };
+            assert_eq!(amount, 2.5);
         } else {
-            assert!(matches!(
-                feature.evaluation.definition(),
-                FeatureDefinition::Operation(FeatureOperation::Native { kind, .. })
-                    if kind.as_str() == "Thicken"
-            ));
-            assert!(ir.model.feature_result_topologies.is_empty());
+            assert!(
+                matches!(&feature.definition.operation, FeatureOperation::Native { kind, .. } if kind.as_str() == "inventor:Thicken")
+            );
             assert!(report.losses.iter().any(|loss| {
                 loss.code == InventorLossCode::FeatureThickenConstructionNative.kind()
                     && loss.message == "Retained Inventor Thicken natively: slot 0 has unresolved construction operands."
@@ -122,9 +140,9 @@ fn thicken_refusal_reports_the_first_checked_operand() {
             .expect("synthetic refused Thicken decode");
         let (ir, report, _) = decoded.into_parts();
         assert!(matches!(
-            ir.model.features[0].evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Native { kind, .. })
-                if kind.as_str() == "Thicken"
+            &ir.design.features[0].definition.operation,
+            FeatureOperation::Native { kind, .. }
+                if kind.as_str() == "inventor:Thicken"
         ));
         assert!(report.losses.iter().any(|loss| {
             loss.code == InventorLossCode::FeatureThickenConstructionNative.kind()
@@ -178,14 +196,12 @@ fn offset_bytes_use_the_selection_dimension() {
         .decode(&mut std::io::Cursor::new(&bytes), &DecodeOptions::default())
         .expect("synthetic offset decode")
         .into_parts();
-    let FeatureDefinition::Operation(FeatureOperation::MoveFace {
-        motion: cadmpeg_ir::features::direct_edit::FaceMotion::Offset { distance },
-        ..
-    }) = ir.model.features[0].evaluation.definition()
-    else {
-        panic!("neutral offset")
+    let FeatureOperation::Offset(offset) = &ir.design.features[0].definition.operation else {
+        panic!("offset")
     };
-    assert_eq!(distance.get(), 4.0);
+    assert!(
+        matches!(&offset.sets[0].distance, Some(Dimension::Literal(distance)) if distance.get() == 4.0)
+    );
     assert!(report
         .losses
         .iter()
@@ -194,9 +210,8 @@ fn offset_bytes_use_the_selection_dimension() {
         .losses
         .iter()
         .any(|loss| loss.code == InventorLossCode::FeatureThickenConstructionNative.kind()));
-    let neutral =
-        cadmpeg_ir::validate::validate_neutral_with_source_fidelity(&ir, &fidelity, report.losses)
-            .expect("neutral offset validation");
+    let neutral = cadmpeg_ir::validate::validate_neutral_with_source_fidelity(&ir, &fidelity)
+        .expect("neutral offset validation");
     assert!(
         neutral
             .findings
@@ -237,8 +252,8 @@ fn selected_thicken_forms_with_unresolved_mode_or_slot_16_control_stay_native() 
             .decode(&mut std::io::Cursor::new(bytes), &DecodeOptions::default())
             .expect("synthetic selected form")
             .into_parts();
-        assert!(matches!(ir.model.features[0].evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Native { kind, .. }) if kind.as_str() == "Thicken"));
+        assert!(matches!(&ir.design.features[0].definition.operation,
+            FeatureOperation::Native { kind, .. } if kind.as_str() == "inventor:Thicken"));
         assert!(report.losses.iter().any(|loss| {
             loss.code == InventorLossCode::FeatureThickenConstructionNative.kind()
                 && loss.message == format!("Retained Inventor Thicken natively: slot {refused_slot} has unresolved construction operands.")
@@ -254,8 +269,7 @@ fn unproved_offset_version_emits_the_pinned_native_loss() {
         .expect("synthetic unsupported version")
         .into_parts();
     assert!(
-        matches!(ir.model.features[0].evaluation.definition(), FeatureDefinition::Operation(
-        FeatureOperation::Native { kind, .. }) if kind.as_str() == "Thicken")
+        matches!(&ir.design.features[0].definition.operation, FeatureOperation::Native { kind, .. } if kind.as_str() == "inventor:Thicken")
     );
     assert!(report.losses.iter().any(|loss| loss.code == InventorLossCode::FeatureThickenConstructionNative.kind()
         && loss.message == "Retained Inventor Thicken natively: segment version has unresolved construction semantics."));
@@ -271,14 +285,17 @@ fn offset_slot_16_pair_changes_the_boolean_and_preserves_the_length() {
             .expect("synthetic slot-16 pair")
             .into_parts();
         if forward {
-            assert!(matches!(ir.model.features[0].evaluation.definition(),
-                FeatureDefinition::Operation(FeatureOperation::MoveFace {
-                    motion: cadmpeg_ir::features::direct_edit::FaceMotion::Offset { distance }, ..
-                }) if distance.get() == 4.0));
+            let FeatureOperation::Offset(offset) = &ir.design.features[0].definition.operation
+            else {
+                panic!("offset")
+            };
+            assert!(
+                matches!(&offset.sets[0].distance, Some(Dimension::Literal(distance)) if distance.get() == 4.0)
+            );
         } else {
-            assert!(matches!(ir.model.features[0].evaluation.definition(),
-                FeatureDefinition::Operation(FeatureOperation::Native { kind, .. })
-                    if kind.as_str() == "Thicken"));
+            assert!(matches!(&ir.design.features[0].definition.operation,
+                FeatureOperation::Native { kind, .. }
+                    if kind.as_str() == "inventor:Thicken"));
             assert!(report.losses.iter().any(|loss| {
                 loss.code == InventorLossCode::FeatureThickenConstructionNative.kind()
                     && loss.message == "Retained Inventor Thicken natively: slot 16 is false; its offset construction meaning is unresolved."

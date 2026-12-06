@@ -12,6 +12,7 @@ use super::{
 };
 use crate::design::construction::{FrameAxis, ScalarDimension};
 use crate::design::expr::{Expression, ExpressionDialect, ExpressionToken, Neutral, Node};
+use crate::design::ids::ParameterId;
 use crate::design::names::InstanceIndex;
 use crate::design::ops::body::{
     AdjustAgainst, InstanceChange, InstanceOverride, Pattern, PatternInstances, PatternMember,
@@ -25,7 +26,6 @@ use crate::design::ops::shared::{
 use crate::design::options::SymmetricMeasure;
 use crate::design::read;
 use crate::design::tests::arm_failures;
-use crate::features::ParameterId;
 use crate::scalar::{Angle, Length, PositiveReal};
 
 fn increments() -> Vec<Increment> {

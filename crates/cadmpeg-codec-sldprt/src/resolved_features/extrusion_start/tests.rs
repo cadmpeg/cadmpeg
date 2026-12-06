@@ -2,14 +2,13 @@
 //! enrichment that records the start.
 
 use super::{
-    common_condition, condition, extrude_start, insert_condition, object_condition, start_type_at,
-    StartCondition, BLOCK_HEADER, DECLARATION, SHORT_BLOCK_LEN, START_CONDITION, WORD_BLOCK_LEN,
+    common_condition, condition, insert_condition, object_condition, start_type_at, StartCondition,
+    BLOCK_HEADER, DECLARATION, SHORT_BLOCK_LEN, START_CONDITION, WORD_BLOCK_LEN,
 };
 use crate::records::{
     Feature, FeatureHistory, FeatureInputLane, FeatureInputName, FeatureSource, ObjectId,
 };
 use crate::resolved_features::terminations::enrich_history_extrusion_terminations;
-use cadmpeg_ir::features::extents::ExtrudeStart;
 use std::collections::BTreeMap;
 
 /// Where the extrusion's name record starts in the synthetic payload.
@@ -141,7 +140,6 @@ fn a_profile_plane_start_is_type_zero() {
             assert_eq!(condition_of(&payload), Some(StartCondition::ProfilePlane));
             let properties = enriched(payload);
             assert!(!properties.contains_key(START_CONDITION));
-            assert_eq!(extrude_start(&properties), ExtrudeStart::ProfilePlane {});
         }
     }
 }
@@ -157,7 +155,6 @@ fn an_offset_plane_start_is_unresolved() {
                 properties.get(START_CONDITION).map(String::as_str),
                 Some("Unresolved")
             );
-            assert_eq!(extrude_start(&properties), ExtrudeStart::Unresolved {});
         }
     }
 }
@@ -168,8 +165,8 @@ fn an_unknown_start_type_is_unresolved() {
         let payload = payload(kind, false, true);
         assert_eq!(condition_of(&payload), Some(StartCondition::Unresolved));
         assert_eq!(
-            extrude_start(&enriched(payload)),
-            ExtrudeStart::Unresolved {}
+            enriched(payload).get(START_CONDITION).map(String::as_str),
+            Some("Unresolved")
         );
     }
 }
@@ -240,9 +237,11 @@ fn the_condition_of_each_type() {
 #[test]
 fn the_profile_plane_leaves_the_properties_empty() {
     let mut properties = BTreeMap::new();
-    assert_eq!(extrude_start(&properties), ExtrudeStart::ProfilePlane {});
     insert_condition(&mut properties, StartCondition::ProfilePlane).unwrap();
     assert!(properties.is_empty());
     insert_condition(&mut properties, StartCondition::Unresolved).unwrap();
-    assert_eq!(extrude_start(&properties), ExtrudeStart::Unresolved {});
+    assert_eq!(
+        properties.get(START_CONDITION).map(String::as_str),
+        Some("Unresolved")
+    );
 }

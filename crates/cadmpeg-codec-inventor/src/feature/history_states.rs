@@ -8,12 +8,13 @@
 //! live naming attributes list it.
 
 use std::cell::{OnceCell, RefCell};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_asm::history::{
     archived_active_record_count, decode_record_archive_with_preframed,
     frame_history_chain_with_preframed, historical_record_archive, insert_only_active_record_count,
-    walk_entity_versions, ChainFraming, DeltaStateView, HistoryChain, RecordArchiveFrames,
+    walk_entity_versions, ChainFraming, DeltaStateView, EntityChange, HistoryChain,
+    RecordArchiveFrames,
 };
 use cadmpeg_asm::kernel_header::RefWidth;
 use cadmpeg_asm::sab::{Record, Token};
@@ -302,6 +303,79 @@ pub(crate) fn frame_chain(
     })
 }
 
+/// The classified records of the state that the walk visits, by slot, so that
+/// the changes of one state update them without a scan of the whole table.
+#[derive(Default)]
+struct LiveClasses {
+    /// The revision at each slot whose record has a class.
+    slots: HashMap<i64, i64>,
+    /// Live body records by body key.
+    bodies: BTreeMap<i64, usize>,
+    /// Live naming attributes by the source indices they list.
+    sources: BTreeMap<u32, usize>,
+}
+
+impl LiveClasses {
+    fn add(
+        &mut self,
+        slot: i64,
+        revision: i64,
+        class: &Class,
+        schema: u32,
+        schema_mismatch: &mut BTreeSet<u32>,
+    ) {
+        self.slots.insert(slot, revision);
+        match class {
+            Class::Body(key) => *self.bodies.entry(*key).or_default() += 1,
+            Class::Naming(stored, sources) => {
+                for &source in sources {
+                    *self.sources.entry(source).or_default() += 1;
+                    if *stored != i64::from(schema) {
+                        schema_mismatch.insert(source);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Remove the record at `slot` and push each source index that no live
+    /// naming attribute lists any more onto `released`.
+    fn remove(&mut self, slot: i64, classes: &HashMap<i64, Class>, released: &mut Vec<u32>) {
+        let Some(class) = self
+            .slots
+            .remove(&slot)
+            .and_then(|revision| classes.get(&revision))
+        else {
+            return;
+        };
+        match class {
+            Class::Body(key) => {
+                release(&mut self.bodies, *key);
+            }
+            Class::Naming(_, sources) => {
+                for &source in sources {
+                    if release(&mut self.sources, source) {
+                        released.push(source);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Decrement the count of `key`; true when the count reaches zero.
+fn release<K: Ord>(counts: &mut BTreeMap<K, usize>, key: K) -> bool {
+    let std::collections::btree_map::Entry::Occupied(mut entry) = counts.entry(key) else {
+        return false;
+    };
+    *entry.get_mut() -= 1;
+    if *entry.get() == 0 {
+        entry.remove();
+        return true;
+    }
+    false
+}
+
 /// Read the state index of a prepared chain with a work cap of `limit` live
 /// records inspected.
 pub(crate) fn index_chain(chain: &Chain<'_>, schema: u32, limit: usize) -> Reading {
@@ -331,6 +405,10 @@ pub(crate) fn index_chain(chain: &Chain<'_>, schema: u32, limit: usize) -> Readi
     let mut latest = HashMap::<u32, usize>::new();
     let mut schema_mismatch = BTreeSet::new();
     let mut bounded = false;
+    let mut live = LiveClasses::default();
+    let mut previous: Option<usize> = None;
+    let mut touched = Vec::<i64>::new();
+    let mut released = Vec::new();
     let closed = walk_entity_versions(views, active_count, archived_ids, |ordinal, versions| {
         if bounded {
             return;
@@ -340,25 +418,49 @@ pub(crate) fn index_chain(chain: &Chain<'_>, schema: u32, limit: usize) -> Readi
             return;
         }
         let visit = scanned.len();
-        let mut body_keys = Vec::new();
-        for revision in versions.values() {
-            match classes.get(revision) {
-                Some(Class::Body(key)) => body_keys.push(*key),
-                Some(Class::Naming(stored, sources)) => {
-                    for &source in sources {
-                        latest.insert(source, visit);
-                        if *stored != i64::from(schema) {
-                            schema_mismatch.insert(source);
-                        }
+        let mut admit = |live: &mut LiveClasses, slot, revision| {
+            if let Some(class) = classes.get(&revision) {
+                live.add(slot, revision, class, schema, &mut schema_mismatch);
+            }
+        };
+        match previous {
+            None => {
+                for (&slot, &revision) in versions {
+                    admit(&mut live, slot, revision);
+                }
+            }
+            Some(previous) => {
+                touched.clear();
+                touched.extend(views[previous].changes.iter().map(|change| match *change {
+                    EntityChange::Insert { new } | EntityChange::Update { new, .. } => new,
+                    EntityChange::Delete { old } => old,
+                }));
+                touched.sort_unstable();
+                touched.dedup();
+                released.clear();
+                for &slot in &touched {
+                    live.remove(slot, &classes, &mut released);
+                }
+                for &slot in &touched {
+                    if let Some(&revision) = versions.get(&slot) {
+                        admit(&mut live, slot, revision);
                     }
                 }
-                None => {}
+                for &source in &released {
+                    if !live.sources.contains_key(&source) {
+                        latest.insert(source, visit - 1);
+                    }
+                }
             }
         }
-        body_keys.sort_unstable();
+        previous = Some(ordinal);
         scanned.push(IndexedState {
             state_id: views[ordinal].state_id,
-            body_keys,
+            body_keys: live
+                .bodies
+                .iter()
+                .flat_map(|(&key, &count)| std::iter::repeat_n(key, count))
+                .collect(),
         });
     });
     if bounded {
@@ -368,6 +470,9 @@ pub(crate) fn index_chain(chain: &Chain<'_>, schema: u32, limit: usize) -> Readi
         return Reading::Unread(Unread::Unclosed);
     }
     let last = scanned.len() - 1;
+    for &source in live.sources.keys() {
+        latest.insert(source, last);
+    }
     let mut first = HashMap::with_capacity(latest.len());
     for (source, visit) in latest {
         let Ok(ordinal) = u32::try_from(last - visit) else {

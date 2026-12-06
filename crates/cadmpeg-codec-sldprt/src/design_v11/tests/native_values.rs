@@ -58,3 +58,27 @@ fn a_base_body_is_named() {
     let message = &note.unwrap().message;
     assert!(message.contains(base.id.as_str()), "{message}");
 }
+
+#[test]
+fn a_block_instance_loss_names_its_missing_operands() {
+    let source = with_history(
+        sldprt_with_body(&triangle_body()),
+        br#"<Keywords Name="Part"><Feature Name="Instance1" id="11"/></Keywords>"#,
+        &[("moSketchBlockInst_c", "Instance1", 11)],
+    );
+    let result = SldprtCodec
+        .decode(
+            &mut Cursor::new(native_envelope_fixture(&source)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let instance = feature_named(result.ir(), "Instance1");
+    let note = noted(
+        &result.report().losses,
+        SldprtLossCode::DesignNativeValueOmitted,
+    )
+    .unwrap();
+    assert!(note.message.contains(instance.id.as_str()));
+    assert!(note.message.contains("block definition reference"));
+    assert!(note.message.contains("instance placement"));
+}

@@ -197,3 +197,51 @@ fn a_parallel_sweep_retains_its_point_and_withholds_its_offset_normal() {
         Err(EvaluationFailure::NoValue)
     );
 }
+
+#[test]
+fn zero_offsets_keep_points_with_degenerate_support_normals() {
+    for distance in [0.0, -0.0] {
+        let (ir, support, offset) = fixture(false, true, distance);
+        let index = ModelIndex::build(&ir);
+        assert_eq!(
+            model_surface_point_by_id(EvaluationAdmission::Standard, &index, &offset, 0.25, 3.0),
+            model_surface_point_by_id(EvaluationAdmission::Standard, &index, &support, 0.25, 3.0)
+        );
+    }
+}
+
+#[test]
+fn zero_offsets_keep_cone_apex_points() {
+    use crate::geometry::{analytic::ConeSurface, SolvedSurfaceGeometry};
+    for distance in [0.0, -0.0, 2.0] {
+        let (mut ir, support, offset) = fixture(false, false, distance);
+        ir.geometry.surfaces[0].geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
+            ConeSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                0.0,
+                1.0,
+                0.5,
+            )
+            .unwrap(),
+        ));
+        let index = ModelIndex::build(&ir);
+        let point =
+            model_surface_point_by_id(EvaluationAdmission::Standard, &index, &offset, 0.0, 0.0);
+        if distance == 0.0 {
+            assert_eq!(
+                point,
+                model_surface_point_by_id(
+                    EvaluationAdmission::Standard,
+                    &index,
+                    &support,
+                    0.0,
+                    0.0
+                )
+            );
+        } else {
+            assert_eq!(point, Err(EvaluationFailure::NoValue));
+        }
+    }
+}

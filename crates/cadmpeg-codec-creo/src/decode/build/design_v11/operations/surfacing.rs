@@ -2,9 +2,9 @@
 //! Fills.
 
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::surface::{Patch, PatchBounds};
 use cadmpeg_ir::design::options::{NativeOptions, SheetOutput};
-use cadmpeg_ir::features::FeatureId;
 
 use crate::decode::operation::Profile;
 

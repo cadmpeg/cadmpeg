@@ -3,8 +3,9 @@
 //! a Fusion timeline in the v11 design layer (§6.2 to §6.5), read from the
 //! scope records and their operand records.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use crate::records::feature::combine::BooleanKind;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{
@@ -13,6 +14,7 @@ use cadmpeg_ir::design::construction::{
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::body::{
     Combine, DeleteFaces, Heal, Kept, PieceForm, Split, SplitMethod, SplitMode, SplitTool,
     ToolExtension,
@@ -29,8 +31,6 @@ use cadmpeg_ir::design::selection::{
     Selection, SelectionRule, SetSelection, Unordered,
 };
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
-use cadmpeg_ir::features::operation_settings::BooleanKind;
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Length, PositiveLength};
@@ -66,6 +66,7 @@ pub(super) struct Source<'a> {
     places: &'a HashMap<String, OwnerPlace>,
     /// The component that the feature belongs to, where the feature names one.
     pub(super) component: Option<&'a ProductDefinitionId>,
+    pub(super) cut_occurrence: Option<&'a cadmpeg_ir::ids::OccurrenceId>,
     pub(super) unread: Vec<&'static str>,
     unstated: Vec<&'static str>,
     marks: Vec<(&'static str, Exactness)>,
@@ -372,6 +373,14 @@ impl<'a> Source<'a> {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct Inputs<'a> {
+    pub(super) parameters: &'a [&'a DesignParameter],
+    pub(super) scopes: &'a [DesignParameterScope],
+    pub(super) places: &'a HashMap<String, OwnerPlace>,
+    pub(super) transfers: &'a HashMap<FeatureId, cadmpeg_ir::ids::OccurrenceId>,
+}
+
 /// State the operation of each feature of `features` that the timeline left
 /// unresolved or native and whose operands the decoder read. The operation
 /// states every operand that was read, and the feature is marked where another
@@ -380,12 +389,17 @@ pub(super) fn project(
     ctx: &DecodeContext<'_>,
     features: &mut [Feature],
     read: &Read<'_>,
-    parameters: &[&DesignParameter],
-    scopes: &[DesignParameterScope],
-    places: &HashMap<String, OwnerPlace>,
+    inputs: Inputs<'_>,
     losses: &mut Vec<LossNote>,
-) -> Result<Vec<Mark>, CodecError> {
+) -> Result<(Vec<Mark>, BTreeSet<FeatureId>), CodecError> {
+    let Inputs {
+        parameters,
+        scopes,
+        places,
+        transfers,
+    } = inputs;
     let mut marks = Vec::new();
+    let mut incomplete = BTreeSet::new();
     let mut by_id = HashMap::new();
     for scope in scopes {
         by_id
@@ -415,6 +429,7 @@ pub(super) fn project(
             parameters,
             places,
             component: feature.component.as_ref(),
+            cut_occurrence: transfers.get(&feature.id),
             unread: Vec::new(),
             unstated: Vec::new(),
             marks: Vec::new(),
@@ -443,6 +458,7 @@ pub(super) fn project(
             marks.extend(selected.marks.into_iter().chain(marked).map(mark));
             losses.append(&mut source.assumed);
             if !selected.native.is_empty() {
+                incomplete.insert(feature.id.clone());
                 losses.push(F3dLossCode::FeatureDesignOperandNative.note(format!(
                     "feature {}: the design operation states all or part of {} in the terms of the source alone.",
                     feature.id,
@@ -455,6 +471,7 @@ pub(super) fn project(
         } = source;
         let marked = !unstated.is_empty();
         if marked || !unread.is_empty() {
+            incomplete.insert(feature.id.clone());
             losses.push(F3dLossCode::FeatureDesignOperandOmitted.note(format!(
                 "feature {}: the design operation does not state {}.",
                 feature.id,
@@ -462,11 +479,19 @@ pub(super) fn project(
             )));
         }
         let Some(mut operation) = operation else {
-            let references = scope.reference_members().len();
-            if references != 0 && losses.len() == charged {
+            incomplete.insert(feature.id.clone());
+            let joint = matches!(
+                feature.definition.operation,
+                FeatureOperation::Unresolved {
+                    family: cadmpeg_ir::design::feature::OperationFamily::Joint,
+                    ..
+                }
+            );
+            if losses.len() == charged && !joint {
                 losses.push(F3dLossCode::FeatureNativeValueOmitted.note(format!(
-                    "feature {}: the design operation does not state the {references} records that its scope lists.",
-                    feature.id
+                    "feature {}: the design operation states neither the controls of its scope nor the {} records that the scope lists.",
+                    feature.id,
+                    scope.reference_members().len()
                 )));
             }
             continue;
@@ -498,7 +523,7 @@ pub(super) fn project(
         }
         feature.definition.operation = operation;
     }
-    Ok(marks)
+    Ok((marks, incomplete))
 }
 
 /// A join of a solid with the empty state makes a new body.
@@ -530,6 +555,9 @@ fn operation(
         DesignScopePayload::ComponentInsert(_)
         | DesignScopePayload::CopyPaste(_)
         | DesignScopePayload::DerivedInstance(_) => super::place::place(source),
+        DesignScopePayload::Native(_) if scope.kind_name() == "CutPaste" => {
+            super::place::place(source)
+        }
         DesignScopePayload::BaseFeature(stored) => stored::base(stored.as_ref(), source),
         DesignScopePayload::BaseMeshFeature => stored::meshes(source),
         DesignScopePayload::Form => stored::form(source),
@@ -796,7 +824,7 @@ pub(super) fn construction<K: ConstructionKind>(
 }
 
 fn combine(source: &mut Source<'_>, losses: &mut Vec<LossNote>) -> Option<FeatureOperation> {
-    use crate::records::feature::combine::DesignCombineDestination;
+    use crate::records::feature::combine::{DesignCombineDestination, DesignCombineForm};
     let stored = source.scope.combine_operation()?;
     let mut native_options = NativeOptions::new();
     if matches!(
@@ -808,6 +836,34 @@ fn combine(source: &mut Source<'_>, losses: &mut Vec<LossNote>) -> Option<Featur
             NativeOption::Bool(Dimension::Literal(true)),
         );
     }
+    let operation = if stored.operation == BooleanKind::Join
+        && stored.keep_tools
+        && stored.form != DesignCombineForm::OperandLists
+    {
+        match source.read.combine_deletes_solid(source.scope) {
+            Some(false) => {
+                source.assume(
+                    F3dLossCode::FeatureCombineKeptToolsCutAssumed,
+                    "the stored Join with kept tools is read as a Cut because its history transition deletes no solid body (DR-272)",
+                );
+                BooleanOp::Cut
+            }
+            Some(true) => BooleanOp::Join,
+            None => {
+                source.assume(
+                    F3dLossCode::FeatureCombineKeptToolsJoinAssumed,
+                    "the stored Join with kept tools is retained because its history transition could not be read (DR-272)",
+                );
+                BooleanOp::Join
+            }
+        }
+    } else {
+        match stored.operation {
+            BooleanKind::Join => BooleanOp::Join,
+            BooleanKind::Cut => BooleanOp::Cut,
+            BooleanKind::Intersect => BooleanOp::Intersect,
+        }
+    };
     let tools = source.read.combine_tools(
         (source.feature, source.scope),
         stored,
@@ -817,11 +873,7 @@ fn combine(source: &mut Source<'_>, losses: &mut Vec<LossNote>) -> Option<Featur
     Some(FeatureOperation::Combine(Box::new(Combine {
         target: Some(source.records([stored.target_record_index], "the target body")),
         tools: source.selection(tools, "the tool bodies"),
-        op: Some(match stored.operation {
-            BooleanKind::Join => BooleanOp::Join,
-            BooleanKind::Cut => BooleanOp::Cut,
-            BooleanKind::Intersect => BooleanOp::Intersect,
-        }),
+        op: Some(operation),
         tools_after: Some(if stored.keep_tools {
             ToolDisposition::Kept
         } else {
