@@ -602,3 +602,61 @@ fn a_tapped_major_diameter_binds_its_owned_parameter() {
         .all(|loss| !crate::loss::OnshapeLossCode::VariableEvaluated.matches(loss)));
     validate(result);
 }
+
+#[test]
+fn linear_and_circular_pattern_seed_kinds() {
+    use crate::test_support::review::edit;
+    for (kind, seed, expected) in [
+        ("linearPattern", "PART", "bodies"),
+        ("linearPattern", "FEATURE", "features"),
+        ("linearPattern", "FACE", "faces"),
+        ("circularPattern", "PART", "bodies"),
+        ("circularPattern", "FEATURE", "features"),
+        ("circularPattern", "FACE", "faces"),
+    ] {
+        let bundle = crate::test_support::review::members(&fixture("revolve"), |members| {
+            let state = members["partstudios/studio/bodydetails/1.json"].clone();
+            members.insert("partstudios/studio/bodydetails/2.json".into(), state);
+        });
+        let bytes = edit(&bundle, |path, value| {
+            if path.ends_with("bodydetails/index.json") {
+                value.as_array_mut().unwrap().push(json!(2));
+            }
+            if !path.ends_with("features.json") {
+                return;
+            }
+            value["features"].as_array_mut().unwrap().push(json!({
+            "btType":"BTMFeature-134", "featureId":"Pattern", "name":"Pattern",
+            "featureType":kind, "parameters":[
+                {"parameterId":"patternType","value":seed},
+                {"parameterId":"operationType","value":"NEW"},
+                {"parameterId":"entities","queries":[{"deterministicIds":["body"]}]},
+                {"parameterId":"faces","queries":[{"deterministicIds":["face"]}]},
+                {"parameterId":"instanceFunction","featureIds":["Ring"]},
+                {"parameterId":"axis","queries":[{"deterministicIds":["axis"]}]},
+                {"parameterId":"direction","queries":[{"deterministicIds":["axis"]}]},
+                {"parameterId":"distance","expression":"8 mm"},
+                {"parameterId":"angle","expression":"360 deg"},
+                {"parameterId":"equalSpace","value":true},
+                {"parameterId":"instanceCount","expression":"3"}
+            ]}));
+            value["rollbackIndex"] = json!(3);
+        });
+        let result = decode(&bytes);
+        let op = design_operation(result.ir(), "Pattern");
+        assert_eq!(
+            op["kind"],
+            "pattern",
+            "{kind} {seed}: {:?}",
+            result.report().losses
+        );
+        assert_eq!(op["value"]["seeds"]["kind"], expected);
+        if kind == "circularPattern" {
+            assert_eq!(
+                op["value"]["layout"]["value"]["angular"]["spacing"]["kind"],
+                "fit"
+            );
+        }
+        validate(result);
+    }
+}

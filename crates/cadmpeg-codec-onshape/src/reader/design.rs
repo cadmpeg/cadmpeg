@@ -164,6 +164,11 @@ impl<'a> Source<'a> {
                         | "shell"
                         | "hole"
                         | "booleanBodies"
+                        | "split"
+                        | "splitPart"
+                        | "deleteFace"
+                        | "linearPattern"
+                        | "circularPattern"
                 )
             )
     }
@@ -268,7 +273,7 @@ impl<'a> Source<'a> {
 type QuantityRole = (&'static str, &'static str, expression::Dimension);
 
 fn quantity_roles(record: &Value) -> &'static [QuantityRole] {
-    use expression::Dimension::{Angle, Length, Scalar};
+    use expression::Dimension::{Angle, Count, Length, Scalar};
     match record.get("featureType").and_then(Value::as_str) {
         Some("extrude") => &[
             ("depth", "AlongDistance", Length),
@@ -309,6 +314,13 @@ fn quantity_roles(record: &Value) -> &'static [QuantityRole] {
             ("holeDepth", "Depth", Length),
             ("tipAngle", "TipAngle", Angle),
         ],
+        Some("linearPattern") => &[
+            ("distance", "Distance", Length),
+            ("distanceTwo", "SecondDistance", Length),
+            ("instanceCount", "Count", Count),
+            ("instanceCountTwo", "SecondCount", Count),
+        ],
+        Some("circularPattern") => &[("angle", "Angle", Angle), ("instanceCount", "Count", Count)],
         Some("shell") => &[("thickness", "Thickness", Length)],
         Some("sweep") => &[
             ("angle", "TwistAngle", Angle),
@@ -568,8 +580,11 @@ pub(super) fn project(
         {
             source.usage.report(name, notes);
         }
-        if let FeatureOperation::Sketch(sketch) = &operation {
-            preceding.insert(sketch.as_str().to_owned());
+        if projected && source.suppressed != Some(true) {
+            if let FeatureOperation::Sketch(sketch) = &operation {
+                preceding.insert(sketch.as_str().to_owned());
+            }
+            preceding.insert(source.id.clone());
         }
         let typed_operation = !matches!(
             operation,
