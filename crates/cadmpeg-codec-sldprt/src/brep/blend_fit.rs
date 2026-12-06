@@ -1944,11 +1944,13 @@ mod tests {
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let solved_spines = super::SolvedSpines::default();
         let geometry = super::BlendGeometry::with_sides(
             &ctx,
             &spine,
             [vec![Side::Surface(&floor)], vec![Side::Surface(&floor)]],
             1.0,
+            &solved_spines,
         );
         for angle in [0.123_456_789_f64, 0.734_567_891, 1.345_678_912] {
             let point = Point3::new(50.0 + 23.0 * angle.cos(), 50.0 + 23.0 * angle.sin(), 0.0);
