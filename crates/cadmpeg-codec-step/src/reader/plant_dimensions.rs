@@ -59,7 +59,7 @@ pub(super) fn check(
         };
         let Some(connector) = exchange
             .records()
-            .get(&property)
+            .get(property)
             .filter(|property| property.simple_name() == Some("PROPERTY_DEFINITION"))
             .and_then(|property| reference(property, 2))
         else {
@@ -80,7 +80,7 @@ pub(super) fn check(
         };
         let Some(location) = exchange
             .records()
-            .get(&dimension)
+            .get(dimension)
             .filter(|location| location.simple_name() == Some("DIMENSIONAL_LOCATION"))
         else {
             continue;
@@ -169,7 +169,7 @@ fn reference(record: &RawRecord, index: usize) -> Option<u64> {
 fn items(exchange: &Exchange, representation: u64) -> Vec<u64> {
     exchange
         .records()
-        .get(&representation)
+        .get(representation)
         .and_then(super::topology::representation_item_values)
         .map(|values| values.iter().filter_map(Value::reference).collect())
         .unwrap_or_default()
@@ -183,7 +183,7 @@ fn has_name(exchange: &Exchange, value: Option<&Value>, name: &str) -> bool {
 
 /// The stated coordinates of a `CARTESIAN_POINT` named `'connect point'`.
 fn connect_point(exchange: &Exchange, item: u64) -> Option<[f64; 3]> {
-    let record = exchange.records().get(&item)?;
+    let record = exchange.records().get(item)?;
     if record.simple_name() != Some("CARTESIAN_POINT")
         || !has_name(exchange, record.parameter(0), "connect point")
     {
@@ -204,7 +204,7 @@ fn end_to_end_length(
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<f64>, CodecError> {
     for item in items(exchange, representation) {
-        let Some(record) = exchange.records().get(&item) else {
+        let Some(record) = exchange.records().get(item) else {
             continue;
         };
         let named = record
@@ -234,7 +234,7 @@ fn end_to_end_length(
 /// The one geometry context of the shape representations of a connector's
 /// product definition shape.
 fn connector_context(exchange: &Exchange, connector: u64) -> Option<u64> {
-    let shape = reference(exchange.records().get(&connector)?, 2)?;
+    let shape = reference(exchange.records().get(connector)?, 2)?;
     let mut contexts = BTreeSet::new();
     for (_, record) in exchange.entities("SHAPE_DEFINITION_REPRESENTATION") {
         if reference(record, 0) != Some(shape) {
@@ -243,7 +243,7 @@ fn connector_context(exchange: &Exchange, connector: u64) -> Option<u64> {
         let Some(representation) = reference(record, 1) else {
             continue;
         };
-        let Some(represented) = exchange.records().get(&representation) else {
+        let Some(represented) = exchange.records().get(representation) else {
             continue;
         };
         let geometric = represented.partials.iter().any(|partial| {
@@ -268,7 +268,7 @@ fn context_length_unit(
 ) -> Result<Option<(u64, f64)>, CodecError> {
     let Some(units) = exchange
         .records()
-        .get(&context)
+        .get(context)
         .and_then(|record| record.partial("GLOBAL_UNIT_ASSIGNED_CONTEXT"))
         .and_then(|partial| partial.parameters.first())
         .and_then(Value::list)
@@ -278,7 +278,7 @@ fn context_length_unit(
     for unit in units.iter().filter_map(Value::reference) {
         let is_length = exchange
             .records()
-            .get(&unit)
+            .get(unit)
             .is_some_and(|record| record.partial("LENGTH_UNIT").is_some());
         if !is_length {
             continue;

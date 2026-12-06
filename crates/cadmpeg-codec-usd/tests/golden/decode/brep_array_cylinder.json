@@ -3778,7 +3778,6 @@
         {
           "id": "usd:stage:occurrence#/Occurrence",
           "name": "Occurrence",
-          "native_ref": "/Occurrence",
           "overrides": [],
           "prototype": "usd:stage:definition#/Occurrence",
           "transform": [
@@ -3817,7 +3816,6 @@
           "id": "usd:stage:definition#/Occurrence",
           "instance_bodies": [],
           "kind": "group",
-          "native_ref": "/Occurrence",
           "occurrences": [],
           "source_name": "Occurrence",
           "storage": {
@@ -3839,7 +3837,6 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": []
     },

@@ -38,6 +38,7 @@ use crate::decode::sweep::pcurves::{
 };
 use crate::decode::sweep::surfaces::revolved_nurbs_surface;
 use crate::topology::HalfEdgeId;
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::CurveGeometry::Solved;
@@ -46,7 +47,6 @@ use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::{BodyId, PointId, SurfaceId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::SketchId;
 use cadmpeg_ir::topology::{Body, BodyKind, Point};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -510,7 +510,6 @@ fn full_turn_axis_reads_source_carrier_after_millimeter_admission() {
                     .expect("source cylinder"),
                 )),
                 source_object: None,
-                native_ref: None,
             },
         )
     })
@@ -559,7 +558,6 @@ fn full_turn_revolution_uses_the_unique_generated_carrier_axis() {
                 .expect("valid CylinderSurface fixture"),
             )),
             source_object: None,
-            native_ref: None,
         },
         Surface {
             id: SurfaceId::mint("creo:visibgeom:surface#32".to_string()).expect("identity grammar"),
@@ -575,7 +573,6 @@ fn full_turn_revolution_uses_the_unique_generated_carrier_axis() {
                 .expect("valid ConeSurface fixture"),
             )),
             source_object: None,
-            native_ref: None,
         },
         Surface {
             id: SurfaceId::mint("creo:visibgeom:surface#33".to_string()).expect("identity grammar"),
@@ -589,7 +586,6 @@ fn full_turn_revolution_uses_the_unique_generated_carrier_axis() {
                 .expect("valid SphereSurface fixture"),
             )),
             source_object: None,
-            native_ref: None,
         },
     ]);
     let full_turn = PositiveAngle::new(std::f64::consts::TAU).expect("valid test fixture");
@@ -603,12 +599,10 @@ fn full_turn_revolution_uses_the_unique_generated_carrier_axis() {
             Some(full_turn)
         ),
         Some(RevolutionAxis {
-            origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(2.0, 0.0, 0.0))
+            origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(2.0, 0.0, 0.0))
                 .expect("finite point fixture"),
-            direction: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(
-                0.0, 1.0, 0.0
-            ))
-            .expect("valid direction fixture"),
+            direction: cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(0.0, 1.0, 0.0))
+                .expect("valid direction fixture"),
         })
     );
     let carrier_only_definition = crate::feature::definitions::FeatureDefinition {
@@ -651,12 +645,10 @@ fn full_turn_revolution_uses_the_unique_generated_carrier_axis() {
         ))
         .expect("test section solve"),
         Some(RevolutionAxis {
-            origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(2.0, 0.0, 0.0))
+            origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(2.0, 0.0, 0.0))
                 .expect("finite point fixture"),
-            direction: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(
-                0.0, 1.0, 0.0
-            ))
-            .expect("valid direction fixture"),
+            direction: cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(0.0, 1.0, 0.0))
+                .expect("valid direction fixture"),
         })
     );
     let partial = PositiveAngle::new(1.0).expect("valid test fixture");
@@ -847,7 +839,6 @@ fn named_revolve_transfers_profile_axis() {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
 
@@ -887,7 +878,6 @@ fn named_extrude_with_evaluated_body_is_new_body() {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
 
@@ -921,7 +911,6 @@ fn schema_numbered_extrude_with_evaluated_body_is_new_body() {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
 
@@ -1440,7 +1429,7 @@ fn transferred_geometry_is_read_from_geometry_and_sections() {
     let mut ir = CadIr::empty();
     assert!(!has_transferred_geometry(&ir, &[]));
     let section = |geometry| {
-        let id = cadmpeg_ir::sketches::SketchEntityId::mint("creo:model:sketch_entity#917:1")
+        let id = cadmpeg_ir::design::ids::SketchEntityId::mint("creo:model:sketch_entity#917:1")
             .expect("identity grammar");
         test_support::section(
             &SketchId::mint("creo:model:sketch#917").expect("identity grammar"),
@@ -1459,7 +1448,7 @@ fn transferred_geometry_is_read_from_geometry_and_sections() {
 
     ir.geometry.points.push(Point::new(
         PointId::mint("test:model:entity#point".to_string()).expect("identity grammar"),
-        cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
+        cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
             .expect("a finite position is a point"),
         None,
     ));
@@ -1479,12 +1468,10 @@ fn full_revolution_uses_exact_quadratic_circle_poles() {
     let surface = revolved_nurbs_surface(
         &directrix,
         &RevolutionAxis {
-            origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+            origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                 .expect("finite point fixture"),
-            direction: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(
-                0.0, 0.0, 1.0,
-            ))
-            .expect("valid direction fixture"),
+            direction: cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(0.0, 0.0, 1.0))
+                .expect("valid direction fixture"),
         },
         &"revolution directrix fixture",
         &mut crate::lane_refusal::LaneRefusals::new(),
@@ -1527,12 +1514,8 @@ fn revolved_spline_profile_preserves_intrinsic_surface_domain_and_boundary_sense
     )
     .expect("valid section frame");
     let axis = RevolutionAxis {
-        origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
-            .unwrap(),
-        direction: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(
-            0.0, 1.0, 0.0,
-        ))
-        .unwrap(),
+        origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+        direction: cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(0.0, 1.0, 0.0)).unwrap(),
     };
     let spline = SectionGeometry::Nurbs {
         curve: cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(

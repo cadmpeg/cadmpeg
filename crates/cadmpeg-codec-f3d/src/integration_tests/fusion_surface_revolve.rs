@@ -5,38 +5,29 @@ use std::io::Cursor;
 
 use cadmpeg_core::json;
 use cadmpeg_ir::{Codec, DecodeOptions};
+use serde_json::Value;
 
+use crate::test_support::design_facts::{picks, rows, scalar, wire};
 use crate::F3dCodec;
 
-/// The resolved construction of the one Revolve, after checking that the
-/// neutral model validates.
-fn revolve_construction(bytes: &[u8]) -> serde_json::Value {
+/// The document and its one Revolve, after checking that the neutral model
+/// validates and that the Revolve has the fields that both saves share: the Z
+/// origin axis, a symmetric 90-degree angle, and a new surface body.
+fn symmetric_surface_revolve(bytes: &[u8]) -> Value {
     let result = F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode the corpus file");
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone()).unwrap();
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
-    let ir = cadmpeg_test_support::wire::in_memory_json(result.ir());
-    let mut revolves = ir["model"]["features"]
-        .as_array()
-        .expect("feature list")
+    let ir = wire(result.ir());
+    let mut revolves = rows(&ir["design"]["features"])
         .iter()
-        .filter(|feature| feature["source_tag"] == "Revolve");
-    let revolve = revolves.next().expect("one Revolve");
+        .map(|feature| &feature["definition"]["operation"])
+        .filter(|operation| operation["kind"] == "revolve");
+    let revolve = revolves.next().expect("one Revolve")["value"].clone();
     assert!(revolves.next().is_none(), "one Revolve");
-    let operation = &revolve["definition"]["value"];
-    assert_eq!(operation["kind"], "revolve");
-    assert_eq!(operation["value"]["op"], "new_body");
-    let construction = &operation["value"]["construction"];
-    assert_eq!(construction["kind"], "resolved", "{construction:#}");
-    construction["value"].clone()
-}
 
-/// Checks the fields that both saves share: the Z origin axis, a symmetric
-/// extent of twice the stored 90-degree angle, and a surface result.
-fn assert_symmetric_surface_about_z(construction: &serde_json::Value) {
-    let axis = &construction["axis"];
+    let axis = &revolve["axis"]["resolved"];
     assert_eq!(axis["origin"], json!({"x": 0.0, "y": 0.0, "z": 0.0}));
     let direction = &axis["direction"];
     assert_eq!(
@@ -44,42 +35,43 @@ fn assert_symmetric_surface_about_z(construction: &serde_json::Value) {
         (&json!(0.0), &json!(0.0))
     );
     assert_eq!(direction["z"].as_f64().map(f64::abs), Some(1.0));
-    let extent = &construction["extent"];
-    assert_eq!(extent["kind"], "symmetric");
-    assert_eq!(extent["termination"]["kind"], "angle");
-    let angle = extent["termination"]["angle"].as_f64().expect("angle");
-    assert!((angle - std::f64::consts::PI).abs() < 1e-12, "{angle}");
-    assert_eq!(construction["solid"], false);
+    assert_eq!(revolve["span"]["kind"], "symmetric");
+    assert_eq!(revolve["span"]["measure"], "per_side");
+    let angle = scalar(&ir, &revolve["span"]["amount"]);
+    assert!(
+        (angle - std::f64::consts::FRAC_PI_2).abs() < 1e-12,
+        "{angle}"
+    );
+    assert_eq!(revolve["output"]["body"]["kind"], "sheet");
+    assert_eq!(revolve["output"]["boolean"]["kind"], "new_body");
+    revolve
 }
 
 #[test]
 fn a_symmetric_surface_revolve_of_a_closed_profile_resolves() {
     // Fusion: a closed rectangle on XZ revolved about Z, isSolid false,
     // Symmetric 90 deg; one surface body of four faces.
-    let construction = revolve_construction(include_bytes!(
+    let revolve = symmetric_surface_revolve(include_bytes!(
         "../../../../corpus/f3d/symmetric_surface_revolve.f3d"
     ));
-    assert_symmetric_surface_about_z(&construction);
-    let profile = &construction["profile"];
-    assert_eq!(profile["kind"], "sketch_regions");
-    assert_eq!(
-        profile["value"]["regions"],
-        json!([{"kind": "loops", "outer": 0, "holes": []}])
-    );
+    let [pick] = picks(&revolve["profile"]) else {
+        panic!("one profile pick: {revolve}");
+    };
+    assert_eq!(pick["target"]["kind"], "sketch_region", "{pick}");
+    let region = &pick["target"]["value"]["region"];
+    assert_eq!(rows(&region["outer"]).len(), 4, "{region}");
+    assert_eq!(region["holes"], json!([]));
 }
 
 #[test]
 fn a_symmetric_surface_revolve_of_an_open_line_resolves_its_curve() {
     // Fusion: one open line on XZ, selected with createOpenProfile, revolved
     // about Z, isSolid false, Symmetric 90 deg; one cylindrical face.
-    let construction = revolve_construction(include_bytes!(
+    let revolve = symmetric_surface_revolve(include_bytes!(
         "../../../../corpus/f3d/open_profile_surface_revolve.f3d"
     ));
-    assert_symmetric_surface_about_z(&construction);
-    let profile = &construction["profile"];
-    assert_eq!(profile["kind"], "sketch_entities");
-    assert_eq!(
-        profile["value"]["entities"].as_array().map(Vec::len),
-        Some(1)
-    );
+    let [pick] = picks(&revolve["profile"]) else {
+        panic!("one profile pick: {revolve}");
+    };
+    assert_eq!(pick["target"]["kind"], "sketch_entity", "{pick}");
 }

@@ -7,16 +7,15 @@ use std::collections::BTreeMap;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::design::ids::SketchId;
+use crate::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use crate::drawings::DrawingId;
-use crate::features::{ConfigurationId, FeatureId, ParameterId};
 use crate::ids::{
     AttributeId, BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, OccurrenceId, PmiId, PointId,
     ProductDefinitionId, RegionId, ShellId, SurfaceId, VertexId,
 };
 use crate::references::InstanceTarget;
 use crate::scalar::FiniteReal;
-use crate::semantic_annotations::SemanticAnnotationId;
-use crate::sketches::SketchId;
 use cadmpeg_core::text::NonBlankString;
 
 /// An entity which owns a source attribute.
@@ -66,8 +65,6 @@ pub enum AttributeTarget {
     Tessellation(crate::tessellation::TessellationId),
     /// Attribute is owned by a PMI annotation.
     Pmi(PmiId),
-    /// Attribute is owned by a semantic annotation.
-    SemanticAnnotation(SemanticAnnotationId),
     /// Attribute is owned by a drawing record.
     Drawing(DrawingId),
     /// A configuration's own value of the like-named attribute of its
@@ -201,13 +198,6 @@ pub struct SourceAttribute {
     /// source-defined and vary per attribute name. `None` where the source
     /// states no value at that position.
     pub values: Vec<Option<AttributeValue>>,
-    /// The native record this attribute was projected from.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_native_ref"
-    )]
-    pub native_ref: Option<String>,
 }
 
 #[cfg(test)]
@@ -225,13 +215,13 @@ mod tests {
     #[test]
     fn a_configuration_target_and_a_parameter_value_are_adjacently_tagged() {
         let target = AttributeTarget::Configuration(
-            crate::features::ConfigurationId::mint("test:design:configuration#large").unwrap(),
+            crate::design::ids::ConfigurationId::mint("test:design:configuration#large").unwrap(),
         );
         let wire = cadmpeg_core::json!({"kind": "configuration", "value": "test:design:configuration#large"});
         assert_eq!(json::to_value(&target).unwrap(), wire);
         assert_eq!(json::from_value::<AttributeTarget>(wire).unwrap(), target);
         let value = super::AttributeValue::Parameter(
-            crate::features::ParameterId::mint("test:design:parameter#mass").unwrap(),
+            crate::design::ids::ParameterId::mint("test:design:parameter#mass").unwrap(),
         );
         let wire =
             cadmpeg_core::json!({"kind": "parameter", "value": "test:design:parameter#mass"});
@@ -250,16 +240,16 @@ mod tests {
         ir.model.attributes.push(super::SourceAttribute {
             id: crate::ids::AttributeId::mint("test:model:attribute#part-number").unwrap(),
             target: AttributeTarget::Configuration(
-                crate::features::ConfigurationId::mint("test:design:configuration#large").unwrap(),
+                crate::design::ids::ConfigurationId::mint("test:design:configuration#large")
+                    .unwrap(),
             )
             .into(),
             name: "Part Number".into(),
             values: vec![Some(super::AttributeValue::Parameter(
-                crate::features::ParameterId::mint("test:design:parameter#mass").unwrap(),
+                crate::design::ids::ParameterId::mint("test:design:parameter#mass").unwrap(),
             ))],
-            native_ref: None,
         });
-        let report = crate::validate::validate_neutral(&ir, Vec::new()).unwrap();
+        let report = crate::validate::validate_neutral(&ir).unwrap();
         let missing = report
             .findings
             .iter()
@@ -284,6 +274,5 @@ mod wire_forms;
 
 // Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_object, String, "object");
-cadmpeg_core::named_optional_field!(deserialize_native_ref, String, "native_ref");
 
 mod identity_rewrite;

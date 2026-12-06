@@ -3,8 +3,6 @@
 
 #![allow(clippy::default_trait_access)]
 
-use cadmpeg_test_support::edit;
-
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -37,13 +35,13 @@ pub(super) fn edgeless_doc() -> CadIr {
     let mut ir = CadIr::empty();
     ir.geometry.points.push(Point::new(
         PointId::mint("test:model:point#p0").expect("identity grammar"),
-        cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+        cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
             .expect("a finite position is a point"),
         None,
     ));
     ir.geometry.points.push(Point::new(
         PointId::mint("test:model:point#p1").expect("identity grammar"),
-        cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
+        cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
             .expect("a finite position is a point"),
         None,
     ));
@@ -51,13 +49,11 @@ pub(super) fn edgeless_doc() -> CadIr {
         id: VertexId::mint("test:model:vertex#v0").expect("identity grammar"),
         point: PointId::mint("test:model:point#p0").expect("identity grammar"),
         tolerance: None,
-        native_ref: None,
     });
     ir.geometry.vertices.push(Vertex {
         id: VertexId::mint("test:model:vertex#v1").expect("identity grammar"),
         point: PointId::mint("test:model:point#p1").expect("identity grammar"),
         tolerance: None,
-        native_ref: None,
     });
     ir.geometry.edges.push(Edge {
         id: EdgeId::mint("test:model:edge#e0").expect("identity grammar"),
@@ -67,7 +63,6 @@ pub(super) fn edgeless_doc() -> CadIr {
             VertexId::mint("test:model:vertex#v1").expect("identity grammar"),
         )),
         tolerance: None,
-        native_ref: None,
     });
     ir.geometry.surfaces.push(Surface {
         id: SurfaceId::mint("test:model:surface#s0").expect("identity grammar"),
@@ -80,7 +75,6 @@ pub(super) fn edgeless_doc() -> CadIr {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.coedges.push(Coedge {
         id: CoedgeId::mint("test:model:coedge#ce0").expect("identity grammar"),
@@ -90,7 +84,6 @@ pub(super) fn edgeless_doc() -> CadIr {
         sense: Sense::Forward,
         pcurves: Vec::new(),
         use_curve: None,
-        native_ref: None,
     });
     ir.geometry.loops.push(Loop {
         id: LoopId::mint("test:model:loop#lp0").expect("identity grammar"),
@@ -102,7 +95,6 @@ pub(super) fn edgeless_doc() -> CadIr {
             )
             .expect("valid loop ring"),
         ),
-        native_ref: None,
     });
     ir.geometry.faces.push(Face {
         id: FaceId::mint("test:model:face#f0").expect("identity grammar"),
@@ -116,7 +108,6 @@ pub(super) fn edgeless_doc() -> CadIr {
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     });
     ir.geometry.shells.push(Shell::new(
         ShellId::mint("test:model:shell#sh0").expect("identity grammar"),
@@ -134,7 +125,6 @@ pub(super) fn edgeless_doc() -> CadIr {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
     ir
@@ -157,36 +147,11 @@ fn writer_reports_unhandled_neutral_arenas_and_product_metadata() {
         )
         .expect("valid asset"),
     );
-    ir.model
-        .semantic_annotations
-        .push(cadmpeg_ir::semantic_annotations::SemanticAnnotation {
-            text: vec!["inspection note".into()],
-            references: std::collections::BTreeMap::new(),
-            value: None,
-            format: None,
-            position: None,
-            parameters: std::collections::BTreeMap::new(),
-            assets: Vec::new(),
-            ..cadmpeg_ir::semantic_annotations::SemanticAnnotation::new(
-                cadmpeg_ir::semantic_annotations::SemanticAnnotationId::mint(
-                    "test:model:semantic#note",
-                )
-                .expect("identity grammar"),
-                "test:source:object#note"
-                    .try_into()
-                    .expect("identity grammar"),
-                cadmpeg_ir::semantic_annotations::SemanticAnnotationKind::Text,
-                Some("TextNote".into()),
-                Some("native-note".into()),
-            )
-        });
     let mut bom_properties = std::collections::BTreeMap::new();
     bom_properties.insert(cadmpeg_core::nonblank_literal!("stock_code"), "A-1".into());
     ir.model
         .product_definitions
         .push(cadmpeg_ir::products::ProductDefinition {
-            sketches: Vec::default(),
-
             id: "test:model:product#group"
                 .try_into()
                 .expect("valid identity"),
@@ -221,10 +186,6 @@ fn writer_reports_unhandled_neutral_arenas_and_product_metadata() {
     assert!(report.losses.iter().any(|loss| {
         loss.code == StepLossCode::DocumentAssetOmitted.kind()
             && loss.message.contains("1 document asset")
-    }));
-    assert!(report.losses.iter().any(|loss| {
-        loss.code == StepLossCode::SemanticAnnotationOmitted.kind()
-            && loss.message.contains("1 semantic annotation")
     }));
     assert!(report.losses.iter().any(|loss| {
         loss.code == StepLossCode::ProductNonPartKind.kind()
@@ -692,7 +653,6 @@ fn writer_reports_appearance_without_base_color() {
         base_color: None,
         properties: std::collections::BTreeMap::default(),
         textures: Vec::new(),
-        native_ref: None,
     });
     ir.model.appearance_bindings.push(AppearanceBinding {
         id: binding.try_into().expect("valid identity"),
@@ -759,7 +719,6 @@ fn duplicate_target_style_ir(body_target: bool, reverse: bool, same_color: bool)
             base_color: Some(color),
             properties: std::collections::BTreeMap::new(),
             textures: Vec::new(),
-            native_ref: None,
         });
     }
     let mut bindings = vec![
@@ -1082,7 +1041,6 @@ fn unsupported_standalone_curve_is_reported_and_strict_export_rejects() {
             cache: None,
         },
         source_object: None,
-        native_ref: None,
     });
 
     let report = write_step(
@@ -1172,7 +1130,6 @@ fn ap203e1_reports_hidden_appearance_visibility_loss() {
         ),
         properties: std::collections::BTreeMap::new(),
         textures: Vec::new(),
-        native_ref: None,
     });
     ir.model.appearance_bindings.push(AppearanceBinding {
         id: "test:model:appearance-binding#hidden-face"
@@ -1234,6 +1191,7 @@ fn ap203e1_reports_hidden_presentation_layer_visibility_loss() {
 
 #[test]
 fn step_writer_rejects_unknown_datum_reference_modifiers() {
+    use cadmpeg_ir::pmi::modifiers::DatumModifier;
     use cadmpeg_ir::pmi::PmiDefinition;
 
     let mut ir = StepCodec::default()
@@ -1255,15 +1213,9 @@ fn step_writer_rejects_unknown_datum_reference_modifiers() {
     let PmiDefinition::DatumSystem { references } = &mut system.definition else {
         unreachable!()
     };
-    let mut edited = references.as_slice().to_vec();
-    edited[0].modifiers.push("unknown_modifier".into());
-    {
-        let replacement = edited;
-        edit::replace(references, |_| {
-            cadmpeg_ir::pmi::DatumReferences::try_from(replacement)
-        })
-    }
-    .expect("unchanged datum compartments");
+    references[0].modifiers.push(DatumModifier::Native(
+        crate::pmi_words::native("unknown_modifier").expect("a name"),
+    ));
 
     let mut output = Vec::new();
     let report = write_step(
@@ -1273,9 +1225,10 @@ fn step_writer_rejects_unknown_datum_reference_modifiers() {
         &StepWriteOptions::default(),
     )
     .expect("report-mode STEP write");
-    assert!(report.losses.iter().any(|loss| loss.code
-        == StepLossCode::PmiAnnotationNotWritten.kind()
-        || loss.code == StepLossCode::SemanticAnnotationOmitted.kind()));
+    assert!(report
+        .losses
+        .iter()
+        .any(|loss| loss.code == StepLossCode::PmiAnnotationNotWritten.kind()));
     assert!(!String::from_utf8_lossy(&output).contains(".UNKNOWN_MODIFIER."));
     assert!(!String::from_utf8_lossy(&output).contains("DATUM_REFERENCE_MODIFIER_WITH_VALUE"));
 }
@@ -1349,7 +1302,6 @@ fn edge_without_curve_is_reported_and_omitted() {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     };
     let _ = curve; // silence unused import path
     assert!(report
@@ -1399,7 +1351,6 @@ fn subds_tessellations_and_source_associations_are_reported_as_losses() {
             scheme: cadmpeg_ir::SubdScheme::CatmullClark,
             source_object: Some(source_object.clone()),
             cage: cadmpeg_ir::subd::SubdCage::default(),
-            native_ref: None,
         },
         cadmpeg_ir::ids::BodyId::mint("test:step:body#cage").expect("identity grammar"),
         cadmpeg_ir::ids::RegionId::mint("test:step:region#cage").expect("identity grammar"),
@@ -1571,7 +1522,6 @@ fn procedural_surface_outside_the_writable_set_is_reported_not_panicked() {
             cache: None,
         },
         source_object: None,
-        native_ref: None,
     });
     ir.geometry
         .procedural_surfaces
@@ -1615,7 +1565,6 @@ fn procedural_curve_outside_the_writable_set_is_reported_not_panicked() {
             cache: None,
         },
         source_object: None,
-        native_ref: None,
     });
     ir.geometry
         .procedural_curves

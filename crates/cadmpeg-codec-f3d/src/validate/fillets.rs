@@ -56,7 +56,7 @@ pub(super) fn validate_fillet_radius_groups<'a>(
                             && parameter
                                 .unit()
                                 .map(|field| field.value.as_str())
-                                .is_some_and(design::feature_project::design_length_unit)
+                                .is_some_and(design::parameters::design_length_unit)
                             && parameter.evaluated_value().get() > 0.0
                     })
                 }
@@ -68,7 +68,7 @@ pub(super) fn validate_fillet_radius_groups<'a>(
                             && parameter
                                 .unit()
                                 .map(|field| field.value.as_str())
-                                .is_some_and(design::feature_project::design_length_unit)
+                                .is_some_and(design::parameters::design_length_unit)
                             && parameter.evaluated_value().get() > 0.0
                     },
                 ),
@@ -86,7 +86,7 @@ pub(super) fn validate_fillet_radius_groups<'a>(
                             && parameter
                                 .unit()
                                 .map(|field| field.value.as_str())
-                                .is_some_and(design::feature_project::design_length_unit)
+                                .is_some_and(design::parameters::design_length_unit)
                             && parameter.evaluated_value().get() > 0.0
                     })
                 }),
@@ -102,7 +102,7 @@ pub(super) fn validate_fillet_radius_groups<'a>(
                                     && parameter
                                         .unit()
                                         .map(|field| field.value.as_str())
-                                        .is_some_and(design::feature_project::design_length_unit)
+                                        .is_some_and(design::parameters::design_length_unit)
                                     && parameter.evaluated_value().get() >= 0.0
                             })
                             .map(|parameter| parameter.evaluated_value().get())
@@ -540,20 +540,7 @@ pub(super) fn validate_fillet_operand_groups<'a>(
                 design::decode::operands::fillets::fixed_fillet_assignment_is_unresolved(
                     scope,
                     &native.design_construction_operand_groups,
-                ) && ctx
-                    .ir
-                    .model
-                    .features
-                    .iter()
-                    .filter(|feature| feature.native_ref.as_deref() == Some(scope.id.as_str()))
-                    .all(|feature| {
-                        matches!(
-                            feature.evaluation.definition(),
-                            cadmpeg_ir::features::FeatureDefinition::Operation(
-                                cadmpeg_ir::features::FeatureOperation::Native { .. }
-                            )
-                        )
-                    })
+                )
             });
         let retained_set_list = scope.is_some_and(|scope| {
             design::decode::operands::fillets::fillet_set_list_is_unadmitted(
@@ -561,20 +548,7 @@ pub(super) fn validate_fillet_operand_groups<'a>(
                 &native.design_construction_operand_groups,
                 &native.design_fillet_radius_groups,
                 &native.design_parameter_owners,
-            ) && ctx
-                .ir
-                .model
-                .features
-                .iter()
-                .filter(|feature| feature.native_ref.as_deref() == Some(scope.id.as_str()))
-                .all(|feature| {
-                    matches!(
-                        feature.evaluation.definition(),
-                        cadmpeg_ir::features::FeatureDefinition::Operation(
-                            cadmpeg_ir::features::FeatureOperation::Native { .. }
-                        )
-                    )
-                })
+            )
         });
         // DR-321: a sole face-role group with no owner and no fixed lane.
         let no_stored_radius = !has_parameter_owner

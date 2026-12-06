@@ -391,7 +391,6 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                         .map_err(cadmpeg_core::CodecError::malformed)?,
                     )),
                     source_object: None,
-                    native_ref: None,
                 },
             )?;
         }
@@ -420,14 +419,13 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                         extrusion_id!(PointId, "point:{}:{}:{}", profile_index, index, &side_key);
                     let vertex_id =
                         extrusion_id!(VertexId, "vertex:{}:{}:{}", profile_index, index, &side_key);
-                    let finite_position =
-                        cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
-                            position[0] + offset * transform.normal()[0],
-                            position[1] + offset * transform.normal()[1],
-                            position[2] + offset * transform.normal()[2],
-                        ))
-                        .ok_or(Point::NON_FINITE_POSITION)
-                        .map_err(cadmpeg_core::CodecError::malformed)?;
+                    let finite_position = cadmpeg_ir::units::FinitePoint3::new(Point3::new(
+                        position[0] + offset * transform.normal()[0],
+                        position[1] + offset * transform.normal()[1],
+                        position[2] + offset * transform.normal()[2],
+                    ))
+                    .ok_or(Point::NON_FINITE_POSITION)
+                    .map_err(cadmpeg_core::CodecError::malformed)?;
                     ctx.charge_entities(1, "admit Creo model points")?;
                     source_carriers
                         .admit_point(ir, Point::new(copy_id!(point_id), finite_position, None))?;
@@ -438,7 +436,6 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                             id: copy_id!(vertex_id),
                             point: point_id,
                             tolerance: None,
-                            native_ref: None,
                         },
                     )?;
                     arena.push(vertex_id);
@@ -545,7 +542,6 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                             id: copy_id!(curve_id),
                             geometry: curve,
                             source_object: None,
-                            native_ref: None,
                         },
                     )?;
                     let param_range = match geometry {
@@ -589,7 +585,6 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                                 copy_id!(vertices[next]),
                             )),
                             tolerance: None,
-                            native_ref: None,
                         },
                     )?;
                     arena.push(edge_id);
@@ -616,7 +611,6 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                             .map_err(cadmpeg_core::CodecError::malformed)?,
                         )),
                         source_object: None,
-                        native_ref: None,
                     },
                 )?;
                 ctx.charge_entities(1, "admit Creo model edges")?;
@@ -635,7 +629,6 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                             copy_id!(top_vertices[index]),
                         )),
                         tolerance: None,
-                        native_ref: None,
                     },
                 )?;
                 vertical_edges.push(edge_id);
@@ -659,7 +652,6 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                     )
                     .map_err(cadmpeg_core::CodecError::malformed)?,
                 ),
-                native_ref: None,
             });
             ctx.charge_entities(1, "admit Creo model loops")?;
             ir.geometry.loops.push(IrLoop {
@@ -672,7 +664,6 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                     )
                     .map_err(cadmpeg_core::CodecError::malformed)?,
                 ),
-                native_ref: None,
             });
             let caps = &cap_pcurves[profile_index];
             for ring_index in 0..count {
@@ -713,7 +704,6 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                             parameter_range: None,
                         }],
                         use_curve: None,
-                        native_ref: None,
                     },
                 )?;
                 let id = copy_id!(top_coedges[ring_index]);
@@ -747,7 +737,6 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                             parameter_range: None,
                         }],
                         use_curve: None,
-                        native_ref: None,
                     },
                 )?;
             }
@@ -795,7 +784,6 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                         id: copy_id!(surface_id),
                         geometry: surface_geometry,
                         source_object: None,
-                        native_ref: None,
                     },
                 )?;
                 let face_id = extrusion_id!(FaceId, "face:{}:side:{}", profile_index, index);
@@ -827,7 +815,6 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                         )
                         .map_err(cadmpeg_core::CodecError::malformed)?,
                     ),
-                    native_ref: None,
                 });
                 let edge_uses: [(EdgeId, Sense); 4] = [
                     (copy_id!(bottom_edges[index]), Sense::Forward),
@@ -897,7 +884,6 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                                 parameter_range: None,
                             }],
                             use_curve: None,
-                            native_ref: None,
                         },
                     )?;
                 }
@@ -917,7 +903,6 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                         name: None,
                         color: None,
                         tolerance: None,
-                        native_ref: None,
                     },
                 )?;
             }
@@ -938,7 +923,6 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                 name: None,
                 color: None,
                 tolerance: None,
-                native_ref: None,
             },
         )?;
         ctx.charge_entities(1, "admit Creo model faces")?;
@@ -957,7 +941,6 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                 name: None,
                 color: None,
                 tolerance: None,
-                native_ref: None,
             },
         )?;
         ctx.charge_entities(1, "admit Creo model shells")?;
@@ -978,7 +961,6 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                 name: None,
                 color: None,
                 visible: None,
-                native_ref: None,
                 unstated: None,
             },
         )?;

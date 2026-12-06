@@ -2330,7 +2330,6 @@
           "appearance": "usd:stage:appearance#/Looks/Box_face_1_material",
           "channels": {},
           "id": "usd:stage:subset-binding#/Occurrence:/Occurrence/Brep/Box_face_1_material%230",
-          "source_entity_id": "/Looks/Box_face_1_material",
           "target": {
             "entity": {
               "kind": "face",
@@ -2342,7 +2341,6 @@
           "appearance": "usd:stage:appearance#/Looks/Box_face_1_material",
           "channels": {},
           "id": "usd:stage:subset-binding#/Occurrence:/Occurrence/Brep/Box_face_1_material%231",
-          "source_entity_id": "/Looks/Box_face_1_material",
           "target": {
             "entity": {
               "kind": "face",
@@ -2354,7 +2352,6 @@
           "appearance": "usd:stage:appearance#/Looks/Box_face_1_material",
           "channels": {},
           "id": "usd:stage:subset-binding#/Occurrence:/Occurrence/Brep/Box_face_1_material%232",
-          "source_entity_id": "/Looks/Box_face_1_material",
           "target": {
             "entity": {
               "kind": "face",
@@ -2366,7 +2363,6 @@
           "appearance": "usd:stage:appearance#/Looks/Box_face_1_material",
           "channels": {},
           "id": "usd:stage:subset-binding#/Occurrence:/Occurrence/Brep/Box_face_1_material%233",
-          "source_entity_id": "/Looks/Box_face_1_material",
           "target": {
             "entity": {
               "kind": "face",
@@ -2378,7 +2374,6 @@
           "appearance": "usd:stage:appearance#/Looks/Box_face_1_material",
           "channels": {},
           "id": "usd:stage:subset-binding#/Occurrence:/Occurrence/Brep/Box_face_1_material%234",
-          "source_entity_id": "/Looks/Box_face_1_material",
           "target": {
             "entity": {
               "kind": "face",
@@ -2390,7 +2385,6 @@
           "appearance": "usd:stage:appearance#/Looks/Box_face_1_material",
           "channels": {},
           "id": "usd:stage:subset-binding#/Occurrence:/Occurrence/Brep/Box_face_1_material%235",
-          "source_entity_id": "/Looks/Box_face_1_material",
           "target": {
             "entity": {
               "kind": "face",
@@ -2432,7 +2426,6 @@
         {
           "id": "usd:stage:occurrence#/Occurrence",
           "name": "Occurrence",
-          "native_ref": "/Occurrence",
           "overrides": [],
           "prototype": "usd:stage:definition#/Occurrence",
           "transform": [
@@ -2471,7 +2464,6 @@
           "id": "usd:stage:definition#/Occurrence",
           "instance_bodies": [],
           "kind": "group",
-          "native_ref": "/Occurrence",
           "occurrences": [],
           "source_name": "Occurrence",
           "storage": {
@@ -2493,7 +2485,6 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": [
         {

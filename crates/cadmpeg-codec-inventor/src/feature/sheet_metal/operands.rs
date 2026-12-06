@@ -540,10 +540,3 @@ pub(crate) fn selection_sources<'a>(
     }
     (!sources.is_empty()).then_some(sources)
 }
-
-pub(crate) fn selection_count<'a>(
-    source: &PmDcFeature,
-    property: impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
-) -> Option<usize> {
-    Some(selection_sources(source, property)?.len())
-}

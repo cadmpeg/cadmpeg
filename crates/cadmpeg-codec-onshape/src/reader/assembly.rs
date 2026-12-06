@@ -9,8 +9,7 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{
-    AssemblyJoint, ExternalDocument, JointConnector, JointOperand, Occurrence, ProductDefinition,
-    ProductDefinitionKind, Storage,
+    ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
 };
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::unknown::part::Cause;
@@ -18,7 +17,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod index;
-mod mates;
+pub(in crate::reader) mod mates;
 
 const ASSEMBLY_DEPTH: usize = 64;
 
@@ -42,6 +41,21 @@ fn split_rows<'v>(row: &'v Value, field: &str) -> Rows<'v> {
 const MATE_NOTES_PER_LEVEL: usize = 16;
 const MATE_NOTE_LIMIT: usize = 256;
 
+/// The root element of an assembly bundle: `root_element`, or the first
+/// assembly element where the manifest names none.
+pub(super) fn root_element<'v>(manifest: &'v Value, elements: &'v [Value]) -> Option<&'v str> {
+    match manifest.get("root_element") {
+        None | Some(Value::Null) => elements
+            .iter()
+            .find(|element| element.get("type").and_then(Value::as_str) == Some("ASSEMBLY"))
+            .and_then(|element| element.get("id"))
+            .and_then(Value::as_str),
+        Some(Value::String(eid)) => Some(eid.as_str()),
+        Some(Value::Object(root)) => root.get("id").and_then(Value::as_str),
+        Some(_) => None,
+    }
+}
+
 pub(super) fn read<'a>(
     ctx: &DecodeContext<'a>,
     root: View<'a>,
@@ -61,16 +75,7 @@ pub(super) fn read<'a>(
             declared.entry(eid).or_insert(position);
         }
     }
-    let root_id = match manifest.get("root_element") {
-        None | Some(Value::Null) => elements
-            .iter()
-            .find(|element| element.get("type").and_then(Value::as_str) == Some("ASSEMBLY"))
-            .and_then(|element| element.get("id"))
-            .and_then(Value::as_str),
-        Some(Value::String(eid)) => Some(eid.as_str()),
-        Some(Value::Object(root)) => root.get("id").and_then(Value::as_str),
-        Some(_) => None,
-    };
+    let root_id = root_element(manifest, elements);
     let mut session = Session {
         ctx,
         bundle,
@@ -299,11 +304,6 @@ pub(super) fn read<'a>(
         ctx.charge_entities(1, "Onshape product identity index")?;
         products.insert(product.id.clone(), position);
     }
-    let mut joint_ids = BTreeSet::new();
-    for joint in &model.ir.model.assembly_joints {
-        ctx.charge_entities(1, "Onshape joint identity index")?;
-        joint_ids.insert(joint.id.clone());
-    }
     let mut structure = Structure {
         ctx,
         report,
@@ -318,8 +318,9 @@ pub(super) fn read<'a>(
         placements: BTreeMap::new(),
         given_up: BTreeMap::new(),
         products,
-        joint_ids,
-        joint_paths: BTreeMap::new(),
+        joint_ids: BTreeSet::new(),
+        mates: Vec::new(),
+        grounded: BTreeSet::new(),
         count: 0,
         mate_work: 0,
         mate_notes: 0,
@@ -376,14 +377,14 @@ pub(super) fn read<'a>(
     }
 
     let root = structure_root;
-    let joint_paths = structure.resolved_paths();
+    let mates = structure.resolved_mates();
+    let grounded = structure.grounded.clone();
     release_bound_bodies(&mut model.ir.model.product_definitions, studio_definitions);
     if ctx.depth() < cadmpeg_core::decode::DecodeDepth::Design {
-        if !model.ir.model.assembly_joints.is_empty() {
+        if !mates.is_empty() || !grounded.is_empty() {
             model
                 .body
                 .source_holds(cadmpeg_core::decode::ArenaClass::Design);
-            model.ir.model.assembly_joints.clear();
         }
     } else if let Some(root) = root {
         cadmpeg_ir::design::projection::project_layer(
@@ -391,7 +392,9 @@ pub(super) fn read<'a>(
             "Onshape assembly",
             &mut model.ir,
             &mut report.notes,
-            |ir, _| crate::reader::design::assembly::project(ctx, ir, &root, &joint_paths),
+            |ir, notes| {
+                crate::reader::design::assembly::project(ctx, ir, &root, &mates, &grounded, notes)
+            },
         )?;
     }
     Ok(model)
@@ -534,12 +537,6 @@ struct Placement {
     id: OccurrenceId,
     world: Option<Transform>,
 }
-/// The native paths of a mate: of each connector's occurrence, and of the
-/// sub-assembly that lists it, empty at the root.
-struct NativePaths {
-    connectors: [Vec<String>; 2],
-    listed: Vec<String>,
-}
 struct Structure<'a, 'ctx> {
     ctx: &'a DecodeContext<'ctx>,
     report: &'a mut Report,
@@ -559,9 +556,8 @@ struct Structure<'a, 'ctx> {
     given_up: BTreeMap<Vec<String>, String>,
     products: BTreeMap<ProductDefinitionId, usize>,
     joint_ids: BTreeSet<cadmpeg_ir::products::JointId>,
-    /// The native path from the root of each connector of each mate, and of
-    /// the sub-assembly that lists the mate.
-    joint_paths: BTreeMap<cadmpeg_ir::products::JointId, NativePaths>,
+    mates: Vec<mates::Mate>,
+    grounded: BTreeSet<OccurrenceId>,
     count: usize,
     mate_work: usize,
     mate_notes: usize,
@@ -569,11 +565,54 @@ struct Structure<'a, 'ctx> {
     mate_exhausted: bool,
 }
 impl Structure<'_, '_> {
-    /// The occurrence path of each mate whose native paths every placement
-    /// resolves.
-    fn resolved_paths(&self) -> crate::reader::design::assembly::JointPaths {
-        let steps = |path: &[String]| {
-            (1..=path.len())
+    /// Each mate whose native paths every placement resolves, with those
+    /// paths as occurrence ids of the definition that lists the mate.
+    fn resolved_mates(&mut self) -> Vec<crate::reader::design::assembly::StatedMate> {
+        let mates = std::mem::take(&mut self.mates);
+        let mut stated = Vec::with_capacity(mates.len());
+        for mate in mates {
+            match self.mate_paths(&mate) {
+                Some((connectors, component)) => {
+                    stated.push(crate::reader::design::assembly::StatedMate {
+                        mate,
+                        connectors,
+                        component,
+                    });
+                }
+                None => self.report.push_coded(
+                    mate.id.as_str(),
+                    OnshapeLossCode::MateUnsupported,
+                    "mate occurrence path is unresolved",
+                ),
+            }
+        }
+        stated
+    }
+
+    /// The occurrence paths of the connectors of `mate`, and the definition
+    /// that lists it where that is not the root.
+    fn mate_paths(
+        &self,
+        mate: &mates::Mate,
+    ) -> Option<([Vec<OccurrenceId>; 2], Option<ProductDefinitionId>)> {
+        let component = if mate.listed.is_empty() {
+            None
+        } else {
+            let placed = self.placements.get(&mate.listed)?;
+            Some(
+                self.model
+                    .ir
+                    .model
+                    .occurrences
+                    .iter()
+                    .find(|occurrence| occurrence.id == placed.id)?
+                    .prototype
+                    .clone(),
+            )
+        };
+        // A path starts at the definition that lists the mate.
+        let local = |path: &[String]| {
+            (mate.listed.len() + 1..=path.len())
                 .map(|level| {
                     self.placements
                         .get(&path[..level])
@@ -581,39 +620,8 @@ impl Structure<'_, '_> {
                 })
                 .collect::<Option<Vec<_>>>()
         };
-        self.joint_paths
-            .iter()
-            .filter_map(|(joint, paths)| {
-                let component = if paths.listed.is_empty() {
-                    None
-                } else {
-                    let placed = self.placements.get(&paths.listed)?;
-                    Some(
-                        self.model
-                            .ir
-                            .model
-                            .occurrences
-                            .iter()
-                            .find(|occurrence| occurrence.id == placed.id)?
-                            .prototype
-                            .clone(),
-                    )
-                };
-                // A path starts at the definition that lists the mate.
-                let local = |path: &[String]| {
-                    let steps = steps(path)?;
-                    steps.get(paths.listed.len()..).map(<[_]>::to_vec)
-                };
-                let [first, second] = &paths.connectors;
-                Some((
-                    joint.clone(),
-                    crate::reader::design::assembly::Paths {
-                        connectors: [local(first)?, local(second)?],
-                        component,
-                    },
-                ))
-            })
-            .collect()
+        let [first, second] = &mate.native_paths;
+        Some(([local(first)?, local(second)?], component))
     }
 }
 fn element_id(eid: &str) -> bool {
@@ -933,20 +941,7 @@ impl Structure<'_, '_> {
             .and_then(Value::as_bool)
             == Some(true)
         {
-            let mut grounded = AssemblyJoint::grounded(
-                id("joint", &format!("fixed:{}", key(&path)))
-                    .try_into()
-                    .map_err(|e| Error::Decode(format!("{e}")))?,
-                JointConnector {
-                    operand: JointOperand::occurrence(oid.clone(), native, Vec::new()),
-                    frame: Transform::identity(),
-                    detached: false,
-                },
-                None,
-            );
-            grounded.suppressed = placed.suppressed == Some(true);
-            self.joint_ids.insert(grounded.id.clone());
-            self.model.ir.model.assembly_joints.push(grounded);
+            self.grounded.insert(oid.clone());
         }
         self.model.ir.model.occurrences.push(placed);
         self.placements.insert(
@@ -1021,15 +1016,26 @@ impl Structure<'_, '_> {
                     index::description(instance)
                 ),
             );
-            if !local_document {
-                product.storage = Storage::External(
-                    ExternalDocument::document_id(instance["documentId"].as_str().unwrap_or(""))
-                        .with_object(eid),
-                );
+            product.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+            if !local_document || !pinned {
+                product.storage = Storage::External(self.external(instance));
             }
         }
         self.insert_product(product);
         Ok(pid)
+    }
+
+    /// The document, microversion and element that an instance of a target
+    /// outside the pinned bundle names.
+    fn external(&self, instance: &Value) -> ExternalDocument {
+        let (document, element) = self.index.studio_key(instance);
+        ExternalDocument {
+            version: self
+                .index
+                .microversion(instance)
+                .and_then(cadmpeg_core::text::NonBlankString::new),
+            ..ExternalDocument::document_id(document).with_object(element)
+        }
     }
 
     fn unresolved(
@@ -1038,18 +1044,19 @@ impl Structure<'_, '_> {
         path: &[String],
     ) -> Result<ProductDefinitionId, Error> {
         let pid = product_id(&format!("unresolved:{}", key(path)))?;
-        let document = instance
-            .get("documentId")
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        let element = instance
-            .get("elementId")
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        self.insert_product(ProductDefinition::new(
-            pid.clone(),
-            Storage::External(ExternalDocument::document_id(document).with_object(element)),
-        ));
+        let local = self.index.local_document(instance)
+            && self
+                .index
+                .microversion(instance)
+                .is_none_or(|version| version == self.microversion);
+        let storage = if local {
+            Storage::Embedded
+        } else {
+            Storage::External(self.external(instance))
+        };
+        let mut product = ProductDefinition::new(pid.clone(), storage);
+        product.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+        self.insert_product(product);
         self.report.push_coded(
             &key(path),
             OnshapeLossCode::AssemblyReferenceUnresolved,

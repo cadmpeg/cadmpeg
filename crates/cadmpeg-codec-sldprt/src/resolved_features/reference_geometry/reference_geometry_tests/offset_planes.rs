@@ -2,10 +2,11 @@ use super::super::{
     classed_offset_plane_sources, legacy_offset_plane_face_alias, offset_plane_reference_source,
     select_reference_plane_frame_source, structured_offset_plane_sources,
 };
+use crate::classification::PrincipalPlane;
 use crate::records::{Feature, FeatureInputLane, FeatureInputName, FeatureSource, ObjectId};
 use crate::resolved_features::curves::{sketch_plane_frames, SketchPlaneUAxisSource};
 use crate::resolved_features::datums::{Datums, Plane};
-use cadmpeg_ir::features::{FeatureDefinition, FeatureId, FeatureOperation, PrincipalPlane};
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
 use std::collections::{BTreeMap, HashSet};
@@ -182,7 +183,8 @@ fn frame_only_offset_plane_reference_does_not_use_feature_order() {
 fn top_offset_plane_frame(
     stored: Option<(&str, &str)>,
 ) -> Option<crate::resolved_features::curves::SketchPlaneFrame> {
-    use cadmpeg_ir::features::Feature as NeutralFeature;
+    use crate::design_read::nodes::{Node, Plane as NodePlane, PlaneReference, Role};
+    use crate::history::literals::parse_vector3;
 
     let native = |id: &str, source: &str| Feature {
         id: id.into(),
@@ -201,50 +203,34 @@ fn top_offset_plane_frame(
         text: None,
         content: Vec::new(),
     };
-    let neutral = |id: &str, native_ref: &str, definition| NeutralFeature {
-        product_definition: None,
-        id: FeatureId::mint(id).expect("identity grammar"),
-        ordinal: 0,
+    let plane_id = FeatureId::mint("synthetic:test:id#plane").expect("identity grammar");
+    let node = |id, native_ref: &str, role| Node {
+        id,
         name: None,
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::new(
-            definition,
-            cadmpeg_ir::features::selections::DistinctMembers::try_from(Vec::new()).unwrap(),
-        ),
-        native_ref: Some(native_ref.into()),
+        suppressed: false,
+        native_ref: native_ref.into(),
+        role,
+        component: None,
+        references: Vec::new(),
+        repeats: None,
     };
-    let mut offset = neutral(
-        "synthetic:test:id#offset",
-        "offset-native",
-        FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-            reference: Some(cadmpeg_ir::features::datums::DatumPlaneReference::Feature {
-                feature: FeatureId::mint("synthetic:test:id#plane").expect("identity grammar"),
-            }),
-            distance: Length::new(3.0).unwrap(),
-        }),
-    );
-    if let Some((normal, u_axis)) = stored {
-        offset
-            .source_properties
-            .insert(cadmpeg_core::nonblank_literal!("Normal"), normal.into());
-        offset
-            .source_properties
-            .insert(cadmpeg_core::nonblank_literal!("UAxis"), u_axis.into());
-    }
     let features = vec![
-        neutral(
-            "synthetic:test:id#plane",
+        node(
+            plane_id.clone(),
             "plane-native",
-            FeatureDefinition::Operation(FeatureOperation::DatumPrincipalPlane {
-                plane: PrincipalPlane::Top,
+            Role::Plane(NodePlane::Principal(PrincipalPlane::Top)),
+        ),
+        node(
+            FeatureId::mint("synthetic:test:id#offset").expect("identity grammar"),
+            "offset-native",
+            Role::Plane(NodePlane::Offset {
+                reference: Some(PlaneReference::Feature(plane_id)),
+                distance: Length::new(3.0).unwrap(),
+                stored: stored.and_then(|(normal, u_axis)| {
+                    Some((parse_vector3(normal)?, parse_vector3(u_axis)?))
+                }),
             }),
         ),
-        offset,
     ];
     let history = crate::records::FeatureHistory {
         id: "history".into(),

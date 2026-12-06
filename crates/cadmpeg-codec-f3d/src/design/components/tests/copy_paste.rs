@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{
-    carrier, identity_matrix, placed, BTreeMap, DesignComponentOccurrence,
-    DesignComponentOccurrencePlacement, DesignParameterScope, Feature, FeatureDefinition,
-    FeatureId, FeatureOperation, Occurrence, DOCUMENT_ROOT, STREAM,
+    carrier, identity_matrix, placed, DesignComponentOccurrence, DesignParameterScope, Occurrence,
+    DOCUMENT_ROOT, STREAM,
 };
 use crate::records::feature::occurrence_transfer::{
-    DesignOccurrenceTransfer, DesignOccurrenceTransferSource, DesignPasteOwner,
+    DesignOccurrenceTransfer, DesignOccurrenceTransferMode, DesignOccurrenceTransferSource,
+    DesignPasteOwner,
 };
 
-const SOURCE: &str = "00000000-0000-4000-8000-000000000253";
 const COPY: &str = "00000000-0000-4000-8000-000000000345";
 
 fn translated(x: f64) -> [[f64; 4]; 4] {
@@ -24,6 +23,12 @@ fn copy_scope(target: [[f64; 4]; 4]) -> DesignParameterScope {
         crate::records::feature::scope::DesignFeatureKind::CopyPaste,
         348,
     );
+    scope
+        .try_edit(|draft| {
+            draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![346]);
+            draft.layout_fixture_references();
+        })
+        .unwrap();
     scope.occurrence_transfer_intent = Some(
         crate::records::feature::occurrence_transfer::DesignOccurrenceTransferIntent {
             mode: crate::records::feature::occurrence_transfer::DesignOccurrenceTransferMode::Copy,
@@ -51,10 +56,13 @@ fn strict_copy_scope(target: [[f64; 4]; 4]) -> DesignParameterScope {
             component: 159,
         },
         target_transform: target.try_into().unwrap(),
-        target_transform_offset: Some(41288),
+        target_transform_offset: Some(
+            scope.byte_offset() + u64::try_from(crate::layout::copy_paste_prefix::LEN).unwrap(),
+        ),
         source: DesignOccurrenceTransferSource::Copy {
             source_transform: target.try_into().unwrap(),
-            source_transform_offset: 41132,
+            source_transform_offset: scope.byte_offset()
+                + u64::try_from(crate::layout::copy_paste_prefix::SOURCE_TRANSFORM).unwrap(),
         },
     });
     scope
@@ -66,6 +74,12 @@ fn cut_scope(target: [[f64; 4]; 4]) -> DesignParameterScope {
         crate::records::feature::scope::DesignFeatureKind::try_from("CutPaste".to_owned()).unwrap(),
         348,
     );
+    scope
+        .try_edit(|draft| {
+            draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![346]);
+            draft.layout_fixture_references();
+        })
+        .unwrap();
     scope.occurrence_transfer_intent = Some(
         crate::records::feature::occurrence_transfer::DesignOccurrenceTransferIntent {
             mode:
@@ -82,15 +96,6 @@ fn cut_scope(target: [[f64; 4]; 4]) -> DesignParameterScope {
     scope
 }
 
-fn source() -> DesignComponentOccurrence {
-    carrier(
-        253,
-        SOURCE,
-        DesignComponentOccurrencePlacement::Base,
-        DOCUMENT_ROOT,
-    )
-}
-
 fn copy() -> DesignComponentOccurrence {
     carrier(345, COPY, placed(2, translated(6.0)), DOCUMENT_ROOT)
 }
@@ -105,242 +110,129 @@ fn product_occurrence(carrier: &DesignComponentOccurrence) -> Occurrence {
             [0.0, 0.0, 1.0, 0.0],
         ]),
     );
-    occurrence.native_ref = Some(carrier.id.clone());
+    occurrence.native_ref = cadmpeg_ir::native::native_record_id(carrier.id.clone());
     occurrence
 }
 
-fn native() -> FeatureDefinition {
-    FeatureDefinition::Operation(FeatureOperation::Native {
-        kind: "CopyPaste".into(),
-        parameters: BTreeMap::new(),
-    })
-}
-
-fn project(
-    scope: &DesignParameterScope,
-    carriers: &[DesignComponentOccurrence],
-    projected: &[Occurrence],
-) -> (FeatureDefinition, Vec<cadmpeg_ir::report::loss::LossNote>) {
-    let mut definitions = Vec::new();
-    let mut component_definitions_by_record = BTreeMap::new();
-    for carrier in carriers {
-        let Some(stream) = crate::ids::native_stream(&carrier.id) else {
-            continue;
-        };
-        let mut matching = projected
-            .iter()
-            .filter(|occurrence| occurrence.native_ref.as_deref() == Some(carrier.id.as_str()));
-        let (Some(occurrence), None) = (matching.next(), matching.next()) else {
-            continue;
-        };
-        {
-            let definition = &occurrence.prototype;
-            if !definitions
-                .iter()
-                .any(|candidate: &super::super::ProductDefinition| {
-                    candidate.id.as_str() == definition.as_str()
-                })
-            {
-                definitions.push(super::super::component_definition(
-                    definition.clone(),
-                    Vec::new(),
-                ));
-            }
-            component_definitions_by_record.insert(
-                (stream.to_owned(), carrier.component_record_index),
-                definition.clone(),
-            );
-        }
-    }
-    let mut feature = Feature {
-        product_definition: None,
-        id: FeatureId::mint("f3d:model:feature#copy").expect("identity grammar"),
-        ordinal: 3,
-        name: None,
-        suppressed: None,
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::default(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(native()),
-        native_ref: Some(scope.id.clone()),
-    };
-    let losses = super::super::project_copy_paste_transfer_features(
-        std::slice::from_mut(&mut feature),
-        std::slice::from_ref(scope),
-        carriers,
-        projected,
-        &definitions,
-        &component_definitions_by_record,
-    );
-    (feature.evaluation.definition().clone(), losses)
+fn round_trip(scope: &DesignParameterScope) -> DesignParameterScope {
+    let wire = cadmpeg_core::serde_erase::json::to_value(scope).unwrap();
+    cadmpeg_core::serde_erase::json::from_value(wire).unwrap()
 }
 
 #[test]
-fn a_strict_copy_transfer_retains_history_when_its_occurrence_resolves() {
-    let projected = [product_occurrence(&copy())];
-    let (definition, losses) = project(
-        &strict_copy_scope(translated(6.0)),
-        &[source(), copy()],
-        &projected,
-    );
-    let FeatureDefinition::Operation(FeatureOperation::ComponentTransfer {
-        mode,
-        occurrence,
-        component,
-        target_owner,
-        source_transform,
-        target_transform,
-        ..
-    }) = definition
+fn a_strict_copy_transfer_retains_its_source_records_and_placement() {
+    let scope = round_trip(&strict_copy_scope(translated(6.0)));
+    let intent = scope.occurrence_transfer_intent.as_ref().unwrap();
+    let transfer = scope.occurrence_transfer.as_ref().unwrap();
+    assert_eq!(intent.mode, DesignOccurrenceTransferMode::Copy);
+    assert_eq!(intent.occurrence_record_index, Some(345));
+    assert_eq!(intent.component_record_index, Some(159));
+    assert_eq!(transfer.occurrence_record_index, 345);
+    assert_eq!(transfer.component_record_index, 159);
+    assert_eq!(transfer.target_owner.component, 159);
+    let DesignOccurrenceTransferSource::Copy {
+        source_transform, ..
+    } = transfer.source
     else {
-        panic!("a fully joined CopyPaste retains its transfer history");
+        panic!("copy source")
     };
+    assert_eq!(source_transform, transfer.target_transform);
+    assert_eq!(source_transform.rows()[0][3], 6.0);
+    assert_eq!(intent.target_transform.unwrap(), transfer.target_transform);
+}
+
+#[test]
+fn a_strict_copy_with_intent_joins_its_occurrence() {
+    use crate::design::components::paths::LocalOccurrencePaths;
+    use crate::design::components::placed::{read, Sources};
+    let mut scopes = [strict_copy_scope(translated(6.0))];
+    let carriers = [
+        carrier(
+            340,
+            "00000000-0000-4000-8000-000000000340",
+            placed(1, identity_matrix()),
+            DOCUMENT_ROOT,
+        ),
+        copy(),
+    ];
+    let occurrence = product_occurrence(&carriers[1]);
+    let timeline = scopes.iter().map(|scope| scope.id.clone()).collect();
+    let sources = Sources {
+        references: &[],
+        paths: &LocalOccurrencePaths::default(),
+        carriers: &carriers,
+        occurrences: std::slice::from_ref(&occurrence),
+    };
+    read(&mut scopes, &timeline, &sources);
     assert_eq!(
-        mode,
-        cadmpeg_ir::features::tree::ComponentTransferMode::Copy
-    );
-    assert_eq!(occurrence, Some(projected[0].id.clone()));
-    assert!(component.is_some());
-    assert_eq!(component, target_owner);
-    assert_eq!(source_transform, target_transform);
-    assert_eq!(source_transform.unwrap().rows()[0][3], 60.0);
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code,
-        crate::loss::F3dLossCode::FeatureOccurrenceTransferSourceUnresolved.kind()
+        scopes[0].placed_occurrences.as_ref().unwrap().occurrences,
+        [occurrence.id]
     );
 }
 
 #[test]
-fn a_copy_transfer_keeps_decoded_placement_when_occurrence_join_is_missing() {
-    let scope = copy_scope(translated(6.0));
-    let (definition, losses) = project(&scope, &[source()], &[]);
-    let FeatureDefinition::Operation(FeatureOperation::ComponentTransfer {
-        mode,
-        occurrence,
-        source_transform,
-        target_transform,
-        ..
-    }) = definition
-    else {
-        panic!("unresolved CopyPaste must retain its transfer operation");
-    };
-    assert_eq!(
-        mode,
-        cadmpeg_ir::features::tree::ComponentTransferMode::Copy
-    );
-    assert_eq!(occurrence, None);
-    assert_eq!(source_transform, target_transform);
-    assert_eq!(target_transform.unwrap().rows()[0][3], 60.0);
-    let codes = losses
-        .iter()
-        .map(|loss| loss.code.local_code())
-        .collect::<Vec<_>>();
-    assert!(codes.contains(&"feature.occurrence-transfer-occurrence-unresolved"));
-    assert!(codes.contains(&"feature.occurrence-transfer-owner-unresolved"));
-    assert!(codes.contains(&"feature.occurrence-transfer-source-unresolved"));
-    assert!(losses.iter().all(|loss| loss.message.contains(&scope.id)));
+fn a_copy_transfer_keeps_placement_without_a_joined_occurrence() {
+    let scope = round_trip(&copy_scope(translated(6.0)));
+    let intent = scope.occurrence_transfer_intent.as_ref().unwrap();
+    assert_eq!(intent.mode, DesignOccurrenceTransferMode::Copy);
+    assert_eq!(intent.occurrence_record_index, Some(345));
+    assert!(scope.occurrence_transfer.is_none());
+    assert_eq!(intent.source_transform, intent.target_transform);
+    assert_eq!(intent.target_transform.unwrap().rows()[0][3], 6.0);
 }
 
 #[test]
-fn unreadable_copy_placements_emit_the_placement_loss() {
+fn unreadable_copy_placements_stay_absent() {
     let mut scope = copy_scope(translated(6.0));
     let intent = scope.occurrence_transfer_intent.as_mut().unwrap();
     intent.source_transform = None;
     intent.target_transform = None;
-    let projected = [product_occurrence(&copy())];
-    let (definition, losses) = project(&scope, &[source(), copy()], &projected);
-    let FeatureDefinition::Operation(FeatureOperation::ComponentTransfer {
-        source_transform,
-        target_transform,
-        ..
-    }) = definition
-    else {
-        panic!("an unreadable CopyPaste placement keeps its transfer operation");
-    };
-    assert_eq!(source_transform, None);
-    assert_eq!(target_transform, None);
-    assert!(losses.iter().any(|loss| {
-        loss.code.local_code() == "feature.occurrence-transfer-placement-unresolved"
-    }));
-    assert!(losses
-        .iter()
-        .any(|loss| { loss.code.local_code() == "feature.occurrence-transfer-source-unresolved" }));
+    let scope = round_trip(&scope);
+    let intent = scope.occurrence_transfer_intent.unwrap();
+    assert_eq!(intent.source_transform, None);
+    assert_eq!(intent.target_transform, None);
 }
 
 #[test]
-fn a_copy_transfer_uses_the_stream_qualified_projected_occurrence_id() {
+fn a_copy_transfer_keeps_the_stream_that_qualifies_its_occurrence() {
+    let scope = round_trip(&copy_scope(translated(6.0)));
     let primary = copy();
     let mut other_stream = copy();
     other_stream.id = "f3d:Other/BulkStream.dat:design-component-occurrence#345".into();
-    other_stream.component_guid = super::guid("2ad641b3-9ea3-4e5f-a4da-926c3faeccad");
-    let mut projected_primary = product_occurrence(&primary);
-    projected_primary.id =
-        crate::ids::stream_component_occurrence_id(STREAM, &primary.occurrence_guid);
-    let allocated_definition =
-        cadmpeg_ir::ids::ProductDefinitionId::mint("f3d:model:product-definition#allocated")
-            .unwrap();
-    projected_primary.prototype = allocated_definition.clone();
-    let mut projected_other = product_occurrence(&other_stream);
-    projected_other.id = crate::ids::stream_component_occurrence_id(
-        "f3d:Other/BulkStream.dat",
-        &other_stream.occurrence_guid,
-    );
-    assert_ne!(projected_primary.id, projected_other.id);
-    let (definition, _) = project(
-        &copy_scope(translated(6.0)),
-        &[primary.clone(), other_stream.clone()],
-        &[projected_primary.clone(), projected_other],
-    );
-    let FeatureDefinition::Operation(FeatureOperation::ComponentTransfer {
-        occurrence,
-        component,
-        ..
-    }) = definition
-    else {
-        panic!("a partially joined CopyPaste must retain its operation");
-    };
-    assert_eq!(occurrence, Some(projected_primary.id));
-    assert_eq!(component, Some(allocated_definition.clone()));
-    assert_ne!(
-        component,
-        Some(crate::ids::neutral_component_id(&primary.component_guid))
+    let primary_occurrence = product_occurrence(&primary);
+    assert_eq!(
+        crate::ids::native_stream(&scope.id),
+        crate::ids::native_stream(&primary.id)
     );
     assert_ne!(
-        allocated_definition,
-        crate::ids::neutral_component_id(&other_stream.component_guid)
+        crate::ids::native_stream(&scope.id),
+        crate::ids::native_stream(&other_stream.id)
+    );
+    assert_eq!(
+        scope
+            .occurrence_transfer_intent
+            .unwrap()
+            .occurrence_record_index,
+        Some(primary.record_index)
+    );
+    assert_eq!(
+        primary_occurrence
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
+        Some(primary.id.as_str())
     );
 }
 
 #[test]
-fn a_cut_transfer_projects_when_its_source_owner_does_not_resolve() {
-    let projected = [product_occurrence(&copy())];
-    let (definition, losses) = project(&cut_scope(translated(6.0)), &[copy()], &projected);
-    let FeatureDefinition::Operation(FeatureOperation::ComponentTransfer {
-        mode,
-        occurrence,
-        component,
-        source_owner,
-        target_owner,
-        source_transform,
-        target_transform,
-    }) = definition
-    else {
-        panic!("CutPaste must project as a component transfer");
-    };
-    assert_eq!(
-        mode,
-        cadmpeg_ir::features::tree::ComponentTransferMode::Reparent
-    );
-    assert_eq!(occurrence, Some(projected[0].id.clone()));
-    assert!(component.is_some());
-    assert_eq!(source_owner, None);
-    assert_eq!(target_owner, component);
-    assert_eq!(source_transform, None);
-    assert_eq!(target_transform.unwrap().rows()[0][3], 60.0);
-    assert!(losses
-        .iter()
-        .any(|loss| { loss.code.local_code() == "feature.occurrence-transfer-owner-unresolved" }));
+fn a_cut_transfer_retains_its_owner_references_and_target_placement() {
+    let scope = round_trip(&cut_scope(translated(6.0)));
+    let intent = scope.occurrence_transfer_intent.as_ref().unwrap();
+    assert_eq!(intent.mode, DesignOccurrenceTransferMode::Reparent);
+    assert_eq!(intent.occurrence_record_index, Some(345));
+    assert_eq!(intent.component_record_index, Some(159));
+    assert_eq!(intent.source_owner_component_record_index, Some(160));
+    assert_eq!(intent.target_owner_component_record_index, Some(159));
+    assert!(intent.source_transform.is_none());
+    assert_eq!(intent.target_transform.unwrap().rows()[0][3], 6.0);
 }

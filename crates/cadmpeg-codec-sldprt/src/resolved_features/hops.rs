@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The identity hops of the edge-selection vectors of a lane
+//! The identity hops of the reference vectors of a lane
 //! (`docs/formats/sldprt.md` §2.3).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -39,14 +39,16 @@ const CLASSES: [(&str, u32, usize); 10] = [
     ("moThinOffsetSurfIdRep_c", 78, 1),
 ];
 
-/// The hops of each edge-selection vector of `lane`, by the offset of its
-/// marker, each hop as the `FACE_ID_2001` list of the face it names. A vector
-/// that holds a null entry, a wrapping hop, or a hop whose class is not
-/// established is not listed.
+/// The hops of each edge selection of `lane` and the first hop of each surface
+/// selection, by the offset of the vector's marker, each hop as the
+/// `FACE_ID_2001` list of the face it names. The first hop of a face's vector
+/// is the face, and the hops after it are the faces beside it. A null entry, a
+/// wrapping hop and a hop whose class is not established have no list, and the
+/// vector that needs it is not listed.
 ///
 /// `declared` are the identity classes that the lane's `Config-N` declares,
 /// in stream order, and `faces` the `FACE_ID_2001` lists of the part.
-pub(crate) fn edge_hops<'a>(
+pub(crate) fn selection_hops<'a>(
     lane: &'a FeatureInputLane,
     declared: impl Iterator<Item = &'a str>,
     faces: impl Iterator<Item = &'a [u32]>,
@@ -55,13 +57,38 @@ pub(crate) fn edge_hops<'a>(
         return HashMap::new();
     };
     let classes = vectors.classes(declared, faces);
-    lane.edge_selections
-        .iter()
-        .filter_map(|selection| {
-            let marker = usize::try_from(selection.offset).ok()?;
-            Some((selection.offset, vectors.lists(marker, &classes)?))
-        })
-        .collect()
+    let edges = lane.edge_selections.iter().filter_map(|edge| {
+        let marker = usize::try_from(edge.offset).ok()?;
+        Some((edge.offset, vectors.lists(marker, &classes)?))
+    });
+    let faces = lane.surface_selections.iter().filter_map(|face| {
+        let marker = usize::try_from(face.offset).ok()?;
+        vectors.count(marker)?;
+        let (list, _) = vectors.list(entries(marker)?, &classes)?;
+        Some((face.offset, vec![list]))
+    });
+    edges.chain(faces).collect()
+}
+
+/// The `FACE_ID_2001` lists that `values` holds end to end, each of a class
+/// that wraps no other.
+pub(crate) fn face_lists(mut values: &[i64]) -> Option<Vec<&[i64]>> {
+    let mut lists = Vec::new();
+    while let [code, _, _, 0, ..] = values {
+        let (_, _, words) = CLASSES
+            .iter()
+            .find(|(_, class, _)| i64::from(*class) == *code)?;
+        let (list, rest) = values.split_at_checked(words.checked_add(4)?)?;
+        lists.push(list);
+        values = rest;
+    }
+    values.is_empty().then_some(lists)
+}
+
+/// The offset of the vector of each edge and surface selection of `lane`.
+fn offsets(lane: &FeatureInputLane) -> impl Iterator<Item = u64> + '_ {
+    let edges = lane.edge_selections.iter().map(|edge| edge.offset);
+    edges.chain(lane.surface_selections.iter().map(|surface| surface.offset))
 }
 
 /// The class of a hop, as the stream writes it.
@@ -90,8 +117,8 @@ struct Vectors<'a> {
 }
 
 impl<'a> Vectors<'a> {
-    /// `None` where the first hops of the lane's edge-selection vectors give
-    /// `moFR_c` no one tag.
+    /// `None` where the first hops of the lane's vectors give `moFR_c` no one
+    /// tag.
     fn new(lane: &'a FeatureInputLane) -> Option<Self> {
         let declarations = lane
             .classes
@@ -112,11 +139,9 @@ impl<'a> Vectors<'a> {
             declarations,
             record: 0,
         };
-        let records = lane
-            .edge_selections
-            .iter()
-            .filter_map(|selection| {
-                let entry = entries(usize::try_from(selection.offset).ok()?)?;
+        let records = offsets(lane)
+            .filter_map(|offset| {
+                let entry = entries(usize::try_from(offset).ok()?)?;
                 let (_, body) = vectors.opening(entry)?;
                 vectors.u16_at(body.checked_add(body::RECORD_TAG)?)
             })
@@ -296,21 +321,27 @@ impl<'a> Vectors<'a> {
             .collect()
     }
 
+    /// The list of the hop at `at`, and where its own words end.
+    fn list(&self, at: usize, classes: &HashMap<u16, &str>) -> Option<(Vec<u32>, usize)> {
+        let hop = self.hop(at)?;
+        let class = match hop.class {
+            HopClass::Declared(name) => name,
+            HopClass::Tag(tag) => classes.get(&tag)?,
+        };
+        let &(_, code, words) = CLASSES.iter().find(|(name, _, _)| *name == class)?;
+        let mut list = vec![code, hop.producer, hop.timestamp, 0];
+        list.extend(self.words(hop.own, words)?);
+        Some((list, hop.own.checked_add(words.checked_mul(4)?)?))
+    }
+
     /// The hop lists of the vector whose marker is at `marker`.
     fn lists(&self, marker: usize, classes: &HashMap<u16, &str>) -> Option<Vec<Vec<u32>>> {
         let mut at = entries(marker)?;
         let mut lists = Vec::new();
         for _ in 0..self.count(marker)? {
-            let hop = self.hop(at)?;
-            let class = match hop.class {
-                HopClass::Declared(name) => name,
-                HopClass::Tag(tag) => classes.get(&tag)?,
-            };
-            let &(_, code, words) = CLASSES.iter().find(|(name, _, _)| *name == class)?;
-            let mut list = vec![code, hop.producer, hop.timestamp, 0];
-            list.extend(self.words(hop.own, words)?);
+            let (list, end) = self.list(at, classes)?;
             lists.push(list);
-            at = hop.own.checked_add(words.checked_mul(4)?)?;
+            at = end;
         }
         (self
             .lane

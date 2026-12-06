@@ -18,7 +18,6 @@ use cadmpeg_ir::eval::{
     analytic_surface_parameters, finite_or_refusal, nurbs_surface_closest_parameter_with_budget,
     nurbs_surface_partials,
 };
-use cadmpeg_ir::features::geometry::FiniteVector3;
 use cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide;
 use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
@@ -29,6 +28,7 @@ use cadmpeg_ir::math::solve::least_squares_step;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{NonNegativeLength, PositiveLength};
 use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::units::FiniteVector3;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod sample_count;
@@ -2577,7 +2577,6 @@ mod tests {
             id: surface.clone(),
             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
             source_object: None,
-            native_ref: None,
         });
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
         let mut policy = DecodePolicy::service();
@@ -2698,7 +2697,6 @@ mod tests {
                     .expect("finite wide surface"),
                 )),
                 source_object: None,
-                native_ref: None,
             });
             let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
             let geometry_budget =
@@ -2815,7 +2813,7 @@ mod tests {
                     if index == 4 {
                         pole.z += 1.0;
                     }
-                    cadmpeg_ir::features::geometry::FinitePoint3::new(pole).ok_or_else(|| {
+                    cadmpeg_ir::units::FinitePoint3::new(pole).ok_or_else(|| {
                         cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
                             "control_points contains a non-finite point".into(),
                         )
@@ -2872,7 +2870,6 @@ mod tests {
                 .expect("valid rational hull support"),
             )),
             source_object: None,
-            native_ref: None,
         });
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
 
@@ -2928,7 +2925,6 @@ mod tests {
                     .expect("valid linear support"),
                 )),
                 source_object: None,
-                native_ref: None,
             });
             ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
                 id: offset.clone(),
@@ -2937,7 +2933,6 @@ mod tests {
                     cache: None,
                 },
                 source_object: None,
-                native_ref: None,
             });
             ir.geometry
                 .procedural_surfaces
@@ -3034,7 +3029,7 @@ mod tests {
                 .try_map_control_points(|_, point| {
                     let mut point = point.get();
                     point.z = -1.0;
-                    cadmpeg_ir::features::geometry::FinitePoint3::new(point).ok_or_else(|| {
+                    cadmpeg_ir::units::FinitePoint3::new(point).ok_or_else(|| {
                         cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
                             "control_points contains a non-finite point".into(),
                         )
@@ -3190,7 +3185,6 @@ mod tests {
                 id: support.clone(),
                 geometry: SurfaceGeometry::Solved(geometry),
                 source_object: None,
-                native_ref: None,
             },
             cadmpeg_ir::geometry::Surface {
                 id: offset.clone(),
@@ -3199,7 +3193,6 @@ mod tests {
                     cache: None,
                 },
                 source_object: None,
-                native_ref: None,
             },
         ]);
         ir.geometry

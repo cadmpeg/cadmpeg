@@ -177,7 +177,6 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -536,16 +535,6 @@
         }
       },
       "provenance": {
-        "sldprt:brep:body#0@block@250": {
-          "offset": 0,
-          "stream": "Contents/Config-1-Partition",
-          "tag": "synthetic_grouping"
-        },
-        "sldprt:brep:body#0@block@8": {
-          "offset": 0,
-          "stream": "Contents/Config-0-Partition",
-          "tag": "synthetic_grouping"
-        },
         "sldprt:brep:face#10@block@250": {
           "offset": 91,
           "stream": "Contents/Config-1-Partition",
@@ -555,26 +544,6 @@
           "offset": 91,
           "stream": "Contents/Config-0-Partition",
           "tag": "00_0e"
-        },
-        "sldprt:brep:region#0@block@250": {
-          "offset": 0,
-          "stream": "Contents/Config-1-Partition",
-          "tag": "synthetic_grouping"
-        },
-        "sldprt:brep:region#0@block@8": {
-          "offset": 0,
-          "stream": "Contents/Config-0-Partition",
-          "tag": "synthetic_grouping"
-        },
-        "sldprt:brep:shell#0@block@250": {
-          "offset": 0,
-          "stream": "Contents/Config-1-Partition",
-          "tag": "synthetic_grouping"
-        },
-        "sldprt:brep:shell#0@block@8": {
-          "offset": 0,
-          "stream": "Contents/Config-0-Partition",
-          "tag": "synthetic_grouping"
         },
         "sldprt:brep:surf#10@block@250": {
           "offset": 0,

@@ -21,17 +21,17 @@ use crate::declared_measures::DeclaredTarget;
 use crate::design::container::{Container, Rollback};
 use crate::design::edit::effective::PathResolver;
 use crate::design::evaluation::StateBase;
+use crate::design::ids::ConfigurationId;
 use crate::design::ids::ContainerId;
 use crate::design::refs::{Evaluated, Member, Position, StateRef};
 use crate::design::selection::OccurrencePath;
 use crate::document::{CadIr, Design, Model, Process};
-use crate::features::ConfigurationId;
 use crate::ids::ProductDefinitionId;
 use crate::physics::solver::SolverValue;
 use crate::pmi::{PmiDefinition, PmiDimensionKind, PmiTarget};
 use crate::presentation::{PresentationItem, PresentationLayer};
 use crate::process::state::ProcessBase;
-use crate::references::{InstanceTarget, ReferenceTarget};
+use crate::references::InstanceTarget;
 
 /// What the position and target rules read of the design, gathered before
 /// any record changes.
@@ -52,11 +52,11 @@ pub(crate) struct States {
 
 /// Visits every instance target of the model-class records (§8): the
 /// targets of appearance bindings, attributes, PMI, presentation layers,
-/// physics and solver records, and the `Entity` arm of drawing and semantic
-/// annotation references. `$visit` takes the id of the record that holds
-/// the target and the target, borrowed with `$mutability`;
-/// `$definition_targets` lists the targets of a PMI definition, and
-/// `$layer_items` visits the items of a layer, with the same borrow.
+/// physics and solver records, and what a view or a projection group shows.
+/// `$visit` takes the id of the record that holds the target and the target,
+/// borrowed with `$mutability`; `$definition_targets` lists the targets of a
+/// PMI definition, and `$layer_items` visits the items of a layer, with the
+/// same borrow.
 macro_rules! instance_targets {
     ($model:expr, $visit:ident, $definition_targets:ident, $layer_items:ident $(, $mutability:tt)?) => {{
         let model = $model;
@@ -103,22 +103,18 @@ macro_rules! instance_targets {
         }
         for drawing in & $($mutability)? model.drawings {
             let owner = drawing.id.as_str();
-            for (_, selections) in & $($mutability)? drawing.relationships {
-                for selection in selections {
-                    if let ReferenceTarget::Entity(target) = & $($mutability)? selection.target {
+            match & $($mutability)? drawing.definition {
+                crate::drawings::DrawingDefinition::View(view) => {
+                    for target in & $($mutability)? view.shows {
                         $visit.visit(owner, target);
                     }
                 }
-            }
-        }
-        for annotation in & $($mutability)? model.semantic_annotations {
-            let owner = annotation.id.as_str();
-            for (_, selections) in & $($mutability)? annotation.references {
-                for selection in selections {
-                    if let ReferenceTarget::Entity(target) = & $($mutability)? selection.target {
+                crate::drawings::DrawingDefinition::ProjectionGroup(group) => {
+                    for target in & $($mutability)? group.shows {
                         $visit.visit(owner, target);
                     }
                 }
+                _ => {}
             }
         }
     }};
@@ -225,7 +221,7 @@ fn definition_targets(definition: &PmiDefinition) -> Vec<&InstanceTarget<PmiTarg
         PmiDefinition::GeometricTolerance { zones, .. } => zones
             .iter()
             .flat_map(|zone| &zone.projections)
-            .flat_map(|projection| projection.boundaries.iter().chain([&projection.end]))
+            .flat_map(crate::pmi::zones::ToleranceProjection::targets)
             .collect(),
         PmiDefinition::Dimension(dimension) => match &dimension.dimension {
             PmiDimensionKind::CurveLength { path } => path.iter().collect(),
@@ -244,12 +240,7 @@ fn definition_targets_mut(definition: &mut PmiDefinition) -> Vec<&mut InstanceTa
         PmiDefinition::GeometricTolerance { zones, .. } => zones
             .iter_mut()
             .flat_map(|zone| &mut zone.projections)
-            .flat_map(|projection| {
-                projection
-                    .boundaries
-                    .iter_mut()
-                    .chain([&mut projection.end])
-            })
+            .flat_map(|projection| projection.boundaries.iter_mut().chain(&mut projection.end))
             .collect(),
         PmiDefinition::Dimension(dimension) => match &mut dimension.dimension {
             PmiDimensionKind::CurveLength { path } => path.iter_mut().collect(),

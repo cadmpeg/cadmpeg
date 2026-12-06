@@ -4,10 +4,13 @@
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_ir::features::profiles::PathRef;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::design::{
+    dimension::Dimension,
+    feature::FeatureOperation,
+    ops::swept::{SectionShape, SweepSection},
+    selection::{PickTarget, Picks},
+};
 
-use crate::loss::SldprtLossCode;
 use crate::test_support::container::{make_block, native_envelope_fixture, sldprt_with_body};
 use crate::test_support::history::resolved_feature_classes_with_ids;
 use crate::test_support::parasolid::triangle_body;
@@ -58,6 +61,15 @@ fn path_operand(bytes: &mut Vec<u8>, diameter_m: f64) {
 
 #[test]
 fn declared_reference_curve_path_keeps_the_circular_section() {
+    check_circular_section("moSweep_c");
+}
+
+#[test]
+fn cut_reference_curve_path_keeps_the_circular_section() {
+    check_circular_section("moSweepCut_c");
+}
+
+fn check_circular_section(sweep_class: &str) {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
@@ -69,7 +81,7 @@ fn declared_reference_curve_path_keeps_the_circular_section() {
     ));
     let mut resolved = resolved_feature_classes_with_ids(&[
         ("moProfileFeature_c", "Curve1", 11),
-        ("moSweep_c", "Sweep1", 31),
+        (sweep_class, "Sweep1", 31),
     ]);
     path_operand(&mut resolved, 0.008);
     source.extend(make_block(
@@ -83,30 +95,29 @@ fn declared_reference_curve_path_keeps_the_circular_section() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let sweep = decoded
-        .ir()
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.name.as_deref() == Some("Sweep1"))
-        .expect("sweep feature");
-    let FeatureDefinition::Operation(FeatureOperation::Sweep { shape, path, .. }) =
-        sweep.evaluation.definition()
-    else {
-        panic!("sweep definition")
-    };
-    let Some(cadmpeg_ir::features::sweeps::GeneratedSweepSection::CircularRegion { region }) =
-        shape.generated_section()
-    else {
-        panic!("circular section")
-    };
-    assert_eq!(region.outer_radius().get(), 4.0);
-    assert!(
-        matches!(path, Some(PathRef::Native(id)) if id.starts_with("sldprt:feature-input:component-reference-curve:"))
-    );
     assert!(decoded
         .report()
         .losses
         .iter()
-        .any(|loss| loss.code == SldprtLossCode::FeatureSweepMergeAssumed.kind()));
+        .any(|loss| loss.code == crate::loss::SldprtLossCode::FeatureSweepOptionsRetained.kind()));
+    let sweep = decoded
+        .ir()
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.name.as_deref() == Some("Sweep1"))
+        .expect("sweep feature");
+    let FeatureOperation::Sweep(sweep) = &sweep.definition.operation else {
+        panic!("sweep definition")
+    };
+    assert!(
+        matches!(&sweep.section, SweepSection::Generated { shape: SectionShape::Circle { diameter: Some(Dimension::Literal(diameter)), .. }, .. } if diameter.get() == 8.0)
+    );
+    let Picks::Named(picks) = &sweep.path.picks else {
+        panic!("declared path");
+    };
+    assert!(matches!(picks.as_slice(), [pick] if matches!(pick.target, PickTarget::Sketch(_))));
+    assert!(!decoded.report().losses.iter().any(|loss| loss.code
+        == crate::loss::SldprtLossCode::DesignOperandUnread.kind()
+        && loss.message.contains("the path of a sweep")));
 }

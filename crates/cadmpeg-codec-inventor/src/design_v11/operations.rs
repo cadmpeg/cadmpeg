@@ -5,7 +5,10 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::design::ops::shared::{Limit, PatternLayout, Spacing, Span};
+use cadmpeg_ir::design::ops::swept::ExtrudeOrigin;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::units::Tolerances;
 use cadmpeg_ir::CadIr;
 
 use crate::feature::operation::Operation;
@@ -18,26 +21,44 @@ mod swept;
 
 pub(super) use selections::edge_witness;
 
+/// The feature records that operations project from.
+#[derive(Clone, Copy)]
+pub(super) struct Records<'a> {
+    pub(super) features: &'a [crate::feature::PmDcFeature],
+    pub(super) patterns: &'a [crate::feature::PmDcPatternFeature],
+    pub(super) properties: &'a [crate::feature::PmDcFeatureProperty],
+}
+
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
-    records: &[crate::feature::PmDcFeature],
+    records: Records<'_>,
     parameters: &[crate::design::PmDcParameter],
     reads: super::Reads<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
+    let Records {
+        features: records,
+        patterns,
+        properties,
+    } = records;
     if ir.model.product_definitions.is_empty() {
         return Ok(());
     }
     // One arrangement per sketch serves every feature that cuts it.
     let arrangements = cadmpeg_ir::design::regions::Arrangements::default();
-    let entities = reads
-        .sketches
-        .entities
-        .iter()
-        .filter_map(crate::sketch::read::arena_entity)
-        .collect::<Vec<_>>();
     let records = cadmpeg_core::decode::unique_index(records.iter().map(|r| (r.id(), r)));
+    let patterns = cadmpeg_core::decode::unique_index(patterns.iter().map(|r| (r.id(), r)));
+    let property_records = properties;
+    let properties = cadmpeg_core::decode::unique_index(properties.iter().map(|property| {
+        (
+            (
+                property.identity.segment_token.as_str(),
+                property.identity.record_ordinal,
+            ),
+            property,
+        )
+    }));
     let parameters = cadmpeg_core::decode::unique_index(parameters.iter().map(|p| {
         (
             (p.identity.segment_token.as_str(), p.identity.record_ordinal),
@@ -50,6 +71,7 @@ pub(super) fn project(
             .iter()
             .map(|parameter| (parameter.native_ref.as_str(), &parameter.id)),
     );
+    let tolerances = ir.tolerances;
     for (node, recorded) in reads.nodes.stated() {
         let index = ir
             .design
@@ -60,14 +82,21 @@ pub(super) fn project(
             })?;
         let target = &mut ir.design.features[index];
         ctx.charge_entities(1, "project Inventor v11 operation")?;
-        let (operation, reason, partial) = recorded::stated(
+        let (mut operation, reason, partial) = recorded::stated(
             recorded,
             selections::SketchData {
                 sketches: &reads.sketches.sketches,
-                entities: &entities,
+                entities: &reads.sketches.entities,
                 arrangements: Some(&arrangements),
             },
         );
+        if withhold_planes(&mut operation, &tolerances) {
+            losses.push(InventorLossCode::FeatureDesignOperationNative.note(format!(
+                "Feature {} has an incomplete operation: a plane it names {}.",
+                node.id,
+                super::AXES_REFUSED
+            )));
+        }
         let mut definition = FeatureDefinition {
             operation,
             assembly: None,
@@ -87,8 +116,35 @@ pub(super) fn project(
                     .cloned()
             };
             if let FeatureOperation::Extrude(extrude) = &mut definition.operation {
+                if matches!(
+                    extrude.profile.picks,
+                    cadmpeg_ir::design::selection::Picks::Unread
+                ) && extrude.profile.native.is_none()
+                {
+                    let patch = record
+                        .properties
+                        .references()
+                        .get(1)
+                        .and_then(|reference| reference.record_ordinal())
+                        .and_then(|ordinal| {
+                            properties.get(&(record.identity.segment_token.as_str(), ordinal))
+                        })
+                        .and_then(Option::as_ref)
+                        .filter(|property| {
+                            matches!(
+                                property.kind,
+                                crate::feature::PmDcFeaturePropertyKind::References {
+                                    family:
+                                        crate::feature::PmDcFeatureReferenceFamily::BoundaryPatch,
+                                    ..
+                                }
+                            )
+                        });
+                    if let Some(patch) = patch {
+                        extrude.profile.native = vec![patch.id()].try_into().ok();
+                    }
+                }
                 if let Some(span) = &mut extrude.span {
-                    use cadmpeg_ir::design::ops::shared::{Limit, Span};
                     let bind = |limit: &mut Limit<_>, slot| {
                         if let (Limit::Amount(amount), Some(id)) = (limit, binding(slot)) {
                             *amount = Dimension::Parameter(id);
@@ -108,6 +164,51 @@ pub(super) fn project(
                 }
             }
             bind_operands(&mut definition.operation, recorded, &binding);
+            let controls = crate::feature::source_options::controls(recorded, record, |ordinal| {
+                properties
+                    .get(&(record.identity.segment_token.as_str(), ordinal))
+                    .copied()
+                    .flatten()
+            });
+            if !controls.is_empty() {
+                if let Some(options) =
+                    super::feature_options::options_mut(&mut definition.operation)
+                {
+                    ctx.charge_entities(
+                        cadmpeg_core::decode::u64_from_index(controls.len()),
+                        "state Inventor operation controls",
+                    )?;
+                    options.extend(controls);
+                } else {
+                    losses.push(InventorLossCode::FeatureDesignOperationNative.note(format!(
+                        "Feature {} has source controls that its design operation cannot state.",
+                        node.id
+                    )));
+                }
+            }
+        }
+        if let Some(pattern) = patterns.get(&node.record).and_then(Option::as_ref) {
+            let binding = |slot: usize| {
+                let ordinal = pattern.property_slots.get(slot)?.record_ordinal()?;
+                let parameter = parameters
+                    .get(&(pattern.identity.segment_token.as_str(), ordinal))?
+                    .as_ref()?;
+                values
+                    .get(parameter.id().as_str())?
+                    .as_ref()
+                    .copied()
+                    .cloned()
+            };
+            if bind_pattern_pitches(
+                &mut definition.operation,
+                crate::feature::pattern::spacing_slots(pattern),
+                &binding,
+            ) {
+                losses.extend(crate::feature::pattern::computation_assumed_loss(
+                    pattern,
+                    property_records,
+                ));
+            }
         }
         target.definition = definition;
         if partial {
@@ -123,17 +224,54 @@ pub(super) fn project(
     Ok(())
 }
 
+/// Leaves the resolved value of each plane whose axes the design check
+/// refuses out of `operation`, and returns whether there is one. The plane
+/// keeps the record it names.
+fn withhold_planes(operation: &mut FeatureOperation, tolerances: &Tolerances) -> bool {
+    let mut planes = Vec::new();
+    match operation {
+        FeatureOperation::Extrude(extrude) => {
+            if let Some(ExtrudeOrigin::Plane(plane)) = &mut extrude.origin {
+                planes.push(plane);
+            }
+            if let Some(Span::Between { start, end }) = &mut extrude.span {
+                for limit in [start, end] {
+                    if let Limit::ToPlane(plane) = &mut **limit {
+                        planes.push(plane);
+                    }
+                }
+            }
+        }
+        FeatureOperation::Hole(hole) => {
+            if let Some(Limit::ToPlane(plane)) = &mut hole.extent {
+                planes.push(plane);
+            }
+        }
+        _ => {}
+    }
+    let mut withheld = false;
+    for plane in planes {
+        withheld |= plane
+            .resolved
+            .take_if(|value| !value.is_orthonormal(tolerances))
+            .is_some();
+    }
+    withheld
+}
+
 fn bind_operands(
     operation: &mut FeatureOperation,
     recorded: &Operation,
-    binding: &impl Fn(usize) -> Option<cadmpeg_ir::features::ParameterId>,
+    binding: &impl Fn(usize) -> Option<cadmpeg_ir::design::ids::ParameterId>,
 ) {
     use cadmpeg_ir::design::ops::dressup::{HoleBottom, HoleHead, HoleShape};
-    use cadmpeg_ir::design::ops::shared::Limit;
     use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
     use cadmpeg_ir::design::options::Thickness;
 
-    fn set<T>(dimension: &mut Option<Dimension<T>>, id: Option<cadmpeg_ir::features::ParameterId>) {
+    fn set<T>(
+        dimension: &mut Option<Dimension<T>>,
+        id: Option<cadmpeg_ir::design::ids::ParameterId>,
+    ) {
         if let (Some(dimension), Some(id)) = (dimension, id) {
             *dimension = Dimension::Parameter(id);
         }
@@ -192,6 +330,35 @@ fn bind_operands(
         }
         _ => {}
     }
+}
+
+/// Binds the pitch of each linear pattern run to the spacing parameter of its
+/// direction slot. Returns whether `operation` states a linear pattern.
+fn bind_pattern_pitches(
+    operation: &mut FeatureOperation,
+    slots: [usize; 2],
+    binding: &impl Fn(usize) -> Option<cadmpeg_ir::design::ids::ParameterId>,
+) -> bool {
+    let FeatureOperation::Pattern(pattern) = operation else {
+        return false;
+    };
+    let PatternLayout::Linear(layout) = &mut pattern.layout else {
+        return false;
+    };
+    for (run, slot) in [Some(&mut layout.first), layout.second.as_mut()]
+        .into_iter()
+        .zip(slots)
+    {
+        if let (Some(run), Some(id)) = (run, binding(slot)) {
+            if let Spacing::Pitch {
+                pitch: Some(pitch), ..
+            } = &mut run.run.spacing
+            {
+                *pitch = Dimension::Parameter(id);
+            }
+        }
+    }
+    true
 }
 
 type Projected<T> = Result<T, &'static str>;

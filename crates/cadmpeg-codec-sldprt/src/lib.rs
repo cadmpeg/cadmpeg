@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Read and write `SolidWorks` `.sldprt` part documents, and read the
-//! component structure of `.sldasm` assembly documents.
+//! Read and write `SolidWorks` `.sldprt` part documents, and read the component
+//! structure of `.sldasm` assembly documents.
 //!
 //! [`SldprtCodec`] decodes B-rep topology, analytic and NURBS geometry,
 //! tessellation, appearances, selected document attributes, feature history,
-//! and feature-input records into [`cadmpeg_ir::CadIr`]. It preserves source
-//! blocks and records provenance so supported edits can retain native data.
+//! and feature-input records into [`cadmpeg_ir::CadIr`]. Source blocks and
+//! provenance are retained so supported edits can patch native records in
+//! place.
 //!
 //! <!-- generated: capability sldprt -->
-//! Support: L3 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#solidworks-sldprt)).
+//! Support: L4 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#solidworks-sldprt)).
 //! <!-- /generated: capability sldprt -->
 //!
 //! # Decode
@@ -32,27 +33,22 @@
 //! # }
 //! ```
 //!
-//! Decode reports can accompany a usable model. Untyped support carriers become
-//! opaque geometry linked to retained bytes, while their resolvable topology
-//! remains in the IR. No usable geometry yields metadata with diagnostics.
-//! Set [`DecodeOptions::depth`] to [`DecodeDepth::Container`] to read the
-//! container only: the document then states no model record.
-//! Semantic Parasolid graph errors propagate as decode errors.
-//!
-//! [`Codec::inspect`] inventories the outer blocks, section directory, cache
-//! cells, payload families, and Parasolid schemas. It does not build model
-//! geometry.
+//! Inspect `decoded.report().losses` before consuming geometry. Unsupported
+//! carriers retain topology as opaque geometry linked to preserved bytes. Set
+//! [`DecodeOptions::depth`] to [`DecodeDepth::Container`] to skip model
+//! geometry. [`Codec::inspect`] inventories outer blocks, section directory
+//! entries, cache cells, payload families, and Parasolid schemas without
+//! decoding geometry.
 //!
 //! # Format and units
 //!
-//! The outer container uses an 8-byte header, CRC-validated raw-DEFLATE blocks,
-//! a fixed-cell section index, and a tail directory. Embedded Parasolid
-//! `partition` and `deltas` streams supply the B-rep record graph. The decoder
-//! groups related body streams by site and selects the resolved active site.
-//! Without a resolved active site, the first site is a deterministic merge
-//! accumulator. Alternate sites become configuration-specific bodies. Parasolid
-//! lengths are metres; decoded `CadIr` coordinates are millimetres. Directions,
-//! normals, and ratios remain dimensionless.
+//! `.sldprt` files use either the native block container (8-byte header,
+//! CRC-32 raw-DEFLATE blocks, cache-cell grid, tail directory) or a legacy
+//! OLE2 compound container. Embedded Parasolid `partition` and `deltas`
+//! streams are grouped by site; the active configuration selects the active
+//! site and alternate sites become configuration-specific bodies. Parasolid
+//! metres convert to millimetres in `CadIr`; directions, normals, and ratios
+//! stay dimensionless.
 //!
 //! # Encode
 //!
@@ -75,22 +71,14 @@
 //! # }
 //! ```
 //!
-//! [`SldprtCodec`] implements [`cadmpeg_ir::codec::write::Encoder`] through
-//! `plan` → `write_to`. Encoding
-//! with the retained `source_fidelity` sidecar replays or patches the source
-//! image. Omitting `fidelity` regenerates the supported source-less profile.
-//! Supported geometry edits can patch the native partition when the entity
-//! graph and provenance remain stable. The edits of a retained part are the
-//! differences of its `design` from that of the decoded source; each one the
-//! stored records carry is written into them. Semantic writing returns
-//! [`CodecError::NotImplemented`] when the requested IR shape cannot be
-//! represented.
-//!
-//! The semantic writer supports solid bodies with at most five regions and at
-//! most six shells per solid region, sheet bodies with one shell per region,
-//! analytic and non-periodic NURBS carriers, selected metadata and feature
-//! records, base colors, and sequential triangle-strip tessellation. It bakes
-//! right-handed rigid body transforms into geometry.
+//! [`SldprtCodec`] implements [`cadmpeg_ir::codec::write::Encoder`] via `plan`
+//! and `write_to`. Passing `Some(&fidelity)` replays unchanged files byte for
+//! byte or patches supported `design` and geometry edits in place. Passing
+//! `None` synthesizes a native envelope for solid bodies (up to 5 regions, 6
+//! shells per region), sheet bodies (1 shell per region), analytic and
+//! non-periodic NURBS geometry, base colors, selected attributes, triangle
+//! strips, and right-handed rigid body transforms. Unsupported IR shapes return
+//! [`CodecError::NotImplemented`].
 //!
 //! [`Codec::inspect`]: cadmpeg_ir::Codec::inspect
 //! [`CodecError::NotImplemented`]: cadmpeg_core::CodecError::NotImplemented
@@ -107,10 +95,9 @@ mod classification;
 mod codec_digests;
 mod container;
 mod decode;
+mod design_read;
 mod design_v11;
 mod dialect;
-pub mod exact_ledger;
-mod feature_schema;
 mod framed_string;
 #[doc(hidden)]
 pub mod fuzz;
@@ -129,6 +116,8 @@ mod rollback;
 mod scan;
 mod swift;
 mod tessellation;
+// Public only for cadmpeg-codec-ironcad, which reads Parasolid transmit bodies.
+#[doc(hidden)]
 pub mod transmit;
 mod writer;
 mod writer_patch;

@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Circular sweep operands and first-refusal losses.
 
-use cadmpeg_ir::features::parameters::ParameterValue;
-use cadmpeg_ir::features::sweeps::{SolidSweepOperation, SweepSection, SweepShape};
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+use crate::design::ParameterValue;
 
 use crate::design::PmDcParameter;
 use crate::feature::{
@@ -195,7 +193,7 @@ pub(super) fn project(
     source: &PmDcFeature,
     label: &PmDcFeatureLabel,
     index: &ProjectionIndex<'_>,
-) -> Result<FeatureOperation, NativeReason> {
+) -> Result<(), NativeReason> {
     let token = source.identity.segment_token.as_str();
     let links = operands(
         source,
@@ -205,12 +203,7 @@ pub(super) fn project(
                 .parameters
                 .get(&(token, r.record_ordinal()?))?
                 .as_ref()?;
-            let value = index
-                .parameter_values
-                .get(raw.id().as_str())?
-                .as_ref()?
-                .value
-                .as_ref()?;
+            let value = index.parameter_values.get(raw.id().as_str())?;
             Some((*raw, value))
         },
         |r| {
@@ -256,31 +249,14 @@ pub(super) fn project(
         path.endpoints,
     )
     .ok_or(NativeReason::ResultTopology)?;
-    let path_read =
-        super::super::operation::Operation::path_of(&path.reference).ok_or(NativeReason::Path)?;
-    let operation = super::super::operation::Operation::Sweep {
-        profile,
-        path: path_read,
-    };
-    let arena = operation.arena().ok_or(NativeReason::Path)?;
-    index.note_operation(&source.id(), operation);
-    Ok(arena)
-}
-
-pub(crate) fn validates<'a>(
-    source: &PmDcFeature,
-    definition: &FeatureDefinition,
-    property: impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
-    parameter: impl Fn(PmDcReference) -> Option<(&'a PmDcParameter, &'a ParameterValue)>,
-    dimension: impl Fn(PmDcReference) -> Option<&'a crate::feature::revolve::Dimension>,
-) -> bool {
-    matches!(definition, FeatureDefinition::Operation(FeatureOperation::Sweep {
-        shape: SweepShape::Solid { op: SolidSweepOperation::NewBody, section: SweepSection::Profile(_), sections },
-        path: Some(_), orientation: None, transition: None, transformation: None,
-        path_tangent: false, linearize: false, twist: None, path_extent: None, guide_rail: None,
-        taper: None, scale: None, allow_multi_profile_faces: None,
-    }) if sections.is_empty())
-        && operands(source, property, parameter, dimension).is_ok()
+    index.note_operation(
+        &source.id(),
+        super::super::operation::Operation::Sweep {
+            profile,
+            path: path.reference,
+        },
+    );
+    Ok(())
 }
 
 #[cfg(test)]

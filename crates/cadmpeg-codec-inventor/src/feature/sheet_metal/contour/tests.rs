@@ -1,53 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+use crate::feature::node::Node;
 use crate::feature::{PmDcFeatureEnumFamily as EnumFamily, PmDcFeaturePropertyKind as Kind};
 use crate::test_support::sheet_metal::{feature, reference, ContourFixture};
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::features::FeatureOperation;
-use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::sketches::{Sketch, SketchEntityId, SketchId, SketchPlacement, SketchProfiles};
 
 fn context_run(test: impl FnOnce(&DecodeContext<'_>)) {
     let arena = DecodeArena::new();
     let (ctx, _) =
         DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
     test(&ctx);
-}
-
-fn sketch(name: &str) -> Sketch {
-    Sketch {
-        id: SketchId::mint(format!("test:design:sketch#{name}")).expect("id"),
-        name: None,
-        configuration: None,
-        visible: None,
-        placement: SketchPlacement::try_resolved(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("plane"),
-        profiles: SketchProfiles::default(),
-        native_ref: None,
-    }
-}
-
-fn curves(names: &[&str]) -> Vec<SketchEntityId> {
-    names
-        .iter()
-        .map(|name| SketchEntityId::mint(format!("test:design:sketch-entity#{name}")).expect("id"))
-        .collect()
-}
-
-fn open_construction(fixture: &ContourFixture) -> SheetMetalContourFlangeConstruction {
-    let sketch = sketch("open");
-    let profile = PlanarProfileRef::sketch_entities(sketch.id.clone(), curves(&["floor", "wall"]))
-        .expect("profile");
-    fixture
-        .operands()
-        .expect("contour operands")
-        .construction(profile)
-        .expect("construction")
 }
 
 #[test]
@@ -58,42 +21,6 @@ fn contour_operands_read_travel_distance_thickness_and_radius() {
     assert_eq!(values.distance.get(), 29.0);
     assert_eq!(values.thickness.get(), 7.0);
     assert_eq!(values.inside_radius.get(), 11.0);
-    let construction = open_construction(&fixture);
-    assert_eq!(
-        construction.profile,
-        Some(
-            PlanarProfileRef::sketch_entities(
-                sketch("open").id.clone(),
-                curves(&["floor", "wall"])
-            )
-            .expect("profile")
-        )
-    );
-    assert_eq!(
-        construction.direction,
-        Some(FeatureDirection3::from(UnitVector3::Z_AXIS))
-    );
-    let Some(ExtrudeExtent::OneSided {
-        side:
-            ExtrudeSide {
-                termination: LinearTermination::Blind { length },
-                draft: None,
-            },
-    }) = construction.extent
-    else {
-        panic!("one-sided blind extent");
-    };
-    assert_eq!(length.get(), 29.0);
-    assert_eq!(construction.thickness.map(PositiveLength::get), Some(7.0));
-    assert_eq!(
-        construction.inside_radius.map(NonNegativeLength::get),
-        Some(11.0)
-    );
-    assert_eq!(
-        construction.side,
-        Some(SheetMetalContourThicknessSide::Right)
-    );
-    assert_eq!(construction.neutral_factor, None);
 }
 
 #[test]
@@ -106,7 +33,7 @@ fn contour_other_plate_side_keeps_thickness_side_unresolved() {
             value: 1,
         };
     });
-    assert_eq!(thickness_side(fixture.property(reference(3))), None);
+    assert!(!is_right_side(fixture.property(reference(3))));
     assert_eq!(fixture.operands(), Err(ContourRefusal::Side));
 }
 
@@ -414,25 +341,14 @@ fn contour_refusal_details_are_pinned() {
     );
 }
 
-fn native(id: &str, native_ref: &str) -> Feature {
-    Feature {
-        product_definition: None,
-        id: FeatureId::mint(format!("test:model:feature#{id}")).expect("feature identity"),
+fn native(id: &str, native_ref: &str) -> Node {
+    Node {
         ordinal: 1,
-        name: None,
-        suppressed: None,
-        dependencies: DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: FeatureContent::default(),
-        evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-            FeatureOperation::Native {
-                kind: cadmpeg_ir::features::NativeFeatureKind::Other("Plate".into()),
-                parameters: BTreeMap::new(),
-            },
-        )),
-        native_ref: Some(native_ref.to_owned()),
+        ..crate::test_support::records::feature(
+            &format!("test:model:feature#{id}"),
+            native_ref,
+            "Plate",
+        )
     }
 }
 
@@ -441,9 +357,9 @@ fn refused_contours_report_one_loss_for_each_native_plate() {
     let mut refusals = Refusals::default();
     refusals.insert("plate".to_owned(), ContourRefusal::Bend);
     refusals.insert("plate".to_owned(), ContourRefusal::Corner);
-    let losses = refusals.losses(crate::test_support::records::read(&[
-        native("a", "plate"),
-        native("b", "other"),
+    let losses = refusals.losses(crate::test_support::records::read(vec![
+        (native("a", "plate"), None),
+        (native("b", "other"), None),
     ]));
     assert_eq!(losses.len(), 1);
     let text = json::to_string(&losses).expect("losses");
@@ -533,28 +449,38 @@ fn the_contour_result_is_the_new_body_collection_of_the_plate() {
         &[],
     );
     context_run(|ctx| {
-        let (id, result) = crate::feature::plate_result(ctx, &fixture.plate, &index)
+        let result = crate::feature::plate_result(ctx, &fixture.plate, &index)
             .expect("new body")
             .expect("charge");
-        assert_eq!(result.output_of, id);
+        assert_eq!(
+            result.output_of,
+            crate::feature::history_feature_id(&fixture.plate.identity).expect("id")
+        );
         assert_eq!(
             result.native_ref,
-            Some(fixture.property(reference(13)).expect("collection").id())
+            fixture.property(reference(13)).expect("collection").id()
         );
     });
 }
 
 #[test]
 fn projected_contours_report_retained_controls_and_style_forms() {
-    let fixture = ContourFixture::new();
-    let mut feature = native("contour", "plate");
-    feature.evaluation = FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-        FeatureOperation::SheetMetalContourFlange {
-            construction: open_construction(&fixture),
-        },
-    ));
-    let losses =
-        super::super::retained_control_losses(crate::test_support::records::read(&[feature]));
+    let feature = Node {
+        kind: crate::feature::node::NodeKind::Feature("InventorFeature".to_owned()),
+        ..native("contour", "plate")
+    };
+    let contour = crate::feature::operation::Operation::Contour {
+        profile: crate::feature::maps::ProfileRead::Native("profile".to_owned()),
+        direction: cadmpeg_ir::units::UnitVector3::Z_AXIS,
+        distance: cadmpeg_ir::scalar::PositiveLength::new(1.0).expect("distance"),
+        thickness: cadmpeg_ir::scalar::PositiveLength::new(1.0).expect("thickness"),
+        inside_radius: cadmpeg_ir::scalar::NonNegativeLength::new(1.0).expect("radius"),
+        neutral: None,
+    };
+    let losses = super::super::retained_control_losses(crate::test_support::records::read(vec![(
+        feature,
+        Some(contour),
+    )]));
     assert_eq!(losses.len(), 2);
     let text = json::to_string(&losses).expect("losses");
     assert!(text.contains("feature.sheet-metal-contour-controls-retained"));
@@ -564,7 +490,7 @@ fn projected_contours_report_retained_controls_and_style_forms() {
 
 #[test]
 fn the_travel_parameter_is_a_length_or_internal_centimetres() {
-    use cadmpeg_ir::features::parameters::ParameterValue;
+    use crate::design::ParameterValue;
     let length = |value: f64| Length::new(value).expect("length");
     assert_eq!(
         travel_length(&ParameterValue::Length(length(37.0))),
@@ -576,7 +502,10 @@ fn the_travel_parameter_is_a_length_or_internal_centimetres() {
         )),
         Some(length(37.0))
     );
-    assert_eq!(travel_length(&ParameterValue::Integer(4)), None);
+    assert_eq!(
+        travel_length(&ParameterValue::Angle(cadmpeg_ir::scalar::Angle::ZERO)),
+        None
+    );
     let fixture = ContourFixture::new();
     let real = ParameterValue::Real(cadmpeg_ir::scalar::FiniteReal::new(3.0).expect("real"));
     let lengths = plate_lengths(
@@ -589,3 +518,29 @@ fn the_travel_parameter_is_a_length_or_internal_centimetres() {
 }
 
 mod attachments;
+
+#[test]
+fn contour_source_options_name_the_flange_bend_and_corner_records() {
+    let fixture = ContourFixture::new();
+    let flange = flange(super::super::flange::CONTOUR_TYPE);
+    let children = Children {
+        plate: &fixture.plate,
+        bend: &fixture.bend,
+        corner: &fixture.corner,
+        attachment_edges: None,
+    };
+    let options = source_options(&flange, children).expect("source options");
+    let encoded = json::to_value(options).expect("options");
+    assert_eq!(
+        encoded["inventor:contour_owning_flange"]["value"]["value"],
+        flange.id()
+    );
+    assert_eq!(
+        encoded["inventor:contour_bend"]["value"]["value"],
+        fixture.bend.id()
+    );
+    assert_eq!(
+        encoded["inventor:contour_corner"]["value"]["value"],
+        fixture.corner.id()
+    );
+}

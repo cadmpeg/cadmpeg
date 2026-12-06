@@ -350,7 +350,7 @@ Each control byte contains four two-bit codes from least-significant to most-sig
 - `2`: repeat X and Y, then read Z;
 - `3`: repeat X, then read Y and Z.
 
-The first row uses code `0`. The decoder must consume exactly `scalar_count` values after reconstructing `entry_count` rows.
+The preceding row before row `0` is the origin `(0, 0, 0)`, so any two-bit code `0` through `3` can start the table. The decoder must consume exactly `scalar_count` values after reconstructing `entry_count` rows.
 
 In both modes, the first and last handles of an edge-table row select that row's endpoint coordinates in trim-occurrence order. Multiple unequal handles can select bit-identical coordinates and thereby identify one logical vertex. A same-id object-stream edge record gives physical edge direction independently. When both relations exist, their unordered endpoint pairs must agree; the object-stream order remains the physical edge direction. The relation is complete only when the marker is unique, every declared extent is present, every terminal handle is less than `entry_count`, every selected coordinate equals one `05 08 01` row bit-for-bit as f32, and every coordinate row is selected. Other modes use a different coordinate coding.
 
@@ -1763,7 +1763,7 @@ A `TolBloc` declaration has five scalars. Its first scalar and the entity type g
 
 The `TolBloc` parameter group holds a `TolNumValue` magnitude and a `TolTabValue` tabulation. A parameter entity has lead `2`, a definition prefix of two lead bytes (`00`/`10` then `00`, `04`, `08`, or `0C`; or `01 04`; or `08 08`) and two selectors that name the value type (`LENGTH` for a magnitude, `String` for a tabulation or label) and the role, and a paired object frame `14 01 <class:compact> <owner:identity> 7C 0A 07 00 00 00 FE` whose owner is the tolerance entity. Its definition suffix ends with `03 <class:compact>` exactly once. When the declaration stores a key, the magnitude's definition suffix holds `80 <key:u32le> 80 <u32le> 81` or `80 <key:u32le> 80 <u32le> 80 <u32le>` immediately before that ending, exactly once.
 
-A magnitude record suffix is `<atom>{3} <schema=LENGTH> <value> 81 <trailer>`, with `trailer` in `92`, `93`, `9B`, and `DB`. `E6 <bits:u64le>` is a finite length in millimetres. An unset magnitude, `E7`, is `1` mm, and the control `E8` is `0` mm. A tabulation has the value payload `FE` and the suffix `<atom>{3} <schema=String> <37 | 32 <entry:u32le>> 81 <trailer>`.
+A magnitude record suffix is `<atom>{3} <schema=LENGTH> <value> 81 <trailer>`, with `trailer` in `92`, `93`, `9B`, and `DB`. `E6 <bits:u64le>` is a finite length in millimetres. An unset magnitude, `E7`, is `1` mm, and the control `E8` is `0` mm. A tolerance whose magnitude has another value form, or a negative value, transfers without a magnitude. A tabulation has the value payload `FE` and the suffix `<atom>{3} <schema=String> <37 | 32 <entry:u32le>> 81 <trailer>`.
 
 A `TolWiDRF` field selects the datum frame with a one-item reference group naming a `CATTPSReferenceFrame` entity. The frame's `FrameBloc` references are distinct `CATTPSDatum` entities in precedence order, and its parameter group is empty. Its declaration has one scalar fewer than the datum count. Scalar `i` relates datums `i` and `i+1`: `1` starts the next precedence and `2` places both in one common compartment. Each datum's `LabelBloc` has one parameter, a `Label` `String` entity whose suffix is `84 93 82 <schema=String> <label-entry> 81 <trailer>`. The label is the nonblank catalog entry.
 

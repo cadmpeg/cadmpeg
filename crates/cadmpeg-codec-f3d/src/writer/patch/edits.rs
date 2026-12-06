@@ -3830,7 +3830,6 @@ mod tests {
             id: CurveId::mint(id).expect("identity grammar"),
             geometry: CurveGeometry::Solved(geometry),
             source_object: None,
-            native_ref: None,
         }]
     }
 
@@ -3839,7 +3838,6 @@ mod tests {
             id: SurfaceId::mint(id).expect("identity grammar"),
             geometry: SurfaceGeometry::Solved(geometry),
             source_object: None,
-            native_ref: None,
         }]
     }
 

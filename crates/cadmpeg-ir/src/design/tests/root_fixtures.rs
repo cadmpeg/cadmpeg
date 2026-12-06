@@ -33,12 +33,14 @@ use crate::design::parameter::{
 use crate::design::refs::{ConfigurationRef, Member, Position};
 use crate::design::scope::{DesignScope, OccurrenceDesign};
 use crate::design::spreadsheet::Spreadsheet;
+use crate::design::spreadsheet::{
+    CellAddress, SpreadsheetCell, SpreadsheetDimension, SpreadsheetRange,
+};
 use crate::design::units::{Quantity, ValueKind};
 use crate::document::{Design, Topology};
 use crate::pmi::{FitStandard, FitZone, LimitsAndFits};
 use crate::products::{NestedOverride, RepresentationRef};
 use crate::scalar::{Fraction, PositiveReal};
-use crate::spreadsheets::{CellAddress, SpreadsheetCell, SpreadsheetDimension, SpreadsheetRange};
 use crate::transform::Transform;
 
 fn frame() -> Box<crate::design::construction::Construction<kinds::Frame>> {
@@ -70,6 +72,7 @@ pub(super) fn rollbacks() -> Vec<Rollback> {
 pub(super) fn containers() -> Vec<Container> {
     vec![
         Container::Ordered {
+            name: None,
             id: container(1),
             kind: OrderedKind::Timeline,
             members: vec![Member::Feature(feature(1)), Member::Container(container(2))],
@@ -78,6 +81,7 @@ pub(super) fn containers() -> Vec<Container> {
             placement: None,
         },
         Container::Ordered {
+            name: None,
             id: container(2),
             kind: OrderedKind::Body,
             members: Vec::new(),
@@ -86,16 +90,19 @@ pub(super) fn containers() -> Vec<Container> {
             placement: Some(frame()),
         },
         Container::Unordered {
+            name: None,
             id: container(3),
             kind: UnorderedKind::GeometricalSet,
             members: BTreeSet::from([Member::Feature(feature(5)), Member::Feature(feature(6))]),
         },
         Container::Unordered {
+            name: None,
             id: container(4),
             kind: UnorderedKind::Group,
             members: BTreeSet::new(),
         },
         Container::Ordered {
+            name: None,
             id: container(5),
             kind: OrderedKind::GeometricalSet,
             members: vec![Member::Feature(feature(7))],
@@ -166,7 +173,7 @@ pub(super) fn evaluations() -> Vec<Evaluation> {
                 base: StateBase::Empty,
                 delta: state_deltas().remove(1),
             }),
-            native_ref: Some("sldprt:pmark#1".to_owned()),
+            native_ref: Some(crate::ids::Identity::new("sldprt:native:pmark#1").unwrap()),
         },
         Evaluation {
             id: id("evaluation", 2),
@@ -187,7 +194,7 @@ pub(super) fn current_states() -> Vec<CurrentState> {
             bodies: vec![id("body", 1), id("body", 2)],
             poses: BTreeMap::from([(occurrence_path(), Transform::identity())]),
             status: EvaluationStatus::Current,
-            native_ref: Some("f3d:state#3".to_owned()),
+            native_ref: Some(crate::ids::Identity::new("f3d:native:state#3").unwrap()),
         },
         CurrentState {
             at: Position::Start(container(1)),
@@ -286,7 +293,7 @@ pub(super) fn links() -> Vec<Link> {
             scale: Some(PositiveReal::new(2.0).unwrap()),
             associative: Some(true),
             state: Some(LinkState::OutOfDate),
-            native_ref: Some("catia:link#1".to_owned()),
+            native_ref: Some(crate::ids::Identity::new("catia:native:link#1").unwrap()),
         },
         Link {
             source: None,
@@ -385,11 +392,15 @@ pub(super) fn feature_operations() -> Vec<FeatureOperation> {
             bodies: Some(vec![id("body", 1)]),
             tessellations: vec![id("tessellation", 1)],
             origin: StoredOrigin::Linked(Box::new(links().remove(0))),
+            native_options: native_options(),
+            source_settings: NativeOptions::new(),
         },
         FeatureOperation::Stored {
             bodies: None,
             tessellations: Vec::new(),
             origin: StoredOrigin::Imported {},
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
         },
         FeatureOperation::Unresolved {
             family: OperationFamily::Fillet,
@@ -443,7 +454,7 @@ pub(super) fn features() -> Vec<Feature> {
             placement: Some(frame()),
             component: Some(id("product-definition", 1)),
             driven_by: Some(Driver::Feature(feature(9))),
-            native_ref: Some("sldprt:feature#1".to_owned()),
+            native_ref: Some(crate::ids::Identity::new("sldprt:native:feature#1").unwrap()),
         },
         Feature {
             unstated: None,
@@ -578,7 +589,7 @@ pub(super) fn design_configurations() -> Vec<DesignConfiguration> {
             overrides: overrides().remove(0),
             active_arrangements: BTreeSet::from([id("arrangement", 1)]),
             materials: material_overrides(),
-            native_ref: Some("sldprt:configuration#1".to_owned()),
+            native_ref: Some(crate::ids::Identity::new("sldprt:native:configuration#1").unwrap()),
             unstated: None,
         },
         DesignConfiguration {
@@ -676,7 +687,7 @@ pub(super) fn arrangements() -> Vec<Arrangement> {
             appearances: arrangement_appearances(),
             moves: arrangement_moves(),
             nested: nested_arrangements(),
-            native_ref: Some("sldprt:display-state#1".to_owned()),
+            native_ref: Some(crate::ids::Identity::new("sldprt:native:display-state#1").unwrap()),
             unstated: None,
         },
         Arrangement {
@@ -778,7 +789,7 @@ pub(super) fn design_parameters() -> Vec<DesignParameter> {
             owner: Some(ParameterOwner::Feature(feature(1))),
             position: None,
             name: Some(text("D1")),
-            kind: ValueKind::Quantity(Quantity::LENGTH),
+            kind: Some(ValueKind::Quantity(Quantity::LENGTH)),
             unit: Some(fixtures::mm()),
             definition: parameter_definitions().remove(0),
             value: Some(ParameterValue::Number(real(10.0))),
@@ -791,7 +802,7 @@ pub(super) fn design_parameters() -> Vec<DesignParameter> {
                 crate::codec_name!("f3d:favorite"),
                 NativeOption::Bool(Dimension::Literal(true)),
             )]),
-            native_ref: Some("sldprt:dimension#1".to_owned()),
+            native_ref: Some(crate::ids::Identity::new("sldprt:native:dimension#1").unwrap()),
         },
         DesignParameter {
             id: id("parameter", 2),
@@ -799,7 +810,7 @@ pub(super) fn design_parameters() -> Vec<DesignParameter> {
             owner: None,
             position: None,
             name: None,
-            kind: ValueKind::Text,
+            kind: Some(ValueKind::Text),
             unit: None,
             definition: ParameterDefinition::Driven,
             value: None,
@@ -838,7 +849,7 @@ pub(super) fn spreadsheets() -> Vec<Spreadsheet> {
                 pixels: 30,
             }],
             vec![SpreadsheetRange::new(address(2, 2), address(3, 2)).unwrap()],
-            Some("freecad:Spreadsheet".to_owned()),
+            Some(crate::ids::Identity::new("fcstd:native:object#Spreadsheet").unwrap()),
         )
         .unwrap(),
         Spreadsheet::new(
@@ -861,14 +872,16 @@ pub(super) fn sheet_metal_rules() -> Vec<SheetMetalRule> {
             name: Some(text("Default")),
             thickness: Some(Dimension::Parameter(id("parameter", 1))),
             bend: BendSpec {
-                radius: Some(Dimension::Literal(positive_length(1.5))),
+                radius: Some(Dimension::Literal(
+                    crate::scalar::NonNegativeLength::new(1.5).unwrap(),
+                )),
                 radius_side: Some(RadiusSide::Inside),
                 relief: None,
             },
             allowance: Some(BendAllowance::KFactor(Dimension::Literal(real(0.44)))),
             native_options: native_options(),
             source_settings: NativeOptions::new(),
-            native_ref: Some("f3d:rule#1".to_owned()),
+            native_ref: Some(crate::ids::Identity::new("f3d:native:rule#1").unwrap()),
         },
         SheetMetalRule {
             id: id("sheet-metal-rule", 2),

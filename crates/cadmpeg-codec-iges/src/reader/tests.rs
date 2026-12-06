@@ -377,7 +377,6 @@ fn an_invalid_projection_keeps_the_document_and_names_each_finding() {
         id: VertexId::mint("iges:model:vertex#invalid").expect("identity grammar"),
         point: PointId::mint("iges:model:point#missing").expect("identity grammar"),
         tolerance: None,
-        native_ref: None,
     });
 
     let losses = crate::test_support::with_service_context(&[], |ctx| {
@@ -385,7 +384,7 @@ fn an_invalid_projection_keeps_the_document_and_names_each_finding() {
     })
     .expect("validation runs");
 
-    let errors = cadmpeg_ir::validate_neutral(&ir, Vec::new())
+    let errors = cadmpeg_ir::validate_neutral(&ir)
         .expect("validation runs")
         .error_count();
     assert_eq!(

@@ -95,7 +95,6 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -490,7 +489,6 @@
       "transferred_consolidated_revolution_count": 0,
       "transferred_definition_chain_parameter_count": 0,
       "transferred_feature_count": 0,
-      "transferred_feature_parent_count": 0,
       "transferred_formula_design_record_count": 0,
       "transferred_legacy_formula_count": 0,
       "transferred_legacy_parameter_count": 0,
@@ -605,18 +603,7 @@
           "kind": "entity"
         }
       },
-      "provenance": {
-        "catia:payload:unknown#zero-entity": {
-          "offset": 0,
-          "stream": "catia:CATPart",
-          "tag": "catia:zero-entity"
-        },
-        "catia:zero-entity:surf#0": {
-          "offset": 16,
-          "stream": "catia:zero_entity_a9_03",
-          "tag": "analytic_surface"
-        }
-      }
+      "provenance": {}
     },
     "codec_digests": {},
     "content_digest": "<elided: digest over tolerantly compared geometry>",
@@ -629,7 +616,7 @@
           "kind": "inline"
         },
         "offset": 0,
-        "stream": "catia:CATPart",
+        "stream": "",
         "untyped": []
       }
     },

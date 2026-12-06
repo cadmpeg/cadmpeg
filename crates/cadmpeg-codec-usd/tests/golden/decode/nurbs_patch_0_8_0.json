@@ -882,7 +882,6 @@
         {
           "id": "usd:stage:occurrence#/Surfaces",
           "name": "Surfaces",
-          "native_ref": "/Surfaces",
           "overrides": [],
           "prototype": "usd:stage:definition#/Surfaces",
           "transform": [
@@ -909,7 +908,6 @@
         {
           "id": "usd:stage:occurrence#/Surfaces/Bilinear",
           "name": "Bilinear",
-          "native_ref": "/Surfaces/Bilinear",
           "overrides": [],
           "prototype": "usd:stage:definition#/Surfaces/Bilinear",
           "transform": [
@@ -936,7 +934,6 @@
         {
           "id": "usd:stage:occurrence#/Surfaces/Trimmed",
           "name": "Trimmed",
-          "native_ref": "/Surfaces/Trimmed",
           "overrides": [],
           "prototype": "usd:stage:definition#/Surfaces/Trimmed",
           "transform": [
@@ -973,7 +970,6 @@
           "id": "usd:stage:definition#/Surfaces",
           "instance_bodies": [],
           "kind": "group",
-          "native_ref": "/Surfaces",
           "occurrences": [
             "usd:stage:occurrence#/Surfaces/Bilinear",
             "usd:stage:occurrence#/Surfaces/Trimmed"
@@ -991,7 +987,6 @@
           "id": "usd:stage:definition#/Surfaces/Bilinear",
           "instance_bodies": [],
           "kind": "object",
-          "native_ref": "/Surfaces/Bilinear",
           "occurrences": [],
           "source_name": "Bilinear",
           "storage": {
@@ -1006,7 +1001,6 @@
           "id": "usd:stage:definition#/Surfaces/Trimmed",
           "instance_bodies": [],
           "kind": "object",
-          "native_ref": "/Surfaces/Trimmed",
           "occurrences": [],
           "source_name": "Trimmed",
           "storage": {
@@ -1028,7 +1022,6 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": []
     },

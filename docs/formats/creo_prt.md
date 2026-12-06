@@ -5173,6 +5173,9 @@ definition references that record through `native_ref`; ambiguous ownership
 does not produce a reference. An unlabeled positional definition has no
 record-name identifier; until an exact owner join supplies one, its native
 record identity is `creo:featdefs:feature_definition#offset:<offset>`.
+Each definition also states its ordinary section-segment and dimension row
+counts. Its uniquely joined section profiles state the sketch identity, owner
+feature identifier, and section normal.
 
 Feature-definition `local_sys f9 04 03` and `transf f9 04 03` bodies use the
 twelve-slot local-system language. `18 e5` expands to `[0, 1, 0]`; `18 10`,
@@ -5182,6 +5185,10 @@ as twelve slots.
 When four slots precede `18 e5`, the token expands to `[0, 0, 1, 0, 0]`. This
 rank-two form completes the zero local-y triple and supplies the local-z unit
 direction.
+The section-location frame also admits a compact identity rotation with a
+zero origin. Its axes are the model X, Y, and Z axes. This interpretation
+belongs to the section-location field; it does not select an interpretation
+of a placement record or another frame owner.
 The four consecutive triples are the local x axis, local y axis, local z axis,
 and origin. A frame belongs to the record that encloses it. The
 `place_rec_ptr` placement record opens with its own `local_sys` field. The
@@ -5232,6 +5239,28 @@ entity. Both cap identifiers must be materialized by the table and resolve to
 unique same-feature plane rows. Parallel placed cap equations define a blind
 extent: their absolute normal separation is the length, and their ordered
 signed separation is the direction.
+For a NURBS side-carrier span without a resolved section frame, a unique
+class-`29` table can also identify the end-cap plane when the start and end
+caps each have one same-feature plane row, including a nonvisible row. The
+table must name a source-linked side; an unlinked class-`200` side must name
+one same-feature extrusion row. The end cap selects which end of the carrier
+span is the end of travel. Conflicting cap and carrier evidence leaves this
+carrier inference unresolved.
+An ordered class-`29` sweep table or four-entry class-`79` circular cut table
+can retain either cap in the nonvisible surface namespace. Its first two
+entries are source-less class-`204` and class-`203` plane uses, followed by
+class-`200` side uses including at least one source-linked use. In a class-`79`
+table the sole unlinked side is an owned cylinder; an unlinked class-`29`
+side is an owned cylinder or extrusion. Unique same-feature cap rows with
+complete standard envelopes, one common held axis, and matching transverse
+corners define the ordered direction and distance. When these retained cap
+uses are present, an unlinked visible cylinder alone does not establish the
+original sweep extent.
+When a class-`29` table has one linked side and one unlinked cylinder, the
+start envelope may also be paired with a trimmed end envelope. The end-plane
+frame and cylinder axis must agree with the start cap normal; the cylinder
+starts on that cap, fits its circular bounds, and ends no farther than the
+end plane. The ordered cap stations then determine the sweep distance.
 Once an admitted recipe establishes linear extrusion, missing placement,
 ordered cap equations, or the rectilinear section-flag witness leave its
 direction and extent unresolved. A history feature identified only by
@@ -5577,12 +5606,18 @@ containment.
 regeneration-parent table. Its compact integers are modeling feature
 identifiers. Both `parent_table` and `strong_parents` contribute dependency
 edges; neither establishes feature-tree containment.
+An unlabelled two-parent datum replay is admitted only when a named
+two-parent prototype in the same stream establishes its preceding structural
+prefix. Both prototype and replay must name the datum in a unique owned
+single-entry class-zero table. The replay's complete array and terminator must
+identify one unambiguous pair of distinct parent features.
 
 A generated sketch-plane datum is identified by its unique `DatumIds` entry.
 Its section plane is the parent datum other than the `gsec3d` orientation
 reference in the unique `Parents` row containing that orientation-reference
-feature. The `DatumIds` table owner and `Parents` row owner occupy independent
-feature namespaces and need not be equal.
+feature. Its owning feature has a unique single-entry class-29 or class-64
+table naming that non-surface datum as a class-zero entity.
+An unrelated feature's parent row does not select the section plane.
 
 `dtm_id_tab [f1|f2] f8 <count> f7 <class> fb e2` is followed by exactly
 `count` named `dtm_id` compact integers. These identifiers occupy the outer
@@ -6274,6 +6309,8 @@ class-200 entry with that source identifier binds the spline into the owning
 sweep profile and to its generated spline surface. Clamped spline profile
 connectivity uses the first and last evaluated control points.
 
+A native curve-expression record states `entity_type: crv_fr_eqn` and whether the source record is a backup.
+
 A curve-from-equation entity stores `expression f8 <count>` followed by exactly `count` NUL-terminated UTF-8 source lines. `entity(crv_fr_eqn)` is the active equation record and `backup_ents(crv_fr_eqn)` is its separately identified backup record. Source-line order is significant. Lines beginning with `/*` are comments. Executable lines use `identifier = expression`; identifiers referenced on the right-hand side are expression dependencies. Identifier binding is ASCII case-insensitive while source spelling is retained. A dependency symbol may carry one or more colon-delimited alphanumeric or underscore scope segments; the complete scoped symbol is one dependency. Numeric literals, quoted UTF-8 string literals, previously assigned identifiers, the reserved immutable geometric constant `PI`, and parentheses form expressions. Literal contents are not dependencies. `PI` has the value π and is not a dependency. Operator precedence from highest to lowest is grouping and function calls, right-associative exponentiation `^`, unary `+`, `-`, `!`, and `~`, multiplication and division, addition and subtraction, one comparison, logical AND `&`, and logical OR `|`. Numeric `+` adds; string `+` concatenates. Comparisons are `==`, `>`, `>=`, `<`, `<=`, and the equivalent not-equal forms `!=`, `<>`, and `~=`. Strings admit equality and inequality comparisons. Comparisons and logical operators return numeric one or zero; zero is false and every nonzero scalar is true. Function names followed by an argument list are operators rather than dependencies. The scalar function set is `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `sinh`, `cosh`, `tanh`, `sign`, `mod`, `if`, `bound`, `dead`, `near`, `min`, `max`, `log`, `ln`, `exp`, `pow`, `sqrt`, `abs`, `ceil`, `floor`, and `dbl_in_tol`. Deterministic string functions are `itos`, `rtos`, `search`, `extract`, `string_length`, `string_starts`, `string_ends`, `string_match`, and `string_pattern`; function names are case-insensitive. `itos` rounds its numeric argument to an integer. `rtos(real)` uses the real's decimal representation, `rtos(real, decimals)` emits the requested fixed number of decimal places, and a true third argument selects scientific notation. Scientific exponents contain at least two digits and omit a leading plus sign. Both conversion functions return an empty string for zero. `search` returns the one-based character position of the first substring occurrence or zero. `extract` uses a one-based character position and character count. `string_match` tests exact whole-string equality. `string_pattern` applies its regular-expression pattern to the complete string; an invalid or resource-exceeding pattern remains unresolved. `rel_model_name()` returns the current model name from the unique counted part filename; `rel_model_type()` returns `part` for a part document. `exists(string)` returns true when the case-insensitive string names an identifier declared by any assignment in the same complete program, independent of source order or conditional activation, or a decoded section dimension identified by `d<external_id>`. A decoded section dimension initializes `d<external_id>` with its value when every occurrence of that identifier has one equal decoded value. Linear and schema-defined values retain their stored scalar; angular values convert from stored radians to relation degrees. An unresolved or conflicting occurrence leaves the value unresolved while preserving existence. A name absent from those decoded namespaces remains unresolved. Circular trigonometric arguments and inverse-trigonometric results use degrees. `log` is base ten and `ln` is natural logarithm. A right-hand reference to a uniquely assigned program identifier binds to that assignment independent of source order. Evaluate assignments in source order; an assignment remains symbolic when a dependency has not yet acquired a value or an operation is outside its domain. Reassigning an identifier in any letter case replaces its preceding value; an unresolved reassignment leaves the identifier unresolved for following lines.
 
 Tangent is undefined at angles congruent to 90 degrees modulo 180 degrees. `atan2` is undefined when both arguments are zero.
@@ -6813,7 +6850,8 @@ row or a dimensional row with a null `ref_id` or `ref_type` is a
 so each part keeps only their length and digest.
 
 In the attribute real lane, the single-byte tokens `09`, `0a`, `0b`, `0c`,
-`0d`, `0e`, and `0f` encode 0.005, 0.01, 0.06, 0.1, 0.25, 0.5, and 1.0.
+`0d`, `0e`, and `0f` encode 0.005, 0.01, 0.06, 0.1, 0.25, 0.5, and 1.0, and `07`
+encodes 0.001.
 Tokens `00`, `01`, and `02` select a constant and replace its low one, two,
 or three IEEE bytes. Other real tokens follow the scalar grammar in §9.1.
 
@@ -6975,12 +7013,95 @@ that occurs more than once has the list of its values in row order.
 | `creo:loop_restore.direction`, `creo:loop_restore.direction2` | The stored direction code. |
 | `creo:revolution_extent` | `full_turn`, where the operation states no angle. |
 | `creo:generated_entities` | For each entity table, its entries that name a section entity, each as the list of entity id, section entity id, and entry class. |
-| `creo:row_classes` | The schema classes of the feature's rows, where they establish none. |
+| `creo:schema_class` | The feature's selected schema class. |
+| `creo:row_classes` | The schema classes stated by the feature's rows. |
 | `creo:faces` | The faces a surface merge names. |
 | `creo:bore_axes` | Each axis of a hole, as a point and a direction. |
 
-A parent that the stored order puts after the feature is not in `creo:parents`.
-`feature.parent-after-feature` reports it.
+The `creo:recipe` source setting keeps the admitted recipe's stored name.
+
+A recipe parent is in `creo:parents` even where an operand also names the
+feature. Where the stored order puts a parent after its feature, the
+`creo:parents` selection is anchored at the current state after the timeline.
+
+### 8.11 General tolerance record
+
+The `tol_default_ptr` object holds the tolerances of the dimensions that state
+no tolerance of their own. A model stores it at most once. A legacy ASCII model
+stores it in its `Solid` object or in the `Sld_BasicData` object of its
+`BasicData` section. A binary model stores it in its `BasicData` section. A
+null object states no record. A drawing can store the object in its `draft_ptr`
+object. That object is not a model's record.
+
+| Field | Value |
+|---|---|
+| `type` | `10` |
+| `value` | Seven linear deviations, in model length units. |
+| `ang_value` | Seven angular deviations, in degrees. |
+| `lin_digits`, `ang_digits` | Seven integers each. An older record omits the two fields. |
+| `standard` | `0` for no standard, `1` for ISO 2768. An older record omits the field and the next one. |
+| `iso_tol_tbls_ptr` | The ISO tables, or null. |
+
+Entry `n` of an array is the symmetric deviation of a dimension with `n`
+decimal places. A zero entry states no deviation.
+
+In a binary record each array is `f8 07` and its elements. An element of
+`value` and of `ang_value` is one scalar of the attribute real lane (§8.9).
+An element of `lin_digits` and of `ang_digits` is one compact
+integer, and `f6` is none. `e4`, `e5`, and `e6` repeat the preceding element one, two,
+or three times. `e7 <count>` repeats the preceding element `count` times. The
+record opens with `e3`, and one framing byte `f1` can precede the `e3` or the
+null token `e1`. Its fields follow in the order of the table, each with its
+named header:
+
+```text
+e0 00 tol_default_ptr\0 [f1] e3
+e0 01 type\0 0a
+e0 02 value\0      f8 07 <elements>
+e0 02 ang_value\0  f8 07 <elements>
+e0 01 lin_digits\0 f8 07 <elements>
+e0 01 ang_digits\0 f8 07 <elements>
+e0 01 standard\0   <byte>
+e0 00 iso_tol_tbls_ptr\0
+```
+
+A null `iso_tol_tbls_ptr` is `e1`. A present one opens with `e3` and the header
+`e0 01 class\0`. The class `f6` is no class. The legacy ASCII form of no class is
+`-1`.
+
+The ISO tables hold the integer `class` and the object `p_general`. `class` is
+the zero-based class in force: fine, medium, coarse, or very coarse. The value
+`-1` is no class. `p_general` is the table of linear deviations. It holds
+`unit` and `range_unit`, which are `11` for millimetres, and the array `class`
+of five rows. Each row holds the array `class_array` of eight cells, and each
+cell holds the array `tbl_entr` of two values. The first row holds the lower
+and the upper limit of each nominal range. Each other row holds the upper and
+the lower deviation of one class for each range. An empty cell holds two zeros.
+
+A user can edit the table. The decoder states the class only where `unit` and
+`range_unit` are `11`, the eight ranges equal the ranges of ISO 2768-1 table 1,
+and the cells of the class equal the cells of that table. A cell is stored as a
+rounded binary fraction, so a difference of 1e-12 mm or less is equality.
+
+The decoder states the record as the `general_tolerance` of the model's
+definition:
+
+- The angular rule is `ang_value` by decimal places, in radians.
+- The linear rule is the class in force where `standard` is `1` and a class is
+  set. It is `value` by decimal places, in millimetres, where `standard` is `0`,
+  where `standard` is `1` and the class is no class, and where a legacy ASCII
+  record omits both `standard` and `iso_tol_tbls_ptr`.
+- An array with no entry other than zero states no rule.
+
+`product.general-tolerance-unresolved` reports each part that the record stores
+and the decoder does not state: a record whose `type`, `value`, or `ang_value`
+does not read, or that occurs more than once; an array with a negative entry; and
+a linear array in a model whose length unit is unread. It also reports a linear
+rule that does not read, and the angular rule stays stated. Such a rule has a
+`standard` that does not read or is not `0` or `1`, a `standard` of `1` with a
+null `iso_tol_tbls_ptr` or a class that does not read, a class table that is not
+ISO 2768-1 table 1, or a class in a binary record. A `standard` that is absent
+where `iso_tol_tbls_ptr` is present does not read.
 
 ## 9. Assembly component table
 
@@ -7036,6 +7157,9 @@ assembly coordinates and uses the assembly length unit. The placement maps a
 child point `p` to `origin + p.x * e1 + p.y * e2 + p.z * e3`. This is the
 solved placement of the component; the table does not store the placement
 constraints.
+
+The key of the occurrence that a row places holds the row's `id`. When an
+earlier row stores the same `id`, the key also holds the offset of the row.
 
 A row whose frame is not a proper rigid placement is given up by the id of
 the occurrence that it places. When a row does not match the row grammar, the

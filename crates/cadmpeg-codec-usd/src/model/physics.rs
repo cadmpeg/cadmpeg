@@ -11,13 +11,12 @@ use cadmpeg_core::decode::DecodeDepth;
 use cadmpeg_ir::design::container::{Container, UnorderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::scope::DesignScope;
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 
 use cadmpeg_ir::design::ops::shared::{DriveAxis, DriveMode, JointDrive};
-use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::physics::{
     Articulation, Collider, ColliderShape, MassProperties, PhysicalMaterial, PhysicsTarget,
@@ -26,6 +25,7 @@ use cadmpeg_ir::physics::{
 use cadmpeg_ir::products::{self, JointId};
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal, PositiveReal};
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
 use cadmpeg_ir::physics::solver::SolverTarget;
 
@@ -170,7 +170,6 @@ impl super::Builder<'_, '_, '_, '_> {
                     FiniteVector3::new(Vector3::new(x.to_radians(), y.to_radians(), z.to_radians()))
                 }),
                 starts_asleep: data.starts_asleep,
-                native_ref: Some(prim.path.clone()),
             });
             self.admit("usd_rigid_body")?;
         }
@@ -178,7 +177,6 @@ impl super::Builder<'_, '_, '_, '_> {
             self.ir.model.articulations.push(Articulation {
                 id: crate::ids::articulation(&prim.path),
                 root: occurrence.clone().into(),
-                native_ref: Some(prim.path.clone()),
             });
             self.admit("usd_articulation")?;
         }
@@ -216,7 +214,6 @@ impl super::Builder<'_, '_, '_, '_> {
                 }),
                 inertia,
                 material: None,
-                native_ref: Some(prim.path.clone()),
             });
             self.admit("usd_mass")?;
         }
@@ -310,7 +307,6 @@ impl super::Builder<'_, '_, '_, '_> {
                 shape,
                 enabled: data.enabled,
                 material,
-                native_ref: Some(prim.path.clone()),
             });
             self.admit("usd_collider")?;
             self.physx(
@@ -373,7 +369,6 @@ impl super::Builder<'_, '_, '_, '_> {
                 static_friction: data.static_friction.and_then(NonNegativeReal::new),
                 dynamic_friction: data.dynamic_friction.and_then(NonNegativeReal::new),
                 restitution: data.restitution.and_then(NonNegativeReal::new),
-                native_ref: Some(material.path.clone()),
             });
             self.admit("usd_physical_material")?;
             self.physx(
@@ -447,7 +442,7 @@ impl super::Builder<'_, '_, '_, '_> {
                 .and_then(|value| NonNegativeReal::new(value * response)),
             max_force: drive
                 .max_force
-                .and_then(|value| PositiveReal::new(value * limit)),
+                .and_then(|value| NonNegativeReal::new(value * limit)),
         })
     }
 
@@ -548,7 +543,14 @@ impl super::Builder<'_, '_, '_, '_> {
             let mut drives = Vec::new();
             for drive in &data.drives {
                 match self.drive(&data, drive) {
-                    Some(drive) => drives.push(drive),
+                    Some(stated) => {
+                        if drive.max_force.is_some() && stated.max_force.is_none() {
+                            self.tallies
+                                .joint_properties
+                                .push(format!("{path}: drive:{}:physics:maxForce", drive.instance));
+                        }
+                        drives.push(stated);
+                    }
                     None => self
                         .tallies
                         .joint_properties
@@ -728,7 +730,7 @@ impl super::Builder<'_, '_, '_, '_> {
             placement: None,
             component: Some(component),
             driven_by: None,
-            native_ref: Some(path.to_owned()),
+            native_ref: None,
         });
         Some(id)
     }
@@ -798,6 +800,7 @@ impl super::Builder<'_, '_, '_, '_> {
         }
         let group = crate::ids::joint_group();
         self.ir.design.containers.push(Container::Unordered {
+            name: None,
             id: group.clone(),
             kind: UnorderedKind::Group,
             members: self

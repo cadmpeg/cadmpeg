@@ -56,7 +56,6 @@ fn a_definition_keeps_the_representation_and_the_row_that_name_a_lost_record() {
             features: Vec::new(),
             occurrences: Vec::new(),
         })),
-        native_ref: None,
     }]);
     let shown = Some(RepresentationRef::Named(text("MODEL")));
     part.default_representation.clone_from(&shown);
@@ -127,7 +126,6 @@ fn a_representation_whose_rule_names_a_lost_occurrence_keeps_its_name() {
                 action: MemberAction::Exclude,
             }],
         })),
-        native_ref: None,
     }]);
     let mut ir = CadIr::empty();
     ir.model
@@ -150,7 +148,7 @@ fn a_member_whose_row_is_lost_keeps_its_factory() {
 
     let mut ir = fixture::document();
     let factory = ir.model.product_definitions[0].id.clone();
-    let row: crate::features::ConfigurationId = fixture::id("configuration", "large");
+    let row: crate::design::ids::ConfigurationId = fixture::id("configuration", "large");
     let mut member = ProductDefinition::new(
         "test:model:product#member".to_owned().try_into().unwrap(),
         Storage::Embedded,
@@ -196,7 +194,6 @@ fn a_list_that_names_a_body_only_a_lost_state_held_is_lost() {
             features: Vec::new(),
             occurrences: Vec::new(),
         })),
-        native_ref: None,
     };
     let part = ir
         .model

@@ -4,12 +4,12 @@ use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{OperationFamily, StoredOrigin};
 use cadmpeg_ir::design::ids::ArrangementId;
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{Anchor, Picks};
-use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::report::check::Check;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::topology::{Body, BodyKind};
 
 use super::*;
@@ -27,6 +27,7 @@ pub(super) fn operation(key: &str, label: &str, definition: Definition) -> Opera
         native_ref: format!("nx:feature-history:operation-label#{key}"),
         definition,
         outputs: Vec::new(),
+        parents: Vec::new(),
         uses: Vec::new(),
     }
 }
@@ -123,8 +124,76 @@ fn body(key: &str) -> Body {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
+    }
+}
+
+#[test]
+fn segment_backed_input_without_operations_uses_expression_scope() {
+    let mut ir = CadIr::empty();
+    ir.geometry.bodies = vec![body("1")];
+    crate::test_support::with_decode_context(|ctx| {
+        ir.native.namespace_mut(cadmpeg_ir::codec_id!("nx")).set_arena(ctx, "segment_body_bindings", &[json!({
+            "id": "nx:segment-body-bindings:binding#1", "stream_link": "nx:segment-stream-links:link#1", "stream_ordinal": 0,
+            "stream_kind": "partition", "body_object_index": 1, "body_alias_object_index": 2,
+            "stream_role": 19, "source_offset": 0
+        })]).unwrap();
+    });
+    install_expressions(&mut ir, &[("1", "p1", "2", None)]);
+    project_history(&mut ir, &History::default());
+    assert_eq!(ir.design.scopes.len(), 1);
+    assert_eq!(
+        ir.design.scopes[0].unproduced,
+        BTreeSet::from([body("1").id])
+    );
+    assert!(ir.design.scopes[0].current.is_empty());
+    assert!(design_findings(&ir).is_empty());
+}
+
+#[test]
+fn a_body_named_by_an_operation_is_not_unproduced() {
+    let mut ir = CadIr::empty();
+    ir.geometry.bodies = vec![body("1"), body("2")];
+    crate::test_support::with_decode_context(|ctx| {
+        ir.native.namespace_mut(cadmpeg_ir::codec_id!("nx")).set_arena(ctx, "segment_body_bindings", &[json!({
+            "id": "nx:segment-body-bindings:binding#1", "stream_link": "nx:segment-stream-links:link#1", "stream_ordinal": 0,
+            "stream_kind": "partition", "body_object_index": 1, "body_alias_object_index": 2,
+            "stream_role": 19, "source_offset": 0
+        })]).unwrap();
+    });
+    let mut operation = native("one", "BODY");
+    operation.outputs.push(body("1").id);
+    project_history(&mut ir, &history(vec![operation]));
+    assert_eq!(
+        ir.design.scopes[0].unproduced,
+        BTreeSet::from([body("2").id])
+    );
+    assert_eq!(ir.design.scopes[0].current[0].bodies, vec![body("1").id]);
+    assert!(design_findings(&ir).is_empty());
+}
+
+#[test]
+fn a_segment_named_by_a_body_write_use_is_not_unproduced() {
+    for (arena, use_record) in [
+        (
+            "feature_operation_body_image_segment_uses",
+            json!({"id":"nx:test:image-use#1", "operation_body_write":"nx:test:write#1", "body_image_data_block":"nx:test:block#1", "segment_body_binding":"nx:segment-body-bindings:binding#1"}),
+        ),
+        (
+            "feature_operation_body_identity_segment_uses",
+            json!({"id":"nx:test:identity-use#1", "operation_body_write":"nx:test:write#1", "body_identity":1, "segment_body_binding":"nx:segment-body-bindings:binding#1"}),
+        ),
+    ] {
+        let mut ir = CadIr::empty();
+        ir.geometry.bodies = vec![body("1")];
+        crate::test_support::with_decode_context(|ctx| {
+            let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("nx"));
+            namespace.set_arena(ctx, "segment_body_bindings", &[json!({"id":"nx:segment-body-bindings:binding#1", "stream_link":"nx:segment-stream-links:link#1", "stream_ordinal":0, "stream_kind":"partition", "body_object_index":1, "body_alias_object_index":2, "stream_role":19, "source_offset":0})]).unwrap();
+            namespace.set_arena(ctx, arena, &[use_record]).unwrap();
+        });
+        project_history(&mut ir, &history(vec![native("one", "EXTRUDE")]));
+        assert!(ir.design.scopes[0].unproduced.is_empty(), "{arena}");
+        assert_eq!(ir.design.scopes[0].current[0].bodies, vec![body("1").id]);
     }
 }
 
@@ -160,7 +229,7 @@ pub(super) fn install_expressions(ir: &mut CadIr, rows: &[(&str, &str, &str, Opt
 }
 
 fn design_findings(ir: &CadIr) -> Vec<String> {
-    cadmpeg_ir::validate::validate_neutral(ir, Vec::new())
+    cadmpeg_ir::validate::validate_neutral(ir)
         .expect("validation")
         .findings
         .into_iter()
@@ -478,6 +547,28 @@ fn an_operation_binds_each_consumed_expression_and_charges_the_rest() {
     assert_eq!(design_findings(&ir), Vec::<String>::new());
 }
 
+/// Stored geometry keeps the expressions its operation consumes.
+#[test]
+fn stored_geometry_binds_each_consumed_expression() {
+    let mut source = operation("brep", "BREP", Definition::StoredBrep);
+    source.uses = vec![parameter_use("brep", "p1")];
+    let mut ir = CadIr::empty();
+    install_expressions(&mut ir, &[("p1", "width", "10", None)]);
+    let losses = project_history(&mut ir, &history(vec![source]));
+    let FeatureOperation::Stored { native_options, .. } =
+        &ir.design.features[0].definition.operation
+    else {
+        panic!("stored geometry")
+    };
+    assert_eq!(
+        native_options["nx:feature-history:parameter-use#brep-p1"],
+        NativeOption::Length(parameter_of("p1"))
+    );
+    assert!(!losses
+        .iter()
+        .any(|loss| loss.code == NxLossCode::FeatureNativeValueOmitted.kind()));
+}
+
 /// A block size that a length expression gives is that expression's
 /// parameter, and the use is no option of the operation.
 #[test]
@@ -698,36 +789,6 @@ fn an_occurrence_under_the_arrangement_in_force_has_its_stored_placement() {
     );
 }
 
-/// Each arrangement restates the configuration it is minted from, except
-/// its position among the part's configurations, which no design record
-/// orders. A blank configuration name is not an arrangement name.
-#[test]
-fn each_arrangement_restates_its_configuration() {
-    let mut ir = CadIr::empty();
-    let history = History {
-        operations: vec![sketch("a")],
-        arrangements: vec![arrangement(0, "Default", false), arrangement(1, " ", false)],
-        ..History::default()
-    };
-    project_history(&mut ir, &history);
-    let cut = |id: &str| {
-        let by = Restater::Record(id.to_owned());
-        ir.model
-            .restated()
-            .get(id)
-            .expect("restated")
-            .cut_by(|restater| restater == &by)
-    };
-    assert_eq!(
-        cut("nx:arrangements:arrangement#0"),
-        Some(BTreeSet::from(["ordinal"]))
-    );
-    assert_eq!(
-        cut("nx:arrangements:arrangement#1"),
-        Some(BTreeSet::from(["name", "ordinal"]))
-    );
-}
-
 /// The operation that states `source`, and whether the feature is marked.
 fn operation_of(source: Operation) -> (FeatureOperation, bool) {
     let ir = stated(source);
@@ -800,6 +861,49 @@ fn an_operation_of_unread_dimensions_is_typed_and_marked() {
     }
 }
 
+/// Text states its characters and font and no placement, and the part charges
+/// its unread operands.
+#[test]
+fn a_text_operation_is_a_text_curve_of_unread_placement() {
+    use cadmpeg_ir::design::ops::surface::CurveDefinition;
+
+    let text = || {
+        operation(
+            "text",
+            "TEXT",
+            Definition::TextCurve {
+                content: cadmpeg_core::nonblank_literal!("plate label"),
+                font: Some(cadmpeg_core::nonblank_literal!("Arial")),
+            },
+        )
+    };
+    let (FeatureOperation::Curve(curve), true) = operation_of(text()) else {
+        panic!("a marked curve");
+    };
+    let CurveDefinition::Text(curve) = curve.definition else {
+        panic!("a text curve");
+    };
+    assert_eq!(curve.text.content.as_str(), "plate label");
+    assert_eq!(
+        curve.text.font,
+        Some(cadmpeg_core::nonblank_literal!("Arial"))
+    );
+    assert!(curve.text.height.is_none());
+    assert_eq!(curve.placement, None);
+
+    let mut ir = CadIr::empty();
+    let losses = project_history(&mut ir, &history(vec![text()]));
+    assert!(ir.model.pmi.is_empty());
+    let [incomplete] = losses
+        .iter()
+        .filter(|loss| loss.code == NxLossCode::FeatureConstructionIncomplete.kind())
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one operation of unread operands: {losses:?}");
+    };
+    assert!(incomplete.message.contains("TEXT"), "{incomplete:?}");
+}
+
 #[test]
 fn a_construction_with_no_unread_form_is_unresolved_with_its_family() {
     for (definition, family) in [
@@ -822,6 +926,8 @@ fn stored_geometry_whose_bodies_are_unread_is_marked() {
         bodies,
         tessellations: Vec::new(),
         origin: StoredOrigin::Base {},
+        native_options: cadmpeg_ir::design::options::NativeOptions::new(),
+        source_settings: cadmpeg_ir::design::options::NativeOptions::new(),
     };
     let mut brep = operation("brep", "BREP", Definition::StoredBrep);
     brep.outputs = vec![body("1").id];
@@ -846,6 +952,7 @@ fn a_wave_face_link_is_a_linked_stored_copy() {
         bodies: Some(bodies),
         tessellations,
         origin: StoredOrigin::Linked(link),
+        ..
     } = operation
     else {
         panic!("a linked stored copy");
@@ -969,13 +1076,13 @@ fn a_body_operand_is_of_the_state_that_enters_its_operation() {
 #[test]
 fn a_hole_axis_is_a_coincidence_and_no_direction() {
     use cadmpeg_ir::design::ops::dressup::HolePositions;
-    use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
     use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
 
     use crate::native::operation::{Hole, HoleHead, HolePosition};
 
     let origin = FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).unwrap();
-    let axis = FeatureDirection3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap();
+    let axis = NonzeroVector3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap();
     let hole = |position| {
         let hole = Hole {
             head: HoleHead::Plain,
@@ -1009,40 +1116,7 @@ fn a_hole_axis_is_a_coincidence_and_no_direction() {
     assert!(directed.direction.is_some());
 }
 
-/// The fields a CADIR write of `ir` names for the model parameter `id`:
-/// none where it carries the parameter whole.
-fn parameter_charge(ir: &CadIr, id: &str) -> Vec<String> {
-    use cadmpeg_ir::codec::write::{CadirEncoder, EncodeInput, Encoder};
-
-    let plan = CadirEncoder
-        .plan(EncodeInput::new(ir, None))
-        .expect("the CADIR writer drops what it cannot write");
-    let Some(loss) = plan.report().losses.iter().find(|loss| {
-        loss.code.local_code() == "arena.omitted"
-            && loss.message.contains("model arena `parameters`")
-    }) else {
-        return Vec::new();
-    };
-    let (omitted, part) = loss
-        .message
-        .split_once(" stated in part: ")
-        .unwrap_or((loss.message.as_str(), ""));
-    assert!(
-        !omitted.split([' ', ',']).any(|token| token == id),
-        "{}",
-        loss.message
-    );
-    part.split_once(&format!("{id} ("))
-        .and_then(|(_, fields)| fields.split_once(')'))
-        .map(|(fields, _)| fields.split(", ").map(str::to_owned).collect())
-        .unwrap_or_default()
-}
-
-/// An NX expression is a user parameter of the part (§5.12) and states no
-/// value NX does not store, so its design parameter has no owner and a
-/// formula of references has no cache; the design still holds the
-/// expression table as its owner and the value its tree evaluates to, and
-/// a CADIR write names neither.
+/// The expression tree and the native evaluation survive a CADIR write.
 #[test]
 fn a_write_carries_the_owner_and_value_of_an_nx_expression() {
     use cadmpeg_ir::design::edit::{evaluate, Value};
@@ -1050,7 +1124,6 @@ fn a_write_carries_the_owner_and_value_of_an_nx_expression() {
     use cadmpeg_ir::design::parameter::ParameterDefinition;
 
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
-    use cadmpeg_ir::features::parameters::ParameterValue as ModelValue;
     use cadmpeg_test_support::EditableDecodeResult;
 
     let mut payload =
@@ -1074,22 +1147,30 @@ fn a_write_carries_the_owner_and_value_of_an_nx_expression() {
         .expect("synthetic NX part");
     let decoded = EditableDecodeResult::from(decoded);
     let ir = decoded.ir();
-    let model = |name: &str| {
-        ir.model
-            .parameters
-            .iter()
-            .find(|parameter| parameter.name == name)
-            .expect("model parameter")
-    };
-    let legacy_sum = model("p103");
-    assert!(legacy_sum.owner.is_some());
-    assert!(matches!(legacy_sum.value, Some(ModelValue::Length(value)) if value.get() == 25.0));
     let sum = ir
         .design
         .parameters
         .iter()
-        .find(|parameter| parameter.id == legacy_sum.id)
+        .find(|parameter| {
+            parameter
+                .name
+                .as_ref()
+                .is_some_and(|name| name.as_str() == "p103")
+        })
         .expect("design parameter");
+    let expressions = &ir.native.namespace("nx").unwrap().arenas()["expressions"];
+    let source = expressions
+        .iter()
+        .map(|record| json::to_value(record).unwrap())
+        .find(|record| record["name"] == "p103")
+        .unwrap();
+    assert_eq!(source["value"], 25.0);
+    assert_eq!(
+        sum.native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
+        source["id"].as_str()
+    );
     assert_eq!(sum.owner, None);
     assert_eq!(sum.value, None);
     let ParameterDefinition::Expression(Expression::Neutral(Neutral(tree))) = &sum.definition
@@ -1108,7 +1189,7 @@ fn a_write_carries_the_owner_and_value_of_an_nx_expression() {
         match addend.value {
             Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) => {
                 Some(Value::Number {
-                    value: value.get(),
+                    value,
                     quantity: cadmpeg_ir::design::units::Quantity::LENGTH,
                 })
             }
@@ -1119,17 +1200,11 @@ fn a_write_carries_the_owner_and_value_of_an_nx_expression() {
     assert_eq!(
         evaluated,
         Value::Number {
-            value: 25.0,
+            value: cadmpeg_ir::scalar::FiniteReal::new(25.0).unwrap(),
             quantity: cadmpeg_ir::design::units::Quantity::LENGTH,
         }
     );
-    for name in ["p101", "p102", "p103"] {
-        let charge = parameter_charge(ir, model(name).id.as_str());
-        assert!(
-            !charge
-                .iter()
-                .any(|field| field == "owner" || field == "value"),
-            "{name}: {charge:?}"
-        );
-    }
+    let encoded = ir.to_canonical_json().expect("serialize CADIR");
+    let read = CadIr::from_json(&encoded).expect("read CADIR");
+    assert_eq!(read.design.parameters, ir.design.parameters);
 }

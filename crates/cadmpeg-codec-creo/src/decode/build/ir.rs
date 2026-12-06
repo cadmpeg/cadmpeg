@@ -6,7 +6,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::{DecodeContext, DecodeDepth};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
@@ -16,6 +15,7 @@ use cadmpeg_ir::tessellation::{
     ShadedVertex, Strip, Strips, Tessellation, TessellationId, TessellationLaneError,
     TessellationMesh,
 };
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::AnnotationBuilder;
@@ -150,7 +150,6 @@ fn transfer_reference_lines(
                     object_id,
                     instance_path: Vec::new(),
                 }),
-                native_ref: None,
             },
         )?;
     }
@@ -229,7 +228,6 @@ fn transfer_reference_circles(
                     object_id,
                     instance_path: Vec::new(),
                 }),
-                native_ref: None,
             },
         )?;
     }
@@ -311,7 +309,6 @@ fn transfer_reference_ellipses(
                     object_id,
                     instance_path: Vec::new(),
                 }),
-                native_ref: None,
             },
         )?;
     }
@@ -494,7 +491,6 @@ fn transfer_datum_plane_surfaces(
                     object_id: source_object_id_checked(format_args!("ActDatums:{}", plane.id))?,
                     instance_path: Vec::new(),
                 }),
-                native_ref: None,
             },
         )?;
     }
@@ -613,7 +609,6 @@ fn transfer_placed_planes(
                     object_id: source_object_id_checked(format_args!("VisibGeom:{surface_id}"))?,
                     instance_path: Vec::new(),
                 }),
-                native_ref: None,
             },
         )?;
     }
@@ -685,7 +680,6 @@ pub(in super::super) fn build_ir(
         &mut annotations,
         &mut coverage,
         &mut source_carriers,
-        &mut transfer_losses,
     )?;
     attach_expanded_sections(ctx, scan, &mut ir, &mut annotations)?;
     emit_geometry_arenas(
@@ -717,7 +711,6 @@ pub(in super::super) fn build_ir(
     collect_feature_coverage(
         scan,
         source_carriers.features(),
-        source_carriers.results(),
         geometry_generator_feature_count,
         &mut coverage,
     );
@@ -736,9 +729,12 @@ pub(in super::super) fn build_ir(
         super::design_v11::mark_inferred(scan, &source_carriers, &ir, &mut annotations)?;
     }
     let transferred_geometry = has_transferred_geometry(&ir, source_carriers.sections());
+    let mut annotations = annotations.build();
+    let read = source_carriers.record_ids();
+    annotations.retain_records_of(&ir, |owner| !read.contains(owner));
     Ok(BuiltIr {
         ir,
-        annotations: annotations.build(),
+        annotations,
         unknowns,
         coverage,
         brep_diagnostics,

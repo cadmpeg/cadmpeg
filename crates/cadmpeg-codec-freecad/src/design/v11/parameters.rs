@@ -11,18 +11,19 @@ use cadmpeg_ir::design::expr::{
 };
 use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::ids::ContainerId;
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
 use cadmpeg_ir::design::units::{Quantity, Unit, ValueKind};
-use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 
-use cadmpeg_ir::spreadsheets::CellAddress;
+use cadmpeg_ir::design::spreadsheet::CellAddress;
 
 use crate::design::cell_content::formula::{
     self, Kind, Origin, Path, Python, Reference, Scope, Unparsed, Value,
@@ -72,9 +73,9 @@ pub(super) fn project(
     properties: &[PropertyRecord],
     losses: &mut Vec<LossNote>,
 ) -> Vec<DesignParameter> {
-    let revolutions = objects
+    let real_angles = objects
         .iter()
-        .filter(|object| object.type_name == "Part::Revolution")
+        .filter(|object| crate::design::has_real_angle(&object.type_name))
         .map(|object| object.id().as_str())
         .collect::<HashSet<_>>();
     let carriers = properties
@@ -82,7 +83,7 @@ pub(super) fn project(
         .map(|property| {
             (
                 property.id.as_str(),
-                if property.name == "Angle" && revolutions.contains(property.owner.as_str()) {
+                if property.name == "Angle" && real_angles.contains(property.owner.as_str()) {
                     "App::PropertyAngle"
                 } else {
                     property.type_name.as_str()
@@ -110,6 +111,24 @@ pub(super) fn project(
             Some((&parameter.id, owner))
         })
         .collect::<BTreeMap<_, _>>();
+    let stage_objects = super::multi_transform_stages(objects, properties);
+    let stage_features = objects
+        .iter()
+        .filter(|object| stage_objects.contains(object.id().as_str()))
+        .filter_map(|object| crate::design::feature_id(object).ok())
+        .collect::<BTreeSet<_>>();
+    for parameter in all().filter(|parameter| {
+        parameter
+            .owner
+            .as_ref()
+            .is_some_and(|owner| stage_features.contains(owner))
+            && !owners.contains_key(&parameter.id)
+    }) {
+        losses.push(FreecadLossCode::ParameterStageNotTransferred.note(format!(
+            "{}: composite pattern stage parameter is not stated in design",
+            parameter.id
+        )));
+    }
     let by_id = all()
         .filter(|parameter| owners.contains_key(&parameter.id))
         .map(|parameter| (&parameter.id, parameter))
@@ -179,14 +198,19 @@ pub(super) fn project(
                 ParameterDefinition::Driven
             } else {
                 ParameterDefinition::Expression(expression(
-                    parameter, &context, &kind, carrier, losses,
+                    parameter,
+                    &context,
+                    kind.as_ref(),
+                    carrier,
+                    losses,
                 ))
             };
             (kind, value, parameter_definition)
         };
         let (name, unit, native_options, source_settings) = if sheet {
-            let unit = display_unit(parameter, &kind);
-            let (native_options, source_settings) = cell_settings(parameter, &kind, unit.is_none());
+            let unit = display_unit(parameter, kind.as_ref());
+            let (native_options, source_settings) =
+                cell_settings(parameter, kind.as_ref(), unit.is_none());
             (
                 property(parameter, "alias")
                     .and_then(|alias| NonBlankString::new(alias.to_owned())),
@@ -218,7 +242,7 @@ pub(super) fn project(
             comment: None,
             native_options,
             source_settings,
-            native_ref: parameter.native_ref.clone(),
+            native_ref: parameter.native_ref.clone().and_then(native_record_id),
         });
     }
     projected.sort_by(|a, b| a.id.cmp(&b.id));
@@ -320,14 +344,12 @@ impl<'a> Catalog<'a> {
                     .refused
                     .insert((property.owner.as_str(), property.name.as_str()));
             }
-            let label = (property.name == "Label" && property.type_name == "App::PropertyString")
-                .then(|| property.values().iter().find(|value| value.tag == "String"))
-                .flatten()
-                .and_then(|value| value.attributes.get("value"));
-            if let (Some(label), Some(object)) = (label, ids.get(property.owner.as_str())) {
+            if let (Some(label), Some(object)) =
+                (property.label(), ids.get(property.owner.as_str()))
+            {
                 catalog
                     .labels
-                    .entry(label.as_str())
+                    .entry(label)
                     .and_modify(|found| *found = None)
                     .or_insert(Some(object));
             }
@@ -510,7 +532,7 @@ impl<'a> Catalog<'a> {
 /// The kind of the value of a property of type `type_name`, or of its
 /// component `sub` (§5.12, Kind). A link property's `Label` and `Label2`
 /// are those of the object it names.
-fn property_kind(type_name: &str, sub: &[String]) -> Kind {
+pub(crate) fn property_kind(type_name: &str, sub: &[String]) -> Kind {
     let sub = sub.iter().map(String::as_str).collect::<Vec<_>>();
     let quantity = match (type_name.strip_prefix("App::Property"), sub.as_slice()) {
         (Some("Placement"), ["Base", "x" | "y" | "z"])
@@ -539,7 +561,7 @@ fn property_kind(type_name: &str, sub: &[String]) -> Kind {
 /// component `sub` (`getPyObject`, `getPyPathValue`): a link with sub-names
 /// and a color are tuples, an integer set is a `set`, and a Python object
 /// property holds an object of any type.
-fn property_python(type_name: &str, sub: &[String]) -> Python {
+pub(crate) fn property_python(type_name: &str, sub: &[String]) -> Python {
     let sub = sub.iter().map(String::as_str).collect::<Vec<_>>();
     match (type_name.strip_prefix("App::Property"), sub.as_slice()) {
         (Some("Integer" | "IntegerConstraint" | "Percent" | "Bool"), []) => Python::Int,
@@ -561,7 +583,7 @@ fn property_python(type_name: &str, sub: &[String]) -> Python {
 }
 
 /// The quantity of a quantity property `App::Property<name>`.
-fn property_quantity(name: &str) -> Option<Quantity> {
+pub(crate) fn property_quantity(name: &str) -> Option<Quantity> {
     Some(match name {
         "Length" | "Distance" => Quantity::LENGTH,
         "Angle" => Quantity::ANGLE,
@@ -675,7 +697,6 @@ fn cell_values<'a>(
             catalog,
             values: &values,
             owner,
-            projected: false,
             assumed: false,
         };
         let value = pending[id].value(&mut lookup);
@@ -706,9 +727,6 @@ struct Lookup<'c, 'a> {
     catalog: &'c Catalog<'a>,
     values: &'c HashMap<&'a ParameterId, Value>,
     owner: Option<&'c FeatureId>,
-    /// A cell of no kind the file determines is the real it is projected
-    /// as.
-    projected: bool,
     /// The formula's kind takes a plain number of unstated value as an
     /// `int`.
     assumed: bool,
@@ -719,12 +737,7 @@ impl Lookup<'_, '_> {
     /// where the property has a stated type.
     fn parameter(&self, id: &ParameterId, typed: Option<Python>) -> Value {
         if let Some(value) = self.values.get(id) {
-            return match value.kind {
-                Kind::Unknown if self.projected => {
-                    Value::new(Kind::Quantity(Quantity::REAL), value.python)
-                }
-                _ => *value,
-            };
+            return *value;
         }
         let Some(parameter) = self.catalog.parameters.get(id) else {
             return Value::new(Kind::Unknown, Python::Object);
@@ -822,14 +835,14 @@ fn shadowed_name(parameter: &StoredParameter) -> BTreeMap<CodecName, NativeOptio
 /// its content (`cell_content`). A value of a quantity whose units have
 /// symbols is a neutral literal; another value is the source's text. A
 /// formula that `FreeCAD` does not parse is text. A formula has the kind of
-/// its result, and where the file does not determine that kind it is a real,
-/// with a loss.
+/// its result, and states none where the file does not determine it, with a
+/// loss.
 fn cell(
     parameter: &StoredParameter,
     formula: Option<&Result<formula::Node<'_>, Unparsed>>,
     context: &Context<'_, '_>,
     losses: &mut Vec<LossNote>,
-) -> (ValueKind, Option<ParameterValue>, Expression) {
+) -> (Option<ValueKind>, Option<ParameterValue>, Expression) {
     let content = parameter.expression.as_str();
     let text = match cell_content::read(content) {
         CellContent::Formula(text) => text,
@@ -854,7 +867,7 @@ fn cell(
                     |tree| Expression::Neutral(Neutral(tree)),
                 );
             return (
-                kind,
+                Some(kind),
                 FiniteReal::new(value.number).map(ParameterValue::Number),
                 expression,
             );
@@ -863,12 +876,8 @@ fn cell(
     let node = match formula {
         Some(Ok(node)) => node,
         Some(Err(Unparsed::Limit)) => {
-            assumed(parameter, losses);
-            return (
-                ValueKind::Quantity(Quantity::REAL),
-                None,
-                source(text, Vec::new()),
-            );
+            unkinded(parameter, losses);
+            return (None, None, source(text, Vec::new()));
         }
         Some(Err(Unparsed::Syntax)) | None => return text_cell(content),
     };
@@ -883,35 +892,35 @@ fn cell(
     match kind {
         Kind::Quantity(quantity) => {
             let (stored, value) = kind_and_value(parameter.value.as_ref());
-            let kind = ValueKind::Quantity(quantity);
+            let kind = Some(ValueKind::Quantity(quantity));
             let value = value.filter(|_| stored == kind);
             (kind, value, expression)
         }
         Kind::Boolean => {
             let (stored, value) = kind_and_value(parameter.value.as_ref());
-            let value = value.filter(|_| stored == ValueKind::Boolean);
-            (ValueKind::Boolean, value, expression)
+            let value = value.filter(|_| stored == Some(ValueKind::Boolean));
+            (Some(ValueKind::Boolean), value, expression)
         }
-        Kind::Text => (ValueKind::Text, None, expression),
+        Kind::Text => (Some(ValueKind::Text), None, expression),
         Kind::Unknown => {
-            assumed(parameter, losses);
-            (ValueKind::Quantity(Quantity::REAL), None, expression)
+            unkinded(parameter, losses);
+            (None, None, expression)
         }
     }
 }
 
-fn text_cell(text: &str) -> (ValueKind, Option<ParameterValue>, Expression) {
+fn text_cell(text: &str) -> (Option<ValueKind>, Option<ParameterValue>, Expression) {
     (
-        ValueKind::Text,
+        Some(ValueKind::Text),
         Some(ParameterValue::Text(text.to_owned())),
         Expression::Neutral(Neutral(Node::Text(text.to_owned()))),
     )
 }
 
-fn assumed(parameter: &StoredParameter, losses: &mut Vec<LossNote>) {
-    losses.push(FreecadLossCode::ParameterQuantityAssumed.note(format!(
-        "FCStd cell {} has a formula whose kind the file does not determine; its kind is \
-         a dimensionless real",
+fn unkinded(parameter: &StoredParameter, losses: &mut Vec<LossNote>) {
+    losses.push(FreecadLossCode::ParameterKindUnread.note(format!(
+        "FCStd cell {} has a formula whose kind the file does not determine; its parameter \
+         states no kind",
         parameter.id.as_str()
     )));
 }
@@ -926,8 +935,8 @@ fn integer_assumed(parameter: &StoredParameter, losses: &mut Vec<LossNote>) {
 
 /// The unit of a cell's display unit, where it has the cell's quantity and
 /// each of its words has a symbol (§5.12, Unit).
-fn display_unit(parameter: &StoredParameter, kind: &ValueKind) -> Option<Unit> {
-    let ValueKind::Quantity(quantity) = kind else {
+fn display_unit(parameter: &StoredParameter, kind: Option<&ValueKind>) -> Option<Unit> {
+    let Some(ValueKind::Quantity(quantity)) = kind else {
         return None;
     };
     let (found, unit) = cell_content::neutral_unit(property(parameter, DISPLAY_UNIT)?)?;
@@ -940,7 +949,7 @@ fn display_unit(parameter: &StoredParameter, kind: &ValueKind) -> Option<Unit> {
 /// of a text. The first map holds the native options.
 fn cell_settings(
     parameter: &StoredParameter,
-    kind: &ValueKind,
+    kind: Option<&ValueKind>,
     display_unit: bool,
 ) -> (NativeOptions, NativeOptions) {
     let option = |attribute: &str| {
@@ -954,7 +963,7 @@ fn cell_settings(
         .collect::<NativeOptions>();
     let mut native = NativeOptions::default();
     if let Some((key, value)) = display_unit.then(|| option(DISPLAY_UNIT)).flatten() {
-        if *kind == ValueKind::Text {
+        if kind == Some(&ValueKind::Text) {
             settings.insert(key, value);
         } else {
             native.insert(key, value);
@@ -963,10 +972,10 @@ fn cell_settings(
     (native, settings)
 }
 
-fn kind_and_value(value: Option<&StoredValue>) -> (ValueKind, Option<ParameterValue>) {
+fn kind_and_value(value: Option<&StoredValue>) -> (Option<ValueKind>, Option<ParameterValue>) {
     let quantity = |quantity, number: f64| {
         (
-            ValueKind::Quantity(quantity),
+            Some(ValueKind::Quantity(quantity)),
             FiniteReal::new(number).map(ParameterValue::Number),
         )
     };
@@ -974,13 +983,15 @@ fn kind_and_value(value: Option<&StoredValue>) -> (ValueKind, Option<ParameterVa
         Some(StoredValue::Length(value)) => quantity(Quantity::LENGTH, value.get()),
         Some(StoredValue::Angle(value)) => quantity(Quantity::ANGLE, value.get()),
         Some(StoredValue::Real(value)) => quantity(Quantity::REAL, value.get()),
-        Some(StoredValue::Integer(value)) => {
-            (ValueKind::Integer, Some(ParameterValue::Integer(*value)))
-        }
-        Some(StoredValue::String(value)) => {
-            (ValueKind::Text, Some(ParameterValue::Text(value.clone())))
-        }
-        None => (ValueKind::Quantity(Quantity::REAL), None),
+        Some(StoredValue::Integer(value)) => (
+            Some(ValueKind::Integer),
+            Some(ParameterValue::Integer(*value)),
+        ),
+        Some(StoredValue::String(value)) => (
+            Some(ValueKind::Text),
+            Some(ParameterValue::Text(value.clone())),
+        ),
+        None => (None, None),
     }
 }
 
@@ -991,7 +1002,7 @@ fn kind_and_value(value: Option<&StoredValue>) -> (ValueKind, Option<ParameterVa
 fn expression(
     parameter: &StoredParameter,
     context: &Context<'_, '_>,
-    kind: &ValueKind,
+    kind: Option<&ValueKind>,
     carrier: Option<&str>,
     losses: &mut Vec<LossNote>,
 ) -> Expression {
@@ -1009,14 +1020,17 @@ fn expression(
         catalog: context.catalog,
         values: context.values,
         owner: parameter.owner.as_ref(),
-        projected: true,
         assumed: false,
     };
-    let stated = node.kind(&mut lookup);
+    let mut stated = node.kind(&mut lookup);
     if stated != Kind::Unknown && lookup.assumed {
         integer_assumed(parameter, losses);
     }
-    translated(parameter, text, &node, context, stated, Some(kind), losses)
+    // A parameter that states no kind has no neutral expression (§5.12).
+    if kind.is_none() {
+        stated = Kind::Unknown;
+    }
+    translated(parameter, text, &node, context, stated, kind, losses)
 }
 
 /// The expression of a parameter that stores no expression text: its stored
@@ -1131,7 +1145,7 @@ fn literal_in(stored: f64, unit: &CarrierUnit) -> Option<Node<ParameterRef>> {
 /// The shortest decimal whose value in the canonical unit equals that of
 /// `stored` to 15 significant digits (§5.12). `canonical` converts a number
 /// in the literal's unit to the canonical unit.
-fn decimal(stored: f64, canonical: fn(f64) -> f64) -> String {
+pub(crate) fn decimal(stored: f64, canonical: fn(f64) -> f64) -> String {
     let fifteen = |value: f64| format!("{:.14e}", canonical(value));
     let target = fifteen(stored);
     (0..17)
@@ -1231,8 +1245,18 @@ fn translated(
         tokens.push(ExpressionToken::Text(text[at..].to_owned()));
     }
     let mut refs = Vec::new();
-    let tree = neutral_text(node, &spans, &mut refs)
-        .and_then(|neutral| Some((expr::parse(&neutral, &refs, &[]).ok()?, neutral)));
+    let tree = neutral_text(node, &mut |path| {
+        let (_, reference) = spans.get(&path.span.start)?;
+        let index = refs
+            .iter()
+            .position(|known| known == reference)
+            .unwrap_or_else(|| {
+                refs.push(reference.clone());
+                refs.len() - 1
+            });
+        Some(format!("${index}"))
+    })
+    .and_then(|neutral| Some((expr::parse(&neutral, &refs, &[]).ok()?, neutral)));
     if let (Some((tree, neutral)), Kind::Quantity(quantity)) = (tree, stated) {
         let Some(kind) = kind else {
             return Expression::Neutral(Neutral(tree));
@@ -1253,16 +1277,25 @@ fn translated(
             }
         }
     }
+    // A source expression holds a text token (part 10): a lone reference is
+    // stated beside the text.
+    if let [ExpressionToken::Reference(reference)] = tokens.as_slice() {
+        return Expression::Source {
+            dialect: ExpressionDialect::FreeCad,
+            tokens: vec![ExpressionToken::Text(text.to_owned())],
+            unplaced: vec![reference.clone()],
+        };
+    }
     source(text, tokens)
 }
 
 /// The neutral text of a formula of numbers, units, the constants `pi` and
-/// `e`, references at `spans`, signs, groups, and `+ - * / ^`. Each operation
-/// is parenthesized, since the neutral syntax binds `^` tighter than a sign.
-fn neutral_text(
+/// `e`, paths whose text `reference` gives, signs, groups, and `+ - * / ^`.
+/// Each operation is parenthesized, since the neutral syntax binds `^` tighter
+/// than a sign.
+pub(crate) fn neutral_text(
     node: &formula::Node<'_>,
-    spans: &BTreeMap<usize, (usize, ParameterRef)>,
-    refs: &mut Vec<ParameterRef>,
+    reference: &mut dyn FnMut(&Path) -> Option<String>,
 ) -> Option<String> {
     use formula::{Node as Formula, Operator};
     Some(match node {
@@ -1282,20 +1315,10 @@ fn neutral_text(
             None => (*name).to_owned(),
             Some(unit) => format!("({name} * 1[{}])", unit.spelling()?),
         },
-        Formula::Path(path) => {
-            let (_, reference) = spans.get(&path.span.start)?;
-            let index = refs
-                .iter()
-                .position(|known| known == reference)
-                .unwrap_or_else(|| {
-                    refs.push(reference.clone());
-                    refs.len() - 1
-                });
-            format!("${index}")
-        }
-        Formula::Negate(inner) => format!("(-({}))", neutral_text(inner, spans, refs)?),
+        Formula::Path(path) => reference(path)?,
+        Formula::Negate(inner) => format!("(-({}))", neutral_text(inner, reference)?),
         Formula::Plus(inner) | Formula::Group(inner) => {
-            format!("({})", neutral_text(inner, spans, refs)?)
+            format!("({})", neutral_text(inner, reference)?)
         }
         Formula::Binary { op, left, right } => {
             let symbol = match op {
@@ -1306,10 +1329,10 @@ fn neutral_text(
                 Operator::Power => "^",
                 Operator::Remainder | Operator::Equal | Operator::Order => return None,
             };
-            let left = neutral_text(left, spans, refs)?;
+            let left = neutral_text(left, reference)?;
             let right = match right.as_ref() {
                 Formula::Unit(unit) => format!("1[{}]", unit.spelling()?),
-                right => neutral_text(right, spans, refs)?,
+                right => neutral_text(right, reference)?,
             };
             format!("({left} {symbol} {right})")
         }
@@ -1319,7 +1342,7 @@ fn neutral_text(
 
 /// The source's tokens of `text`. A source token list holds a text token
 /// (part 10): a lone reference stays the source's text.
-fn source(text: &str, mut tokens: Vec<ExpressionToken<ParameterRef>>) -> Expression {
+pub(crate) fn source<R>(text: &str, mut tokens: Vec<ExpressionToken<R>>) -> Expression<R> {
     if !text.is_empty()
         && !tokens
             .iter()

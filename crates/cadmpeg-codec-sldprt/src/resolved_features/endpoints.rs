@@ -21,6 +21,7 @@ use super::{
     CLASS_MARKER, LEGACY_EXTENDED_SKETCH_MARKER, LEGACY_SKETCH_MARKER, SKETCH_ANGLE_TOLERANCE,
     SKETCH_MARKER,
 };
+use crate::design_read::sketches::{SketchGeometry, SketchGeometryDefinition};
 use crate::records::{
     FeatureInputLane, FeatureInputOperandKind, FeatureInputScalarRole, SketchInputEntity,
     SketchInputKind,
@@ -29,7 +30,6 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::sketches::{SketchGeometry, SketchGeometryDefinition};
 use std::collections::{HashMap, HashSet};
 
 use crate::layout::compact_legacy_140_relation_display_curve as legacy_140_relation;
@@ -1865,12 +1865,13 @@ pub(super) fn inferred_point_coordinates_by_index(
 
     let mut constraints = Vec::new();
     for scalar in &lane.scalars {
+        let Some(value) = scalar.value else { continue };
         let [first, second] = scalar.operands.as_slice() else {
             continue;
         };
         if scalar.feature_ref.as_deref() != Some(feature)
             || scalar.role != FeatureInputScalarRole::Driving
-            || scalar.value.get() < 0.0
+            || value.get() < 0.0
             || ![first, second].iter().all(|operand| {
                 matches!(
                     operand.kind,
@@ -1886,7 +1887,7 @@ pub(super) fn inferred_point_coordinates_by_index(
                 u32::from(first.entity_index),
                 u32::from(second.entity_index),
             ],
-            scalar.value.get(),
+            value.get(),
         ));
     }
     let mut indices = HashSet::new();

@@ -173,7 +173,6 @@ pub(super) fn state(
                 target: carrier.attribute_target().into(),
                 name: "name".to_owned(),
                 values: vec![Some(AttributeValue::String(label.to_owned()))],
-                native_ref: None,
             });
         }
         if !shown || entry.status.is_physically_dependent() {

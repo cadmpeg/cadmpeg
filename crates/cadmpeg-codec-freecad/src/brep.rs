@@ -10,7 +10,6 @@ use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -26,6 +25,7 @@ use cadmpeg_ir::scalar::{
 };
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint2, OrthonormalFrame3, UnitVector3};
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::SourceObjectAssociation;
 use serde::{Deserialize, Serialize};
 
@@ -5999,7 +5999,6 @@ fn append_text_curve(
         id,
         geometry,
         source_object: Some((association).clone()),
-        native_ref: None,
     });
     Ok(index)
 }
@@ -6340,7 +6339,6 @@ fn append_text_surface(
         id,
         geometry,
         source_object: Some((association).clone()),
-        native_ref: None,
     });
     Ok(index)
 }

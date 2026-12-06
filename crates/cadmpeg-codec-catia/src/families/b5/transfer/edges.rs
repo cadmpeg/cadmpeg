@@ -18,7 +18,7 @@ use cadmpeg_ir::topology::Edge;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use super::super::graph::{bounded_occurrence_range, B5Graph};
-use super::{annotate, B5Support, CurvePlan, SurfacePlan, TransferPlan};
+use super::{B5Support, CurvePlan, SurfacePlan, TransferPlan};
 use crate::assemble::cgm_source;
 use crate::math::distance;
 
@@ -94,7 +94,6 @@ pub(super) fn b5_edge_support_definition(
     solved_parameter_range: Option<[f64; 2]>,
 ) -> Option<(
     cadmpeg_ir::ids::IdentityNamespace,
-    &'static str,
     ProceduralCurveDefinition,
 )> {
     let ([first] | [first, _]) = supports else {
@@ -133,7 +132,6 @@ pub(super) fn b5_edge_support_definition(
     if supports.len() == 2 && supports[0].0 != supports[1].0 {
         Some((
             cadmpeg_ir::identity_namespace!("catia", "b5", "intersection"),
-            "two_surface_pcurve_intersection",
             ProceduralCurveDefinition::Intersection {
                 context,
                 asm: None,
@@ -143,7 +141,6 @@ pub(super) fn b5_edge_support_definition(
     } else {
         Some((
             cadmpeg_ir::identity_namespace!("catia", "b5", "surface-curve"),
-            "parametric_surface_curve",
             ProceduralCurveDefinition::SurfaceCurve {
                 family: SurfaceCurveFamily::Parametric {
                     context,
@@ -156,16 +153,61 @@ pub(super) fn b5_edge_support_definition(
     }
 }
 
+/// Lifted endpoints keyed by surface, pcurve, and range bits.
+type LiftedEndpoints = HashMap<(u32, u32, [u64; 2]), Option<[[f64; 3]; 2]>>;
+
+/// Lifted support endpoints, evaluated once per support. A support whose
+/// range was reversed reads the reversed endpoints of its earlier lift.
+pub(super) struct SupportLifts<'a, 'ctx> {
+    ctx: &'a cadmpeg_core::decode::DecodeContext<'ctx>,
+    surfaces: &'a BTreeMap<u32, SurfacePlan>,
+    pcurves: &'a BTreeMap<u32, (PcurveGeometry, bool, [FiniteReal; 2])>,
+    lifted: std::cell::RefCell<LiftedEndpoints>,
+}
+
+impl<'a, 'ctx> SupportLifts<'a, 'ctx> {
+    pub(super) fn new(
+        ctx: &'a cadmpeg_core::decode::DecodeContext<'ctx>,
+        surfaces: &'a BTreeMap<u32, SurfacePlan>,
+        pcurves: &'a BTreeMap<u32, (PcurveGeometry, bool, [FiniteReal; 2])>,
+    ) -> Self {
+        Self {
+            ctx,
+            surfaces,
+            pcurves,
+            lifted: std::cell::RefCell::default(),
+        }
+    }
+
+    /// [`b5_support_endpoints`] of `support`.
+    pub(super) fn endpoints(
+        &self,
+        support: &B5Support,
+    ) -> Result<Option<[[f64; 3]; 2]>, cadmpeg_core::CodecError> {
+        let (surface, pcurve, range) = *support;
+        let [start, end] = range.map(|parameter| parameter.get().to_bits());
+        if let Some(lifted) = self.lifted.borrow().get(&(surface, pcurve, [start, end])) {
+            return Ok(*lifted);
+        }
+        if let Some(lifted) = self.lifted.borrow().get(&(surface, pcurve, [end, start])) {
+            return Ok(lifted.map(|[first, last]| [last, first]));
+        }
+        let lifted = b5_support_endpoints(self.ctx, support, self.surfaces, self.pcurves)?;
+        self.lifted
+            .borrow_mut()
+            .insert((surface, pcurve, [start, end]), lifted);
+        Ok(lifted)
+    }
+}
+
 pub(super) fn b5_supports_follow_edge(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    lifts: &SupportLifts<'_, '_>,
     supports: &[B5Support],
     endpoints: [[f64; 3]; 2],
     tolerances: [f64; 2],
-    surfaces: &BTreeMap<u32, SurfacePlan>,
-    pcurves: &BTreeMap<u32, (PcurveGeometry, bool, [FiniteReal; 2])>,
 ) -> Result<bool, cadmpeg_core::CodecError> {
     for support in supports {
-        let Some([start, end]) = b5_support_endpoints(ctx, support, surfaces, pcurves)? else {
+        let Some([start, end]) = lifts.endpoints(support)? else {
             return Ok(false);
         };
         if !(distance(start, endpoints[0]) <= tolerances[0]
@@ -178,15 +220,13 @@ pub(super) fn b5_supports_follow_edge(
 }
 
 pub(super) fn orient_b5_supports_to_edge(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    lifts: &SupportLifts<'_, '_>,
     supports: &mut [B5Support],
     endpoints: [[f64; 3]; 2],
     tolerances: [f64; 2],
-    surfaces: &BTreeMap<u32, SurfacePlan>,
-    pcurves: &BTreeMap<u32, (PcurveGeometry, bool, [FiniteReal; 2])>,
 ) -> Result<(), cadmpeg_core::CodecError> {
     for support in supports {
-        let Some([start, end]) = b5_support_endpoints(ctx, support, surfaces, pcurves)? else {
+        let Some([start, end]) = lifts.endpoints(support)? else {
             continue;
         };
         let forward_residuals = [distance(start, endpoints[0]), distance(end, endpoints[1])];
@@ -209,20 +249,18 @@ pub(super) fn orient_b5_supports_to_edge(
 }
 
 pub(super) fn b5_supports_agree(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    lifts: &SupportLifts<'_, '_>,
     supports: &[B5Support],
-    surfaces: &BTreeMap<u32, SurfacePlan>,
-    pcurves: &BTreeMap<u32, (PcurveGeometry, bool, [FiniteReal; 2])>,
 ) -> Result<bool, cadmpeg_core::CodecError> {
     let mut supports = supports.iter();
     let Some(first) = supports.next() else {
         return Ok(false);
     };
-    let Some(reference) = b5_support_endpoints(ctx, first, surfaces, pcurves)? else {
+    let Some(reference) = lifts.endpoints(first)? else {
         return Ok(false);
     };
     for support in supports {
-        let Some(candidate) = b5_support_endpoints(ctx, support, surfaces, pcurves)? else {
+        let Some(candidate) = lifts.endpoints(support)? else {
             return Ok(false);
         };
         let endpoint_error =
@@ -282,13 +320,12 @@ pub(super) fn b5_support_endpoints(
 }
 
 pub(super) fn b5_supports_follow_curve(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    lifts: &SupportLifts<'_, '_>,
     supports: &[B5Support],
     curve: &CurvePlan,
-    surfaces: &BTreeMap<u32, SurfacePlan>,
-    pcurves: &BTreeMap<u32, (PcurveGeometry, bool, [FiniteReal; 2])>,
 ) -> Result<bool, cadmpeg_core::CodecError> {
     const EXACT_TOLERANCE: f64 = 1.0e-6;
+    let ctx = lifts.ctx;
 
     let Some(range) = curve_plan_parameter_range(curve) else {
         return Ok(false);
@@ -307,7 +344,7 @@ pub(super) fn b5_supports_follow_curve(
         return Ok(false);
     };
     for support in supports {
-        let Some([start, end]) = b5_support_endpoints(ctx, support, surfaces, pcurves)? else {
+        let Some([start, end]) = lifts.endpoints(support)? else {
             return Ok(false);
         };
         let endpoint_error = distance([solved_start.x, solved_start.y, solved_start.z], start)
@@ -335,6 +372,10 @@ pub(super) fn emit_edges(
 ) -> Result<HashMap<u32, EdgeId>, cadmpeg_core::CodecError> {
     let mut edge_id_map = HashMap::new();
     let edge_ids = std::mem::take(&mut plan.edge_ids);
+    // This loop only appends curves and edges, so one index admits every
+    // procedural curve without rescanning the curve arena.
+    let mut procedural_admission =
+        cadmpeg_ir::document::procedural::ProceduralAdmission::new(&ir.geometry);
     for edge_id in edge_ids {
         let index = cadmpeg_core::decode::index_from_u32(edge_id);
         let id = crate::resource::compose_index_id(
@@ -366,11 +407,8 @@ pub(super) fn emit_edges(
         let support_curve_range = curve_plan_parameter_range(&curve_plan);
         let cache_fit_tolerance = curve_plan.cache_fit_tolerance;
         let geometry = curve_plan.geometry;
-        annotate(
-            annotations,
+        annotations.exactness(
             &curve_id,
-            "object_stream_b5_03",
-            "pcurve_lifted_3d_curve",
             if matches!(
                 geometry,
                 CurveGeometry::Solved(SolvedCurveGeometry::Unknown { .. })
@@ -379,7 +417,7 @@ pub(super) fn emit_edges(
             } else {
                 Exactness::Derived
             },
-        )?;
+        );
         if !matches!(
             geometry,
             CurveGeometry::Solved(SolvedCurveGeometry::Unknown { .. })
@@ -393,12 +431,10 @@ pub(super) fn emit_edges(
             id: model_curve_id,
             geometry,
             source_object: Some(cgm_source("edge", edge_id)?),
-            native_ref: None,
         });
         let procedural = if let Some(helix) = helix {
             Some((
                 cadmpeg_ir::identity_namespace!("catia", "b5", "helix"),
-                "cylinder_parametric_helix",
                 helix.definition,
             ))
         } else if plan.exact_support_edges.contains(&edge_id)
@@ -417,16 +453,10 @@ pub(super) fn emit_edges(
         } else {
             None
         };
-        if let Some((namespace, tag, definition)) = procedural {
+        if let Some((namespace, definition)) = procedural {
             let procedural_id =
                 crate::resource::compose_index_id(&namespace, index, ProceduralCurveId::mint)?;
-            annotate(
-                annotations,
-                &procedural_id,
-                "object_stream_b5_03",
-                tag,
-                Exactness::Derived,
-            )?;
+            annotations.exactness(&procedural_id, Exactness::Derived);
             annotations.derived(&procedural_id, "definition")?;
             let mut definition = definition;
             if let Some(tolerance) = cache_fit_tolerance {
@@ -440,15 +470,9 @@ pub(super) fn emit_edges(
 
             let owner = curve_id.clone();
             admission.charge()?;
-            let _attached = ir.geometry.add_procedural_curve(&owner, procedural);
+            let _attached = procedural_admission.add_curve(&mut ir.geometry, &owner, procedural)?;
         }
-        annotate(
-            annotations,
-            &id,
-            "object_stream_b5_03",
-            "5e_edge",
-            Exactness::ByteExact,
-        )?;
+        annotations.exactness(&id, Exactness::ByteExact);
         for field in ["ends.start", "ends.end"] {
             annotations.derived(&id, field)?;
         }
@@ -474,7 +498,6 @@ pub(super) fn emit_edges(
                 .map_err(cadmpeg_core::CodecError::malformed)?,
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(start, end)),
             tolerance: None,
-            native_ref: None,
         });
     }
     Ok(edge_id_map)

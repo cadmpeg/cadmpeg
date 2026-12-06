@@ -182,15 +182,48 @@ fn the_operation_arms_take_the_adjacent_tag() {
             bodies: None,
             tessellations: Vec::new(),
             origin: StoredOrigin::Base {},
+            native_options: crate::design::options::NativeOptions::new(),
+            source_settings: crate::design::options::NativeOptions::new(),
         }),
-        json!({"kind": "stored", "value": {"tessellations": [], "origin": {"kind": "base"}}})
+        json!({"kind": "stored", "value": {
+            "tessellations": [], "origin": {"kind": "base"},
+            "native_options": {}, "source_settings": {},
+        }})
     );
     refuses::<FeatureOperation>(
-        r#"{"kind": "stored", "value": {"bodies": null, "tessellations": [], "origin": {"kind": "base"}}}"#,
+        r#"{"kind": "stored", "value": {"bodies": null, "tessellations": [], "origin": {"kind": "base"}, "native_options": {}, "source_settings": {}}}"#,
     );
-    refuses::<FeatureOperation>(r#"{"kind": "stored", "value": {"origin": {"kind": "base"}}}"#);
+    refuses::<FeatureOperation>(
+        r#"{"kind": "stored", "value": {"origin": {"kind": "base"}, "native_options": {}, "source_settings": {}}}"#,
+    );
     refuses::<StoredOrigin>(r#"{"kind": "base", "extra": 1}"#);
     refuses::<StoredOrigin>(r#"{"kind": "linked", "colour": 3}"#);
+}
+
+/// A stored feature states both maps an operation's options take (§6), and
+/// each refuses a key stated twice.
+#[test]
+fn a_stored_feature_states_both_option_maps_with_distinct_keys() {
+    let entry = r#""fcstd:Fuse":{"kind":"bool","value":{"kind":"literal","value":true}}"#;
+    let wire = |maps: &str| {
+        format!(
+            r#"{{"kind":"stored","value":{{"tessellations":[],"origin":{{"kind":"base"}}{maps}}}}}"#
+        )
+    };
+    for (first, second) in [
+        ("native_options", "source_settings"),
+        ("source_settings", "native_options"),
+    ] {
+        let stated = |entries: &str| wire(&format!(r#","{first}":{{{entries}}},"{second}":{{}}"#));
+        assert!(super::read_desktop::<FeatureOperation>(&stated(entry)).is_ok());
+        assert!(
+            refuses::<FeatureOperation>(&stated(&format!("{entry},{entry}")))
+                .contains("duplicate key")
+        );
+        assert!(
+            refuses::<FeatureOperation>(&wire(&format!(r#","{first}":{{}}"#))).contains(second)
+        );
+    }
 }
 
 /// §2.5: a map with string keys writes an object, any other map sorted
@@ -347,8 +380,7 @@ fn design_arenas_are_named_by_their_home() {
     assert_eq!(features.key(), "features");
     assert_eq!(features.home(), crate::document::ArenaHome::Design);
     assert_eq!(features.class(), ArenaClass::Design);
-    let v10 = ArenaName::parse("features").unwrap();
-    assert_eq!(v10.home(), crate::document::ArenaHome::Model);
+    assert!(ArenaName::parse("features").is_none());
     let census = CadIr::empty().census();
     for arena in ["scopes", "containers", "features", "evaluations"] {
         assert_eq!(census[format!("design.{arena}").as_str()], 0);
@@ -362,9 +394,9 @@ fn a_design_record_shares_an_id_with_a_record_of_another_home() {
     let mut ir = crate::examples::unit_cube().unwrap();
     let body = ir.geometry.bodies[0].id.as_str().to_owned();
     let mut restated = root::features().remove(1);
-    restated.id = crate::features::FeatureId::try_from(body).unwrap();
+    restated.id = crate::design::ids::FeatureId::try_from(body).unwrap();
     ir.design.features.push(restated);
-    let report = crate::validate::validate_neutral(&ir, Vec::new()).unwrap();
+    let report = crate::validate::validate_neutral(&ir).unwrap();
     assert!(
         !report.findings.iter().any(|finding| {
             finding.check == crate::report::check::Check::Identity

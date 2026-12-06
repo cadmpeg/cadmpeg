@@ -7,8 +7,6 @@ use crate::eval::sweep_law::scalar_sweep_law_differential;
 use crate::eval::sweep_profile_differential;
 use crate::eval::sweep_profile_reversed;
 use crate::eval::tests::bilinear_surface;
-use crate::features::geometry::FinitePoint3;
-use crate::features::geometry::FiniteVector3;
 use crate::geometry::laws::LawExpression;
 use crate::geometry::laws::LawFormula;
 use crate::geometry::nurbs::NurbsCurve;
@@ -30,6 +28,8 @@ use crate::ids::ProceduralSurfaceId;
 use crate::ids::SurfaceId;
 use crate::math::Point3;
 use crate::math::Vector3;
+use crate::units::FinitePoint3;
+use crate::units::FiniteVector3;
 use crate::CadIr;
 
 #[test]
@@ -90,7 +90,6 @@ fn law_sweep_maps_wide_profile_interval_into_finite_nurbs_domain() {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
     let index = crate::index::ModelIndex::build(&ir);
     let range = [finite(-f64::MAX), finite(f64::MAX)];
@@ -252,7 +251,6 @@ fn law_sweep_evaluation_applies_profile_scale_and_current_cache() {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         },
         Curve {
             parameter_range: None,
@@ -268,7 +266,6 @@ fn law_sweep_evaluation_applies_profile_scale_and_current_cache() {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         },
     ];
     ir.geometry.surfaces.push(Surface {
@@ -278,7 +275,6 @@ fn law_sweep_evaluation_applies_profile_scale_and_current_cache() {
             cache: None,
         },
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.procedural_surfaces.push(procedural_surface! {
         id: construction_id,
@@ -410,7 +406,7 @@ fn law_sweep_evaluation_applies_profile_scale_and_current_cache() {
             0.25,
             0.5
         )
-        .map(crate::features::geometry::FinitePoint3::get),
+        .map(crate::units::FinitePoint3::get),
         Ok(Point3::new(0.25, 0.5, 0.0))
     );
     let cached_partials = model_surface_partials_by_id(
@@ -517,8 +513,7 @@ fn numerical_seventh_sweep_rail_keeps_finite_rotated_coordinates() {
 #[test]
 fn numerical_seventh_normalized_derivative_keeps_finite_results() {
     use crate::eval::unit_vector_with_derivative;
-    let vector =
-        |x, y, z| crate::features::geometry::FiniteVector3::new(Vector3::new(x, y, z)).unwrap();
+    let vector = |x, y, z| crate::units::FiniteVector3::new(Vector3::new(x, y, z)).unwrap();
     for magnitude in [1.0, 1.0e200, f64::MAX] {
         let (_, derivative) = unit_vector_with_derivative(
             vector(1.0, 1.0, 1.0),
@@ -559,7 +554,6 @@ pub(super) fn law_sweep_model(first_law: LawExpression) -> (CadIr, SurfaceId) {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         },
         Curve {
             parameter_range: None,
@@ -572,7 +566,6 @@ pub(super) fn law_sweep_model(first_law: LawExpression) -> (CadIr, SurfaceId) {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         },
     ];
     ir.geometry.surfaces.push(Surface {
@@ -585,7 +578,6 @@ pub(super) fn law_sweep_model(first_law: LawExpression) -> (CadIr, SurfaceId) {
             cache: None,
         },
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.procedural_surfaces.push(procedural_surface! {
         id: ProceduralSurfaceId::mint("test:model:entity#cacheless-sweep-construction").expect("valid identity"),

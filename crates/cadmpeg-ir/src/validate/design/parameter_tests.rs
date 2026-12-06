@@ -27,6 +27,7 @@ use crate::design::options::SolidOutput;
 use crate::design::parameter::{
     Deviations, ParameterDefinition, ParameterOwner, ParameterValue, Tolerance,
 };
+use crate::design::program::{ParameterProgram, ProgramBody, Statement};
 use crate::design::selection::{Anchor, OccurrencePath, Picks, Selection};
 use crate::design::spreadsheet::Spreadsheet;
 use crate::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
@@ -130,7 +131,7 @@ fn positions_are_distinct_per_scope_and_owner() {
 
 #[test]
 fn a_cell_parameter_states_no_position() {
-    use crate::spreadsheets::{CellAddress, SpreadsheetCell};
+    use crate::design::spreadsheet::{CellAddress, SpreadsheetCell};
     let mut ir = with_width();
     let mut sheet = unresolved(
         "sheet",
@@ -519,6 +520,104 @@ fn a_general_parameter_needs_its_definitions_rule_and_an_entry() {
     assert_finding(&ir, "states neither a linear nor an angular rule");
 }
 
+fn symmetric(value: f64) -> Deviations {
+    Deviations {
+        lower: FiniteReal::new(-value).unwrap(),
+        upper: FiniteReal::new(value).unwrap(),
+    }
+}
+
+/// The rules on a definition's own general tolerance hold for a document
+/// whose design holds no record.
+#[test]
+fn a_general_tolerance_is_checked_without_a_design() {
+    let with = |general| {
+        let mut ir = document();
+        ir.design = crate::document::Design::default();
+        ir.model.product_definitions[0].general_tolerance = Some(general);
+        ir
+    };
+    let linear = |linear| GeneralTolerance {
+        linear: Some(linear),
+        angular: None,
+    };
+    assert_no_design_finding(&with(linear(LinearGeneral::ByDecimals(BTreeMap::from([
+        (1, symmetric(0.1)),
+    ])))));
+    assert_finding(
+        &with(GeneralTolerance {
+            linear: None,
+            angular: None,
+        }),
+        "states neither a linear nor an angular rule",
+    );
+    assert_finding(
+        &with(linear(LinearGeneral::ByDecimals(BTreeMap::new()))),
+        "rule holds no entry",
+    );
+    assert_finding(
+        &with(linear(LinearGeneral::Uniform(symmetric(0.0)))),
+        "is not below its upper deviation",
+    );
+}
+
+#[test]
+fn a_general_parameter_under_decimals_states_a_key_the_rule_holds() {
+    const FRAGMENT: &str = "states no entry for it";
+    let mut ir = with_width();
+    ir.design.parameters[0].tolerance = Some(Tolerance::General);
+    ir.model.product_definitions[0].general_tolerance = Some(GeneralTolerance {
+        linear: Some(LinearGeneral::ByDecimals(BTreeMap::from([(
+            1,
+            symmetric(0.1),
+        )]))),
+        angular: None,
+    });
+    for decimals in [None, Some(0)] {
+        ir.design.parameters[0].decimals = decimals;
+        assert_finding(&ir, FRAGMENT);
+    }
+    ir.design.parameters[0].decimals = Some(1);
+    assert_no_design_finding(&ir);
+}
+
+/// The document of `target` with a program that assigns it 1 mm.
+fn assigning(mut ir: CadIr, key: &str, target: ParameterRef) -> CadIr {
+    ir.design.programs.push(ParameterProgram {
+        id: id("program", key),
+        scope: id("definition", "part"),
+        owner: None,
+        stage: None,
+        name: None,
+        body: ProgramBody::Neutral(vec![Statement::Assign {
+            target,
+            value: neutral("1[mm]", &[]),
+        }]),
+    });
+    ir
+}
+
+#[test]
+fn one_program_assigns_a_parameter() {
+    const FRAGMENT: &str = "whose definition is not `assigned` by this program";
+    let mut ir = with_width();
+    ir.design.parameters[0].definition = ParameterDefinition::Assigned(id("program", "first"));
+    let ir = assigning(ir, "first", reference("width"));
+    assert_no_finding_containing(&ir, FRAGMENT);
+    let ir = assigning(ir, "second", reference("width"));
+    assert_finding(&ir, FRAGMENT);
+}
+
+#[test]
+fn a_neutral_program_assigns_no_parameter_the_document_does_not_hold() {
+    let (ir, external) = with_library();
+    let ir = assigning(ir, "relations", external);
+    assert_finding(
+        &ir,
+        "which the document does not hold; its body is `source`",
+    );
+}
+
 #[test]
 fn fit_designations_are_capital_letters_and_a_grade() {
     let mut ir = with_width();
@@ -726,6 +825,41 @@ fn a_through_path_resolves_from_the_referencing_scope() {
     assert_finding(&through("nested"), FRAGMENT);
 }
 
+/// §5.12: a parameter that states no kind states its source's number, and no
+/// neutral tree or unit, and no tree reads it.
+#[test]
+fn a_parameter_of_no_kind_states_a_number_and_a_source_expression() {
+    let mut ir = with_width();
+    let width = &mut ir.design.parameters[0];
+    width.kind = None;
+    width.definition = ParameterDefinition::Expression(Expression::Source {
+        dialect: ExpressionDialect::Creo,
+        tokens: vec![ExpressionToken::Text("2 + a".into())],
+        unplaced: Vec::new(),
+    });
+    assert_no_design_finding(&ir);
+
+    ir.design.parameters[0].value = Some(ParameterValue::Text("2".into()));
+    assert_finding(&ir, "does not follow its kind None");
+    ir.design.parameters[0].value = Some(number(2.0));
+
+    ir.design.parameters[0].unit = Some(Unit(vec![UnitFactor {
+        symbol: UnitSymbol::Mm,
+        power: std::num::NonZeroI8::new(1).unwrap(),
+    }]));
+    assert_finding(&ir, "states a unit but its kind is no quantity");
+    ir.design.parameters[0].unit = None;
+
+    let mut reader = parameter("reader", LENGTH);
+    reader.definition = expression("$0", &[reference("width")]);
+    ir.design.parameters.insert(0, reader);
+    assert_finding(&ir, "states no kind");
+    ir.design.parameters.remove(0);
+
+    ir.design.parameters[0].definition = expression("2", &[]);
+    assert_finding(&ir, "parameter has no kind, so its expression is `source`");
+}
+
 /// The fixture with an `External` definition `lib`, and a reference to its
 /// parameter `size`.
 fn with_library() -> (CadIr, ParameterRef) {
@@ -773,7 +907,7 @@ fn parameters_naming_one_external_parameter_have_one_kind() {
     assert!(design_findings(&ir)
         .iter()
         .all(|finding| !finding.message.contains(FRAGMENT)));
-    ir.design.parameters[0].kind = ValueKind::Quantity(Quantity::ANGLE);
+    ir.design.parameters[0].kind = Some(ValueKind::Quantity(Quantity::ANGLE));
     assert_finding(&ir, FRAGMENT);
 }
 

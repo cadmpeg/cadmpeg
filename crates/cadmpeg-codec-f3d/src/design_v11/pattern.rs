@@ -22,11 +22,17 @@ use cadmpeg_ir::units::UnitVector3;
 use super::body::{construction, input, Source, MM_PER_CM};
 use super::parameters::OwnerPlace;
 use super::pattern_layouts::{pattern, seeds};
+use crate::design::feature_project::pattern_seeds::{
+    payload_conflicts, BODY_SEED, FACE_SEED, FEATURE_SEED,
+};
+use crate::loss::F3dLossCode;
 use crate::records::feature::patterns::{
     suppressed_instance_position, DesignRectangularPatternConstruction,
     DesignRectangularPatternDirection, DesignRectangularPatternInstances,
 };
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
+
+const EPS_DIRECTION_AGREEMENT: f64 = 1e-9;
 
 /// Give the parameters that state an instance count of a pattern an integer
 /// value.
@@ -46,7 +52,8 @@ pub(crate) fn type_counts<'a>(
     for feature in features {
         let Some(Some(scope)) = feature
             .native_ref
-            .as_deref()
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
             .and_then(|native| by_id.get(native))
         else {
             continue;
@@ -74,7 +81,7 @@ pub(crate) fn type_counts<'a>(
                         && parameter
                             .native_ref
                             .as_ref()
-                            .and_then(|id| places.get(id))
+                            .and_then(|id| places.get(id.as_str()))
                             .is_some_and(|place| {
                                 place.list.0 == stream
                                     && place.list.1 == scope.record_index
@@ -104,7 +111,7 @@ pub(super) fn has_role(parameter: &DesignParameter, role: &str) -> bool {
 fn type_count(parameter: &mut DesignParameter, places: &HashMap<String, OwnerPlace>) -> bool {
     if !matches!(
         parameter.kind,
-        ValueKind::Quantity(_) | ValueKind::Native(_)
+        Some(ValueKind::Quantity(_) | ValueKind::Native(_))
     ) {
         return false;
     }
@@ -113,7 +120,7 @@ fn type_count(parameter: &mut DesignParameter, places: &HashMap<String, OwnerPla
             let Some(raw) = parameter
                 .native_ref
                 .as_ref()
-                .and_then(|id| places.get(id))
+                .and_then(|id| places.get(id.as_str()))
                 .map(|place| place.evaluated.get())
             else {
                 return false;
@@ -129,41 +136,21 @@ fn type_count(parameter: &mut DesignParameter, places: &HashMap<String, OwnerPla
         None => None,
         _ => return false,
     };
-    parameter.kind = ValueKind::Integer;
+    parameter.kind = Some(ValueKind::Integer);
     parameter.unit = None;
     parameter.value = value;
     true
-}
-
-/// The displacement of the last generated instance from the seed.
-fn instance_direction(stored: &DesignRectangularPatternConstruction) -> Option<UnitVector3> {
-    let mut frames = stored.instances()?.frames();
-    let first = &frames.next()?.transform.value;
-    let last = &frames.next_back()?.transform.value;
-    UnitVector3::normalized_by_reciprocal(Vector3::new(
-        last[0][3] - first[0][3],
-        last[1][3] - first[1][3],
-        last[2][3] - first[2][3],
-    ))
 }
 
 pub(super) fn rectangular(
     stored: &DesignRectangularPatternConstruction,
     source: &mut Source<'_>,
 ) -> Option<FeatureOperation> {
-    if let Some(DesignRectangularPatternInstances::Components { .. }) = stored.instances() {
-        source.unstated("the component pattern");
-        return None;
-    }
-    let active = [0, 1].map(|axis| {
-        let (count, extent) = [
-            (stored.u_count(), stored.u_extent()),
-            (stored.v_count(), stored.v_extent()),
-        ][axis];
-        count > 1 && extent != 0.0
-    });
-    // The run of generated instances of one active direction states it.
-    let generated = instance_direction(stored).filter(|_| active[0] != active[1]);
+    let active = active(stored);
+    // The first generated instance of one active direction states it.
+    let generated = displacement(stored, 1)
+        .filter(|_| active[0] != active[1])
+        .and_then(UnitVector3::normalized_by_reciprocal);
     let payload = stored.secondary_direction();
     let mut records = stored.directions().iter();
     let [first, second] = [0, 1].map(|axis| {
@@ -189,7 +176,39 @@ pub(super) fn rectangular(
                 direction
             }
         });
-        let direction = generated.filter(|_| active[axis]).or(direction);
+        if let (false, Some(record)) = (active[axis], record) {
+            source.assume(
+                F3dLossCode::FeatureRectangularPatternDirectionOneRecordAssumed,
+                format_args!(
+                    "direction record {} is read as the record of inactive direction one, because the payload names a record for it",
+                    record.record_index
+                ),
+            );
+        }
+        let generated = generated.filter(|_| active[axis]);
+        if let (Some(generated), Some(record)) = (generated, direction) {
+            if 1.0 - Vector3::from(generated).dot(Vector3::from(record))
+                > EPS_DIRECTION_AGREEMENT
+            {
+                source.assume(
+                    F3dLossCode::FeatureRectangularPatternDirectionRecordDisagrees,
+                    "the direction is that of the generated instances, and the direction record states another one",
+                );
+            }
+        }
+        let direction = generated.or(direction);
+        if stored.distribution().is_none()
+            && active[axis]
+            && record.or_else(|| stored.directions().first()).is_some_and(|record| record.distance_type == 10)
+            && !source.assumed.iter().any(|loss| {
+                loss.code == F3dLossCode::FeatureRectangularPatternDistanceFormAssumed.kind()
+            })
+        {
+            source.assume(
+                F3dLossCode::FeatureRectangularPatternDistanceFormAssumed,
+                "a distance is read as the distance from the seed to the last instance, and no distribution block states its form",
+            );
+        }
         run(stored, axis, record, direction, source)
     });
     let layout = PatternLayout::Linear(LinearLayout {
@@ -197,11 +216,43 @@ pub(super) fn rectangular(
         seed_only: Some(Dimension::Literal(false)),
         second: Some(second?),
     });
-    let mut seeds = seeds(source);
     let mut native_options = NativeOptions::new();
+    if let Some(DesignRectangularPatternInstances::Components { .. }) = stored.instances() {
+        if let Some(distribution) = stored.distribution() {
+            native_options.insert(
+                cadmpeg_ir::codec_name!("f3d:compute_option"),
+                NativeOption::Integer(Dimension::Literal(i64::from(
+                    distribution.compute_option.value,
+                ))),
+            );
+        } else {
+            source.unstated("the sides of the runs");
+        }
+        let index = |position| match active {
+            [true, false] => instance(stored, [position, 0]),
+            [false, true] => instance(stored, [0, position]),
+            [_, _] => None,
+        };
+        return Some(super::place::pattern(layout, index, native_options, source));
+    }
+    let mut seeds = seeds(source);
     let mut instances = Vec::new();
     match stored.distribution() {
         Some(distribution) => {
+            let kind = match &seeds {
+                PatternSeeds::Faces(_) => Some(FACE_SEED),
+                PatternSeeds::Features { .. } => Some(FEATURE_SEED),
+                PatternSeeds::Bodies { .. } => Some(BODY_SEED),
+            };
+            if let Some(conflicts) = payload_conflicts(distribution, kind) {
+                source.assume(
+                    F3dLossCode::FeaturePatternPayloadSeedUnconfirmed,
+                    format_args!(
+                        "the seeds are those of the operand groups, and pattern payload record {} {conflicts}",
+                        distribution.record_index
+                    ),
+                );
+            }
             let option = distribution.compute_option.value;
             match (&mut seeds, option) {
                 (PatternSeeds::Features { method, .. }, 1) => {
@@ -238,14 +289,21 @@ fn suppressed_instance(
     stored: &DesignRectangularPatternConstruction,
     key: u32,
 ) -> Option<InstanceIndex> {
-    let position = suppressed_instance_position(key)?;
+    instance(stored, suppressed_instance_position(key)?)
+}
+
+/// The instance at `position` of the grid of the pattern.
+fn instance(
+    stored: &DesignRectangularPatternConstruction,
+    position: [u32; 2],
+) -> Option<InstanceIndex> {
     let counts = [stored.u_count(), stored.v_count()];
-    let symmetric = symmetric(stored)?;
     let index = [0, 1].map(|axis| {
         let position = i32::try_from(position[axis])
             .ok()
             .filter(|_| position[axis] < counts[axis])?;
-        Some(match (symmetric[axis], position % 2) {
+        let symmetric = symmetric(stored, axis).unwrap_or(false);
+        Some(match (symmetric, position % 2) {
             (false, _) => position,
             (true, 0) => -(position / 2),
             (true, _) => position / 2 + 1,
@@ -254,13 +312,41 @@ fn suppressed_instance(
     Some(InstanceIndex(vec![index[0]?, index[1]?]))
 }
 
-fn symmetric(stored: &DesignRectangularPatternConstruction) -> Option<[bool; 2]> {
-    stored.distribution().map(|distribution| {
-        [
-            distribution.symmetric.value,
-            distribution.symmetric_two.value,
-        ]
-    })
+/// Whether the run of `axis` lies on both sides of its seed. The second
+/// generated frame of the one active run lies opposite the first one where it
+/// does.
+fn symmetric(stored: &DesignRectangularPatternConstruction, axis: usize) -> Option<bool> {
+    if let Some(distribution) = stored.distribution() {
+        let sides = [&distribution.symmetric, &distribution.symmetric_two];
+        return Some(sides[axis].value);
+    }
+    if active(stored) != [axis == 0, axis == 1] {
+        return None;
+    }
+    let first = displacement(stored, 1)?;
+    let second = displacement(stored, 2)?;
+    Some(first.dot(second) < 0.0)
+}
+
+/// The displacement from the seed to the instance at `position` of the run.
+fn displacement(stored: &DesignRectangularPatternConstruction, position: usize) -> Option<Vector3> {
+    let mut frames = stored.instances()?.frames();
+    let seed = &frames.next()?.transform.value;
+    let instance = &frames.nth(position.checked_sub(1)?)?.transform.value;
+    Some(Vector3::new(
+        instance[0][3] - seed[0][3],
+        instance[1][3] - seed[1][3],
+        instance[2][3] - seed[2][3],
+    ))
+}
+
+/// The directions that the pattern repeats along.
+fn active(stored: &DesignRectangularPatternConstruction) -> [bool; 2] {
+    [
+        (stored.u_count(), stored.u_extent()),
+        (stored.v_count(), stored.v_extent()),
+    ]
+    .map(|(count, extent)| count > 1 && extent != 0.0)
 }
 
 fn run(
@@ -292,7 +378,8 @@ fn run(
         });
     let selection = match record {
         Some(record) => Some(source.records([record.selection_record_index], "a direction")),
-        None if direction.is_none() => Some(source.unread("a direction")),
+        None if active(stored)[axis] && direction.is_none() => Some(source.unread("a direction")),
+        None if direction.is_none() => Some(super::selections::unread()),
         None => None,
     };
     let inputs = selection
@@ -313,8 +400,8 @@ fn run(
                     span: Some(distance),
                 }
             },
-            sides: symmetric(stored).map(|symmetric| {
-                if symmetric[axis] {
+            sides: symmetric(stored, axis).map(|symmetric| {
+                if symmetric {
                     RunSides::Symmetric {
                         count: Some(SymmetricMeasure::Total),
                         extent: (!adjacent).then_some(SymmetricMeasure::PerSide),

@@ -14,6 +14,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
 use crate::design::feature::FeatureOperation;
+use crate::design::ids::ConfigurationId;
 use crate::design::names::NameKind;
 use crate::design::ops::datum::DatumElement;
 use crate::design::refs::{EntityRef, Member, Position};
@@ -21,7 +22,6 @@ use crate::design::selection::{
     Anchor, DatumPart, DefinitionRef, OccurrencePath, PickContext, PickDomain, PickTarget, Picked,
     SelectionRule, SetSelection, StepRef,
 };
-use crate::features::ConfigurationId;
 use crate::ids::ProductDefinitionId;
 use crate::native::view::NativeView;
 use crate::report::check::{Check, Finding};
@@ -35,7 +35,7 @@ use super::names::derived_kinds;
 use super::records::{DesignRecords, MemberKey, PositionKey};
 use super::states::{Extent, States};
 use super::walk::{PicksView, SelectionView, TermView};
-use super::{record_finding, Held, Holder};
+use super::{error, record_finding, warning, Held, Holder};
 
 /// Where a pick sits: its holder, its selection's anchor, and the definition
 /// it resolves in without a context.
@@ -86,6 +86,9 @@ pub(super) fn check<'a>(
         }
     }
     for publication in &index.records.ir.design.publications {
+        let Some(target) = &publication.target else {
+            continue;
+        };
         let site = Site {
             holder: Holder::Record {
                 record: publication.id.as_str(),
@@ -94,14 +97,8 @@ pub(super) fn check<'a>(
             anchor: &Anchor::Current,
             owner: Some(&publication.scope),
         };
-        check_pick(index, matchers, site, &publication.target, moved, findings);
-        check_witness_body(
-            ctx,
-            document,
-            publication.id.as_str(),
-            &publication.target,
-            findings,
-        )?;
+        check_pick(index, matchers, site, target, moved, findings);
+        check_witness_body(ctx, document, publication.id.as_str(), target, findings)?;
     }
     for evaluation in &index.records.ir.design.evaluations {
         for path in evaluation
@@ -675,7 +672,7 @@ fn check_anchored<'a>(
         );
     }
     for state in stored {
-        check_in_state(states, matchers, &state, pick, at, findings);
+        check_in_state(states, matchers, &state, site, pick, findings);
     }
 }
 
@@ -784,21 +781,28 @@ pub(super) fn anchored_states<'a>(
 }
 
 /// An `Entity` pick matches an entity of its stored anchored state by the
-/// matching rule of §5.7, and its `resolved` entries are records of it.
+/// matching rule of §5.7, and its `resolved` entries are records of it. The
+/// state `Current` names includes the scope's unproduced bodies (§5.5).
 fn check_in_state<'a>(
     states: &States<'a>,
     matchers: &Matchers<'a>,
     state: &Stored<'a>,
+    site: Site<'_>,
     pick: &Picked,
-    at: &str,
     findings: &mut Vec<Finding>,
 ) {
+    let at = site.holder.record();
+    let unproduced = match site.anchor {
+        Anchor::Current => site.owner.map(ProductDefinitionId::as_str),
+        _ => None,
+    };
     let holds = |entity: &EntityRef| match state {
         Stored::Extents(extents) => {
-            states.geometry_holds(entity)
+            (states.geometry_holds(entity)
                 && extents
                     .iter()
-                    .any(|extent| extent.records.contains(entity.id()))
+                    .any(|extent| extent.records.contains(entity.id())))
+                || unproduced.is_some_and(|scope| states.unproduced_holds(scope, entity))
         }
         Stored::Evaluation(evaluation) => states.holds(evaluation, entity) == Some(true),
     };
@@ -897,8 +901,23 @@ fn target_exists(index: &DesignIndex<'_>, target: &PickTarget) -> bool {
     }
 }
 
-/// A target's feature depend-orders at or before the anchor (§5.3); a
-/// back-edge inside a dependency cycle is that cycle's Warning.
+/// A dependency cycle of features is one Warning (§5.2).
+pub(super) fn check_dependency_cycles(index: &DesignIndex<'_>, findings: &mut Vec<Finding>) {
+    for cycle in index.dependency_cycles() {
+        warning(
+            findings,
+            cycle[0],
+            crate::rule!(
+                "design.features-depend-each-other-cycle",
+                "the features {} depend on each other in a cycle",
+                cycle.join(", ")
+            ),
+        );
+    }
+}
+
+/// A target's feature depend-orders at or before the anchor (§5.3), unless
+/// the pick is a back-edge of a dependency cycle, which has its own Warning.
 fn check_target_order<'a>(
     index: &DesignIndex<'a>,
     site: Site<'a>,
@@ -927,28 +946,17 @@ fn check_target_order<'a>(
         return;
     }
     let at = site.holder.record();
-    let cycle = holder.is_some_and(|feature| index.depends_on(target, feature));
-    if !cycle && holder.is_some_and(|holder| attached(index, site, holder, target)) {
+    if holder.is_some_and(|holder| {
+        index.depends_on(target, holder) || attached(index, site, holder, target)
+    }) {
         return;
     }
-    let severity = if cycle {
-        Severity::Warning
-    } else {
-        Severity::Error
-    };
-    record_finding(
+    error(
         findings,
-        Check::Design,
-        severity,
-        Some(at),
+        at,
         crate::rule!(
             "design.pick-names-feature-does-not-depend",
-            "a pick names feature {target}, which does not depend-order before its anchor{}",
-            if cycle {
-                " (a back-edge of a dependency cycle)"
-            } else {
-                ""
-            }
+            "a pick names feature {target}, which does not depend-order before its anchor"
         ),
     );
 }

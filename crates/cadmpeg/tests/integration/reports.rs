@@ -553,10 +553,8 @@ fn a_decode_sidecar_passed_as_the_model_is_named() {
 fn cube_with_stale_sidecar(dir: &std::path::Path) -> std::path::PathBuf {
     let mut document = unit_cube().expect("unit cube fixture is admitted");
     document.geometry.points[0].set_position(
-        cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
-            50.0, 0.0, 0.0,
-        ))
-        .expect("a finite position is a point"),
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(50.0, 0.0, 0.0))
+            .expect("a finite position is a point"),
     );
     let cadir = fixture(dir, "cube.cadir.json", &document);
     fs::write(
@@ -573,7 +571,7 @@ fn every_command_that_loads_a_cadir_document_names_its_stale_sidecar() {
     let cadir = cube_with_stale_sidecar(dir.path());
     let document =
         cadmpeg_ir::CadIr::from_json(&fs::read_to_string(&cadir).unwrap()).expect("fixture");
-    let validation = cadmpeg_ir::validate_neutral(&document, Vec::new()).unwrap();
+    let validation = cadmpeg_ir::validate_neutral(&document).unwrap();
     assert!(!validation.findings.is_empty());
     let check_report = dir.path().join("check.json");
     fs::write(
@@ -642,7 +640,7 @@ fn every_command_that_loads_a_cadir_document_names_its_stale_sidecar() {
 }
 
 #[test]
-fn the_check_report_carries_the_stale_sidecar_loss() {
+fn the_check_report_keeps_the_stale_sidecar_loss_in_its_stage() {
     let dir = tempdir().unwrap();
     let cadir = fixture(
         dir.path(),
@@ -667,7 +665,8 @@ fn the_check_report_carries_the_stale_sidecar_loss() {
         .success();
     let value: serde_json::Value = json::from_slice(&fs::read(report).unwrap()).unwrap();
     let losses: Vec<cadmpeg_ir::report::loss::LossNote> =
-        json::from_value(value["check_report"]["losses"].clone()).unwrap();
+        json::from_value(vec![value["sidecar_stale"].clone()].into()).unwrap();
+    assert!(value["check_report"].get("losses").is_none());
     assert_eq!(losses.len(), 1, "{value:#}");
     assert_eq!(
         losses[0].code,
@@ -708,7 +707,7 @@ fn cadir_read_losses_reach_command_reports() {
     let codes = report_codes(&check["decode_report"]);
     assert!(codes.contains(&"read/member.ignored".to_owned()));
     assert!(codes.contains(&"read/spelling.normalized".to_owned()));
-    assert_eq!(report_codes(&check["check_report"]), codes);
+    assert!(check["check_report"].get("losses").is_none());
 
     let report = dir.path().join("convert-report.json");
     let output = dir.path().join("converted.cadir.json");
@@ -726,7 +725,7 @@ fn cadir_read_losses_reach_command_reports() {
         .code(0);
     let convert: serde_json::Value = json::from_slice(&fs::read(report).unwrap()).unwrap();
     assert_eq!(report_codes(&convert["decode_report"]), codes);
-    assert_eq!(report_codes(&convert["check_report"]), codes);
+    assert!(convert["check_report"].get("losses").is_none());
 
     let dump_report = dir.path().join("dump-report.json");
     Command::cargo_bin("cadmpeg")
@@ -805,10 +804,7 @@ fn restored_and_stale_sidecars_keep_current_read_losses_separate() {
         report_codes(&restored["read_report"]),
         ["read/member.ignored"]
     );
-    assert_eq!(
-        report_codes(&restored["check_report"]),
-        ["read/member.ignored"]
-    );
+    assert!(restored["check_report"].get("losses").is_none());
 
     let strict_report = dir.path().join("strict.json");
     Command::cargo_bin("cadmpeg")
@@ -862,7 +858,7 @@ fn restored_and_stale_sidecars_keep_current_read_losses_separate() {
         report_codes(&stale["decode_report"]),
         ["read/member.ignored", "sidecar.stale"]
     );
-    assert_eq!(report_codes(&stale["check_report"]).len(), 2);
+    assert!(stale["check_report"].get("losses").is_none());
     let sidecar_loss: cadmpeg_ir::report::loss::LossNote =
         json::from_value(stale["sidecar_stale"].clone()).unwrap();
     assert_eq!(
@@ -940,7 +936,7 @@ fn unreadable_and_repeated_records_reach_the_dump_report() {
             points[0]["position"] = cadmpeg_core::json!("not a point");
         } else {
             let mut copy = points[0].clone();
-            copy["native_ref"] = cadmpeg_core::json!("another record");
+            copy["position"] = points[1]["position"].clone();
             points.insert(1, copy);
         }
         let path = dir.path().join(format!("{name}.cadir.json"));

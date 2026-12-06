@@ -18,7 +18,9 @@ use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::expr::{Expression, MulOp, Neutral, Node};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::{ContainerId, SheetMetalRuleId};
-use cadmpeg_ir::design::names::CodecName;
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
+use cadmpeg_ir::design::names::{CodecName, NameTable};
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
 use cadmpeg_ir::design::ops::dressup::{
     BlendControls, Bore, Fillet, FilletSection, FilletSet, FilletSize, Hole, HolePositions,
@@ -44,20 +46,20 @@ use cadmpeg_ir::design::selection::{
 };
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal, PositiveLength};
-use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId, SketchId};
+use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength, NonNegativeReal, PositiveLength};
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
 
+use crate::autograph::Autograph;
 use crate::history::{
     parse_equation, Constraint, Curve, End, Feature as HistoryFeature, Frame, History, Operation,
     Parameter, ParameterKind, PointRole, Sketch as HistorySketch, SketchAxis, Support, Vec3,
 };
 use crate::loss::AlibreLossCode;
+use crate::selections::Selections;
 
 fn invalid(what: &str) -> CodecError {
     CodecError::malformed(format_args!("STEP_DATA feature model: {what}"))
@@ -139,6 +141,27 @@ fn unread<O: MemberOrder>(native: Vec<String>) -> Result<Selection<O>, CodecErro
     })
 }
 
+/// A selection of `picks`, with the source's own text of the selection.
+fn picks_of<O: MemberOrder>(
+    picks: Vec<Picked>,
+    native: Vec<String>,
+) -> Result<Selection<O>, CodecError> {
+    let native = (!native.is_empty())
+        .then(|| {
+            native
+                .try_into()
+                .map_err(|_| invalid("a native selection text is not admitted"))
+        })
+        .transpose()?;
+    Ok(Selection {
+        at: Anchor::Input,
+        picks: Picks::Named(
+            Members::new(picks).map_err(|_| invalid("a selection holds a repeated member"))?,
+        ),
+        native,
+    })
+}
+
 fn signature_text(signature: &str) -> String {
     format!("alibre:topology-signature:{signature}")
 }
@@ -151,11 +174,45 @@ struct Projection<'a> {
     parameters: Vec<ParameterId>,
     sketches: BTreeMap<usize, SketchId>,
     scope: ProductDefinitionId,
+    /// The faces that the topology signatures select, where the part stores
+    /// them.
+    selections: Option<Selections>,
 }
 
 impl Projection<'_> {
     fn dimension<T>(&self, parameter: usize) -> Dimension<T> {
         Dimension::Parameter(self.parameters[parameter].clone())
+    }
+
+    /// The face that `signature` selects for a sketch with `frame`.
+    fn face_pick(&self, signature: &str, frame: &Frame) -> Option<Picked> {
+        self.selections
+            .as_ref()
+            .and_then(|selections| selections.face(signature, Some(frame)))
+    }
+
+    /// The edges of every signature of a fillet, where each one resolves.
+    fn edge_picks(&self, signatures: &[String]) -> Option<Vec<Picked>> {
+        let selections = self.selections.as_ref()?;
+        let picks = signatures
+            .iter()
+            .map(|signature| selections.edge(signature))
+            .collect::<Option<Vec<_>>>()?;
+        (!picks.is_empty()).then_some(picks)
+    }
+
+    /// The selection of the face `signature` for a sketch with `frame`: the
+    /// face of the body where it resolves, else the signature as text.
+    fn face_selection<O: MemberOrder>(
+        &self,
+        signature: &str,
+        frame: &Frame,
+    ) -> Result<Selection<O>, CodecError> {
+        let native = vec![signature_text(signature)];
+        match self.face_pick(signature, frame) {
+            Some(pick) => picks_of(vec![pick], native),
+            None => unread(native),
+        }
     }
 
     fn sketch_pick<O: MemberOrder>(&self, feature: usize) -> Result<Selection<O>, CodecError> {
@@ -200,7 +257,7 @@ impl Projection<'_> {
     ) -> Result<Sketch, CodecError> {
         let reference = match &sketch.support {
             Support::Plane(feature) => self.datum_pick(*feature)?,
-            Support::Face(signature) => unread(vec![signature_text(signature)])?,
+            Support::Face(signature) => self.face_selection(signature, &sketch.frame)?,
         };
         Ok(Sketch {
             id: id.clone(),
@@ -423,12 +480,16 @@ impl Projection<'_> {
                 edge_signatures,
             } => FeatureOperation::Fillet(Box::new(Fillet {
                 sets: vec![FilletSet::Edges {
-                    edges: unread(
-                        edge_signatures
+                    edges: {
+                        let native = edge_signatures
                             .iter()
                             .map(|text| signature_text(text))
-                            .collect(),
-                    )?,
+                            .collect();
+                        match self.edge_picks(edge_signatures) {
+                            Some(picks) => picks_of(picks, native)?,
+                            None => unread(native)?,
+                        }
+                    },
                     section: FilletSection {
                         size: Some(FilletSize::Radius(self.dimension(*radius))),
                         profile: None,
@@ -476,7 +537,9 @@ impl Projection<'_> {
                     named(centers)?
                 };
                 let start = match &hole_sketch.support {
-                    Support::Face(signature) => Some(unread(vec![signature_text(signature)])?),
+                    Support::Face(signature) => {
+                        Some(self.face_selection(signature, &hole_sketch.frame)?)
+                    }
                     Support::Plane(_) => None,
                 };
                 FeatureOperation::Hole(Box::new(Hole {
@@ -619,16 +682,17 @@ impl Projection<'_> {
         }
     }
 
-    /// A positive length that binds the parameter with this name. A parameter
-    /// that is no positive length is named in `unread`.
-    fn positive_length(
+    /// A length that binds the parameter with this name. A parameter that is
+    /// no length, or whose value `admits` refuses, is named in `unread`.
+    fn length<T>(
         &self,
         name: &str,
+        admits: impl Fn(f64) -> Option<T>,
         unread: &mut Vec<String>,
-    ) -> Option<Dimension<PositiveLength>> {
+    ) -> Option<Dimension<T>> {
         let at = self.parameter_named(name)?;
         let parameter = &self.history.parameters[at];
-        if parameter.kind == ParameterKind::Length && parameter.value > 0.0 {
+        if parameter.kind == ParameterKind::Length && admits(parameter.value).is_some() {
             Some(Dimension::Parameter(self.parameters[at].clone()))
         } else {
             unread.push(name.to_owned());
@@ -647,15 +711,15 @@ impl Projection<'_> {
             return Ok(None);
         };
         let mut unread = Vec::new();
-        let Some(thickness) = self.positive_length("AD_Thickness", &mut unread) else {
+        let Some(thickness) = self.length("AD_Thickness", PositiveLength::new, &mut unread) else {
             losses.push(AlibreLossCode::HistorySheetMetalSettingsUnmapped.note(
                 "the AD_Thickness parameter is no positive length, so the part states no sheet-metal rule",
             ));
             return Ok(None);
         };
-        let radius = self.positive_length("AD_GlobalBendRadius", &mut unread);
-        let width = self.positive_length("AD_BendReliefWidth", &mut unread);
-        let depth = self.positive_length("AD_BendReliefDepth", &mut unread);
+        let radius = self.length("AD_GlobalBendRadius", NonNegativeLength::new, &mut unread);
+        let width = self.length("AD_BendReliefWidth", PositiveLength::new, &mut unread);
+        let depth = self.length("AD_BendReliefDepth", PositiveLength::new, &mut unread);
         let bound = |at: usize| self.parameters[at].clone();
         let allowance = self
             .typed(
@@ -703,7 +767,7 @@ impl Projection<'_> {
         if !unread.is_empty() {
             losses.push(
                 AlibreLossCode::HistorySheetMetalSettingsUnmapped.note(format!(
-                    "the sheet-metal parameters {} are not of their expected kind (a positive length, a unitless real for AD_KFactor, an integer for AD_BendReliefType) and are not projected",
+                    "the sheet-metal parameters {} are not of their expected kind (a positive length, a length of at least 0 for AD_GlobalBendRadius, a unitless real for AD_KFactor, an integer for AD_BendReliefType) and are not projected",
                     unread.join(", ")
                 )),
             );
@@ -793,7 +857,7 @@ impl Projection<'_> {
             owner,
             position: None,
             name: NonBlankString::new(parameter.name.clone()),
-            kind,
+            kind: Some(kind),
             unit,
             definition: ParameterDefinition::Expression(definition),
             value: Some(match parameter.kind {
@@ -848,20 +912,11 @@ pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     history: &History,
+    autograph: Option<Autograph>,
     definition: &ProductDefinitionId,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let mut notes = history.losses.clone();
-    for feature in &history.features {
-        if let Operation::Sketch(sketch) = &feature.operation {
-            if let Support::Face(signature) = &sketch.support {
-                notes.push(AlibreLossCode::HistoryFaceSelectionUnresolved.note(format!(
-                    "sketch {} lies on the face that topology signature {signature} names, which names no face of the body",
-                    sketch.name
-                )));
-            }
-        }
-    }
     for feature in &history.features {
         if let Operation::Hole { sketch, .. } = &feature.operation {
             let placed = matches!(
@@ -898,9 +953,45 @@ pub(crate) fn project(
         parameters: Vec::new(),
         sketches: BTreeMap::new(),
         scope: definition.clone(),
+        selections: None,
     };
     for feature in &history.features {
         projection.features.push(mint("feature", feature.record)?);
+    }
+    projection.selections =
+        autograph.map(|autograph| Selections::new(ir, autograph, history, &projection.features));
+    for feature in &history.features {
+        match &feature.operation {
+            Operation::Sketch(sketch) => {
+                if let Support::Face(signature) = &sketch.support {
+                    if projection.face_pick(signature, &sketch.frame).is_none() {
+                        let split = projection
+                            .selections
+                            .as_ref()
+                            .and_then(|selections| selections.split_into(signature));
+                        notes.push(AlibreLossCode::HistoryFaceSelectionUnresolved.note(match split {
+                            Some(pieces) => format!(
+                                "sketch {} lies on the face that topology signature {signature} names, which a later feature split into {pieces} faces of the body",
+                                sketch.name
+                            ),
+                            None => format!(
+                                "sketch {} lies on the face that topology signature {signature} names, which no single face of the body carries in the plane of the sketch",
+                                sketch.name
+                            ),
+                        }));
+                    }
+                }
+            }
+            Operation::Fillet {
+                edge_signatures, ..
+            } if projection.edge_picks(edge_signatures).is_none() => {
+                notes.push(AlibreLossCode::HistoryEdgeSelectionUnresolved.note(format!(
+                    "state {} selects its edges by topology signature, which names no edge between two faces of the body",
+                    feature.name
+                )));
+            }
+            _ => {}
+        }
     }
     for parameter in &history.parameters {
         projection
@@ -989,7 +1080,13 @@ pub(crate) fn project(
     ir.design.parameters.extend(parameters);
     ir.design.sheet_metal_rules.extend(rule);
     ir.design.features.extend(features);
+    if let Some(selections) = &projection.selections {
+        let mut names = ir.design.names.entries().clone();
+        names.extend(selections.entries());
+        ir.design.names = NameTable::from(names);
+    }
     ir.design.containers.push(Container::Ordered {
+        name: None,
         id: timeline.clone(),
         kind: OrderedKind::Timeline,
         members,

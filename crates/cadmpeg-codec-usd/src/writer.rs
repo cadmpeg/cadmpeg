@@ -80,7 +80,7 @@ const GROUP_FAMILY: &str = "triangleGroup";
 /// Topology, geometry carriers, tessellations, and appearances are
 /// `Reported`: [`plan`] charges a loss for each record no prim carries.
 const COVERAGE: ArenaDispositions = {
-    use ArenaDisposition::{Ignored, Omitted, Reported, Written};
+    use ArenaDisposition::{Omitted, Reported, Written};
     ArenaDispositions {
         bodies: Reported,
         regions: Reported,
@@ -98,26 +98,11 @@ const COVERAGE: ArenaDispositions = {
         procedural_surfaces: Omitted,
         procedural_curves: Omitted,
         assets: Written,
-        features: Omitted,
-        feature_input_topologies: Omitted,
-        feature_result_topologies: Omitted,
-        configurations: Omitted,
-        parameters: Omitted,
-        sketches: Omitted,
-        sketch_entities: Omitted,
-        sketch_constraints: Omitted,
-        spatial_sketches: Omitted,
-        spatial_sketch_entities: Omitted,
-        spatial_sketch_constraints: Omitted,
-        spreadsheets: Omitted,
         product_definitions: Written,
         occurrences: Written,
-        assembly_joints: Omitted,
         drawings: Omitted,
-        semantic_annotations: Omitted,
         tessellations: Reported,
         point_clouds: Omitted,
-        history_bodies: Ignored,
         appearances: Reported,
         appearance_bindings: Reported,
         attributes: Omitted,
@@ -236,23 +221,23 @@ pub(crate) fn plan(
         ));
     }
     let members = writer.package.take().unwrap_or_default();
-    let body = ExportBody {
-        bytes: text.into_bytes(),
-        synthesis_cause: None,
-        census: cadmpeg_ir::report::export::EntityCensus {
-            basis: cadmpeg_ir::report::export::CensusBasis::IrArenas,
-            counts: written.census(),
-        },
-        write_path: WritePath::Synthesized {
-            consumption: Consumption::NotConsumed,
-        },
-        coverage: ArenaCoverage::Declared(COVERAGE),
+    let body = {
         // A USD layer holds no native record of any format.
-        native: NativeDispositions::dropped("which the USD writer does not write"),
-        losses,
-        notes: vec![format!("USDA {version} text layer, {}", units_note(metres))],
-        written_row: None,
-        annotations: None,
+        let mut body = ExportBody::new(
+            text.into_bytes(),
+            cadmpeg_ir::report::export::EntityCensus {
+                basis: cadmpeg_ir::report::export::CensusBasis::IrArenas,
+                counts: written.census(),
+            },
+            WritePath::Synthesized {
+                consumption: Consumption::NotConsumed,
+            },
+            ArenaCoverage::Declared(COVERAGE),
+            NativeDispositions::dropped("which the USD writer does not write"),
+        );
+        body.losses = losses;
+        body.notes = vec![format!("USDA {version} text layer, {}", units_note(metres))];
+        body
     };
     Ok((body, members))
 }
@@ -303,6 +288,8 @@ struct Unwritten {
     reduced_appearances: BTreeSet<String>,
     /// Texture paths that the output names but does not hold.
     external_textures: BTreeSet<String>,
+    /// Occurrences of an external definition with no path to reference.
+    references: BTreeSet<String>,
     rounded_points: usize,
     free_carriers: usize,
     /// Joints with no `UsdPhysics` form or with bodies that are not written
@@ -985,6 +972,10 @@ impl<'ir> Writer<'ir> {
                         "prepend references = {}{target}",
                         asset(path.as_str())
                     ));
+                } else {
+                    self.unwritten
+                        .references
+                        .insert(occurrence.id.as_str().to_owned());
                 }
             }
             Some(_) => {
@@ -1575,8 +1566,9 @@ impl<'ir> Writer<'ir> {
     )> {
         let query = cadmpeg_ir::index::StandardIndex;
         let mut out = Vec::new();
+        let lists = self.index.child_lists();
         for region in self.ordered(
-            self.index.ir().geometry.stated_body_regions(&body.id),
+            lists.stated_body_regions(&body.id).iter().copied(),
             |region| region.id.as_str(),
         ) {
             for shell in self.ordered(
@@ -1586,7 +1578,7 @@ impl<'ir> Writer<'ir> {
                 |shell| shell.id.as_str(),
             ) {
                 for face in self.ordered(
-                    self.index.ir().geometry.stated_shell_faces(&shell.id),
+                    lists.stated_shell_faces(&shell.id).iter().copied(),
                     |face| face.id.as_str(),
                 ) {
                     let surface = self.index.surfaces(face.surface.as_str(), query);
@@ -1954,7 +1946,11 @@ impl<'ir> Writer<'ir> {
         let index = &self.index;
         let mut edges = Vec::new();
         for region in self.ordered(
-            index.ir().geometry.stated_body_regions(&body.id),
+            index
+                .child_lists()
+                .stated_body_regions(&body.id)
+                .iter()
+                .copied(),
             |region| region.id.as_str(),
         ) {
             for shell in self.ordered(
@@ -2354,6 +2350,19 @@ impl<'ir> Writer<'ir> {
                 unwritten.external_textures.len(),
                 unwritten
                     .external_textures
+                    .iter()
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )));
+        }
+        if !unwritten.references.is_empty() {
+            losses.push(UsdLossCode::ExportReferenceNotWritten.note(format!(
+                "{} occurrences place an external definition with no path, and their \
+                 prims reference nothing: {}",
+                unwritten.references.len(),
+                unwritten
+                    .references
                     .iter()
                     .cloned()
                     .collect::<Vec<_>>()

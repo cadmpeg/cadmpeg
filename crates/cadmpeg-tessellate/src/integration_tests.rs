@@ -99,21 +99,19 @@ fn pole_triangle(first: usize) -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
             )
             .unwrap(),
         )),
-        native_ref: None,
     });
     let vertex = |index: usize| VertexId::mint(format!("test:model:vertex#{index}")).unwrap();
     for (index, corner) in corners.iter().enumerate() {
         let point = PointId::mint(format!("test:model:point#{index}")).unwrap();
         ir.geometry.points.push(Point::new(
             point.clone(),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(*corner).unwrap(),
+            cadmpeg_ir::units::FinitePoint3::new(*corner).unwrap(),
             None,
         ));
         ir.geometry.vertices.push(Vertex {
             id: vertex(index),
             point,
             tolerance: None,
-            native_ref: None,
         });
     }
     let mut ring = Vec::new();
@@ -129,10 +127,9 @@ fn pole_triangle(first: usize) -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
             source_object: None,
             parameter_range: None,
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(LineCurve::new(
-                cadmpeg_ir::features::geometry::FinitePoint3::new(corners[start]).unwrap(),
+                cadmpeg_ir::units::FinitePoint3::new(corners[start]).unwrap(),
                 cadmpeg_ir::units::UnitVector3::normalized(chord).unwrap(),
             ))),
-            native_ref: None,
         });
         ir.geometry.edges.push(Edge {
             id: edge.clone(),
@@ -142,7 +139,6 @@ fn pole_triangle(first: usize) -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
                 vertex(end),
             )),
             tolerance: None,
-            native_ref: None,
         });
         ir.geometry.coedges.push(Coedge {
             id: coedge.clone(),
@@ -152,7 +148,6 @@ fn pole_triangle(first: usize) -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
             sense: Sense::Forward,
             pcurves: Vec::new(),
             use_curve: None,
-            native_ref: None,
         });
         ring.push(coedge);
     }
@@ -160,7 +155,6 @@ fn pole_triangle(first: usize) -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
         id: loop_id.clone(),
         face: face.clone(),
         boundary: LoopBoundary::Ring(LoopRing::new(ring, Vec::new()).unwrap()),
-        native_ref: None,
     });
     ir.geometry.faces.push(Face {
         id: face.clone(),
@@ -171,7 +165,6 @@ fn pole_triangle(first: usize) -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     });
     (ir, face)
 }
@@ -231,7 +224,6 @@ fn spindle_strip() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
             )
             .unwrap(),
         )),
-        native_ref: None,
     });
     // On the inner sheet `ring` is negative: `u` sits across the axis, and
     // the circle's parameter rises with `u`, starting at `u = π`.
@@ -248,26 +240,22 @@ fn spindle_strip() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
             )
             .unwrap(),
         )),
-        native_ref: None,
     });
     ir.geometry.points.push(Point::new(
         point.clone(),
-        cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(ring.abs(), 0.0, height))
-            .unwrap(),
+        cadmpeg_ir::units::FinitePoint3::new(Point3::new(ring.abs(), 0.0, height)).unwrap(),
         None,
     ));
     ir.geometry.vertices.push(Vertex {
         id: vertex.clone(),
         point,
         tolerance: None,
-        native_ref: None,
     });
     ir.geometry.edges.push(Edge {
         id: edge.clone(),
         carrier: EdgeCarrier::new(Some(curve), Some([0.0, std::f64::consts::TAU])).unwrap(),
         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(vertex.clone(), vertex)),
         tolerance: None,
-        native_ref: None,
     });
     ir.geometry.coedges.push(Coedge {
         id: coedge.clone(),
@@ -277,13 +265,11 @@ fn spindle_strip() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
         sense: Sense::Forward,
         pcurves: Vec::new(),
         use_curve: None,
-        native_ref: None,
     });
     ir.geometry.loops.push(Loop {
         id: loop_id.clone(),
         face: face.clone(),
         boundary: LoopBoundary::Ring(LoopRing::new(vec![coedge], Vec::new()).unwrap()),
-        native_ref: None,
     });
     ir.geometry.faces.push(Face {
         id: face.clone(),
@@ -294,7 +280,6 @@ fn spindle_strip() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     });
     (ir, face)
 }
@@ -373,21 +358,19 @@ fn long_quarter_cylinder() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
             )
             .unwrap(),
         )),
-        native_ref: None,
     });
     let vertex = |index: usize| VertexId::mint(format!("test:model:vertex#{index}")).unwrap();
     for (index, corner) in corners.iter().enumerate() {
         let point = PointId::mint(format!("test:model:point#{index}")).unwrap();
         ir.geometry.points.push(Point::new(
             point.clone(),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(*corner).unwrap(),
+            cadmpeg_ir::units::FinitePoint3::new(*corner).unwrap(),
             None,
         ));
         ir.geometry.vertices.push(Vertex {
             id: vertex(index),
             point,
             tolerance: None,
-            native_ref: None,
         });
     }
     // Each side runs from corner `index` to the next, counterclockwise
@@ -428,7 +411,6 @@ fn long_quarter_cylinder() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
             source_object: None,
             parameter_range: None,
             geometry: CurveGeometry::Solved(geometry),
-            native_ref: None,
         });
         ir.geometry.edges.push(Edge {
             id: edge.clone(),
@@ -438,7 +420,6 @@ fn long_quarter_cylinder() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
                 vertex(end),
             )),
             tolerance: None,
-            native_ref: None,
         });
         ir.geometry.coedges.push(Coedge {
             id: coedge.clone(),
@@ -448,7 +429,6 @@ fn long_quarter_cylinder() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
             sense,
             pcurves: Vec::new(),
             use_curve: None,
-            native_ref: None,
         });
         ring.push(coedge);
     }
@@ -456,7 +436,6 @@ fn long_quarter_cylinder() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
         id: loop_id.clone(),
         face: face.clone(),
         boundary: LoopBoundary::Ring(LoopRing::new(ring, Vec::new()).unwrap()),
-        native_ref: None,
     });
     ir.geometry.faces.push(Face {
         id: face.clone(),
@@ -467,7 +446,6 @@ fn long_quarter_cylinder() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     });
     (ir, face)
 }
@@ -534,7 +512,6 @@ fn sphere_less_a_lune() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
             )
             .unwrap(),
         )),
-        native_ref: None,
     });
     let poles = [Point3::new(0.0, 0.0, -r), Point3::new(0.0, 0.0, r)];
     let vertex = |index: usize| VertexId::mint(format!("test:model:vertex#{index}")).unwrap();
@@ -542,14 +519,13 @@ fn sphere_less_a_lune() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
         let point = PointId::mint(format!("test:model:point#{index}")).unwrap();
         ir.geometry.points.push(Point::new(
             point.clone(),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(*pole).unwrap(),
+            cadmpeg_ir::units::FinitePoint3::new(*pole).unwrap(),
             None,
         ));
         ir.geometry.vertices.push(Vertex {
             id: vertex(index),
             point,
             tolerance: None,
-            native_ref: None,
         });
     }
     // A meridian at longitude `u` is the circle in the plane through `z`
@@ -580,7 +556,6 @@ fn sphere_less_a_lune() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
             source_object: None,
             parameter_range: None,
             geometry: CurveGeometry::Solved(geometry),
-            native_ref: None,
         });
         ir.geometry.edges.push(Edge {
             id: edge.clone(),
@@ -588,7 +563,6 @@ fn sphere_less_a_lune() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
                 .unwrap(),
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(vertex(0), vertex(1))),
             tolerance: None,
-            native_ref: None,
         });
         ir.geometry.coedges.push(Coedge {
             id: coedge.clone(),
@@ -598,7 +572,6 @@ fn sphere_less_a_lune() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
             sense,
             pcurves: Vec::new(),
             use_curve: None,
-            native_ref: None,
         });
         ring.push(coedge);
     }
@@ -606,7 +579,6 @@ fn sphere_less_a_lune() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
         id: loop_id.clone(),
         face: face.clone(),
         boundary: LoopBoundary::Ring(LoopRing::new(ring, Vec::new()).unwrap()),
-        native_ref: None,
     });
     ir.geometry.faces.push(Face {
         id: face.clone(),
@@ -617,7 +589,6 @@ fn sphere_less_a_lune() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     });
     (ir, face)
 }
@@ -684,21 +655,19 @@ fn half_tube() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
             )
             .unwrap(),
         )),
-        native_ref: None,
     });
     let vertex = |index: usize| VertexId::mint(format!("test:model:vertex#{index}")).unwrap();
     for (index, corner) in corners.iter().enumerate() {
         let point = PointId::mint(format!("test:model:point#{index}")).unwrap();
         ir.geometry.points.push(Point::new(
             point.clone(),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(*corner).unwrap(),
+            cadmpeg_ir::units::FinitePoint3::new(*corner).unwrap(),
             None,
         ));
         ir.geometry.vertices.push(Vertex {
             id: vertex(index),
             point,
             tolerance: None,
-            native_ref: None,
         });
     }
     let equator = |radius: f64| {
@@ -740,7 +709,6 @@ fn half_tube() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
             source_object: None,
             parameter_range: None,
             geometry: CurveGeometry::Solved(geometry),
-            native_ref: None,
         });
         ir.geometry.edges.push(Edge {
             id: edge.clone(),
@@ -750,7 +718,6 @@ fn half_tube() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
                 vertex(end),
             )),
             tolerance: None,
-            native_ref: None,
         });
         ir.geometry.coedges.push(Coedge {
             id: coedge.clone(),
@@ -760,7 +727,6 @@ fn half_tube() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
             sense,
             pcurves: Vec::new(),
             use_curve: None,
-            native_ref: None,
         });
         ring.push(coedge);
     }
@@ -768,7 +734,6 @@ fn half_tube() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
         id: loop_id.clone(),
         face: face.clone(),
         boundary: LoopBoundary::Ring(LoopRing::new(ring, Vec::new()).unwrap()),
-        native_ref: None,
     });
     ir.geometry.faces.push(Face {
         id: face.clone(),
@@ -779,7 +744,6 @@ fn half_tube() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     });
     (ir, face)
 }
@@ -798,28 +762,6 @@ fn a_patch_whose_bending_varies_meshes_its_area() {
         "area {}, expected {expected}",
         area(&mesh)
     );
-}
-
-#[test]
-fn a_history_body_is_invisible_to_the_tessellator() {
-    let nested = cadmpeg_ir::examples::unit_cube_with_history_body().expect("fixture");
-    let mut plain = nested.clone();
-    plain.model.history_bodies.clear();
-    let mut with = Tessellator::new(&nested, Options::default());
-    let mut without = Tessellator::new(&plain, Options::default());
-    for face in &plain.geometry.faces {
-        let found = with.face(&face.id).expect("model face");
-        let expected = without.face(&face.id).expect("model face");
-        assert_eq!(found.positions, expected.positions);
-        assert_eq!(found.triangles, expected.triangles);
-    }
-    for face in &nested.model.history_bodies[0].topology.faces {
-        assert!(
-            with.face(&face.id).is_err(),
-            "nest face {} is not a model face",
-            face.id
-        );
-    }
 }
 
 #[test]
@@ -884,7 +826,6 @@ fn tube_band() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
             )
             .unwrap(),
         )),
-        native_ref: None,
     });
     let mut loops = Vec::new();
     for (index, (u, sense)) in [(FRAC_PI_2, Sense::Forward), (-FRAC_PI_2, Sense::Reversed)]
@@ -899,7 +840,7 @@ fn tube_band() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
         let loop_id = LoopId::mint(format!("test:model:loop#{index}")).unwrap();
         ir.geometry.points.push(Point::new(
             point.clone(),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(
                 (big + small) * u.cos(),
                 (big + small) * u.sin(),
                 0.0,
@@ -911,7 +852,6 @@ fn tube_band() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
             id: vertex.clone(),
             point,
             tolerance: None,
-            native_ref: None,
         });
         ir.geometry.curves.push(Curve {
             id: curve.clone(),
@@ -926,14 +866,12 @@ fn tube_band() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
                 )
                 .unwrap(),
             )),
-            native_ref: None,
         });
         ir.geometry.edges.push(Edge {
             id: edge.clone(),
             carrier: EdgeCarrier::new(Some(curve), Some([0.0, TAU])).unwrap(),
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(vertex.clone(), vertex)),
             tolerance: None,
-            native_ref: None,
         });
         ir.geometry.coedges.push(Coedge {
             id: coedge.clone(),
@@ -943,13 +881,11 @@ fn tube_band() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
             sense,
             pcurves: Vec::new(),
             use_curve: None,
-            native_ref: None,
         });
         ir.geometry.loops.push(Loop {
             id: loop_id.clone(),
             face: face.clone(),
             boundary: LoopBoundary::Ring(LoopRing::new(vec![coedge], Vec::new()).unwrap()),
-            native_ref: None,
         });
         loops.push(loop_id);
     }
@@ -962,7 +898,6 @@ fn tube_band() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     });
     (ir, face)
 }
@@ -1043,21 +978,19 @@ fn quad_on_patch(
             )
             .unwrap(),
         )),
-        native_ref: None,
     });
     let vertex = |index: usize| VertexId::mint(format!("test:model:vertex#{index}")).unwrap();
     for (index, corner) in corners.iter().enumerate() {
         let point = PointId::mint(format!("test:model:point#{index}")).unwrap();
         ir.geometry.points.push(Point::new(
             point.clone(),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(*corner).unwrap(),
+            cadmpeg_ir::units::FinitePoint3::new(*corner).unwrap(),
             None,
         ));
         ir.geometry.vertices.push(Vertex {
             id: vertex(index),
             point,
             tolerance: None,
-            native_ref: None,
         });
     }
     let mut ring = Vec::new();
@@ -1072,10 +1005,9 @@ fn quad_on_patch(
             source_object: None,
             parameter_range: None,
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(LineCurve::new(
-                cadmpeg_ir::features::geometry::FinitePoint3::new(corners[start]).unwrap(),
+                cadmpeg_ir::units::FinitePoint3::new(corners[start]).unwrap(),
                 cadmpeg_ir::units::UnitVector3::normalized(chord).unwrap(),
             ))),
-            native_ref: None,
         });
         ir.geometry.edges.push(Edge {
             id: edge.clone(),
@@ -1085,7 +1017,6 @@ fn quad_on_patch(
                 vertex(end),
             )),
             tolerance: None,
-            native_ref: None,
         });
         ir.geometry.coedges.push(Coedge {
             id: coedge.clone(),
@@ -1095,7 +1026,6 @@ fn quad_on_patch(
             sense: Sense::Forward,
             pcurves: Vec::new(),
             use_curve: None,
-            native_ref: None,
         });
         ring.push(coedge);
     }
@@ -1103,7 +1033,6 @@ fn quad_on_patch(
         id: loop_id.clone(),
         face: face.clone(),
         boundary: LoopBoundary::Ring(LoopRing::new(ring, Vec::new()).unwrap()),
-        native_ref: None,
     });
     ir.geometry.faces.push(Face {
         id: face.clone(),
@@ -1118,7 +1047,6 @@ fn quad_on_patch(
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     });
     (ir, face)
 }
@@ -1254,21 +1182,19 @@ fn notched_band(
             )
             .unwrap(),
         )),
-        native_ref: None,
     });
     let vertex = |index: usize| VertexId::mint(format!("test:model:vertex#{index}")).unwrap();
     for (index, corner) in corners.iter().enumerate() {
         let point = PointId::mint(format!("test:model:point#{index}")).unwrap();
         ir.geometry.points.push(Point::new(
             point.clone(),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(*corner).unwrap(),
+            cadmpeg_ir::units::FinitePoint3::new(*corner).unwrap(),
             None,
         ));
         ir.geometry.vertices.push(Vertex {
             id: vertex(index),
             point,
             tolerance: None,
-            native_ref: None,
         });
     }
     let circle = |z: f64, r: f64| {
@@ -1286,7 +1212,7 @@ fn notched_band(
         let chord = sub(to, from);
         (
             SolvedCurveGeometry::Line(LineCurve::new(
-                cadmpeg_ir::features::geometry::FinitePoint3::new(from).unwrap(),
+                cadmpeg_ir::units::FinitePoint3::new(from).unwrap(),
                 cadmpeg_ir::units::UnitVector3::normalized(chord).unwrap(),
             )),
             [0.0, chord.norm()],
@@ -1336,7 +1262,6 @@ fn notched_band(
             source_object: None,
             parameter_range: None,
             geometry: CurveGeometry::Solved(geometry),
-            native_ref: None,
         });
         ir.geometry.edges.push(Edge {
             id: edge.clone(),
@@ -1346,7 +1271,6 @@ fn notched_band(
                 vertex(end),
             )),
             tolerance: None,
-            native_ref: None,
         });
         ir.geometry.coedges.push(Coedge {
             id: coedge.clone(),
@@ -1356,7 +1280,6 @@ fn notched_band(
             sense: coedge_sense,
             pcurves: Vec::new(),
             use_curve: None,
-            native_ref: None,
         });
         ring.push(coedge);
     }
@@ -1364,7 +1287,6 @@ fn notched_band(
         id: loop_id.clone(),
         face: face.clone(),
         boundary: LoopBoundary::Ring(LoopRing::new(ring, Vec::new()).unwrap()),
-        native_ref: None,
     });
     ir.geometry.faces.push(Face {
         id: face.clone(),
@@ -1375,7 +1297,6 @@ fn notched_band(
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     });
     (ir, face)
 }
@@ -1420,7 +1341,7 @@ const SHORT_WORK: usize = 10_000;
 fn a_face_whose_work_runs_out_keeps_an_unfolded_mesh() {
     let (ir, face) = sphere_less_a_lune();
     let mut tessellator = Tessellator::new(&ir, Options::default());
-    let mesh = crate::face::tessellate_within(&mut tessellator, &face, SHORT_WORK).unwrap();
+    let mesh = tessellator.face_within(&face, SHORT_WORK).unwrap();
     for triangle in &mesh.triangles {
         let corner = mesh.positions[triangle[0]];
         let outward = Vector3::new(corner.x, corner.y, corner.z);
@@ -1501,21 +1422,19 @@ fn accordion_strip(
             )
             .unwrap(),
         )),
-        native_ref: None,
     });
     let vertex = |index: usize| VertexId::mint(format!("test:model:vertex#{index}")).unwrap();
     for (index, corner) in corners.iter().enumerate() {
         let point = PointId::mint(format!("test:model:point#{index}")).unwrap();
         ir.geometry.points.push(Point::new(
             point.clone(),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(*corner).unwrap(),
+            cadmpeg_ir::units::FinitePoint3::new(*corner).unwrap(),
             None,
         ));
         ir.geometry.vertices.push(Vertex {
             id: vertex(index),
             point,
             tolerance: None,
-            native_ref: None,
         });
     }
     let profile = |z: f64| {
@@ -1532,7 +1451,7 @@ fn accordion_strip(
     };
     let ruling = |at: Point3| {
         SolvedCurveGeometry::Line(LineCurve::new(
-            cadmpeg_ir::features::geometry::FinitePoint3::new(at).unwrap(),
+            cadmpeg_ir::units::FinitePoint3::new(at).unwrap(),
             cadmpeg_ir::units::UnitVector3::normalized(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
         ))
     };
@@ -1552,14 +1471,12 @@ fn accordion_strip(
             source_object: None,
             parameter_range: None,
             geometry: CurveGeometry::Solved(geometry),
-            native_ref: None,
         });
         ir.geometry.edges.push(Edge {
             id: edge.clone(),
             carrier: EdgeCarrier::new(Some(curve), Some(range)).unwrap(),
             ends: Some(EdgeEnds::new(vertex(start), vertex(end))),
             tolerance: None,
-            native_ref: None,
         });
         ir.geometry.coedges.push(Coedge {
             id: coedge.clone(),
@@ -1569,7 +1486,6 @@ fn accordion_strip(
             sense,
             pcurves: Vec::new(),
             use_curve: None,
-            native_ref: None,
         });
         ring.push(coedge);
     }
@@ -1577,7 +1493,6 @@ fn accordion_strip(
         id: loop_id.clone(),
         face: face.clone(),
         boundary: LoopBoundary::Ring(LoopRing::new(ring, Vec::new()).unwrap()),
-        native_ref: None,
     });
     ir.geometry.faces.push(Face {
         id: face.clone(),
@@ -1588,7 +1503,6 @@ fn accordion_strip(
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     });
     (ir, face, poles)
 }
@@ -1688,21 +1602,19 @@ fn circular_segment() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
             )
             .unwrap(),
         )),
-        native_ref: None,
     });
     let vertex = |index: usize| VertexId::mint(format!("test:model:vertex#{index}")).unwrap();
     for (index, end) in ends.iter().enumerate() {
         let point = PointId::mint(format!("test:model:point#{index}")).unwrap();
         ir.geometry.points.push(Point::new(
             point.clone(),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(*end).unwrap(),
+            cadmpeg_ir::units::FinitePoint3::new(*end).unwrap(),
             None,
         ));
         ir.geometry.vertices.push(Vertex {
             id: vertex(index),
             point,
             tolerance: None,
-            native_ref: None,
         });
     }
     // The arc rises from end 0 to end 1 and the chord falls back, so the
@@ -1739,7 +1651,6 @@ fn circular_segment() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
             source_object: None,
             parameter_range: None,
             geometry: CurveGeometry::Solved(geometry),
-            native_ref: None,
         });
         ir.geometry.edges.push(Edge {
             id: edge.clone(),
@@ -1749,7 +1660,6 @@ fn circular_segment() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
                 vertex(end),
             )),
             tolerance: None,
-            native_ref: None,
         });
         ir.geometry.coedges.push(Coedge {
             id: coedge.clone(),
@@ -1759,7 +1669,6 @@ fn circular_segment() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
             sense: Sense::Forward,
             pcurves: Vec::new(),
             use_curve: None,
-            native_ref: None,
         });
         ring.push(coedge);
     }
@@ -1767,7 +1676,6 @@ fn circular_segment() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
         id: loop_id.clone(),
         face: face.clone(),
         boundary: LoopBoundary::Ring(LoopRing::new(ring, Vec::new()).unwrap()),
-        native_ref: None,
     });
     ir.geometry.faces.push(Face {
         id: face.clone(),
@@ -1778,7 +1686,6 @@ fn circular_segment() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     });
     (ir, face)
 }
@@ -1845,4 +1752,53 @@ fn a_write_session_refusal_refuses_the_faces_meshed_after_it() {
     assert!(Tessellator::new(&cube, Options::default())
         .face(face)
         .is_ok());
+}
+
+/// Faces meshed on worker threads within a write session get the meshes and
+/// refusals of the same faces meshed in order on the calling thread, both in
+/// a live session and in one that a ceiling already refused.
+#[test]
+fn worker_threads_mesh_a_batch_as_the_calling_thread_does() {
+    use std::time::Duration;
+
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+    use cadmpeg_core::parallelism::Schedule;
+    use cadmpeg_ir::eval::admission::EvaluationAdmission;
+
+    let cube = cadmpeg_ir::examples::unit_cube().unwrap();
+    let faces: Vec<_> = cube.geometry.faces.iter().map(|face| &face.id).collect();
+    let mesh = |refused: bool, schedule: Schedule| {
+        let arena = DecodeArena::new();
+        let mut policy = DecodePolicy::service();
+        policy.limits.max_entities = 0;
+        let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
+        if refused {
+            assert!(ctx.charge_entities(1, "a record past the ceiling").is_err());
+        }
+        let mut tessellator =
+            Tessellator::new(&cube, Options::default()).within(EvaluationAdmission::Write(&ctx));
+        tessellator.schedule = schedule;
+        tessellator.faces(&faces)
+    };
+    for refused in [false, true] {
+        let serial = mesh(
+            refused,
+            Schedule {
+                serial_span: Duration::MAX,
+                workers: 1,
+            },
+        );
+        assert_eq!(
+            serial.iter().filter(|mesh| mesh.is_ok()).count(),
+            if refused { 0 } else { faces.len() }
+        );
+        let parallel = mesh(
+            refused,
+            Schedule {
+                serial_span: Duration::ZERO,
+                workers: 4,
+            },
+        );
+        assert_eq!(parallel, serial, "refused session: {refused}");
+    }
 }

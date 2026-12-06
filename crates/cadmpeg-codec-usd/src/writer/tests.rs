@@ -239,6 +239,19 @@ fn grounded_joint(id: cadmpeg_ir::ids::OccurrenceId) -> cadmpeg_ir::design::feat
 }
 
 #[test]
+fn an_unnamed_joint_takes_no_name_from_its_native_record() {
+    let source = decode("#usda 1.0\ndef Xform \"Body\" {}\ndef PhysicsFixedJoint \"Ground\" {\n    rel physics:body1 = </Body>\n}\n");
+    let mut ir = source.ir().clone();
+    let [feature] = ir.design.features.as_mut_slice() else {
+        panic!("one joint feature");
+    };
+    feature.name = None;
+    feature.native_ref = cadmpeg_ir::native::native_record_id("other:stream/part.dat:scope#12");
+    let (text, _) = encode(&ir);
+    assert!(text.contains("def PhysicsFixedJoint \"Joint\""), "{text}");
+}
+
+#[test]
 fn authored_world_frame_survives_a_nested_transform_override() {
     let source = decode(&format!("#usda 1.0\ndef Xform \"Parent\"\n{{\n    def Mesh \"Part\"\n    {{\n        {MESH}\n    }}\n}}\n"));
     let mut ir = source.ir().clone();
@@ -678,4 +691,43 @@ fn alternate_shader_context_writes_encoded_input_as_linear() {
     let (text, _) = encode(source.ir());
     assert!(!text.contains("colorSpace"), "{text}");
     assert!(text.contains("inputs:diffuseColor = (0.214"), "{text}");
+}
+
+#[test]
+fn an_external_definition_with_no_path_charges_its_unwritten_reference() {
+    use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
+    let source = decode(&format!(
+        "#usda 1.0\ndef Mesh \"A\"\n{{\n        {MESH}\n}}\ndef Xform \"B\"\n{{\n}}\n"
+    ));
+    let mut ir = source.ir().clone();
+    let id = cadmpeg_ir::ids::ProductDefinitionId::mint("usd:test:product#external").unwrap();
+    for (document, charged) in [
+        (
+            ExternalDocument::document_id("document").with_object("BRACKET"),
+            true,
+        ),
+        (ExternalDocument::path("bracket.usda"), false),
+    ] {
+        ir.model
+            .product_definitions
+            .retain(|definition| definition.id != id);
+        ir.model.product_definitions.push(ProductDefinition::new(
+            id.clone(),
+            Storage::External(document),
+        ));
+        let occurrence = ir
+            .model
+            .occurrences
+            .iter_mut()
+            .find(|item| item.name.as_deref() == Some("B"))
+            .unwrap();
+        occurrence.prototype = id.clone();
+        let (text, report) = encode(&ir);
+        assert_eq!(
+            has_loss(&report, UsdLossCode::ExportReferenceNotWritten),
+            charged,
+            "{text}"
+        );
+        assert_eq!(text.contains("prepend references = @"), !charged, "{text}");
+    }
 }

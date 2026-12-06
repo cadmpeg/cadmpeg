@@ -8,11 +8,11 @@ use crate::decode::section::test_support::{carriers, entity, forward, section};
 use crate::decode::section::{Section, SectionGeometry};
 use crate::decode::tests::surface_row;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::AnnotationBuilder;
 
 #[test]
@@ -133,7 +133,6 @@ fn admitted_extrusion_fixture() -> (crate::container::ContainerScan<'static>, Ca
             .expect("plane"),
         )),
         source_object: None,
-        native_ref: None,
     };
     let mut ir = CadIr::empty();
     ir.geometry

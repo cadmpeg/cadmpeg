@@ -9,7 +9,6 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -20,14 +19,13 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId, UnknownId};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::PositiveReal;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use super::super::graph::{B5Graph, B5Profile, B5Surface};
 use super::super::vecmath::{add, components, coordinates, scale};
-use super::{
-    annotate, dot, point3, subtract, RevolutionPlan, SurfacePlan, SurfaceProcedure, TransferPlan,
-};
+use super::{dot, point3, subtract, RevolutionPlan, SurfacePlan, SurfaceProcedure, TransferPlan};
 use crate::assemble::cgm_source;
 
 /// Direct geometry or a procedural surface construction.
@@ -625,15 +623,8 @@ pub(super) fn emit_surfaces(
                 plan.procedure.as_ref(),
                 Some(SurfaceProcedure::Extrusion(_))
             );
-        annotate(
-            annotations,
+        annotations.exactness(
             &id,
-            "object_stream_b5_03",
-            if face_surfaces.contains(&object_id) {
-                "face_surface"
-            } else {
-                "construction_surface"
-            },
             if exact_procedural_carrier {
                 Exactness::ByteExact
             } else if matches!(
@@ -646,7 +637,7 @@ pub(super) fn emit_surfaces(
             } else {
                 Exactness::ByteExact
             },
-        )?;
+        );
         if revolution_cache {
             annotations.derived(&id, "geometry")?;
         }
@@ -656,7 +647,6 @@ pub(super) fn emit_surfaces(
             id: model_id,
             geometry: plan.geometry,
             source_object: Some(cgm_source("surface", object_id)?),
-            native_ref: None,
         });
         match plan.procedure {
             Some(SurfaceProcedure::Extrusion(extrusion)) => {
@@ -676,13 +666,7 @@ pub(super) fn emit_surfaces(
                     object_id,
                     CurveId::mint,
                 )?;
-                annotate(
-                    annotations,
-                    &directrix_id,
-                    "object_stream_b5_03",
-                    "2d_profile_curve",
-                    Exactness::Derived,
-                )?;
+                annotations.exactness(&directrix_id, Exactness::Derived);
                 annotations.derived(&directrix_id, "geometry")?;
                 admission.charge()?;
                 ir.geometry.curves.push(Curve {
@@ -692,20 +676,13 @@ pub(super) fn emit_surfaces(
                         revolution.directrix,
                     )),
                     source_object: None,
-                    native_ref: None,
                 });
                 let procedural_id = crate::resource::compose_u32_id(
                     &cadmpeg_ir::identity_namespace!("catia", "b5", "procedural-surface"),
                     object_id,
                     ProceduralSurfaceId::mint,
                 )?;
-                annotate(
-                    annotations,
-                    &procedural_id,
-                    "object_stream_b5_03",
-                    "2d_surface_of_revolution",
-                    Exactness::Derived,
-                )?;
+                annotations.exactness(&procedural_id, Exactness::Derived);
                 admission.charge()?;
                 let _attached = ir.geometry.add_procedural_surface(
                     &id,
@@ -729,7 +706,7 @@ pub(super) fn emit_surfaces(
                 );
             }
             Some(SurfaceProcedure::RollingBall {
-                carrier_object_id,
+                carrier_object_id: _,
                 definition,
             }) if graph
                 .canonical_surface_id(object_id)
@@ -740,14 +717,7 @@ pub(super) fn emit_surfaces(
                     object_id,
                     ProceduralSurfaceId::mint,
                 )?;
-                let carrier_tag = format!("result_carrier:{carrier_object_id:08x}");
-                annotate(
-                    annotations,
-                    &procedural_id,
-                    "object_stream_a8_03_32",
-                    &carrier_tag,
-                    Exactness::ByteExact,
-                )?;
+                annotations.exactness(&procedural_id, Exactness::ByteExact);
                 admission.charge()?;
                 let _attached = ir.geometry.add_procedural_surface(
                     &id,
@@ -778,13 +748,7 @@ pub(super) fn emit_surfaces(
             object_id,
             ProceduralSurfaceId::mint,
         )?;
-        annotate(
-            annotations,
-            &procedural_id,
-            "object_stream_b5_03",
-            "30_offset_surface",
-            Exactness::Derived,
-        )?;
+        annotations.exactness(&procedural_id, Exactness::Derived);
         let record_bounds = super::parameter_record_bounds(offset.parameter_bounds);
         admission.charge()?;
         let _attached = ir.geometry.add_procedural_surface(
@@ -820,20 +784,13 @@ fn emit_extrusion_procedure(
     )?;
     match extrusion.directrix {
         super::ResolvedExtrusionDirectrix::SurfaceCurve { curve, .. } => {
-            annotate(
-                annotations,
-                &directrix_id,
-                "object_stream_surface_curve",
-                "support_pcurve_lift",
-                Exactness::Derived,
-            )?;
+            annotations.exactness(&directrix_id, Exactness::Derived);
             admission.charge()?;
             ir.geometry.curves.push(Curve {
                 parameter_range: None,
                 id: directrix_id.clone(),
                 geometry: curve,
                 source_object: Some(cgm_source("curve", extrusion.directrix_object_id)?),
-                native_ref: None,
             });
         }
         super::ResolvedExtrusionDirectrix::Offset {
@@ -849,48 +806,28 @@ fn emit_extrusion_procedure(
                 source_object_id,
                 CurveId::mint,
             )?;
-            annotate(
-                annotations,
-                &source_id,
-                "object_stream_surface_curve",
-                "support_pcurve_lift",
-                Exactness::Derived,
-            )?;
+            annotations.exactness(&source_id, Exactness::Derived);
             admission.charge()?;
             ir.geometry.curves.push(Curve {
                 parameter_range: None,
                 id: source_id.clone(),
                 geometry: source_curve,
                 source_object: Some(cgm_source("curve", source_object_id)?),
-                native_ref: None,
             });
-            annotate(
-                annotations,
-                &directrix_id,
-                "object_stream_b5_03_14",
-                "fixed_direction_offset_curve",
-                Exactness::Unknown,
-            )?;
+            annotations.exactness(&directrix_id, Exactness::Unknown);
             admission.charge()?;
             ir.geometry.curves.push(Curve {
                 parameter_range: None,
                 id: directrix_id.clone(),
                 geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
                 source_object: Some(cgm_source("curve", extrusion.directrix_object_id)?),
-                native_ref: None,
             });
             let procedure_id = crate::resource::compose_u32_id(
                 &cadmpeg_ir::identity_namespace!("catia", "b5", "extrusion-directrix-procedure"),
                 extrusion.directrix_object_id,
                 ProceduralCurveId::mint,
             )?;
-            annotate(
-                annotations,
-                &procedure_id,
-                "object_stream_b5_03_14",
-                "fixed_direction_offset_curve",
-                Exactness::ByteExact,
-            )?;
+            annotations.exactness(&procedure_id, Exactness::ByteExact);
             admission.charge()?;
             let _attached = ir.geometry.add_procedural_curve(&directrix_id.clone(), ProceduralCurve::new(
                     procedure_id,
@@ -911,13 +848,7 @@ fn emit_extrusion_procedure(
         surface_object_id,
         ProceduralSurfaceId::mint,
     )?;
-    annotate(
-        annotations,
-        &procedure_id,
-        "object_stream_b5_03",
-        "2c_extrusion_surface",
-        Exactness::ByteExact,
-    )?;
+    annotations.exactness(&procedure_id, Exactness::ByteExact);
     let record_bounds = super::parameter_record_bounds(extrusion.parameter_bounds);
     admission.charge()?;
     let _attached = ir.geometry.add_procedural_surface(
@@ -1032,7 +963,6 @@ mod tests {
             id: surface_id.clone(),
             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
             source_object: None,
-            native_ref: None,
         });
 
         crate::test_support::with_service_context(|ctx| {

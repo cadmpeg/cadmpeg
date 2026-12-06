@@ -1,21 +1,14 @@
 # cadmpeg-codec-nx
 
-`cadmpeg-codec-nx` reads Siemens NX `.prt` files stored as SPLMSSTR containers
-into [`CadIr`][ir]. It detects the container by its `SPLMSSTR` signature,
-extracts zlib-compressed Parasolid neutral-binary streams from the canonical
-part payload, and decodes supported geometry and topology.
+Read-only decoder for Siemens NX `.prt` files stored in `SPLMSSTR` containers into [`cadmpeg-ir`][ir].
+
+Detects the `SPLMSSTR` signature to distinguish NX `.prt` files from PTC Creo `.prt` files, extracts compressed Parasolid neutral-binary streams, and decodes supported B-rep geometry, display tessellation, object-model records, and part metadata.
 
 <!-- generated: capability nx -->
 
-Support: L1 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#siemens-nx-prt)).
+Support: L3 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#siemens-nx-prt)).
 
 <!-- /generated: capability nx -->
-
-Connected B-rep on selected or terminal-lineage-resolved body images shows as
-extras. `RMFastLoad` retains every body whose complete
-nonempty topology node-ID set is covered by the active object-ID set; when no
-body has complete membership, selection declines and terminal lineage can
-resolve the images.
 
 ## Install
 
@@ -26,96 +19,63 @@ cargo add cadmpeg-codec-nx cadmpeg-ir
 ## Decode
 
 ```rust,no_run
+use std::fs::File;
+
 use cadmpeg_codec_nx::NxCodec;
 use cadmpeg_ir::{Codec, DecodeOptions};
-use std::fs::File;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut input = File::open("part.prt")?;
     let result = NxCodec.decode(&mut input, &DecodeOptions::default())?;
 
     println!(
-        "{} bodies, {} surfaces",
+        "{} bodies, {} surfaces, {} losses",
         result.ir().geometry.bodies.len(),
-        result.ir().geometry.surfaces.len()
+        result.ir().geometry.surfaces.len(),
+        result.report().losses.len(),
     );
     Ok(())
 }
 ```
 
-The result holds the decoded `CadIr` and a [`DecodeReport`][report]. Read
-`report.losses` before trusting geometry. Call `NxCodec::inspect` for container
-metadata without entity decode. It lists SPLMSSTR directory entries and
-classifies embedded streams as partition, deltas, plain cached body, or preview
-data. Set `DecodeOptions::depth` to `DecodeDepth::Container` for metadata IR
-without entity decoding.
+Inspect [`DecodeReport::losses`][report] before consuming geometry. Use `NxCodec::inspect` to list `SPLMSSTR` directory entries and classify embedded streams (partition, deltas, cached body, preview) without entity decoding. Set `DecodeOptions::depth` to `DecodeDepth::Container` for metadata IR only.
 
-Run the capability profiler against a directory of `.prt` files for a
-deterministic JSON census:
+Profile a directory of `.prt` files into a deterministic JSON census:
 
 ```sh
 cargo run -p cadmpeg-codec-nx --example nx_profile -- FIXTURES OUTPUT.json
 ```
 
-## Data model
+## Format and transfer
 
-NX stores part geometry in one or more Parasolid streams inside an SPLMSSTR
-container. The decoder inflates each stream, converts Parasolid metre values to
-the millimetre-based IR, and retains the inflated stream as an unknown record
-for provenance and passthrough.
+NX stores part geometry in zlib-compressed Parasolid streams inside an `SPLMSSTR` container. Parasolid lengths convert from metres to millimetres in `CadIr`; each inflated Parasolid stream stays attached as an unknown record for provenance.
 
-Typed transfer covers analytic carriers, NURBS, selected trimmed curves, and
-connected topology when fixed-record references resolve. Geometry that cannot
-be attached remains available through derived free topology. Partitions retain
-their own input. For primary schemas 11004 and 13006, EDGE records use the
-effective-field cursor. Only complete records with the expected field contract
-and a unique source identity enter the topology graph. The cursor does not
-resume after an unsupported field or the terminator. Other fixed families and
-unsupported primary headers retain their legacy discovery paths; their source
-ownership remains unverified by this EDGE rule.
+Transferred content:
 
-Every paired or unpaired Deltas stream contributes no semantic
-bytes while aggregate selection remains unresolved. A sequential source owner
-retains supported physical events, shared schema metadata, generic field values,
-and the exact suffix at its first unsupported boundary. `RMFastLoad` intersects
-membership IDs with topology node
-IDs and retains every image whose complete nonempty set is covered; otherwise
-selection declines and complete primary-writer lineage falls back to terminal
-partition images. Assembly files can contain only external child-part
-references and produce no inline geometry.
-
-Complete assembly placement frames transfer to the native `assembly_placements`
-arena with exact bytes, row-major matrices, labels, UUIDs, and source offsets.
-Native validation checks the derived fields against those bytes. Translation
-values retain their serialized unit; child-occurrence binding and unit
-assignment remain unresolved.
-
-Embedded JT shape-LOD segments transfer as display tessellation. Validated
-embedded JPEG previews and TIFF material textures transfer as exact document
-assets. Ordered feature-operation records, body dependencies, Boolean
-operations, sketch record lanes, named arrangements and configurations, part
-attributes, external dependency inspection, and numeric expressions transfer.
-Coverage detail lives in the [format-support profile][support]. Byte semantics
-live in the [format notes][spec].
+- **Geometry and topology:** analytic curves and surfaces, NURBS, selected trimmed curves, and connected B-rep topology where record references resolve (with unattached geometry preserved as derived free topology). `RMFastLoad` selects every body whose complete nonempty topology node-ID set lies in the active object-ID set; when none qualifies, complete primary-writer lineage selects terminal partition images. Paired and unpaired Deltas streams retain physical events without contributing aggregate semantic bytes.
+- **Tessellation and assets:** embedded JT shape-LOD segments transfer as display meshes; validated JPEG previews and TIFF textures transfer as document assets.
+- **Object model and metadata:** ordered feature-operation records, body dependencies, Boolean operations, sketch record lanes, named arrangements and configurations, part attributes, external dependency inspection, and numeric expressions.
+- **Assembly placements:** complete placement frames transfer to `native.nx.assembly_placements` with exact bytes, row-major matrices, labels, UUIDs, and offsets (translation units and external child-occurrence binding remain unresolved). Assembly files that reference external child parts only produce no inline geometry.
 
 ## Documentation
 
 - [API documentation][docs]
-- [Format support][support]
-- [Format notes][spec]
+- [Format support profile][support]
+- [Format specification][spec]
+- [Coverage contract][coverage]
+- [Open items][open-items]
 - [Clean-room and legal policy][legal]
 - [Repository][repo]
 
 Requires Rust 1.88 or later. Licensed under Apache-2.0.
 
-Siemens NX and Parasolid and other product names are trademarks of their
-respective owners. cadmpeg uses them only to identify the file formats this
-codec targets and is not affiliated with, endorsed by, or sponsored by any CAD
-vendor. See the [clean-room and legal policy][legal].
+Siemens NX, Parasolid, and other product names are trademarks of their respective owners. cadmpeg uses them solely to identify target file formats and is unaffiliated with any CAD vendor. See the [clean-room and legal policy][legal].
 
+[coverage]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/siemens_nx-coverage.md
 [docs]: https://docs.rs/cadmpeg-codec-nx
 [ir]: https://docs.rs/cadmpeg-ir/latest/cadmpeg_ir/document/struct.CadIr.html
 [legal]: https://github.com/cadmpeg/cadmpeg/blob/main/LEGAL.md
+[open-items]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/siemens_nx-open-items.md
 [repo]: https://github.com/cadmpeg/cadmpeg
 [report]: https://docs.rs/cadmpeg-ir/latest/cadmpeg_ir/report/struct.DecodeReport.html
 [spec]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/siemens_nx.md

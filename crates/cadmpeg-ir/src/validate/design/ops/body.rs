@@ -10,6 +10,7 @@ use super::{assembly, error, Site};
 use crate::design::container::Container;
 use crate::design::dimension::Dimension;
 use crate::design::feature::{Feature, FeatureOperation, OperationFamily};
+use crate::design::ids::{FeatureId, ParameterId};
 use crate::design::names::InstanceIndex;
 use crate::design::ops::body::{
     Combine, DeleteFaces, Flex, Graft, InstanceChange, Kept, MoveFaces, Pattern, PatternInstances,
@@ -22,7 +23,6 @@ use crate::design::ops::shared::{
 };
 use crate::design::options::{BooleanOp, ProjectionDirection};
 use crate::design::selection::{OrderedSelection, PickDomain, PickTarget};
-use crate::features::{FeatureId, ParameterId};
 use crate::report::check::Finding;
 
 use super::super::records::{DesignRecords, MemberKey};
@@ -1057,7 +1057,7 @@ pub(super) fn check_combine(site: Site<'_, '_>, combine: &Combine, findings: &mu
             site.entity,
             crate::rule!(
                 "design.combine-op-sew-join-cut-intersect",
-                "Combine.op is Sew; it is Join, Cut, Intersect, Assemble, UnionTrim, or Compound"
+                "Combine.op is Sew; it is Join, Cut, Intersect, Assemble, Compound, or Native"
             ),
         );
     }
@@ -1092,7 +1092,7 @@ pub(super) fn check_combine(site: Site<'_, '_>, combine: &Combine, findings: &mu
     } else if !site.assembly
         && matches!(
             combine.op,
-            Some(BooleanOp::Cut | BooleanOp::Assemble | BooleanOp::UnionTrim | BooleanOp::Sew)
+            Some(BooleanOp::Cut | BooleanOp::Assemble | BooleanOp::Sew)
         )
     {
         error(

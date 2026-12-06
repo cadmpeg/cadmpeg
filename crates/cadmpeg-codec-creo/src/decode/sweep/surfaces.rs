@@ -13,7 +13,6 @@ use super::super::sketch::geometry::{
 use super::super::sketch::intersect::section_point_in_model;
 use super::super::sketch::radii::trim_segment_id;
 use super::super::sketch::skamp::complete_section_segment_rows;
-use super::super::sketch_ids::sketch_section_curve_id;
 use super::super::uniqueness::{
     unique_feature_definition_for_transform, unique_feature_section_transform,
 };
@@ -57,7 +56,6 @@ const EPS_MAJOR_RADIUS: f64 = 1.0e-10;
 use crate::decode::section::SectionGeometry;
 use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::sketches::SketchId;
 use cadmpeg_ir::{AnnotationBuilder, Exactness, SourceObjectAssociation};
 use std::collections::BTreeSet;
 
@@ -251,17 +249,6 @@ pub(in super::super) fn placed_section_geometry_curve(
     }
 }
 
-pub(in super::super) fn placed_sketch_curve_ref(
-    transform: Option<&crate::placement::FeatureSectionTransform>,
-    sketch: &SketchId,
-    suffix: impl std::fmt::Display,
-    geometry: &SectionGeometry,
-) -> Option<String> {
-    let transform = transform?;
-    placed_section_geometry_curve(transform, geometry)?;
-    Some(sketch_section_curve_id(sketch, suffix))
-}
-
 fn unique_feature_surface_row(
     rows: &[crate::surface::SurfaceRow],
     surface_id: u32,
@@ -364,7 +351,6 @@ pub(in super::super) fn transfer_saved_spline_curves(
                         ))?,
                         instance_path: Vec::new(),
                     }),
-                    native_ref: None,
                 },
             )?;
             transferred += 1;
@@ -634,7 +620,6 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
                         ))?,
                         instance_path: Vec::new(),
                     }),
-                    native_ref: None,
                 },
             )?;
             transferred += 1;
@@ -697,7 +682,6 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
                         ))?,
                         instance_path: Vec::new(),
                     }),
-                    native_ref: None,
                 },
             )?;
             transferred += 1;
@@ -818,7 +802,6 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
                             ))?,
                             instance_path: Vec::new(),
                         }),
-                        native_ref: None,
                     },
                 )?;
             }
@@ -869,7 +852,6 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
                         ))?,
                         instance_path: Vec::new(),
                     }),
-                    native_ref: None,
                 },
             )?;
             let Some((lower_knot, upper_knot)) = directrix_range else {
@@ -1177,7 +1159,6 @@ pub(in crate::decode) fn transfer_envelope_replay_surfaces(
                     ))?,
                     instance_path: Vec::new(),
                 }),
-                native_ref: None,
             },
         )?;
         transferred += 1;
@@ -1720,7 +1701,6 @@ pub(in crate::decode) fn transfer_sampled_sweep_circles(
                     ))?,
                     instance_path: Vec::new(),
                 }),
-                native_ref: None,
             },
         )?;
         transferred += 1;
@@ -2265,7 +2245,6 @@ pub(in crate::decode) fn transfer_hole_generators(
                     ))?,
                     instance_path: Vec::new(),
                 }),
-                native_ref: None,
             },
         )?;
         transferred.insert(id);

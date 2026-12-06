@@ -16,12 +16,12 @@ use std::fmt::Debug;
 use super::cycle::Cycle;
 use super::technology::{Coolant, SpindleDirection};
 use crate::design::evaluation::EvaluationStatus;
+use crate::design::ids::ConfigurationId;
 use crate::design::ids::{MachiningFeatureId, OperationId, ToolpathId};
 use crate::design::units::{AngularSpeed, Duration, Feed};
-use crate::features::geometry::FinitePoint3;
-use crate::features::ConfigurationId;
 use crate::scalar::{FiniteReal, Fraction, NonNegativeReal};
 use crate::transform::Transform;
+use crate::units::FinitePoint3;
 use crate::units::UnitVector3;
 
 /// The evaluation of an operation, or of an operation and one of its
@@ -31,6 +31,7 @@ use crate::units::UnitVector3;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Toolpath {
     /// The toolpath's identity.
     pub id: ToolpathId,
@@ -67,6 +68,7 @@ pub struct Toolpath {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum ToolpathContent {
     /// Decoded motions.
     Motions {
@@ -96,6 +98,7 @@ pub enum ToolpathContent {
     deny_unknown_fields,
     bound = ""
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum Motion<C: Debug + Clone + PartialEq + Serialize + DeserializeOwned = Box<Cycle>> {
     /// A rapid move.
     Rapid {
@@ -140,7 +143,8 @@ pub enum Motion<C: Debug + Clone + PartialEq + Serialize + DeserializeOwned = Bo
         feed: Option<Feed>,
     },
     /// An arc move. An arc whose `to` leaves the plane through its start
-    /// normal to `normal` is helical.
+    /// normal to `normal` is helical. One whose `to` and start have the same
+    /// projection on that plane is one full turn.
     Arc {
         /// The target point.
         to: FinitePoint3,
@@ -224,7 +228,7 @@ pub enum Motion<C: Debug + Clone + PartialEq + Serialize + DeserializeOwned = Bo
 
 /// What a `Cycle` motion of a cycle's expansion holds: it has no value, so an
 /// expansion holds no cycle.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::OneZero)]
 pub enum NoCycle {}
 
 #[cfg(feature = "schema")]
@@ -245,6 +249,7 @@ impl JsonSchema for NoCycle {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum Heater {
     /// An extruder.
     Extruder {
@@ -265,6 +270,7 @@ pub enum Heater {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct MotionClass {
     /// The movement class.
     pub class: MovementClass,
@@ -282,6 +288,7 @@ pub struct MotionClass {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum MovementClass {
     /// An approach, at the `Entry` feed.
     Approach,
@@ -316,6 +323,7 @@ pub enum MovementClass {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum MotionValue {
     /// An integer.
     Integer(i64),

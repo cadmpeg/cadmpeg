@@ -45,7 +45,6 @@
           "appearance": "usd:stage:appearance#/Root/Looks/Red",
           "channels": {},
           "id": "usd:stage:appearance-binding#/Root/Panel",
-          "source_entity_id": "/Root/Looks/Red",
           "target": {
             "entity": {
               "kind": "tessellation",
@@ -57,7 +56,6 @@
           "appearance": "usd:stage:appearance#/Root/Looks/Textured",
           "channels": {},
           "id": "usd:stage:subset-binding#/Root/Panel:/Root/Panel/Left",
-          "source_entity_id": "/Root/Looks/Textured",
           "target": {
             "entity": {
               "kind": "triangle_group",
@@ -135,8 +133,7 @@
           },
           "id": "usd:stage:asset#./wood.png",
           "media_type": "image/png",
-          "name": "wood.png",
-          "native_ref": "./wood.png"
+          "name": "wood.png"
         }
       ],
       "attributes": [],
@@ -148,7 +145,6 @@
         {
           "id": "usd:stage:occurrence#/Root",
           "name": "Root",
-          "native_ref": "/Root",
           "overrides": [],
           "prototype": "usd:stage:definition#/Root",
           "transform": [
@@ -175,7 +171,6 @@
         {
           "id": "usd:stage:occurrence#/Root/Cage",
           "name": "Cage",
-          "native_ref": "/Root/Cage",
           "overrides": [],
           "prototype": "usd:stage:definition#/Root/Cage",
           "transform": [
@@ -203,7 +198,6 @@
         {
           "id": "usd:stage:occurrence#/Root/Panel",
           "name": "Panel",
-          "native_ref": "/Root/Panel",
           "overrides": [],
           "prototype": "usd:stage:definition#/Root/Panel",
           "transform": [
@@ -240,7 +234,6 @@
           "id": "usd:stage:definition#/Root",
           "instance_bodies": [],
           "kind": "group",
-          "native_ref": "/Root",
           "occurrences": [
             "usd:stage:occurrence#/Root/Panel",
             "usd:stage:occurrence#/Root/Cage"
@@ -256,7 +249,6 @@
           "id": "usd:stage:definition#/Root/Cage",
           "instance_bodies": [],
           "kind": "object",
-          "native_ref": "/Root/Cage",
           "occurrences": [],
           "source_name": "Cage",
           "storage": {
@@ -269,7 +261,6 @@
           "id": "usd:stage:definition#/Root/Panel",
           "instance_bodies": [],
           "kind": "object",
-          "native_ref": "/Root/Panel",
           "occurrences": [],
           "source_name": "Panel",
           "storage": {
@@ -291,7 +282,6 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": [
         {

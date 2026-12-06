@@ -7,7 +7,6 @@ use std::collections::HashMap;
 
 use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
@@ -18,6 +17,7 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::{Body, BodyKind, Edge, Point, Region, Shell, Vertex};
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_ir::Exactness;
 
@@ -190,7 +190,6 @@ fn append_oriented_wire_curve(
         id: curve_id,
         geometry,
         source_object: None,
-        native_ref: None,
     });
     Ok(())
 }
@@ -357,7 +356,6 @@ fn transfer_closed_wire_loops(
                     id: vertex_id.clone(),
                     point: point_id,
                     tolerance: Some(ZERO_ENTITY_WIRE_TOLERANCE),
-                    native_ref: None,
                 });
                 vertex_ids.push(vertex_id);
                 counts.points += 1;
@@ -610,7 +608,6 @@ fn transfer_closed_wire_loops(
                         vertex_ids[(index + 1) % member_count].clone(),
                     )),
                     tolerance: Some(ZERO_ENTITY_WIRE_TOLERANCE),
-                    native_ref: None,
                 });
                 if param_range.is_some() {
                     annotations.derived(&edge_id, "carrier.param_range")?;
@@ -630,7 +627,6 @@ fn transfer_closed_wire_loops(
                     name: None,
                     color: None,
                     visible: None,
-                    native_ref: None,
                     unstated: None,
                 });
                 let shells = vec![shell_id.clone()];
@@ -706,7 +702,6 @@ fn transfer_closed_wire_loops(
             name: None,
             color: None,
             visible: None,
-            native_ref: None,
             unstated: None,
         });
         let shells = vec![shell_id.clone()];
@@ -874,7 +869,6 @@ pub(in crate::families) fn try_decode_zero_entity(
             id: id.clone(),
             geometry: surface.geometry,
             source_object: None,
-            native_ref: None,
         });
         surface_ids_by_position.insert(surface.pos, id);
     }
@@ -904,7 +898,6 @@ pub(in crate::families) fn try_decode_zero_entity(
                     id: curve_id.clone(),
                     geometry,
                     source_object: None,
-                    native_ref: None,
                 });
                 support_curve_ids.insert(support.record_ordinal, curve_id);
                 transferred_support_curves += 1;
@@ -994,7 +987,6 @@ pub(in crate::families) fn try_decode_zero_entity(
                     cache: None,
                 },
                 source_object: None,
-                native_ref: None,
             });
             if let Err(error) = admission.charge() {
                 return Some(Err(error));
@@ -1129,13 +1121,12 @@ pub(in crate::families) fn try_decode_zero_entity(
     ));
     Some(Ok(FamilyOutput {
         ir,
-        report: DecodeBody {
-            transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(cadmpeg_core::decode::DecodeDepth::Design, true),
-            coverage,
-            losses,
-            notes: Vec::new(),
-            transfer_ledger: cadmpeg_ir::report::decode::TransferLedger::default(),
-        },
+        report: {
+let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(cadmpeg_core::decode::DecodeDepth::Design, true));
+body.coverage = coverage;
+body.losses = losses;
+body
+},
         annotations: annotations.build(),
         unknowns,
         given_up: Vec::new(),
@@ -1200,7 +1191,6 @@ mod tests {
     use crate::families::zero_entity::decode::closed_wire_loop_members;
     use crate::families::zero_entity::records::{ZeroEntityLoopClass, ZeroEntityLoopMembers};
     use cadmpeg_ir::document::CadIr;
-    use cadmpeg_ir::features::geometry::FinitePoint3;
     use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
     use cadmpeg_ir::geometry::{
         nurbs::NurbsCurve, Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry,
@@ -1211,6 +1201,7 @@ mod tests {
     use cadmpeg_ir::math::Point3;
     use cadmpeg_ir::math::Vector3;
     use cadmpeg_ir::topology::BodyKind;
+    use cadmpeg_ir::units::FinitePoint3;
     use cadmpeg_ir::AnnotationBuilder;
     use std::collections::HashMap;
     use std::num::NonZeroUsize;
@@ -1271,7 +1262,6 @@ mod tests {
                 .expect("valid linear NURBS"),
             )),
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.curves.push(Curve {
             parameter_range: None,
@@ -1284,7 +1274,6 @@ mod tests {
                 .expect("valid LineCurve fixture"),
             )),
             source_object: None,
-            native_ref: None,
         });
         let support_runs = vec![
             crate::families::zero_entity::records::ZeroEntitySupportRun {
@@ -1385,7 +1374,6 @@ mod tests {
                         .expect("valid LineCurve fixture"),
                 )),
                 source_object: None,
-                native_ref: None,
             });
         }
         let support_runs = vec![
@@ -1579,7 +1567,6 @@ mod tests {
                 .expect("valid CircleCurve fixture"),
             )),
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.curves.push(Curve {
             parameter_range: None,
@@ -1592,7 +1579,6 @@ mod tests {
                 .expect("valid LineCurve fixture"),
             )),
             source_object: None,
-            native_ref: None,
         });
         let support_runs = vec![
             crate::families::zero_entity::records::ZeroEntitySupportRun {
@@ -1722,7 +1708,6 @@ mod tests {
                 cache: None,
             },
             source_object: None,
-            native_ref: None,
         });
         ir.geometry
             .add_procedural_curve(

@@ -19,7 +19,6 @@ use crate::native::attach::feature_projection::HoleProjection;
 use crate::native::attach::feature_projection::ProjectionArenas;
 use crate::native::attach::feature_projection::SolidBodyIndex;
 use crate::native::attach::feature_projection::{label_definition, LabelSources};
-use crate::native::attach::preceding_operation_dependency;
 use crate::native::operation::{
     Counterbore, Definition, FaceOperand, Hole, HoleExtent, HoleHead, HolePosition, ThickenSide,
 };
@@ -39,7 +38,6 @@ fn insert_test_procedural_surface(
         id: owner.clone(),
         geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
         source_object: None,
-        native_ref: None,
     });
     ir.geometry
         .add_procedural_surface(owner, procedural)
@@ -101,7 +99,6 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
     geometry.surfaces.push(Surface {
         id: cap_surface.clone(),
@@ -114,7 +111,6 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
     let (entry_loop, cylinder_cap_loop, cap_face_loop) = {
         let mut add_circle_loop =
@@ -139,7 +135,6 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
                             .unwrap(),
                         )),
                         source_object: None,
-                        native_ref: None,
                     });
                     geometry.edges.push(Edge {
                         id: edge_id.clone(),
@@ -149,7 +144,6 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
                             VertexId::mint("test:model:entity#vertex").expect("identity grammar"),
                         )),
                         tolerance: None,
-                        native_ref: None,
                     });
                 }
                 let coedge_id = CoedgeId::mint(format!("test:model:entity#{loop_name}-coedge"))
@@ -162,7 +156,6 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
                     sense: Sense::Forward,
                     pcurves: Vec::new(),
                     use_curve: None,
-                    native_ref: None,
                 });
                 loop_id
             };
@@ -199,7 +192,6 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     });
     geometry.faces.push(Face {
         id: cap_face.clone(),
@@ -210,7 +202,6 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     });
     let body = BodyId::mint("test:model:entity#blind-body").expect("identity grammar");
     geometry.bodies.push(Body {
@@ -220,7 +211,6 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
     geometry.regions.push(Region::new(
@@ -266,24 +256,16 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
             BTreeMap::from([(
                 operation.clone(),
                 HolePosition::Directed {
-                    position: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
-                        0.0, 0.0, 0.0
-                    ))
-                    .unwrap(),
-                    direction: cadmpeg_ir::features::geometry::FeatureDirection3::new(
-                        Vector3::new(0.0, 0.0, 1.0)
-                    )
-                    .unwrap(),
+                    position: cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+                        .unwrap(),
+                    direction: cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(0.0, 0.0, 1.0))
+                        .unwrap(),
                 },
             )])
         );
         let positions = vec![HolePosition::Directed {
-            position: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
-                .unwrap(),
-            direction: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(
-                0.0, 0.0, 1.0,
-            ))
-            .unwrap(),
+            position: cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+            direction: cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
         }];
         let definition = label_definition(
             "SIMPLE HOLE",
@@ -336,7 +318,6 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
             name: None,
             color: None,
             tolerance: None,
-            native_ref: None,
         });
         assert!(blind_hole_body_projection(
             &duplicate_cap,
@@ -433,7 +414,6 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
                             .unwrap(),
                         )),
                         source_object: None,
-                        native_ref: None,
                     });
                     geometry.edges.push(Edge {
                         id: edge_id.clone(),
@@ -443,7 +423,6 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
                             VertexId::mint("test:model:entity#vertex").expect("identity grammar"),
                         )),
                         tolerance: None,
-                        native_ref: None,
                     });
                 }
                 geometry.coedges.push(Coedge {
@@ -454,7 +433,6 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
                     sense: Sense::Forward,
                     pcurves: Vec::new(),
                     use_curve: None,
-                    native_ref: None,
                 });
                 loop_id
             };
@@ -468,7 +446,6 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
                 name: None,
                 color: None,
                 tolerance: None,
-                native_ref: None,
             });
         };
         let bore_surface =
@@ -485,7 +462,6 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
         let bore_loops = vec![
             add_circle_loop("bore-entry", None, Point3::new(0.0, 0.0, 0.0), 2.0),
@@ -512,7 +488,6 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
         let counterbore_loops = vec![
             add_circle_loop(
@@ -543,7 +518,6 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
         let shoulder_loops = vec![
             add_circle_loop(
@@ -574,7 +548,6 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
             name: None,
             color: None,
             visible: None,
-            native_ref: None,
             unstated: None,
         });
         geometry.regions.push(Region::new(
@@ -640,24 +613,16 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
             BTreeMap::from([(
                 operation.clone(),
                 HolePosition::Axis {
-                    origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
-                        0.0, 0.0, 0.0
-                    ))
-                    .unwrap(),
-                    axis: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(
-                        0.0, 0.0, 1.0
-                    ))
-                    .unwrap(),
+                    origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+                        .unwrap(),
+                    axis: cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(0.0, 0.0, 1.0))
+                        .unwrap(),
                 },
             )])
         );
         let positions = vec![HolePosition::Axis {
-            origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
-                .unwrap(),
-            axis: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(
-                0.0, 0.0, 1.0,
-            ))
-            .unwrap(),
+            origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+            axis: cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
         }];
         let definition = label_definition(
             "CBORE_HOLE",
@@ -1067,42 +1032,6 @@ fn nx_thicken_symmetric_offsets_require_identical_support_sets() {
 }
 
 #[test]
-fn nx_construction_dependency_requires_a_preceding_projected_operation() {
-    use std::collections::BTreeMap;
-
-    use cadmpeg_ir::features::FeatureId;
-
-    let positions = BTreeMap::from([("csys", 1), ("consumer", 2), ("later", 3)]);
-    let features = BTreeMap::from([
-        (
-            "csys",
-            FeatureId::mint("nx:test:feature#csys").expect("identity grammar"),
-        ),
-        (
-            "consumer",
-            FeatureId::mint("nx:test:feature#consumer").expect("identity grammar"),
-        ),
-    ]);
-
-    assert_eq!(
-        preceding_operation_dependency("csys", 2, &positions, &features),
-        Some(&FeatureId::mint("nx:test:feature#csys").expect("identity grammar"))
-    );
-    assert_eq!(
-        preceding_operation_dependency("consumer", 2, &positions, &features),
-        None
-    );
-    assert_eq!(
-        preceding_operation_dependency("later", 2, &positions, &features),
-        None
-    );
-    assert_eq!(
-        preceding_operation_dependency("missing", 2, &positions, &features),
-        None
-    );
-}
-
-#[test]
 fn solid_body_index_matches_the_first_owner_scan_over_many_bodies() {
     use cadmpeg_ir::ids::{FaceId, RegionId, ShellId};
     use cadmpeg_ir::topology::{BodyKind, Face, Shell};
@@ -1249,7 +1178,6 @@ fn feature_projection_index_matches_the_owned_procedural_scan() {
             id: surface_id(next(30)),
             geometry,
             source_object: None,
-            native_ref: None,
         });
     }
     for ordinal in 0..40 {

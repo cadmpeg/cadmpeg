@@ -8,7 +8,6 @@ use crate::native::attach::feature_projection::FeatureProjectionIndex;
 use crate::native::attach::feature_projection::ProjectionArenas;
 use crate::native::attach::feature_projection::{label_definition, HoleProjection, LabelSources};
 use crate::native::attach::projects_neutral_feature;
-use crate::native::attach::text_semantic_annotation;
 use crate::native::attach::BodyId;
 use crate::native::attach::CadIr;
 use crate::native::attach::DeleteBodyField;
@@ -571,7 +570,6 @@ fn nx_named_operation_families_preserve_unresolved_semantics() {
     );
     assert_eq!(labeled("MASTER SNAPSHOT BODY"), Definition::Snapshot);
     assert_eq!(labeled("TEXT"), native());
-    assert!(!projects_neutral_feature("TEXT"));
     let block = Block {
         size: Some(BlockSize {
             values: [10.0, 20.0, 30.0]
@@ -591,73 +589,27 @@ fn nx_named_operation_families_preserve_unresolved_semantics() {
 #[test]
 fn nx_extract_string_projects_as_history_only_without_semantic_lanes() {
     let object_indices = [None; 4];
-    let source_properties = BTreeMap::from([
-        ("object_index.0".to_string(), "null".to_string()),
-        ("object_index.1".to_string(), "null".to_string()),
-        ("object_index.2".to_string(), "null".to_string()),
-        ("object_index.3".to_string(), "null".to_string()),
-        ("operation_record".to_string(), "record".to_string()),
-        (
-            "operation_terminal_frame".to_string(),
-            "terminal".to_string(),
-        ),
-    ]);
     assert_eq!(
-        non_modeling_history_definition(
-            "EXTRACT_STRING",
-            &object_indices,
-            &[],
-            0,
-            0,
-            0,
-            &source_properties,
-        ),
+        non_modeling_history_definition("EXTRACT_STRING", &object_indices, &[], 0, 0, 0, true,),
         Some(Definition::HistoryNode)
     );
 
     let rejected = [
-        (
-            [Some(7), None, None, None],
-            Vec::new(),
-            0,
-            0,
-            0,
-            source_properties.clone(),
-        ),
+        ([Some(7), None, None, None], Vec::new(), 0, 0, 0, true),
         (
             object_indices,
             vec![BodyId::mint("test:model:entity#body").expect("identity grammar")],
             0,
             0,
             0,
-            source_properties.clone(),
+            true,
         ),
-        (
-            object_indices,
-            Vec::new(),
-            1,
-            0,
-            0,
-            source_properties.clone(),
-        ),
-        (
-            object_indices,
-            Vec::new(),
-            0,
-            1,
-            0,
-            source_properties.clone(),
-        ),
-        (
-            object_indices,
-            Vec::new(),
-            0,
-            0,
-            1,
-            source_properties.clone(),
-        ),
+        (object_indices, Vec::new(), 1, 0, 0, true),
+        (object_indices, Vec::new(), 0, 1, 0, true),
+        (object_indices, Vec::new(), 0, 0, 1, true),
     ];
-    for (object_indices, outputs, body_references, body_operands, strings, properties) in rejected {
+    for (object_indices, outputs, body_references, body_operands, strings, record_only) in rejected
+    {
         assert!(non_modeling_history_definition(
             "EXTRACT_STRING",
             &object_indices,
@@ -665,13 +617,11 @@ fn nx_extract_string_projects_as_history_only_without_semantic_lanes() {
             body_references,
             body_operands,
             strings,
-            &properties,
+            record_only,
         )
         .is_none());
     }
 
-    let mut extra_property = source_properties.clone();
-    extra_property.insert("input_block.0".into(), "block".into());
     assert!(non_modeling_history_definition(
         "EXTRACT_STRING",
         &object_indices,
@@ -679,36 +629,45 @@ fn nx_extract_string_projects_as_history_only_without_semantic_lanes() {
         0,
         0,
         0,
-        &extra_property,
+        false,
     )
     .is_none());
 }
 
 #[test]
-fn nx_text_payload_projects_semantic_text_and_font_family() {
-    let annotation = text_semantic_annotation("nx:test:text#1", &["plate label", "Arial"])
-        .expect("annotation admission")
-        .expect("valid text annotation");
-    assert_eq!(annotation.object.as_str(), "nx:test:text#1");
+fn nx_text_operation_is_a_text_curve_of_its_two_strings() {
+    let text = |payload_strings: &[&str]| {
+        label_definition(
+            "TEXT",
+            LabelSources {
+                payload_strings,
+                ..LabelSources::default()
+            },
+        )
+    };
     assert_eq!(
-        annotation.kind,
-        cadmpeg_ir::semantic_annotations::SemanticAnnotationKind::Text
+        text(&["plate label", "Arial"]),
+        Definition::TextCurve {
+            content: cadmpeg_core::nonblank_literal!("plate label"),
+            font: Some(cadmpeg_core::nonblank_literal!("Arial")),
+        }
     );
-    assert_eq!(annotation.text, ["plate label"]);
-    assert_eq!(annotation.parameters["font_family"], "Arial");
-    assert_eq!(annotation.native_ref.as_deref(), Some("nx:test:text#1"));
-
-    let empty = text_semantic_annotation("nx:test:text#empty", &["", ""])
-        .expect("annotation admission")
-        .expect("empty text fields remain a valid annotation");
-    assert_eq!(empty.text, [""]);
-    assert_eq!(empty.parameters["font_family"], "");
-
-    assert!(
-        text_semantic_annotation("nx:test:text#2", &["ambiguous", "Arial", "extra"])
-            .unwrap()
-            .is_none()
+    assert_eq!(
+        text(&["plate label", " "]),
+        Definition::TextCurve {
+            content: cadmpeg_core::nonblank_literal!("plate label"),
+            font: None,
+        }
     );
+    for payload_strings in [
+        &[][..],
+        &["plate label"],
+        &[" ", "Arial"],
+        &["ambiguous", "Arial", "extra"],
+    ] {
+        assert_eq!(text(payload_strings), native());
+    }
+    assert!(projects_neutral_feature("TEXT"));
 }
 
 #[test]
@@ -1111,10 +1070,8 @@ fn nx_sphere_projection_requires_one_complete_spherical_body() {
             Some((
                 body.clone(),
                 Sphere {
-                    center: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
-                        1., 2., 3.
-                    ))
-                    .expect("literal sphere center is finite"),
+                    center: cadmpeg_ir::units::FinitePoint3::new(Point3::new(1., 2., 3.))
+                        .expect("literal sphere center is finite"),
                     radius: cadmpeg_ir::scalar::PositiveLength::new(f64::EPSILON)
                         .expect("the sphere radius is positive")
                 }
@@ -1125,10 +1082,8 @@ fn nx_sphere_projection_requires_one_complete_spherical_body() {
             Some((
                 body.clone(),
                 Sphere {
-                    center: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
-                        1., 2., 3.
-                    ))
-                    .expect("literal sphere center is finite"),
+                    center: cadmpeg_ir::units::FinitePoint3::new(Point3::new(1., 2., 3.))
+                        .expect("literal sphere center is finite"),
                     radius: cadmpeg_ir::scalar::PositiveLength::new(f64::EPSILON)
                         .expect("the sphere radius is positive")
                 }

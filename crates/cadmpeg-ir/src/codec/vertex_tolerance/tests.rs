@@ -10,7 +10,6 @@ use crate::codec::loss::DecodeLossCode;
 use crate::codec::{DecodeBody, DecodeResult, Decoded, FormatId};
 use crate::document::Topology;
 use crate::examples::unit_cube;
-use crate::features::geometry::FinitePoint3;
 use crate::geometry::pcurve::{
     Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs, PcurveNurbsPoles,
 };
@@ -18,6 +17,7 @@ use crate::math::{Point3, Vector3};
 use crate::provenance::Exactness;
 use crate::source_fidelity::SourceFidelity;
 use crate::topology::PcurveUse;
+use crate::units::FinitePoint3;
 use crate::validate::validate_neutral;
 use crate::CadIr;
 
@@ -274,7 +274,6 @@ fn cube_with_face_pcurves(position: Point3, axis: Vector3) -> (CadIr, Annotation
                 .unwrap(),
             },
             metadata: PcurveMetadata::default(),
-            native_ref: None,
         });
         coedge.pcurves.push(PcurveUse {
             pcurve,
@@ -347,7 +346,7 @@ fn a_session_refusal_widens_nothing_and_is_charged() {
 
 /// The vertex-gap findings validation reports on `holder`.
 fn gaps_on(ir: &CadIr, holder: &str) -> usize {
-    validate_neutral(ir, Vec::new())
+    validate_neutral(ir)
         .unwrap()
         .findings
         .iter()
@@ -357,18 +356,6 @@ fn gaps_on(ir: &CadIr, holder: &str) -> usize {
                     || finding.related.first().map(String::as_str) == Some(holder))
         })
         .count()
-}
-
-/// Leaves `ir` to the pass and asserts that it widens and charges nothing.
-fn assert_unwidened(mut ir: CadIr) {
-    let before = ir.clone();
-    let mut annotations = Annotations::default();
-    assert_eq!(
-        widen(&mut ir, &mut annotations, &DecodePolicy::default()),
-        []
-    );
-    assert_eq!(ir, before);
-    assert_eq!(annotations, Annotations::default());
 }
 
 /// Leaves `ir` to the pass, asserts that it charges one widening naming
@@ -697,7 +684,7 @@ fn a_state_measured_after_its_base_restates_no_vertex_its_base_widens() {
 
 /// The vertex-gap findings validation reports on any record.
 fn gaps(ir: &CadIr) -> usize {
-    validate_neutral(ir, Vec::new())
+    validate_neutral(ir)
         .unwrap()
         .findings
         .iter()
@@ -857,38 +844,4 @@ fn settling_stops_unsettled_after_one_measure_more_than_the_geometry_holds_verti
     assert_eq!(again, 2);
     assert!(!settled.settled);
     assert_eq!(settled.widened, BTreeMap::from([("a".into(), 3.0)]));
-}
-
-#[test]
-fn a_history_body_vertex_off_its_edges_ends_is_reported_not_widened() {
-    // The nest is the cube with corner 0 off each of its three edges' start.
-    let geometry = cube_with_corner_at(0, Point3::new(-0.02, -0.02, -0.02)).geometry;
-    let mut nest = crate::history_body::BodyTopology::new(geometry.bodies[0].clone());
-    nest.regions = geometry.regions;
-    nest.shells = geometry.shells;
-    nest.faces = geometry.faces;
-    nest.loops = geometry.loops;
-    nest.coedges = geometry.coedges;
-    nest.edges = geometry.edges;
-    nest.vertices = geometry.vertices;
-    nest.surfaces = geometry.surfaces;
-    nest.curves = geometry.curves;
-    nest.pcurves = geometry.pcurves;
-    nest.points = geometry.points;
-    let body = crate::history_body::HistoryBody {
-        id: crate::ids::HistoryBodyId::mint("test:history-body:nest#0").unwrap(),
-        produced_by: None,
-        consumed_by: None,
-        state_of: None,
-        state: crate::history_body::HistoryStateRef {
-            ordinal: 0,
-            identifier: 0,
-        },
-        topology: Box::new(nest),
-    };
-    let holder = body.id.as_str().to_owned();
-    let mut ir = unit_cube().unwrap();
-    ir.model.history_bodies.push(body);
-    assert!(gaps_on(&ir, &holder) > 0);
-    assert_unwidened(ir);
 }

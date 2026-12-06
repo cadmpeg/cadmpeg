@@ -61,7 +61,6 @@ fn active_body_selection_accepts_a_complete_singleton_membership() {
             name: None,
             color: None,
             visible: None,
-            native_ref: None,
             unstated: None,
         },
         Body {
@@ -71,7 +70,6 @@ fn active_body_selection_accepts_a_complete_singleton_membership() {
             name: None,
             color: None,
             visible: None,
-            native_ref: None,
             unstated: None,
         },
     ]);
@@ -126,7 +124,6 @@ fn analytic_closed_isocurves_retain_the_native_full_turn() {
                     .unwrap(),
                 )),
                 source_object: None,
-                native_ref: None,
             },
             Surface {
                 id: sphere.clone(),
@@ -140,7 +137,6 @@ fn analytic_closed_isocurves_retain_the_native_full_turn() {
                     .unwrap(),
                 )),
                 source_object: None,
-                native_ref: None,
             },
             Surface {
                 id: torus.clone(),
@@ -155,7 +151,6 @@ fn analytic_closed_isocurves_retain_the_native_full_turn() {
                     .unwrap(),
                 )),
                 source_object: None,
-                native_ref: None,
             },
         ]);
         let plane = SurfaceId::mint("test:model:entity#nx:test:plane").expect("identity grammar");
@@ -170,7 +165,6 @@ fn analytic_closed_isocurves_retain_the_native_full_turn() {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
         let cone_ellipse =
             CurveId::mint("test:model:entity#nx:test:cone-ellipse").expect("identity grammar");
@@ -193,7 +187,6 @@ fn analytic_closed_isocurves_retain_the_native_full_turn() {
                     .unwrap(),
                 )),
                 source_object: None,
-                native_ref: None,
             },
             Curve {
                 parameter_range: None,
@@ -208,7 +201,6 @@ fn analytic_closed_isocurves_retain_the_native_full_turn() {
                     .unwrap(),
                 )),
                 source_object: None,
-                native_ref: None,
             },
             Curve {
                 parameter_range: None,
@@ -223,7 +215,6 @@ fn analytic_closed_isocurves_retain_the_native_full_turn() {
                     .unwrap(),
                 )),
                 source_object: None,
-                native_ref: None,
             },
         ]);
 
@@ -322,12 +313,8 @@ fn analytic_closed_isocurves_retain_the_native_full_turn() {
             VertexId::mint("test:model:entity#nx:test:closed-vertex").expect("identity grammar");
         ir.geometry.points.push(Point::new(
             point.clone(),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
-                3.0_f64.sqrt(),
-                0.0,
-                1.0,
-            ))
-            .expect("a finite position is a point"),
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(3.0_f64.sqrt(), 0.0, 1.0))
+                .expect("a finite position is a point"),
             None,
         ));
         ir.geometry.vertices.push(Vertex {
@@ -337,7 +324,6 @@ fn analytic_closed_isocurves_retain_the_native_full_turn() {
                 cadmpeg_ir::scalar::PositiveLength::new(EPS_TOPOLOGY_TOLERANCE)
                     .expect("positive finite tolerance"),
             ),
-            native_ref: None,
         });
         ir.geometry.edges.push(Edge {
             id: EdgeId::mint("test:model:entity#nx:test:closed-edge").expect("identity grammar"),
@@ -347,7 +333,6 @@ fn analytic_closed_isocurves_retain_the_native_full_turn() {
                 cadmpeg_ir::scalar::PositiveLength::new(EPS_TOPOLOGY_TOLERANCE)
                     .expect("positive finite tolerance"),
             ),
-            native_ref: None,
         });
 
         let procedural_start = ir.geometry.procedural_curves.len();
@@ -475,7 +460,6 @@ fn boundary_pcurve_requires_an_affine_carrier_witness() {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.surfaces.push(Surface {
             id: surface.clone(),
@@ -488,7 +472,6 @@ fn boundary_pcurve_requires_an_affine_carrier_witness() {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
 
         assert!(exact_boundary_pcurve(
@@ -551,7 +534,6 @@ fn boundary_plane_pcurve_keeps_wide_finite_parameterization() {
                 .expect("finite wide boundary curve"),
             )),
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.surfaces.push(Surface {
             id: surface.clone(),
@@ -564,7 +546,6 @@ fn boundary_plane_pcurve_keeps_wide_finite_parameterization() {
                 .expect("finite plane"),
             )),
             source_object: None,
-            native_ref: None,
         });
 
         let Some(PcurveGeometry::Nurbs { nurbs }) = exact_boundary_pcurve(
@@ -612,7 +593,6 @@ fn boundary_cylinder_generator_keeps_wide_finite_parameterization() {
                 .expect("finite wide generator"),
             )),
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.surfaces.push(Surface {
             id: surface.clone(),
@@ -626,7 +606,6 @@ fn boundary_cylinder_generator_keeps_wide_finite_parameterization() {
                 .expect("finite cylinder"),
             )),
             source_object: None,
-            native_ref: None,
         });
         let Some(PcurveGeometry::Nurbs { nurbs }) = exact_boundary_pcurve(
             geometry_ctx,
@@ -669,7 +648,6 @@ fn rational_generator_does_not_get_an_affine_boundary_certificate() {
                 .expect("finite cylinder"),
             )),
             source_object: None,
-            native_ref: None,
         });
         let rational = PcurveGeometry::Nurbs {
             nurbs: cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
@@ -722,13 +700,11 @@ fn boundary_pcurve_accepts_a_certified_affine_nurbs_boundary() {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.surfaces.push(Surface {
             id: surface.clone(),
             geometry: affine_nurbs_surface(0.0),
             source_object: None,
-            native_ref: None,
         });
 
         assert!(matches!(exact_boundary_pcurve(geometry_ctx,
@@ -769,13 +745,11 @@ fn boundary_nurbs_surface_keeps_wide_finite_affine_pcurve() {
                 .expect("finite wide boundary curve"),
             )),
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.surfaces.push(Surface {
             id: surface.clone(),
             geometry: affine_nurbs_surface(0.0),
             source_object: None,
-            native_ref: None,
         });
         let Some(PcurveGeometry::Nurbs { nurbs }) = exact_boundary_pcurve(
             geometry_ctx,
@@ -909,7 +883,7 @@ fn planar_offset_cache_fit_is_certified_over_the_control_net() {
                 if index == 2 {
                     pole.z += 0.000_5;
                 }
-                cadmpeg_ir::features::geometry::FinitePoint3::new(pole).ok_or_else(|| {
+                cadmpeg_ir::units::FinitePoint3::new(pole).ok_or_else(|| {
                     cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
                         "control_points contains a non-finite point".into(),
                     )
@@ -1000,18 +974,17 @@ fn pcurve_edge_admission_fails_closed_when_the_geometry_slice_is_empty() {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.points.extend([
             Point::new(
                 start_point.clone(),
-                cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+                cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                     .expect("a finite position is a point"),
                 None,
             ),
             Point::new(
                 end_point.clone(),
-                cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
+                cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
                     .expect("a finite position is a point"),
                 None,
             ),
@@ -1021,13 +994,11 @@ fn pcurve_edge_admission_fails_closed_when_the_geometry_slice_is_empty() {
                 id: start_vertex.clone(),
                 point: start_point,
                 tolerance: None,
-                native_ref: None,
             },
             Vertex {
                 id: end_vertex.clone(),
                 point: end_point,
                 tolerance: None,
-                native_ref: None,
             },
         ]);
         ir.geometry.edges.push(Edge {
@@ -1038,7 +1009,6 @@ fn pcurve_edge_admission_fails_closed_when_the_geometry_slice_is_empty() {
                 end_vertex,
             )),
             tolerance: None,
-            native_ref: None,
         });
         let index = cadmpeg_ir::index::ModelIndex::build(&ir);
         let budget =
@@ -1278,7 +1248,7 @@ fn curved_offset_cache_fit_rejects_an_uncertified_fold() {
                 if let Some(source) = index.checked_sub(6).and_then(|v| replacement.get(v)) {
                     pole = source.get();
                 }
-                cadmpeg_ir::features::geometry::FinitePoint3::new(pole).ok_or_else(|| {
+                cadmpeg_ir::units::FinitePoint3::new(pole).ok_or_else(|| {
                     cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
                         "control_points contains a non-finite point".into(),
                     )
@@ -1309,7 +1279,7 @@ fn curved_offset_cache_fit_accepts_a_regular_turning_control_net() {
                 if (6..9).contains(&index) {
                     pole.x = 0.0;
                 }
-                cadmpeg_ir::features::geometry::FinitePoint3::new(pole).ok_or_else(|| {
+                cadmpeg_ir::units::FinitePoint3::new(pole).ok_or_else(|| {
                     cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
                         "control_points contains a non-finite point".into(),
                     )
@@ -1453,7 +1423,7 @@ fn rational_offset_cache_bounds_are_translation_invariant() {
                 point.x += 1.0e12;
                 point.y -= 2.0e12;
                 point.z += 3.0e12;
-                cadmpeg_ir::features::geometry::FinitePoint3::new(point).ok_or_else(|| {
+                cadmpeg_ir::units::FinitePoint3::new(point).ok_or_else(|| {
                     cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
                         "control_points contains a non-finite point".into(),
                     )
@@ -1545,7 +1515,6 @@ fn nurbs_blend_contact_requires_the_declared_radius_shell() {
             id: surface.clone(),
             geometry: affine_nurbs_surface(0.0),
             source_object: None,
-            native_ref: None,
         });
         let center = Point3::new(1.2, 0.7, 2.0);
 
@@ -1571,13 +1540,11 @@ fn saved_offset_cache_retains_its_procedural_lineage() {
             id: support.clone(),
             geometry: affine_nurbs_surface(0.0),
             source_object: None,
-            native_ref: None,
         },
         Surface {
             id: cache.clone(),
             geometry: affine_nurbs_surface(4.0),
             source_object: None,
-            native_ref: None,
         },
     ]);
     let procedural = ProceduralSurface::new(
@@ -1626,7 +1593,6 @@ fn edge_incidence_uses_only_declared_tolerances_at_large_scale() {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
         let procedural = ProceduralCurve::new(
             ProceduralCurveId::mint("nx:test:intersection#0").expect("identity grammar"),
@@ -1662,13 +1628,13 @@ fn edge_incidence_uses_only_declared_tolerances_at_large_scale() {
         ir.geometry.points.extend([
             Point::new(
                 start_point.clone(),
-                cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 1.0))
+                cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 1.0))
                     .expect("a finite position is a point"),
                 None,
             ),
             Point::new(
                 end_point.clone(),
-                cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(1.0, 0.005, 1.0))
+                cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 0.005, 1.0))
                     .expect("a finite position is a point"),
                 None,
             ),
@@ -1680,13 +1646,11 @@ fn edge_incidence_uses_only_declared_tolerances_at_large_scale() {
                 id: start.clone(),
                 point: start_point,
                 tolerance: None,
-                native_ref: None,
             },
             Vertex {
                 id: end.clone(),
                 point: end_point,
                 tolerance: None,
-                native_ref: None,
             },
         ]);
         let edge = EdgeId::mint("nx:test:edge#0").expect("identity grammar");
@@ -1698,7 +1662,6 @@ fn edge_incidence_uses_only_declared_tolerances_at_large_scale() {
                 end.clone(),
             )),
             tolerance: None,
-            native_ref: None,
         });
         let support = SurfaceId::mint("nx:test:surface-support#0").expect("identity grammar");
         let surface = SurfaceId::mint("nx:test:surface#0").expect("identity grammar");
@@ -1716,7 +1679,6 @@ fn edge_incidence_uses_only_declared_tolerances_at_large_scale() {
                     .unwrap(),
                 )),
                 source_object: None,
-                native_ref: None,
             },
             Surface {
                 id: surface.clone(),
@@ -1725,7 +1687,6 @@ fn edge_incidence_uses_only_declared_tolerances_at_large_scale() {
                     cache: None,
                 },
                 source_object: None,
-                native_ref: None,
             },
         ]);
         ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
@@ -1820,13 +1781,11 @@ fn boundary_coincidence_is_certified_between_uniform_samples() {
                 id: surfaces[0].clone(),
                 geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface())),
                 source_object: None,
-                native_ref: None,
             },
             Surface {
                 id: surfaces[1].clone(),
                 geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface())),
                 source_object: None,
-                native_ref: None,
             },
         ]);
         let pcurve = PcurveGeometry::Line(
@@ -1857,7 +1816,7 @@ fn boundary_coincidence_is_certified_between_uniform_samples() {
                 if index == 1 {
                     pole.z = 1.0;
                 }
-                cadmpeg_ir::features::geometry::FinitePoint3::new(pole).ok_or_else(|| {
+                cadmpeg_ir::units::FinitePoint3::new(pole).ok_or_else(|| {
                     cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
                         "control_points contains a non-finite point".into(),
                     )

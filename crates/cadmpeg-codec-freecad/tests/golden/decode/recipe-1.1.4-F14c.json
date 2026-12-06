@@ -16,6 +16,7 @@
                 "value": "fcstd:design:feature#AdditiveBox"
               }
             ],
+            "name": "Body",
             "rollback": {
               "kind": "end"
             }
@@ -42,32 +43,48 @@
                   }
                 },
                 "placement": {
-                  "after": [
+                  "after": [],
+                  "inputs": [
                     {
-                      "kind": "fixed",
-                      "value": [
-                        [
-                          1.0,
-                          0.0,
-                          0.0,
-                          0.0
-                        ],
-                        [
-                          0.0,
-                          2.220446049250313e-16,
-                          -1.0,
-                          0.0
-                        ],
-                        [
-                          0.0,
-                          1.0,
-                          2.220446049250313e-16,
-                          0.0
-                        ]
-                      ]
+                      "reference": {
+                        "kind": "picks",
+                        "value": {
+                          "at": {
+                            "kind": "input"
+                          },
+                          "picks": {
+                            "kind": "named",
+                            "value": [
+                              {
+                                "target": {
+                                  "kind": "principal",
+                                  "value": {
+                                    "container": "fcstd:design:container#Body",
+                                    "entity": "xz_plane"
+                                  }
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      },
+                      "role": {
+                        "relation": {
+                          "kind": "coincident"
+                        },
+                        "subject": "whole"
+                      }
                     }
                   ],
-                  "inputs": [],
+                  "mode": {
+                    "codec": "fcstd",
+                    "method": {
+                      "kind": "text",
+                      "value": "FlatFace"
+                    },
+                    "native_options": {},
+                    "source_settings": {}
+                  },
                   "resolved": {
                     "origin": {
                       "x": 0.0,
@@ -1496,7 +1513,6 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": []
     },

@@ -4,7 +4,7 @@
 //! dimensionless, and it agrees with `dimension` as a literal nominal's
 //! quantity does.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use super::error;
 use crate::design::dimension::Dimension;
@@ -14,11 +14,9 @@ use crate::document::CadIr;
 use crate::pmi::{PmiDimension, PmiQuantity};
 use crate::report::check::Finding;
 
-/// The parameters a bound nominal can name: the design root's, whose kinds
-/// it reads, and the model's, which state no kind.
+/// The parameters a bound nominal can name: the design root's.
 pub(super) struct BoundParameters<'a> {
     design: BTreeMap<&'a str, &'a DesignParameter>,
-    model: BTreeSet<&'a str>,
 }
 
 impl<'a> BoundParameters<'a> {
@@ -29,12 +27,6 @@ impl<'a> BoundParameters<'a> {
                 .parameters
                 .iter()
                 .map(|parameter| (parameter.id.as_str(), parameter))
-                .collect(),
-            model: ir
-                .model
-                .parameters
-                .iter()
-                .map(|parameter| parameter.id.as_str())
                 .collect(),
         }
     }
@@ -72,7 +64,7 @@ pub(super) fn nominal_quantity(
         Dimension::Literal(value) => Some(value.quantity),
         Dimension::Parameter(id) | Dimension::Negated(id) => parameters
             .design(id.as_str())
-            .and_then(|parameter| bound_quantity(&parameter.kind)),
+            .and_then(|parameter| bound_quantity(parameter.kind.as_ref()?)),
     }
 }
 
@@ -86,21 +78,20 @@ pub(super) fn check_bound_nominal(
         return;
     };
     let Some(parameter) = parameters.design.get(id.as_str()) else {
-        if !parameters.model.contains(id.as_str()) {
-            error(
-                findings,
-                annotation,
-                crate::rule!(
-                    "pmi.dimension-nominal-binds-no-parameter-document",
-                    "dimension nominal binds {id}, which is no parameter of the document"
-                ),
-            );
-        }
+        error(
+            findings,
+            annotation,
+            crate::rule!(
+                "pmi.dimension-nominal-binds-no-parameter-document",
+                "dimension nominal binds {id}, which is no parameter of the document"
+            ),
+        );
         return;
     };
-    let quantity = match bound_quantity(&parameter.kind) {
+    let Some(kind) = &parameter.kind else { return };
+    let quantity = match bound_quantity(kind) {
         Some(quantity) => quantity,
-        None if matches!(parameter.kind, ValueKind::Native(_)) => return,
+        None if matches!(kind, ValueKind::Native(_)) => return,
         None => {
             error(
                 findings,

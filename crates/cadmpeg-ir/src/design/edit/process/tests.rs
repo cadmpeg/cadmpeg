@@ -16,6 +16,7 @@ use crate::design::evaluation::{
 };
 use crate::design::expr::{parse, Expression, Neutral};
 use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
+use crate::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use crate::design::ids::{OperationId, ProcessParameterId, SetupId};
 use crate::design::options::{NativeOption, NativeOptions};
 use crate::design::parameter::{
@@ -25,7 +26,6 @@ use crate::design::refs::{Evaluated, Member, Position};
 use crate::design::scope::DesignScope;
 use crate::design::selection::{Anchor, Picks, Selection};
 use crate::design::units::{Quantity, ValueKind};
-use crate::features::{ConfigurationId, FeatureId, ParameterId};
 use crate::ids::ProductDefinitionId;
 use crate::pmi::{
     FitZone, LimitsAndFits, PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind,
@@ -101,7 +101,7 @@ fn blank_parameter(key: u32) -> DesignParameter {
         owner: None,
         position: None,
         name: Some(NonBlankString::new(format!("p{key}")).unwrap()),
-        kind: ValueKind::Quantity(Quantity::LENGTH),
+        kind: Some(ValueKind::Quantity(Quantity::LENGTH)),
         unit: None,
         definition: ParameterDefinition::Driven,
         value: None,
@@ -209,6 +209,7 @@ fn machined() -> CadIr {
     let mut document = CadIr::empty();
     let container: crate::design::ids::ContainerId = id("container", 1);
     document.design.containers.push(Container::Ordered {
+        name: None,
         id: container.clone(),
         kind: OrderedKind::Timeline,
         members: (1..=2).map(|key| Member::Feature(feature(key))).collect(),
@@ -274,7 +275,6 @@ fn machined() -> CadIr {
             parse("$0 * 3", &[ParamRef::Design(design_ref(1))], &[]).unwrap(),
         ))),
         value: Some(ParameterValue::Number(real(30.0))),
-        native_ref: None,
     }];
     process.toolpaths = (1..=4).map(|key| toolpath(key, key)).collect();
     process.states = (1..=4)

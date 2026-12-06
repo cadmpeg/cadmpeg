@@ -49,20 +49,25 @@ fn decode_result(ir: CadIr) -> DecodeResult {
 }
 
 fn with_parameter(mut ir: CadIr) -> CadIr {
-    ir.model
+    let scope = ir.model.product_definitions[0].id.clone();
+    ir.design
         .parameters
-        .push(crate::features::parameters::DesignParameter {
-            product_definition: None,
-            id: crate::features::ParameterId::mint("synthetic:test:parameter#depth").unwrap(),
+        .push(crate::design::parameter::DesignParameter {
+            id: crate::design::ids::ParameterId::mint("synthetic:test:parameter#depth").unwrap(),
+            scope,
             owner: None,
-            ordinal: 0,
-            name: "D1".into(),
-            expression: "1mm".into(),
-            display: None,
+            position: None,
+            name: None,
+            kind: None,
+            unit: None,
+            definition: crate::design::parameter::ParameterDefinition::Driven,
             value: None,
-            dependencies: crate::features::selections::DistinctMembers::default(),
-            properties: BTreeMap::new(),
-            pmi: None,
+            display: None,
+            tolerance: None,
+            decimals: None,
+            comment: None,
+            native_options: BTreeMap::new(),
+            source_settings: BTreeMap::new(),
             native_ref: None,
         });
     ir
@@ -267,32 +272,6 @@ impl CodecBackend for ForeignIdentityCodec {
 }
 
 #[test]
-fn the_decode_wrapper_normalizes_a_spelling_the_decoder_left() {
-    let mut ir = unit_cube().unwrap();
-    let dimension = crate::pmi::PmiDimension {
-        modifiers: [crate::pmi::DimensionModifier::Other(
-            cadmpeg_core::nonblank_literal!("Statistical"),
-        )]
-        .into(),
-        ..crate::pmi::PmiDimension::new(crate::pmi::PmiDimensionKind::Size)
-    };
-    ir.model.pmi.push(crate::pmi::PmiAnnotation::new(
-        crate::ids::PmiId::try_from("test:codec:pmi#size".to_owned()).unwrap(),
-        Vec::new(),
-        crate::pmi::PmiDefinition::Dimension(dimension),
-    ));
-    let result = decode_result(ir);
-    let crate::pmi::PmiDefinition::Dimension(dimension) = &result.ir().model.pmi[0].definition
-    else {
-        panic!("a dimension");
-    };
-    assert_eq!(
-        dimension.modifiers,
-        [crate::pmi::DimensionModifier::Statistical].into()
-    );
-}
-
-#[test]
 fn the_sealed_wrapper_reports_the_backend_format() {
     assert_eq!(Codec::id(&ForeignIdentityCodec), FormatId::new("selected"));
     let arena = cadmpeg_core::decode::DecodeArena::new();
@@ -349,8 +328,8 @@ fn sealed_decode_keeps_a_cyclic_model_and_validation_reports_the_cycle() {
         .expect("a cycle between records does not refuse the decode");
     assert_eq!(result.ir().geometry.curves.len(), 1);
     assert_eq!(result.ir().geometry.surfaces.len(), 2);
-    let report = crate::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the decoded model");
+    let report =
+        crate::validate::validate_neutral(result.ir()).expect("validate the decoded model");
     let expected =
         format!("malformed curve/surface reference cycle: {curve} -> {surface} -> {curve}");
     assert!(report
@@ -422,7 +401,7 @@ fn sealed_decode_keeps_the_geometry_when_the_design_projection_fails() {
     let cube = with_parameter(unit_cube().unwrap());
     assert_eq!(result.ir().geometry.bodies, cube.geometry.bodies);
     assert_eq!(result.ir().geometry.faces.len(), cube.geometry.faces.len());
-    assert_eq!(result.ir().model.parameters, cube.model.parameters);
+    assert_eq!(result.ir().design.parameters, cube.design.parameters);
     assert!(result.ir().design.scopes.is_empty());
     let unreadable = result
         .report()
@@ -817,7 +796,7 @@ fn the_wrapper_keeps_records_of_a_class_the_scope_excludes() {
     let ir = with_parameter(unit_cube().expect("valid unit cube fixture"));
     for (depth, arena) in [
         (DecodeDepth::Container, "bodies"),
-        (DecodeDepth::Geometry, "parameters"),
+        (DecodeDepth::Geometry, "design.parameters"),
     ] {
         let mut decoded = decoded(ir.clone());
         decoded.body.transfer = crate::report::decode::DecodeTransfer::at(depth, true);
@@ -829,7 +808,7 @@ fn the_wrapper_keeps_records_of_a_class_the_scope_excludes() {
         )
         .expect("a breach of the scope does not refuse the decode");
         assert_eq!(result.ir().scope(), depth.scope());
-        assert_eq!(result.ir().model.parameters.len(), 1);
+        assert_eq!(result.ir().design.parameters.len(), 1);
         let violations = result.ir().scope_violations();
         assert!(
             violations.contains(&ScopeViolation::Populated {
@@ -853,11 +832,11 @@ fn the_wrapper_keeps_records_of_a_class_the_scope_excludes() {
     // class empty, so the recorded scope keeps the design records and leaves
     // the process out.
     assert_eq!(result.ir().scope(), ContentScope::design());
-    assert_eq!(result.ir().model.parameters.len(), 1);
+    assert_eq!(result.ir().design.parameters.len(), 1);
 
     let result = decode_result(ir);
     assert_eq!(result.ir().scope(), ContentScope::design());
-    assert_eq!(result.ir().model.parameters.len(), 1);
+    assert_eq!(result.ir().design.parameters.len(), 1);
 }
 
 /// A design-depth decode leaves `process` false (§2.1). Reading the document
@@ -887,7 +866,7 @@ fn a_reloaded_document_reports_the_transfer_that_wrote_it() {
 }
 
 /// A decoder that emits the cube's first point three times; with `differ`
-/// the later copies hold another `native_ref`.
+/// the later copies hold another position.
 struct RepeatedIdentityCodec {
     differ: bool,
 }
@@ -917,10 +896,13 @@ impl CodecBackend for RepeatedIdentityCodec {
         _root: View<'_>,
     ) -> Result<Decoded, CodecError> {
         let mut ir = unit_cube().expect("valid unit cube fixture");
-        for copy in ["second", "third"] {
+        for at in [1.0, 2.0] {
             let mut point = ir.geometry.points[0].clone();
             if self.differ {
-                point.native_ref = Some(copy.into());
+                point.set_position(
+                    crate::units::FinitePoint3::new(crate::math::Point3::new(at, 0.0, 0.0))
+                        .expect("finite"),
+                );
             }
             ir.geometry.points.push(point);
         }
@@ -1367,7 +1349,6 @@ fn add_procedural_curve(
             cache,
         },
         source_object: None,
-        native_ref: None,
     });
 }
 
@@ -1405,7 +1386,6 @@ fn add_procedural_surface(
             cache: None,
         },
         source_object: None,
-        native_ref: None,
     });
 }
 
@@ -1462,7 +1442,7 @@ fn assert_resolves(result: &DecodeResult) {
         .collect::<Vec<_>>();
     owned.sort_unstable();
     assert_eq!(owned, constructions.into_iter().collect::<Vec<_>>());
-    let unresolved = crate::validate::validate_neutral(ir, Vec::new())
+    let unresolved = crate::validate::validate_neutral(ir)
         .unwrap()
         .findings
         .into_iter()
@@ -1964,4 +1944,6 @@ fn a_binding_on_a_charged_record_is_dropped() {
     )));
 }
 
+mod one_zero;
+mod spool;
 mod unread_xml;

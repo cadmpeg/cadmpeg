@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Circular, mirror and path patterns in the v11 design layer (§6.5).
 
-use cadmpeg_ir::design::construction::{AxisValue, PlaneValue, Relation, Subject};
+use cadmpeg_ir::design::construction::{AxisValue, Relation, Subject};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::InstanceIndex;
@@ -15,18 +15,18 @@ use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::{PickTarget, Witness};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
-use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::units::FinitePoint3;
 
 use super::body::{construction, input, Source, MM_PER_CM};
 use super::read;
+use crate::loss::F3dLossCode;
 use crate::records::feature::mirror::{DesignMirrorConstruction, DesignMirrorToleranceSource};
 use crate::records::feature::patterns::{
     DesignCircularPatternAxis, DesignCircularPatternConstruction, DesignPathPatternSettings,
 };
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use crate::records::feature::scope::DesignFeatureKind;
 use crate::records::identity::Located;
 use crate::records::recipes::ConstructionRecipeKind;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
@@ -94,14 +94,18 @@ fn group_seeds(
         };
     }
     let members = group.members().iter().map(|member| member.value);
-    let features = members
+    let named = members
         .clone()
         .filter_map(|member| {
             let identity = source.read.entity(scope, member)?.compact_identity()?;
             let seed = source.read.scope(scope, u32::try_from(identity).ok()?)?;
             (seed.record_index != scope.record_index && seed.history_state_id().is_some())
-                .then(|| source.read.feature(seed))?
+                .then_some(seed)
         })
+        .collect::<Vec<_>>();
+    let features = named
+        .iter()
+        .filter_map(|seed| source.read.feature(seed))
         .collect::<Vec<_>>();
     let faces = if group.role() == DesignOperandRole::BODIES_A {
         features.is_empty()
@@ -114,6 +118,12 @@ fn group_seeds(
         })
     };
     if faces {
+        if group.role() == DesignOperandRole::BODIES_A && !named.is_empty() {
+            source.assume(
+                F3dLossCode::FeaturePatternFeatureSeedSubstituted,
+                "the members of the seed group are read as faces, and the scopes that they name are no features of the design",
+            );
+        }
         return PatternSeeds::Faces(source.members(Some(group), SEEDS));
     }
     let features = if group.role() == DesignOperandRole::BODIES_A && features.len() == members.len()
@@ -199,7 +209,15 @@ pub(super) fn mirror(
             features: source.selection(vec![feature], SEEDS),
             method: None,
         },
-        (None, Some(_)) => seeds(source),
+        (None, Some(stored)) => {
+            if stored.seed_feature_scope_record_index.is_some() {
+                source.assume(
+                    F3dLossCode::FeaturePatternFeatureSeedSubstituted,
+                    "the seeds are those of the seed group, because the scope that the mirror names as its seed is no feature of the design",
+                );
+            }
+            seeds(source)
+        }
         (None, None) => read_seeds(source)?,
     };
     let layout = match stored {
@@ -233,12 +251,24 @@ fn circle(
     const EPS_FULL_TURN: f64 = 1e-9;
     let angle = stored.angle.get();
     let full = (angle - std::f64::consts::TAU).abs() <= EPS_FULL_TURN;
+    let travel = if full || stored.axis_separator_flag_offset.is_none() {
+        ""
+    } else {
+        " and its separator byte is assumed not to reverse the direction of travel"
+    };
+    source.assume(
+        F3dLossCode::FeatureCircularPatternControlsAssumed,
+        format_args!("the instances are assumed to have equal spacing{travel} (DR-1030)"),
+    );
     let symmetric = stored.symmetric.as_ref().map(|value| value.value);
     let sides = match symmetric {
-        Some(true) => Some(RunSides::Symmetric {
-            count: None,
-            extent: None,
-        }),
+        Some(true) => {
+            source.unstated("the count and angle on each side of the angular run");
+            Some(RunSides::Symmetric {
+                count: None,
+                extent: None,
+            })
+        }
         Some(false) => Some(RunSides::One),
         None => {
             if !full {
@@ -324,21 +354,6 @@ fn circle(
     }
 }
 
-/// The frame of a work plane in model space.
-pub(super) fn work_plane(scope: &DesignParameterScope) -> Option<PlaneValue> {
-    let rows = scope.work_plane_transform()?.rows();
-    let column = |index: usize| Vector3::new(rows[0][index], rows[1][index], rows[2][index]);
-    Some(PlaneValue {
-        origin: FinitePoint3::new(Point3::new(
-            rows[0][3] * MM_PER_CM,
-            rows[1][3] * MM_PER_CM,
-            rows[2][3] * MM_PER_CM,
-        ))?,
-        normal: UnitVector3::normalized(column(2))?,
-        x_axis: UnitVector3::normalized(column(0))?,
-    })
-}
-
 fn reflection(stored: &DesignMirrorConstruction, source: &mut Source<'_>) -> MirrorLayout {
     let plane = stored
         .plane_scope_record_index
@@ -347,10 +362,30 @@ fn reflection(stored: &DesignMirrorConstruction, source: &mut Source<'_>) -> Mir
         .or(stored
             .construction_plane_scope
             .map(|selected| selected.scope_record_index))
+        .or_else(|| {
+            stored
+                .assumed_plane_scope
+                .as_ref()
+                .filter(|_| stored.plane.is_none())
+                .map(|selected| selected.scope_record_index)
+        })
         .and_then(|record| source.read.scope(source.scope, record))
         .filter(|plane| plane.kind() == DesignFeatureKind::WorkPlane);
     let (pick, resolved) = match plane {
-        Some(plane) => (source.read.datum(plane), work_plane(plane)),
+        Some(plane) => {
+            let resolved = super::datum::work_plane(plane);
+            if resolved.is_some()
+                && stored.plane_scope_record_index.is_none()
+                && stored.construction_plane_scope.is_none()
+                && stored.assumed_plane_scope.is_some()
+            {
+                source.assume(
+                    F3dLossCode::FeatureMirrorPlaneWorkPlaneAssumed,
+                    format_args!("the mirror plane is read from work plane scope {}, the record after the identity of its selection", plane.record_index),
+                );
+            }
+            (source.read.datum(plane), resolved)
+        }
         None => {
             let record = stored
                 .plane_selection_record_index
@@ -417,18 +452,24 @@ pub(super) fn path(
     let flipped = read(|stored| &stored.flipped);
     let oriented = read(|stored| &stored.path_oriented);
     let reordered = stored.is_some_and(|stored| stored.reordered_owners);
+    if reordered {
+        source.assume(
+            F3dLossCode::FeaturePathPatternReorderedSettingsAssumed,
+            "the settings are read from the payload although the parameter owners of the scope are in another order",
+        );
+    }
+    for (held, operand) in [
+        (count.is_some(), "the count"),
+        (distance.is_some(), "the distance"),
+        (flipped.is_some(), "the side of the instances"),
+        (oriented.is_some(), "the orientation of the instances"),
+    ] {
+        if !held {
+            source.unstated(operand);
+        }
+    }
     let (spacing, sides, orientation) = match total.filter(|_| !reordered) {
         Some(total) => {
-            for (held, operand) in [
-                (count.is_some(), "the count"),
-                (distance.is_some(), "the distance"),
-                (flipped.is_some(), "the side of the instances"),
-                (oriented.is_some(), "the orientation of the instances"),
-            ] {
-                if !held {
-                    source.unstated(operand);
-                }
-            }
             let count = count.map(Dimension::Parameter);
             let distance = distance.map(Dimension::Parameter);
             (
@@ -505,6 +546,8 @@ pub(super) fn path(
             cadmpeg_ir::codec_name!("f3d:path_start"),
             NativeOption::Real(Dimension::Literal(start.value)),
         );
+    } else {
+        source.unstated("the start of the path");
     }
     let layout = PatternLayout::Path {
         path: source.members(Some(path), "the path"),
@@ -527,16 +570,22 @@ pub(super) fn path(
         .collect::<Option<Vec<_>>>()
         .filter(|_| seeds.role() == DesignOperandRole::BODIES_A);
     let seeds = match identities {
-        Some(identities) => PatternSeeds::Features {
-            features: source.selection(
-                identities
-                    .into_iter()
-                    .map(|identity| read::named(PickTarget::Native { within: None }, identity))
-                    .collect(),
-                SEEDS,
-            ),
-            method: None,
-        },
+        Some(identities) => {
+            source.assume(
+                F3dLossCode::FeaturePathPatternFeatureSeedAssumed,
+                "the members of the seed group are read as features",
+            );
+            PatternSeeds::Features {
+                features: source.selection(
+                    identities
+                        .into_iter()
+                        .map(|identity| read::named(PickTarget::Native { within: None }, identity))
+                        .collect(),
+                    SEEDS,
+                ),
+                method: None,
+            }
+        }
         None => group_seeds(Some(seeds), source),
     };
     Some(pattern(seeds, layout, Vec::new(), native_options))

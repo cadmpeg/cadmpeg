@@ -1,20 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Boolean operation of the first solid feature of a `PartDesign` body.
+//! The first solid feature of each `PartDesign` body.
 
 use super::{
     body_membership_property, is_body, is_boolean, is_dress_up, is_pattern, is_primitive,
     is_stored_geometry_feature, nonempty_link, property,
 };
-use crate::loss::FreecadLossCode;
 use crate::native::{ObjectRecord, PropertyRecord};
-use cadmpeg_ir::features::operation_settings::BooleanOp;
-use cadmpeg_ir::features::sweeps::{SolidSweepOperation, SweepShape};
-use cadmpeg_ir::features::{FeatureDefinition, FeatureId, FeatureOperation};
-use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::CadIr;
-use std::collections::{BTreeMap, HashMap};
-
-use super::extrude::ReadExtrude;
+use std::collections::HashMap;
 
 fn is_solid_feature(kind: &str) -> bool {
     let Some(name) = kind.strip_prefix("PartDesign::") else {
@@ -42,48 +34,6 @@ fn link_is_empty(properties: &[&PropertyRecord], name: &str) -> bool {
                 .iter()
                 .all(|link| !nonempty_link(link.as_ref()))
     })
-}
-
-fn boolean_of(operation: &FeatureOperation) -> Option<BooleanOp> {
-    match operation {
-        FeatureOperation::Extrude { op, .. }
-        | FeatureOperation::Revolve { op, .. }
-        | FeatureOperation::Primitive { op, .. }
-        | FeatureOperation::Loft { op, .. }
-        | FeatureOperation::HelicalSweep { op, .. } => Some(*op),
-        FeatureOperation::Sweep {
-            shape: SweepShape::Solid { op, .. },
-            ..
-        } => Some(BooleanOp::from(*op)),
-        FeatureOperation::Hole { .. } => Some(BooleanOp::Cut),
-        _ => None,
-    }
-}
-
-fn set_additive_operation(operation: &mut FeatureOperation, starts_body: bool) {
-    let additive_op = if starts_body {
-        BooleanOp::NewBody
-    } else {
-        BooleanOp::Join
-    };
-    match operation {
-        FeatureOperation::Extrude { op, .. }
-        | FeatureOperation::Revolve { op, .. }
-        | FeatureOperation::Primitive { op, .. }
-        | FeatureOperation::Loft { op, .. }
-        | FeatureOperation::HelicalSweep { op, .. } => *op = additive_op,
-        FeatureOperation::Sweep {
-            shape: SweepShape::Solid { op, .. },
-            ..
-        } => {
-            *op = if starts_body {
-                SolidSweepOperation::NewBody
-            } else {
-                SolidSweepOperation::Join
-            };
-        }
-        _ => {}
-    }
 }
 
 /// Whether each solid member is the first solid of an empty body.
@@ -122,49 +72,4 @@ pub(super) fn starting_members<'a>(
         }
     }
     starts_body
-}
-
-pub(super) fn bind_first_features(
-    ir: &mut CadIr,
-    objects: &[ObjectRecord],
-    properties_by_owner: &HashMap<&str, Vec<&PropertyRecord>>,
-    extrudes: &BTreeMap<FeatureId, ReadExtrude>,
-    losses: &mut Vec<LossNote>,
-) {
-    let starts_body = starting_members(objects, properties_by_owner);
-    for feature in &mut ir.model.features {
-        let Some(native) = feature.native_ref.as_deref() else {
-            continue;
-        };
-        let Some(&starts) = starts_body.get(native) else {
-            continue;
-        };
-        if let Some(read) = extrudes.get(&feature.id) {
-            if read.removal_without_base {
-                losses.push(
-                    FreecadLossCode::FeatureRemovalWithoutBase
-                        .note(format!("{native} starts a removal from an empty body")),
-                );
-            }
-            continue;
-        }
-        let mut removal = false;
-        feature.evaluation.edit(|definition, _| {
-            let (FeatureDefinition::Operation(operation)
-            | FeatureDefinition::PostProcess { operation, .. }) = definition;
-            match boolean_of(operation) {
-                Some(BooleanOp::Join | BooleanOp::NewBody) => {
-                    set_additive_operation(operation, starts);
-                }
-                Some(BooleanOp::Cut | BooleanOp::Intersect) => removal = starts,
-                _ => {}
-            }
-        });
-        if removal {
-            losses.push(
-                FreecadLossCode::FeatureRemovalWithoutBase
-                    .note(format!("{native} starts a removal from an empty body")),
-            );
-        }
-    }
 }

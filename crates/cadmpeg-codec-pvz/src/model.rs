@@ -12,7 +12,6 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
-use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::products::{
@@ -23,6 +22,7 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationMesh, TessellationTriangleGroup};
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::unknown::part::{Cause, GivenUpRecord};
 use cadmpeg_ir::CadIr;
 
@@ -114,8 +114,6 @@ pub(crate) fn definitions(
             RETAIN_DEFINITION_TEXT,
         )?;
         ir.model.product_definitions.push(ProductDefinition {
-            sketches: Vec::default(),
-
             id: crate::ids::definition(index),
             kind: Some(match definition.role {
                 DefinitionRole::Component => ProductDefinitionKind::Part,
@@ -128,7 +126,7 @@ pub(crate) fn definitions(
             title,
             bom_properties,
             bodies: Vec::new(),
-            native_ref: Some(format!("definition {index}")),
+            native_ref: None,
             storage: cadmpeg_ir::products::Storage::Embedded,
             occurrences: Vec::new(),
             instance_bodies: Vec::new(),
@@ -215,13 +213,11 @@ pub(crate) fn occurrences(
                     continue;
                 }
                 let id = crate::ids::occurrence(emitted);
-                let mut occurrence = Occurrence::new(
+                ir.model.occurrences.push(Occurrence::new(
                     id.clone(),
                     crate::ids::definition(root),
                     Some(Transform::identity()),
-                );
-                occurrence.native_ref = Some(format!("definition {root}"));
-                ir.model.occurrences.push(occurrence);
+                ));
                 document.occurrences.push(id);
                 emitted += 1;
                 ctx.admit_entities(
@@ -298,8 +294,6 @@ pub(crate) fn occurrences(
                 Some(transform),
             );
             occurrence.name = (!child.feature_id.is_empty()).then(|| child.feature_id.to_string());
-            occurrence.native_ref =
-                Some(format!("definition {parent_definition} occurrence {next}"));
             ir.model.occurrences.push(occurrence);
             owned[parent_definition].push(id);
             emitted += 1;
@@ -674,7 +668,6 @@ fn appearance(member: &str, base: u32, defined: &crate::ol::Appearance) -> (Appe
         base_color,
         properties,
         textures: Vec::new(),
-        native_ref: None,
     };
     (appearance, rejected)
 }

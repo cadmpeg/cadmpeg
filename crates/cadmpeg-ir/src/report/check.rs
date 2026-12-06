@@ -12,13 +12,14 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::document::CensusKey;
-use crate::report::{loss::LossNote, Severity};
+use crate::report::Severity;
 
 /// Which invariant a validation finding concerns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[non_exhaustive]
 pub enum Check {
     /// A whole-document check was skipped for a fragment.
     FragmentSkipped,
@@ -26,8 +27,8 @@ pub enum Check {
     /// globally unique. A native validator reports a duplicated, unowned, or
     /// uncovered source-native identity here as well.
     Identity,
-    /// A PMI target, datum reference, datum system, or semantic-annotation
-    /// reference does not resolve.
+    /// A PMI target, datum reference, datum system, or annotation that a
+    /// presentation depicts does not resolve.
     Pmi,
     /// A presentation-layer item does not resolve, or an appearance texture
     /// mapping or bump map carries a non-finite value.
@@ -370,7 +371,7 @@ pub struct Finding {
     pub related: Vec<String>,
 }
 
-/// Entity counts, findings, and propagated decode losses for one document.
+/// Entity counts and findings for one document.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -380,8 +381,6 @@ pub struct ValidationReport {
     pub entity_counts: BTreeMap<CensusKey, usize>,
     /// Findings, in discovery order.
     pub findings: Vec<Finding>,
-    /// Loss notes supplied to validation.
-    pub losses: Vec<LossNote>,
 }
 
 impl ValidationReport {

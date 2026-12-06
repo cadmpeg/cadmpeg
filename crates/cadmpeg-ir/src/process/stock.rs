@@ -17,6 +17,7 @@ use crate::design::ids::SetupId;
 use crate::design::selection::SetSelection;
 use crate::scalar::Length;
 use crate::transform::Transform;
+use crate::units::FinitePoint3;
 
 /// The rule that states a setup's stock.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
@@ -27,8 +28,10 @@ use crate::transform::Transform;
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum StockRule {
-    /// A box around the model bounds, grown by six offsets.
+    /// A box of the size of the model's bounds, at those bounds or at a
+    /// stated corner, grown by six offsets.
     Relative(BoxOffsets),
     /// A cylinder about an axis, as long as the model's extent along it and
     /// as wide as the smallest such cylinder that holds the model, grown by
@@ -43,7 +46,19 @@ pub enum StockRule {
         placement: StockPlacement,
     },
     /// A selected design body.
-    Solid(SetSelection),
+    Solid {
+        /// The design body or occurrences.
+        selection: SetSelection,
+        /// The map from the selected body's local frame into setup space, in
+        /// place of the body's own transform. Without one, the body is read
+        /// in the definition's frame.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_placement"
+        )]
+        placement: Option<Transform>,
+    },
     /// The result of a preceding setup.
     PreviousSetup(SetupId),
     /// A rule that no arm states, by the source's mode name.
@@ -55,17 +70,27 @@ pub enum StockRule {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct BoxOffsets {
     /// The offsets at the low sides.
     pub low: [Option<ProcessDimension<Length>>; 3],
     /// The offsets at the high sides.
     pub high: [Option<ProcessDimension<Length>>; 3],
+    /// The low corner, in setup space, of the box before the offsets. Without
+    /// one, the box is at the model's bounds.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_corner"
+    )]
+    pub corner: Option<FinitePoint3>,
 }
 
 /// The offsets of a relative cylinder stock.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct CylinderOffsets {
     /// The cylinder's axis. `None` is the setup's z axis through the centre
     /// of the model's bounds.
@@ -102,6 +127,7 @@ pub struct CylinderOffsets {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum StockShape {
     /// A box.
     Box {
@@ -161,6 +187,7 @@ pub enum StockShape {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum StockPlacement {
     /// Aligned to the model bounds along x, y, and z.
     Aligned([BoxAlignment; 3]),
@@ -172,6 +199,7 @@ pub enum StockPlacement {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct BoxAlignment {
     /// The side of the model bounds the stock aligns to.
     #[serde(
@@ -193,6 +221,7 @@ pub struct BoxAlignment {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum BoxSide {
     /// The low side.
     Low,
@@ -207,6 +236,7 @@ pub enum BoxSide {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Wcs {
     /// The orientation rule.
     #[serde(
@@ -241,6 +271,7 @@ pub struct Wcs {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum WcsOrientation {
     /// The model's orientation.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -264,6 +295,7 @@ pub enum WcsOrientation {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct AxisSpec {
     /// The axis that is set.
     pub axis: FrameAxis,
@@ -280,6 +312,7 @@ pub struct AxisSpec {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum WcsOrigin {
     /// The model's origin.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -301,6 +334,7 @@ pub enum WcsOrigin {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct BoxPoint {
     /// The side along x.
     pub x: BoxSide,
@@ -311,6 +345,7 @@ pub struct BoxPoint {
 }
 
 cadmpeg_core::named_optional_field!(deserialize_axis, ProcessConstruction<kinds::Axis>, "axis");
+cadmpeg_core::named_optional_field!(deserialize_corner, FinitePoint3, "corner");
 cadmpeg_core::named_optional_field!(deserialize_diameter, ProcessDimension<Length>, "diameter");
 cadmpeg_core::named_optional_field!(deserialize_inner, ProcessDimension<Length>, "inner");
 cadmpeg_core::named_optional_field!(deserialize_length, ProcessDimension<Length>, "length");

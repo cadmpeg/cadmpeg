@@ -39,7 +39,6 @@ use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::FiniteReal;
-use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 macro_rules! parameter_text {
@@ -659,9 +658,6 @@ fn parse_header_form(
         None => parameter_text!(payload, source_kind_at, 1..=256),
     };
     let compact_flag = compact_flags.is_some_and(|(_, opaque)| opaque);
-    if compact_flag && source_kind != "Side1Offset" {
-        return None;
-    }
     let (document_flag, text) = match (wide_flags, flagged) {
         (Some(wide), _) => (wide.document, wide.text),
         (None, Some(flagged)) => (flagged.document, flagged.text),
@@ -1356,24 +1352,6 @@ pub(crate) struct DecodedParameterOwners {
     pub(crate) unparsed: Vec<String>,
     /// Per-stream counts of owners whose compact trailer sets its final flag byte.
     pub(crate) trailer_flags: Vec<StreamParameterCount>,
-}
-
-/// Keep parameters with unsupported owner frames in native storage only.
-pub(crate) fn parameters_for_projection<'a>(
-    parameters: &'a [DesignParameter],
-    unparsed_owners: &[String],
-) -> Cow<'a, [DesignParameter]> {
-    if unparsed_owners.is_empty() {
-        return Cow::Borrowed(parameters);
-    }
-    let unparsed: HashSet<&str> = unparsed_owners.iter().map(String::as_str).collect();
-    Cow::Owned(
-        parameters
-            .iter()
-            .filter(|parameter| !unparsed.contains(parameter.id.as_str()))
-            .cloned()
-            .collect(),
-    )
 }
 
 /// Decode the exact same-index-delimited owner frame for every owned Design

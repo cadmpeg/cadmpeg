@@ -3,12 +3,12 @@
 
 use std::collections::{BTreeMap, HashSet};
 
+use crate::pmi_words;
 use crate::reader::instance_is_lost;
 use cadmpeg_core::decode::DecodeContext;
-use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::pmi::zones::{ToleranceProjection, ToleranceZone, ToleranceZoneForm};
-use cadmpeg_ir::pmi::{PmiDefinition, PmiQuantity, PmiTarget};
+use cadmpeg_ir::pmi::{PmiDefinition, PmiQuantity};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Length, PositiveLength};
 use cadmpeg_ir::unknown::part::Cause;
@@ -17,22 +17,11 @@ use cadmpeg_ir::CadIr;
 use super::super::geometry::GeometryData;
 use super::super::string_text;
 use super::super::{named_parameter, RecordExt, ValueExt};
-use super::{measure, measure_context, references, targets, Annotations, MeasureContext};
+use super::{
+    introduced, measure, measure_context, references, Annotations, Aspects, MeasureContext,
+};
 use crate::loss::StepLossCode;
 use crate::parse::{Exchange, RawRecord, Value};
-
-fn introduced<'a>(
-    record: &'a RawRecord,
-    entity: &str,
-    inherited: usize,
-    index: usize,
-) -> Option<&'a Value> {
-    if record.simple_name() == Some(entity) {
-        record.parameter(inherited + index)
-    } else {
-        named_parameter(record, entity, index)
-    }
-}
 
 fn length(
     value: &Value,
@@ -95,10 +84,11 @@ pub(super) fn attach(
     geometry: &GeometryData,
     ir: &mut CadIr,
     annotations: &Annotations,
+    aspects: &mut Aspects<'_>,
     typed: &mut HashSet<u64>,
-    losses: &mut Vec<LossNote>,
     ctx: &DecodeContext<'_>,
-) -> Result<(), CodecError> {
+) -> Result<Vec<LossNote>, CodecError> {
+    let mut losses = Vec::new();
     let mut projections = BTreeMap::<u64, Vec<(u64, ToleranceProjection)>>::new();
     for id in exchange.matching_entity_ids(|name| {
         matches!(
@@ -106,10 +96,10 @@ pub(super) fn attach(
             "PROJECTED_ZONE_DEFINITION" | "PROJECTED_ZONE_DEFINITION_WITH_OFFSET"
         )
     }) {
-        let Some(record) = exchange.records().get(&id) else {
+        let Some(record) = exchange.records().get(id) else {
             continue;
         };
-        match projection(id, record, exchange, geometry, losses, ctx)? {
+        match projection(id, record, exchange, geometry, aspects, &mut losses, ctx)? {
             Ok((zone, projection)) => projections.entry(zone).or_default().push((id, projection)),
             Err(Untransferred::Needs(needs)) => exchange.lost().drop_with(id, needs),
             Err(Untransferred::GiveUp(cause, why)) => exchange.lost().give_up_for(
@@ -194,7 +184,7 @@ pub(super) fn attach(
         } else {
             let cause = if owners
                 .iter()
-                .all(|owner| exchange.records().get(owner).is_some_and(is_zone_target))
+                .all(|owner| exchange.records().get(*owner).is_some_and(is_zone_target))
             {
                 Cause::Undecoded
             } else {
@@ -208,7 +198,7 @@ pub(super) fn attach(
             );
         }
     }
-    Ok(())
+    Ok(losses)
 }
 
 /// Why a zone record transfers no value: a lost instance that it needs, or
@@ -241,7 +231,7 @@ fn zone_form_of(
     needs_lost(exchange, form_id)?;
     let name = exchange
         .records()
-        .get(&form_id)
+        .get(form_id)
         .and_then(|form| named_parameter(form, "TOLERANCE_ZONE_FORM", 0))
         .ok_or_else(|| {
             unreadable(format!(
@@ -255,13 +245,13 @@ fn zone_form_of(
                 "names TOLERANCE_ZONE_FORM #{form_id}, whose name is not a string"
             ))
         })?;
-    let name = NonBlankString::new(name).ok_or_else(|| {
+    let form = pmi_words::zone_form(&name).ok_or_else(|| {
         Untransferred::GiveUp(
             Cause::Undecoded,
             format!("names TOLERANCE_ZONE_FORM #{form_id}, whose name is blank"),
         )
     })?;
-    Ok((form_id, zone_form(&name)))
+    Ok((form_id, form))
 }
 
 /// Whether `record` is of a type that `TOLERANCE_ZONE.defining_tolerance`
@@ -308,7 +298,7 @@ fn settle_zone(
 /// projection end, is a shape aspect.
 fn projection_aspect(exchange: &Exchange, aspect: u64) -> Result<(), Untransferred> {
     needs_lost(exchange, aspect)?;
-    if exchange.records().get(&aspect).is_some_and(|record| {
+    if exchange.records().get(aspect).is_some_and(|record| {
         record
             .partials
             .iter()
@@ -328,6 +318,7 @@ fn projection(
     record: &RawRecord,
     exchange: &Exchange,
     geometry: &GeometryData,
+    aspects: &mut Aspects<'_>,
     losses: &mut Vec<LossNote>,
     ctx: &DecodeContext<'_>,
 ) -> Result<Result<(u64, ToleranceProjection), Untransferred>, CodecError> {
@@ -360,7 +351,6 @@ fn projection(
             return Ok(Err(untransferred));
         }
     }
-    let boundaries = targets(boundary_ids.into_iter().map(Ok))?;
     let Some(value) = parameter(3) else {
         return unreadable("has no projected length");
     };
@@ -393,30 +383,21 @@ fn projection(
             "has an offset that the reader does not read as a length".into(),
         )));
     }
+    let mut boundaries = Vec::new();
+    for boundary in boundary_ids {
+        for target in aspects.resolve(boundary, ctx)? {
+            if !boundaries.contains(&target) {
+                boundaries.push(target);
+            }
+        }
+    }
     Ok(Ok((
         zone,
         ToleranceProjection {
-            boundaries: boundaries
-                .into_iter()
-                .map(cadmpeg_ir::references::InstanceTarget::new)
-                .collect(),
-            end: PmiTarget::unresolved(
-                cadmpeg_ir::codec_id!("step"),
-                super::super::step_source_id(end),
-            )
-            .into(),
+            boundaries,
+            end: aspects.resolve(end, ctx)?,
             length,
             offset: offset.flatten(),
         },
     )))
-}
-
-/// A `TOLERANCE_ZONE_FORM` name: ISO 10303's `cylindrical or circular` and
-/// `spherical` are typed, and another name stays the source's.
-fn zone_form(name: &NonBlankString) -> ToleranceZoneForm {
-    match name.as_str().trim().to_ascii_lowercase().as_str() {
-        "cylindrical or circular" => ToleranceZoneForm::CylindricalOrCircular,
-        "spherical" => ToleranceZoneForm::Spherical,
-        _ => ToleranceZoneForm::Other(name.as_str().to_owned()),
-    }
 }

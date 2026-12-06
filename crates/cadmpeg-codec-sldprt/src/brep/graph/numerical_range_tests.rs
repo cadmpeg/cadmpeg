@@ -43,7 +43,7 @@ fn numerical_0922_small_domain_keeps_fit_samples() {
     s.try_map_control_points(|_, p| {
         let mut p = p.get();
         p.z = p.x * p.y;
-        cadmpeg_ir::features::geometry::FinitePoint3::new(p).ok_or_else(|| {
+        cadmpeg_ir::units::FinitePoint3::new(p).ok_or_else(|| {
             cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
                 "control_points contains a non-finite point".into(),
             )
@@ -105,7 +105,6 @@ fn sphere_fixture(center: Point3, axis: Vector3, reference: Vector3) -> Brep {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
     out.curves.push(Curve {
         parameter_range: None,
@@ -114,7 +113,6 @@ fn sphere_fixture(center: Point3, axis: Vector3, reference: Vector3) -> Brep {
             CircleCurve::try_new(center, axis, reference, 1.).unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
     out.faces.push(Face {
         id: face.clone(),
@@ -127,13 +125,11 @@ fn sphere_fixture(center: Point3, axis: Vector3, reference: Vector3) -> Brep {
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     });
     out.loops.push(Loop {
         id: owner_loop.clone(),
         face,
         boundary: LoopBoundary::Ring(LoopRing::single(coedge.clone())),
-        native_ref: None,
     });
     out.coedges.push(Coedge {
         id: coedge.clone(),
@@ -143,14 +139,12 @@ fn sphere_fixture(center: Point3, axis: Vector3, reference: Vector3) -> Brep {
         sense: Sense::Forward,
         pcurves: vec![],
         use_curve: None,
-        native_ref: None,
     });
     out.edges.push(Edge {
         id: edge,
         carrier: EdgeCarrier::new(Some(curve), Some([0., std::f64::consts::TAU])).unwrap(),
         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(vertex.clone(), vertex)),
         tolerance: None,
-        native_ref: None,
     });
     out
 }
@@ -162,13 +156,8 @@ fn derive_sphere(out: &mut Brep) {
         &cadmpeg_core::decode::DecodePolicy::service(),
     )
     .unwrap();
-    derive_spherical_pcurves(
-        &ctx,
-        out,
-        &mut AnnotationBuilder::new(),
-        &StreamHandle::new(cadmpeg_ir::StreamName::try_from("audit".to_owned()).unwrap()),
-    )
-    .expect("spherical pcurve derivation");
+    derive_spherical_pcurves(&ctx, out, &mut AnnotationBuilder::new())
+        .expect("spherical pcurve derivation");
 }
 fn error_at(out: &Brep, t: f64) -> f64 {
     let uv = cadmpeg_ir::eval::decode::pcurve_uv(
