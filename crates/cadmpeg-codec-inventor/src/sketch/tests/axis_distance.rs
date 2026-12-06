@@ -132,3 +132,16 @@ fn a_distance_to_an_axis_line_is_twice_the_distance() {
         assert_eq!(definition["value"]["value"], "inventor:test:parameter#1");
     }
 }
+
+#[test]
+fn the_axis_line_flag_marks_only_lines() {
+    let (inventory, _) = closed_square_inventory();
+    let point = inventory
+        .entities
+        .iter()
+        .find(|entity| matches!(entity.kind, PmDcSketchEntityKind::Point { .. }))
+        .expect("square corner");
+    let mut payload = PmDcSketchEntityPayload::clone(point);
+    payload.entity_flags = AXIS_LINE_FLAG;
+    assert!(!payload.is_axis_line());
+}
