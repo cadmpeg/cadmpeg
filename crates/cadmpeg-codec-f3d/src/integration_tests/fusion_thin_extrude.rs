@@ -2,8 +2,9 @@
 //! CC0 Fusion saves of thin-wall Extrudes: a closed slot profile with each
 //! wall location, a symmetric extent, a two-sided extent with a wall of its
 //! own on each side, a face-target extent, and a thin Extrude edited back to
-//! solid; closed square profiles drawn in each sense; and an open L chain on
-//! sketches of three frames.
+//! solid; closed square profiles drawn in each sense; an open L chain on
+//! sketches of three frames; and open chains of lines and arcs that close
+//! their chord on either side.
 
 use std::io::Cursor;
 
@@ -294,4 +295,235 @@ fn a_face_target_thin_extrude_states_its_wall() {
     assert!(extrude["native_options"]
         .as_object()
         .is_none_or(|options| !options.keys().any(|key| key.contains("Wall"))));
+}
+
+/// The distance in millimetres within which two box corners agree.
+const BOX_TOLERANCE: f64 = 1e-6;
+
+fn within(stated: [f64; 3], expected: [f64; 3]) -> bool {
+    stated
+        .iter()
+        .zip(expected)
+        .all(|(stated, expected)| (stated - expected).abs() <= BOX_TOLERANCE)
+}
+
+/// The ends of a sketch line or arc in the direction of travel, each with
+/// the unit tangent there.
+type Run = [([f64; 2], [f64; 2]); 2];
+
+/// The ends of the line or arc `definition` in its own sense, with their
+/// unit tangents.
+fn run(definition: &Value) -> Run {
+    let curve = &definition["value"]["value"];
+    match definition["value"]["kind"].as_str() {
+        Some("line") => {
+            let (start, end) = (point(&curve["start"]), point(&curve["end"]));
+            let length = (end[0] - start[0]).hypot(end[1] - start[1]);
+            let tangent = [(end[0] - start[0]) / length, (end[1] - start[1]) / length];
+            [(start, tangent), (end, tangent)]
+        }
+        Some("arc") => {
+            let center = point(&curve["center"]);
+            let radius = curve["radius"].as_f64().expect("radius");
+            let at = |angle: &Value| {
+                let angle = angle.as_f64().expect("angle");
+                (
+                    [
+                        center[0] + radius * angle.cos(),
+                        center[1] + radius * angle.sin(),
+                    ],
+                    [-angle.sin(), angle.cos()],
+                )
+            };
+            [at(&curve["start"]), at(&curve["end"])]
+        }
+        other => panic!("profile curve of kind {other:?}"),
+    }
+}
+
+/// The box, in model millimetres, of a wall `thickness` thick on `side` of
+/// the open chain that `extrude` picks, swept `distance` along the sketch
+/// normal. Each curve runs from the end of the previous one.
+fn wall_box(
+    ir: &Value,
+    extrude: &Value,
+    side: &str,
+    thickness: f64,
+    distance: f64,
+) -> ([f64; 3], [f64; 3]) {
+    let picks = picks(&extrude["profile"]);
+    let mut end: Option<[f64; 2]> = None;
+    let mut corners = Vec::new();
+    let sense = match side {
+        "left" => 1.0,
+        "right" => -1.0,
+        other => panic!("side {other}"),
+    };
+    for pick in picks {
+        let entity = record(ir, "sketch_entities", &pick["target"]["value"]);
+        let [start, finish] = run(&entity["definition"]);
+        let [start, finish] = match end {
+            Some(end) if !near(start.0, end) => {
+                assert!(near(finish.0, end), "{entity}");
+                let back = |(at, tangent): ([f64; 2], [f64; 2])| (at, tangent.map(|t| -t));
+                [back(finish), back(start)]
+            }
+            _ => [start, finish],
+        };
+        end = Some(finish.0);
+        for (at, tangent) in [start, finish] {
+            corners.push(at);
+            corners.push([
+                at[0] - sense * thickness * tangent[1],
+                at[1] + sense * thickness * tangent[0],
+            ]);
+        }
+    }
+    let entity = record(ir, "sketch_entities", &picks[0]["target"]["value"]);
+    let frame = &record(ir, "sketches", &entity["sketch"])["plane"]["resolved"];
+    let [origin, x, y, z] = ["origin", "x_axis", "y_axis", "z_axis"].map(|key| vector(&frame[key]));
+    let sweep = if extrude["direction"]["reversed"]["value"] == true {
+        -distance
+    } else {
+        distance
+    };
+    let mut min = [f64::INFINITY; 3];
+    let mut max = [f64::NEG_INFINITY; 3];
+    for [u, v] in corners {
+        for h in [0.0, sweep] {
+            for axis in 0..3 {
+                let at = origin[axis] + u * x[axis] + v * y[axis] + h * z[axis];
+                min[axis] = min[axis].min(at);
+                max[axis] = max[axis].max(at);
+            }
+        }
+    }
+    (min, max)
+}
+
+/// The vertex box of the one body of `ir`, in millimetres.
+fn body_box(ir: &cadmpeg_ir::CadIr) -> ([f64; 3], [f64; 3]) {
+    let boxes = cadmpeg_measure::body_boxes(ir).expect("the box pass completes");
+    let [body] = boxes.as_slice() else {
+        panic!("one body box");
+    };
+    let measured = body
+        .vertex_box()
+        .as_ref()
+        .and_then(|vertices| vertices.measured())
+        .expect("a measured vertex box");
+    let corner = |at: cadmpeg_ir::features::geometry::FinitePoint3| {
+        let at = at.get();
+        [at.x, at.y, at.z]
+    };
+    (corner(measured.value().min), corner(measured.value().max))
+}
+
+/// An open chain of sketch lines and arcs, closed by the chord from its last
+/// end back to its first start, bounds a signed area in the sketch's own
+/// frame. Side1 of a 1 mm thin Extrude 5 mm along the sketch normal lies on
+/// the left of the chain where that area is zero or positive and on the
+/// right where it is negative, and Side2 on the other side. The wall that
+/// each stated side gives has the box of the body that the file stores, and
+/// Fusion's box of that body.
+#[test]
+fn an_open_chain_puts_side_one_on_the_side_that_its_chord_closes() {
+    for (bytes, side, min, max) in [
+        (
+            &include_bytes!("../../../../corpus/f3d/thin_extrude_open_far_end_side1.f3d")[..],
+            "right",
+            [0.0, 0.0, 0.0],
+            [20.0, 10.0, 5.0],
+        ),
+        (
+            &include_bytes!("../../../../corpus/f3d/thin_extrude_open_opposed_side1.f3d")[..],
+            "left",
+            [0.0, 0.0, 0.0],
+            [20.0, 10.0, 5.0],
+        ),
+        (
+            &include_bytes!("../../../../corpus/f3d/thin_extrude_open_arc_side1.f3d")[..],
+            "left",
+            [0.0, 0.0, 0.0],
+            [20.0, 20.0, 5.0],
+        ),
+        (
+            &include_bytes!("../../../../corpus/f3d/thin_extrude_open_arc_side2.f3d")[..],
+            "right",
+            [0.0, -1.0, 0.0],
+            [21.0, 20.0, 5.0],
+        ),
+        (
+            &include_bytes!("../../../../corpus/f3d/thin_extrude_open_line_side1.f3d")[..],
+            "left",
+            [0.0, 0.0, 0.0],
+            [20.0, 1.0, 5.0],
+        ),
+        (
+            &include_bytes!("../../../../corpus/f3d/thin_extrude_open_line_reversed_side1.f3d")[..],
+            "left",
+            [0.0, -1.0, 0.0],
+            [20.0, 0.0, 5.0],
+        ),
+        (
+            &include_bytes!("../../../../corpus/f3d/thin_extrude_open_u_far_end_side1.f3d")[..],
+            "right",
+            [0.0, 0.0, 0.0],
+            [20.0, 10.0, 5.0],
+        ),
+        (
+            &include_bytes!("../../../../corpus/f3d/thin_extrude_open_xz_far_end_side1.f3d")[..],
+            "right",
+            [0.0, 0.0, -10.0],
+            [20.0, 5.0, 0.0],
+        ),
+        (
+            &include_bytes!("../../../../corpus/f3d/thin_extrude_open_s_far_end_side1.f3d")[..],
+            "left",
+            [0.0, -1.0, 0.0],
+            [20.0, 10.0, 5.0],
+        ),
+        (
+            &include_bytes!("../../../../corpus/f3d/thin_extrude_open_chord_crossing_side1.f3d")[..],
+            "left",
+            [0.0, 0.0, 0.0],
+            [41.0, 11.0, 5.0],
+        ),
+        (
+            &include_bytes!(
+                "../../../../corpus/f3d/thin_extrude_open_chord_crossing_mirrored_side1.f3d"
+            )[..],
+            "right",
+            [0.0, -11.0, 0.0],
+            [41.0, 0.0, 5.0],
+        ),
+        (
+            &include_bytes!("../../../../corpus/f3d/thin_extrude_open_chord_crossing_z_side1.f3d")
+                [..],
+            "right",
+            [0.0, -1.0, 0.0],
+            [40.0, 10.0, 5.0],
+        ),
+    ] {
+        let result = F3dCodec
+            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+            .expect("decode the corpus file");
+        let ir = decoded(bytes);
+        let (_, extrude) = thin_extrude(&ir);
+        let stated = wall(&ir, &extrude["output"]["body"]["thickness"]);
+        assert!(
+            stated.0 == "one_side"
+                && stated.1.as_deref() == Some(side)
+                && (stated.2 - 1.0).abs() < 1e-9,
+            "{stated:?}, expected {side}: {extrude}"
+        );
+        let walled = wall_box(&ir, extrude, side, 1.0, 5.0);
+        let measured = body_box(result.ir());
+        for (name, (low, high)) in [("stated wall", walled), ("measured body", measured)] {
+            assert!(
+                within(low, min) && within(high, max),
+                "{name} box {low:?}..{high:?}, expected {min:?}..{max:?}"
+            );
+        }
+    }
 }

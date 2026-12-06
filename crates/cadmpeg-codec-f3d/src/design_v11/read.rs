@@ -22,7 +22,7 @@ use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::geometry::InlineSurface;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId, SubdId};
-use cadmpeg_ir::math::{Point2, Vector3};
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::sketches::{SketchEntityId, SketchId, SpatialSketchId};
 use cadmpeg_ir::subd::SubdSurface;
@@ -63,9 +63,6 @@ use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::records::topology::face::{DesignFaceOperand, DesignFaceSourceGroup};
 use crate::records::topology::fillet::DesignFilletRadiusGroup;
 use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
-
-/// The distance in sketch units within which two solved line ends join.
-const CHAIN_JOIN_TOLERANCE: f64 = 1e-9;
 
 /// The stream, the record index of the scope, and the record index of an
 /// operand of that scope.
@@ -994,32 +991,21 @@ impl<'a> Read<'a> {
         self.sketch_entities.get(id)?.clone()
     }
 
-    /// Whether the sketch entities `ids`, in pick order, are line segments
-    /// that form one open chain, each starting where the previous one ends.
-    pub(super) fn open_line_chain(&self, ids: &[&SketchEntityId]) -> bool {
-        let lines: Option<Vec<[Point2; 2]>> = ids
-            .iter()
+    /// The free planar curves of the sketch entities `ids`, in order, or
+    /// `None` when an entity is absent or is another kind of entity.
+    pub(super) fn planar_curves(&self, ids: &[&SketchEntityId]) -> Option<Vec<&'a PlanarCurve>> {
+        ids.iter()
             .map(|id| {
                 let entity = self
                     .planar_entities
                     .iter()
                     .find(|entity| entity.id == **id)?;
                 match &entity.definition {
-                    EntityDefinition::Free(PlanarCurve::Line { start, end }) => {
-                        Some([start.get(), end.get()])
-                    }
-                    _ => None,
+                    EntityDefinition::Free(curve) => Some(curve),
+                    EntityDefinition::Defined { .. } => None,
                 }
             })
-            .collect();
-        let same = |a: Point2, b: Point2| (a.u - b.u).hypot(a.v - b.v) <= CHAIN_JOIN_TOLERANCE;
-        let Some(lines) = lines else {
-            return false;
-        };
-        let (Some(first), Some(last)) = (lines.first(), lines.last()) else {
-            return false;
-        };
-        !same(first[0], last[1]) && lines.windows(2).all(|pair| same(pair[0][1], pair[1][0]))
+            .collect()
     }
 
     fn target(&self, scope: &'a DesignParameterScope, record: u32) -> Option<PickTarget> {

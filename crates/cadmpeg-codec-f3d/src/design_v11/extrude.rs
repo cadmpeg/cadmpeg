@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Extrusions in the v11 design layer (§6.3).
 
+mod chain;
+
 use cadmpeg_ir::design::construction::{kinds, Construction, Relation, Subject};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -36,6 +38,7 @@ use crate::records::feature::fixed_parameters::{
 use crate::records::feature::scope::DesignExtrudeScope;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::extrude_selection::{DesignExtrudeFaceRole, DesignOperandRole};
+use chain::wall_sides;
 
 type Group = DesignConstructionOperandGroup;
 
@@ -290,7 +293,7 @@ pub(super) fn extrude(
         prologue,
         stored.extrude_walls.as_ref(),
         sides,
-        profile_kind(&profile, source.read),
+        &profile_kind(&profile, source.read),
         &mut native_options,
         source,
     );
@@ -319,7 +322,7 @@ fn walled_body(
     prologue: DesignExtrudePrologue,
     walls: Option<&DesignExtrudeWalls>,
     sides: Sides,
-    kind: ProfileKind,
+    kind: &ProfileKind,
     native_options: &mut NativeOptions,
     source: &mut Source<'_>,
 ) -> Option<BodyForm> {
@@ -360,7 +363,7 @@ fn walled_body(
 fn thin_wall(
     walls: &DesignExtrudeWalls,
     sides: Sides,
-    kind: ProfileKind,
+    kind: &ProfileKind,
     native_options: &mut NativeOptions,
     source: &Source<'_>,
 ) -> Option<ThinWall> {
@@ -383,8 +386,8 @@ fn thin_wall(
             (DesignExtrudeWallLocation::Center, _) => return Some(Thickness::Symmetric(value)),
             (DesignExtrudeWallLocation::Side1, ProfileKind::Regions) => WallSide::Inside,
             (DesignExtrudeWallLocation::Side2, ProfileKind::Regions) => WallSide::Outside,
-            (DesignExtrudeWallLocation::Side1, ProfileKind::Curves) => WallSide::Left,
-            (DesignExtrudeWallLocation::Side2, ProfileKind::Curves) => WallSide::Right,
+            (DesignExtrudeWallLocation::Side1, ProfileKind::Curves([side, _]))
+            | (DesignExtrudeWallLocation::Side2, ProfileKind::Curves([_, side])) => side.clone(),
             (location, ProfileKind::Other) => {
                 let (key, name) = if index == 0 {
                     (
@@ -423,13 +426,13 @@ fn thin_wall(
 }
 
 /// What the picks of a profile are.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum ProfileKind {
     /// Sketch regions, which closed loops bound.
     Regions,
-    /// Sketch line segments that form one open chain in pick order, each
-    /// starting where the previous one ends.
-    Curves,
+    /// Sketch lines and arcs that form one open chain in pick order, and
+    /// the sides of the chain that wall locations Side1 and Side2 take.
+    Curves([WallSide; 2]),
     /// Picks of another kind or of mixed kinds.
     Other,
 }
@@ -446,17 +449,16 @@ fn profile_kind(profile: &OrderedSelection, read: &Read<'_>) -> ProfileKind {
     {
         return ProfileKind::Regions;
     }
-    let lines: Option<Vec<_>> = picks
+    let ids: Option<Vec<_>> = picks
         .iter()
         .map(|pick| match &pick.target {
             PickTarget::SketchEntity(id) => Some(id),
             _ => None,
         })
         .collect();
-    match lines {
-        Some(lines) if read.open_line_chain(&lines) => ProfileKind::Curves,
-        _ => ProfileKind::Other,
-    }
+    ids.and_then(|ids| read.planar_curves(&ids))
+        .and_then(|curves| wall_sides(&curves))
+        .map_or(ProfileKind::Other, ProfileKind::Curves)
 }
 
 /// The profile of an extrusion or a revolution.

@@ -382,3 +382,34 @@ The following files hold other profiles. Each Extrude is New Body, one side,
   normal is -Z and x axis -X. 145 mm³ and 155 mm³, on the left and the right.
   The left of a line is the cross product of the sketch normal and the line's
   direction.
+
+The following files hold open chains on the XY plane unless stated. Each line
+is listed from its drawn start to its drawn end, and the profile chains the
+curves from the first one drawn. The volume and the box of the body follow.
+
+- `thin_extrude_open_far_end_side1.f3d`: (20, 10) to (20, 0) to (0, 0) mm,
+  wall at Side1. 145 mm³, x 0..20, y 0..10 mm: on the right of the lines.
+- `thin_extrude_open_opposed_side1.f3d`: (0, 0) to (20, 0), then a line drawn
+  from (20, 10) to (20, 0), wall at Side1. 145 mm³, x 0..20, y 0..10 mm.
+- `thin_extrude_open_arc_side1.f3d`, `thin_extrude_open_arc_side2.f3d`: (0, 0)
+  to (10, 0), a counterclockwise arc of radius 10 mm about (10, 10) to
+  (20, 10), and (20, 10) to (20, 20). Wall at Side1: 174.613 mm³, x 0..20,
+  y 0..20 mm; at Side2: 182.467 mm³, x 0..21, y -1..20 mm.
+- `thin_extrude_open_line_side1.f3d`: one line (0, 0) to (20, 0), wall at
+  Side1. 100 mm³, y 0..1 mm.
+- `thin_extrude_open_line_reversed_side1.f3d`: one line (20, 0) to (0, 0),
+  wall at Side1. 100 mm³, y -1..0 mm.
+- `thin_extrude_open_u_far_end_side1.f3d`: (20, 10) to (20, 0) to (0, 0) to
+  (0, 10) mm, wall at Side1. 190 mm³, x 0..20, y 0..10 mm.
+- `thin_extrude_open_xz_far_end_side1.f3d`: (20, 10) to (20, 0) to (0, 0) mm
+  in the sketch coordinates of a sketch on the XZ plane, whose normal is +Y
+  and x axis +X, wall at Side1. 145 mm³, x 0..20, y 0..5, z -10..0 mm.
+- `thin_extrude_open_s_far_end_side1.f3d`: (20, 10) to (10, 10) to (10, 0) to
+  (0, 0) mm, wall at Side1. 150 mm³, x 0..20, y -1..10 mm.
+- `thin_extrude_open_chord_crossing_side1.f3d`: (0, 0) to (30, 0) to (30, 10)
+  to (40, 10) to (40, 8) mm, wall at Side1. 265 mm³, x 0..41, y 0..11 mm.
+- `thin_extrude_open_chord_crossing_mirrored_side1.f3d`: (0, 0) to (30, 0) to
+  (30, -10) to (40, -10) to (40, -8) mm, wall at Side1. 265 mm³, x 0..41,
+  y -11..0 mm.
+- `thin_extrude_open_chord_crossing_z_side1.f3d`: (0, 0) to (10, 0) to
+  (10, 10) to (40, 10) mm, wall at Side1. 250 mm³, x 0..40, y -1..10 mm.
