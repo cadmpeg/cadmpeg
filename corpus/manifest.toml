@@ -47,7 +47,7 @@ authoring_app = "FreeCAD"
 authoring_app_version = "1.1.1 revision 20260414"
 generator = "freecad_fcstd/author_fixtures.py"
 license = "CC0-1.0"
-sha256 = "e5fc333ebaf01c39b95c1bff3e0b5129303fd3c14e3a40bf991af9f0eaf913cd"
+sha256 = "d2b54108dbd453b1e7b05efdd156dd69c6fa32f6bed29a83f7c74fd8577e38ae"
 notes = "Blank-document TechDraw page, template, model view, dimension, visible annotation, symbol, and embedded SVG assets."
 
 [[file]]
@@ -179,7 +179,7 @@ authoring_app = "FreeCAD"
 authoring_app_version = "1.1.4"
 generator = "freecad_fcstd/author_techdraw_fixture.py"
 license = "CC0-1.0"
-sha256 = "bc6a3b88d923b2b69ed9d171e662076d18d3fc2dbd2d6622513dd1d3c9628bc9"
+sha256 = "757b3d8a748b554b639c7cf2e54c25de520672fb4c2f4adafa913a52f560e62b"
 notes = "Original SVG frame and editable title, physical sheets and page annotations; authored from blank documents with public scripting. No installed template or third-party model."
 
 [[file]]
@@ -191,7 +191,7 @@ authoring_app = "FreeCAD"
 authoring_app_version = "1.1.4"
 generator = "freecad_fcstd/author_techdraw_fixture.py"
 license = "CC0-1.0"
-sha256 = "38414c4216a9ff3da55adff08d6e4005780ab236936f73e2805fac242c86ce00"
+sha256 = "b4a09e23e9b0673ef750f00046dd25ab36e3853cfd8f78c24d383eb94a633113"
 notes = "Original SVG frame and editable title, physical sheets and page annotations; authored from blank documents with public scripting. No installed template or third-party model."
 
 [[file]]
@@ -203,7 +203,7 @@ authoring_app = "FreeCAD"
 authoring_app_version = "1.1.4"
 generator = "freecad_fcstd/author_techdraw_fixture.py"
 license = "CC0-1.0"
-sha256 = "1b22c22a63a43f8bd2cae6fcf3af8596f95b309f802e40620357dd8510e6693c"
+sha256 = "fc9fd0fd68cc89215fb7bd2a764095c00ddd9238840ed94b05829f61083ae732"
 notes = "Original SVG circular arcs and editable title; blank-document projection, section, detail, asymmetric triangle and dimensions. All embedded SVGs are original; no installed content."
 
 [[file]]
@@ -215,7 +215,7 @@ authoring_app = "FreeCAD"
 authoring_app_version = "1.1.4"
 generator = "freecad_fcstd/author_techdraw_fixture.py"
 license = "CC0-1.0"
-sha256 = "b8a851cef1337a187f3776e9b6fbf8046b365dfd4955bfd6f2a155d8f389d58c"
+sha256 = "35766e17f443bb0c5e274df14cc2b02b1ab0f37edb81ab57d39eefd1b3ac876b"
 notes = "Original SVG circular arcs and editable title; blank-document projection, section, detail, asymmetric triangle and dimensions. All embedded SVGs are original; no installed content."
 
 [[file]]
@@ -227,7 +227,7 @@ authoring_app = "FreeCAD"
 authoring_app_version = "1.1.4"
 generator = "freecad_fcstd/author_techdraw_fixture.py"
 license = "CC0-1.0"
-sha256 = "57b255f1853b95539a2bb6617eda6441e247cf9fa4b7acd5e546060d0ba057c9"
+sha256 = "801ee5685ef80fa9329e0e21c7f12c6bf917f48942c1a961132b3cdc9451e1d2"
 notes = "Second original TechDraw dimension configuration: 42 mm box length, 11 mm cylinder radius and an asymmetric reference with a stored Y-down cache; no installed template or third-party model."
 
 [[file]]

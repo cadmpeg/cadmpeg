@@ -1101,6 +1101,15 @@ class AuthoringPaths(TempSourceCase):
                 self.assertIn("/home/author/", findings[0].message)
                 path.unlink()
 
+    def test_work_and_side_prefixes(self) -> None:
+        for prefix in ("/work/", "/side", "/side2/"):
+            with self.subTest(prefix=prefix):
+                path = prefix + "synthetic/template.svg"
+                self.write("docs/synthetic.md", f'<File name="{path}"/>\n')
+                self.assertEqual(len(self.findings("authoring_path")), 1)
+                self.write("docs/synthetic.md", f"https://example.invalid{path}\n")
+                self.assertEqual(self.findings("authoring_path"), [])
+
     def test_a_relative_path_and_a_url_segment_are_not_authoring_paths(self) -> None:
         self.write(
             "docs/audits/run/evidence/probe.command",
