@@ -66,6 +66,7 @@ impl SurfaceClasses {
     /// no end-face class, states none.
     pub(crate) fn of(lane: &FeatureInputLane) -> Option<Self> {
         let mut inline = Vec::new();
+        let mut declared = Vec::new();
         for class in &lane.classes {
             if !class.name.ends_with("SurfIdRep_c") {
                 continue;
@@ -76,6 +77,7 @@ impl SurfaceClasses {
                 .checked_add(DECLARATION_PREFIX)?
                 .checked_add(length)?
                 .checked_add(INLINE_IDENTITY_GAP)?;
+            declared.push((class.offset, first, class.name.as_str()));
             if lane
                 .generated_surface_identities
                 .iter()
@@ -85,6 +87,7 @@ impl SurfaceClasses {
             }
         }
         inline.sort_unstable();
+        declared.sort_unstable();
         let mut cells = BTreeSet::new();
         let mut first_use = HashMap::new();
         for identity in &lane.generated_surface_identities {
@@ -96,8 +99,15 @@ impl SurfaceClasses {
                     .or_insert(identity.offset);
             }
         }
+        // Where the inline identities do not pair with the cells but the
+        // declared classes do, every declared class takes a cell: a class
+        // whose first identity the lane does not hold inline still takes the
+        // next cell in its turn.
         if inline.len() != cells.len() {
-            return None;
+            if declared.len() != cells.len() {
+                return None;
+            }
+            inline = declared;
         }
         let mut side = None;
         let mut end = None;
@@ -181,8 +191,18 @@ fn join(records: &[Record], sides: &BTreeSet<u32>) -> Vec<Option<u32>> {
     let mut faces = vec![None; records.len()];
     let mut named = BTreeSet::new();
     for (index, record) in others.iter().enumerate() {
-        let Some(face) = record.sides.next_side.filter(|_| record.sides.state == 0) else {
+        if record.sides.state != 0 {
             continue;
+        }
+        let face = match record.sides.next_side {
+            Some(face) => face,
+            // The word `1` beside an identity reads as the direct-form
+            // selector of §2. It is the identifier of side face 1 where the
+            // extrusion has that side face and no other record names it.
+            None if sides.contains(&DIRECT_FORM_FACE) && !names_direct_form_face(others) => {
+                DIRECT_FORM_FACE
+            }
+            None => continue,
         };
         if !sides.contains(&face) || !named.insert(face) {
             return none;
@@ -195,6 +215,17 @@ fn join(records: &[Record], sides: &BTreeSet<u32>) -> Vec<Option<u32>> {
         faces[0] = Some(face);
     }
     faces
+}
+
+/// The side identifier that a `+84` word of `1` beside an identity states.
+const DIRECT_FORM_FACE: u32 = 1;
+
+/// Whether a record of `records` names side face 1 by a word that is not the
+/// direct-form selector.
+fn names_direct_form_face(records: &[Record]) -> bool {
+    records
+        .iter()
+        .any(|record| record.sides.state == 0 && record.sides.next_side == Some(DIRECT_FORM_FACE))
 }
 
 /// Whether the read lines of consecutive records share a corner, the last
