@@ -67,14 +67,16 @@ fn an_equal_relation_of_two_ellipses_stays_native() {
 }
 
 #[test]
-fn an_owner_role_on_centered_ellipses_takes_only_the_role_relation() {
+fn an_equal_owner_role_on_elliptical_loci_takes_no_relation_of_the_loci() {
     let first = ellipse("generated:test:ellipse#first", Point2::new(1.0, 2.0));
     let second = ellipse("generated:test:ellipse#second", Point2::new(1.0, 2.0));
     assert!(state_zero_group_relation(&[&first, &second], 0x800, 0.0).is_none());
-    assert!(matches!(
-        state_zero_group_relation(&[&first, &second], 0, 0.0),
-        Some(SketchConstraintDefinition::Concentric { .. })
-    ));
+    for role in [0, 0x4] {
+        assert!(matches!(
+            state_zero_group_relation(&[&first, &second], role, 0.0),
+            Some(SketchConstraintDefinition::Concentric { .. })
+        ));
+    }
     let circle = |id, radius| {
         entity(
             id,
@@ -87,6 +89,11 @@ fn an_owner_role_on_centered_ellipses_takes_only_the_role_relation() {
     );
     assert!(matches!(
         state_zero_group_relation(&[&small, &large], 0x800, 0.0),
+        Some(SketchConstraintDefinition::Concentric { .. })
+    ));
+    assert!(state_zero_group_relation(&[&first, &small], 0x800, 0.0).is_none());
+    assert!(matches!(
+        state_zero_group_relation(&[&first, &small], 0x4, 0.0),
         Some(SketchConstraintDefinition::Concentric { .. })
     ));
 }

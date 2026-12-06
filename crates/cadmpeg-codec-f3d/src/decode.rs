@@ -427,7 +427,6 @@ fn design_projection_gaps(
             .as_deref()
             .is_some_and(|native_ref| native_sketch_relation_ids.contains(native_ref))
         {
-            native_sketch_relations += 1;
             let returned = operands
                 .iter()
                 .filter(|operand| {
@@ -443,6 +442,8 @@ fn design_projection_gaps(
                     if first != second && ellipses.contains(first) && ellipses.contains(second))
             {
                 native_equal_ellipses += 1;
+            } else {
+                native_sketch_relations += 1;
             }
         } else {
             native_dimensions += 1;

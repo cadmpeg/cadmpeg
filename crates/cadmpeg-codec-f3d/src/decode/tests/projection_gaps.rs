@@ -137,13 +137,15 @@ fn design_projection_gaps_count_native_equal_relations_of_two_ellipses() {
         object_index: Some(7),
         native_ref: name.map(curve),
     };
-    let cases: [(&str, &[Option<&str>], Option<&str>); 6] = [
+    let cases: [(&str, &[Option<&str>], Option<&str>); 8] = [
         ("equal", &[Some("first"), Some("second")], None),
         ("equal", &[Some("first"), Some("second")], Some("line")),
         ("equal", &[Some("first"), Some("line")], None),
         ("equal", &[Some("first"), Some("first")], None),
         ("equal", &[Some("first"), Some("second"), None], None),
+        ("equal", &[Some("first"), None], None),
         ("tangent", &[Some("first"), Some("second")], None),
+        ("equal", &[Some("first"), Some("second")], None),
     ];
     for (index, (kind, returned, auxiliary)) in cases.into_iter().enumerate() {
         let mut operands = returned
@@ -164,7 +166,11 @@ fn design_projection_gaps_count_native_equal_relations_of_two_ellipses() {
                 operands,
             },
             driving: None,
-            native_ref: Some("native:sketch-relation".into()),
+            native_ref: Some(if index == 7 {
+                "native:dimension-companion".into()
+            } else {
+                "native:sketch-relation".into()
+            }),
         });
     }
     let mut native = F3dNative::default();
@@ -191,8 +197,9 @@ fn design_projection_gaps_count_native_equal_relations_of_two_ellipses() {
         .unwrap(),
     );
     let gaps = super::super::design_projection_gaps(&native, &sketches).unwrap();
-    assert_eq!(gaps.native_sketch_relations, 6);
+    assert_eq!(gaps.native_sketch_relations, 5);
     assert_eq!(gaps.native_equal_ellipses, 2);
+    assert_eq!(gaps.native_dimensions, 1);
     let mut report =
         cadmpeg_ir::codec::DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
             cadmpeg_core::decode::DecodeDepth::Design,
@@ -213,7 +220,7 @@ fn design_projection_gaps_count_native_equal_relations_of_two_ellipses() {
     assert_eq!(named.len(), 1);
     assert!(named[0]
         .message
-        .starts_with("1 equal relation(s) of two ellipses"));
+        .starts_with("2 sketch relation(s) with only the equal bit on two elliptical entities"));
 }
 
 #[test]
