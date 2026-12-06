@@ -217,25 +217,24 @@ pub(crate) fn decode(
 }
 
 /// Decode the record table of one stored history state of the ASM stream
-/// `stream` into the IR B-rep graph, as the model is decoded.
+/// `stream` into the IR B-rep graph, as the model is decoded, with the
+/// `carriers` that the stream's states share.
 pub(crate) fn decode_state(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     records: &[Record],
     bytes: &[u8],
-    tables: (
-        &cadmpeg_asm::kernel_header::KernelHeader,
-        &cadmpeg_asm::nurbs::toks::SubtypeTable,
-    ),
+    header: &cadmpeg_asm::kernel_header::KernelHeader,
+    carriers: &cadmpeg_asm::brep::carriers::StreamCarriers<'_>,
     stream: &str,
 ) -> Result<Brep, CodecError> {
-    Brep::from_asm(cadmpeg_asm::brep::decode_with_table(
+    Brep::from_asm(cadmpeg_asm::brep::decode_with_carriers(
         ctx,
         records,
         bytes,
-        (Some(tables.0), tables.1),
+        Some(header),
+        carriers,
         stream,
         crate::ids::ID_FORMAT,
-        DecodePurpose::Model,
     )?)
 }
 

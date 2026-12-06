@@ -79,6 +79,8 @@ pub(super) struct TopologyContext<'a, 'ctx, 'record> {
     pub(super) ctx: &'a cadmpeg_core::decode::DecodeContext<'ctx>,
     pub(super) by_index: &'a HashMap<i64, &'record Record>,
     pub(super) token_table: &'a nurbs::toks::SubtypeTable,
+    /// The decoded carriers of the stream that the decode shares.
+    pub(super) shared: Option<&'a super::carriers::StreamCarriers<'a>>,
     pub(super) purpose: DecodePurpose,
     pub(super) format: IdFormat,
 }
@@ -96,9 +98,14 @@ pub(super) fn keep_faces_and_carriers(
         ctx,
         by_index,
         token_table,
+        shared,
         purpose,
         format,
     } = inputs;
+    let decodes = super::carriers::CarrierDecodes {
+        table: token_table,
+        shared,
+    };
     let Carriers {
         surface_geo,
         procedural_surface_defs,
@@ -147,11 +154,7 @@ pub(super) fn keep_faces_and_carriers(
                 .as_deref()
                 .is_some_and(|kind| kind.contains("blend"))
             {
-                if let Some(procedural) = nurbs::proc_surface::procedural_surface_resolving_refs(
-                    ctx,
-                    &surf_rec.tokens,
-                    token_table,
-                ) {
+                if let Some(procedural) = decodes.procedural_surface(ctx, &surf_rec.tokens) {
                     procedural_surface_defs.insert(surf_ref, procedural?);
                 }
             }
@@ -163,11 +166,7 @@ pub(super) fn keep_faces_and_carriers(
             kept_surfaces.insert(surf_ref);
             continue;
         }
-        if let Some(procedural) = nurbs::proc_surface::procedural_surface_resolving_refs(
-            ctx,
-            &surf_rec.tokens,
-            token_table,
-        ) {
+        if let Some(procedural) = decodes.procedural_surface(ctx, &surf_rec.tokens) {
             procedural_surface_defs.insert(surf_ref, procedural?);
         }
         if let Some(procedural) = procedural_surface_defs.get(&surf_ref) {
@@ -186,9 +185,7 @@ pub(super) fn keep_faces_and_carriers(
         // cache. Exact cacheless constructions own their nested surface blocks
         // as supports, not as evaluated face caches.
         if !exact_cacheless_construction && !surface_geo.contains_key(&surf_ref) {
-            if let Some(ns) =
-                nurbs::core::surface_cache_resolving_refs(ctx, &surf_rec.tokens, token_table)
-            {
+            if let Some(ns) = decodes.surface_cache(ctx, &surf_rec.tokens) {
                 surface_geo.insert(
                     surf_ref,
                     SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(ns?)),
@@ -287,9 +284,14 @@ pub(super) fn walk_reachable_topology(
         ctx,
         by_index,
         token_table,
+        shared,
         purpose,
         format,
     } = inputs;
+    let decodes = super::carriers::CarrierDecodes {
+        table: token_table,
+        shared,
+    };
     let Carriers {
         curve_geo,
         procedural_curve_defs,
@@ -384,12 +386,7 @@ pub(super) fn walk_reachable_topology(
                                             .get(reference)
                                             .filter(|record| record.head() == "intcurve")
                                             .and_then(|intcurve| {
-                                                nurbs::proc_curve::pcurve_for_selector_with_chart(
-                                                    ctx,
-                                                    &intcurve.tokens,
-                                                    *selector,
-                                                    token_table,
-                                                )
+                                                decodes.pcurve(ctx, &intcurve.tokens, *selector)
                                                 .map(|result| result.map(|(mut curve, native_chart)| {
                                                     if (*selector < 0) ^ record_reversed(intcurve) {
                                                         curve.reverse_parameterization();
@@ -459,14 +456,14 @@ pub(super) fn walk_reachable_topology(
                                     }
                                     Some(cv) => {
                                         if let Some(crec) = by_index.get(&cv) {
-                                            if let Some(decoded) =
-                                                nurbs::proc_curve::procedural_curve_resolving_refs(
-                                                    ctx,
-                                                    &crec.tokens,
-                                                    token_table,
-                                                ).transpose()?
+                                            if let Some(decoded) = decodes
+                                                .procedural_curve(ctx, &crec.tokens)
+                                                .transpose()?
                                             {
-                                                let parsed_domain = nurbs::proc_curve::nurbs_curve_parameter_domain(&decoded.curve);
+                                                let parsed_domain =
+                                                    nurbs::proc_curve::nurbs_curve_parameter_domain(
+                                                        &decoded.curve,
+                                                    );
                                                 let mut curve = decoded.curve;
                                                 // A reversed intcurve parameterizes
                                                 // as the negation of its cache; the
@@ -476,59 +473,92 @@ pub(super) fn walk_reachable_topology(
                                                 if reversed {
                                                     curve.reverse_parameterization();
                                                 }
-                                                curve_geo.insert(cv, CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)));
-                                                procedural_curve_defs.insert(cv, super::ProceduralCurveSource::Cached {
-                                                        construction: Box::new(decoded.construction),
-                                                        cache_fit_tolerance: decoded.cache_fit_tolerance,
+                                                curve_geo.insert(
+                                                    cv,
+                                                    CurveGeometry::Solved(
+                                                        SolvedCurveGeometry::Nurbs(curve),
+                                                    ),
+                                                );
+                                                procedural_curve_defs.insert(
+                                                    cv,
+                                                    super::ProceduralCurveSource::Cached {
+                                                        construction: Box::new(
+                                                            decoded.construction,
+                                                        ),
+                                                        cache_fit_tolerance: decoded
+                                                            .cache_fit_tolerance,
                                                         parsed_domain,
                                                         reversed,
-                                                    });
+                                                    },
+                                                );
                                                 out.stats.nurbs_curves += 1;
                                                 kept_curves.insert(cv);
-                                            } else if let Some(definition) =
-                                                nurbs::proc_curve::cacheless_procedural_curve_resolving_refs(
-                                                    ctx,
-                                                    &crec.tokens,
-                                                    token_table,
-                                                ).transpose()?.and_then(|definition| definition.into_definition().ok())
+                                            } else if let Some(definition) = decodes
+                                                .cacheless_curve(ctx, &crec.tokens)
+                                                .transpose()?
+                                                .and_then(|definition| {
+                                                    definition.into_definition().ok()
+                                                })
                                                 .and_then(|mut definition| {
                                                     if record_reversed(crec) {
-                                                        reverse_procedural_curve_definition(&mut definition).ok()?;
+                                                        reverse_procedural_curve_definition(
+                                                            &mut definition,
+                                                        )
+                                                        .ok()?;
                                                     }
                                                     Some(definition)
                                                 })
                                             {
-                                                curve_geo.insert(cv, CurveGeometry::Procedural {
-                                                    construction: brep_id!(
-                                                        format,
-                                                        ProceduralCurveId,
-                                                        "procedural_curve",
-                                                        cv
-                                                    ),
+                                                curve_geo.insert(
+                                                    cv,
+                                                    CurveGeometry::Procedural {
+                                                        construction: brep_id!(
+                                                            format,
+                                                            ProceduralCurveId,
+                                                            "procedural_curve",
+                                                            cv
+                                                        ),
                                                         cache: None,
-                                                    });
-                                                procedural_curve_defs.insert(cv, super::ProceduralCurveSource::Cacheless(Box::new(definition)));
+                                                    },
+                                                );
+                                                procedural_curve_defs.insert(
+                                                    cv,
+                                                    super::ProceduralCurveSource::Cacheless(
+                                                        Box::new(definition),
+                                                    ),
+                                                );
                                                 kept_curves.insert(cv);
                                             } else if let Some(mut curve) =
-                                                nurbs::proc_curve::par_int_cur_isoline(
-                                                    ctx,
-                                                    &crec.tokens,
-                                                    Some(token_table),
-                                                ).transpose()?
+                                                decodes.isoline(ctx, &crec.tokens).transpose()?
                                             {
                                                 if record_reversed(crec) {
                                                     curve.reverse_parameterization();
                                                 }
-                                                curve_geo.insert(cv, CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)));
+                                                curve_geo.insert(
+                                                    cv,
+                                                    CurveGeometry::Solved(
+                                                        SolvedCurveGeometry::Nurbs(curve),
+                                                    ),
+                                                );
                                                 out.stats.nurbs_curves += 1;
                                                 kept_curves.insert(cv);
                                             } else if purpose == DecodePurpose::History {
-                                                curve_geo.insert(cv, CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }));
+                                                curve_geo.insert(
+                                                    cv,
+                                                    CurveGeometry::Solved(
+                                                        SolvedCurveGeometry::Unknown {
+                                                            record: None,
+                                                        },
+                                                    ),
+                                                );
                                                 kept_curves.insert(cv);
                                             } else {
                                                 undecoded_carriers.insert(cv);
 
-                                                count_kind(&mut out.stats.procedural_curve_kinds, crec.head());
+                                                count_kind(
+                                                    &mut out.stats.procedural_curve_kinds,
+                                                    crec.head(),
+                                                );
                                             }
                                         } else {
                                             count_kind(
@@ -715,9 +745,14 @@ fn keep_wire_edge(
         ctx,
         by_index,
         token_table,
+        shared,
         purpose,
         format,
     } = inputs;
+    let decodes = super::carriers::CarrierDecodes {
+        table: token_table,
+        shared,
+    };
     let Carriers {
         curve_geo,
         procedural_curve_defs,
@@ -761,12 +796,9 @@ fn keep_wire_edge(
             count_kind(&mut out.stats.procedural_curve_kinds, "dangling-reference");
             return Ok(());
         };
-        if let Some(decoded) = nurbs::proc_curve::procedural_curve_resolving_refs(
-            ctx,
-            &curve_record.tokens,
-            token_table,
-        )
-        .transpose()?
+        if let Some(decoded) = decodes
+            .procedural_curve(ctx, &curve_record.tokens)
+            .transpose()?
         {
             let parsed_domain = nurbs::proc_curve::nurbs_curve_parameter_domain(&decoded.curve);
             let mut curve = decoded.curve;
@@ -786,12 +818,8 @@ fn keep_wire_edge(
             );
             kept_curves.insert(curve_index);
             out.stats.nurbs_curves += 1;
-        } else if let Some(definition) =
-            nurbs::proc_curve::cacheless_procedural_curve_resolving_refs(
-                ctx,
-                &curve_record.tokens,
-                token_table,
-            )
+        } else if let Some(definition) = decodes
+            .cacheless_curve(ctx, &curve_record.tokens)
             .transpose()?
             .and_then(|definition| definition.into_definition().ok())
             .and_then(|mut definition| {
