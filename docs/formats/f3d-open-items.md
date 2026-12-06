@@ -399,13 +399,13 @@ The class-290 primary paired with class-261 uses the same six-byte fields on its
 
 **Need.** Controlled producer saves must separate selection creation, occurrence choice, selected entity, reevaluation, source version, and relink operations. A producer trace or documented evaluator contract must establish the scalar unit and event. A stamp derivation must reproduce the known cases and predict held-out saves, or identify the allocation event and persistence boundary if the value is allocated state.
 
-### DR-1242. Placement transform of an indexed frame-text record
+### DR-1242. Class tail of an indexed sketch-text record
 
-**Question.** What selects whether an indexed `textex_tag` frame-text record stores its placement transform?
+**Question.** What selects whether an indexed `textex_tag` record closes with the fixed suffix or with the legacy class tail?
 
-**Known.** `f3d.md` §3.1 "The indexed Design form of `textex_tag`" places the transform between the text-type discriminator and the u32 `1`. In one sketch, a text whose frame starts at the sketch origin stores none, and a text whose frame starts at `(0, 5)` cm stores a transform with that translation and no rotation. The decoder frames the record by its end: it reads the suffix directly after the discriminator when the suffix closes the record there, and after the transform otherwise.
+**Known.** `f3d.md` §3.1 "The indexed Design form of `textex_tag`" gives both closings. In one sketch, a frame text whose frame starts at the sketch origin closes with the fixed suffix, and a frame text whose frame starts at `(0, 5)` cm closes with the class tail, whose transform has that translation and no rotation. The decoder frames the record by its end: it reads the fixed suffix when the suffix closes the record, and the class tail otherwise.
 
-**Need.** Saves of one indexed text at the origin and away from it, each unrotated and rotated, would show whether the transform follows the placement or another setting.
+**Need.** Saves of one indexed text at the origin and away from it, each unrotated and rotated, would show whether the closing follows the placement or another setting.
 
 ### DR-62. Producer point-property mapping
 

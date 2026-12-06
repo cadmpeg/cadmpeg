@@ -1447,16 +1447,27 @@ fn indexed_sketch_text_record(text_type: u32) -> Vec<u8> {
     bytes
 }
 
-/// An indexed record that stores `matrix` between its text-type discriminator
-/// and its suffix: the suffix and the padded owner reference are 42 bytes.
-fn indexed_sketch_text_record_with_transform(text_type: u32, matrix: [f64; 16]) -> Vec<u8> {
+/// An indexed record that closes with the legacy class tail: the text-type
+/// discriminator, the flag byte that repeats it, `matrix` when present, the
+/// thirty-byte trailing run, and the padded owner reference. The fixed suffix
+/// and padded owner reference of the plain indexed fixture are 42 bytes.
+fn indexed_sketch_text_record_with_class_tail(
+    text_type: u32,
+    matrix: Option<[f64; 16]>,
+) -> Vec<u8> {
     let mut bytes = indexed_sketch_text_record(text_type);
-    let at = bytes.len() - 42;
-    let transform = matrix
-        .iter()
-        .flat_map(|value| value.to_le_bytes())
-        .collect::<Vec<_>>();
-    bytes.splice(at..at, transform);
+    bytes.truncate(bytes.len() - 42);
+    bytes.push(u8::try_from(text_type).unwrap());
+    for value in matrix.into_iter().flatten() {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    bytes.extend_from_slice(&[0, 0, 0, 0, 1]);
+    bytes.extend_from_slice(&[0; 14]);
+    bytes.extend_from_slice(&1.0f32.to_le_bytes());
+    bytes.extend_from_slice(&1.0f32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 3]);
+    push_reference(&mut bytes, 227);
+    bytes.extend_from_slice(&[0; 6]);
     bytes
 }
 
@@ -1469,7 +1480,7 @@ const TRANSLATED_FRAME: [f64; 16] = [
 ];
 
 #[test]
-fn indexed_frame_text_reads_a_stored_placement_transform() {
+fn indexed_frame_text_reads_the_placement_of_a_legacy_class_tail() {
     #[rustfmt::skip]
     let rotated = [
         0.0, -1.0, 0.0, 1.0,
@@ -1481,8 +1492,8 @@ fn indexed_frame_text_reads_a_stored_placement_transform() {
         (TRANSLATED_FRAME, [0.0, 50.0], 0.0),
         (rotated, [10.0, 20.0], std::f64::consts::FRAC_PI_2),
     ] {
-        let bytes = indexed_sketch_text_record_with_transform(0, matrix);
-        let text = decode_sketch_text_at(&bytes, 3).expect("indexed text with a transform");
+        let bytes = indexed_sketch_text_record_with_class_tail(0, Some(matrix));
+        let text = decode_sketch_text_at(&bytes, 3).expect("indexed text with a class tail");
         let placement = text.placement().expect("stored placement");
         let point = placement.anchor.get();
         assert_eq!([point.u, point.v], anchor);
@@ -1490,6 +1501,10 @@ fn indexed_frame_text_reads_a_stored_placement_transform() {
         assert_eq!(text.owner_reference, 227);
         assert_eq!(text.text, "B6 Probe 47");
         assert_eq!(text.raw_bytes, bytes);
+        assert_eq!(
+            crate::design::decode::sketch::sketch_text_neutral_state(&text),
+            Some(true)
+        );
     }
 }
 
@@ -1502,36 +1517,40 @@ fn indexed_frame_text_with_a_mirrored_transform_has_no_placement() {
         0.0, 0.0, -1.0, 0.0,
         0.0, 0.0, 0.0, 1.0,
     ];
-    let bytes = indexed_sketch_text_record_with_transform(0, mirrored);
+    let bytes = indexed_sketch_text_record_with_class_tail(0, Some(mirrored));
     let text = decode_sketch_text_at(&bytes, 3).expect("indexed text with a mirrored transform");
     assert!(text.placement().is_none());
     assert_eq!(
         crate::design::decode::sketch::sketch_text_neutral_state(&text),
         Some(false)
     );
-    let planar = decode_sketch_text_at(
-        &indexed_sketch_text_record_with_transform(0, TRANSLATED_FRAME),
-        3,
-    )
-    .expect("indexed text with a planar transform");
-    assert_eq!(
-        crate::design::decode::sketch::sketch_text_neutral_state(&planar),
-        Some(true)
-    );
 }
 
 #[test]
-fn an_indexed_transform_is_refused_on_path_text_or_when_not_rigid() {
+fn indexed_path_text_reads_a_legacy_class_tail_without_a_transform() {
+    let bytes = indexed_sketch_text_record_with_class_tail(1, None);
+    let text = decode_sketch_text_at(&bytes, 3).expect("indexed path text with a class tail");
+    assert!(text.placement().is_none());
+    assert_eq!(text.owner_reference, 227);
+}
+
+#[test]
+fn an_indexed_class_tail_is_refused_with_a_misplaced_or_non_rigid_transform() {
     assert!(decode_sketch_text_at(
-        &indexed_sketch_text_record_with_transform(1, TRANSLATED_FRAME),
+        &indexed_sketch_text_record_with_class_tail(1, Some(TRANSLATED_FRAME)),
         3
     )
     .is_none());
+    assert!(
+        decode_sketch_text_at(&indexed_sketch_text_record_with_class_tail(0, None), 3).is_none()
+    );
     let mut scaled = TRANSLATED_FRAME;
     scaled[0] = 2.0;
-    assert!(
-        decode_sketch_text_at(&indexed_sketch_text_record_with_transform(0, scaled), 3).is_none()
-    );
+    assert!(decode_sketch_text_at(
+        &indexed_sketch_text_record_with_class_tail(0, Some(scaled)),
+        3
+    )
+    .is_none());
 }
 
 /// Decode one sketch-text record at `class_version`, the version its Design
