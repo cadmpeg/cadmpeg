@@ -30,93 +30,19 @@ const PART_COUNT: &str = "part user attributes";
 const UNIT_NOT_CARRIED: &str =
     "its value is a measure with a unit, which an attribute value does not carry";
 
-/// The product definitions that a property definition's definition names:
-/// a product definition shape, or a product definition through one of its
-/// shapes or, without a read shape, its product's single definition.
+/// The product definition that a property definition's definition names: a
+/// product definition record, or a product definition shape, that the product
+/// structure reads.
 struct Targets<'a> {
-    exchange: &'a Exchange,
     by_shape: &'a BTreeMap<u64, ProductDefinitionId>,
-    by_product: &'a BTreeMap<u64, Vec<ProductDefinitionId>>,
-    prototypes: BTreeMap<u64, &'a ProductDefinitionId>,
-}
-
-/// Where a property definition's definition leads.
-enum Target<'a> {
-    Definition(&'a ProductDefinitionId),
-    /// A product definition or shape that no single product definition
-    /// stands for.
-    Unresolved,
-    /// Another kind of definition, such as a shape aspect.
-    Other,
+    by_definition: &'a BTreeMap<u64, ProductDefinitionId>,
 }
 
 impl<'a> Targets<'a> {
-    fn new(
-        exchange: &'a Exchange,
-        by_shape: &'a BTreeMap<u64, ProductDefinitionId>,
-        by_product: &'a BTreeMap<u64, Vec<ProductDefinitionId>>,
-    ) -> Self {
-        let mut prototypes = BTreeMap::new();
-        for (shape, record) in exchange.entities("PRODUCT_DEFINITION_SHAPE") {
-            if let (Some(definition), Some(prototype)) = (
-                record
-                    .partial("PRODUCT_DEFINITION_SHAPE")
-                    .and_then(|partial| partial.parameters.get(2))
-                    .and_then(ValueExt::reference),
-                by_shape.get(&shape),
-            ) {
-                prototypes.insert(definition, prototype);
-            }
-        }
-        Self {
-            exchange,
-            by_shape,
-            by_product,
-            prototypes,
-        }
-    }
-
-    fn of(&self, definition: u64) -> Target<'a> {
-        let Some(record) = self.exchange.records().get(definition) else {
-            return Target::Other;
-        };
-        if record.partial("PRODUCT_DEFINITION_SHAPE").is_some() {
-            return self
-                .by_shape
-                .get(&definition)
-                .map_or(Target::Unresolved, Target::Definition);
-        }
-        let is_definition = record.partials.iter().any(|partial| {
-            partial.name.starts_with("PRODUCT_DEFINITION")
-                && partial.name != "PRODUCT_DEFINITION_SHAPE"
-        });
-        if !is_definition {
-            return Target::Other;
-        }
-        if let Some(prototype) = self.prototypes.get(&definition) {
-            return Target::Definition(prototype);
-        }
-        let single = (|| {
-            let formation = record.parameter(2)?.reference()?;
-            let product = self
-                .exchange
-                .records()
-                .get(formation)?
-                .parameter(2)?
-                .reference()?;
-            match self.by_product.get(&product).map(Vec::as_slice) {
-                Some([single]) => Some(single),
-                _ => None,
-            }
-        })();
-        single.map_or(Target::Unresolved, Target::Definition)
-    }
-
-    fn definition(&self, definition: u64) -> Option<&'a ProductDefinitionId> {
-        match self.of(definition) {
-            Target::Definition(target) => Some(target),
-            Target::Unresolved | Target::Other => None,
-        }
+    fn of(&self, definition: u64) -> Option<&'a ProductDefinitionId> {
+        self.by_definition
+            .get(&definition)
+            .or_else(|| self.by_shape.get(&definition))
     }
 }
 
@@ -125,7 +51,7 @@ impl<'a> Targets<'a> {
 pub(super) fn decode(
     exchange: &Exchange,
     by_shape: &BTreeMap<u64, ProductDefinitionId>,
-    by_product: &BTreeMap<u64, Vec<ProductDefinitionId>>,
+    by_definition: &BTreeMap<u64, ProductDefinitionId>,
     ir: &mut CadIr,
     ctx: &DecodeContext<'_>,
 ) -> Result<StageOutcome<()>, CodecError> {
@@ -139,7 +65,10 @@ pub(super) fn decode(
             losses,
         });
     }
-    let targets = Targets::new(exchange, by_shape, by_product);
+    let targets = Targets {
+        by_shape,
+        by_definition,
+    };
     let mut relations = BTreeMap::<u64, Vec<(u64, Option<u64>)>>::new();
     for (relation, record) in exchange.entities("PROPERTY_DEFINITION_REPRESENTATION") {
         let Some(partial) = record.partial("PROPERTY_DEFINITION_REPRESENTATION") else {
@@ -196,37 +125,36 @@ pub(super) fn decode(
         else {
             continue;
         };
-        let Some(name) = definition
+        let Some(target) = definition
             .parameters
-            .first()
-            .and_then(|value| {
-                string_text(exchange, value, property, "property")
-                    .ok()
-                    .flatten()
-            })
-            .filter(|name| !name.trim().is_empty() && !name.eq_ignore_ascii_case(SEMANTIC_TEXT))
+            .get(2)
+            .and_then(ValueExt::reference)
+            .and_then(|definition| targets.of(definition))
         else {
             continue;
         };
+        let name = match definition
+            .parameters
+            .first()
+            .map(|value| string_text(exchange, value, property, "property"))
+        {
+            Some(Ok(Some(name))) => name,
+            Some(Err(_)) => {
+                *found.entry(target).or_default() += 1;
+                losses.push(StepLossCode::UserAttributeUnread.note(format!(
+                    "user-defined attribute of property #{property} is not read: its name is not valid text"
+                )));
+                continue;
+            }
+            _ => continue,
+        };
+        if name.trim().is_empty() || name.eq_ignore_ascii_case(SEMANTIC_TEXT) {
+            continue;
+        }
         let unread = |reason: &str| {
             StepLossCode::UserAttributeUnread.note(format!(
                 "user-defined attribute '{name}' of property #{property} is not read: {reason}"
             ))
-        };
-        let target = match definition
-            .parameters
-            .get(2)
-            .and_then(ValueExt::reference)
-            .map(|definition| targets.of(definition))
-        {
-            Some(Target::Definition(target)) => target,
-            Some(Target::Unresolved) => {
-                losses.push(unread(
-                    "its product definition does not resolve to one product definition",
-                ));
-                continue;
-            }
-            Some(Target::Other) | None => continue,
         };
         *found.entry(target).or_default() += 1;
         if !linked
@@ -313,8 +241,8 @@ fn single_item(exchange: &Exchange, representation: u64) -> Option<(u64, &RawRec
 
 /// The value of the item `partial` in `record`: the parameter after the name
 /// of a simple instance of two parameters; in a complex instance, the item
-/// partial's one parameter, or the first parameter of the `literals` partial
-/// that holds the inherited literal.
+/// partial's one parameter, or the one parameter of the first `literals`
+/// partial that holds one.
 fn item_value<'a>(record: &'a RawRecord, partial: &str, literals: &[&str]) -> Option<&'a Value> {
     let own = record.partial(partial)?;
     if record.partials.len() == 1 {
@@ -332,16 +260,6 @@ fn item_value<'a>(record: &'a RawRecord, partial: &str, literals: &[&str]) -> Op
             _ => None,
         },
     )
-}
-
-/// The `REPRESENTATION_ITEM.name` of an item: the first parameter of its
-/// `REPRESENTATION_ITEM` partial in a complex instance, else of its own.
-fn item_name<'a>(record: &'a RawRecord, partial: &str) -> Option<&'a Value> {
-    record
-        .partial("REPRESENTATION_ITEM")
-        .or_else(|| record.partial(partial))?
-        .parameters
-        .first()
 }
 
 const INTEGER_LITERALS: [&str; 2] = ["INT_LITERAL", "LITERAL_NUMBER"];
@@ -457,7 +375,7 @@ fn part_counts<'a>(
         if let Some(target) = named
             .then(|| partial.parameters.get(2).and_then(ValueExt::reference))
             .flatten()
-            .and_then(|definition| targets.definition(definition))
+            .and_then(|definition| targets.of(definition))
         {
             properties.insert(id, target);
         }
@@ -489,20 +407,17 @@ fn part_counts<'a>(
             let Some(item) = exchange.records().get(item_id) else {
                 continue;
             };
-            let named_part = [
-                "INTEGER_REPRESENTATION_ITEM",
-                "VALUE_REPRESENTATION_ITEM",
-                "REPRESENTATION_ITEM",
-            ]
-            .into_iter()
-            .find_map(|partial| item_name(item, partial))
-            .and_then(|value| string_text(exchange, value, item_id, "item").ok().flatten())
-            .is_some_and(|name| name.eq_ignore_ascii_case(PART_COUNT));
-            if !named_part {
+            let name = item
+                .partial("REPRESENTATION_ITEM")
+                .or_else(|| item.partials.iter().next())
+                .and_then(|partial| partial.parameters.first())
+                .and_then(|value| string_text(exchange, value, item_id, "item").ok().flatten());
+            if !name.is_some_and(|name| name.eq_ignore_ascii_case(PART_COUNT)) {
                 continue;
             }
             let value = item_value(item, "INTEGER_REPRESENTATION_ITEM", &INTEGER_LITERALS)
-                .or_else(|| item_value(item, "VALUE_REPRESENTATION_ITEM", &[]));
+                .or_else(|| item_value(item, "VALUE_REPRESENTATION_ITEM", &[]))
+                .or_else(|| item_value(item, "REAL_REPRESENTATION_ITEM", &REAL_LITERALS));
             match value
                 .and_then(integral)
                 .and_then(|count| usize::try_from(count).ok())

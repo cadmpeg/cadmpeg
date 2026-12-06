@@ -2393,14 +2393,12 @@ item, which holds the value. A `DESCRIPTIVE_REPRESENTATION_ITEM` states text
 in its description, and a `VALUE_REPRESENTATION_ITEM` a typed value, in their
 own attribute after the inherited name. An `INTEGER_REPRESENTATION_ITEM`, a
 `REAL_REPRESENTATION_ITEM` and a `BOOLEAN_REPRESENTATION_ITEM` state an
-integer, a real and a boolean: after the name in a simple instance, and in
-their `INT_LITERAL`, `REAL_LITERAL`, `LITERAL_NUMBER` or `BOOLEAN_LITERAL`
-partial in a complex one. A property named `semantic text` is PMI semantic
+integer, a real and a boolean: after the name in a simple instance, and in a
+complex one in the item's own partial or in its `INT_LITERAL`,
+`REAL_LITERAL`, `LITERAL_NUMBER` or `BOOLEAN_LITERAL` partial. A property named `semantic text` is PMI semantic
 text. An `attribute validation property` of the product definition states,
 in an `INTEGER_REPRESENTATION_ITEM` or `VALUE_REPRESENTATION_ITEM` named
 `part user attributes`, the number of the part's user-defined attributes.
-Its items for each value kind (`text user attributes` and the like) count
-the attributes of every owner in the file, also of edges and shape aspects.
 
 The decoder reads each such attribute of a product definition that the
 product structure reads, other than semantic text, as a source attribute of
@@ -2408,15 +2406,15 @@ that product definition, with the property name and its one value. A
 `COUNT_MEASURE` value is an integer, or a real where it has a fraction; a
 `NUMERIC_MEASURE`, `RATIO_MEASURE` or `POSITIVE_RATIO_MEASURE` value is a
 real; a `DESCRIPTIVE_MEASURE`, `LABEL` or `TEXT` value is text. It reports an
-attribute that it does not read with `user-attribute.unread`: a product
-definition that does not resolve to one product definition, a general
-property of another name, no single linked representation, a representation
+attribute that it does not read with `user-attribute.unread`: a name that is
+not valid text, a general property of another name, no single linked representation, a representation
 without a single item, a `MEASURE_REPRESENTATION_ITEM` or another typed value
 with a unit, which an attribute value does not carry, an item of another
 type, or an item without a value of its type. It compares the part count of
 the attribute validation property with the attributes it finds on the part,
 read or reported, and reports a difference with
-`user-attribute.count-differs`, and a count that does not read, or part
+`user-attribute.count-differs`; the counts of each value kind are not
+compared, and a count that does not read, or part
 counts that differ between properties, with `user-attribute.count-unread`.
 
 Product definitions and product-definition formations use the inherited base

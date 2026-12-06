@@ -183,27 +183,11 @@ fn an_attribute_of_the_part_shape_is_a_part_attribute() {
 }
 
 #[test]
-fn a_definition_without_a_shape_binds_through_its_product() {
-    let mut part = part(&[CUBE]);
-    let shape = "#7=PRODUCT_DEFINITION_SHAPE('','',#6);\n";
-    let link = "#8=SHAPE_DEFINITION_REPRESENTATION(#7,";
-    assert!(part.records.contains(shape) && part.records.contains(link));
-    part.records = part
-        .records
-        .lines()
-        .filter(|line| !line.starts_with("#7=") && !line.starts_with("#8="))
-        .map(|line| format!("{line}\n"))
-        .collect();
-    let (ir, losses) = decode_records(&part.records, &text(&part, 920, "Company", "NIST"));
-    assert!(losses.is_empty(), "{losses:?}");
-    assert_eq!(attributes(&ir).len(), 1);
-}
-
-#[test]
-fn a_definition_of_a_product_with_two_views_is_reported() {
+fn a_second_view_of_a_product_holds_its_own_attribute() {
     let part = part(&[CUBE]);
     let (ir, losses) = decode(&format!(
-        "#60=PRODUCT_DEFINITION('second','',#4,#5);\n{}",
+        "#60=PRODUCT_DEFINITION('second','',#4,#5);
+{}",
         attribute(
             &part,
             920,
@@ -213,16 +197,19 @@ fn a_definition_of_a_product_with_two_views_is_reported() {
             "DESCRIPTIVE_REPRESENTATION_ITEM('','NIST')"
         )
     ));
-    assert_eq!(
-        losses,
-        [(
-            "step/user-attribute.unread".to_owned(),
-            "user-defined attribute 'Company' of property #920 is not read: its product \
-             definition does not resolve to one product definition"
-                .to_owned()
-        )]
-    );
-    assert!(attributes(&ir).is_empty());
+    assert!(losses.is_empty(), "{losses:?}");
+    let [attribute] = attributes(&ir)[..] else {
+        panic!("one attribute");
+    };
+    let AttributeTarget::ProductDefinition(target) = &attribute.target.entity else {
+        panic!("a product definition target");
+    };
+    assert!(ir.model.product_definitions.len() >= 2);
+    assert!(ir
+        .model
+        .product_definitions
+        .iter()
+        .any(|definition| &definition.id == target));
 }
 
 #[test]
@@ -326,7 +313,7 @@ fn an_attribute_of_another_form_stays_unread() {
 }
 
 #[test]
-fn a_property_without_a_general_property_of_its_name_is_no_user_attribute() {
+fn a_property_whose_general_property_has_another_name_is_reported() {
     let part = part(&[CUBE]);
     for (name, general) in [("Company", "Other"), ("semantic text", "semantic text")] {
         let (ir, losses) = decode(&attribute(

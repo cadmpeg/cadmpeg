@@ -57,6 +57,9 @@ const DRAWING_ITEM_OWNER_TYPES: &[&str] = &[
 pub(super) struct ProductData {
     pub(super) product_definition_ids_by_source: BTreeMap<u64, Vec<ProductDefinitionId>>,
     pub(super) product_definition_ids_by_shape: BTreeMap<u64, ProductDefinitionId>,
+    /// The product definition that each read `PRODUCT_DEFINITION` record
+    /// stands for.
+    pub(super) product_definition_ids_by_definition: BTreeMap<u64, ProductDefinitionId>,
 }
 
 /// How far the walk from the roots has reached a product definition.
@@ -667,6 +670,7 @@ pub(super) fn decode(
         value: ProductData {
             product_definition_ids_by_source,
             product_definition_ids_by_shape,
+            product_definition_ids_by_definition: definition_prototypes,
         },
         claims: typed,
         losses,

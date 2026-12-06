@@ -69,9 +69,10 @@ pub(crate) enum StepLossCode {
     SourceSchemaEditionAssumed,
     /// An attribute string field failed to decode.
     AttributeStringInvalid,
-    /// A user-defined attribute of a part is not read: its representation has
-    /// no single item, or its item is of a kind or form that the decoder does
-    /// not read.
+    /// A user-defined attribute of a part is not read: its name is not valid
+    /// text, a general property associated with it has another name, it has
+    /// no single representation or item, or its item is of a kind or form
+    /// that the decoder does not read.
     UserAttributeUnread,
     /// The user-defined attributes found for a product definition differ in
     /// number from the part count its attribute validation property states.

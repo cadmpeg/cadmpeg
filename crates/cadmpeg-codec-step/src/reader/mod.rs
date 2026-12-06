@@ -511,7 +511,7 @@ fn decode_exchange_mode(
     let mut user_attributes = user_attributes::decode(
         exchange,
         &product.value.product_definition_ids_by_shape,
-        &product.value.product_definition_ids_by_source,
+        &product.value.product_definition_ids_by_definition,
         &mut session.ir,
         session.ctx,
     )?;
