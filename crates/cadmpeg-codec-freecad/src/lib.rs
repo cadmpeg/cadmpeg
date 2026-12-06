@@ -2,9 +2,10 @@
 //! Read and write ZIP-packaged `FreeCAD` `.FCStd` documents.
 //!
 //! [`FcstdCodec`] implements [`cadmpeg_ir::codec::Codec`] and
-//! [`cadmpeg_ir::codec::write::Encoder`]. Retained writes preserve
-//! unedited persistence records and named side entries. Other target bands and
-//! edits without a lossless serializer are rejected explicitly.
+//! [`cadmpeg_ir::codec::write::Encoder`]. Decode reads `Document.xml` and side
+//! entries for schemas 2, 3, and 4 into [`CadIr`]. Retained writes patch
+//! `Document.xml` and repack side entries deterministically while keeping
+//! unedited XML records and named side entries intact.
 //!
 //! <!-- generated: capability fcstd -->
 //! Support: L5 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#freecad-fcstd)).
@@ -238,45 +239,6 @@ fn validate_native(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<Vec<Finding>, 
             None,
         )),
         _ => {}
-    }
-    let mut primitive_properties =
-        std::collections::HashMap::<&str, Vec<&native::PropertyRecord>>::new();
-    for property in &properties {
-        primitive_properties
-            .entry(property.owner.as_str())
-            .or_default()
-            .push(property);
-    }
-    let parent_map = product::ParentMap::new(&product_nodes, &objects, &primitive_properties);
-    for feature in &ir.model.features {
-        let operation = match feature.evaluation.definition() {
-            cadmpeg_ir::features::FeatureDefinition::Operation(operation)
-            | cadmpeg_ir::features::FeatureDefinition::PostProcess { operation, .. } => operation,
-        };
-        let cadmpeg_ir::features::FeatureOperation::Primitive { placement, .. } = operation else {
-            continue;
-        };
-        let Some(object) = objects
-            .iter()
-            .find(|object| feature.native_ref.as_deref() == Some(object.id().as_str()))
-        else {
-            continue;
-        };
-        match design::primitive_placement::resolve(object, &parent_map, &primitive_properties) {
-            Ok(expected)
-                if expected == *placement
-                    && (expected.is_some()
-                        || !design::primitive_placement::carries_frame(
-                            primitive_properties
-                                .get(object.id().as_str())
-                                .map_or(&[][..], Vec::as_slice),
-                        )) => {}
-            _ => findings.push(finding(
-                Check::NativeLinks,
-                "FCStd primitive placement does not match its resolved object and container frames",
-                Some(object.id().to_owned()),
-            )),
-        }
     }
     let gui_provider_ids = gui_providers
         .iter()
@@ -867,8 +829,6 @@ impl CodecBackend for FcstdCodec {
         });
         let mut source_fidelity = cadmpeg_ir::SourceFidelity::for_root(root);
         let mut geometry_transferred = false;
-        let mut stored_sketches = design::v11::sketches::StoredSketches::default();
-        let mut read_features = Vec::new();
         let mut design_native_losses = Vec::new();
         let mut gui_losses = Vec::new();
         let mut transfer_losses = Vec::new();
@@ -985,6 +945,7 @@ impl CodecBackend for FcstdCodec {
                 &mut ir.model,
                 &drawings,
                 &graph.properties,
+                &scan.data,
                 &link_targets,
                 &hosts,
             )?);
@@ -1041,6 +1002,8 @@ impl CodecBackend for FcstdCodec {
             )?;
             let intermediate =
                 design::intermediate_payloads(&graph.objects, &graph.properties, &shape_payloads);
+            let mut stored_sketches = design::v11::sketches::StoredSketches::default();
+            let mut read_features = Vec::new();
             let mut read = design::FileParameters {
                 parameters: Vec::new(),
                 sheets: Vec::new(),
@@ -1055,7 +1018,7 @@ impl CodecBackend for FcstdCodec {
                     native_losses,
                 } = design::transfer(
                     ctx,
-                    &mut ir,
+                    &ir,
                     design::DesignObjects {
                         objects: &graph.objects,
                         extensions: &graph.extensions,
@@ -1072,7 +1035,7 @@ impl CodecBackend for FcstdCodec {
                 design_native_losses = native_losses;
                 transfer_losses.extend(design_losses);
                 design::resolve::resolve_operation_selections(
-                    &mut ir,
+                    &ir,
                     &mut read_features,
                     &graph.properties,
                     &topology_occurrences,
@@ -1229,7 +1192,12 @@ impl CodecBackend for FcstdCodec {
                     &mut transfer_losses,
                 )?;
             }
-            drawing::resolve_targets(&mut ir);
+            drawing::resolve_targets(
+                &mut ir,
+                &products.parents,
+                &graph.objects,
+                &mut transfer_losses,
+            );
             design_beyond_depth |=
                 ctx.depth() < DecodeDepth::Design && drawing::targets_feature(&ir, &graph.objects);
             design::v11::states::state(
@@ -1240,6 +1208,9 @@ impl CodecBackend for FcstdCodec {
                 &graph.properties,
                 &mut transfer_losses,
             )?;
+            if ctx.depth() >= DecodeDepth::Design {
+                design::v11::omissions::charge(&ir, &read_features, &mut transfer_losses);
+            }
             // A persistent name binds the record of the current model it names;
             // the records of other states are not bound.
             let stated = design::v11::states::record_ids(&ir.geometry)
@@ -1392,15 +1363,14 @@ impl CodecBackend for FcstdCodec {
                 digest,
             );
         }
-        let mut body = DecodeBody {
-            transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(
+        let mut body = {
+            let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
                 ctx.depth(),
                 geometry_transferred,
-            ),
-            coverage: cadmpeg_ir::report::decode::Coverage::default(),
-            losses,
-            notes: summary_notes,
-            transfer_ledger: cadmpeg_ir::report::decode::TransferLedger::default(),
+            ));
+            body.losses = losses;
+            body.notes = summary_notes;
+            body
         };
         if design_beyond_depth {
             body.source_holds(cadmpeg_core::decode::ArenaClass::Design);

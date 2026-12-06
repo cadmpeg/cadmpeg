@@ -12,6 +12,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, StoredOrigin};
 use cadmpeg_ir::design::ids::ContainerId;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::body::Combine;
 use cadmpeg_ir::design::ops::shared::{Limit, RadialDimension, Span, ToolDisposition};
@@ -25,13 +26,12 @@ use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, Members, PickTarget, Picked, Picks, Selection,
 };
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::frame::Frame;
@@ -166,6 +166,7 @@ pub(in crate::reader) fn attach(
             current.push(state(Member::Feature(stored), others));
         }
         ir.design.containers.push(Container::Unordered {
+            name: None,
             id: container.clone(),
             kind: UnorderedKind::Group,
             members: container_members,

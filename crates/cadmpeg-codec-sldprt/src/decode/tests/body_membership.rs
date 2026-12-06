@@ -59,8 +59,8 @@ fn decode_builds_valid_topology_and_plane() {
         .collect();
     assert!(xs.contains(&1000.0));
 
-    let report = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let report =
+        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(report.is_ok(), "validation findings: {:?}", report.findings);
     assert_eq!(result.ir().geometry.loops[0].coedges().len(), 3);
     assert!(result

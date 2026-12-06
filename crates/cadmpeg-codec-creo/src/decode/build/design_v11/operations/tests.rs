@@ -9,18 +9,18 @@ use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::swept::{ExtrudeDirection, ExtrudeOrigin};
 use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, SymmetricMeasure};
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
-use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
 use cadmpeg_ir::ids::EdgeId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{
     Angle, Length, NonZeroLength, PositiveAngle, PositiveLength, PositiveReal,
 };
 use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
 
 use super::*;
 use crate::decode::operation::{
-    Chamfer, Effect, Extrude, ExtrudeExtent, Faces, Helix, HelixAxis, Hole, HoleForm,
-    HolePlacement, Operand, PlaneFrame, Profile, RevolutionAxis, Revolve, Round, Thicken,
+    Chamfer, CoordinateFrame, Effect, Extrude, ExtrudeExtent, Faces, Helix, HelixAxis, Hole,
+    HoleForm, HolePlacement, Operand, PlaneFrame, Profile, RevolutionAxis, Revolve, Round, Thicken,
     ThickenSide, Travel,
 };
 
@@ -108,6 +108,7 @@ fn project(operation: Operation) -> Projected {
 
 fn extrude(direction: [f64; 3], extent: ExtrudeExtent) -> Operation {
     Operation::Extrude(Extrude {
+        measured_from_section: true,
         profile: Profile::Sketch(sketch()),
         travel: Travel::new(direction),
         extent: Some(extent),
@@ -124,8 +125,8 @@ fn positive(value: f64) -> PositiveLength {
     PositiveLength::new(value).expect("length")
 }
 
-fn along(value: [f64; 3]) -> FeatureDirection3 {
-    FeatureDirection3::new(Vector3::from(value)).expect("direction")
+fn along(value: [f64; 3]) -> NonzeroVector3 {
+    NonzeroVector3::new(Vector3::from(value)).expect("direction")
 }
 
 /// The edge 9, or the face 7, in the result of feature 10.
@@ -152,7 +153,7 @@ fn length(value: f64) -> Dimension<Length> {
 }
 
 #[test]
-fn an_extrude_travels_along_its_section_normal_from_the_section_plane() {
+fn an_extrude_measured_from_its_section_states_the_profile_plane() {
     let projected = project(extrude(
         [0.0, 0.0, -1.0],
         ExtrudeExtent::OneSided(depth(12.5)),
@@ -233,6 +234,15 @@ fn a_symmetric_depth_is_the_total() {
     );
 }
 
+/// The direction a travel of `vector` is stated as where the section normal
+/// does not give it.
+fn travel_along(vector: [f64; 3]) -> ExtrudeDirection {
+    ExtrudeDirection::Along {
+        direction: Box::new(selections::unread_construction(Some(unit(vector)))),
+        lengths_along_normal: None,
+    }
+}
+
 #[test]
 fn a_travel_off_the_section_normal_is_unstated_and_marked() {
     let projected = project(extrude(
@@ -247,8 +257,27 @@ fn a_travel_off_the_section_normal_is_unstated_and_marked() {
 }
 
 #[test]
+fn a_travel_whose_section_frame_is_not_read_is_its_vector() {
+    let projected = project(Operation::Extrude(Extrude {
+        measured_from_section: false,
+        profile: Profile::Unread,
+        travel: Travel::new([0.0, -2.0, 0.0]),
+        extent: Some(ExtrudeExtent::OneSided(depth(8.0))),
+        effect: Effect::Join,
+        solid: Some(true),
+    }));
+    let FeatureOperation::Extrude(extrude) = projected.operation else {
+        panic!("extrude");
+    };
+    assert!(matches!(extrude.profile.picks, Picks::Unread));
+    assert_eq!(extrude.direction, Some(travel_along([0.0, -1.0, 0.0])));
+    assert_eq!(extrude.origin, None);
+}
+
+#[test]
 fn an_extrude_with_no_operand_read_is_an_extrude_with_no_operand_stated() {
     let projected = project(Operation::Extrude(Extrude {
+        measured_from_section: false,
         profile: Profile::Unread,
         travel: Travel::Unread,
         extent: None,
@@ -580,11 +609,7 @@ fn a_curve_equation_states_the_frame_of_its_coordinates() {
         Vector3::new(0.0, 0.0, 1.0),
     )
     .expect("frame");
-    let projected = project(Operation::CurveEquation {
-        frame: Some(frame),
-        entity_id: 7,
-        assignments: 2,
-    });
+    let projected = project(Operation::CurveEquation { frame: Some(frame) });
     assert!(!projected.partial);
     let FeatureOperation::Curve(curve) = projected.operation else {
         panic!("curve");

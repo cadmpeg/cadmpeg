@@ -535,7 +535,6 @@ fn a_legacy_side_face_can_join_several_curves_of_one_section() {
     let model = legacy_side(&MERGED_SIDE);
     assert!(legacy_loft(&model, 17, [19, 23], merged_curves).is_some());
     assert!(loft_result(&model, 17, [19, 23], merged_curves).is_some());
-    assert!(loft_final_proof(&model, 17, [19, 23], merged_curves, false).is_some());
     // The side face names both curves of the first boundary, so a boundary
     // with only one of them, or with a third curve, is not complete.
     assert!(legacy_loft(&model, 17, [19, 23], legacy_curves).is_none());
@@ -604,7 +603,7 @@ fn a_legacy_side_tail_with_more_than_two_groups_keeps_the_group_form() {
 }
 
 #[test]
-fn a_bound_state_screens_a_merged_side_tail_like_the_two_group_form() {
+fn the_screen_reads_a_merged_side_tail_like_the_two_group_form() {
     let model = |tail: &[i64]| {
         let mut model = legacy_side(tail);
         model.model.attributes.remove(0);
@@ -746,33 +745,37 @@ fn a_failed_state_is_its_own_refusal() {
     ));
 }
 
-fn final_proof(model: &CadIr, bound: bool) -> bool {
-    loft_final_proof(model, 17, [19, 23], legacy_curves, bound).is_some()
+fn reported(model: &CadIr, generator: u32, sections: [u32; 2]) -> bool {
+    let loss = final_model_loss(model, "synthetic-loft", generator, sections, legacy_curves);
+    if let Some(loss) = &loss {
+        assert_eq!(
+            loss.code.local_code(),
+            InventorLossCode::FeatureLoftFinalModelContradicts.code()
+        );
+    }
+    loss.is_some()
+}
+
+fn contradicted(model: &CadIr) -> bool {
+    reported(model, 17, [19, 23])
 }
 
 #[test]
-fn a_bound_state_proves_a_loft_whose_cap_a_later_feature_consumed_or_copied() {
+fn a_loft_whose_cap_a_later_feature_consumed_or_copied_is_not_contradicted() {
     for later in [consumed_cap(), copied_cap()] {
         assert!(loft_result(&later, 17, [19, 23], legacy_curves).is_none());
-        assert!(final_proof(&later, true));
+        assert!(!contradicted(&later));
     }
-    // A complete final model needs no state.
-    assert!(final_proof(&legacy_model(), false));
+    // A complete final model.
+    assert!(!contradicted(&legacy_model()));
 }
 
 #[test]
-fn a_loft_without_a_bound_state_needs_the_final_model_to_prove_it() {
-    for later in [consumed_cap(), copied_cap()] {
-        assert!(!final_proof(&later, false));
-    }
-}
-
-#[test]
-fn a_bound_state_does_not_admit_an_owned_face_that_contradicts_the_loft() {
+fn an_owned_face_that_the_sections_do_not_give_contradicts_the_loft() {
     let check = |edit: &dyn Fn(&mut CadIr)| {
         let mut model = consumed_cap();
         edit(&mut model);
-        assert!(!final_proof(&model, true));
+        assert!(contradicted(&model));
     };
     // A cap of a section that the loft does not use.
     check(&|model| model.model.attributes[0].values[10] = Some(AttributeValue::Integer(40)));
@@ -784,30 +787,28 @@ fn a_bound_state_does_not_admit_an_owned_face_that_contradicts_the_loft() {
     check(&|model| model.model.attributes[0].values[11] = Some(AttributeValue::Integer(261)));
     // A name of another family on a face of the generator.
     let sweep = self::model();
-    assert!(loft_final_proof(&sweep, 17, [19, 23], legacy_curves, true).is_none());
+    assert!(contradicted(&sweep));
 }
 
 #[test]
-fn a_bound_state_admits_a_final_model_that_holds_no_face_of_the_loft() {
+fn a_final_model_that_holds_no_face_of_the_loft_does_not_contradict_it() {
     // Generator 18 names no face: every face of the loft is gone.
-    assert!(loft_final_proof(&legacy_model(), 18, [19, 23], legacy_curves, true).is_some());
-    assert!(loft_final_proof(&legacy_model(), 18, [19, 23], legacy_curves, false).is_none());
-    assert!(loft_final_proof(&legacy_model(), 17, [19, 19], legacy_curves, true).is_none());
+    assert!(!reported(&legacy_model(), 18, [19, 23]));
+    assert!(reported(&legacy_model(), 17, [19, 19]));
 }
 
 #[test]
-fn a_bound_state_admits_a_face_that_a_later_feature_re_surfaced() {
+fn a_face_that_a_later_feature_re_surfaced_does_not_contradict_the_loft() {
     // The projector proves the surface of each face on the state after the
     // loft. The final model can hold another surface under the same name.
     let cylinder = || self::model().geometry.surfaces[2].geometry.clone();
     let mut cap = consumed_cap();
     cap.geometry.surfaces[1].geometry = cylinder();
-    assert!(final_proof(&cap, true));
-    assert!(!final_proof(&cap, false));
+    assert!(!contradicted(&cap));
     // The side face of the legacy form.
     let mut side = consumed_cap();
     side.geometry.surfaces[2].geometry = cylinder();
-    assert!(final_proof(&side, true));
+    assert!(!contradicted(&side));
     // The caps and the side face of the schema-44 form, with the side face
     // on a surface that is no loft surface.
     let mut modern = self::model();
@@ -830,10 +831,10 @@ fn a_bound_state_admits_a_face_that_a_later_feature_re_surfaced() {
     }
     modern.geometry.surfaces[0].geometry = cylinder();
     assert!(loft_result(&modern, 17, [19, 23], legacy_curves).is_none());
-    assert!(final_proof(&modern, true));
+    assert!(!contradicted(&modern));
     // A name that no loft writes is still a contradiction.
     modern.model.attributes[2].values[21] = Some(AttributeValue::Integer(0));
-    assert!(!final_proof(&modern, true));
+    assert!(contradicted(&modern));
 }
 
 #[test]
@@ -844,7 +845,7 @@ fn a_legacy_attribute_that_the_projector_refuses_refuses_the_screen() {
         let mut model = consumed_cap();
         edit(&mut model);
         assert!(legacy_loft(&model, 17, [19, 23], legacy_curves).is_none());
-        assert!(!final_proof(&model, true));
+        assert!(contradicted(&model));
     };
     // The attribute of the later generator, count 0.
     refused(&|model| model.model.attributes[2].values[6] = Some(AttributeValue::Integer(0)));

@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::records::DesignRecords;
 use crate::design::feature::{FeatureOperation, StoredOrigin};
 use crate::document::{CadIr, ScopeViolation};
+use crate::ids::Identity;
 use crate::index::ModelIndex;
 use crate::report::check::{Check, Finding};
 use crate::report::Severity;
@@ -170,17 +171,13 @@ pub(super) fn check_identities(ir: &CadIr, ids: &ModelIndex<'_>, findings: &mut 
     });
 }
 
-/// Checks design references against native namespaces the document holds.
+/// Every `native_ref` of a design record names a native record of the
+/// document (part 10, Scope and linkage).
 fn check_native_refs(index: &DesignRecords<'_>, ids: &ModelIndex<'_>, findings: &mut Vec<Finding>) {
     let ir = index.ir;
-    let mut check = |owner: &str, native_ref: Option<&String>| {
+    let mut check = |owner: &str, native_ref: Option<&Identity>| {
         let Some(target) = native_ref else { return };
-        let resolves = crate::validate::annotations_native::native_link_resolves(
-            ir,
-            |target| ids.native_record_owns(target),
-            target,
-        );
-        if !resolves {
+        if !ids.native_record_owns(target.as_str()) {
             super::error(
                 findings,
                 owner,
@@ -239,9 +236,6 @@ fn check_native_refs(index: &DesignRecords<'_>, ids: &ModelIndex<'_>, findings: 
     }
     for rule in &design.sheet_metal_rules {
         check(rule.id.as_str(), rule.native_ref.as_ref());
-    }
-    for program in &design.programs {
-        check(program.id.as_str(), program.native_ref.as_ref());
     }
     for configuration in &design.configurations {
         check(configuration.id.as_str(), configuration.native_ref.as_ref());

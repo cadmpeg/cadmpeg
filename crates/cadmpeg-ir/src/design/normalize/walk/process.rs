@@ -335,7 +335,6 @@ impl Walk for MachiningFeature {
             class: _,
             native_kind: _,
             geometry,
-            native_ref: _,
         } = self;
         geometry.walk(into)
     }
@@ -348,7 +347,6 @@ impl Walk for ProcessGroup {
             kind,
             name: _,
             parent: _,
-            native_ref: _,
         } = self;
         kind.walk(into)
     }
@@ -372,7 +370,6 @@ impl Walk for ProcessParameter {
             kind: _,
             definition,
             value: _,
-            native_ref: _,
         } = self;
         definition.walk(into)
     }

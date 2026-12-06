@@ -130,7 +130,7 @@ fn assert_relative(label: &str, computed: f64, expected: f64, relative: f64) {
 
 /// Measure, then tessellate, one derived body against its closed forms.
 fn assert_solid(label: &str, ir: &CadIr, volume: f64, area: f64, centroid: [f64; 3]) {
-    let validation = cadmpeg_ir::validate_neutral(ir, Vec::new()).expect("validate");
+    let validation = cadmpeg_ir::validate_neutral(ir).expect("validate");
     let errors: Vec<_> = validation
         .findings
         .iter()

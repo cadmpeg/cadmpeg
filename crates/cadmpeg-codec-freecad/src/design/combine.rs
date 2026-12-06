@@ -1,13 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Booleans, compounds, and the shape copies as their properties store them.
-//!
-//! `arena` is the feature-arena copy. The design statement matches the record.
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::operation_settings::{BooleanKind, CombineDestination};
-use cadmpeg_ir::features::selections::BodySelection;
-use cadmpeg_ir::features::{CombineOperands, FeatureOperation};
 
 use super::operand::{Links, ReadSelection};
 use super::PropertyRecord;
@@ -37,35 +32,6 @@ pub(crate) struct ReadCombine {
     pub(super) operands: ReadOperands,
     /// A `PartDesign` boolean consumes its tools. A Part boolean leaves them.
     pub(super) keeps_tools: bool,
-}
-
-impl ReadCombine {
-    /// The feature-arena copy. `None` where the arena refuses the operands.
-    pub(super) fn arena(&self) -> Option<FeatureOperation> {
-        let (target, tools) = match &self.operands {
-            ReadOperands::TargetTools { target, tools } => {
-                (target.property.clone(), tools.property.clone())
-            }
-            ReadOperands::Peers(shapes) => (
-                format!("{}:link:0", shapes.property),
-                format!("{}:links:1..{}", shapes.property, shapes.links.len()),
-            ),
-        };
-        Some(FeatureOperation::Combine {
-            operands: CombineOperands::new(
-                BodySelection::Native(target),
-                BodySelection::Native(tools),
-            )
-            .ok()?,
-            op: match self.op {
-                ReadCombineOp::Join => BooleanKind::Join,
-                ReadCombineOp::Cut => BooleanKind::Cut,
-                ReadCombineOp::Intersect => BooleanKind::Intersect,
-            },
-            keep_tools: false,
-            destination: CombineDestination::default(),
-        })
-    }
 }
 
 pub(super) fn read(

@@ -162,7 +162,9 @@ fn bound(
         identities: &[],
         entities: &[],
     };
-    bind(&mut scopes, &sources, &mut histories, scope_histories);
+    crate::test_support::with_decode_context(|ctx| {
+        bind(&mut scopes, &sources, &mut histories, scope_histories, ctx).unwrap();
+    });
     let [scope] = scopes;
     scope.input_states
 }

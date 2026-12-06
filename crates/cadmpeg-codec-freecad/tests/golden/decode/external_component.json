@@ -38,7 +38,7 @@
             }
           },
           "id": "fcstd:design:feature#ExternalPrototype",
-          "name": "ExternalPrototype",
+          "name": "External spacer",
           "native_ref": "fcstd:native:object#ExternalPrototype"
         }
       ],
@@ -734,7 +734,6 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": []
     },

@@ -122,39 +122,3 @@ fn a_pick_names_only_a_producer_before_the_picking_feature() {
         Some(native(7))
     );
 }
-
-/// The name table restates a result topology whose faces and edges it names
-/// with the producing feature, a result topology with a member it does not
-/// name so without its members, and no result topology it names nothing of.
-#[test]
-fn the_name_table_restates_the_result_topologies_it_names() {
-    use cadmpeg_ir::design::projection::restated::Restater;
-    use cadmpeg_ir::ids::FeatureResultTopologyId;
-
-    let result = |key: &str, producer: u32, surfaces: &[u32], curves: &[u32]| FeatureResult {
-        feature: feature(producer),
-        surfaces: surfaces.to_vec(),
-        curves: curves.to_vec(),
-        copy: FeatureResultTopologyId::mint(format!("creo:model:feature-result-topology#{key}"))
-            .expect("result id"),
-    };
-    let scan = scan();
-    let mut ir = geometry();
-    let results = [
-        result("named", 10, &[7], &[9]),
-        result("consumed", 10, &[7, 5], &[]),
-        result("unnamed", 11, &[8], &[]),
-    ];
-    let order = [feature(10), feature(11)];
-    Names::new(&scan, order.iter()).restate_results(&results, &mut ir);
-    let restated = |key: &str| {
-        ir.model
-            .restated()
-            .get(&format!("creo:model:feature-result-topology#{key}"))
-            .and_then(|restating| restating.cut_by(|by| by == &Restater::Names))
-            .map(Vec::from_iter)
-    };
-    assert_eq!(restated("named"), Some(Vec::new()));
-    assert_eq!(restated("consumed"), Some(vec!["members"]));
-    assert_eq!(restated("unnamed"), None);
-}

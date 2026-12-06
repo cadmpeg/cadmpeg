@@ -240,7 +240,7 @@ const SET_FORMS: [SetForm; 5] = [
     },
     SetForm {
         len: two_distances::LEN,
-        tangent_chain: two_distances::FLAG,
+        tangent_chain: two_distances::TANGENT_CHAIN,
         distance_reversed: Some(two_distances::DISTANCE_REVERSED),
         spec: SpecForm::TwoDistances,
         owners: [
@@ -258,7 +258,7 @@ const SET_FORMS: [SetForm; 5] = [
     },
     SetForm {
         len: distance_angle::LEN,
-        tangent_chain: distance_angle::FLAG,
+        tangent_chain: distance_angle::TANGENT_CHAIN,
         distance_reversed: Some(distance_angle::DISTANCE_REVERSED),
         spec: SpecForm::DistanceAngle,
         owners: [

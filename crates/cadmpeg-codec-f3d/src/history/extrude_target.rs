@@ -1,15 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Reconcile planar Extrude termination recipes with their stored caps.
 
+use crate::design::sketches::{Sketch, SketchFrame};
 use std::collections::{BTreeSet, HashMap};
 
+use crate::design::face_resolve::FaceSelection;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::extents::{ExtrudeExtent, LinearTermination};
-use cadmpeg_ir::features::selections::FaceSelection;
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::sketches::Sketch;
 
 use super::output_chain::OutputChain;
 use crate::design::extrude_travel::{TravelEnd, TravelSides, TravelStart};
@@ -31,7 +29,15 @@ pub(crate) struct Inputs<'a> {
 }
 
 /// The faces that the extrusions of some scopes end at, by scope.
-pub(crate) type Targets = HashMap<String, FaceSelection>;
+pub(crate) type Targets = HashMap<String, Target>;
+
+/// What the group that an extrusion ends at selects.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Target {
+    pub(crate) group: String,
+    /// The state and the face of it, where the stored caps show one.
+    pub(crate) face: Option<(i64, i64)>,
+}
 
 /// State the face that the operand of each extrusion to one face selects,
 /// where its recipe and the stored caps show it, else no face.
@@ -50,33 +56,13 @@ pub(crate) fn bind(
     Ok((targets, losses))
 }
 
-/// Copy `targets` to the features of the v10 arena.
-pub(crate) fn arena(features: &mut [Feature], targets: &Targets) {
-    for feature in features {
-        let Some(target) = feature.native_ref.as_deref().and_then(|id| targets.get(id)) else {
-            continue;
-        };
-        feature.evaluation.edit(|definition, _| {
-            if let FeatureDefinition::Operation(FeatureOperation::Extrude {
-                extent: ExtrudeExtent::OneSided { side },
-                ..
-            }) = definition
-            {
-                if let LinearTermination::ToFace { face, .. } = &mut side.termination {
-                    face.clone_from(target);
-                }
-            }
-        });
-    }
-}
-
 /// The face that `extrusion` ends at, where a recipe of its operand names one.
 fn reconciled(
     extrusion: &Extrusion<'_>,
     sketches: &[Sketch],
     input: &mut Inputs<'_>,
     losses: &mut Vec<LossNote>,
-) -> Result<Option<FaceSelection>, CodecError> {
+) -> Result<Option<Target>, CodecError> {
     let Extrusion {
         scope,
         travel,
@@ -170,10 +156,12 @@ fn reconciled(
         .and_then(|face| super::body_closures::stable_ref(face.as_str()))
         .into_iter()
         .collect();
-    let sketch = crate::design::face_resolve::extrude_profile_sketch_id(profile)
+    let sketch = profile
+        .planar()
+        .and_then(|planar| planar.sketch())
         .and_then(|id| sketches.iter().find(|sketch| sketch.id == *id))
-        .and_then(Sketch::resolved_placement);
-    let selected = sketch.and_then(|(origin, normal, _)| {
+        .map(|sketch| sketch.frame);
+    let selected = sketch.and_then(|SketchFrame { origin, normal, .. }| {
         let sweep = normal.get().scale(travel.sign()?).unit()?;
         let start = match &travel.start {
             TravelStart::ProfilePlane => Some(origin.get()),
@@ -226,17 +214,12 @@ fn reconciled(
             .or_else(|| cap_match(&preceding, None, retained_caps))
     });
     if let Some(slot) = selected {
-        let selection = crate::design::face_resolve::historical_face_selection_with_native(
-            scope,
-            state.previous_state_id,
-            vec![slot],
-            native.clone(),
-        );
-        if selection.is_some() {
-            operand.resolved_face_slots = vec![slot];
-            operand.resolved_active_face = None;
-        }
-        return Ok(selection);
+        operand.resolved_face_slots = vec![slot];
+        operand.resolved_active_face = None;
+        return Ok(Some(Target {
+            group: native.clone(),
+            face: Some((state.previous_state_id, slot)),
+        }));
     }
     let had_candidate = !matches!(face, FaceSelection::Native(_)) || !preceding.is_empty();
     operand.resolved_face_slots.clear();
@@ -246,7 +229,10 @@ fn reconciled(
             "Extrude termination {} retains its native recipe because its derived faces and recipe candidates have no unique stored-cap agreement.", operand.id
         )));
     }
-    Ok(Some(FaceSelection::Native(native.clone())))
+    Ok(Some(Target {
+        group: native.clone(),
+        face: None,
+    }))
 }
 
 fn sole<T>(mut rows: impl Iterator<Item = T>) -> Option<T> {

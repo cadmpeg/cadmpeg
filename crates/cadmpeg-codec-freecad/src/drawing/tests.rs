@@ -145,7 +145,19 @@ pub(crate) fn recovers_techdraw_page_template_and_view_graph() {
             }]
         })
     );
-    assert_eq!(drawing(&result, "Template").assets.len(), 1);
+    let [file] = result.ir().model.assets.as_slice() else {
+        panic!("the template's file");
+    };
+    assert_eq!(
+        drawing(&result, "Template").assets,
+        std::slice::from_ref(&file.id)
+    );
+    assert_eq!(
+        file.media_type
+            .as_ref()
+            .map(cadmpeg_core::text::NonBlankString::as_str),
+        Some("image/svg+xml")
+    );
     assert_eq!(
         definition(&result, "View"),
         cadmpeg_core::json!({
@@ -447,7 +459,13 @@ fn a_view_shows_the_occurrence_of_an_object_in_a_group() {
         .model
         .occurrences
         .iter()
-        .find(|occurrence| occurrence.native_ref.as_deref() == Some("fcstd:native:object#Grouped"))
+        .find(|occurrence| {
+            occurrence
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some("fcstd:native:object#Grouped")
+        })
         .expect("an occurrence");
     assert_eq!(
         definition(&result, "View")["shows"],
@@ -461,6 +479,184 @@ fn a_view_shows_the_occurrence_of_an_object_in_a_group() {
         ])
     );
     assert_valid_document(result.ir());
+}
+
+#[test]
+fn a_view_shows_an_object_of_a_placed_container_by_its_path() {
+    let decoded = |placement: &str, source: &[&str]| {
+        let links = source
+            .iter()
+            .map(|name| format!(r#"<Link value="{name}"/>"#))
+            .collect::<Vec<_>>()
+            .concat();
+        let document = format!(
+            r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="5">
+ <Object type="App::Part" name="Outer" id="1"/>
+ <Object type="App::Part" name="Inner" id="2"/>
+ <Object type="Part::Feature" name="Shape" id="3"/>
+ <Object type="App::Link" name="Link" id="4"/>
+ <Object type="TechDraw::DrawViewPart" name="View" id="5"/>
+</Objects>
+<ObjectData Count="5">
+ <Object name="Outer"><Properties Count="2">
+  <Property name="Group" type="App::PropertyLinkList"><LinkList count="1"><Link value="Inner"/></LinkList></Property>
+  <Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="{placement}" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>
+ </Properties></Object>
+ <Object name="Inner"><Properties Count="1">
+  <Property name="Group" type="App::PropertyLinkList"><LinkList count="2"><Link value="Shape"/><Link value="Link"/></LinkList></Property>
+ </Properties></Object>
+ <Object name="Shape"><Properties Count="0"/></Object>
+ <Object name="Link"><Properties Count="1">
+  <Property name="LinkedObject" type="App::PropertyXLink"><XLink name="Shape"/></Property>
+ </Properties></Object>
+ <Object name="View"><Properties Count="1">
+  <Property name="Source" type="App::PropertyLinkList"><LinkList count="{}">{links}</LinkList></Property>
+ </Properties></Object>
+</ObjectData></Document>"#,
+            source.len()
+        );
+        let result = FcstdCodec
+            .decode(
+                &mut Cursor::new(archive(&document)),
+                &DecodeOptions::default(),
+            )
+            .expect("a view of objects in containers");
+        assert_valid_document(result.ir());
+        result
+    };
+    let occurrence = |result: &cadmpeg_ir::codec::DecodeResult, name: &str| {
+        let native = format!("fcstd:native:object#{name}");
+        let mut named = result.ir().model.occurrences.iter();
+        let named = named.find(|row| {
+            row.native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some(native.as_str())
+        });
+        named.expect("an occurrence").id.as_str().to_owned()
+    };
+    let shown = |result: &cadmpeg_ir::codec::DecodeResult, name: &str, path: &[&str]| {
+        let mut entry = cadmpeg_core::json!({
+            "entity": {"kind": "occurrence", "occurrence": occurrence(result, name)}
+        });
+        if !path.is_empty() {
+            let steps = path.iter().map(|step| {
+                cadmpeg_core::json!({
+                    "occurrence": {"kind": "occurrence", "value": occurrence(result, step)}
+                })
+            });
+            entry["path"] = steps.collect();
+        }
+        entry
+    };
+    let unplaced = |result: &cadmpeg_ir::codec::DecodeResult| {
+        has_loss(
+            result,
+            FreecadLossCode::DrawingFactUnstated,
+            "does not state where it shows Link",
+        )
+    };
+
+    let result = decoded("10", &["Shape"]);
+    assert_eq!(
+        definition(&result, "View")["shows"],
+        cadmpeg_core::json!([shown(&result, "Shape", &["Outer", "Inner"])])
+    );
+    let result = decoded("10", &["Link"]);
+    assert_eq!(
+        definition(&result, "View")["shows"],
+        cadmpeg_core::json!([shown(&result, "Link", &[])])
+    );
+    assert!(!unplaced(&result));
+    let result = decoded("10", &["Shape", "Link"]);
+    assert_eq!(
+        definition(&result, "View")["shows"],
+        cadmpeg_core::json!([
+            shown(&result, "Shape", &["Outer", "Inner"]),
+            {"entity": {
+                "kind": "unresolved",
+                "native": {"codec": "fcstd", "value": {"kind": "text", "value": "Link"}}
+            }}
+        ])
+    );
+    assert!(unplaced(&result));
+    let result = decoded("0", &["Shape", "Link"]);
+    assert_eq!(
+        definition(&result, "View")["shows"],
+        cadmpeg_core::json!([
+            shown(&result, "Shape", &["Outer", "Inner"]),
+            shown(&result, "Link", &["Outer", "Inner"])
+        ])
+    );
+    assert!(!unplaced(&result));
+}
+
+#[test]
+fn a_view_states_its_scale_where_that_scale_is_in_force() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="5">
+ <Object type="TechDraw::DrawPage" name="Page" id="1"/>
+ <Object type="TechDraw::DrawProjGroup" name="Group" id="2"/>
+ <Object type="TechDraw::DrawProjGroupItem" name="Item" id="3"/>
+ <Object type="TechDraw::DrawViewPart" name="OnPage" id="4"/>
+ <Object type="TechDraw::DrawViewPart" name="Own" id="5"/>
+</Objects>
+<ObjectData Count="5">
+ <Object name="Page"><Properties Count="2">
+  <Property name="Scale" type="App::PropertyFloatConstraint"><Float value="4"/></Property>
+  <Property name="Views" type="App::PropertyLinkList"><LinkList count="3"><Link value="Group"/><Link value="OnPage"/><Link value="Own"/></LinkList></Property>
+ </Properties></Object>
+ <Object name="Group"><Properties Count="3">
+  <Property name="Scale" type="App::PropertyFloatConstraint"><Float value="2"/></Property>
+  <Property name="ScaleType" type="App::PropertyEnumeration"><Integer value="2"/></Property>
+  <Property name="Views" type="App::PropertyLinkList"><LinkList count="1"><Link value="Item"/></LinkList></Property>
+ </Properties></Object>
+ <Object name="Item"><Properties Count="3">
+  <Property name="Scale" type="App::PropertyFloatConstraint"><Float value="3"/></Property>
+  <Property name="Perspective" type="App::PropertyBool"><Bool value="true"/></Property>
+  <Property name="Focus" type="App::PropertyDistance"><Float value="100"/></Property>
+ </Properties></Object>
+ <Object name="OnPage"><Properties Count="4">
+  <Property name="Scale" type="App::PropertyFloatConstraint"><Float value="3"/></Property>
+  <Property name="ScaleType" type="App::PropertyEnumeration"><Integer value="0"/></Property>
+  <Property name="Perspective" type="App::PropertyBool"><Bool value="true"/></Property>
+  <Property name="Focus" type="App::PropertyDistance"><Float value="100"/></Property>
+ </Properties></Object>
+ <Object name="Own"><Properties Count="3">
+  <Property name="Scale" type="App::PropertyFloatConstraint"><Float value="3"/></Property>
+  <Property name="Direction" type="App::PropertyVector"><PropertyVector valueX="0" valueY="0" valueZ="1"/></Property>
+  <Property name="XDirection" type="App::PropertyVector"><PropertyVector valueX="0" valueY="0" valueZ="-2"/></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+    let result = FcstdCodec
+        .decode(
+            &mut Cursor::new(archive(document)),
+            &DecodeOptions::default(),
+        )
+        .expect("scaled views");
+    assert_valid_document(result.ir());
+    let stated = |name: &str| {
+        let view = definition(&result, name);
+        let record = drawing(&result, name);
+        let keeps = record
+            .source_settings
+            .keys()
+            .any(|key| key.to_string() == "fcstd:Scale");
+        (view["scale"].clone(), view["perspective"].clone(), keeps)
+    };
+    let none = serde_json::Value::Null;
+    let number = |value: f64| cadmpeg_core::json!(value);
+    assert_eq!(stated("Group"), (number(2.0), none.clone(), false));
+    assert_eq!(stated("Item"), (none.clone(), number(50.0), true));
+    assert_eq!(stated("OnPage"), (none.clone(), number(25.0), true));
+    assert_eq!(stated("Own"), (number(3.0), none.clone(), false));
+    assert_eq!(definition(&result, "Own")["x_direction"], none);
+    assert!(has_loss(
+        &result,
+        FreecadLossCode::DrawingViewAxisNotTransferred,
+        "XDirection is parallel to Direction"
+    ));
 }
 
 #[test]
@@ -1035,7 +1231,7 @@ fn techdraw_unknown_dimension_and_saved_shape_stay_native() {
     assert_eq!(
         json::to_value(dimension).expect("dimension"),
         cadmpeg_core::json!({
-            "dimension": {"kind": "other", "value": "fcstd:99"},
+            "dimension": {"kind": "native", "codec": "fcstd", "value": {"kind": "integers", "value": [99]}},
             "modifiers": []
         })
     );

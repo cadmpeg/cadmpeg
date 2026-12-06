@@ -5,18 +5,19 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::dimension::Dimension as Value;
+use cadmpeg_ir::design::ids::ParameterId;
+use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::{
     DefiningRole, DistanceAxis, EntityDefinition, Operand as DesignOperand, Planar, PlanarCurve,
     RadialMeasure, Sketch as DesignSketch, SketchConstraint, SketchEntity, SketchPlane,
     SketchRelation,
 };
 use cadmpeg_ir::design::parameter::ParameterDefinition;
+use cadmpeg_ir::design::regions::Arrangement;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
-use cadmpeg_ir::sketches::SketchEntityId;
 use cadmpeg_ir::units::FinitePoint2;
 
 use super::super::sketch::{Curve, Dimension, DimensionClass, Operand, Point, Relation, Sketch};
@@ -42,6 +43,8 @@ pub(super) struct Written<'a> {
     pub(super) sketch: Sketch,
     /// Whether its normal opposes its plane's.
     pub(super) flipped: bool,
+    /// The arrangement of its curves, where they are closed chains.
+    pub(super) closed: Option<Arrangement>,
     /// The constraints the sketch holds.
     pub(super) constraints: Vec<&'a SketchConstraint<Planar>>,
     /// The constraints it leaves out, each with why.
@@ -66,6 +69,7 @@ pub(super) fn sketch<'a>(
         .collect::<Vec<_>>();
     entities.sort_by(|left, right| left.id.cmp(&right.id));
     let geometry = Geometry::of(&frame, &entities, ir.tolerances.linear)?;
+    let (closed, chains) = geometry.chains(ir, sketch).unzip();
     let mut written = Written {
         sketch: Sketch {
             name: String::new(),
@@ -75,9 +79,10 @@ pub(super) fn sketch<'a>(
             curves: Vec::new(),
             relations: Vec::new(),
             dimensions: Vec::new(),
-            chains: geometry.chains(ir, sketch),
+            chains: chains.unwrap_or_default(),
         },
         flipped: frame.flipped,
+        closed,
         constraints: Vec::new(),
         dropped: Vec::new(),
         parameters: Vec::new(),
@@ -418,36 +423,29 @@ impl<'a> Geometry<'a> {
         }))
     }
 
-    /// The closed chains of the sketch's curves by the positions of their
-    /// curve records; none where the curves are no such chains, as a native
-    /// sketch's chain list can be empty.
-    fn chains(&self, ir: &CadIr, sketch: &DesignSketch) -> Vec<Vec<usize>> {
+    /// The arrangement of the sketch's curves and their closed chains by the
+    /// positions of their curve records, where the curves are such chains.
+    fn chains(&self, ir: &CadIr, sketch: &DesignSketch) -> Option<(Arrangement, Vec<Vec<usize>>)> {
         let position = |id: &SketchEntityId| match self.handles.get(id) {
             Some(Operand::Line(position)) => Some(*position),
             Some(Operand::Arc(position)) => Some(self.lines.len() + position),
             Some(Operand::Point(_)) | None => None,
         };
         let walked = profile_check::curves(&sketch.id, &ir.design.sketch_entities)
-            .ok()
-            .and_then(|curves| {
-                curves
-                    .into_iter()
-                    .map(|(id, curve)| Some((id, self.walked(id, curve)?)))
-                    .collect::<Option<Vec<_>>>()
-            })
-            .unwrap_or_default();
+            .ok()?
+            .into_iter()
+            .map(|(id, curve)| Some((id, self.walked(id, curve)?)))
+            .collect::<Option<Vec<_>>>()?;
         let curves = walked
             .iter()
             .map(|(id, curve)| (*id, curve.as_ref()))
             .collect();
-        profile_check::whole_chains(&curves)
-            .and_then(|chains| {
-                chains
-                    .into_iter()
-                    .map(|chain| chain.into_iter().map(position).collect())
-                    .collect()
-            })
-            .unwrap_or_default()
+        let arrangement = profile_check::arrange(&sketch.id, &curves, |_| false).ok()?;
+        let chains = profile_check::whole_chains(&arrangement, &curves)?
+            .into_iter()
+            .map(|chain| chain.into_iter().map(position).collect())
+            .collect::<Option<Vec<Vec<_>>>>()?;
+        (!chains.is_empty()).then_some((arrangement, chains))
     }
 
     fn entity(&self, id: &SketchEntityId) -> Result<Operand, String> {

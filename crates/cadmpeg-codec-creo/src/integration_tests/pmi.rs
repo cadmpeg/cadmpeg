@@ -30,7 +30,7 @@ pub(super) fn nist_ctc_01_transfers_geometric_tolerance_types_and_magnitudes(
                 ..
             } = &pmi.definition
             {
-                Some((tolerance, magnitude.get()))
+                Some((tolerance, magnitude.as_ref()?.get()))
             } else {
                 None
             }
@@ -61,7 +61,7 @@ pub(super) fn nist_ctc_01_transfers_geometric_tolerance_types_and_magnitudes(
     for pmi in &ir.model.pmi {
         let PmiDefinition::GeometricTolerance {
             tolerance,
-            magnitude,
+            magnitude: Some(magnitude),
             datum_system,
             ..
         } = &pmi.definition
@@ -84,7 +84,7 @@ pub(super) fn nist_ctc_01_transfers_geometric_tolerance_types_and_magnitudes(
         let magnitude_mm = magnitude.get().value.get();
         if let PmiDefinition::GeometricTolerance { modifiers, .. } = &pmi.definition {
             assert_eq!(
-                modifiers.iter().any(|modifier| modifier == "all_around"),
+                modifiers.contains(&cadmpeg_ir::pmi::modifiers::ToleranceModifier::AllAround),
                 *tolerance == GeometricToleranceKind::SurfaceProfile
                     && (magnitude_mm - 0.5).abs() < MAGNITUDE_TOLERANCE,
             );
@@ -434,7 +434,7 @@ fn transfers_a_second_composite_segment_from_its_display_value() {
                 ..
             } = &pmi.definition
             {
-                Some(magnitude.get().value.get())
+                Some(magnitude.as_ref()?.get().value.get())
             } else {
                 None
             }
@@ -464,7 +464,7 @@ fn transfers_a_second_composite_segment_from_its_display_value() {
     assert_eq!(references.len(), 2);
     assert!(references
         .iter()
-        .all(|reference| reference.precedence.get() == 1 && reference.common_group == Some(1)));
+        .all(|reference| reference.precedence.get() == 1));
     let labels: Vec<_> = references
         .iter()
         .map(|reference| {

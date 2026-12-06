@@ -3,9 +3,9 @@
 
 use std::collections::HashSet;
 
+use crate::design::ParameterValue;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::parameters::ParameterValue;
 use cadmpeg_ir::scalar::Length;
 
 use super::operation::{operands::FaceRead, Operation};

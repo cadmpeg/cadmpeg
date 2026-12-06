@@ -6,9 +6,6 @@ use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::selections::DistinctMembers;
-use cadmpeg_ir::features::{Feature, FeatureContent};
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use super::operands::{boolean, enumeration};
@@ -16,8 +13,7 @@ use super::refusal::{require, Refuse};
 use super::{REFOLD_MODE_TYPE, UNFOLD_MODE_TYPE};
 use crate::feature::operation::Operation;
 use crate::feature::{
-    ClassId, PmDcFeature, PmDcFeatureLabel, PmDcFeatureProperty, PmDcFeaturePropertyKind,
-    PmDcFeatureReferenceFamily,
+    ClassId, PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily,
 };
 use crate::pmdc::{type_id_string, PmDcReference};
 
@@ -61,13 +57,6 @@ impl FoldKind {
         match self {
             Self::Unfold => UNFOLD_MODE_TYPE,
             Self::Refold => REFOLD_MODE_TYPE,
-        }
-    }
-
-    const fn source_tag(self) -> &'static str {
-        match self {
-            Self::Unfold => "sheet_metal_unfold",
-            Self::Refold => "sheet_metal_refold",
         }
     }
 }
@@ -220,31 +209,16 @@ pub(crate) fn operation(kind: FoldKind, operands: FoldOperands) -> Operation {
 pub(in crate::feature) fn project<'a>(
     ctx: &DecodeContext<'_>,
     feature: &PmDcFeature,
-    label: &PmDcFeatureLabel,
     kind: FoldKind,
     property: impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
-) -> Result<Result<(Feature, Operation), FoldRefusal>, CodecError> {
+) -> Result<Result<Operation, FoldRefusal>, CodecError> {
     let operands = match operands(feature, kind, property) {
         Ok(operands) => operands,
         Err(refusal) => return Ok(Err(refusal)),
     };
     ctx.charge_entities(1, "project Inventor unfold or refold")?;
     let operation = operation(kind, operands);
-    let projected = Feature {
-        product_definition: None,
-        id: crate::feature::history_feature_id(&feature.identity)?,
-        ordinal: u64::from(label.index),
-        name: label.name().map(str::to_owned),
-        suppressed: None,
-        dependencies: DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: Some(kind.source_tag().into()),
-        source_text: None,
-        source_content: FeatureContent::default(),
-        evaluation: FeatureEvaluation::from_definition(operation.definition()?),
-        native_ref: Some(feature.id()),
-    };
-    Ok(Ok((projected, operation)))
+    Ok(Ok(operation))
 }
 
 /// The first refused check of each Unfold or Refold that stays native.

@@ -11,9 +11,9 @@ use cadmpeg_ir::design::selection::{
     Anchor, Members, NativeOwner, OrderedSelection, PickTarget, Picked, Picks, Selection,
     SetSelection,
 };
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::process::operation::GeometrySource;
 use cadmpeg_ir::process::{ProcessConstruction, WorkpieceSelection};
+use cadmpeg_ir::units::FinitePoint3;
 
 use super::source::Graph;
 use super::stock::Workpieces;

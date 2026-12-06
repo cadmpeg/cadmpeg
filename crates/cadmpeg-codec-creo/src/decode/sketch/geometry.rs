@@ -6,10 +6,10 @@ use super::axis::SectionAxis;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::decode::section::{SectionGeometry, SectionUse};
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
-use cadmpeg_ir::sketches::SketchId;
 use cadmpeg_ir::units::FinitePoint2;
 
 use super::super::sketch_ids::sketch_entity_id;

@@ -73,15 +73,17 @@ impl<'a> Reader<'a> {
     /// What the dimension `name` holds: what its parameter does, else its
     /// text.
     fn held(&self, name: &str) -> Option<Held> {
-        let text = self.record.parameters.get(name)?;
+        let text = self.record.parameters.get(name);
         let entries = self.context.entries;
         let read = entries
             .owned(&self.feature.id, name)
             .and_then(|parameter| entries.held(parameter));
-        Some(match read {
-            Some((ValueKind::Native(_), _)) | None => Held::of(text),
-            Some((kind, value)) => Held::Kind(kind.clone(), *value),
-        })
+        match (read, text) {
+            (Some((ValueKind::Native(_), _)) | None, Some(text)) => Some(Held::of(text)),
+            (Some((ValueKind::Native(_), Some(value))), None) => Some(Held::Number(*value)),
+            (Some((kind, value)), _) => Some(Held::Kind(kind.clone(), *value)),
+            (None, None) => None,
+        }
     }
 
     /// Whether the dimension `name` is known to hold a value of `kind`.

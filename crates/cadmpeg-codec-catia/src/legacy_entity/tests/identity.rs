@@ -387,7 +387,7 @@ fn legacy_parameters_retain_and_require_the_part_container_binding() {
         ),
         1
     );
-    assert_eq!(decoded.ir().model.parameters.len(), 1);
+    assert_eq!(decoded.ir().design.parameters.len(), 1);
 }
 
 #[test]

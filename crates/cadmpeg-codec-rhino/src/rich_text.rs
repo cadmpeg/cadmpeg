@@ -64,8 +64,8 @@ pub(crate) fn has_field(text: &str) -> bool {
         .is_some_and(|start| text[start..].contains(">%"))
 }
 
-/// A stacked fraction is `[[`, a delimiter character or none, the numerator,
-/// `/`, the denominator, and `]]`. A space keeps it apart from a whole number
+/// A stacked fraction is `[[`, the delimiter `/` or `|` or none, the
+/// numerator, that delimiter or `/`, the denominator, and `]]`. A space keeps it apart from a whole number
 /// before it.
 fn stacked_fractions(text: &str) -> String {
     let mut plain = String::new();
@@ -75,16 +75,18 @@ fn stacked_fractions(text: &str) -> String {
             break;
         };
         let body = &rest[start + 2..start + len];
-        let body = body
-            .strip_prefix(['/', '|'])
-            .filter(|fraction| fraction.contains(['/', '|']))
-            .unwrap_or(body);
+        let named = |delimiter| {
+            body.strip_prefix(delimiter)
+                .filter(|fraction| fraction.contains(delimiter))
+                .map(|fraction| (fraction, delimiter))
+        };
+        let (body, delimiter) = named('/').or_else(|| named('|')).unwrap_or((body, '/'));
         plain.push_str(&rest[..start]);
-        if body.contains(['/', '|']) {
+        if body.contains(delimiter) {
             if plain.ends_with(|character: char| character.is_ascii_digit()) {
                 plain.push(' ');
             }
-            plain.push_str(&body.replacen('|', "/", 1));
+            plain.push_str(&body.replacen(delimiter, "/", 1));
         } else {
             plain.push_str(&rest[start..start + len + 2]);
         }
@@ -313,6 +315,7 @@ mod tests {
         assert_eq!(plain("3[[1/2]] in"), Some("3 1/2 in".into()));
         assert_eq!(plain("[[/1/2]]"), Some("1/2".into()));
         assert_eq!(plain("[[|1|2]]"), Some("1/2".into()));
+        assert_eq!(plain("[[1|2]]"), Some("[[1|2]]".into()));
         assert_eq!(plain("a[[b]] [[c"), Some("a[[b]] [[c".into()));
     }
 

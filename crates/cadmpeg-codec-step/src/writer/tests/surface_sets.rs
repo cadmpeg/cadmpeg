@@ -327,7 +327,7 @@ fn profile_on(target: cadmpeg_ir::pmi::PmiTarget) -> cadmpeg_ir::pmi::PmiAnnotat
         targets: vec![target.into()],
         definition: PmiDefinition::GeometricTolerance {
             tolerance: GeometricToleranceKind::SurfaceProfile,
-            magnitude: PmiMagnitude::new(PmiValue::new(0.5, PmiQuantity::Length).unwrap()).unwrap(),
+            magnitude: PmiMagnitude::new(PmiValue::new(0.5, PmiQuantity::Length).unwrap()),
             defined_unit: None,
             defined_area_unit: None,
             defined_area_second_unit: None,
@@ -562,10 +562,10 @@ fn a_named_or_pcurve_bearing_curve_bounded_face_keeps_the_sheet_a_shell() {
 /// The disc of `ap242_geometric_set.p21`, its loop split into two
 /// half-circle edges on the one boundary circle.
 fn disc_split_into_two_edges() -> CadIr {
-    use cadmpeg_ir::features::geometry::FinitePoint3;
     use cadmpeg_ir::ids::{CoedgeId, EdgeId, PointId, VertexId};
     use cadmpeg_ir::math::Point3;
     use cadmpeg_ir::topology::{EdgeCarrier, EdgeEnds, Point, Vertex};
+    use cadmpeg_ir::units::FinitePoint3;
     let source = StepCodec::default()
         .decode(
             &mut Cursor::new(include_bytes!(

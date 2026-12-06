@@ -59,8 +59,7 @@ fn native_options() -> Vec<NativeOption> {
         NativeOption::OrderedSelection(selections().remove(1)),
         NativeOption::Point(fixtures::point(1.0, 2.0, 3.0)),
         NativeOption::Vector(
-            crate::features::geometry::FiniteVector3::new(crate::math::Vector3::new(1.0, 2.0, 3.0))
-                .unwrap(),
+            crate::units::FiniteVector3::new(crate::math::Vector3::new(1.0, 2.0, 3.0)).unwrap(),
         ),
         NativeOption::Frame(fixtures::frame_value()),
         NativeOption::List(vec![NativeOption::List(vec![
@@ -499,7 +498,6 @@ fn every_design_type_round_trips() {
             BooleanOp::Assemble,
             BooleanOp::Sew,
             BooleanOp::Compound,
-            BooleanOp::UnionTrim,
             BooleanOp::Native(text("catia:remove_lump")),
         ],
     );

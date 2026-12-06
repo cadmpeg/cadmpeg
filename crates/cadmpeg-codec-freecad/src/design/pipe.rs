@@ -1,17 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A pipe or sweep as its properties store it.
 //!
-//! [`ReadPipe::arena`] is the feature-arena copy. The design statement
-//! matches this record: one section is a sweep, and several sections are a
+//! In the design statement one section is a sweep, and several sections are a
 //! loft along the path.
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::sweeps::{
-    SolidSweepOperation, SweepOrientation, SweepSection, SweepShape, SweepTransformation,
-    SweepTransition,
-};
-use cadmpeg_ir::features::FeatureOperation;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::operand::{allow_multi, Links, ReadBoolean, ReadMultiFace, ReadPath, ReadProfile};
@@ -52,7 +46,7 @@ pub(super) enum ReadTransformation {
 
 /// Which constructor supplies an absent orientation or transition.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PipeFamily {
+pub(super) enum PipeFamily {
     /// `Part::Sweep`. Absent `Frenet` is Frenet; absent `Transition` is a right corner.
     Part,
     /// `PartDesign` pipe. Absent `Mode` is corrected Frenet; absent `Transition` is transformed.
@@ -60,8 +54,7 @@ enum PipeFamily {
 }
 
 /// One pipe or sweep. The sections are deduplicated; the first is the
-/// primary section. An absent orientation or transition stays `None` here;
-/// [`ReadPipe::arena`] fills the family's constructor default.
+/// primary section. An absent orientation or transition stays `None`.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReadPipe {
     pub(super) sections: Vec<ReadProfile>,
@@ -84,85 +77,7 @@ pub(crate) struct ReadPipe {
     pub(super) allow_multi: ReadMultiFace,
     /// `None` for a sheet sweep, which has no boolean.
     pub(super) boolean: Option<ReadBoolean>,
-    family: PipeFamily,
-}
-
-impl ReadPipe {
-    /// The feature-arena copy.
-    pub(super) fn arena(&self) -> FeatureOperation {
-        // The arena takes no sub-elements, so it holds one section for
-        // neighbours that are elements of one object.
-        let mut sections = self
-            .sections
-            .iter()
-            .map(ReadProfile::planar)
-            .collect::<Vec<_>>();
-        sections.dedup();
-        let shape = if let Some(boolean) = self.boolean {
-            SweepShape::Solid {
-                op: match boolean {
-                    ReadBoolean::NewBody => SolidSweepOperation::NewBody,
-                    ReadBoolean::Join => SolidSweepOperation::Join,
-                    ReadBoolean::Cut => SolidSweepOperation::Cut,
-                    ReadBoolean::Intersect => SolidSweepOperation::Intersect,
-                },
-                section: SweepSection::Profile(sections.remove(0)),
-                sections: sections.into_iter().map(SweepSection::Profile).collect(),
-            }
-        } else {
-            SweepShape::Surface {
-                section: SweepSection::Profile(sections.remove(0)),
-                sections: sections.into_iter().map(SweepSection::Profile).collect(),
-            }
-        };
-        let orientation = self.orientation.clone().unwrap_or(match self.family {
-            PipeFamily::Part => ReadOrientation::Frenet,
-            PipeFamily::PartDesign => ReadOrientation::CorrectedFrenet,
-        });
-        let transition = self.transition.unwrap_or(match self.family {
-            PipeFamily::Part => ReadTransition::RightCorner,
-            PipeFamily::PartDesign => ReadTransition::Transformed,
-        });
-        FeatureOperation::Sweep {
-            shape,
-            path: Some(self.path.arena()),
-            orientation: Some(match orientation {
-                ReadOrientation::CorrectedFrenet => SweepOrientation::CorrectedFrenet {},
-                ReadOrientation::Fixed => SweepOrientation::Fixed {},
-                ReadOrientation::Frenet => SweepOrientation::Frenet {},
-                ReadOrientation::Auxiliary {
-                    path,
-                    tangent,
-                    curvilinear,
-                } => SweepOrientation::Auxiliary {
-                    path: path.arena(),
-                    tangent,
-                    curvilinear,
-                },
-                ReadOrientation::Binormal(direction) => SweepOrientation::Binormal { direction },
-            }),
-            transition: Some(match transition {
-                ReadTransition::Transformed => SweepTransition::Transformed,
-                ReadTransition::RightCorner => SweepTransition::RightCorner,
-                ReadTransition::RoundCorner => SweepTransition::RoundCorner,
-            }),
-            transformation: Some(match self.transformation {
-                ReadTransformation::Constant => SweepTransformation::Constant,
-                ReadTransformation::MultiSection => SweepTransformation::MultiSection,
-                ReadTransformation::Linear => SweepTransformation::Linear,
-                ReadTransformation::SShape => SweepTransformation::SShape,
-                ReadTransformation::Interpolation => SweepTransformation::Interpolation,
-            }),
-            path_tangent: self.path_tangent,
-            linearize: self.linearize.unwrap_or(false),
-            twist: None,
-            path_extent: None,
-            guide_rail: None,
-            taper: None,
-            scale: None,
-            allow_multi_profile_faces: self.allow_multi.arena(),
-        }
-    }
+    pub(super) family: PipeFamily,
 }
 
 pub(super) fn read(

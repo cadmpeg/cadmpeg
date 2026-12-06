@@ -189,7 +189,7 @@ fn a_precision_finer_than_the_recognition_floor_keeps_the_native_attachment() {
                 .message
                 .contains("Native object-model attachment failed")
     }));
-    assert_eq!(ir.model.configurations.len(), 2);
+    assert_eq!(ir.design.arrangements.len(), 2);
     // The part holds no hole template and no BLOCK dimensions, so no
     // recogniser compares at the floor.
     assert!(messages(&decoded, NxLossCode::FeatureRecognitionToleranceFloor).is_empty());

@@ -8,6 +8,7 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, BodyId, FaceId, IdentityKey};
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::Color;
 
@@ -268,7 +269,7 @@ fn project_default_bindings(
             source_entity_id: None,
             visible: None,
             channels: BTreeMap::default(),
-            native_ref: Some(default_style_id(&default.identity)),
+            native_ref: native_record_id(default_style_id(&default.identity)),
         });
     }
     Ok(PresentationProjection {
@@ -419,7 +420,7 @@ fn project_face_bindings(
             source_entity_id: None,
             visible: None,
             channels: BTreeMap::new(),
-            native_ref: Some(graphics_face_id(&graphics_face.identity)),
+            native_ref: native_record_id(graphics_face_id(&graphics_face.identity)),
         });
     }
     Ok(())
@@ -1495,7 +1496,10 @@ mod tests {
         );
         assert_eq!(binding.source_entity_id, None);
         assert_eq!(
-            binding.native_ref.as_deref(),
+            binding
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str),
             Some("inventor:presentation:default-style#segment-0")
         );
     }
@@ -1749,7 +1753,10 @@ mod tests {
         assert!(binding.channels.is_empty());
         assert_eq!(binding.source_entity_id, None);
         assert_eq!(
-            binding.native_ref.as_deref(),
+            binding
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str),
             Some("inventor:presentation:graphics-face#graphics-2")
         );
     }

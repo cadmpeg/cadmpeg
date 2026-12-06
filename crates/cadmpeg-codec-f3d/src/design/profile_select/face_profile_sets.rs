@@ -38,7 +38,6 @@ use crate::design::extrude_travel::{TravelSides, TravelStart};
 use crate::design::extrusions::Extrusion;
 use crate::design::face_resolve::{
     extrude_profile_group_operand_indices, extrude_profile_group_roots,
-    historical_face_selection_with_native,
 };
 use crate::design::geometry::{point_in_polygon, point_segment_distance};
 use crate::history_records::{AsmHistoricalPlane, AsmHistoricalTopology, AsmHistory};
@@ -190,8 +189,7 @@ fn bind_one(
     resolution: &FaceProfileSetResolution<'_>,
     limits: SearchLimits,
 ) -> Result<Vec<LossNote>, CodecError> {
-    use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
-    use cadmpeg_ir::features::selections::FaceSelection;
+    use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 
     let Extrusion {
         scope,
@@ -349,26 +347,16 @@ fn bind_one(
             &format!("its inferred faces {faces:?} do not fill its members"),
         )]);
     };
-    let Some(FaceSelection::Historical {
-        state,
-        faces,
-        native: selection_native,
-    }) = historical_face_selection_with_native(scope, previous_state_id, ordered, root.id.clone())
+    let Ok(selected) =
+        PlanarProfileRef::historical_faces(previous_state_id, ordered, vec![root.id.clone()])
     else {
         return Ok(vec![disputed(
             &group,
             "its inferred faces form no historical face selection",
         )]);
     };
-    let Ok(native_ids) = vec![selection_native.as_str().to_owned()].try_into() else {
-        return Ok(Vec::new());
-    };
     let unresolved = members.iter().filter(|member| member.is_none()).count();
-    *profile = ProfileRef::Planar(PlanarProfileRef::HistoricalFaces {
-        state,
-        faces,
-        native: native_ids,
-    });
+    *profile = ProfileRef::Planar(selected);
     *inferred = true;
     let mut losses = vec![inference];
     if unresolved > 1 {

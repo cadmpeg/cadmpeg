@@ -1,35 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Body operands and retained target identity of a Combine feature.
 
-use std::collections::BTreeMap;
-
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::evaluation::{FeatureEvaluation, FeatureResultTopology};
-use cadmpeg_ir::features::selections::DistinctMembers;
-use cadmpeg_ir::features::{Feature, FeatureContent, FeatureDefinition};
 use cadmpeg_ir::native::bytes::NativeBytes;
 
+use super::result::FeatureResult;
 use super::{
-    ClassId, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureLabel, PmDcFeatureProperty,
-    PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, ProjectionIndex,
+    ClassId, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty, PmDcFeaturePropertyKind,
+    PmDcFeatureReferenceFamily, ProjectionIndex,
 };
 
 pub(super) const CLASS_ID: ClassId = ClassId(NativeBytes::new([
     0x33, 0x67, 0x23, 0xc0, 0x7e, 0x40, 0xea, 0xcb, 0x2e, 0xff, 0x66, 0x9e, 0x9a, 0xdd, 0x87, 0xf8,
 ]));
 
-pub(crate) fn definition<'a>(
-    source: &PmDcFeature,
-    resolve: impl Fn(u32) -> Option<&'a PmDcFeatureProperty>,
-) -> Option<FeatureDefinition> {
-    stated(source, resolve).map(|(definition, _)| definition)
-}
-
 pub(super) fn stated<'a>(
     source: &PmDcFeature,
     resolve: impl Fn(u32) -> Option<&'a PmDcFeatureProperty>,
-) -> Option<(FeatureDefinition, super::operation::Operation)> {
+) -> Option<super::operation::Operation> {
     let [target, tools, operation, keep_tools] = source.properties.references() else {
         return None;
     };
@@ -91,22 +80,20 @@ pub(super) fn stated<'a>(
     else {
         return None;
     };
-    let operation = super::operation::Operation::Combine {
+    Some(super::operation::Operation::Combine {
         target,
         tools,
         op,
         keep_tools,
-    };
-    Some((FeatureDefinition::Operation(operation.arena()?), operation))
+    })
 }
 
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
     source: &PmDcFeature,
-    label: &PmDcFeatureLabel,
     index: &ProjectionIndex<'_>,
-) -> Option<Result<(Feature, FeatureResultTopology), CodecError>> {
-    let (definition, operation) = stated(source, |reference| {
+) -> Option<Result<FeatureResult, CodecError>> {
+    let operation = stated(source, |reference| {
         super::resolve_property(source.identity.segment_token.as_str(), reference, index)
     })?;
     index.note_operation(&source.id(), operation);
@@ -114,31 +101,15 @@ pub(super) fn project(
     let PmDcFeaturePropertyKind::References { items, .. } = &selector.kind else {
         return None;
     };
-    let (id, result) =
-        match super::feature_result_members(ctx, &source.identity, selector, items, index)? {
-            Ok(result) => result,
-            Err(error) => return Some(Err(error)),
-        };
+    let result = match super::feature_result_members(ctx, &source.identity, selector, items, index)?
+    {
+        Ok(result) => result,
+        Err(error) => return Some(Err(error)),
+    };
     if let Err(error) = ctx.charge_entities(1, "project Inventor feature") {
         return Some(Err(error));
     }
-    Some(Ok((
-        Feature {
-            product_definition: None,
-            id,
-            ordinal: u64::from(label.index),
-            name: label.name().map(str::to_owned),
-            suppressed: None,
-            dependencies: DistinctMembers::default(),
-            source_properties: BTreeMap::default(),
-            source_tag: Some("combine".into()),
-            source_text: None,
-            source_content: FeatureContent::default(),
-            evaluation: FeatureEvaluation::from_definition(definition),
-            native_ref: Some(source.id()),
-        },
-        result,
-    )))
+    Some(Ok(result))
 }
 
 #[cfg(test)]

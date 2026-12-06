@@ -1,12 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Inventor-native validation.
 
-mod mirror;
-
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-mod base;
-mod composite;
 mod sheet_metal;
 
 use cadmpeg_asm::brep::records::{BodyNativeKey, FaceNativeKey};
@@ -210,9 +206,6 @@ pub(crate) fn validate_native(
         &data.feature_history_states,
         &data.pm_dc_features,
         &data.active_carrier,
-        ir.model
-            .omitted_arenas_held()
-            .then_some(ir.model.history_bodies.as_slice()),
     ) {
         findings.push(finding(Check::NativeLinks, detail, None));
     }
@@ -226,9 +219,9 @@ pub(crate) fn validate_native(
             )
         })
         .collect::<HashMap<_, _>>();
-    validate_design(&data, &raw_records, ir, &mut findings);
-    validate_sketches_with_raw(&data, &raw_records, ir, &mut findings);
-    validate_features_with_raw(ctx, ir, &data, &raw_records, &mut findings)?;
+    validate_design(&data, &raw_records, &mut findings);
+    validate_sketches_with_raw(&data, &raw_records, &mut findings);
+    validate_features_with_raw(&data, &raw_records, &mut findings);
     unique(
         &mut findings,
         data.unknowns.iter().map(|record| record.id.as_str()),
@@ -273,7 +266,6 @@ pub(crate) fn validate_native(
 fn validate_design(
     data: &NativeData,
     raw: &HashMap<(&str, u32), &str>,
-    ir: &CadIr,
     findings: &mut Vec<Finding>,
 ) {
     let resolves =
@@ -405,29 +397,6 @@ fn validate_design(
         }
     }
     validate_parameter_scopes(data, raw, findings);
-    let native_parameter_ids = data
-        .pm_dc_parameters
-        .iter()
-        .map(|record| {
-            format!(
-                "inventor:pmdc:parameter#{}-{}",
-                record.identity.segment_token, record.identity.record_ordinal
-            )
-        })
-        .collect::<HashSet<_>>();
-    for parameter in &ir.model.parameters {
-        if parameter
-            .native_ref
-            .as_ref()
-            .is_none_or(|reference| !native_parameter_ids.contains(reference))
-        {
-            findings.push(finding(
-                Check::NativeLinks,
-                "Inventor neutral parameter does not resolve to its PmDc source record".into(),
-                Some(parameter.id.as_str().to_owned()),
-            ));
-        }
-    }
     for issue in &data.design_record_issues {
         findings.push(finding(
             Check::NativeLinks,
@@ -516,22 +485,8 @@ fn validate_parameter_scopes(
     }
 }
 
-/// The position of the point record that a point reference of `token` names.
-fn sketch_point(
-    entities: &HashMap<(&str, u32), &PmDcSketchEntity>,
-    token: &str,
-    reference: u32,
-) -> Option<[cadmpeg_ir::scalar::FiniteReal; 2]> {
-    let PmDcSketchEntityKind::Point { position, .. } =
-        entities.get(&(token, reference.checked_sub(1)?))?.kind
-    else {
-        return None;
-    };
-    Some(position)
-}
-
 #[cfg(test)]
-fn validate_sketches(data: &NativeData, ir: &CadIr, findings: &mut Vec<Finding>) {
+fn validate_sketches(data: &NativeData, findings: &mut Vec<Finding>) {
     let raw = data
         .records
         .iter()
@@ -542,13 +497,12 @@ fn validate_sketches(data: &NativeData, ir: &CadIr, findings: &mut Vec<Finding>)
             )
         })
         .collect::<HashMap<_, _>>();
-    validate_sketches_with_raw(data, &raw, ir, findings);
+    validate_sketches_with_raw(data, &raw, findings);
 }
 
 fn validate_sketches_with_raw(
     data: &NativeData,
     raw: &HashMap<(&str, u32), &str>,
-    ir: &CadIr,
     findings: &mut Vec<Finding>,
 ) {
     let record_is_exact = |token: &str, ordinal: u32, type_id: &str| {
@@ -832,289 +786,6 @@ fn validate_sketches_with_raw(
             ));
         }
     }
-    let native_sketches = data
-        .pm_dc_sketches
-        .iter()
-        .map(crate::record_identity::Located::id)
-        .collect::<HashSet<_>>();
-    let native_entities = data
-        .pm_dc_sketch_entities
-        .iter()
-        .map(|entity| (entity.id(), entity))
-        .collect::<HashMap<_, _>>();
-    let native_constraints = data
-        .pm_dc_sketch_constraints
-        .iter()
-        .map(|constraint| (constraint.id(), constraint))
-        .collect::<HashMap<_, _>>();
-    for sketch in &ir.model.sketches {
-        if sketch
-            .native_ref
-            .as_deref()
-            .is_none_or(|reference| !native_sketches.contains(reference))
-        {
-            findings.push(finding(
-                Check::NativeLinks,
-                "Inventor neutral sketch does not resolve to its PmDc source record".into(),
-                Some(sketch.id.as_str().to_owned()),
-            ));
-        }
-    }
-    let spline_sources = if ir.model.sketch_entities.iter().any(|entity| {
-        matches!(
-            entity.geometry.definition(),
-            cadmpeg_ir::sketches::SketchGeometryDefinition::Nurbs { .. }
-        )
-    }) {
-        cadmpeg_core::decode::unique_index(data.pm_dc_sketch_entities.iter().map(|source| {
-            (
-                (
-                    source.identity.segment_token.as_str(),
-                    source.identity.record_ordinal,
-                ),
-                source,
-            )
-        }))
-    } else {
-        HashMap::new()
-    };
-    for entity in &ir.model.sketch_entities {
-        if entity.native_ref.as_deref().is_some_and(|reference| {
-            native_entities
-                .get(reference)
-                .is_some_and(|source| crate::sketch::curve::is_non_geometric(source))
-        }) {
-            findings.push(finding(
-                Check::NativeLinks,
-                "Inventor sketch entity source is a non-geometric sketch record".into(),
-                Some(entity.id().as_str().to_owned()),
-            ));
-        }
-        if entity.native_ref.as_deref().is_some_and(|reference| {
-            native_entities.get(reference).is_some_and(|source| {
-                crate::sketch::degenerate_line(source, |token, reference| {
-                    sketch_point(&entities, token, reference)
-                })
-            })
-        }) {
-            findings.push(finding(
-                Check::NativeLinks,
-                "Inventor sketch entity source is a line whose endpoints coincide".into(),
-                Some(entity.id().as_str().to_owned()),
-            ));
-        }
-        if entity.native_ref.as_deref().is_some_and(|reference| {
-            native_entities.get(reference).is_some_and(|source| {
-                crate::sketch::construction_carrier_conflict(source, |token, reference| {
-                    sketch_point(&entities, token, reference)
-                })
-            })
-        }) {
-            findings.push(finding(
-                Check::NativeLinks,
-                "Inventor sketch entity source is a construction line whose carrier and endpoints disagree"
-                    .into(),
-                Some(entity.id().as_str().to_owned()),
-            ));
-        }
-        if entity
-            .native_ref
-            .as_deref()
-            .is_none_or(|reference| !native_entities.contains_key(reference))
-            || entity
-                .endpoint_refs
-                .iter()
-                .any(|reference| !native_entities.contains_key(reference.as_str()))
-        {
-            findings.push(finding(
-                Check::NativeLinks,
-                "Inventor neutral sketch entity does not resolve to its PmDc source records".into(),
-                Some(entity.id().as_str().to_owned()),
-            ));
-        }
-        if entity.native_ref.as_deref().is_some_and(|reference| {
-            native_entities.get(reference).is_some_and(|source| {
-                crate::sketch::marks_construction(source) != entity.construction
-            })
-        }) {
-            findings.push(finding(
-                Check::NativeLinks,
-                "Inventor neutral sketch entity construction state does not match its entity flags"
-                    .into(),
-                Some(entity.id().as_str().to_owned()),
-            ));
-        }
-        if matches!(
-            entity.geometry.definition(),
-            cadmpeg_ir::sketches::SketchGeometryDefinition::Ellipse { .. }
-        ) && !entity.native_ref.as_deref().is_some_and(|reference| {
-            native_entities
-                .get(reference)
-                .is_some_and(|source| crate::sketch::curve::closed_ellipse(source))
-        }) {
-            findings.push(finding(
-                Check::NativeLinks,
-                "Inventor neutral ellipse does not match its closed-ellipse source form".into(),
-                Some(entity.id().as_str().to_owned()),
-            ));
-        }
-        if matches!(
-            entity.geometry.definition(),
-            cadmpeg_ir::sketches::SketchGeometryDefinition::Nurbs { .. }
-        ) && !entity.native_ref.as_deref().is_some_and(|reference| {
-            native_entities.get(reference).is_some_and(|source| {
-                crate::sketch::project_geometry(source, &spline_sources).as_ref()
-                    == Some(&entity.geometry)
-                    && entity.endpoint_refs
-                        == crate::sketch::entity_endpoint_refs(source, &spline_sources)
-            })
-        }) {
-            findings.push(finding(
-                Check::NativeLinks,
-                "Inventor neutral spline does not match its admitted source curve form".into(),
-                Some(entity.id().as_str().to_owned()),
-            ));
-        }
-    }
-    let midpoint_curves = if ir.model.sketch_constraints.iter().any(|constraint| {
-        matches!(
-            constraint.definition.kind(),
-            cadmpeg_ir::sketches::SketchConstraintDefinitionInput::Midpoint { .. }
-        )
-    }) {
-        let sources =
-            cadmpeg_core::decode::unique_index(data.pm_dc_sketch_entities.iter().map(|source| {
-                (
-                    (
-                        source.identity.segment_token.as_str(),
-                        source.identity.record_ordinal,
-                    ),
-                    source,
-                )
-            }));
-        ir.model
-            .sketch_entities
-            .iter()
-            .filter_map(|entity| {
-                let source = native_entities.get(entity.native_ref.as_deref()?)?;
-                let curve = crate::sketch::read_geometry(source, &sources)?;
-                Some((entity.id().as_str(), curve.planar))
-            })
-            .collect::<HashMap<_, _>>()
-    } else {
-        HashMap::new()
-    };
-    for constraint in &ir.model.sketch_constraints {
-        if constraint.native_ref.as_deref().is_some_and(|reference| {
-            native_constraints.get(reference).is_some_and(|source| {
-                crate::sketch::curve::relation_stays_native(source, |reference| {
-                    reference
-                        .record_ordinal()
-                        .and_then(|ordinal| {
-                            entities.get(&(source.identity.segment_token.as_str(), ordinal))
-                        })
-                        .is_some_and(|entity| {
-                            crate::sketch::curve::is_non_geometric(entity)
-                                || crate::sketch::construction_carrier_conflict(
-                                    entity,
-                                    |token, reference| sketch_point(&entities, token, reference),
-                                )
-                                || crate::sketch::degenerate_line(entity, |token, reference| {
-                                    sketch_point(&entities, token, reference)
-                                })
-                        })
-                })
-            })
-        }) {
-            findings.push(finding(
-                Check::NativeLinks,
-                "Inventor sketch constraint source is a non-geometric sketch relation".into(),
-                Some(constraint.id.as_str().to_owned()),
-            ));
-        }
-        if constraint
-            .native_ref
-            .as_deref()
-            .is_none_or(|reference| !native_constraints.contains_key(reference))
-        {
-            findings.push(finding(
-                Check::NativeLinks,
-                "Inventor neutral sketch constraint does not resolve to its PmDc source record"
-                    .into(),
-                Some(constraint.id.as_str().to_owned()),
-            ));
-        }
-        if let cadmpeg_ir::sketches::SketchConstraintDefinitionInput::Midpoint { entity, .. } =
-            constraint.definition.kind()
-        {
-            if !midpoint_curves.get(entity.as_str()).is_some_and(|planar| {
-                constraint
-                    .native_ref
-                    .as_deref()
-                    .and_then(|native| native_constraints.get(native))
-                    .is_some_and(|source| {
-                        crate::sketch::curve::midpoint_supported(source, planar.as_ref())
-                    })
-            }) {
-                findings.push(finding(
-                    Check::NativeLinks,
-                    "Inventor neutral midpoint requires a resolved line or circular arc".into(),
-                    Some(constraint.id.as_str().to_owned()),
-                ));
-            }
-        }
-    }
-    let raw_entities = data
-        .pm_dc_sketch_entities
-        .iter()
-        .map(|entity| {
-            (
-                (
-                    entity.identity.segment_token.as_str(),
-                    entity.identity.record_ordinal,
-                ),
-                entity,
-            )
-        })
-        .collect::<HashMap<_, _>>();
-    let raw_constraints = data
-        .pm_dc_sketch_constraints
-        .iter()
-        .map(|constraint| (constraint.id(), constraint))
-        .collect::<HashMap<_, _>>();
-    for constraint in &ir.model.sketch_constraints {
-        let Some(raw) = constraint
-            .native_ref
-            .as_deref()
-            .and_then(|native| raw_constraints.get(native))
-        else {
-            continue;
-        };
-        let PmDcSketchConstraintKind::Distance { first, second, .. } = raw.kind else {
-            continue;
-        };
-        let measures_axis = [first, second].iter().any(|operand| {
-            operand
-                .index()
-                .checked_sub(1)
-                .and_then(|ordinal| {
-                    raw_entities.get(&(raw.identity.segment_token.as_str(), ordinal))
-                })
-                .is_some_and(|entity| entity.is_axis_line())
-        });
-        if measures_axis
-            && matches!(
-                constraint.definition.kind(),
-                cadmpeg_ir::sketches::SketchConstraintDefinitionInput::DistanceLoci { .. }
-            )
-        {
-            findings.push(finding(
-                Check::NativeLinks,
-                "Inventor neutral distance dimension to an axis line states its parameter as the operand distance".into(),
-                Some(constraint.id.as_str().to_owned()),
-            ));
-        }
-    }
     for issue in &data.sketch_record_issues {
         findings.push(finding(
             Check::NativeLinks,
@@ -1124,22 +795,8 @@ fn validate_sketches_with_raw(
     }
 }
 
-fn tagging_definition_matches(
-    feature: &cadmpeg_ir::features::Feature,
-    has_result: bool,
-    unique_label: bool,
-) -> bool {
-    feature.evaluation.definition() == &crate::feature::tagging::definition(unique_label)
-        && !has_result
-}
-
 #[cfg(test)]
-fn validate_features(
-    ctx: &DecodeContext<'_>,
-    ir: &CadIr,
-    data: &NativeData,
-    findings: &mut Vec<Finding>,
-) -> Result<(), CodecError> {
+fn validate_features(data: &NativeData, findings: &mut Vec<Finding>) {
     let raw = data
         .records
         .iter()
@@ -1150,19 +807,15 @@ fn validate_features(
             )
         })
         .collect::<HashMap<_, _>>();
-    validate_features_with_raw(ctx, ir, data, &raw, findings)
+    validate_features_with_raw(data, &raw, findings);
 }
 
 fn validate_features_with_raw(
-    ctx: &DecodeContext<'_>,
-    ir: &CadIr,
     data: &NativeData,
     raw: &HashMap<(&str, u32), &str>,
     findings: &mut Vec<Finding>,
-) -> Result<(), CodecError> {
-    let mirror_outputs = mirror::validate_mirrors(ctx, ir, data, findings)?;
+) {
     sheet_metal::records(data, raw, findings);
-    sheet_metal::definitions(ir, data, findings);
     let resolves =
         |token: &str, reference: u32| reference == 0 || raw.contains_key(&(token, reference - 1));
     unique(
@@ -1670,44 +1323,6 @@ fn validate_features_with_raw(
             ));
         }
     }
-    let tagging_owners = data
-        .pm_dc_feature_labels
-        .iter()
-        .filter(|label| label.class_id() == crate::feature::tagging::CLASS_ID)
-        .filter_map(|label| {
-            Some((
-                label.identity.segment_token.as_str(),
-                label.header.owner.record_ordinal()?,
-            ))
-        })
-        .collect::<HashSet<_>>();
-    let coil_owners = data
-        .pm_dc_feature_labels
-        .iter()
-        .filter(|label| label.class_id() == crate::feature::coil::CLASS_ID)
-        .filter_map(|label| {
-            Some((
-                label.identity.segment_token.as_str(),
-                label.header.owner.record_ordinal()?,
-            ))
-        })
-        .collect::<HashSet<_>>();
-    let composite_owners = data
-        .pm_dc_feature_labels
-        .iter()
-        .filter(|label| label.class_id() == crate::feature::composite::CLASS_ID)
-        .filter_map(|label| {
-            Some((
-                label.identity.segment_token.as_str(),
-                label.header.owner.record_ordinal()?,
-            ))
-        })
-        .collect::<HashSet<_>>();
-    let raw_features = data
-        .pm_dc_features
-        .iter()
-        .map(|feature| (feature.id(), feature))
-        .collect::<HashMap<_, _>>();
     let labels = data
         .pm_dc_feature_labels
         .iter()
@@ -1720,11 +1335,6 @@ fn validate_features_with_raw(
                 label,
             ))
         })
-        .collect::<HashMap<_, _>>();
-    let properties = data
-        .pm_dc_feature_properties
-        .iter()
-        .map(|property| (property.id(), property))
         .collect::<HashMap<_, _>>();
     for source in &data.pm_dc_features {
         let token = source.identity.segment_token.as_str();
@@ -1743,190 +1353,6 @@ fn validate_features_with_raw(
             ));
         }
     }
-    let parameters_by_record = data
-        .pm_dc_parameters
-        .iter()
-        .map(|parameter| {
-            (
-                (
-                    parameter.identity.segment_token.as_str(),
-                    parameter.identity.record_ordinal,
-                ),
-                parameter,
-            )
-        })
-        .collect::<HashMap<_, _>>();
-    let mut body_joins = crate::feature::body_selection::body_map(
-        &data.pm_dc_feature_properties,
-        &data.pm_dc_kernel_entity_links,
-        &data.body_wrapper_links,
-        &data.active_carrier,
-        &data.body_native_keys,
-        &ir.geometry,
-        &crate::feature::body_selection::Scope {
-            metadata: &data.metadata,
-            roots: &data.pm_dc_model_roots,
-        },
-    );
-    for raw_feature in &data.pm_dc_features {
-        if composite_owners.contains(&(
-            raw_feature.identity.segment_token.as_str(),
-            raw_feature.identity.record_ordinal,
-        )) {
-            if let Ok((_, bodies)) = composite::evaluate(ir, data, raw_feature) {
-                body_joins.extend(bodies);
-            }
-        }
-    }
-    for feature in &ir.model.features {
-        if !crate::feature::body_selection::outputs_match(
-            feature,
-            &ir.model.feature_result_topologies,
-            &body_joins,
-        ) {
-            findings.push(finding(
-                Check::NativeLinks,
-                "Inventor feature outputs differ from its result body wrapper joins".into(),
-                Some(feature.id.as_str().to_owned()),
-            ));
-        }
-    }
-    let results = ir
-        .model
-        .feature_result_topologies
-        .iter()
-        .map(|result| (&result.output_of, result))
-        .collect::<HashMap<_, _>>();
-    let model_roots = data
-        .pm_dc_model_roots
-        .iter()
-        .map(crate::record_identity::Located::id)
-        .collect::<HashSet<_>>();
-    let history_records = data
-        .pm_dc_pattern_features
-        .iter()
-        .map(PmDcPatternFeature::id)
-        .chain(data.pm_dc_sketches.iter().map(PmDcSketch::id))
-        .collect::<HashSet<_>>();
-    let work_planes = cadmpeg_core::decode::unique_index(
-        data.pm_dc_work_planes
-            .iter()
-            .map(|record| (record.id(), record)),
-    );
-    let work_plane_records =
-        cadmpeg_core::decode::unique_index(data.pm_dc_work_planes.iter().map(|record| {
-            (
-                (
-                    record.identity.segment_token.as_str(),
-                    record.identity.record_ordinal,
-                ),
-                record.id(),
-            )
-        }));
-    let datum_plane_features = cadmpeg_core::decode::unique_index(
-        ir.model
-            .features
-            .iter()
-            .filter(|feature| {
-                matches!(
-                    feature.evaluation.definition(),
-                    cadmpeg_ir::features::FeatureDefinition::Operation(
-                        cadmpeg_ir::features::FeatureOperation::DatumPlane { .. }
-                    )
-                )
-            })
-            .filter_map(|feature| Some((feature.native_ref.as_deref()?, &feature.id))),
-    );
-    let thicken_record_types =
-        cadmpeg_core::decode::unique_index(data.records.iter().map(|record| {
-            (
-                (record.token.as_str(), record.ordinal),
-                record.type_id.as_str(),
-            )
-        }));
-    let feature_properties =
-        cadmpeg_core::decode::unique_index(data.pm_dc_feature_properties.iter().map(|property| {
-            (
-                (
-                    property.identity.segment_token.as_str(),
-                    property.identity.record_ordinal,
-                ),
-                property,
-            )
-        }));
-    let feature_parameters =
-        cadmpeg_core::decode::unique_index(data.pm_dc_parameters.iter().map(|parameter| {
-            (
-                (
-                    parameter.identity.segment_token.as_str(),
-                    parameter.identity.record_ordinal,
-                ),
-                parameter,
-            )
-        }));
-    let parameter_values = cadmpeg_core::decode::unique_index(
-        ir.model
-            .parameters
-            .iter()
-            .filter_map(|parameter| Some((parameter.native_ref.as_deref()?, parameter))),
-    );
-    let revolve_dimensions =
-        cadmpeg_core::decode::unique_index(data.pm_dc_feature_dimensions.iter().map(|record| {
-            (
-                (
-                    record.identity.segment_token.as_str(),
-                    record.identity.record_ordinal,
-                ),
-                record,
-            )
-        }));
-    let extrusion_positions = data.feature_positions(ctx)?;
-    let extrusion_index = crate::feature::extrusion::ValidationIndex::new(
-        &crate::feature::extrusion::ValidationRecords {
-            features: &data.pm_dc_features,
-            labels: &data.pm_dc_feature_labels,
-            properties: &data.pm_dc_feature_properties,
-            parameters: &data.pm_dc_parameters,
-            sketches: &data.pm_dc_sketches,
-            directions: &data.pm_dc_directions,
-            transforms: &data.pm_dc_transforms,
-            planes: &data.pm_dc_work_planes,
-            entity_links: &data.pm_dc_entity_style_links,
-            kernel_links: &data.pm_dc_kernel_entity_links,
-            model: &ir.model,
-            positions: &extrusion_positions,
-        },
-    );
-    let loft_index = ir
-        .model
-        .features
-        .iter()
-        .any(|feature| {
-            matches!(
-                feature.evaluation.definition(),
-                cadmpeg_ir::features::FeatureDefinition::Operation(
-                    cadmpeg_ir::features::FeatureOperation::Loft { .. }
-                )
-            )
-        })
-        .then(|| {
-            crate::feature::loft_sweep::validation::ValidationIndex::new(
-                ir,
-                &data.pm_dc_sketches,
-                &data.pm_dc_kernel_entity_links,
-                &data.pm_dc_entity_style_links,
-                &data.pm_dc_sketch_entities,
-            )
-        });
-    let motion_index = crate::feature::motion::ValidationIndex::new(
-        &data.pm_dc_feature_properties,
-        &data.pm_dc_transforms,
-    );
-    let patterns_by_id = cadmpeg_core::decode::unique_index(
-        data.pm_dc_pattern_features
-            .iter()
-            .map(|record| (record.id(), record)),
-    );
     let pattern_operands = if data.pm_dc_pattern_operands.is_empty() {
         crate::feature::pattern::Operands::default()
     } else {
@@ -1954,951 +1380,6 @@ fn validate_features_with_raw(
             ));
         }
     }
-    let pattern_validation = ir
-        .model
-        .features
-        .iter()
-        .any(crate::feature::pattern::is_linear_pattern)
-        .then(|| {
-            crate::feature::pattern::validation_index(crate::feature::pattern::SourceRecords {
-                properties: &data.pm_dc_feature_properties,
-                parameters: &data.pm_dc_parameters,
-                values: &ir.model.parameters,
-                transforms: &data.pm_dc_transforms,
-                directions: &data.pm_dc_directions,
-                bodies: &body_joins,
-            })
-        });
-    let revolve_sketches = ir
-        .model
-        .sketches
-        .iter()
-        .map(|sketch| (sketch.id.as_str(), sketch))
-        .collect::<HashMap<_, _>>();
-    let revolve_entities = ir
-        .model
-        .sketch_entities
-        .iter()
-        .map(|entity| (entity.id().as_str(), entity))
-        .collect::<HashMap<_, _>>();
-    let producer_records = crate::feature::body_selection::ProducerRecords::new(
-        &data.pm_dc_features,
-        &data.pm_dc_feature_labels,
-        &data.pm_dc_feature_properties,
-    );
-    for feature in &ir.model.features {
-        if crate::feature::pattern::is_linear_pattern(feature) {
-            if feature
-                .native_ref
-                .as_ref()
-                .and_then(|id| patterns_by_id.get(id))
-                .and_then(Option::as_ref)
-                .is_none_or(|source| {
-                    pattern_validation.as_ref().is_none_or(|index| {
-                        !crate::feature::pattern::matches_source(
-                            source,
-                            feature,
-                            index,
-                            &pattern_operands,
-                            &ir.model.feature_result_topologies,
-                            &ir.model.features,
-                        )
-                    })
-                })
-            {
-                findings.push(finding(
-                    Check::NativeLinks,
-                    "Inventor rectangular pattern does not match its PmDc operands".into(),
-                    Some(feature.id.as_str().to_owned()),
-                ));
-            }
-            continue;
-        }
-        if is_flat_pattern_feature(feature)
-            && feature
-                .native_ref
-                .as_ref()
-                .is_some_and(|native| model_roots.contains(native))
-        {
-            continue;
-        }
-        let native = feature.native_ref.as_deref();
-        if let Some(plane) = native.and_then(|native| work_planes.get(native)) {
-            let frame = plane
-                .as_ref()
-                .and_then(|plane| crate::feature::work_plane::frame(plane));
-            let matches = match feature.evaluation.definition() {
-                cadmpeg_ir::features::FeatureDefinition::Operation(
-                    cadmpeg_ir::features::FeatureOperation::DatumPlane { frame: actual },
-                ) => frame == Some(*actual),
-                cadmpeg_ir::features::FeatureDefinition::Operation(
-                    cadmpeg_ir::features::FeatureOperation::Native { .. },
-                ) => plane.is_some() && frame.is_none(),
-                _ => false,
-            };
-            if !matches || results.contains_key(&feature.id) {
-                findings.push(finding(
-                    Check::NativeLinks,
-                    "Inventor work-plane feature does not match its work-plane frame".into(),
-                    Some(feature.id.as_str().to_owned()),
-                ));
-            }
-            continue;
-        }
-        let Some(raw_feature) = native.and_then(|native| raw_features.get(native).copied()) else {
-            if native.is_some_and(|native| history_records.contains(native))
-                && crate::feature::FeatureFamily::from_definition(feature.evaluation.definition())
-                    .is_none()
-                && !matches!(
-                    feature.evaluation.definition(),
-                    cadmpeg_ir::features::FeatureDefinition::Operation(
-                        cadmpeg_ir::features::FeatureOperation::CosmeticThread { .. }
-                    )
-                )
-            {
-                continue;
-            }
-            findings.push(finding(
-                Check::NativeLinks,
-                "Inventor neutral feature does not resolve to its PmDc source record".into(),
-                Some(feature.id.as_str().to_owned()),
-            ));
-            continue;
-        };
-        if coil_owners.contains(&(
-            raw_feature.identity.segment_token.as_str(),
-            raw_feature.identity.record_ordinal,
-        )) {
-            if !crate::feature::coil::definition_matches(
-                feature,
-                raw_feature,
-                results.contains_key(&feature.id),
-                &data.pm_dc_feature_labels,
-                &data.pm_dc_feature_properties,
-            ) {
-                findings.push(finding(
-                    Check::NativeLinks,
-                    "Inventor Coil requires its native definition while construction operands are unresolved".into(),
-                    Some(feature.id.as_str().to_owned()),
-                ));
-            }
-            continue;
-        }
-        if composite_owners.contains(&(
-            raw_feature.identity.segment_token.as_str(),
-            raw_feature.identity.record_ordinal,
-        )) {
-            if !composite::valid(ir, data, feature, raw_feature) {
-                findings.push(finding(
-                    Check::NativeLinks,
-                    "Inventor Composite does not match its stored source and current result bodies"
-                        .into(),
-                    Some(feature.id.as_str().to_owned()),
-                ));
-            }
-            continue;
-        }
-        if tagging_owners.contains(&(
-            raw_feature.identity.segment_token.as_str(),
-            raw_feature.identity.record_ordinal,
-        )) {
-            if !tagging_definition_matches(
-                feature,
-                results.contains_key(&feature.id),
-                crate::feature::tagging::unique_owner(&data.pm_dc_feature_labels, raw_feature),
-            ) {
-                findings.push(finding(
-                    Check::NativeLinks,
-                    "Inventor Tagging selection effect requires its native definition".into(),
-                    Some(feature.id.as_str().to_owned()),
-                ));
-            }
-            continue;
-        }
-        if matches!(
-            feature.evaluation.definition(),
-            cadmpeg_ir::features::FeatureDefinition::Operation(
-                cadmpeg_ir::features::FeatureOperation::DeleteFace { .. }
-            )
-        ) {
-            if let Err(reason) = crate::feature::delete_face::admission(raw_feature) {
-                findings.push(finding(
-                    Check::NativeLinks,
-                    format!("Inventor neutral DeleteFace refused: {}.", reason.detail()),
-                    Some(feature.id.as_str().to_owned()),
-                ));
-            }
-            continue;
-        }
-        if let cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::CosmeticThread {
-                face,
-                diameter,
-                extent,
-                standard,
-                designation,
-                pitch,
-                modeled,
-            },
-        ) = feature.evaluation.definition()
-        {
-            let token = raw_feature.identity.segment_token.as_str();
-            let collection = crate::feature::thread_face_collection(
-                raw_feature,
-                |reference| {
-                    properties_by_record
-                        .get(&(token, reference.checked_sub(1)?))
-                        .copied()
-                },
-                |reference| {
-                    reference
-                        .checked_sub(1)
-                        .is_some_and(|ordinal| parameters_by_record.contains_key(&(token, ordinal)))
-                },
-            );
-            let label_matches = labels
-                .get(&(token, raw_feature.identity.record_ordinal))
-                .is_some_and(|label| label.class_id() == crate::feature::THREAD_CLASS_ID);
-            let selection_matches = collection.is_some_and(|collection| match face {
-                cadmpeg_ir::features::selections::FaceSelection::Native(native) => {
-                    *native == collection.id()
-                }
-                cadmpeg_ir::features::selections::FaceSelection::Historical { native, .. } => {
-                    native.as_str() == collection.id()
-                }
-                _ => false,
-            }) && crate::feature::face_selection::valid(
-                feature,
-                raw_feature,
-                &ir.model.feature_input_topologies,
-                &data.active_carrier,
-                |id| {
-                    let mut candidates = data
-                        .pm_dc_feature_properties
-                        .iter()
-                        .filter(|p| p.id() == id);
-                    let property = candidates.next()?;
-                    candidates.next().is_none().then_some(property)
-                },
-                |reference| {
-                    properties_by_record
-                        .get(&(token, reference.record_ordinal()?))
-                        .copied()
-                },
-            );
-            let thread_fields = labels
-                .get(&(token, raw_feature.identity.record_ordinal))
-                .map_or_else(crate::feature::thread::Fields::default, |label| {
-                    crate::feature::thread::fields(
-                        raw_feature,
-                        label,
-                        &data.pm_dc_thread_definitions,
-                    )
-                });
-            if !label_matches
-                || !selection_matches
-                || *diameter != thread_fields.diameter
-                || *pitch != thread_fields.pitch
-                || *standard != thread_fields.standard
-                || *designation != thread_fields.designation
-                || modeled.is_some()
-                || extent.is_some()
-                || results.contains_key(&feature.id)
-            {
-                findings.push(finding(
-                    Check::NativeLinks,
-                    "Inventor thread annotation does not match its PmDc face selection".into(),
-                    Some(feature.id.as_str().to_owned()),
-                ));
-            }
-            continue;
-        }
-        let definition = feature.evaluation.definition();
-        if let (cadmpeg_ir::features::FeatureDefinition::Operation(actual), true) = (
-            feature.evaluation.definition(),
-            labels
-                .get(&(
-                    raw_feature.identity.segment_token.as_str(),
-                    raw_feature.identity.record_ordinal,
-                ))
-                .is_some_and(|label| label.class_id() == crate::feature::THICKEN_CLASS_ID)
-                && !matches!(
-                    definition,
-                    cadmpeg_ir::features::FeatureDefinition::Operation(
-                        cadmpeg_ir::features::FeatureOperation::Native { .. }
-                    )
-                ),
-        ) {
-            let token = raw_feature.identity.segment_token.as_str();
-            let expected = crate::feature::thicken::operation(
-                raw_feature,
-                |reference| {
-                    let ordinal = reference.record_ordinal()?;
-                    feature_properties.get(&(token, ordinal))?.as_ref().copied()
-                },
-                |reference| {
-                    let ordinal = reference.record_ordinal()?;
-                    let parameter = feature_parameters.get(&(token, ordinal))?.as_ref()?;
-                    let native = parameter.id();
-                    let value = parameter_values
-                        .get(native.as_str())?
-                        .as_ref()?
-                        .value
-                        .as_ref()?;
-                    Some((*parameter, value))
-                },
-                |reference| {
-                    revolve_dimensions
-                        .get(&(token, reference.record_ordinal()?))?
-                        .as_ref()
-                        .copied()
-                },
-                |ordinal| {
-                    thicken_record_types
-                        .get(&(token, ordinal))?
-                        .as_ref()
-                        .copied()
-                },
-            );
-            // A historical face selection names its native selection list; the
-            // face join is checked by `face_selection::valid`. A Thicken in the
-            // face-offset form is a Move Face operation.
-            let expected = expected
-                .ok()
-                .and_then(|read| read.arena())
-                .map(|mut expected| {
-                    use cadmpeg_ir::features::selections::FaceSelection;
-                    use cadmpeg_ir::features::FeatureOperation;
-                    let faces_of = |operation: &FeatureOperation| match operation {
-                        FeatureOperation::Thicken { faces, .. }
-                        | FeatureOperation::MoveFace { faces, .. } => Some(faces.clone()),
-                        _ => None,
-                    };
-                    if let (Some(FaceSelection::Native(native)), Some(joined)) =
-                        (faces_of(&expected), faces_of(actual))
-                    {
-                        if matches!(&joined, FaceSelection::Historical { native: stored, .. }
-                        if native.as_str() == stored.as_str())
-                        {
-                            if let FeatureOperation::Thicken { faces, .. }
-                            | FeatureOperation::MoveFace { faces, .. } = &mut expected
-                            {
-                                *faces = joined;
-                            }
-                        }
-                    }
-                    expected
-                });
-            if expected.as_ref() != Some(actual) {
-                findings.push(finding(
-                    Check::NativeLinks,
-                    "Inventor neutral thicken operands do not match their PmDc slots".into(),
-                    Some(feature.id.as_str().to_owned()),
-                ));
-            }
-        }
-        if crate::feature::FeatureFamily::from_definition(definition).is_none() {
-            continue;
-        }
-        if let cadmpeg_ir::features::FeatureDefinition::Operation(
-            operation @ (cadmpeg_ir::features::FeatureOperation::Fillet { .. }
-            | cadmpeg_ir::features::FeatureOperation::Chamfer { .. }),
-        ) = definition
-        {
-            let token = raw_feature.identity.segment_token.as_str();
-            let property = |reference: crate::pmdc::PmDcReference| {
-                feature_properties
-                    .get(&(token, reference.record_ordinal()?))?
-                    .as_ref()
-                    .copied()
-            };
-            let parameter = |reference: crate::pmdc::PmDcReference| {
-                let raw = feature_parameters
-                    .get(&(token, reference.record_ordinal()?))?
-                    .as_ref()?;
-                parameter_values
-                    .get(raw.id().as_str())?
-                    .as_ref()?
-                    .value
-                    .as_ref()
-            };
-            let length = |reference| match parameter(reference)? {
-                cadmpeg_ir::features::parameters::ParameterValue::Length(value) => Some(*value),
-                _ => None,
-            };
-            let admitted = match operation {
-                cadmpeg_ir::features::FeatureOperation::Fillet { groups } => {
-                    let corner = labels
-                        .get(&(token, raw_feature.identity.record_ordinal))
-                        .is_some_and(|label| {
-                            label.class_id() == crate::feature::CORNER_ROUND_CLASS_ID
-                        });
-                    crate::feature::fillet::operands(raw_feature, corner, property, length)
-                        .is_ok_and(|expected| crate::feature::fillet::matches(&expected, groups))
-                }
-                cadmpeg_ir::features::FeatureOperation::Chamfer {
-                    groups,
-                    flip_direction,
-                } => crate::feature::chamfer::operands(
-                    raw_feature,
-                    property,
-                    |slot| length(*raw_feature.properties.references().get(slot)?),
-                    |slot| match parameter(*raw_feature.properties.references().get(slot)?)? {
-                        cadmpeg_ir::features::parameters::ParameterValue::Angle(value) => {
-                            Some(*value)
-                        }
-                        _ => None,
-                    },
-                )
-                .is_ok_and(|expected| {
-                    crate::feature::chamfer::matches(
-                        &expected,
-                        raw_feature,
-                        groups,
-                        *flip_direction,
-                    ) && crate::feature::chamfer::oriented::valid(
-                        feature,
-                        raw_feature,
-                        &expected,
-                        &ir.model.feature_input_topologies,
-                    )
-                }),
-                _ => false,
-            };
-            let historical_valid = crate::feature::edge_selection::historical::valid(
-                feature,
-                raw_feature,
-                &ir.model.feature_input_topologies,
-                &data.active_carrier,
-                labels
-                    .get(&(token, raw_feature.identity.record_ordinal))
-                    .is_some_and(|label| label.class_id() == crate::feature::CORNER_ROUND_CLASS_ID),
-                |id| {
-                    let mut candidates = data
-                        .pm_dc_feature_properties
-                        .iter()
-                        .filter(|p| p.id() == id);
-                    let property = candidates.next()?;
-                    candidates.next().is_none().then_some(property)
-                },
-                property,
-            );
-            if !admitted || !historical_valid {
-                findings.push(finding(
-                    Check::NativeLinks,
-                    "Inventor neutral edge treatment operands differ from their PmDc slots".into(),
-                    Some(feature.id.as_str().to_owned()),
-                ));
-            }
-        }
-        if let cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::Revolve { construction, op },
-        ) = definition
-        {
-            let token = raw_feature.identity.segment_token.as_str();
-            let expected = crate::feature::revolve::operands(
-                raw_feature,
-                |slot| {
-                    let ordinal = raw_feature
-                        .properties
-                        .references()
-                        .get(slot)?
-                        .record_ordinal()?;
-                    feature_properties.get(&(token, ordinal))?.as_ref().copied()
-                },
-                |slot| {
-                    let ordinal = raw_feature
-                        .properties
-                        .references()
-                        .get(slot)?
-                        .record_ordinal()?;
-                    let raw = feature_parameters.get(&(token, ordinal))?.as_ref()?;
-                    let native = raw.id();
-                    match parameter_values
-                        .get(native.as_str())?
-                        .as_ref()?
-                        .value
-                        .as_ref()?
-                    {
-                        cadmpeg_ir::features::parameters::ParameterValue::Angle(angle) => {
-                            Some(*angle)
-                        }
-                        _ => None,
-                    }
-                },
-                |ordinal| revolve_dimensions.get(&(token, ordinal))?.as_ref().copied(),
-            );
-            if !expected.is_ok_and(|expected| {
-                crate::feature::revolve::matches(&expected, construction, *op)
-            }) {
-                findings.push(finding(
-                    Check::NativeLinks,
-                    "Inventor neutral revolve operands do not match their PmDc slots".into(),
-                    Some(feature.id.as_str().to_owned()),
-                ));
-            }
-            findings.extend(revolve_axis_finding(
-                &feature.id,
-                construction,
-                &revolve_sketches,
-                &revolve_entities,
-            ));
-        }
-        if matches!(
-            definition,
-            cadmpeg_ir::features::FeatureDefinition::Operation(
-                cadmpeg_ir::features::FeatureOperation::Sweep { .. }
-            )
-        ) {
-            let token = raw_feature.identity.segment_token.as_str();
-            if !crate::feature::loft_sweep::sweep::validates(
-                raw_feature,
-                definition,
-                |reference| {
-                    feature_properties
-                        .get(&(token, reference.record_ordinal()?))?
-                        .as_ref()
-                        .copied()
-                },
-                |reference| {
-                    let raw = feature_parameters
-                        .get(&(token, reference.record_ordinal()?))?
-                        .as_ref()?;
-                    let value = parameter_values
-                        .get(raw.id().as_str())?
-                        .as_ref()?
-                        .value
-                        .as_ref()?;
-                    Some((*raw, value))
-                },
-                |reference| {
-                    revolve_dimensions
-                        .get(&(token, reference.record_ordinal()?))?
-                        .as_ref()
-                        .copied()
-                },
-            ) {
-                findings.push(finding(
-                    Check::NativeLinks,
-                    "Inventor neutral sweep operands do not match their PmDc slots".into(),
-                    Some(feature.id.as_str().to_owned()),
-                ));
-            }
-        }
-        // The label class selects the record layout; the neutral operation
-        // must be the one that layout projects.
-        let Some(family) = labels
-            .get(&(
-                raw_feature.identity.segment_token.as_str(),
-                raw_feature.identity.record_ordinal,
-            ))
-            .and_then(|label| {
-                let family = crate::feature::FeatureFamily::from_class_id(label.class_id())?;
-                if matches!(family, crate::feature::FeatureFamily::Motion)
-                    && !crate::feature::motion::class_admits(
-                        label.class_id(),
-                        raw_feature.properties.references().len(),
-                    )
-                {
-                    return None;
-                }
-                Some(family)
-            })
-            .filter(|family| family.admits_definition(definition))
-        else {
-            findings.push(finding(
-                Check::NativeLinks,
-                "Inventor neutral feature family does not match its PmDc label".into(),
-                Some(feature.id.as_str().to_owned()),
-            ));
-            continue;
-        };
-        if matches!(
-            definition,
-            cadmpeg_ir::features::FeatureDefinition::Operation(
-                cadmpeg_ir::features::FeatureOperation::Loft { solid: false, .. }
-            )
-        ) {
-            let token = raw_feature.identity.segment_token.as_str();
-            let matches = labels
-                .get(&(token, raw_feature.identity.record_ordinal))
-                .is_some_and(|label| {
-                    !crate::feature::loft_sweep::controls::wrapper_used_earlier(
-                        raw_feature,
-                        &data.pm_dc_features,
-                        |other| {
-                            extrusion_positions
-                                .get(&(
-                                    other.identity.segment_token.as_str(),
-                                    other.identity.record_ordinal,
-                                ))
-                                .copied()
-                        },
-                    ) && loft_index.as_ref().is_some_and(|index| {
-                        index.surface_matches(
-                            raw_feature,
-                            label,
-                            definition,
-                            |reference| {
-                                feature_properties
-                                    .get(&(token, reference.record_ordinal()?))?
-                                    .as_ref()
-                                    .copied()
-                            },
-                            |reference| {
-                                let parameter = feature_parameters
-                                    .get(&(token, reference.record_ordinal()?))?
-                                    .as_ref()?;
-                                let value = parameter_values
-                                    .get(parameter.id().as_str())?
-                                    .as_ref()?
-                                    .value
-                                    .as_ref()?;
-                                Some((*parameter, value))
-                            },
-                            |ordinal| {
-                                thicken_record_types
-                                    .get(&(token, ordinal))?
-                                    .as_ref()
-                                    .copied()
-                            },
-                        )
-                    })
-                });
-            if !matches {
-                findings.push(finding(
-                    Check::NativeLinks,
-                    "Inventor surface loft does not match its positional operands".into(),
-                    Some(feature.id.as_str().to_owned()),
-                ));
-            }
-        }
-        if matches!(
-            definition,
-            cadmpeg_ir::features::FeatureDefinition::Operation(
-                cadmpeg_ir::features::FeatureOperation::Loft { solid: true, .. }
-            )
-        ) {
-            let token = raw_feature.identity.segment_token.as_str();
-            let matches = labels
-                .get(&(token, raw_feature.identity.record_ordinal))
-                .is_some_and(|label| {
-                    loft_index.as_ref().is_some_and(|index| {
-                        index.matches(
-                            raw_feature,
-                            label,
-                            definition,
-                            |reference| {
-                                feature_properties
-                                    .get(&(token, reference.record_ordinal()?))?
-                                    .as_ref()
-                                    .copied()
-                            },
-                            |reference| {
-                                let parameter = feature_parameters
-                                    .get(&(token, reference.record_ordinal()?))?
-                                    .as_ref()?;
-                                let value = parameter_values
-                                    .get(parameter.id().as_str())?
-                                    .as_ref()?
-                                    .value
-                                    .as_ref()?;
-                                Some((*parameter, value))
-                            },
-                            crate::feature::history_states::loft_state_bound(
-                                &data.feature_history_states,
-                                &raw_feature.id(),
-                            ),
-                        )
-                    })
-                });
-            if !matches {
-                findings.push(finding(Check::NativeLinks,
-                    "Inventor solid loft does not match its positional operands or generated result".into(),
-                    Some(feature.id.as_str().to_owned())));
-            }
-        }
-        if matches!(
-            family,
-            crate::feature::FeatureFamily::Extrusion
-                | crate::feature::FeatureFamily::SurfaceExtrusion
-        ) && !labels
-            .get(&(
-                raw_feature.identity.segment_token.as_str(),
-                raw_feature.identity.record_ordinal,
-            ))
-            .is_some_and(|label| extrusion_index.matches(raw_feature, label, definition))
-        {
-            findings.push(finding(
-                Check::NativeLinks,
-                "Inventor neutral extrusion operands do not match their PmDc slots".into(),
-                Some(feature.id.as_str().to_owned()),
-            ));
-        }
-        if matches!(family, crate::feature::FeatureFamily::Base) {
-            if !base::valid(
-                ir,
-                data,
-                feature,
-                raw_feature,
-                results.get(&feature.id).copied(),
-            ) {
-                findings.push(finding(
-                    Check::NativeLinks,
-                    "Inventor Base result does not match its stored source and current model body"
-                        .into(),
-                    Some(feature.id.as_str().to_owned()),
-                ));
-            }
-            continue;
-        }
-        if matches!(family, crate::feature::FeatureFamily::Motion)
-            && !motion_index.matches(raw_feature, definition, &body_joins)
-        {
-            findings.push(finding(
-                Check::NativeLinks,
-                "Inventor neutral motion does not match its PmDc operands or transform".into(),
-                Some(feature.id.as_str().to_owned()),
-            ));
-        }
-        if !crate::feature::face_selection::valid(
-            feature,
-            raw_feature,
-            &ir.model.feature_input_topologies,
-            &data.active_carrier,
-            |id| {
-                let mut candidates = data
-                    .pm_dc_feature_properties
-                    .iter()
-                    .filter(|p| p.id() == id);
-                let property = candidates.next()?;
-                candidates.next().is_none().then_some(property)
-            },
-            |reference| {
-                properties_by_record
-                    .get(&(
-                        raw_feature.identity.segment_token.as_str(),
-                        reference.record_ordinal()?,
-                    ))
-                    .copied()
-            },
-        ) {
-            findings.push(finding(
-                Check::NativeLinks,
-                "Inventor neutral face selection differs from its PmDc face operands".into(),
-                Some(feature.id.as_str().to_owned()),
-            ));
-        }
-        if matches!(family, crate::feature::FeatureFamily::Combine)
-            && crate::feature::combine::definition(raw_feature, |reference| {
-                let ordinal = reference.checked_sub(1)?;
-                properties_by_record
-                    .get(&(raw_feature.identity.segment_token.as_str(), ordinal))
-                    .copied()
-            })
-            .is_none_or(|expected| {
-                !crate::feature::body_selection::combine_matches(
-                    expected,
-                    definition,
-                    &body_joins,
-                    crate::feature::body_selection::tools_group(
-                        raw_feature,
-                        &data.pm_dc_feature_properties,
-                    )
-                    .as_deref(),
-                    &crate::feature::body_selection::produced_before(
-                        &ir.model.features,
-                        &ir.model.feature_result_topologies,
-                        feature,
-                        &producer_records,
-                    ),
-                )
-            })
-        {
-            findings.push(finding(
-                Check::NativeLinks,
-                "Inventor Combine operands, operation, or keep-tools state differs from its PmDc properties".into(),
-                Some(feature.id.as_str().to_owned()),
-            ));
-        }
-        if matches!(family, crate::feature::FeatureFamily::Split) {
-            let token = raw_feature.identity.segment_token.as_str();
-            let expected = crate::feature::split::definition(
-                raw_feature,
-                |reference| {
-                    let ordinal = reference.checked_sub(1)?;
-                    properties_by_record.get(&(token, ordinal)).copied()
-                },
-                |ordinal| {
-                    let native = work_plane_records.get(&(token, ordinal))?.as_ref()?;
-                    datum_plane_features
-                        .get(native.as_str())?
-                        .as_ref()
-                        .map(|id| (*id).clone())
-                },
-            );
-            if expected.ok().is_none_or(|expected| {
-                !crate::feature::body_selection::split_matches(
-                    expected,
-                    definition,
-                    &body_joins,
-                    &crate::feature::body_selection::produced_before(
-                        &ir.model.features,
-                        &ir.model.feature_result_topologies,
-                        feature,
-                        &producer_records,
-                    ),
-                    crate::feature::body_selection::qualified_split_target(
-                        raw_feature,
-                        &data.pm_dc_feature_properties,
-                    ),
-                )
-            }) {
-                findings.push(finding(
-                    Check::NativeLinks,
-                    "Inventor neutral split does not match its PmDc operands".into(),
-                    Some(feature.id.as_str().to_owned()),
-                ));
-            }
-        }
-        if matches!(family, crate::feature::FeatureFamily::Stitch) {
-            let token = raw_feature.identity.segment_token.as_str();
-            let expected = crate::feature::stitch::operation(
-                raw_feature,
-                |reference| {
-                    properties_by_record
-                        .get(&(token, reference.checked_sub(1)?))
-                        .copied()
-                },
-                |reference| {
-                    let raw = feature_parameters
-                        .get(&(token, reference.checked_sub(1)?))?
-                        .as_ref()?;
-                    crate::feature::stitch::millimetres(raw)
-                },
-            );
-            if expected.is_none_or(|(expected, _, _)| {
-                cadmpeg_ir::features::FeatureDefinition::Operation(expected) != *definition
-            }) {
-                findings.push(finding(
-                    Check::NativeLinks,
-                    "Inventor neutral stitch does not match its PmDc slots".into(),
-                    Some(feature.id.as_str().to_owned()),
-                ));
-            }
-        }
-        let output_slot = if matches!(family, crate::feature::FeatureFamily::Split) {
-            crate::feature::split::output_slot(definition)
-        } else {
-            family.output_slot(raw_feature)
-        };
-        let expected_collection = raw_feature
-            .properties
-            .references()
-            .get(output_slot)
-            .and_then(|reference| reference.index().checked_sub(1))
-            .and_then(|ordinal| {
-                properties_by_record
-                    .get(&(raw_feature.identity.segment_token.as_str(), ordinal))
-                    .copied()
-            });
-        if expected_collection.is_none_or(|collection| {
-            results
-                .get(&feature.id)
-                .and_then(|result| result.native_ref.as_deref())
-                != Some(collection.id().as_str())
-        }) {
-            findings.push(finding(
-                Check::NativeLinks,
-                "Inventor neutral feature result does not match its PmDc output slot".into(),
-                Some(feature.id.as_str().to_owned()),
-            ));
-        }
-    }
-    for result in &ir.model.feature_result_topologies {
-        if mirror_outputs.contains(&result.output_of)
-            || ir.model.features.iter().any(|feature| {
-                feature.id == result.output_of
-                    && matches!(
-                        crate::feature::FeatureFamily::from_definition(
-                            feature.evaluation.definition()
-                        ),
-                        Some(crate::feature::FeatureFamily::Base)
-                    )
-            })
-        {
-            continue;
-        }
-        let Some(collection) = result
-            .native_ref
-            .as_deref()
-            .and_then(|native| properties.get(native).copied())
-        else {
-            findings.push(finding(
-                Check::NativeLinks,
-                "Inventor feature result does not resolve to its PmDc result collection".into(),
-                Some(result.id.as_str().to_owned()),
-            ));
-            continue;
-        };
-        if matches!(collection.kind, PmDcFeaturePropertyKind::SurfaceBody { .. }) {
-            // A plate result is its one surface-body record.
-            if result
-                .bodies()
-                .iter()
-                .map(cadmpeg_core::text::NonBlankString::as_str)
-                .ne([collection.id().as_str()])
-            {
-                findings.push(finding(
-                    Check::NativeLinks,
-                    "Inventor feature result body does not match its PmDc surface body".into(),
-                    Some(result.id.as_str().to_owned()),
-                ));
-            }
-            continue;
-        }
-        let PmDcFeaturePropertyKind::References {
-            family:
-                crate::feature::PmDcFeatureReferenceFamily::ObjectCollection
-                | crate::feature::PmDcFeatureReferenceFamily::BodySelection,
-            items,
-        } = &collection.kind
-        else {
-            findings.push(finding(
-                Check::NativeLinks,
-                "Inventor feature result native reference is not its body collection or body selector".into(),
-                Some(result.id.as_str().to_owned()),
-            ));
-            continue;
-        };
-        let expected_bodies = items
-            .references()
-            .iter()
-            .filter_map(|reference| {
-                let ordinal = reference.index().checked_sub(1)?;
-                properties_by_record
-                    .get(&(collection.identity.segment_token.as_str(), ordinal))
-                    .filter(|property| {
-                        matches!(property.kind, PmDcFeaturePropertyKind::SurfaceBody { .. })
-                    })
-                    .map(|property| property.id())
-            })
-            .collect::<Vec<_>>();
-        if expected_bodies.len() != items.references().len()
-            || expected_bodies
-                != result
-                    .bodies()
-                    .iter()
-                    .map(cadmpeg_core::text::NonBlankString::as_str)
-                    .collect::<Vec<_>>()
-        {
-            findings.push(finding(
-                Check::NativeLinks,
-                "Inventor feature result bodies do not match its PmDc result collection".into(),
-                Some(result.id.as_str().to_owned()),
-            ));
-        }
-    }
     for issue in &data.feature_record_issues {
         findings.push(finding(
             Check::NativeLinks,
@@ -2906,7 +1387,6 @@ fn validate_features_with_raw(
             Some(issue.id()),
         ));
     }
-    Ok(())
 }
 
 fn face_property_is_admitted<'a>(
@@ -3233,9 +1713,6 @@ struct NativeData {
     pm_graphics_style_collections: Vec<PmGraphicsStyleCollectionRecord>,
     pm_graphics_primary_color_styles: Vec<PmGraphicsPrimaryColorStyleRecord>,
     face_native_keys: Vec<FaceNativeKey>,
-    body_native_keys: Vec<BodyNativeKey>,
-    body_wrapper_links: Vec<crate::feature::body_selection::WrapperLink>,
-    composite_member_links: Vec<crate::feature::composite::MemberLink>,
     feature_history_states: Vec<crate::feature::history_states::FeatureHistoryState>,
     presentation_record_issues: Vec<RecordIssue>,
     pm_dc_parameters: Vec<PmDcParameter>,
@@ -3271,63 +1748,19 @@ struct NativeData {
 }
 
 impl NativeData {
-    /// The B-rep segments of the metadata, with their roles.
-    fn brep_segment_names(&self) -> Vec<crate::design::scope::BrepSegmentName> {
-        use crate::design::scope::{BrepSegmentName, BrepSegmentRole};
-        self.metadata
-            .iter()
-            .filter_map(|segment| {
-                let role = match segment.kind.as_str() {
-                    "pm_brep" => BrepSegmentRole::Document,
-                    "mb_brep" => BrepSegmentRole::FlatPattern,
-                    _ => return None,
-                };
-                Some(BrepSegmentName {
-                    display_name: segment.display_name.clone(),
-                    role,
-                })
-            })
-            .collect()
-    }
-
-    /// The history position of each feature record, by segment token and
-    /// record ordinal.
-    fn feature_positions(
-        &self,
-        ctx: &DecodeContext<'_>,
-    ) -> Result<HashMap<(&str, u32), u64>, CodecError> {
-        let segments = self.brep_segment_names();
-        let records = crate::feature::history::HistoryRecords {
-            features: &self.pm_dc_features,
-            patterns: &self.pm_dc_pattern_features,
-            labels: &self.pm_dc_feature_labels,
-            terminators: &self.pm_dc_feature_terminators,
-            sketches: &self.pm_dc_sketches,
-            work_planes: &self.pm_dc_work_planes,
-            roots: &self.pm_dc_model_roots,
-            segments: &segments,
-        };
-        let tokens = self
-            .pm_dc_features
-            .iter()
-            .map(|feature| feature.identity.segment_token.as_str())
-            .collect::<HashSet<_>>();
-        let mut positions = HashMap::new();
-        for token in tokens {
-            let history = crate::feature::history::build_records(ctx, token, &records)?;
-            positions.extend(
-                history
-                    .placements()
-                    .map(|(ordinal, placement)| ((token, ordinal), placement.ordinal)),
-            );
-        }
-        Ok(positions)
-    }
-
     fn load(
         ctx: &DecodeContext<'_>,
         namespace: &cadmpeg_ir::native::NativeNamespace,
     ) -> Result<Self, cadmpeg_ir::native::NativeConvertError> {
+        namespace.arena_as_for_decode::<BodyNativeKey>(ctx, "body_native_keys")?;
+        namespace.arena_as_for_decode::<crate::feature::body_selection::WrapperLink>(
+            ctx,
+            "body_wrapper_links",
+        )?;
+        namespace.arena_as_for_decode::<crate::feature::composite::MemberLink>(
+            ctx,
+            "composite_member_links",
+        )?;
         Ok(Self {
             storage_bands: namespace.arena_as_for_decode(ctx, "storage_bands")?,
             databases: namespace.arena_as_for_decode(ctx, "databases")?,
@@ -3368,9 +1801,6 @@ impl NativeData {
             pm_graphics_primary_color_styles: namespace
                 .arena_as_for_decode(ctx, "pm_graphics_primary_color_styles")?,
             face_native_keys: namespace.arena_as_for_decode(ctx, "face_native_keys")?,
-            body_native_keys: namespace.arena_as_for_decode(ctx, "body_native_keys")?,
-            body_wrapper_links: namespace.arena_as_for_decode(ctx, "body_wrapper_links")?,
-            composite_member_links: namespace.arena_as_for_decode(ctx, "composite_member_links")?,
             feature_history_states: namespace.arena_as_for_decode(ctx, "feature_history_states")?,
             presentation_record_issues: namespace
                 .arena_as_for_decode(ctx, "presentation_record_issues")?,
@@ -4105,16 +2535,6 @@ fn document_kind(ir: &CadIr) -> Option<&str> {
         .map(String::as_str)
 }
 
-/// Whether a neutral feature is the flat-pattern model feature of a model root.
-fn is_flat_pattern_feature(feature: &cadmpeg_ir::features::Feature) -> bool {
-    matches!(
-        feature.evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::Native { kind, .. }
-        ) if kind.as_str() == crate::design::scope::FLAT_PATTERN_KIND
-    )
-}
-
 fn unique<T: Eq + std::hash::Hash>(
     findings: &mut Vec<Finding>,
     values: impl IntoIterator<Item = T>,
@@ -4130,34 +2550,6 @@ fn unique<T: Eq + std::hash::Hash>(
             ));
         }
     }
-}
-
-/// The finding for a neutral revolve whose resolved profile has points on both
-/// sides of its axis.
-fn revolve_axis_finding(
-    feature: &cadmpeg_ir::features::FeatureId,
-    construction: &cadmpeg_ir::features::revolve::RevolveConstruction,
-    sketches: &HashMap<&str, &cadmpeg_ir::sketches::Sketch>,
-    entities: &HashMap<&str, &cadmpeg_ir::sketches::SketchEntity>,
-) -> Option<Finding> {
-    let cadmpeg_ir::features::revolve::RevolveConstruction::Resolved { profile, axis, .. } =
-        construction
-    else {
-        return None;
-    };
-    (crate::feature::revolve::profile_crosses_axis(
-        profile,
-        axis,
-        |id| sketches.get(id.as_str()).copied(),
-        |id| entities.get(id.as_str()).copied(),
-    ) == Some(true))
-    .then(|| {
-        finding(
-            Check::NativeLinks,
-            "Inventor neutral revolve profile has points on both sides of its axis".into(),
-            Some(feature.as_str().to_owned()),
-        )
-    })
 }
 
 fn finding(check: Check, message: String, entity: Option<String>) -> Finding {
@@ -4353,9 +2745,6 @@ impl NativeData {
             pm_graphics_style_collections: Vec::new(),
             pm_graphics_primary_color_styles: Vec::new(),
             face_native_keys: Vec::new(),
-            body_native_keys: Vec::new(),
-            body_wrapper_links: Vec::new(),
-            composite_member_links: Vec::new(),
             feature_history_states: Vec::new(),
             presentation_record_issues: Vec::new(),
             pm_dc_parameters: Vec::new(),

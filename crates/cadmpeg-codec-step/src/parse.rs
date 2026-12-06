@@ -28,11 +28,13 @@ use crate::parse::schema_identifier::{
 
 mod metadata;
 mod parameters;
+mod records;
 mod recovery;
 pub(crate) mod schema_identifier;
 mod short_names;
 
 use self::parameters::{ParameterValues, RecordParameters};
+pub(crate) use self::records::Records;
 
 /// One parsed Part 21 parameter value.
 #[derive(Debug, Clone, PartialEq)]
@@ -42,9 +44,9 @@ pub(crate) enum Value {
     /// Reference to an externally defined value instance.
     ExternalReference(u64),
     /// Reference to an EXPRESS entity constant.
-    ConstantEntity(String),
+    ConstantEntity(Text),
     /// Reference to an EXPRESS value constant.
-    ExpressValueConstant(String),
+    ExpressValueConstant(Text),
     /// Signed integer value.
     Integer(i64),
     /// Real value.
@@ -53,21 +55,133 @@ pub(crate) enum Value {
     /// with the cause of its defect.
     UninterpretedLiteral(Cause),
     /// Enumeration or logical name without delimiter dots.
-    Enumeration(String),
+    Enumeration(Text),
     /// Raw string-token bytes before Part 21 escape decoding.
-    String(Vec<u8>),
+    String(Box<[u8]>),
     /// Decoded binary literal and final-byte significant-bit boundary.
-    Binary(BinaryValue),
+    Binary(Box<BinaryValue>),
     /// Edition-3 resource value.
-    Resource(String),
+    Resource(Text),
     /// Omitted optional value `$`.
     Omitted,
     /// Derived value `*`.
     Derived,
     /// Ordered aggregate values.
-    List(Vec<Value>),
+    List(Box<[Value]>),
     /// Standard or user-defined type name and its single wrapped parameter.
-    Typed(String, Box<Value>),
+    Typed(TypeName, Box<Value>),
+}
+
+/// The text of a name, constant, enumeration or resource value, held at
+/// its exact length.
+#[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct Text(Box<str>);
+
+const _: () = assert!(std::mem::size_of::<Value>() == 24);
+
+impl Text {
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::ops::Deref for Text {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl PartialEq<str> for Text {
+    fn eq(&self, other: &str) -> bool {
+        *self.0 == *other
+    }
+}
+
+impl PartialEq<&str> for Text {
+    fn eq(&self, other: &&str) -> bool {
+        *self.0 == **other
+    }
+}
+
+impl From<String> for Text {
+    fn from(text: String) -> Self {
+        Self(text.into_boxed_str())
+    }
+}
+
+impl From<&str> for Text {
+    fn from(text: &str) -> Self {
+        Self(text.into())
+    }
+}
+
+impl fmt::Debug for Text {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(self.as_str(), output)
+    }
+}
+
+impl fmt::Display for Text {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        output.write_str(&self.0)
+    }
+}
+
+/// The type name of a typed parameter, behind one pointer so a [`Value`]
+/// stays three words long.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(crate) struct TypeName(Box<Text>);
+
+impl TypeName {
+    pub(crate) fn as_str(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+impl std::ops::Deref for TypeName {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl PartialEq<str> for TypeName {
+    fn eq(&self, other: &str) -> bool {
+        **self.0 == *other
+    }
+}
+
+impl PartialEq<&str> for TypeName {
+    fn eq(&self, other: &&str) -> bool {
+        **self.0 == **other
+    }
+}
+
+impl From<String> for TypeName {
+    fn from(name: String) -> Self {
+        Self(Box::new(name.into()))
+    }
+}
+
+impl From<&str> for TypeName {
+    fn from(name: &str) -> Self {
+        Self(Box::new(name.into()))
+    }
+}
+
+impl fmt::Debug for TypeName {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(self.as_str(), output)
+    }
+}
+
+impl fmt::Display for TypeName {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        output.write_str(self)
+    }
 }
 
 fn try_clone_value(value: &Value, budget: &DecodeContext<'_>) -> Result<Value, CodecError> {
@@ -91,7 +205,7 @@ fn try_clone_value(value: &Value, budget: &DecodeContext<'_>) -> Result<Value, C
             for value in values {
                 copied.push(try_clone_value(value, budget)?);
             }
-            Value::List(copied)
+            Value::List(copied.into())
         }
         Value::Typed(name, nested) => {
             Value::Typed(name.to_owned(), Box::new(try_clone_value(nested, budget)?))
@@ -106,8 +220,8 @@ fn node_payload(value: &Value) -> u64 {
         Value::ConstantEntity(text)
         | Value::ExpressValueConstant(text)
         | Value::Enumeration(text)
-        | Value::Resource(text)
-        | Value::Typed(text, _) => text.len(),
+        | Value::Resource(text) => text.len(),
+        Value::Typed(name, _) => name.len(),
         Value::String(bytes) => bytes.len(),
         Value::Binary(binary) => binary.data().len(),
         Value::Reference(_)
@@ -175,11 +289,77 @@ impl PayloadAllowance {
     }
 }
 
+/// An entity name, shared by every partial that states it.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct EntityName(Arc<str>);
+
+impl EntityName {
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::ops::Deref for EntityName {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::borrow::Borrow<str> for EntityName {
+    fn borrow(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<&str> for EntityName {
+    fn from(name: &str) -> Self {
+        Self(Arc::from(name))
+    }
+}
+
+impl PartialEq<str> for EntityName {
+    fn eq(&self, other: &str) -> bool {
+        *self.0 == *other
+    }
+}
+
+impl PartialEq<&str> for EntityName {
+    fn eq(&self, other: &&str) -> bool {
+        *self.0 == **other
+    }
+}
+
+impl PartialEq<String> for EntityName {
+    fn eq(&self, other: &String) -> bool {
+        *self.0 == **other
+    }
+}
+
+impl PartialEq<EntityName> for &str {
+    fn eq(&self, other: &EntityName) -> bool {
+        **self == *other.0
+    }
+}
+
+impl fmt::Debug for EntityName {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(&*self.0, formatter)
+    }
+}
+
+impl fmt::Display for EntityName {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&*self.0, formatter)
+    }
+}
+
 /// One simple entity leaf within an entity instance.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PartialRecord {
     /// Uppercase standard or `!`-prefixed user-defined entity name.
-    pub(crate) name: String,
+    pub(crate) name: EntityName,
     /// Explicit external-mapping parameters.
     pub(crate) parameters: RecordParameters,
 }
@@ -267,11 +447,12 @@ pub(crate) mod partials {
     mod tests {
         use super::{PartialRecord, RecordPartials};
         use crate::parse::parameters::RecordParameters;
+        use crate::parse::EntityName;
 
         #[test]
         fn one_partial_is_inline_and_a_second_leaf_is_appended() {
             let partial = || PartialRecord {
-                name: String::from("ITEM"),
+                name: EntityName::from("ITEM"),
                 parameters: RecordParameters::default(),
             };
             let parts = RecordPartials::single(partial());
@@ -393,7 +574,7 @@ pub(crate) struct Exchange {
     /// Complete SIGNATURE section byte ranges in source order.
     signatures: Vec<Range<usize>>,
     /// DATA instances indexed across every DATA section.
-    records: BTreeMap<u64, RawRecord>,
+    records: Records,
     /// Bounded exchange statements excluded from the interpreted graph.
     omitted_spans: Vec<Range<usize>>,
     /// Statements given up as parts, in source order.
@@ -409,7 +590,7 @@ pub(crate) struct Exchange {
 }
 
 #[derive(Debug, Clone, Default)]
-struct EntityIndex(Arc<HashMap<String, Vec<u64>>>);
+struct EntityIndex(Arc<HashMap<EntityName, Vec<u64>>>);
 
 impl PartialEq for EntityIndex {
     fn eq(&self, _other: &Self) -> bool {
@@ -418,8 +599,8 @@ impl PartialEq for EntityIndex {
 }
 
 impl EntityIndex {
-    fn build(records: &BTreeMap<u64, RawRecord>) -> EntityIndex {
-        let mut index = HashMap::<String, Vec<u64>>::new();
+    fn build(records: &Records) -> EntityIndex {
+        let mut index = HashMap::<EntityName, Vec<u64>>::new();
         for (&id, record) in records {
             for partial in &record.partials {
                 if let Some(ids) = index.get_mut(partial.name.as_str()) {
@@ -462,7 +643,7 @@ impl Exchange {
     }
 
     /// Shared record graph; mutation would invalidate the cached entity index.
-    pub(crate) fn records(&self) -> &BTreeMap<u64, RawRecord> {
+    pub(crate) fn records(&self) -> &Records {
         &self.records
     }
 
@@ -539,7 +720,7 @@ impl Exchange {
     }
 
     // The record graph is immutable while its name index exists.
-    fn entity_ids(&self) -> &HashMap<String, Vec<u64>> {
+    fn entity_ids(&self) -> &HashMap<EntityName, Vec<u64>> {
         &self.entity_ids.0
     }
 
@@ -572,7 +753,7 @@ impl Exchange {
             .get(name)
             .into_iter()
             .flatten()
-            .map(|id| (*id, &self.records[id]))
+            .filter_map(|id| self.records.get(*id).map(|record| (*id, record)))
     }
 
     /// The records with a partial named in `names`, in ascending id order.
@@ -581,7 +762,7 @@ impl Exchange {
         names: &[&str],
     ) -> impl Iterator<Item = (u64, &'a RawRecord)> + 'a {
         self.matching_entity_ids(|name| names.contains(&name))
-            .map(|id| (id, &self.records[&id]))
+            .filter_map(|id| self.records.get(id).map(|record| (id, record)))
     }
 }
 
@@ -757,7 +938,7 @@ fn parse_header_inner(input: &[u8], budget: &DecodeContext<'_>) -> Result<Exchan
         references: Vec::new(),
         data: Vec::new(),
         signatures: Vec::new(),
-        records: BTreeMap::new(),
+        records: Records::default(),
         omitted_spans: Vec::new(),
         given_up: Vec::new(),
         lost_records: BTreeMap::new(),
@@ -789,6 +970,8 @@ impl<'input, 'ctx, 'arena> Parser<'input, 'ctx, 'arena> {
             given_up_anchors: BTreeMap::new(),
             omitted_entity_names: None,
             defer_lexical_errors: false,
+            entity_names: std::collections::HashSet::new(),
+            list_values: Vec::new(),
             budget,
         }
     }
@@ -820,6 +1003,10 @@ struct Parser<'input, 'ctx, 'arena> {
     given_up_anchors: BTreeMap<String, usize>,
     omitted_entity_names: Option<(usize, NonZeroUsize)>,
     defer_lexical_errors: bool,
+    entity_names: std::collections::HashSet<EntityName>,
+    /// Values of the parameter lists still open, outermost first; each list
+    /// moves its values out at its exact length when it closes.
+    list_values: Vec<Value>,
     budget: &'ctx DecodeContext<'arena>,
 }
 
@@ -1375,7 +1562,7 @@ impl Parser<'_, '_, '_> {
             if record.partials.len() == 1 && omitted_entity_name(&record.partials[0]) {
                 let parameters = &mut record.partials[0].parameters;
 
-                parameters.prepend(Value::String(Vec::new()));
+                parameters.prepend(Value::String(Vec::new().into()));
                 match &mut self.omitted_entity_names {
                     Some((_, count)) => {
                         let Some(next) = count.checked_add(1) else {
@@ -1504,6 +1691,7 @@ impl Parser<'_, '_, '_> {
         reference_entries.shrink_to_fit();
         data.shrink_to_fit();
         signatures.shrink_to_fit();
+        let records = Records::new(records, self.budget)?;
         let entity_ids = EntityIndex::build(&records);
         Ok((
             Exchange {
@@ -1632,6 +1820,14 @@ impl Parser<'_, '_, '_> {
                 });
             }
         }
+        let name = match self.entity_names.get(name.as_str()) {
+            Some(shared) => shared.clone(),
+            None => {
+                let shared = EntityName::from(name.as_str());
+                self.entity_names.insert(shared.clone());
+                shared
+            }
+        };
         Ok(PartialRecord { name, parameters })
     }
 
@@ -1652,21 +1848,36 @@ impl Parser<'_, '_, '_> {
         &mut self,
         first_is_name: bool,
     ) -> Result<T, ParseError> {
+        let start = self.list_values.len();
+        match self.list_values_with_name(first_is_name, start) {
+            Ok(()) => Ok(T::from_values(self.list_values.drain(start..))),
+            Err(error) => {
+                self.list_values.truncate(start);
+                Err(error)
+            }
+        }
+    }
+
+    /// Parse one parenthesized list onto `list_values` after `start`.
+    fn list_values_with_name(
+        &mut self,
+        first_is_name: bool,
+        start: usize,
+    ) -> Result<(), ParseError> {
         if first_is_name {
             self.lexer.set_literal_admission(LiteralAdmission::Metadata);
         }
         self.punct(&TokenKind::LParen)?;
-        let mut values = T::default();
         if self.peek(&TokenKind::RParen) {
             if first_is_name {
                 self.lexer.set_literal_admission(LiteralAdmission::Required);
             }
             self.next_kind()?;
-            return Ok(values);
+            return Ok(());
         }
         loop {
             if first_is_name
-                && values.is_empty()
+                && self.list_values.len() == start
                 && matches!(
                     self.current.as_ref().map(|token| &token.kind),
                     Some(TokenKind::LParen | TokenKind::Name(_) | TokenKind::UserName(_))
@@ -1680,33 +1891,32 @@ impl Parser<'_, '_, '_> {
             if first_is_name {
                 self.lexer.set_literal_admission(LiteralAdmission::Required);
             }
-            values.push_value(value);
+            self.list_values.push(value);
             if self.peek(&TokenKind::Comma) {
                 self.next_kind()?;
             } else {
                 break;
             }
         }
-        self.punct(&TokenKind::RParen)?;
-        Ok(values)
+        self.punct(&TokenKind::RParen)
     }
 
     fn value(&mut self) -> Result<Value, ParseError> {
         let value = if self.peek(&TokenKind::LParen) {
-            Value::List(self.parameter_nesting(Self::parameters_inner)?)
+            Value::List(self.parameter_nesting(Self::parameters_inner)?.into())
         } else {
             match self.next_kind()? {
                 TokenKind::Instance(v) => Value::Reference(v),
                 TokenKind::ValueInstance(v) => Value::ExternalReference(v),
-                TokenKind::ConstantEntity(name) => Value::ConstantEntity(name),
-                TokenKind::ConstantValue(name) => Value::ExpressValueConstant(name),
+                TokenKind::ConstantEntity(name) => Value::ConstantEntity(name.into()),
+                TokenKind::ConstantValue(name) => Value::ExpressValueConstant(name.into()),
                 TokenKind::Integer(v) => Value::Integer(v),
                 TokenKind::Real(v) => Value::Real(v),
                 TokenKind::UninterpretedLiteral(cause) => Value::UninterpretedLiteral(cause),
-                TokenKind::Enumeration(value) => Value::Enumeration(value),
-                TokenKind::String(value) => Value::String(value),
-                TokenKind::Binary(value) => Value::Binary(value),
-                TokenKind::Resource(value) => Value::Resource(value),
+                TokenKind::Enumeration(value) => Value::Enumeration(value.into()),
+                TokenKind::String(value) => Value::String(value.into()),
+                TokenKind::Binary(value) => Value::Binary(value.into()),
+                TokenKind::Resource(value) => Value::Resource(value.into()),
                 TokenKind::Omitted => Value::Omitted,
                 TokenKind::Derived => Value::Derived,
                 TokenKind::Name(name) => self.typed_parameter(name)?,
@@ -1743,7 +1953,7 @@ impl Parser<'_, '_, '_> {
             }
             parser.punct(&TokenKind::RParen)?;
 
-            Ok(Value::Typed(name, Box::new(value)))
+            Ok(Value::Typed(name.into(), Box::new(value)))
         })
     }
 
@@ -2198,7 +2408,7 @@ fn valid_schema_population(
         let Value::List(values) = identification else {
             return false;
         };
-        let [Value::String(address), time_stamp, digest] = values.as_slice() else {
+        let [Value::String(address), time_stamp, digest] = &values[..] else {
             return false;
         };
         if decoded_bytes(address, implementation_level).is_none()
@@ -2554,7 +2764,7 @@ fn valid_data_parameters(
     let [Value::String(section_name), Value::List(schema)] = parameters else {
         return invalid("DATA section parameters must contain a name and one schema");
     };
-    let [Value::String(schema_name)] = schema.as_slice() else {
+    let [Value::String(schema_name)] = &schema[..] else {
         return invalid("DATA section parameters must contain a name and one schema");
     };
     let Some(section_name) = decoded_bytes(section_name, implementation_level) else {
@@ -2946,7 +3156,7 @@ impl<'a, 'ctx, 'arena> AnchorResolver<'a, 'ctx, 'arena> {
                         .ok_or_else(Self::node_limit_error)?;
                     resolved.push(value);
                 }
-                Ok((Value::List(resolved), nodes, expanded_nodes))
+                Ok((Value::List(resolved.into()), nodes, expanded_nodes))
             }
             Value::Typed(name, nested) => {
                 if !stack.is_empty() {
@@ -3206,7 +3416,7 @@ impl<'a, 'ctx, 'arena> ReferenceResolver<'a, 'ctx, 'arena> {
                 for value in values {
                     resolved.push(self.resolve_value(value)?);
                 }
-                Ok(Value::List(resolved))
+                Ok(Value::List(resolved.into()))
             }
             Value::Typed(name, nested) => {
                 self.consume_materialized_node(value)?;

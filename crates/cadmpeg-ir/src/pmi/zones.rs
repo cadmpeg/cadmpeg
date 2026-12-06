@@ -6,6 +6,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::PmiTarget;
+use crate::design::names::NativeName;
 use crate::references::InstanceTarget;
 use crate::scalar::{Length, PositiveLength};
 
@@ -23,35 +24,16 @@ pub struct ToleranceZone {
 /// The form of a tolerance zone.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(
-    tag = "kind",
-    content = "value",
-    rename_all = "snake_case",
-    deny_unknown_fields
-)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ToleranceZoneForm {
     /// A zone within a cylinder or within a circle.
-    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
     CylindricalOrCircular,
     /// A zone within a sphere.
-    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
     Spherical,
-    /// The source's name of another form.
-    Other(String),
-}
-
-impl ToleranceZoneForm {
-    /// Whether an `Other` name is one of the typed forms, compared without
-    /// regard to ASCII case (part 10).
-    #[must_use]
-    pub fn other_names_a_typed_form(&self) -> bool {
-        match self {
-            Self::Other(name) => ["cylindrical or circular", "spherical"]
-                .iter()
-                .any(|form| name.eq_ignore_ascii_case(form)),
-            _ => false,
-        }
-    }
+    /// The source's own name of another form.
+    Native(NativeName),
 }
 
 /// A projected tolerance zone and its terminating feature.
@@ -78,7 +60,7 @@ rewrite_record!(ToleranceZone, []; {form, projections});
 rewrite_enum!(ToleranceZoneForm, []; {
     CylindricalOrCircular,
     Spherical,
-    Other(field0),
+    Native(field0),
 });
 rewrite_record!(ToleranceProjection, []; {boundaries, end, length, offset});
 
@@ -94,6 +76,7 @@ impl ToleranceProjection {
 #[cfg(test)]
 mod tests {
     use super::{ToleranceZone, ToleranceZoneForm};
+    use crate::design::names::{NativeName, NativeNameValue};
     use cadmpeg_core::serde_erase::json;
 
     #[test]
@@ -108,10 +91,17 @@ mod tests {
             )
             .is_err());
         }
-        let other = cadmpeg_core::json!({"kind": "other", "value": "square"});
+        let native = cadmpeg_core::json!({
+            "kind": "native",
+            "codec": "step",
+            "value": {"kind": "text", "value": "square"}
+        });
         assert_eq!(
-            json::from_value::<ToleranceZoneForm>(other).expect("another form"),
-            ToleranceZoneForm::Other("square".into())
+            json::from_value::<ToleranceZoneForm>(native).expect("another form"),
+            ToleranceZoneForm::Native(NativeName {
+                codec: crate::codec_id!("step"),
+                value: NativeNameValue::Text(cadmpeg_core::nonblank_literal!("square")),
+            })
         );
         assert!(json::from_value::<ToleranceZone>(
             cadmpeg_core::json!({"form": "cylindrical or circular", "projections": []})

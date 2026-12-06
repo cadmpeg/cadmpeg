@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-use cadmpeg_ir::features::operation_settings::BodyTrimSide;
-use cadmpeg_ir::features::selections::BodySelection;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureId, FeatureOperation};
+use crate::feature::maps::BodyDecision;
+use crate::feature::operation::{Operation, TrimSide};
+use cadmpeg_ir::design::ids::FeatureId;
 
 use crate::{
     feature::{
@@ -27,8 +27,15 @@ fn plane_id() -> FeatureId {
 fn admit(
     source: &PmDcFeature,
     properties: &[PmDcFeatureProperty],
-) -> Result<FeatureDefinition, split::NativeReason> {
-    split::definition(
+) -> Result<Operation, split::NativeReason> {
+    read(source, properties)
+}
+
+fn read(
+    source: &PmDcFeature,
+    properties: &[PmDcFeatureProperty],
+) -> Result<crate::feature::operation::Operation, split::NativeReason> {
+    split::noted(
         source,
         |index| {
             properties
@@ -42,23 +49,34 @@ fn admit(
 #[test]
 fn plane_trim_keeps_the_side_the_slot_6_control_selects() {
     for (side, version, keep) in [
-        (false, 19, BodyTrimSide::Reverse),
-        (false, 23, BodyTrimSide::Reverse),
-        (true, 19, BodyTrimSide::Forward),
+        (false, 19, TrimSide::Reverse),
+        (false, 23, TrimSide::Reverse),
+        (true, 19, TrimSide::Forward),
     ] {
         let (mut source, properties) = plane_trim_fixture(side);
         set_version(&mut source, version);
         let definition = admit(&source, &properties).expect("plane trim");
-        assert_eq!(
-            definition,
-            FeatureDefinition::Operation(FeatureOperation::TrimBodiesAtPlane {
-                targets: BodySelection::Native(properties[7].id()),
-                plane: plane_id(),
-                keep,
-            }),
+        let Operation::TrimAtPlane {
+            targets,
+            plane,
+            keep: actual,
+        } = definition
+        else {
+            panic!("plane trim")
+        };
+        assert!(
+            matches!(targets.decision, BodyDecision::Unread { native } if native == properties[7].id())
+        );
+        assert_eq!(plane, plane_id());
+        assert!(
+            matches!(
+                (actual, keep),
+                (TrimSide::Forward, TrimSide::Forward) | (TrimSide::Reverse, TrimSide::Reverse)
+            ),
             "side {side} version {version}"
         );
-        assert_eq!(split::output_slot(&definition), 7);
+        let operation = read(&source, &properties).expect("plane trim");
+        assert_eq!(split::output_slot(&operation), 7);
     }
 }
 
@@ -110,7 +128,7 @@ fn plane_trim_checks_each_slot_type_and_qualifier() {
 #[test]
 fn plane_trim_refuses_unresolved_planes_controls_and_bodies() {
     let (source, properties) = plane_trim_fixture(false);
-    let unresolved = split::definition(
+    let unresolved = split::noted(
         &source,
         |index| {
             properties

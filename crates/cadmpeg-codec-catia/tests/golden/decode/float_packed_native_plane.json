@@ -661,7 +661,6 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -1071,7 +1070,6 @@
       "transferred_consolidated_revolution_count": 0,
       "transferred_definition_chain_parameter_count": 0,
       "transferred_feature_count": 0,
-      "transferred_feature_parent_count": 0,
       "transferred_formula_design_record_count": 0,
       "transferred_legacy_formula_count": 0,
       "transferred_legacy_parameter_count": 0,
@@ -1393,144 +1391,9 @@
         }
       },
       "provenance": {
-        "catia:b5:body#0": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "single_body"
-        },
-        "catia:b5:coedge#400-0": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "serialized_loop_member"
-        },
-        "catia:b5:coedge#400-1": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "serialized_loop_member"
-        },
-        "catia:b5:coedge#400-2": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "serialized_loop_member"
-        },
-        "catia:b5:curve#300": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "pcurve_lifted_3d_curve"
-        },
-        "catia:b5:curve#301": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "pcurve_lifted_3d_curve"
-        },
-        "catia:b5:curve#302": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "pcurve_lifted_3d_curve"
-        },
-        "catia:b5:edge#300": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "5e_edge"
-        },
-        "catia:b5:edge#301": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "5e_edge"
-        },
-        "catia:b5:edge#302": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "5e_edge"
-        },
-        "catia:b5:face#500": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "5f_face"
-        },
-        "catia:b5:loop#400": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "62_loop"
-        },
-        "catia:b5:pcurve#200": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "21_pcurve"
-        },
-        "catia:b5:pcurve#201": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "21_pcurve"
-        },
-        "catia:b5:pcurve#202": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "21_pcurve"
-        },
-        "catia:b5:point#0": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "5d_logical_vertex"
-        },
-        "catia:b5:point#1": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "5d_logical_vertex"
-        },
-        "catia:b5:point#2": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "5d_logical_vertex"
-        },
-        "catia:b5:region#0": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "derived_region"
-        },
-        "catia:b5:shell#0": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "derived_shell"
-        },
-        "catia:b5:surface#100": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "face_surface"
-        },
-        "catia:b5:surface-curve#300": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "parametric_surface_curve"
-        },
-        "catia:b5:surface-curve#301": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "parametric_surface_curve"
-        },
-        "catia:b5:surface-curve#302": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "parametric_surface_curve"
-        },
-        "catia:b5:vertex#0": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "5d_logical_vertex"
-        },
-        "catia:b5:vertex#1": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "5d_logical_vertex"
-        },
-        "catia:b5:vertex#2": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "5d_logical_vertex"
-        },
         "catia:payload:unknown#freeform": {
           "offset": 0,
-          "stream": "catia:MainDataStream+SurfacicReps",
+          "stream": "catia:MainDataStream",
           "tag": "catia:float-packed-inner-no-fbb"
         }
       }
@@ -1546,7 +1409,7 @@
           "kind": "inline"
         },
         "offset": 0,
-        "stream": "catia:MainDataStream+SurfacicReps",
+        "stream": "catia:MainDataStream",
         "untyped": []
       }
     },

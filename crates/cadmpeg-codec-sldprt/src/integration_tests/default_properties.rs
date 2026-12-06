@@ -184,7 +184,7 @@ fn saved_negative_zero_and_zero_are_one_property_value() {
     let [Some(AttributeValue::Float(saved))] = row.values.as_slice() else {
         panic!("SavedName decodes as one float")
     };
-    assert_eq!(saved.get().to_bits(), (-0.0_f64).to_bits());
+    assert_eq!(saved.get().to_bits(), 0.0_f64.to_bits());
     row.values = vec![Some(AttributeValue::float(0.0).unwrap())];
     drop(ir);
     let bytes = write(&decoded).unwrap();
@@ -494,10 +494,7 @@ fn saved_properties_from_the_retained_image_fit_the_images_input_ceiling() {
         ..cadmpeg_core::decode::ResourceLimits::desktop()
     };
     let plan = crate::SldprtCodec
-        .plan(EncodeInput {
-            limits,
-            ..EncodeInput::new(decoded.ir(), Some(decoded.source_fidelity()))
-        })
+        .plan(EncodeInput::new(decoded.ir(), Some(decoded.source_fidelity())).with_limits(limits))
         .unwrap();
     assert!(matches!(
         plan.report().write_path(),
@@ -559,13 +556,14 @@ fn a_separately_supplied_property_carrier_consumes_more_input() {
         .unwrap();
     row.values = vec![Some(AttributeValue::String("edited".into()))];
     drop(ir);
-    let plan = crate::SldprtCodec.plan(EncodeInput {
-        limits: ResourceLimits {
-            max_input_bytes: u64_from_index(image_len),
-            ..ResourceLimits::desktop()
-        },
-        ..EncodeInput::new(decoded.ir(), Some(decoded.source_fidelity()))
-    });
+    let plan = crate::SldprtCodec.plan(
+        EncodeInput::new(decoded.ir(), Some(decoded.source_fidelity())).with_limits(
+            ResourceLimits {
+                max_input_bytes: u64_from_index(image_len),
+                ..ResourceLimits::desktop()
+            },
+        ),
+    );
     let Err(EncodeError::ResourceLimit(limit)) = plan else {
         panic!("the independently supplied carrier exceeds the remaining input budget");
     };

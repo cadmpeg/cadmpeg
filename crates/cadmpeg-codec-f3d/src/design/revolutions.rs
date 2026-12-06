@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The revolutions of a design, as their records state them.
 
+use crate::design::profiles::PlanarProfileRef;
+use crate::design::sketches::{Sketch, SketchEntity};
 use cadmpeg_ir::design::construction::AxisValue;
-use cadmpeg_ir::features::profiles::PlanarProfileRef;
 use cadmpeg_ir::geometry::Surface;
 use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::sketches::{Sketch, SketchEntity};
+
 use cadmpeg_ir::topology::Face;
 use cadmpeg_ir::units::UnitVector3;
 
@@ -27,6 +28,9 @@ pub(crate) struct Revolution<'a> {
     /// Whether a resolver filled the profile under an assumption.
     pub(crate) inferred: bool,
     pub(crate) axis: Option<AxisValue>,
+    /// Whether the axis runs against the turn, as the plane and the boundary
+    /// of a planar face profile show.
+    pub(crate) face_against: Option<bool>,
 }
 
 /// The records of the revolutions of a design.
@@ -62,6 +66,7 @@ pub(crate) fn read<'a>(
             profile: None,
             inferred: false,
             axis: sole(DesignOperandRole::ROLE_0X21).and_then(|group| axis(scope, group, sources)),
+            face_against: None,
         })
     };
     scopes.iter().filter_map(read).collect()
@@ -89,6 +94,29 @@ fn axis(
     }
 }
 
+/// Give each revolution that has no profile yet the planar faces of its
+/// preceding state that its profile group selects.
+pub(crate) fn bind_face_profiles(
+    revolutions: &mut [Revolution<'_>],
+    groups: &[DesignConstructionOperandGroup],
+    faces: &[DesignFaceOperand],
+) {
+    for revolution in revolutions {
+        if revolution.profile.is_some() {
+            continue;
+        }
+        let Some(group) = groups.iter().find(|group| group.id == revolution.group) else {
+            continue;
+        };
+        revolution.profile =
+            crate::design::face_resolve::group_faces(revolution.scope, group, faces).and_then(
+                |(state, slots)| {
+                    PlanarProfileRef::historical_faces(state, slots, vec![group.id.clone()]).ok()
+                },
+            );
+    }
+}
+
 /// Direct each axis along the turn. A full turn from the profile has no
 /// direction. Where the profile shows none, no axis is stated.
 pub(crate) fn orient(
@@ -105,24 +133,22 @@ pub(crate) fn orient(
         let Some(axis) = revolution.axis.take() else {
             continue;
         };
-        let against = revolution.profile.as_ref().and_then(|profile| {
-            let (PlanarProfileRef::Sketch(sketch)
-            | PlanarProfileRef::SketchProfiles { sketch, .. }
-            | PlanarProfileRef::SketchRegions { sketch, .. }
-            | PlanarProfileRef::SketchEntities { sketch, .. }) = profile
-            else {
-                return None;
-            };
-            runs_against(
-                axis.origin.get(),
-                *axis.direction.as_raw(),
-                sketches.iter().find(|held| held.id == *sketch)?,
-                profile,
-                entities,
-                stored.reversed,
-                tolerances,
-            )
-        });
+        let against = revolution
+            .profile
+            .as_ref()
+            .and_then(|profile| {
+                let sketch = profile.sketch()?;
+                runs_against(
+                    axis.origin.get(),
+                    *axis.direction.as_raw(),
+                    sketches.iter().find(|held| held.id == *sketch)?,
+                    profile,
+                    entities,
+                    stored.reversed,
+                    tolerances,
+                )
+            })
+            .or(revolution.face_against);
         revolution.axis = against.and_then(|against| {
             Some(AxisValue {
                 direction: if against {
