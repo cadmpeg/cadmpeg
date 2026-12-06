@@ -295,9 +295,13 @@ pub(crate) enum StepLossCode {
     AppearanceBindingMetadataReduced,
     /// Source attribute records were not written.
     SourceAttributeNotWritten,
-    /// A declared measure has no geometric validation property form: its
-    /// basis, its target, or a target body's placement or ownership.
+    /// A declared measure has no geometric validation property form: the
+    /// target schema, its basis, its target, or a target body's placement,
+    /// ownership or representation.
     DeclaredMeasureNotWritten,
+    /// A written declared measure's precision has no geometric validation
+    /// property form.
+    DeclaredMeasurePrecisionOmitted,
     /// Procedural definitions were reduced to solved STEP carriers.
     ProceduralReducedToCarrier,
     /// Helix definitions without a solved carrier were written as fitted
@@ -615,6 +619,9 @@ impl StepLossCode {
             Self::AppearanceBindingMetadataReduced => "appearance.binding-metadata-reduced",
             Self::SourceAttributeNotWritten => "attribute.source-record-not-written",
             Self::DeclaredMeasureNotWritten => "validation.declared-measure-not-written",
+            Self::DeclaredMeasurePrecisionOmitted => {
+                "validation.declared-measure-precision-omitted"
+            }
             Self::ProceduralReducedToCarrier => "geometry.procedural-reduced-to-carrier",
             Self::HelixFittedToBspline => "geometry.helix-fitted-to-bspline",
             Self::ProceduralSampledToBspline => "geometry.procedural-sampled-to-bspline",
@@ -744,6 +751,7 @@ impl StepLossCode {
             | Self::AppearanceBindingMetadataReduced
             | Self::SourceAttributeNotWritten
             | Self::DeclaredMeasureNotWritten
+            | Self::DeclaredMeasurePrecisionOmitted
             | Self::ProceduralReducedToCarrier
             | Self::HelixFittedToBspline
             | Self::ProceduralSampledToBspline
@@ -809,7 +817,8 @@ impl StepLossCode {
             | Self::DrawingCameraAssumed
             | Self::DisplayColorUnstyled
             | Self::SourceAttributeNotWritten
-            | Self::DeclaredMeasureNotWritten => LossTaxonomy::AttributesNotTransferred,
+            | Self::DeclaredMeasureNotWritten
+            | Self::DeclaredMeasurePrecisionOmitted => LossTaxonomy::AttributesNotTransferred,
             Self::PlacementReferenceInferred => LossTaxonomy::CarrierAxisInferred,
             Self::ConflictingRepresentationUnits
             | Self::UncertaintyLengthAmbiguous
@@ -1142,6 +1151,7 @@ mod tests {
                 "appearance.binding-metadata-reduced",
                 "attribute.source-record-not-written",
                 "validation.declared-measure-not-written",
+                "validation.declared-measure-precision-omitted",
                 "geometry.procedural-reduced-to-carrier",
                 "geometry.helix-fitted-to-bspline",
                 "geometry.procedural-sampled-to-bspline",
