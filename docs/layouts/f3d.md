@@ -16427,6 +16427,22 @@ Spec §Assembly operands · layout: byte offsets · size: 59 B
 | 51 | 4 | `one` | `u32` | little | spec | the typed body-operand reference prefix has 59 bytes |
 | 55 | 4 | `asset_guid_length` | `u32` | little | spec | the typed body-operand reference prefix has 59 bytes |
 
+## `end_anchored_scope_tail_suffix`
+
+Spec §Records of a sketch-and-extrude design · layout: byte offsets · size: 15 B
+
+Relative to frame end minus 15. Admission requires a nonzero ordinal, zero prefix word, empty label and zero associated count. Flags are Boolean; state at tail offset 16 is zero when s0 is zero. The reference is untyped local with a nonzero target.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/parameter_scope.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `no_result` | `bool8` | little | spec | `s0` at offset 0 |
+| 1 | 1 | `rolled_back` | `bool8` | little | spec | `s1` at offset 1 |
+| 2 | 11 | `timestamp_reference` | `bytes[11]` | little | spec | the reference at offset 2 |
+| 13 | 2 | `zero_bytes` | `bytes[2]` | little | spec | two zero bytes at offset 13 · value `[0, 0]` |
+
 ## Not tabulated
 
 | Area | Spec | Reason |
