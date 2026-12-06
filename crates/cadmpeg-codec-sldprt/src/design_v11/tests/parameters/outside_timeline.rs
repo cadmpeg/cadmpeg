@@ -61,6 +61,50 @@ fn a_dimension_of_the_annotations_node_is_named_in_a_note() {
     );
 }
 
+#[test]
+fn every_dimension_of_a_large_annotations_node_is_named() {
+    use std::fmt::Write;
+    let mut dimensions = String::new();
+    for i in 0..19 {
+        write!(dimensions, "<Dimension Name=\"D{i}\">7.5mm</Dimension>").unwrap();
+    }
+    let xml = format!("<Keywords Name=\"Part\"><Feature Name=\"Annotations\" Type=\"Annotations\" id=\"101\">{dimensions}</Feature><Extrusion Name=\"Boss\" Type=\"BossExtrude\" id=\"7\"/></Keywords>");
+    let source = with_history(
+        sldprt_with_body(&triangle_body()),
+        xml.as_bytes(),
+        &[("moDetailCabinet_c", "Annotations", 101)],
+    );
+    let result = SldprtCodec
+        .decode(
+            &mut Cursor::new(native_envelope_fixture(&source)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let ir = result.ir();
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let parameters = crate::history::parameters::project_parameters(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        &native.feature_histories,
+    )
+    .unwrap();
+    assert_eq!(parameters.len(), 19);
+    for parameter in &parameters {
+        assert!(
+            result.report().losses.iter().any(|note| note.code
+                == SldprtLossCode::DesignParameterOwnerOutsideTimeline.kind()
+                && note.message.contains(parameter.id.as_str())),
+            "missing {} in {:?}",
+            parameter.id,
+            result.report().losses
+        );
+    }
+}
+
 /// A feature node under the annotations node states no design feature, a
 /// note names it, and the note on its dimension names its owner as a feature
 /// under that node.

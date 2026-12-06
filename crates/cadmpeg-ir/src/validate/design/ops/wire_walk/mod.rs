@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 
 use crate::design::construction::{Construction, ConstructionKind};
 use crate::design::expr::{Expression, Measure, MeasureTarget, Neutral};
+use crate::design::ids::SketchId;
 use crate::design::ops::datum::{Datum, DatumElement};
 use crate::design::ops::sketch::{
     AngleOperands, Derivation, DerivationMode, DistanceAxis, EntityDefinition, EntityForm, Operand,
@@ -25,7 +26,6 @@ use crate::design::selection::{
     MemberOrder, Members, PickDomain, PickTarget, Picked, Picks, RuleTerm, Selection, SketchRegion,
 };
 use crate::document::Design;
-use crate::sketches::SketchId;
 
 use crate::design::configuration::{
     Arrangement, ArrangementMove, DesignConfiguration, FeatureStateOverride, MaterialOverride,

@@ -154,7 +154,7 @@ struct ReadAxis {
 struct StatedAxis<'a>(&'a crate::design::datum::axis::Axis);
 
 impl<'a> StatedAxis<'a> {
-    fn origin(&self) -> Option<&'a cadmpeg_ir::features::geometry::FinitePoint3> {
+    fn origin(&self) -> Option<&'a cadmpeg_ir::units::FinitePoint3> {
         self.0.line.as_ref().map(|line| &line.origin)
     }
     fn direction(&self) -> Option<cadmpeg_ir::math::Vector3> {

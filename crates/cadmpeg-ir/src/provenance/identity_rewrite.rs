@@ -5,4 +5,4 @@ use super::{SourceGeometryRole, SourceObjectAssociation};
 
 rewrite_record!(SourceObjectAssociation, []; {format, geometry_role, object_id, instance_path});
 
-rewrite_scalar!(SourceGeometryRole);
+rewrite_enum!(SourceGeometryRole, []; {Independent, Support});

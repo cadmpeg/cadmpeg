@@ -7,7 +7,7 @@ use crate::decode::sketch::axis::SectionAxis;
 use crate::decode::sketch::coordinates::resolved_section_points;
 use crate::feature::definitions::test_support::replace_points;
 use crate::feature::definitions::{ScalarLane, VariableType};
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 
 #[test]
 fn section_solver_same_coordinates_and_point_coincidence_preserve_semantics() {

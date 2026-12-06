@@ -216,22 +216,22 @@ fn a_work_point_names_the_planar_or_spatial_sketch_point() {
     }
 
     let planar =
-        cadmpeg_ir::sketches::SketchEntityId::mint("synthetic:test:sketch-entity#point").unwrap();
+        cadmpeg_ir::design::ids::SketchEntityId::mint("synthetic:test:sketch-entity#point")
+            .unwrap();
     let spatial =
-        cadmpeg_ir::sketches::SpatialSketchEntityId::mint("synthetic:test:spatial-entity#point")
+        cadmpeg_ir::design::ids::SpatialSketchEntityId::mint("synthetic:test:spatial-entity#point")
             .unwrap();
     for use_spatial in [false, true] {
         let mut document = Document::new([scope.clone()]);
         if use_spatial {
             document.sketches.spatial_entities.push(SketchEntity {
                 id: spatial.clone(),
-                sketch: cadmpeg_ir::sketches::SpatialSketchId::mint(
+                sketch: cadmpeg_ir::design::ids::SpatialSketchId::mint(
                     "synthetic:test:spatial-sketch#one",
                 )
                 .unwrap(),
                 definition: EntityDefinition::Free(SpatialCurve::Point(
-                    cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
-                        .unwrap(),
+                    cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).unwrap(),
                 )),
                 roles: Vec::new(),
                 construction: None,
@@ -244,7 +244,8 @@ fn a_work_point_names_the_planar_or_spatial_sketch_point() {
         } else {
             document.sketches.entities.push(SketchEntity {
                 id: planar.clone(),
-                sketch: cadmpeg_ir::sketches::SketchId::mint("synthetic:test:sketch#one").unwrap(),
+                sketch: cadmpeg_ir::design::ids::SketchId::mint("synthetic:test:sketch#one")
+                    .unwrap(),
                 definition: EntityDefinition::Free(PlanarCurve::Point(
                     FinitePoint2::new(Point2::new(1.0, 2.0)).unwrap(),
                 )),

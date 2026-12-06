@@ -57,10 +57,10 @@ use crate::decode::sketch_transfer::profiles::{
 };
 use crate::decode::sketch_transfer::skamp_constraints::section_skamp_constraints_for_geometry;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::ids::SketchEntityId;
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::sketches::SketchEntityId;
-use cadmpeg_ir::sketches::SketchId;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -874,8 +874,8 @@ pub(in super::super) fn transfer_sketches(
 fn emitted_entity_views(
     entities: &[SectionEntity],
 ) -> (
-    std::collections::BTreeSet<cadmpeg_ir::SketchEntityId>,
-    std::collections::BTreeMap<cadmpeg_ir::SketchEntityId, SectionGeometry>,
+    std::collections::BTreeSet<cadmpeg_ir::design::ids::SketchEntityId>,
+    std::collections::BTreeMap<cadmpeg_ir::design::ids::SketchEntityId, SectionGeometry>,
 ) {
     let mut ids = BTreeSet::new();
     let mut geometry = BTreeMap::new();

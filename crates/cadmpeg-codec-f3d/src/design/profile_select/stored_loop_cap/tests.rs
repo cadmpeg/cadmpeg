@@ -5,8 +5,8 @@ use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::test_support::extrusion::distance;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 use super::super::cap_regions::compact::tests::prism_over;
 use super::super::ScopedExtrudeProfileResolution;

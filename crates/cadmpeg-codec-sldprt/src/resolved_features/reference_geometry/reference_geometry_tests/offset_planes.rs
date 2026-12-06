@@ -2,13 +2,17 @@ use super::super::{
     classed_offset_plane_sources, legacy_offset_plane_face_alias, offset_plane_reference_source,
     select_reference_plane_frame_source, structured_offset_plane_sources,
 };
+use crate::classification::PrincipalPlane;
 use crate::records::{Feature, FeatureInputLane, FeatureInputName, FeatureSource, ObjectId};
 use crate::resolved_features::curves::{sketch_plane_frames, SketchPlaneUAxisSource};
 use crate::resolved_features::datums::{Datums, Plane};
-use cadmpeg_ir::features::{FeatureId, PrincipalPlane};
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
 use std::collections::{BTreeMap, HashSet};
+
+const EPS_VALUE: f64 = 1.0e-9;
+const EPS_COORD: f64 = 1.0e-9;
 
 #[test]
 fn legacy_offset_plane_face_alias_requires_the_complete_nested_record() {
@@ -422,11 +426,11 @@ fn offset_plane_takes_the_distance_its_d1_object_stores() {
         let lane = offset_plane_lane([0.001, 0.002, -0.012_345], Some(0.012_345));
         let (plane, distance) = stored_offset_plane(lane, display, Some(unit));
         let stored = plane.d1.unwrap().get();
-        assert!((stored - 12.345).abs() <= 1e-9, "{display}");
-        assert!((distance - 12.345).abs() <= 1e-9, "{display}");
+        assert!((stored - 12.345).abs() <= EPS_VALUE, "{display}");
+        assert!((distance - 12.345).abs() <= EPS_VALUE, "{display}");
         assert!(!plane.displayed);
         let (point, normal) = plane.head.unwrap();
-        assert!((point.z + 12.345).abs() <= 1e-9 && (point.x - 1.0).abs() <= 1e-9);
+        assert!((point.z + 12.345).abs() <= EPS_COORD && (point.x - 1.0).abs() <= EPS_COORD);
         assert_eq!(normal, Vector3::new(0.0, 0.0, 1.0));
     }
 }
@@ -438,8 +442,8 @@ fn offset_plane_without_a_stored_distance_reads_its_display_in_the_document_unit
     let lane = offset_plane_lane([0.0, 0.0, 0.0127], None);
     let (plane, distance) =
         stored_offset_plane(lane, "0.5", Some(cadmpeg_ir::design::units::UnitSymbol::In));
-    assert!((plane.d1.unwrap().get() - 12.7).abs() <= 1e-9);
-    assert!((distance - 12.7).abs() <= 1e-9);
+    assert!((plane.d1.unwrap().get() - 12.7).abs() <= EPS_VALUE);
+    assert!((distance - 12.7).abs() <= EPS_VALUE);
     assert!(plane.displayed);
 }
 
@@ -450,7 +454,7 @@ fn offset_plane_rejects_a_stored_value_its_display_does_not_show() {
     let lane = offset_plane_lane([0.0, 0.0, 0.006], Some(0.02));
     let (plane, distance) =
         stored_offset_plane(lane, "6", Some(cadmpeg_ir::design::units::UnitSymbol::Mm));
-    assert!((plane.d1.unwrap().get() - 6.0).abs() <= 1e-9);
-    assert!((distance - 6.0).abs() <= 1e-9);
+    assert!((plane.d1.unwrap().get() - 6.0).abs() <= EPS_VALUE);
+    assert!((distance - 6.0).abs() <= EPS_VALUE);
     assert!(plane.displayed);
 }

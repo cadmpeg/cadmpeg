@@ -13,7 +13,7 @@ use crate::loss::F3dLossCode;
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::sketches::SketchEntityId;
+use cadmpeg_ir::design::ids::SketchEntityId;
 
 pub(super) fn resolve(
     group: &DesignConstructionOperandGroup,

@@ -10,11 +10,11 @@ use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{
     self, Expression, ExpressionDialect, ExpressionToken, Neutral, Node,
 };
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
 use cadmpeg_ir::design::units::{Quantity, Unit, ValueKind};
-use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::CadIr;
 
@@ -261,7 +261,7 @@ fn expression(
 
 fn normalize(
     tree: &mut Node<ParameterRef>,
-    kinds: &BTreeMap<cadmpeg_ir::features::ParameterId, ValueKind>,
+    kinds: &BTreeMap<cadmpeg_ir::design::ids::ParameterId, ValueKind>,
 ) -> Option<ValueKind> {
     use cadmpeg_ir::design::expr::{BinaryOp, Function, MulOp, UnaryOp};
     match tree {
