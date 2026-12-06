@@ -381,6 +381,47 @@ fn intersection_records_that_share_an_identity_are_each_given_up() {
 }
 
 #[test]
+fn declared_intersection_read_by_the_graph_at_its_offset_is_one_record() {
+    let mut stream = two_support_charted_intersection_curve_stream();
+    let construction = stream
+        .windows(4)
+        .position(|window| window == [0, 38, 0, 12])
+        .unwrap();
+    let payload = stream[construction + 2..construction + 31].to_vec();
+    let declared_at = stream.len();
+    stream.extend_from_slice(crate::topology::TYPE_38_SCHEMA_HEADER);
+    stream.extend_from_slice(&payload);
+    let [declared] = crate::topology::declared_composite_curves(&stream)[..] else {
+        panic!("one declared construction");
+    };
+    assert_eq!(declared.pos, declared_at);
+
+    let mut framed = vec![declared];
+    super::append_declared_composite_curves(&stream, &mut framed);
+    assert_eq!(framed.len(), 1);
+
+    let elsewhere = crate::topology::CompositeCurve {
+        pos: construction,
+        ..declared
+    };
+    let mut framed = vec![elsewhere];
+    super::append_declared_composite_curves(&stream, &mut framed);
+    assert_eq!(
+        framed.iter().map(|curve| curve.pos).collect::<Vec<_>>(),
+        [construction, declared_at]
+    );
+
+    let contradictory = crate::topology::CompositeCurve {
+        sense: !declared.sense,
+        ..declared
+    };
+    let mut framed = vec![contradictory];
+    super::append_declared_composite_curves(&stream, &mut framed);
+    assert_eq!(framed.len(), 2);
+    assert!(framed.iter().all(|curve| curve.pos == declared_at));
+}
+
+#[test]
 fn intersection_rejects_duplicate_xmt_states_atomically() {
     let construction = |pos| crate::topology::CompositeCurve {
         xmt: 12,
