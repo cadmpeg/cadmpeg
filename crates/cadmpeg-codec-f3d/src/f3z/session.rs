@@ -70,16 +70,26 @@ pub struct F3zDecodedMember {
     operation_poses: OperationPoses,
     scene_sources: crate::scene::Sources,
     joints: Vec<ScopeJoint>,
+    history: HistorySources,
     trace: DecodeTrace,
 }
 
 /// Definition-local operation poses collected from one member document.
 pub(super) type OperationPoses = BTreeMap<String, crate::xref::operation_pose::OperationPose>;
+#[derive(Debug, Default)]
+pub(super) struct HistorySources {
+    pub(super) body_states: std::collections::BTreeSet<String>,
+    pub(super) scopes: std::collections::HashMap<String, String>,
+    pub(super) owners:
+        std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
+}
+
 type MemberDecoded = (
     Decoded,
     OperationPoses,
     crate::scene::Sources,
     Vec<ScopeJoint>,
+    HistorySources,
 );
 
 impl F3zDecodedMember {
@@ -105,6 +115,22 @@ impl F3zDecodedMember {
         for key in self.scene_sources.keys() {
             bytes.add(key.len())?;
             bytes.add(16)?;
+        }
+        for state in &self.history.body_states {
+            bytes.add(state.len())?;
+        }
+        for (scope, history) in &self.history.scopes {
+            bytes.add(scope.len())?;
+            bytes.add(history.len())?;
+        }
+        for (pair, owner) in &self.history.owners {
+            bytes.add(pair.len())?;
+            for peer in &owner.peers {
+                bytes.add(peer.as_str().len())?;
+            }
+            if let Some(definition) = &owner.definition {
+                bytes.add(definition.as_str().len())?;
+            }
         }
         bytes.add(self.id.len())?;
         bytes.add_u64(self.trace.retained_bytes_estimate())?;
@@ -272,9 +298,11 @@ impl<'a> F3zSession<'a> {
         let mut operation_poses = OperationPoses::new();
         let mut scene_sources = crate::scene::Sources::new();
         let mut joints = Vec::new();
+        let mut history = HistorySources::default();
         let decoded = match self.archive.members.get(id) {
             Some(ClassifiedMember::Scanned { .. }) => Some(self.decode_in_context(&ctx, id).map(
-                |(decoded, poses, sources, scope_joints)| {
+                |(decoded, poses, sources, scope_joints, histories)| {
+                    history = histories;
                     joints = scope_joints;
                     scene_sources = sources;
                     operation_poses = poses;
@@ -290,6 +318,7 @@ impl<'a> F3zSession<'a> {
             operation_poses,
             scene_sources,
             joints,
+            history,
             trace: ctx.take_trace(),
         })
     }
@@ -367,6 +396,7 @@ impl<'a> F3zSession<'a> {
                             result.operation_poses,
                             result.scene_sources,
                             result.joints,
+                            result.history,
                         )
                     });
                 }
@@ -434,7 +464,12 @@ impl<'a> F3zSession<'a> {
                 let poses = std::mem::take(&mut decoded.operation_poses);
                 let sources = std::mem::take(&mut decoded.scene_sources);
                 let joints = std::mem::take(&mut decoded.joints);
-                Ok((decoded.into_decoded(), poses, sources, joints))
+                let history = HistorySources {
+                    body_states: std::mem::take(&mut decoded.records.body_states),
+                    scopes: std::mem::take(&mut decoded.scope_histories),
+                    owners: std::mem::take(&mut decoded.history_owners),
+                };
+                Ok((decoded.into_decoded(), poses, sources, joints, history))
             })
         })
     }

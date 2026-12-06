@@ -55,6 +55,10 @@ pub(crate) fn bind_scope_histories(
             insert_scope_history_binding(&mut resolved, &scope.id, &candidates[0].id);
             continue;
         }
+        if let Some(history_id) = body_entity_history(scope, candidates, body_bindings) {
+            insert_scope_history_binding(&mut resolved, &scope.id, history_id);
+            continue;
+        }
         let next_scope_record_index = scopes
             .iter()
             .filter(|candidate| {
@@ -110,42 +114,6 @@ pub(crate) fn bind_scope_histories(
                 "scope {}: its state pair occurs in several histories; it reads {}, whose BREP blob agrees with every qualified edge-recipe face candidate.",
                 scope.id, history.id
             )));
-            continue;
-        }
-        let Some(construction) = scope.base_feature_construction() else {
-            continue;
-        };
-        let Some(referenced_histories) = construction
-            .body_entity_suffixes()
-            .map(|suffix| {
-                let mut bindings = body_bindings.iter().filter(|binding| {
-                    crate::ids::same_native_occurrence(binding.id(), &scope.id)
-                        && binding.entity_suffix == suffix
-                });
-                let binding = bindings.next()?;
-                if bindings.next().is_some() {
-                    return None;
-                }
-                let mut matching = candidates.iter().filter(|history| {
-                    historical_brep_source(&history.id).is_some_and(|source| {
-                        binding.blob_name().strip_prefix("BREP.") == Some(source)
-                    })
-                });
-                let history = matching.next()?;
-                matching.next().is_none().then_some(history.id.as_str())
-            })
-            .collect::<Option<Vec<&str>>>()
-        else {
-            continue;
-        };
-        let Some(&history_id) = referenced_histories.first() else {
-            continue;
-        };
-        if referenced_histories
-            .iter()
-            .all(|&candidate| candidate == history_id)
-        {
-            insert_scope_history_binding(&mut resolved, &scope.id, history_id);
         }
     }
     let mut groups = BTreeMap::<(&str, i64, Option<i64>), Vec<usize>>::new();
@@ -216,4 +184,40 @@ pub(crate) fn bind_scope_histories(
         }
     }
     resolved
+}
+
+/// The one candidate history from the BREP blob that holds every body that the
+/// body entities of a Base Feature scope name, where each entity has one body
+/// binding. The scope stores these entities itself, so they decide its history
+/// before the bindings that follow it in the record order.
+fn body_entity_history<'a>(
+    scope: &crate::records::feature::scope::DesignParameterScope,
+    candidates: &[&'a AsmHistory],
+    body_bindings: &[crate::records::bodies::DesignBodyBinding],
+) -> Option<&'a str> {
+    let construction = scope.base_feature_construction()?;
+    let histories = construction
+        .body_entity_suffixes()
+        .map(|suffix| {
+            let mut bindings = body_bindings.iter().filter(|binding| {
+                crate::ids::same_native_occurrence(binding.id(), &scope.id)
+                    && binding.entity_suffix == suffix
+            });
+            let binding = bindings.next()?;
+            if bindings.next().is_some() {
+                return None;
+            }
+            let mut matching = candidates.iter().filter(|history| {
+                historical_brep_source(&history.id)
+                    .is_some_and(|source| binding.blob_name().strip_prefix("BREP.") == Some(source))
+            });
+            let history = matching.next()?;
+            matching.next().is_none().then_some(history.id.as_str())
+        })
+        .collect::<Option<Vec<&str>>>()?;
+    let first = *histories.first()?;
+    histories
+        .iter()
+        .all(|&history| history == first)
+        .then_some(first)
 }

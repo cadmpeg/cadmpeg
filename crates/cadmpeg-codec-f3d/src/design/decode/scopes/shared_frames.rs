@@ -81,7 +81,10 @@ pub(in crate::design) fn exact_fixed_scalar(
             companion_indices.sort_unstable();
             if bytes.get(start + 11..start + 19) != Some(&[0; 8])
                 || bytes.get(start + 19..start + 24) != Some(&[1, 1, 0, 0, 0])
-                || owner.1 != "DD405BC2-D673-44F0-8833-5CB2A1C186C7"
+                || !matches!(
+                    owner.1,
+                    "DD405BC2-D673-44F0-8833-5CB2A1C186C7" | "E8063467-BC05-4688-8196-AECB90F0EFEE"
+                )
                 || repeated_owner != owner
                 || trailing_owner != owner
                 || companion_indices != [record_index.checked_add(1)?, record_index.checked_add(2)?]
@@ -216,6 +219,12 @@ mod tests {
         assert!(exact_fixed_scalar(&bytes, &records, 30).is_none());
 
         bytes[presentation_target..presentation_target + 8].copy_from_slice(&31u64.to_le_bytes());
+        for offset in [24, 147, 252] {
+            bytes[offset + 13..offset + 49]
+                .copy_from_slice(b"E8063467-BC05-4688-8196-AECB90F0EFEE");
+        }
+        assert_eq!(exact_fixed_scalar(&bytes, &records, 30), Some(scalar));
+
         bytes[265] = b'0';
         let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
         assert!(exact_fixed_scalar(&bytes, &records, 30).is_none());

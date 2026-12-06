@@ -38,6 +38,7 @@ struct Fixture {
     scalars: Vec<(u32, f64)>,
     corrupt: Option<(usize, u8)>,
     lead: usize,
+    typed: bool,
 }
 
 impl Fixture {
@@ -59,15 +60,19 @@ impl Fixture {
             scalars: vec![(INSIDE, 0.25), (OUTSIDE, 0.5)],
             corrupt: None,
             lead: 0,
+            typed: false,
         }
     }
 
     fn bytes(&self) -> Vec<u8> {
-        fn marked(bytes: &mut Vec<u8>, record: u32) {
+        let marked = |bytes: &mut Vec<u8>, record: u32| {
             bytes.push(1);
-            bytes.extend_from_slice(&record.to_le_bytes());
-            bytes.extend_from_slice(&[0; 6]);
-        }
+            bytes.extend_from_slice(&u64::from(record).to_le_bytes());
+            if self.typed {
+                crate::test_support::lp_ascii(bytes, "D91D429C-1BB5-4640-B49F-69AF14F463E9");
+            }
+            bytes.extend_from_slice(&[0; 2]);
+        };
         let mut bytes = Vec::new();
         indexed_header(&mut bytes, self.class_tag, 90);
         match self.prefix {
@@ -118,19 +123,58 @@ impl Fixture {
         }
         bytes.extend_from_slice(&17_u32.to_le_bytes());
         lp_utf16(&mut bytes, "Coque");
-        let mut tail = [0; 78];
+        let mut tail = vec![
+            0;
+            if self.typed {
+                crate::layout::typed_reference_parameter_scope_tail::LEN
+            } else {
+                78
+            }
+        ];
         tail[0..4].copy_from_slice(&2_u32.to_le_bytes());
-        tail[31..35].copy_from_slice(&16_u32.to_le_bytes());
+        if self.typed {
+            use crate::layout::typed_reference_parameter_scope_tail as layout;
+            for at in [
+                layout::FIRST_REFERENCE,
+                layout::SECOND_REFERENCE,
+                layout::THIRD_REFERENCE,
+            ] {
+                tail[at] = 1;
+                tail[at + 1..at + 9].copy_from_slice(&91_u64.to_le_bytes());
+                tail[at + 9..at + 13].copy_from_slice(&36_u32.to_le_bytes());
+                tail[at + 13..at + 49].copy_from_slice(SHELL_TYPE_GUID.as_bytes());
+            }
+            tail[layout::PREVIOUS_HISTORY_STATE_ID..layout::PREVIOUS_HISTORY_STATE_ID + 4]
+                .copy_from_slice(&16_u32.to_le_bytes());
+        } else {
+            tail[31..35].copy_from_slice(&16_u32.to_le_bytes());
+        }
         bytes.extend_from_slice(&tail);
         indexed_header(&mut bytes, *b"259", 90);
         for (record, value) in &self.scalars {
-            let mut scalar = vec![0; 105];
+            let mut scalar = vec![0; if self.typed { 303 } else { 105 }];
             scalar[0..4].copy_from_slice(&3_u32.to_le_bytes());
             scalar[4..7].copy_from_slice(b"321");
             scalar[7..11].copy_from_slice(&record.to_le_bytes());
-            scalar[24] = 1;
-            scalar[25..29].copy_from_slice(&42_u32.to_le_bytes());
-            scalar[40..48].copy_from_slice(&value.to_le_bytes());
+            if self.typed {
+                scalar[19..24].copy_from_slice(&[1, 1, 0, 0, 0]);
+                let mut reference = |at: usize, target: u32, guid: &[u8; 36]| {
+                    scalar[at] = 1;
+                    scalar[at + 1..at + 9].copy_from_slice(&u64::from(target).to_le_bytes());
+                    scalar[at + 9..at + 13].copy_from_slice(&36_u32.to_le_bytes());
+                    scalar[at + 13..at + 49].copy_from_slice(guid);
+                };
+                for at in [24, 147, 252] {
+                    reference(at, 90, SHELL_TYPE_GUID.as_bytes().try_into().unwrap());
+                }
+                reference(88, record + 1, b"7A6A3D31-BE74-4E19-9115-20642944C2E4");
+                reference(200, record + 2, b"6CCF41D5-40BE-48ED-A834-18F3EAED6C57");
+                scalar[80..88].copy_from_slice(&value.to_le_bytes());
+            } else {
+                scalar[24] = 1;
+                scalar[25..29].copy_from_slice(&42_u32.to_le_bytes());
+                scalar[40..48].copy_from_slice(&value.to_le_bytes());
+            }
             bytes.extend_from_slice(&scalar);
             indexed_header(&mut bytes, *b"265", *record);
         }
@@ -493,4 +537,22 @@ fn the_marked_prefix_constants_admit_the_form() {
     let mut counted_separator = prefixed(Prefix::Counted(Vec::new()), Some(INSIDE), None);
     counted_separator.corrupt = Some((26, 2));
     assert_eq!(counted_separator.decode(), None);
+}
+
+#[test]
+fn shell_wall_slots_accept_typed_local_references() {
+    for prefix in [
+        Prefix::Cornered,
+        Prefix::Compact,
+        Prefix::Marked,
+        Prefix::Counted(vec![97]),
+    ] {
+        let mut fixture = Fixture::new(Some(INSIDE), None);
+        fixture.prefix = prefix;
+        fixture.typed = true;
+        let actual = fixture.decode().expect("typed wall slots");
+        assert_eq!(actual.thickness.get(), 0.25);
+        assert_eq!(actual.thickness_record_index, INSIDE);
+        assert!(!actual.outward);
+    }
 }

@@ -102,8 +102,11 @@ fn read_head(
     reader.read(
         ctx,
         &blob(bytes),
-        &BTreeSet::new(),
-        &BTreeSet::new(),
+        &super::HeadBodies {
+            prefix: "",
+            current: &BTreeSet::new(),
+            keys: &BTreeSet::new(),
+        },
         &BTreeSet::new(),
         &mut Collected::default(),
     )
@@ -206,8 +209,11 @@ fn a_want_of_the_head_state_that_keeps_consumed_bodies_is_read() {
             .read(
                 ctx,
                 &blob,
-                &BTreeSet::new(),
-                &BTreeSet::new(),
+                &super::HeadBodies {
+                    prefix: "",
+                    current: &BTreeSet::new(),
+                    keys: &BTreeSet::new(),
+                },
                 &BTreeSet::from([want.clone()]),
                 &mut states,
             )
@@ -263,8 +269,11 @@ fn read_states(
         .read(
             ctx,
             &blob(bytes),
-            current,
-            &BTreeSet::new(),
+            &super::HeadBodies {
+                prefix: "",
+                current,
+                keys: &BTreeSet::new(),
+            },
             wanted,
             &mut states,
         )
@@ -309,8 +318,11 @@ fn each_stored_state_of_a_namespaced_blob_decodes_as_the_model_decode_does() {
                     namespace: Some("source"),
                     ..blob(&bytes)
                 },
-                &current,
-                &BTreeSet::new(),
+                &super::HeadBodies {
+                    prefix: "",
+                    current: &current,
+                    keys: &BTreeSet::new(),
+                },
                 &wanted,
                 &mut states,
             )

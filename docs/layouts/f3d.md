@@ -16427,6 +16427,17 @@ Spec §Assembly operands · layout: byte offsets · size: 59 B
 | 51 | 4 | `one` | `u32` | little | spec | the typed body-operand reference prefix has 59 bytes |
 | 55 | 4 | `asset_guid_length` | `u32` | little | spec | the typed body-operand reference prefix has 59 bytes |
 
+## `base_feature_typed_result_scope_tail`
+
+Spec §3.1 · layout: ordered slots (no stated byte offsets) · size: not stated
+
+The scope tail GUID starts 79 bytes before the reference count. The kind starts 63 bytes after the count.
+
+| # | Slot | Type | Endian | Src | Meaning |
+| -: | ---- | ---- | ------ | --- | ------- |
+| 0 | `guid_to_reference_count` | `bytes[79]` | little | spec | LP-UTF16 GUID and the bytes before the reference count. |
+| 1 | `reference_count_to_kind` | `bytes[63]` | little | spec | Reference count, one typed reference, and eight bytes. |
+
 ## Not tabulated
 
 | Area | Spec | Reason |

@@ -90,3 +90,5 @@ fn move_transform_types<'a>(
 ) -> std::collections::HashMap<u32, &'a crate::records::entity_header::SegmentType> {
     tags.iter().map(|&tag| (tag, row)).collect()
 }
+
+mod typed_result_bodies;

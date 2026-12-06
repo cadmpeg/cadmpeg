@@ -154,3 +154,111 @@ fn conic_extrusion_unbound_support_has_one_loss_per_native_pcurve() {
         }
     }
 }
+
+fn line_state(end: Point3) -> CadIr {
+    use cadmpeg_ir::geometry::analytic::LineCurve;
+    use cadmpeg_ir::ids::{EdgeId, PointId, VertexId};
+    use cadmpeg_ir::math::Vector3;
+    use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
+    use cadmpeg_ir::units::FinitePoint3;
+    let mut ir = CadIr::empty();
+    let curve = CurveId::mint("test:brep:curve#line").unwrap();
+    ir.geometry.curves.push(Curve {
+        id: curve.clone(),
+        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+            LineCurve::try_new(Point3::new(10.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)).unwrap(),
+        )),
+        parameter_range: None,
+        source_object: None,
+    });
+    for (key, position) in [(0, Point3::new(8.0, 0.0, 0.0)), (1, end)] {
+        let point = PointId::mint(format!("test:brep:point#{key}")).unwrap();
+        ir.geometry.points.push(Point::new(
+            point.clone(),
+            FinitePoint3::new(position).unwrap(),
+            None,
+        ));
+        ir.geometry.vertices.push(Vertex {
+            id: VertexId::mint(format!("test:brep:vertex#{key}")).unwrap(),
+            point,
+            tolerance: None,
+        });
+    }
+    ir.geometry.edges.push(Edge {
+        id: EdgeId::mint("test:brep:edge#line").unwrap(),
+        carrier: EdgeCarrier::new(Some(curve), Some([-2.0, 4.0])).unwrap(),
+        ends: Some(EdgeEnds::new(
+            ir.geometry.vertices[0].id.clone(),
+            ir.geometry.vertices[1].id.clone(),
+        )),
+        tolerance: None,
+    });
+    ir
+}
+
+#[test]
+fn moved_vertex_supersedes_inherited_line_endpoint_parameter() {
+    crate::test_support::with_decode_context(|ctx| {
+        let mut ir = line_state(Point3::new(17.0, 0.0, 0.0));
+        let vertices = ir.geometry.vertices.clone();
+        let mut losses = Vec::new();
+        let count = admit(ctx, &mut ir, &mut losses).unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(
+            ir.geometry.edges[0].param_range().unwrap().get(),
+            [-2.0, 7.0]
+        );
+        assert_eq!(ir.geometry.vertices, vertices);
+        assert!(losses.is_empty());
+        let mut coverage = cadmpeg_ir::report::decode::Coverage::default();
+        super::record_projected(&mut coverage, count);
+        assert_eq!(coverage["geometry.line-edge-endpoints-projected"], 1);
+    });
+}
+
+#[test]
+fn agreeing_line_range_and_in_tolerance_range_are_unchanged() {
+    crate::test_support::with_decode_context(|ctx| {
+        for (position, tolerance) in [
+            (14.0, None),
+            (17.0, cadmpeg_ir::scalar::PositiveLength::new(4.0)),
+        ] {
+            let mut ir = line_state(Point3::new(position, 0.0, 0.0));
+            ir.geometry.edges[0].tolerance = tolerance;
+            let expected = ir.geometry.clone();
+            let mut losses = Vec::new();
+            assert_eq!(admit(ctx, &mut ir, &mut losses).unwrap(), 0);
+            assert_eq!(ir.geometry, expected);
+            assert!(losses.is_empty());
+        }
+    });
+}
+
+#[test]
+fn off_line_vertex_keeps_stored_range_and_reports() {
+    crate::test_support::with_decode_context(|ctx| {
+        let mut ir = line_state(Point3::new(17.0, 2.0, 0.0));
+        let expected = ir.geometry.clone();
+        let mut losses = Vec::new();
+        assert_eq!(admit(ctx, &mut ir, &mut losses).unwrap(), 0);
+        assert_eq!(ir.geometry, expected);
+        assert_eq!(losses.len(), 1);
+        assert_eq!(
+            losses[0].code.local_code(),
+            "geometry.line-endpoint-off-carrier"
+        );
+    });
+}
+
+#[test]
+fn non_line_carrier_keeps_stored_range() {
+    crate::test_support::with_decode_context(|ctx| {
+        let mut ir = line_state(Point3::new(17.0, 0.0, 0.0));
+        ir.geometry.curves[0].geometry = exact_curve().geometry.curves.remove(0).geometry;
+        let expected = ir.geometry.clone();
+        let mut losses = Vec::new();
+        assert_eq!(admit(ctx, &mut ir, &mut losses).unwrap(), 0);
+        assert_eq!(ir.geometry, expected);
+        assert!(losses.is_empty());
+    });
+}

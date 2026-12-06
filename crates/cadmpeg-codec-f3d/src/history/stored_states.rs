@@ -13,7 +13,7 @@
 //! decoded as tasks of the decode: one whose charges the decode's resource
 //! limits left refuse is not read, and the decode goes on.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_asm::kernel_header::RefWidth;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, WorkBudget};
@@ -103,6 +103,7 @@ pub(crate) struct Want {
 #[cfg_attr(test, derive(Debug))]
 pub(crate) struct StateRecords {
     pub(crate) records: Topology,
+    pub(crate) projected_ends: usize,
     /// The native records of the state that its records leave undecoded.
     pub(crate) unknowns: Vec<UnknownRecord>,
     /// What the admission of its records leaves unstated.
@@ -137,11 +138,21 @@ pub(crate) struct Read {
 /// What takes the records of the head of a history and of its wanted
 /// states as the walk reads them.
 pub(crate) trait Sink {
+    fn revisions(&mut self, _state: i64, _revisions: HashMap<i64, i64>) {}
     /// Takes the records of the head that the current bodies reach, and
     /// their sequence number.
     fn head(&mut self, records: Topology, sequence: u64);
     /// Takes the wanted state `want`, or why it is not read.
     fn state(&mut self, want: &Want, records: Result<StateRecords, String>);
+}
+
+/// The bodies of the head of a history that a read keeps.
+pub(crate) struct HeadBodies<'a> {
+    pub(crate) prefix: &'a str,
+    /// The bodies that the current geometry holds.
+    pub(crate) current: &'a BTreeSet<BodyId>,
+    /// The body-map keys whose consumed bodies the head holds.
+    pub(crate) keys: &'a BTreeSet<u64>,
 }
 
 impl StateReader {
@@ -163,11 +174,15 @@ impl StateReader {
         &self,
         ctx: &DecodeContext<'_>,
         blob: &Blob<'_>,
-        current: &BTreeSet<BodyId>,
-        keys: &BTreeSet<u64>,
+        held: &HeadBodies<'_>,
         wanted: &BTreeSet<Want>,
         sink: &mut dyn Sink,
     ) -> Result<Result<Read, String>, CodecError> {
+        let HeadBodies {
+            current,
+            keys,
+            prefix,
+        } = *held;
         let Some(header) = cadmpeg_asm::asm_header::parse(blob.bytes) else {
             return Ok(Err("the blob has no ASM header".to_owned()));
         };
@@ -198,6 +213,7 @@ impl StateReader {
             super::history_bodies::archive_subtypes(&archive, header.metadata.save_format_version);
         let decoder = StateDecoder {
             blob,
+            prefix,
             header: &header.metadata,
             carriers: cadmpeg_asm::brep::carriers::StreamCarriers::new(&subtypes),
             archive: &archive,
@@ -211,6 +227,7 @@ impl StateReader {
             #[cfg(test)]
             shadow: std::cell::Cell::new(None),
         };
+        let mut revisions = BTreeSet::new();
         let mut head = None::<Result<(i64, Head), String>>;
         let mut stopped = None::<String>;
         let mut failure = None::<CodecError>;
@@ -229,6 +246,30 @@ impl StateReader {
                     decoder.table.borrow_mut().undo(&states[later]);
                 }
                 let state_id = states[index].state_id;
+                if (head.is_none() || wanted.iter().any(|want| want.state == state_id))
+                    && !revisions.contains(&state_id)
+                {
+                    if !self.work.charge_by(versions.len()) {
+                        let reason = "the state revision work bound is reached".to_owned();
+                        if head.is_none() {
+                            head = Some(Err(reason));
+                        } else {
+                            stopped = Some(reason.clone());
+                            for want in wanted.iter().filter(|want| want.state == state_id) {
+                                sink.state(want, Err(reason.clone()));
+                            }
+                        }
+                        return;
+                    }
+                    revisions.insert(state_id);
+                    sink.revisions(
+                        state_id,
+                        versions
+                            .iter()
+                            .map(|(&slot, &revision)| (slot, revision))
+                            .collect(),
+                    );
+                }
                 if head.is_none() {
                     match task(ctx, "its head", |ctx| {
                         #[cfg(test)]
@@ -319,6 +360,7 @@ struct Head {
 
 /// What decodes the record table of one state of a history.
 struct StateDecoder<'a> {
+    prefix: &'a str,
     blob: &'a Blob<'a>,
     header: &'a cadmpeg_asm::kernel_header::KernelHeader,
     /// The carriers that the decoded states share.
@@ -451,10 +493,15 @@ impl StateDecoder<'_> {
     /// The id that the body `body` of a decoded graph takes in the model
     /// blob.
     fn qualified(&self, body: &BodyId) -> Result<BodyId, CodecError> {
-        match self.blob.namespace {
-            Some(namespace) => Brep::qualified_body(crate::ids::ID_FORMAT, namespace, body),
-            None => Ok(body.clone()),
-        }
+        let id = match self.blob.namespace {
+            Some(namespace) => Brep::qualified_body(crate::ids::ID_FORMAT, namespace, body)?,
+            None => body.clone(),
+        };
+        BodyId::mint(
+            id.as_str()
+                .replacen("f3d:", &format!("f3d:{}", self.prefix), 1),
+        )
+        .map_err(CodecError::malformed)
     }
 
     /// The B-rep graph of the record table `versions` maps to, with the row
@@ -652,16 +699,42 @@ impl StateDecoder<'_> {
         let mut notes = Vec::new();
         let admitted = remainder.and_then(|remainder| {
             geometry_admission::admit_noted(ctx, &mut scratch, &mut notes)
-                .map(|()| remainder.unknowns)
+                .map(|projected| (remainder.unknowns, projected))
         });
         match admitted {
-            Ok(unknowns) => Ok(Ok(StateRecords {
-                records: scratch.geometry,
-                unknowns,
-                notes,
-                sequence,
-                dirty: None,
-            })),
+            Ok((mut unknowns, projected_ends)) => {
+                if !self.prefix.is_empty() {
+                    use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
+                    let mut map = IdentityMap::new(|id: &str| {
+                        Ok(id.strip_prefix("f3d:").map_or_else(
+                            || id.to_owned(),
+                            |local| format!("f3d:{}{local}", self.prefix),
+                        ))
+                    });
+                    scratch.geometry = scratch.geometry.rewrite_identities(ctx, &mut map)?;
+                    unknowns = unknowns.rewrite_identities(ctx, &mut map)?;
+                    map.finish()?;
+                    for note in &mut notes {
+                        let id = match note {
+                            Note::LineEndpointOffCarrier { edge, .. } => edge,
+                            Note::SupportChart { curve, .. } | Note::SpringPcurve { curve } => {
+                                curve
+                            }
+                        };
+                        if let Some(local) = id.strip_prefix("f3d:") {
+                            *id = format!("f3d:{}{local}", self.prefix);
+                        }
+                    }
+                }
+                Ok(Ok(StateRecords {
+                    records: scratch.geometry,
+                    projected_ends,
+                    unknowns,
+                    notes,
+                    sequence,
+                    dirty: None,
+                }))
+            }
             Err(error @ CodecError::ResourceLimit(_)) => Err(error),
             Err(error) => Ok(Err(format!("its records do not transfer: {error}"))),
         }
