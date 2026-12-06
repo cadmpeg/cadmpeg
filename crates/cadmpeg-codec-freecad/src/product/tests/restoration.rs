@@ -330,7 +330,10 @@ fn element_list_membership_controls_link_element_occurrence_roots() {
                         .model
                         .occurrences
                         .iter()
-                        .any(|occurrence| occurrence.native_ref.as_deref()
+                        .any(|occurrence| occurrence
+                            .native_ref
+                            .as_ref()
+                            .map(cadmpeg_ir::ids::Identity::as_str)
                             == Some("fcstd:native:object#Member")),
                     !is_link_element_member
                 );
@@ -340,7 +343,11 @@ fn element_list_membership_controls_link_element_occurrence_roots() {
                     .occurrences
                     .iter()
                     .find(|occurrence| {
-                        occurrence.native_ref.as_deref() == Some("fcstd:native:object#Array")
+                        occurrence
+                            .native_ref
+                            .as_ref()
+                            .map(cadmpeg_ir::ids::Identity::as_str)
+                            == Some("fcstd:native:object#Array")
                     })
                     .unwrap();
                 if is_link_element_member {
@@ -371,7 +378,11 @@ fn element_list_membership_controls_link_element_occurrence_roots() {
                         .occurrences
                         .iter()
                         .find(|occurrence| {
-                            occurrence.native_ref.as_deref() == Some("fcstd:native:object#Member")
+                            occurrence
+                                .native_ref
+                                .as_ref()
+                                .map(cadmpeg_ir::ids::Identity::as_str)
+                                == Some("fcstd:native:object#Member")
                         })
                         .unwrap();
                     assert!(owner_id(decoded.ir(), &member.id).ends_with("#document:root"));
@@ -416,7 +427,13 @@ fn unlisted_link_element_with_live_owner_remains_an_occurrence() {
         .model
         .occurrences
         .iter()
-        .find(|occurrence| occurrence.native_ref.as_deref() == Some("fcstd:native:object#Member"))
+        .find(|occurrence| {
+            occurrence
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some("fcstd:native:object#Member")
+        })
         .unwrap();
     assert!(owner_id(decoded.ir(), &member.id).ends_with("#document:root"));
     assert_valid_document(decoded.ir());
@@ -464,7 +481,10 @@ fn each_link_array_uses_its_own_membership_for_a_shared_element() {
         .iter()
         .map(|occurrence| {
             (
-                occurrence.native_ref.as_deref(),
+                occurrence
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str),
                 owner_id(decoded.ir(), &occurrence.id),
                 occurrence.transform,
             )
@@ -473,19 +493,33 @@ fn each_link_array_uses_its_own_membership_for_a_shared_element() {
     assert_eq!(occurrences.len(), 3, "actual occurrences: {actual:?}");
     let assembly = occurrences
         .iter()
-        .find(|occurrence| occurrence.native_ref.as_deref() == Some("fcstd:native:object#Assembly"))
+        .find(|occurrence| {
+            occurrence
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some("fcstd:native:object#Assembly")
+        })
         .unwrap();
     assert!(owner_id(decoded.ir(), &assembly.id).ends_with("#document:root"));
     let first = occurrences
         .iter()
         .find(|occurrence| {
-            occurrence.native_ref.as_deref() == Some("fcstd:native:object#FirstArray")
+            occurrence
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some("fcstd:native:object#FirstArray")
         })
         .unwrap();
     let second = occurrences
         .iter()
         .find(|occurrence| {
-            occurrence.native_ref.as_deref() == Some("fcstd:native:object#SecondArray")
+            occurrence
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some("fcstd:native:object#SecondArray")
         })
         .unwrap();
     for array in [first, second] {
@@ -496,27 +530,45 @@ fn each_link_array_uses_its_own_membership_for_a_shared_element() {
         assert!(
             (rows[0][3] - expected_x).abs() < 1e-12,
             "{}: transform={rows:?}",
-            occurrence.native_ref.as_deref().unwrap_or_default()
+            occurrence
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                .unwrap_or_default()
         );
         assert!(
             (rows[0][0] - 2.0).abs() < 1e-12,
             "{}: transform={rows:?}",
-            occurrence.native_ref.as_deref().unwrap_or_default()
+            occurrence
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                .unwrap_or_default()
         );
         assert!(
             (rows[1][1] - 2.0).abs() < 1e-12,
             "{}: transform={rows:?}",
-            occurrence.native_ref.as_deref().unwrap_or_default()
+            occurrence
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                .unwrap_or_default()
         );
         assert!(
             (rows[2][2] - 2.0).abs() < 1e-12,
             "{}: transform={rows:?}",
-            occurrence.native_ref.as_deref().unwrap_or_default()
+            occurrence
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                .unwrap_or_default()
         );
     }
-    assert!(occurrences
-        .iter()
-        .all(|occurrence| occurrence.native_ref.as_deref() != Some("fcstd:native:object#Member")));
+    assert!(occurrences.iter().all(|occurrence| occurrence
+        .native_ref
+        .as_ref()
+        .map(cadmpeg_ir::ids::Identity::as_str)
+        != Some("fcstd:native:object#Member")));
     assert_valid_document(decoded.ir());
 }
 

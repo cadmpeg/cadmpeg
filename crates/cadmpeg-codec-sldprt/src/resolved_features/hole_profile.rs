@@ -132,11 +132,22 @@ impl DrawnHole<'_> {
 
 /// The sizes of the hole that the dimensions of `profile` alone state.
 pub(crate) fn hole_sketch_construction(profile: &Feature) -> Option<HoleProfile> {
-    drawn_hole(profile).map(DrawnHole::values)
+    drawn_hole(profile, &display_length).map(DrawnHole::values)
+}
+
+pub(crate) fn display_length(_: &str, text: &str) -> Option<PositiveLength> {
+    if strip_diameter_modifier(text).is_some() {
+        parse_dimension_display_length(text).and_then(|value| PositiveLength::try_from(value).ok())
+    } else {
+        parse_positive_dimension_length_mm(text)
+    }
 }
 
 /// The hole that the dimensions of `profile` alone state.
-pub(crate) fn drawn_hole(profile: &Feature) -> Option<DrawnHole<'_>> {
+pub(crate) fn drawn_hole<'a>(
+    profile: &'a Feature,
+    length: &impl Fn(&str, &str) -> Option<PositiveLength>,
+) -> Option<DrawnHole<'a>> {
     #[derive(Clone, Copy)]
     enum ParsedDimension<'a> {
         Diameter(Shown<'a, PositiveLength>),
@@ -178,16 +189,23 @@ pub(crate) fn drawn_hole(profile: &Feature) -> Option<DrawnHole<'_>> {
             FeatureContent::Feature(_) | FeatureContent::Text(_) => None,
         }));
     for (name, expression) in expressions {
-        let name = Some(name);
         let dimension = if strip_diameter_modifier(expression).is_some() {
-            parse_dimension_display_length(expression)
-                .and_then(|value| PositiveLength::try_from(value).ok())
-                .map(|value| ParsedDimension::Diameter(Shown { name, value }))
+            Some(ParsedDimension::Diameter(Shown {
+                name: Some(name),
+                value: length(name, expression)?,
+            }))
         } else if let Some(value) = parse_bounded_angle_rad(expression) {
-            Some(ParsedDimension::Angle(Shown { name, value }))
+            Some(ParsedDimension::Angle(Shown {
+                name: Some(name),
+                value,
+            }))
+        } else if parse_positive_dimension_length_mm(expression).is_some() {
+            Some(ParsedDimension::Length(Shown {
+                name: Some(name),
+                value: length(name, expression)?,
+            }))
         } else {
-            parse_positive_dimension_length_mm(expression)
-                .map(|value| ParsedDimension::Length(Shown { name, value }))
+            None
         };
         if let Some(dimension) = dimension {
             let slot = dimensions.get_mut(dimension_count)?;

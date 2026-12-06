@@ -279,8 +279,8 @@ pub(crate) fn joint(path: &str) -> cadmpeg_ir::products::JointId {
 
 /// The design joint feature of the joint prim at `path`: it restates the
 /// joint of [`joint`] under its id.
-pub(crate) fn joint_feature(path: &str) -> cadmpeg_ir::features::FeatureId {
-    cadmpeg_ir::features::FeatureId::compose(
+pub(crate) fn joint_feature(path: &str) -> cadmpeg_ir::design::ids::FeatureId {
+    cadmpeg_ir::design::ids::FeatureId::compose(
         &cadmpeg_ir::identity_namespace!("usd", "stage", "joint"),
         key(path),
     )

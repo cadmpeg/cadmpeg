@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
+use super::lookahead::Lookahead;
 use super::{
-    decode_slots, Binder, HistoricalRecordArchive, Slots, Statistics, MAX_HISTORY_BINDING_WORK,
+    decode_slots, Binder, HistoricalRecordArchive, ParallelStepPlan, Slots, Statistics,
+    MAX_HISTORY_BINDING_WORK,
 };
 use cadmpeg_asm::sab::{Record, Token};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, WorkBudget};
@@ -846,6 +848,53 @@ fn binding_work_cap_counts_decoded_records() {
         assert_eq!(full.is_some(), binds, "limit {limit}");
         assert_eq!(work.exhausted(), !binds, "limit {limit}");
     }
+}
+
+#[test]
+fn planned_full_decode_equals_the_serial_decode() {
+    let records = fixture();
+    let archive: HistoricalRecordArchive = records
+        .iter()
+        .map(|(&slot, record)| (slot, record.clone()))
+        .collect();
+    let versions = records.keys().map(|&slot| (slot, slot)).collect();
+    let source_subtypes = cadmpeg_asm::nurbs::toks::SubtypeTable::from_records(
+        &records.values().cloned().collect::<Vec<_>>(),
+    );
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::desktop();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let decode = |planned: bool| {
+        let work = WorkBudget::new(MAX_HISTORY_BINDING_WORK);
+        let mut binder = Binder::new(&archive, None, &work);
+        binder.source_subtypes = Some(&source_subtypes);
+        binder
+            .update(&records.keys().copied().collect(), &versions)
+            .unwrap();
+        if planned {
+            let mut slots: Vec<i64> = binder.live.table.keys().copied().collect();
+            slots.sort_unstable();
+            let records = slots
+                .iter()
+                .filter_map(|slot| binder.live.table.get(slot).copied())
+                .collect();
+            let mut lookahead = Lookahead::new(
+                vec![ParallelStepPlan::Initial {
+                    ordinal: 0,
+                    records,
+                }],
+                2,
+            );
+            lookahead.advance();
+            binder.lookahead = Some(lookahead);
+        }
+        let full = binder
+            .full(&ctx, &[], &mut Statistics::default())
+            .unwrap()
+            .unwrap();
+        (full, work.consumed())
+    };
+    assert_eq!(decode(true), decode(false));
 }
 
 #[test]

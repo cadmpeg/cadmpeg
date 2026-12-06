@@ -605,21 +605,6 @@ pub(super) fn select_legacy_extrude_face_candidate(
     }
 }
 
-/// One body/native selection row, minting the non-blank native member at the
-/// boundary where the F3D record states it.
-///
-/// `None` when the record states a blank native member: a row the IR carrier
-/// does not hold.
-pub(super) fn body_member<B>(
-    body: B,
-    native: String,
-) -> Option<cadmpeg_ir::features::selections::BodyMember<B>> {
-    Some(cadmpeg_ir::features::selections::BodyMember::new(
-        body,
-        cadmpeg_core::text::NonBlankString::new(native)?,
-    ))
-}
-
 pub(crate) fn historical_brep_source(state_id: &str) -> Option<&str> {
     state_id
         .rsplit_once("/BREP.")

@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Read and write Autodesk Fusion `.f3d` archives.
+//! Read and write Autodesk Fusion `.f3d` archives, and read multi-document
+//! `.f3z` archives.
 //!
 //! [`F3dCodec`] implements [`cadmpeg_ir::codec::Codec`] and
-//! [`cadmpeg_ir::codec::write::Encoder`]. Decoding produces a
-//! [`CadIr`] document with B-rep topology, analytic and cached NURBS geometry,
-//! body transforms, design and sketch records, construction history, and
-//! appearances. Encoding replays an unchanged decoded archive byte for byte,
-//! applies supported semantic edits to retained source data, or creates an
-//! archive from the supported source-less profile.
+//! [`cadmpeg_ir::codec::write::Encoder`]. Decode transfers ASM B-rep topology,
+//! analytic and cached NURBS geometry, body transforms, assembly joints,
+//! design and sketch records, construction history, and Protein appearances
+//! into [`CadIr`]. Encode replays unchanged archives byte for byte, patches
+//! supported edits in place using retained source data, or writes a canonical
+//! archive for the source-less profile.
 //!
 //! <!-- generated: capability f3d -->
 //! Support: L5 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#fusion-360-f3d)).
@@ -16,9 +17,10 @@
 //! # Decode
 //!
 //! ```no_run
-//! use cadmpeg_codec_f3d::F3dCodec;
-//! use cadmpeg_ir::{CodecBackend, Codec, DecodeOptions};
 //! use std::fs::File;
+//!
+//! use cadmpeg_codec_f3d::F3dCodec;
+//! use cadmpeg_ir::{Codec, CodecBackend, DecodeOptions};
 //!
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! let mut input = File::open("part.f3d")?;
@@ -30,23 +32,26 @@
 //! # }
 //! ```
 //!
-//! [`Codec::inspect`](cadmpeg_ir::Codec::inspect) classifies the ZIP entries and reads ASM B-rep headers
-//! without building geometry. `DecodeDepth::Container` provides the
-//! corresponding metadata-only `CadIr`.
+//! [`Codec::inspect`](cadmpeg_ir::Codec::inspect) classifies ZIP entries and
+//! reads ASM B-rep headers without building geometry. `DecodeDepth::Container`
+//! returns container metadata without B-rep decoding. For multi-document `.f3z`
+//! archives, [`F3dCodec::open_archive`] exposes an [`F3zSession`] for parallel
+//! member decoding with deterministic composition.
 //!
 //! # Encode
 //!
 //! ```no_run
+//! use std::fs::File;
+//!
 //! use cadmpeg_codec_f3d::F3dCodec;
 //! use cadmpeg_ir::codec::write::Encoder;
-//! use cadmpeg_ir::{CodecBackend, Codec, DecodeOptions};
-//! use std::fs::File;
+//! use cadmpeg_ir::{Codec, CodecBackend, DecodeOptions};
 //!
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! let mut input = File::open("part.f3d")?;
 //! let result = F3dCodec.decode(&mut input, &DecodeOptions::default())?;
 //! let (ir, _report, fidelity) = result.into_parts();
-//! // Edit supported fields in `ir`.
+//! // Modify supported fields in `ir`.
 //! let mut output = File::create("part-edited.f3d")?;
 //! F3dCodec
 //!     .plan(cadmpeg_ir::codec::write::EncodeInput::new(&ir, Some(&fidelity)))?
@@ -55,29 +60,23 @@
 //! # }
 //! ```
 //!
-//! Encoding with the retained `source_fidelity` sidecar replays or patches the
-//! source archive. Omitting `fidelity` writes the source-less profile.
+//! Passing `Some(&fidelity)` replays or patches the retained archive; passing
+//! `None` writes the source-less profile.
 //!
 //! # Data flow
 //!
-//! The Design body map selects every B-rep blob contributing bodies to the
-//! document model; `.smb` and `.smbh` extensions do not choose either model or
-//! history role. [`container`] locates history streams by the ASM header flag.
-//! When a Design stream is absent or has no body-map carriers, every binary
-//! BREP basename in the active asset is a model candidate. [`cadmpeg_asm::sab`] frames each selected
-//! active record slice.
-//! [`brep`] builds each topology chain from bodies through vertices and points,
-//! while [`cadmpeg_asm::nurbs`] decodes cached spline carriers.
-//! [`design`], [`history`], and [`materials`] populate source-native records and
-//! appearance bindings. [`f3z`] merges multi-document archives into one model.
+//! The Design body map selects every B-rep blob that contributes bodies, and
+//! history streams are located via the ASM header flag. Without body-map
+//! bindings, binary BREP entries in the active asset act as fallback.
+//! `cadmpeg_asm::sab` frames active slices, B-rep decoding builds topology
+//! chains, `cadmpeg_asm::nurbs` decodes cached splines, and the design,
+//! history, and materials passes populate native records and appearances.
+//! Multi-document `.f3z` archives compose into a single model.
 //!
-//! ASM model-space lengths become millimetres. Directions, ratios, angles,
-//! knots, weights, and UV parameters retain their native scale.
-//!
-//! Inspect [`cadmpeg_ir::report::decode::DecodeReport::losses`] before consuming a
-//! decode. A stream that cannot produce geometry returns container metadata,
-//! retained source data, and blocking geometry and topology losses. Referenced
-//! carrier bytes needed for passthrough remain available as
+//! ASM model-space lengths convert to millimetres; directions, ratios, angles,
+//! knots, weights, and UV parameters keep their native scale. Inspect
+//! [`cadmpeg_ir::report::decode::DecodeReport::losses`] before consuming
+//! decoded data. Unmapped passthrough carrier bytes remain attached as
 //! [`cadmpeg_ir::unknown::UnknownRecord`] values.
 
 mod act;

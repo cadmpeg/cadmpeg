@@ -50,10 +50,10 @@ use super::variable_blends::{
     VariableBlendRadii, VariableBlendTerminal, VariableBlendValue, VariableBlendValuePayload,
 };
 use super::OffsetAsm;
-use crate::features::geometry::{FinitePoint3, FiniteVector3};
 use crate::math::{Point3, Vector3};
 use crate::scalar::FiniteReal;
 use crate::topology::ParameterInterval;
+use crate::units::{FinitePoint3, FiniteVector3};
 
 /// A present value that admission refused.
 struct Refused;

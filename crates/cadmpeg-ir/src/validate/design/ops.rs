@@ -84,9 +84,10 @@ pub(super) fn check_unread(
     findings: &mut Vec<Finding>,
 ) {
     for record in held {
-        for (configured, operand) in &record.unread {
-            let marked = configured
-                .or(record.holder.feature())
+        for operand in &record.unread {
+            let marked = record
+                .holder
+                .feature()
                 .and_then(|feature| index.features.get(feature))
                 .is_some_and(|feature| feature.unstated.is_some());
             if !marked {

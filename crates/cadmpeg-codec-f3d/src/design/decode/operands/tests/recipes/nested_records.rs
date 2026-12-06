@@ -6,8 +6,10 @@ use crate::design::decode::operands::face_recipe_program_kind;
 use crate::design::decode::operands::operand_candidates::bind_edge_operand_candidates;
 use crate::design::decode::operands::operand_candidates::bind_face_operand_candidates;
 use crate::design::decode::operands::FaceRecipeProgramKind;
+use crate::design::edge_resolve::group_edges::GroupEdges;
 use crate::design::face_resolve::resolved_face_group;
 use crate::design::face_resolve::resolved_historical_split_face_target_group;
+use crate::design::face_resolve::FaceSelection;
 use crate::ids::feature_input_topology_id;
 use crate::records::decal::DesignRecordHeader;
 use crate::records::dimensions::DesignDimensionRecipeRecord;
@@ -26,7 +28,6 @@ use crate::records::topology::face::DesignFaceRecipeNode;
 use crate::records::topology::face::DesignFaceRecipeStructure;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::attributes::AttributeTarget;
-use cadmpeg_ir::features::selections::FaceSelection;
 use cadmpeg_ir::ids::FaceId;
 
 #[test]
@@ -471,22 +472,17 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
     )
     .unwrap();
     let recovered = crate::test_support::with_decode_context(|decode_ctx| {
-        crate::design::edge_resolve::arena::resolved_edge_group(
+        crate::design::edge_resolve::edge_group(
             &recovered_group,
             std::slice::from_ref(&recovered_group),
             std::slice::from_ref(&proven_operand),
             &[],
             Some(8),
-            &cadmpeg_ir::features::FeatureId::mint("f3d:model:feature#fillet")
-                .expect("identity grammar"),
             decode_ctx,
         )
     })
     .unwrap();
-    assert!(matches!(
-        recovered,
-        cadmpeg_ir::features::selections::EdgeSelection::Unresolved
-    ));
+    assert!(matches!(recovered, GroupEdges::Unresolved));
     let mut terminal_group = recovered_group.clone();
     terminal_group.lost_edge_references.clear();
     terminal_group
@@ -525,25 +521,17 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
         },
     ];
     let terminal = crate::test_support::with_decode_context(|decode_ctx| {
-        crate::design::edge_resolve::arena::resolved_edge_group(
+        crate::design::edge_resolve::edge_group(
             &terminal_group,
             std::slice::from_ref(&terminal_group),
             &[terminal_resolved, terminal_unresolved.clone()],
             &[],
             None,
-            &cadmpeg_ir::features::FeatureId::mint("f3d:model:feature#fillet")
-                .expect("identity grammar"),
             decode_ctx,
         )
     })
     .unwrap();
-    assert!(
-        matches!(
-            terminal,
-            cadmpeg_ir::features::selections::EdgeSelection::Native(_)
-        ),
-        "{terminal:?}"
-    );
+    assert!(matches!(terminal, GroupEdges::Unread), "{terminal:?}");
     let identity = |record_index, ordinal, edge| {
         DesignEdgeIdentityOperand::try_new(
             crate::records::topology::edge_identity::DesignEdgeIdentityOperandDraft {
@@ -582,64 +570,48 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
     recipe_unresolved.recipe_state_id = Some(8);
     recipe_unresolved.changed_boundary_edge_slots.clear();
     let merged = crate::test_support::with_decode_context(|decode_ctx| {
-        crate::design::edge_resolve::arena::resolved_edge_group(
+        crate::design::edge_resolve::edge_group(
             &terminal_group,
             std::slice::from_ref(&terminal_group),
             &[recipe_unresolved.clone(), terminal_unresolved.clone()],
             &[identity(100, 0, Some(17)), identity(104, 1, None)],
             Some(8),
-            &cadmpeg_ir::features::FeatureId::mint("f3d:model:feature#fillet")
-                .expect("identity grammar"),
             decode_ctx,
         )
     })
     .unwrap();
-    assert!(matches!(
-        merged,
-        cadmpeg_ir::features::selections::EdgeSelection::Native(_)
-    ));
+    assert!(matches!(merged, GroupEdges::Unread));
     let complete = crate::test_support::with_decode_context(|decode_ctx| {
-        crate::design::edge_resolve::arena::resolved_edge_group(
+        crate::design::edge_resolve::edge_group(
             &terminal_group,
             std::slice::from_ref(&terminal_group),
             &[recipe_unresolved.clone(), terminal_unresolved],
             &[identity(100, 0, Some(17)), identity(104, 1, Some(18))],
             Some(8),
-            &cadmpeg_ir::features::FeatureId::mint("f3d:model:feature#fillet")
-                .expect("identity grammar"),
             decode_ctx,
         )
     })
     .unwrap();
-    assert!(matches!(
-        complete,
-        cadmpeg_ir::features::selections::EdgeSelection::Native(_)
-    ));
+    assert!(matches!(complete, GroupEdges::Unread));
     let mut first_rule = identity(100, 0, None);
     first_rule.resolved_edge_slots = vec![17, 18];
     let mut second_rule = identity(104, 1, None);
     second_rule.resolved_edge_slots = vec![18, 19];
     let face_rules = crate::test_support::with_decode_context(|decode_ctx| {
-        crate::design::edge_resolve::arena::resolved_edge_group(
+        crate::design::edge_resolve::edge_group(
             &terminal_group,
             std::slice::from_ref(&terminal_group),
             &[recipe_unresolved.clone()],
             &[first_rule, second_rule],
             Some(8),
-            &cadmpeg_ir::features::FeatureId::mint("f3d:model:feature#fillet")
-                .expect("identity grammar"),
             decode_ctx,
         )
     })
     .unwrap();
     assert!(matches!(
         face_rules,
-        cadmpeg_ir::features::selections::EdgeSelection::Historical { ref edges, .. }
-            if edges.as_slice() == [
-                cadmpeg_ir::ids::HistoricalEdgeId::mint("f3d:history-input:edge#6:fillet:8:17").expect("identity grammar"),
-                cadmpeg_ir::ids::HistoricalEdgeId::mint("f3d:history-input:edge#6:fillet:8:18").expect("identity grammar"),
-                cadmpeg_ir::ids::HistoricalEdgeId::mint("f3d:history-input:edge#6:fillet:8:19").expect("identity grammar"),
-            ]
+        GroupEdges::State { state_id: 8, ref slots, ref unresolved, .. }
+            if unresolved.is_empty() && slots.as_slice() == [17, 18, 19]
     ));
     let mut chain_group = terminal_group.clone();
     chain_group
@@ -658,21 +630,16 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
     chain_recipe.changed_boundary_edge_slots = vec![17, 18];
     let mut chain_identity = identity(100, 0, None);
     chain_identity.transition_edge_candidates = vec![18, 17];
-    let chain = crate::design::edge_resolve::arena::resolved_edge_treatment_group(
+    let chain = crate::design::edge_resolve::treatment_edges(
         &chain_group,
         std::slice::from_ref(&chain_group),
         &[chain_recipe],
         &[chain_identity],
         Some(8),
-        &cadmpeg_ir::features::FeatureId::mint("f3d:model:feature#fillet")
-            .expect("identity grammar"),
         None,
     )
     .unwrap();
-    assert!(matches!(
-        chain,
-        cadmpeg_ir::features::selections::EdgeSelection::Native(_)
-    ));
+    assert!(matches!(chain, GroupEdges::Unread));
     assert_eq!(
         edge_operand.recipe_program_offset,
         u64_from_index(recipe_name_at) + 16
@@ -1102,39 +1069,35 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
         )
         .unwrap();
     let surface_selection = crate::test_support::with_decode_context(|decode_ctx| {
-        crate::design::edge_resolve::arena::resolved_edge_group(
+        crate::design::edge_resolve::edge_group(
             &surface_patch_group,
             std::slice::from_ref(&surface_patch_group),
             std::slice::from_ref(&surface_patch_operand),
             &[],
             Some(8),
-            &cadmpeg_ir::features::FeatureId::mint("f3d:model:feature#surface-patch")
-                .expect("identity grammar"),
             decode_ctx,
         )
     })
     .unwrap();
     assert!(matches!(
         surface_selection,
-        cadmpeg_ir::features::selections::EdgeSelection::Historical { ref edges, .. }
-            if edges.as_slice() == [cadmpeg_ir::ids::HistoricalEdgeId::mint("f3d:history-input:edge#13:surface-patch:8:17").expect("identity grammar")]
+        GroupEdges::State { state_id: 8, ref slots, ref unresolved, .. }
+            if unresolved.is_empty() && slots.as_slice() == [17]
     ));
     surface_patch_operand.resolved_edge_slot = None;
     assert!(matches!(
         crate::test_support::with_decode_context(|decode_ctx| {
-            crate::design::edge_resolve::arena::resolved_edge_group(
+            crate::design::edge_resolve::edge_group(
                 &surface_patch_group,
                 std::slice::from_ref(&surface_patch_group),
                 std::slice::from_ref(&surface_patch_operand),
                 &[],
                 Some(8),
-                &cadmpeg_ir::features::FeatureId::mint("f3d:model:feature#surface-patch")
-                    .expect("identity grammar"),
                 decode_ctx,
             )
         })
         .unwrap(),
-        cadmpeg_ir::features::selections::EdgeSelection::Native(_)
+        GroupEdges::Unread
     ));
     let face = crate::test_support::with_decode_context(|ctx| {
         crate::design::decode::operands::recipe_structure::face_recipe_structure(
@@ -1726,7 +1689,7 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
         })
         .unwrap();
     assert!(matches!(
-        crate::design::feature_project::direct_face_selection(&historical_face_scope, std::slice::from_ref(&operand)),
+        crate::design::face_resolve::direct_face_selection(&historical_face_scope, std::slice::from_ref(&operand)),
         Some(FaceSelection::Historical { state, faces, native })
             if state == feature_input_topology_id(&crate::ids::neutral_feature_id(&historical_face_scope), 49)
                 && faces.len() == 1

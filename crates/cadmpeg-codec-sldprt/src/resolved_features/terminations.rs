@@ -20,7 +20,6 @@ use crate::records::{FeatureInputComponentPathEntry, FeatureInputLane};
 use cadmpeg_core::decode::View;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_ir::design::options::BooleanOp;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use std::collections::{HashMap, HashSet};
 
 const EPS_TERMINATIONS_ENRICH_HISTORY_EXTRUSION_TERMINATIONS_E9: f64 = 1.0e-9;
@@ -232,11 +231,27 @@ pub(crate) fn reversed_end_specs(
 }
 
 /// What the end specs of an extrusion state in every lane that holds it.
+#[derive(Clone)]
 pub(crate) struct EndSpec {
     pub(crate) start: Option<super::extrusion_start::StartCondition>,
     pub(crate) termination: Option<Termination>,
     /// Whether the reversal word is `1`, where the termination has a side.
     pub(crate) reversed: bool,
+}
+
+impl EndSpec {
+    /// State what `base` states where this end spec does not, and return
+    /// whether its end is one that `base` states and this spec's lane holds
+    /// unread.
+    pub(crate) fn inherit(&mut self, base: &Self) -> bool {
+        self.start = self.start.or(base.start);
+        let unread = self.termination.is_none() && base.termination.is_some();
+        if unread {
+            self.termination.clone_from(&base.termination);
+            self.reversed = base.reversed;
+        }
+        unread
+    }
 }
 
 /// The end spec of each extrusion that a lane holds, by record id.
@@ -330,6 +345,9 @@ fn end_specs(
             let Some(name) = names_by_id.get(scalar.name.as_str()) else {
                 continue;
             };
+            let Some(scalar_value) = scalar.value else {
+                continue;
+            };
             let mut owners = Vec::new();
             for feature in histories.iter().flat_map(|history| &history.features) {
                 if !is_extrusion_end_spec_owner(feature) || feature.parameters.len() != 1 {
@@ -339,7 +357,7 @@ fn end_specs(
                     continue;
                 };
                 if crate::history::literals::parse_dimension_length_mm(value).is_some_and(|value| {
-                    (value.get() - scalar.value.get() * 1000.0).abs()
+                    (value.get() - scalar_value.get() * 1000.0).abs()
                         <= EPS_TERMINATIONS_ENRICH_HISTORY_EXTRUSION_TERMINATIONS_E9
                 }) {
                     owners.push(feature);
@@ -442,7 +460,9 @@ fn end_specs(
                                 == usize::try_from(scalar.offset).ok()
                         })
                         .min_by_key(|(scalar, _)| scalar.offset)
-                        .map(|(scalar, _)| scalar.value.get())
+                        .and_then(|(scalar, _)| {
+                            scalar.value.map(cadmpeg_ir::scalar::FiniteReal::get)
+                        })
                 };
                 let candidate = (|| -> Result<Option<Termination>, cadmpeg_core::CodecError> {
                     if compact_extrusion_blind_at(&lane.native_payload, offset) {
@@ -1113,14 +1133,75 @@ fn component_local_ids(components: &[FeatureInputComponentPathEntry]) -> String 
     local_id
 }
 
+/// A compact combine body's source path and the earlier history records it names.
+pub(crate) struct CombinePath {
+    pub(crate) producer: String,
+    pub(crate) dependencies: Vec<String>,
+    pub(crate) local_ids: String,
+}
+
+/// Resolve a stored body path using the same source-identity and ordering rules
+/// as the feature that consumes it.
+pub(crate) fn combine_path(
+    path: &str,
+    consumer: &crate::records::Feature,
+    histories: &[crate::records::FeatureHistory],
+    lanes: &[FeatureInputLane],
+) -> Option<CombinePath> {
+    let (prefix, offset) = path.rsplit_once(':')?;
+    let offset = offset.parse::<usize>().ok()?;
+    let (_, lane_key) = prefix.rsplit_once(':')?;
+    let lane = lanes.iter().find(|lane| {
+        lane.id
+            .rsplit_once('#')
+            .map_or(lane.id.as_str(), |(_, key)| key)
+            == lane_key
+    })?;
+    let components = compact_body_component_path_at(&lane.native_payload, offset)?;
+    let records = histories
+        .iter()
+        .flat_map(|history| &history.features)
+        .collect::<Vec<_>>();
+    let producer = component_path_terminal_feature(&components, records.iter().copied())?;
+    let precedes = |native: &str| {
+        records
+            .iter()
+            .copied()
+            .find(|record| record.id == native)
+            .is_some_and(|record| component_feature_precedes(record.into(), consumer.into()))
+    };
+    if !precedes(&producer) {
+        return None;
+    }
+    let mut dependencies = Vec::new();
+    for component in &components {
+        if let Some(record) = component_path_terminal_feature(
+            std::slice::from_ref(component),
+            records.iter().copied(),
+        ) {
+            if precedes(&record) && !dependencies.contains(&record) {
+                dependencies.push(record);
+            }
+        }
+    }
+    if !dependencies.contains(&producer) {
+        dependencies.push(producer.clone());
+    }
+    Some(CombinePath {
+        producer,
+        dependencies,
+        local_ids: component_local_ids(&components),
+    })
+}
+
 /// Retain component-reference sweep paths without flattening their instances.
 /// The path that the reference-curve component of a sweep names.
 #[derive(Clone, PartialEq)]
 pub(crate) struct SweepReferencePath {
     /// The component's own key.
-    native: String,
+    pub(crate) native: String,
     /// The records of the features that the component's path names.
-    records: Vec<String>,
+    pub(crate) records: Vec<String>,
 }
 
 /// The reference path of each sweep that every lane states alike, by the
@@ -1283,56 +1364,6 @@ pub(crate) fn sweep_reference_paths(
         .collect()
 }
 
-pub(crate) fn project_sweep_reference_paths(
-    features: &mut [cadmpeg_ir::features::Feature],
-    histories: &[crate::records::FeatureHistory],
-    lanes: &[FeatureInputLane],
-) {
-    use cadmpeg_ir::features::profiles::PathRef;
-    use cadmpeg_ir::features::FeatureId;
-    let mut feature_ids = HashMap::<String, Option<FeatureId>>::new();
-    for feature in features.iter() {
-        if let Some(native) = &feature.native_ref {
-            feature_ids
-                .entry(native.clone())
-                .and_modify(|id| *id = None)
-                .or_insert_with(|| Some(feature.id.clone()));
-        }
-    }
-    let paths = sweep_reference_paths(histories, lanes);
-    for feature in features {
-        let Some(SweepReferencePath { native, records }) = feature
-            .native_ref
-            .as_deref()
-            .and_then(|native| paths.get(native))
-        else {
-            continue;
-        };
-        let path = PathRef::Native(native.clone());
-        let mut bound = false;
-        feature.evaluation.edit(|definition, _| {
-            if let FeatureDefinition::Operation(FeatureOperation::Sweep { path: slot, .. }) =
-                definition
-            {
-                if slot.is_none() {
-                    *slot = Some(path.clone());
-                    bound = true;
-                }
-            }
-        });
-        if bound {
-            for dependency in records
-                .iter()
-                .filter_map(|record| feature_ids.get(record)?.as_ref())
-            {
-                if dependency != &feature.id {
-                    feature.dependencies.insert(dependency.clone());
-                }
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 pub(crate) fn compact_body_path_at(payload: &[u8], marker: usize) -> Option<Vec<u32>> {
     let components = compact_body_component_path_at(payload, marker);
@@ -1429,190 +1460,6 @@ fn compact_body_component_entries_at(
 fn compact_body_null_slot_at(payload: &[u8], end: usize) -> bool {
     payload.get(end..end + 8) == Some(&[0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0])
         || payload.get(end..end + 10) == Some(&[0; 10])
-}
-
-pub(crate) fn project_compact_combine_paths(
-    features: &mut [cadmpeg_ir::features::Feature],
-    histories: &[crate::records::FeatureHistory],
-    lanes: &[FeatureInputLane],
-) -> Result<(), cadmpeg_core::CodecError> {
-    use cadmpeg_ir::features::selections::{BodySelection, GeneratedBodyRef};
-    use cadmpeg_ir::features::CombineOperands;
-    struct Projection {
-        target: BodySelection,
-        tools: BodySelection,
-        dependencies: Vec<cadmpeg_ir::features::FeatureId>,
-    }
-    let mut feature_ids_by_native = HashMap::new();
-    for feature in features.iter() {
-        let Some(native) = feature.native_ref.as_deref() else {
-            continue;
-        };
-        feature_ids_by_native.insert(native, &feature.id);
-    }
-    let mut history_features = Vec::new();
-    for feature in histories.iter().flat_map(|history| &history.features) {
-        history_features.push(feature);
-    }
-    let mut projections = HashMap::<String, Projection>::new();
-    for history_feature in &history_features {
-        let (Some(target), Some(tools)) = (
-            history_feature.properties.get("Target"),
-            history_feature.properties.get("Tools"),
-        ) else {
-            continue;
-        };
-        let project = |native: &str| -> Result<_, cadmpeg_core::CodecError> {
-            let Some((prefix, offset)) = native.rsplit_once(':') else {
-                return Ok(None);
-            };
-            let Ok(offset) = offset.parse::<usize>() else {
-                return Ok(None);
-            };
-            let Some((_, lane_key)) = prefix.rsplit_once(':') else {
-                return Ok(None);
-            };
-            let Some(lane) = lanes.iter().find(|lane| {
-                lane.id
-                    .rsplit_once('#')
-                    .map_or(lane.id.as_str(), |(_, key)| key)
-                    == lane_key
-            }) else {
-                return Ok(None);
-            };
-            let Some(components) = compact_body_component_path_at(&lane.native_payload, offset)
-            else {
-                return Ok(None);
-            };
-            let Some(producer) =
-                component_path_terminal_feature(&components, history_features.iter().copied())
-            else {
-                return Ok(None);
-            };
-            let Some(producer_feature) = history_features
-                .iter()
-                .copied()
-                .find(|feature| feature.id == producer)
-            else {
-                return Ok(None);
-            };
-            if !component_feature_precedes(producer_feature.into(), (*history_feature).into()) {
-                return Ok(None);
-            }
-            let Some(id) = feature_ids_by_native.get(producer.as_str()) else {
-                return Ok(None);
-            };
-            let owner = cadmpeg_ir::features::FeatureId::clone(id);
-            let body_owner = cadmpeg_ir::features::FeatureId::clone(id);
-            let local_id = component_local_ids(&components);
-            let Ok(body) = GeneratedBodyRef::new(body_owner, local_id) else {
-                return Ok(None);
-            };
-            let bodies = vec![body];
-            let native = native.to_owned();
-            let Ok(selection) = BodySelection::generated(bodies, native) else {
-                return Ok(None);
-            };
-            Ok(Some((selection, components, owner)))
-        };
-        let (
-            Some((target, target_components, target_owner)),
-            Some((tools, tool_components, tool_owner)),
-        ) = (project(target)?, project(tools)?)
-        else {
-            continue;
-        };
-        let mut dependencies = Vec::new();
-        for component in target_components.iter().chain(&tool_components) {
-            let Some(native) = component_path_terminal_feature(
-                std::slice::from_ref(component),
-                history_features.iter().copied(),
-            ) else {
-                continue;
-            };
-            let Some(producer) = history_features
-                .iter()
-                .copied()
-                .find(|feature| feature.id == native)
-            else {
-                continue;
-            };
-            if !component_feature_precedes(producer.into(), (*history_feature).into()) {
-                continue;
-            }
-            if let Some(feature) = feature_ids_by_native.get(native.as_str()) {
-                dependencies.push(cadmpeg_ir::features::FeatureId::clone(feature));
-            }
-        }
-        dependencies.push(target_owner);
-        dependencies.push(tool_owner);
-        let mut ordered = Vec::new();
-        for (ordinal, dependency) in dependencies.into_iter().enumerate() {
-            let order = features
-                .iter()
-                .find(|feature| feature.id == dependency)
-                .map(|feature| feature.ordinal);
-            ordered.push((order, ordinal, dependency));
-        }
-        ordered.sort_unstable_by(
-            |(left_order, left_ordinal, _), (right_order, right_ordinal, _)| {
-                (left_order.is_none(), left_order, left_ordinal).cmp(&(
-                    right_order.is_none(),
-                    right_order,
-                    right_ordinal,
-                ))
-            },
-        );
-        let mut dependencies = Vec::<cadmpeg_ir::features::FeatureId>::new();
-        for (_, _, dependency) in ordered {
-            if let Some(previous) = dependencies.last() {
-                if previous == &dependency {
-                    continue;
-                }
-            }
-            dependencies.push(dependency);
-        }
-        let key = history_feature.id.clone();
-        projections.insert(
-            key,
-            Projection {
-                target,
-                tools,
-                dependencies,
-            },
-        );
-    }
-    for feature in features {
-        let Some(native) = feature.native_ref.as_deref() else {
-            continue;
-        };
-        let Some(projection) = projections.remove(native) else {
-            continue;
-        };
-        if !matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Combine { .. })
-        ) {
-            continue;
-        }
-        for dependency in projection.dependencies {
-            if dependency != feature.id {
-                feature.dependencies.insert(dependency);
-            }
-        }
-        let operands = CombineOperands::new(projection.target, projection.tools)
-            .map_err(cadmpeg_core::CodecError::malformed)?;
-        feature.evaluation.edit(|definition, _| {
-            if let FeatureDefinition::Operation(FeatureOperation::Combine {
-                operands: target,
-                ..
-            }) = definition
-            {
-                *target = operands;
-            }
-        });
-    }
-    Ok(())
 }
 
 fn compact_extrusion_through_all_at(payload: &[u8], offset: usize) -> bool {

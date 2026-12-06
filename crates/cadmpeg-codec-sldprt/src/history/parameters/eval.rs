@@ -4,7 +4,7 @@
 use crate::design_read::parameters::ParameterValue;
 use cadmpeg_core::convert::{f64_from_i64, truncate_f64_to_i64, truncate_f64_to_u32};
 use cadmpeg_core::{decode::DecodeContext, CodecError};
-use cadmpeg_ir::features::ParameterId;
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use std::collections::HashMap;
 
