@@ -5192,11 +5192,14 @@ pub(crate) fn planar_curve_tail(payload: &[u8], geometry_offset: usize) -> Optio
         return None;
     }
     let pad = if references == 1 { 5 } else { 3 };
-    if tail
-        .get(cursor..cursor + pad)?
-        .iter()
-        .any(|&byte| byte != 0)
-    {
+    let pad_bytes = tail.get(cursor..cursor + pad)?;
+    // The third of three pad bytes is `1` in a fixed line.
+    let (zeros, fixed) = if pad == 3 {
+        (&pad_bytes[..2], pad_bytes[2])
+    } else {
+        (pad_bytes, 0)
+    };
+    if zeros.iter().any(|&byte| byte != 0) || fixed > 1 {
         return None;
     }
     let fields = cursor + pad;
