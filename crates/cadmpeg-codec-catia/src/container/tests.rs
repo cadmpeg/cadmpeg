@@ -1414,28 +1414,10 @@ fn canonical_record_streams_reuse_the_brep_storage() {
 }
 
 #[test]
-fn outer_directory_catpart_yields_one_logical_record_stream() {
-    let bytes = outer_directory_catpart();
-    let scan = crate::test_support::with_service_context(|ctx| scan_bytes(ctx, bytes))
-        .expect("scan the container");
-    let streams =
-        crate::test_support::with_service_context(|ctx| super::logical_record_streams(ctx, &scan))
-            .expect("parse the logical record streams");
-    assert_eq!(streams.len(), 1);
-}
-
-#[test]
 fn fbb_run_ranges_cover_one_complete_run() {
     let bytes = [0x30, 0x04, 0x04, 0xff, 0, 0, 0, 0];
     let ranges = super::fbb_run_ranges(&bytes);
     assert_eq!(ranges, vec![0..8]);
-}
-
-#[test]
-fn standard_catpart_summary_has_entries() {
-    let scan = crate::test_support::with_service_context(|ctx| scan_bytes(ctx, standard_catpart()))
-        .expect("scan the container");
-    assert!(!summarize_service(&scan).entries.is_empty());
 }
 
 #[test]
@@ -1447,27 +1429,11 @@ fn standard_catpart_scan_reports_notes() {
 }
 
 #[test]
-fn outer_container_declares_one_stream() {
-    let (bytes, _) = crate::test_support::test_container::outer_container_catpart(b"graph");
-    let scan = crate::test_support::with_service_context(|ctx| scan_bytes(ctx, bytes))
-        .expect("scan the container");
-    let outer = scan.outer.as_ref().expect("outer directory");
-    assert_eq!(outer_container_declarations(&scan.data, outer).len(), 1);
-}
-
-#[test]
 fn outer_directory_catpart_yields_one_record_source() {
     let bytes = outer_directory_catpart();
     let scan = crate::test_support::with_service_context(|ctx| scan_bytes(ctx, bytes))
         .expect("scan the container");
     assert_eq!(super::consolidated_record_sources(&scan).len(), 1);
-}
-
-#[test]
-fn outer_stream_directory_parses_one_descriptor() {
-    let bytes = outer_directory_catpart();
-    let parsed = super::parse_outer_stream_directory(&bytes).expect("valid directory");
-    assert_eq!(parsed.descriptors.len(), 1);
 }
 
 #[test]

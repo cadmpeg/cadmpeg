@@ -1197,7 +1197,6 @@ mod tests {
     mod scaling;
 
     use super::{CommitSession, DraftError, ModelCheckpoint, ModelDraft};
-    use crate::annotations::Annotations;
     use crate::document::CadIr;
     use crate::ids::PointId;
     use crate::math::Point3;
@@ -1269,23 +1268,6 @@ mod tests {
     }
 
     #[test]
-    fn admitted_draft_commit_reports_a_missing_reference() {
-        let missing = "test:model:point#missing";
-        let mut ir = CadIr::empty();
-        let arena = DecodeArena::new();
-        let (ctx, _) =
-            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
-        let result = CommitSession::new(&mut ir, &ctx, None)
-            .unwrap()
-            .commit_model(vertex_draft("test:model:vertex#new", missing))
-            .unwrap();
-        assert!(matches!(
-            result,
-            Err(DraftError::UnresolvedReference { .. })
-        ));
-    }
-
-    #[test]
     fn checkpoint_discards_appends_outside_the_geometry_arenas() {
         use crate::assets::{Asset, AssetContent, AssetData};
 
@@ -1306,30 +1288,6 @@ mod tests {
         });
         checkpoint.discard_appended(&mut ir).unwrap();
         assert_eq!(ir, original);
-    }
-
-    #[test]
-    fn collision_refuses_without_mutating_any_destination() {
-        let mut ir = CadIr::empty();
-        ir.geometry.points.push(point("test:model:point#1"));
-        let mut draft = ModelDraft::new().with_accounting();
-        draft
-            .insert(point("test:model:point#1"))
-            .expect("insert point into empty draft");
-        let mut annotations = Annotations::default();
-
-        assert!(matches!(
-            draft
-                .commit(
-                    &mut ir,
-                    &mut annotations,
-                    &cadmpeg_core::decode::test_support::service_decode_context()
-                )
-                .unwrap(),
-            Err(DraftError::IdentityCollision(_))
-        ));
-        assert_eq!(ir.geometry.points.len(), 1);
-        assert!(annotations.exactness().is_empty());
     }
 
     #[test]

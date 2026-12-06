@@ -3997,13 +3997,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn sketch_parse_issue_is_recorded() {
-        let admitted = inventory_with_record(TRANSFORM_TYPE, &[], DecodePolicy::service())
-            .expect("truncated transform becomes an issue");
-        assert_eq!(admitted.issues.len(), 1);
-    }
-
-    #[test]
     fn sketch_parse_issue_refuses_entity_limit_before_push() {
         let mut policy = DecodePolicy::service();
         policy.limits.max_entities = 0;

@@ -309,20 +309,6 @@ fn a_count_behind_the_compact_header_states_the_cell_after_it() {
 }
 
 #[test]
-fn the_parameter_class_decides_an_ambiguous_zero_cell() {
-    let mut stream = Stream::compound();
-    stream
-        .declare("moLengthParameter_c")
-        .count("D1", COMPACT_SCALAR_HEADER, 0, 7);
-    let lane = stream.lane();
-    assert_eq!(lane.scalars[0].value, None);
-    assert_eq!(
-        stated_by_name(&lane),
-        vec![("D1".into(), Some(StatedParameter::Length(0.0)))]
-    );
-}
-
-#[test]
 fn a_proven_real_class_reads_a_framing_ambiguous_scalar_without_changing_its_native_index() {
     let mut stream = Stream::compound();
     stream

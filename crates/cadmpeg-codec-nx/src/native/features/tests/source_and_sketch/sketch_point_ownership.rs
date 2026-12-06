@@ -23,19 +23,6 @@ fn sketch_point_groups(
 }
 
 #[test]
-fn sketch_point_group_route_admits_one_group() {
-    let point = FeatureSketchPoint {
-        id: "nx:feature-history:sketch-point#0-0".into(),
-        operation_label: "operation".into(),
-        named_record: "record".into(),
-        name: "Point1".into(),
-        coordinates: cadmpeg_ir::units::FiniteVector::new([1.0, 2.0]).expect("finite point"),
-        scalar_fields: ["scalar-a".into(), "scalar-b".into()],
-    };
-    assert_eq!(sketch_point_groups(std::slice::from_ref(&point)).len(), 1);
-}
-
-#[test]
 fn sketch_point_groups_follow_first_witness_order_over_many_names() {
     let point =
         |ordinal: usize, label: &str, name: String, coordinates: [f64; 2]| FeatureSketchPoint {

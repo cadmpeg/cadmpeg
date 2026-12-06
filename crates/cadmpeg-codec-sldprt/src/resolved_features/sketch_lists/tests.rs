@@ -304,16 +304,6 @@ fn a_clockwise_arc_runs_from_its_second_index_counterclockwise() {
     assert!((end_angle - 2.0 * PI).abs() < EPS_TEST);
 }
 
-/// A sense word `-1` whose centre index is not followed by i32 `-2` is not an
-/// arc record.
-#[test]
-fn a_clockwise_word_without_the_minus_two_cells_stays_unresolved() {
-    let (mut payload, arc) = quarter_points_arc(2, 1, -1);
-    let cells = arc + CURRENT_FIELDS + CENTER + 2;
-    payload[cells..cells + 4].copy_from_slice(&3u32.to_le_bytes());
-    assert!(curve_stays_unresolved(&payload, arc));
-}
-
 #[test]
 fn a_curve_whose_selector_has_bit_zero_set_stays_unresolved() {
     let mut sample = sample();

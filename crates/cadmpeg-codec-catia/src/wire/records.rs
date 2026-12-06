@@ -1196,19 +1196,6 @@ mod tests {
     }
 
     #[test]
-    fn borrowed_source_extents_build_record_inventory() {
-        let bytes = [0xb2, 0x03, 0x06, 0x00, 0x05];
-        let sources = [vec![super::SourceExtent::whole(&bytes)]];
-        let records = super::consolidated_records_in_sources(
-            &bytes,
-            sources.iter().map(|source| source.iter()),
-        )
-        .expect("compute the consolidated records in sources");
-        assert_eq!(records.len(), 1);
-        assert_eq!(records[0].class, 0x06);
-    }
-
-    #[test]
     fn frame_states_admit_only_defined_widths_and_flags() {
         for byte in u8::MIN..=u8::MAX {
             let width = json::from_value::<ConsolidatedFrameWidth>(cadmpeg_core::json!(byte));

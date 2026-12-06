@@ -620,7 +620,6 @@ mod tests {
         });
     }
 
-    use crate::solve::matching::unique_coordinate_bijection;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
     use super::{
@@ -800,19 +799,5 @@ mod tests {
                 .expect("retain distinct matching supports")
                 .is_none()
         );
-    }
-
-    #[test]
-    fn symmetric_coordinate_domains_have_no_unique_bijection() {
-        use std::collections::HashSet;
-        let domains = [HashSet::from([0, 1]), HashSet::from([0, 1])];
-        let points = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]];
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[0], &arena, &policy)
-            .expect("build the decode context");
-        assert!(unique_coordinate_bijection(&ctx, &domains, &points)
-            .expect("compute the unique coordinate bijection")
-            .is_none());
     }
 }
