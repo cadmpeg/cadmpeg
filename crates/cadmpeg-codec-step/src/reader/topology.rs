@@ -4,6 +4,7 @@
 use crate::ids::{key_word, kind};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use super::geometry::curve_carrier_record;
 use super::{source_numeric_id, RecordExt, ValueExt};
@@ -48,6 +49,7 @@ const EPS_TOPOLOGY_READ_DEGENERATE: f64 = 1.0e-10;
 const EPS_TOPOLOGY_READ_EXACT_GEOMETRY: f64 = 1.0e-12;
 
 mod admissions;
+pub(crate) mod roots;
 pub(super) mod tolerances;
 
 pub(super) struct TopologyData {
@@ -717,36 +719,37 @@ pub(super) fn decode(
     // Pcurve evaluation uses the geometry fixed before topology drafting.
     // Build each distinct root against one index, then admit its draft through
     // the commit session after releasing the immutable geometry borrow.
-    let mut root_outcomes = BTreeMap::new();
-    let seed_cache = std::cell::RefCell::new(PcurveSeedCache::default());
     let mut failed_roots = Vec::new();
-    {
+    let mut root_outcomes = {
         let index = (!decoded_pcurves.is_empty())
             .then(|| ModelIndex::new_model_only(commit_session.document()));
-        for (key, (id, record)) in root_sources {
-            let mut root_losses = Vec::new();
-            let name = body_names.get(&key).cloned().flatten();
-            let outcome = build(
-                id,
-                record,
-                name.as_deref(),
-                BuildSources {
-                    exchange,
-                    index: index.as_ref(),
-                    vdefs: &vertices,
-                    edefs: &edges,
-                    shell_definitions: &shells,
-                    decoded_pcurves: &decoded_pcurves,
-                    point_positions,
-                    seed_cache: &seed_cache,
-                    ctx,
-                },
-                scope_distinct_roots,
-                &mut root_losses,
-            )?;
-            root_outcomes.insert(key, (outcome, root_losses));
-        }
-    }
+        let roots = root_sources
+            .into_iter()
+            .map(|(key, (id, record))| {
+                let name = body_names.get(&key).cloned().flatten();
+                roots::Root {
+                    key,
+                    id,
+                    record,
+                    name,
+                }
+            })
+            .collect();
+        roots::build_roots(
+            roots,
+            roots::SharedSources {
+                exchange,
+                index: index.as_ref(),
+                vdefs: &vertices,
+                edefs: &edges,
+                shell_definitions: &shells,
+                decoded_pcurves: &decoded_pcurves,
+                point_positions,
+            },
+            scope_distinct_roots,
+            ctx,
+        )?
+    };
     for (id, record) in exchange.entities_any(&topology_root_types) {
         let Some(key) = root_key(record, exchange, &shells) else {
             exchange.lost().give_up(
@@ -1267,7 +1270,7 @@ fn build_wire(
     id: u64,
     exchange: &Exchange,
     vdefs: &BTreeMap<u64, VertexDef>,
-    edefs: &BTreeMap<u64, Rc<EdgeDef>>,
+    edefs: &BTreeMap<u64, Arc<EdgeDef>>,
     point_positions: &CarrierIndex,
     losses: &mut Vec<LossNote>,
 ) -> Result<BuildOutcome, CodecError> {
@@ -1315,7 +1318,7 @@ fn build_wire(
 #[derive(Clone, Copy)]
 struct WireSources<'a> {
     vdefs: &'a BTreeMap<u64, VertexDef>,
-    edefs: &'a BTreeMap<u64, Rc<EdgeDef>>,
+    edefs: &'a BTreeMap<u64, Arc<EdgeDef>>,
     point_positions: &'a CarrierIndex,
 }
 
@@ -1487,7 +1490,7 @@ fn build_wire_set(
 fn build_shell_wire(
     id: u64,
     exchange: &Exchange,
-    (vdefs, edefs): (&BTreeMap<u64, VertexDef>, &BTreeMap<u64, Rc<EdgeDef>>),
+    (vdefs, edefs): (&BTreeMap<u64, VertexDef>, &BTreeMap<u64, Arc<EdgeDef>>),
     point_positions: &CarrierIndex,
     scope_root: bool,
     losses: &mut Vec<LossNote>,
@@ -2406,11 +2409,11 @@ enum EdgeDef {
         start: u64,
         end: u64,
         parent: u64,
-        basis: Rc<EdgeDef>,
+        basis: Arc<EdgeDef>,
     },
     Oriented {
         element: u64,
-        basis: Rc<EdgeDef>,
+        basis: Arc<EdgeDef>,
         forward: bool,
     },
 }
@@ -2498,7 +2501,7 @@ fn vertex_defs(exchange: &Exchange) -> std::collections::BTreeMap<u64, VertexDef
 fn edge_defs(
     exchange: &Exchange,
     ctx: &DecodeContext<'_>,
-) -> Result<BTreeMap<u64, Rc<EdgeDef>>, CodecError> {
+) -> Result<BTreeMap<u64, Arc<EdgeDef>>, CodecError> {
     let mut edges = BTreeMap::new();
     let mut rejected = BTreeSet::new();
     let mut active = BTreeSet::new();
@@ -2555,12 +2558,12 @@ fn edge_def_for(
     id: u64,
     exchange: &Exchange,
     active: &mut BTreeSet<u64>,
-    edges: &mut BTreeMap<u64, Rc<EdgeDef>>,
+    edges: &mut BTreeMap<u64, Arc<EdgeDef>>,
     rejected: &mut BTreeSet<u64>,
     ctx: &DecodeContext<'_>,
-) -> Result<Option<Rc<EdgeDef>>, CodecError> {
+) -> Result<Option<Arc<EdgeDef>>, CodecError> {
     if let Some(edge) = edges.get(&id) {
-        return Ok(Some(Rc::clone(edge)));
+        return Ok(Some(Arc::clone(edge)));
     }
 
     if rejected.contains(&id) {
@@ -2630,9 +2633,9 @@ fn edge_def_for(
         None
     };
     active.remove(&id);
-    let result = result.map(Rc::new);
+    let result = result.map(Arc::new);
     if let Some(edge) = &result {
-        edges.insert(id, Rc::clone(edge));
+        edges.insert(id, Arc::clone(edge));
     } else {
         rejected.insert(id);
     }
@@ -3104,11 +3107,11 @@ fn root_key(
 }
 
 #[derive(Clone, Copy)]
-struct BuildSources<'a, 'b> {
+struct BuildSources<'a, 'b, 'm> {
     exchange: &'a Exchange,
-    index: Option<&'a ModelIndex<'a>>,
+    index: Option<&'a ModelIndex<'m>>,
     vdefs: &'a BTreeMap<u64, VertexDef>,
-    edefs: &'a BTreeMap<u64, Rc<EdgeDef>>,
+    edefs: &'a BTreeMap<u64, Arc<EdgeDef>>,
     shell_definitions: &'a BTreeMap<u64, ShellDef>,
     decoded_pcurves: &'a BTreeSet<u64>,
     point_positions: &'a CarrierIndex,
@@ -3135,7 +3138,7 @@ fn build(
     id: u64,
     root: &RawRecord,
     name: Option<&str>,
-    sources: BuildSources<'_, '_>,
+    sources: BuildSources<'_, '_, '_>,
     scope_root: bool,
     losses: &mut Vec<LossNote>,
 ) -> Result<BuildOutcome, CodecError> {
@@ -3271,7 +3274,7 @@ impl From<CodecError> for BuildError {
 fn build_one(
     id: u64,
     root: &RawRecord,
-    sources: BuildSources<'_, '_>,
+    sources: BuildSources<'_, '_, '_>,
     root_parts: BuildRoot<'_>,
     scope: BuildScope,
     losses: &mut Vec<LossNote>,
