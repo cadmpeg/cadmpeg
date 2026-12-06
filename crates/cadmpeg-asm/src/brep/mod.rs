@@ -19,6 +19,7 @@
 
 pub mod annotations;
 pub mod attributes;
+pub mod carriers;
 pub mod emit;
 pub mod geometry;
 pub mod given_up;
@@ -515,7 +516,30 @@ pub fn decode_with_table(
         DecodePurpose::Model => Purpose::Model(bytes),
         DecodePurpose::History => Purpose::History(bytes),
     };
-    decode_graph(ctx, records, tables, stream, format, purpose)
+    decode_graph(ctx, records, tables, stream, format, purpose, None)
+}
+
+/// Decode a materialized record table of a stream whose decoded carriers
+/// `carriers` shares between the stream's record tables, as
+/// [`decode_with_table`] decodes it for [`DecodePurpose::Model`].
+pub fn decode_with_carriers(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    records: &[Record],
+    bytes: &[u8],
+    header: Option<&crate::kernel_header::KernelHeader>,
+    carriers: &carriers::StreamCarriers<'_>,
+    stream: &str,
+    format: IdFormat,
+) -> Result<AsmBrep, cadmpeg_core::CodecError> {
+    decode_graph(
+        ctx,
+        records,
+        (header, carriers.table()),
+        stream,
+        format,
+        Purpose::Model(bytes),
+        Some(carriers),
+    )
 }
 
 /// Decode a framed slice into a graph that the caller reads and drops, such
@@ -555,6 +579,7 @@ pub fn inspect_with_table(
         stream,
         format,
         Purpose::Inspect(None),
+        None,
     )
 }
 
@@ -576,6 +601,7 @@ pub fn inspect_with_source(
         stream,
         format,
         Purpose::Inspect(Some(bytes)),
+        None,
     )
 }
 
@@ -589,6 +615,7 @@ fn decode_graph(
     stream: &str,
     format: IdFormat,
     purpose: Purpose<'_>,
+    shared: Option<&carriers::StreamCarriers<'_>>,
 ) -> Result<AsmBrep, cadmpeg_core::CodecError> {
     let (header, token_table) = tables;
     let mut out = AsmBrep::default();
@@ -622,6 +649,7 @@ fn decode_graph(
         ctx,
         by_index: &by_index,
         token_table,
+        shared,
         purpose: topology,
         format,
     };
