@@ -27,6 +27,7 @@ use crate::parse::schema_identifier::{
 };
 
 mod metadata;
+mod parallel;
 mod parameters;
 mod records;
 mod recovery;
@@ -846,6 +847,18 @@ pub(crate) fn parse_inner(
     parser.exchange()
 }
 
+/// Parse as [`parse_inner`] does, with every DATA section on one thread.
+#[cfg(test)]
+pub(crate) fn parse_inner_serial(
+    input: &[u8],
+    budget: &DecodeContext<'_>,
+) -> Result<(Exchange, Vec<ParseDiagnostic>), ParseError> {
+    let mut parser = Parser::new(input, budget);
+    parser.parallel_data = false;
+    parser.current = parser.lex_next()?;
+    parser.exchange()
+}
+
 impl<'input, 'ctx, 'arena> Parser<'input, 'ctx, 'arena> {
     fn new(input: &'input [u8], budget: &'ctx DecodeContext<'arena>) -> Self {
         Self {
@@ -860,6 +873,7 @@ impl<'input, 'ctx, 'arena> Parser<'input, 'ctx, 'arena> {
             defer_lexical_errors: false,
             entity_names: std::collections::HashSet::new(),
             list_values: Vec::new(),
+            parallel_data: true,
             budget,
         }
     }
@@ -895,6 +909,8 @@ struct Parser<'input, 'ctx, 'arena> {
     /// Values of the parameter lists still open, outermost first; each list
     /// moves its values out at its exact length when it closes.
     list_values: Vec<Value>,
+    /// Whether long DATA sections are parsed on several threads.
+    parallel_data: bool,
     budget: &'ctx DecodeContext<'arena>,
 }
 
@@ -1282,6 +1298,7 @@ impl Parser<'_, '_, '_> {
             self.defer_lexical_errors = true;
             self.punct(&TokenKind::Semicolon)?;
             let record_start = self.current_offset();
+            self.parse_data_ranges(&mut records, &mut stated);
             while !self.peek_name("ENDSEC") && self.current.is_some() {
                 self.recover_data_record(&mut records, &mut stated, &mut omitted_spans)?;
             }
