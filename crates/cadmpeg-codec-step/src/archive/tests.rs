@@ -492,7 +492,7 @@ fn caller_composition_resolves_forwarded_zip_target_without_root_import() {
     };
     let target = subsidiary_exchange
         .records()
-        .get(&target_id)
+        .get(target_id)
         .expect("subsidiary target entity");
     assert!(target
         .partials

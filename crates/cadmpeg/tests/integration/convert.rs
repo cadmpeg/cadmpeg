@@ -980,6 +980,37 @@ fn input_named_tmp_survives_convert_and_temp_names_do_not_collide() {
     );
 }
 
+/// A dump to standard output stages nothing in the temporary directory, so
+/// a reader that closes the pipe early, which ends the process on SIGPIPE,
+/// leaves no file behind.
+#[cfg(unix)]
+#[test]
+fn a_dump_to_a_closed_pipe_leaves_no_temporary_file() {
+    use std::process::{Command as ProcessCommand, Stdio};
+
+    let dir = tempdir().unwrap();
+    let temporary = tempdir().unwrap();
+    let cube = fixture(
+        dir.path(),
+        "cube.json",
+        &unit_cube().expect("unit cube fixture is admitted"),
+    );
+    let mut child = ProcessCommand::new(assert_cmd::cargo::cargo_bin("cadmpeg"))
+        .args(["dump", cube.to_str().unwrap()])
+        .env("TMPDIR", temporary.path())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    child.wait().unwrap();
+    let left: Vec<_> = std::fs::read_dir(temporary.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert!(left.is_empty(), "left in the temporary directory: {left:?}");
+}
+
 #[cfg(feature = "creo")]
 #[test]
 fn cadir_extension_is_inferred_and_decode_output_matches_stdout() {

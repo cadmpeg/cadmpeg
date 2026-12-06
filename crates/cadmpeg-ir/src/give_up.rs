@@ -16,7 +16,7 @@
 //! the part (§3.4).
 
 use std::cell::OnceCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::OnceLock;
 
 use cadmpeg_core::decode::{ArenaClass, DecodeArena, DecodeContext, DecodePolicy};
@@ -30,6 +30,7 @@ use crate::design::feature::FeatureOperation;
 use crate::design::refs::{EntityRef, Member, RecordRef};
 use crate::document::{ArenaHome, ArenaName, CadIr};
 use crate::ids::{BodyId, ProductDefinitionId};
+use crate::index::identities::FastBuildHasher;
 use crate::products::RepresentationContent;
 use crate::report::loss::LossNote;
 use crate::schema::{ArenaRecord, EntitySchema};
@@ -366,9 +367,13 @@ pub(crate) enum NativeLinks {
 #[derive(Debug, Default)]
 pub(crate) struct References {
     pub(crate) native_links: NativeLinks,
-    held: HashMap<String, usize>,
+    /// The index of each id that a record holds or that a removal names.
+    ids: HashMap<String, usize, FastBuildHasher>,
+    /// The number of records that hold each id, by its index.
+    held: Vec<usize>,
+    /// The holders that name each id, by its index, as slots of `holders`.
+    named_by: Vec<Vec<usize>>,
     holders: Vec<(Arena, String)>,
-    named_by: HashMap<String, Vec<usize>>,
     /// Whether every record is read through its JSON, so that a test can
     /// compare the typed walk with it.
     #[cfg(test)]
@@ -406,21 +411,55 @@ impl References {
         }
     }
 
+    /// The index of `id`, which it is given where it has none.
+    fn index(&mut self, id: &str) -> usize {
+        if let Some(&index) = self.ids.get(id) {
+            return index;
+        }
+        let index = self.held.len();
+        self.ids.insert(id.to_owned(), index);
+        self.held.push(0);
+        self.named_by.push(Vec::new());
+        index
+    }
+
+    /// The holders that name `id`, as slots of `holders`.
+    fn named_by(&self, id: &str) -> &[usize] {
+        self.ids
+            .get(id)
+            .map_or(&[], |&index| self.named_by[index].as_slice())
+    }
+
     /// Counts one record, neutral or native, that holds `id`.
     pub(crate) fn hold(&mut self, id: &str) {
-        *self.held.entry(id.to_owned()).or_default() += 1;
+        self.hold_copies(id, 1);
+    }
+
+    /// Counts `copies` records that hold `id`.
+    fn hold_copies(&mut self, id: &str, copies: usize) {
+        let index = self.index(id);
+        self.held[index] += copies;
+    }
+
+    /// Whether no record names an id.
+    fn names_none(&self) -> bool {
+        self.holders.is_empty()
     }
 
     /// Adds the names `entity`, a record of `arena`, holds of the ids
     /// counted so far. The caller counts every record first.
     pub(crate) fn add<T: Serialize>(&mut self, arena: &Arena, id: &str, entity: &T) {
-        let held = &self.held;
+        let ids = &self.ids;
         let Some(holder) = Holder::named(self.native_links, arena, id, entity, |text| {
-            held.get_key_value(text).map(|(key, _)| key.as_str())
+            ids.get_key_value(text).map(|(key, _)| key.as_str())
         }) else {
             return;
         };
-        let targets = holder.names.into_iter().map(|(_, target)| target).collect();
+        let targets = holder
+            .names
+            .iter()
+            .filter_map(|(_, target)| self.ids.get(target.as_str()).copied())
+            .collect();
         self.push(arena, id, targets);
     }
 
@@ -468,7 +507,7 @@ impl References {
             let mut walked = 0;
             for entity in rest {
                 walked += 1;
-                if let Some(targets) = typed_targets(&ctx, &self.held, entity) {
+                if let Some(targets) = typed_targets(&ctx, &self.ids, entity) {
                     self.push(arena, entity.record_identity(), targets);
                 } else {
                     self.add(arena, entity.record_identity(), entity);
@@ -479,27 +518,30 @@ impl References {
         }
     }
 
-    /// Adds the holder `id`, a record of `arena`, where it names an id.
-    fn push(&mut self, arena: &Arena, id: &str, targets: BTreeSet<String>) {
+    /// Adds the holder `id`, a record of `arena`, where it names an id:
+    /// `targets` are the indices of the ids it names.
+    fn push(&mut self, arena: &Arena, id: &str, mut targets: Vec<usize>) {
         if targets.is_empty() {
             return;
         }
+        targets.sort_unstable();
+        targets.dedup();
         let slot = self.holders.len();
         self.holders.push((arena.clone(), id.to_owned()));
         for target in targets {
-            self.named_by.entry(target).or_default().push(slot);
+            self.named_by[target].push(slot);
         }
     }
 
     /// Names `id`, which no record holds, so that [`Self::add`] finds the
     /// records that name it.
     fn name(&mut self, id: &str) {
-        self.held.entry(id.to_owned()).or_default();
+        self.index(id);
     }
 
     /// Whether a record holds `id`.
     fn holds(&self, id: &str) -> bool {
-        self.held.get(id).is_some_and(|held| *held > 0)
+        self.ids.get(id).is_some_and(|&index| self.held[index] > 0)
     }
 
     /// Counts `copies` fewer records of `id` in `arena` and returns whether
@@ -508,7 +550,8 @@ impl References {
         if !arena.identifies() {
             return false;
         }
-        self.held.get_mut(id).is_none_or(|held| {
+        self.ids.get(id).is_none_or(|&index| {
+            let held = &mut self.held[index];
             *held = held.checked_sub(copies).unwrap_or_default();
             *held == 0
         })
@@ -524,11 +567,9 @@ impl References {
             let named: Vec<String> = left
                 .iter()
                 .filter(|id| {
-                    self.named_by.get(id.as_str()).is_some_and(|slots| {
-                        slots.iter().any(|slot| {
-                            let holder = self.holders[*slot].1.as_str();
-                            !dropped.contains(holder) && !left.contains(holder)
-                        })
+                    self.named_by(id).iter().any(|slot| {
+                        let holder = self.holders[*slot].1.as_str();
+                        !dropped.contains(holder) && !left.contains(holder)
                     })
                 })
                 .cloned()
@@ -549,8 +590,7 @@ impl References {
     /// Each record that names an id of `gone`, once.
     fn naming(&self, gone: &BTreeSet<String>) -> BTreeSet<&(Arena, String)> {
         gone.iter()
-            .filter_map(|id| self.named_by.get(id))
-            .flatten()
+            .flat_map(|id| self.named_by(id))
             .map(|slot| &self.holders[*slot])
             .collect()
     }
@@ -599,18 +639,18 @@ impl Walk {
     }
 }
 
-/// The ids of `held` that `entity` names by its typed references and its
-/// `native_ref` values, other than its own, or `None` where `ctx` refuses
-/// the walk or the serialization of `entity` fails.
+/// The indices in `ids` of the ids that `entity` names by its typed
+/// references and its `native_ref` values, other than its own, or `None`
+/// where `ctx` refuses the walk or the serialization of `entity` fails.
 fn typed_targets<T: EntitySchema>(
     ctx: &DecodeContext<'_>,
-    held: &HashMap<String, usize>,
+    ids: &HashMap<String, usize, FastBuildHasher>,
     entity: &T,
-) -> Option<BTreeSet<String>> {
-    let mut targets = BTreeSet::new();
+) -> Option<Vec<usize>> {
+    let mut targets = Vec::new();
     let mut name = |target: &str| {
-        if !targets.contains(target) && held.contains_key(target) {
-            targets.insert(target.to_owned());
+        if let Some(&index) = ids.get(target) {
+            targets.push(index);
         }
     };
     entity
@@ -877,6 +917,10 @@ struct Lazy {
     /// The entries of the name table whose entity or name holds each id, by
     /// id.
     names: OnceCell<HashMap<String, BTreeSet<EntityRef>>>,
+    /// The ids the `unknowns` stubs of each codec link, or `None` for a
+    /// codec whose stubs do not read. A removal only takes links from a
+    /// stub, so each id a stub links later is among these.
+    stub_links: OnceCell<Vec<(String, Option<HashSet<String>>)>>,
 }
 
 impl Cascade {
@@ -890,18 +934,56 @@ impl Cascade {
         native_links: NativeLinks,
         gone: &BTreeSet<String>,
     ) -> Result<Self, CodecError> {
+        ir.finalize();
         Self::filling(ctx, ir, References::new(native_links), gone)
     }
 
-    /// The state of a batch of removals from `ir`, as [`Self::new`], whose
-    /// walk of the references fills `named`.
+    /// The state of the release of `given_up`, records a read gave up whose
+    /// ids are `lost`, from `ir`, which is in identity order, where no record
+    /// of `given_up` comes with an id and no record of `ir` names an id of
+    /// `lost` that `ir` does not hold, or `None` where one does. No such
+    /// release drops a record (§3.3), so the references count and name only
+    /// the ids of `lost`, and the batch walks no carrier. `named` states which
+    /// fields of a record name an id.
+    fn unnamed(
+        ir: &CadIr,
+        given_up: &[GivenUp],
+        lost: &BTreeSet<String>,
+        named: &References,
+    ) -> Option<Self> {
+        if given_up.iter().any(|record| !record.named.is_empty()) {
+            return None;
+        }
+        let (gone, held): (Vec<_>, Vec<_>) = lost
+            .iter()
+            .map(|id| (id, ir.copies_of(id)))
+            .partition(|(_, copies)| *copies == 0);
+        let mut references = named.alike();
+        for (id, _) in &gone {
+            references.name(id);
+        }
+        if !gone.is_empty() {
+            references = ir.names_of(references);
+        }
+        for (id, copies) in held {
+            references.hold_copies(id, copies);
+        }
+        references.names_none().then(|| Self {
+            references,
+            lazy: Lazy::default(),
+            unreached: BTreeSet::new(),
+            listed: None,
+        })
+    }
+
+    /// The state of a batch of removals from `ir`, which is in identity
+    /// order, as [`Self::new`], whose walk of the references fills `named`.
     fn filling(
         ctx: &DecodeContext<'_>,
-        ir: &mut CadIr,
+        ir: &CadIr,
         mut named: References,
         gone: &BTreeSet<String>,
     ) -> Result<Self, CodecError> {
-        ir.finalize();
         for id in gone {
             named.name(id);
         }
@@ -1117,7 +1199,10 @@ impl GivenUp {
 /// record comes with the ids it named: a carrier, edge, or
 /// vertex among them goes where nothing else reaches it, and only where one
 /// does, or the release drops a record, is `ir` walked for them again.
-/// `references`, empty, states which fields of a record name an id.
+/// Where no record comes with an id and no record of `ir` names a given-up
+/// id that `ir` does not hold, no release drops a record, and the walk counts
+/// and names only the given-up ids. `references`, empty, states which fields
+/// of a record name an id.
 ///
 /// Each release goes into `released` as it runs, so `released` holds what
 /// left `ir` also when a release stops on an error.
@@ -1135,7 +1220,11 @@ pub(crate) fn release_lost(
 ) -> Result<(), CodecError> {
     let lost: BTreeSet<String> = given_up.iter().map(|record| record.id.clone()).collect();
     close_open_rings(ir, &lost);
-    let mut cascade = Cascade::filling(ctx, ir, references, &lost)?;
+    ir.finalize();
+    let mut cascade = match Cascade::unnamed(ir, given_up, &lost, &references) {
+        Some(cascade) => cascade,
+        None => Cascade::filling(ctx, ir, references, &lost)?,
+    };
     let Cascade {
         references,
         lazy,
@@ -1598,7 +1687,7 @@ fn release(
         gone = next;
     }
     release_names(ir, lazy, &all_gone);
-    release_stub_links(ctx, ir, &all_gone)?;
+    release_stub_links(ctx, ir, lazy, &all_gone)?;
     released
         .marked
         .retain(|record| !released.dropped.contains(record));
@@ -2581,24 +2670,26 @@ fn keep_feature(ir: &mut CadIr, holder: &Holder, gone: &BTreeSet<String>) -> boo
 }
 
 /// Removes each id of `gone` from the links of every `unknowns` stub: a
-/// stub's links are a set.
+/// stub's links are a set. Reads the stubs of a codec only where one links
+/// an id of `gone`.
 fn release_stub_links(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
+    lazy: &Lazy,
     gone: &BTreeSet<String>,
 ) -> Result<(), CodecError> {
     if gone.is_empty() {
         return Ok(());
     }
-    let namespaces: Vec<String> = ir
-        .native
-        .0
-        .iter()
-        .filter(|(_, namespace)| namespace.arenas().contains_key("unknowns"))
-        .map(|(codec, _)| codec.as_str().to_owned())
-        .collect();
-    for codec in namespaces {
-        let Ok(mut stubs) = ir.native_unknowns(&codec) else {
+    let linked = lazy.stub_links.get_or_init(|| stub_links(ir));
+    for (codec, links) in linked {
+        if links
+            .as_ref()
+            .is_some_and(|links| !gone.iter().any(|id| links.contains(id)))
+        {
+            continue;
+        }
+        let Ok(mut stubs) = ir.native_unknowns(codec) else {
             continue;
         };
         let mut changed = false;
@@ -2608,10 +2699,29 @@ fn release_stub_links(
             changed |= stub.links.len() != before;
         }
         if changed {
-            ir.set_native_unknowns(ctx, &codec, &stubs)?;
+            ir.set_native_unknowns(ctx, codec, &stubs)?;
         }
     }
     Ok(())
+}
+
+/// The ids the `unknowns` stubs of each codec that holds them link.
+fn stub_links(ir: &CadIr) -> Vec<(String, Option<HashSet<String>>)> {
+    ir.native
+        .0
+        .iter()
+        .filter(|(_, namespace)| namespace.arenas().contains_key("unknowns"))
+        .map(|(codec, _)| {
+            let links = ir.native_unknowns(codec.as_str()).ok().map(|stubs| {
+                stubs
+                    .into_iter()
+                    .flat_map(|stub| stub.links)
+                    .map(|link| link.as_str().to_owned())
+                    .collect()
+            });
+            (codec.as_str().to_owned(), links)
+        })
+        .collect()
 }
 
 #[cfg(test)]
