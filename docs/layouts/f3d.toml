@@ -56133,7 +56133,7 @@ kind = "byte"
 section = "Records of a Base Feature design"
 anchor = "`asset_settings_v18`"
 size = 515
-note = "Record 0 with the long run between the named-view slot and the lighting slot, as the committed designs that register AssetSettings at type version 18 store it."
+note = "Record 0 in the 515-byte form: the long run lies between the named-view slot and the lighting slot."
 
 [[record.field]]
 name = "header"

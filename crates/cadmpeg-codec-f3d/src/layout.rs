@@ -13597,7 +13597,7 @@ pub(crate) mod base_feature_asset_settings {
 /// Spec §Records of a Base Feature design. Record length 515 B.
 ///
 /// ```text
-/// Record 0 with the long run between the named-view slot and the lighting slot, as the committed designs that register AssetSettings at type version 18 store it.
+/// Record 0 in the 515-byte form: the long run lies between the named-view slot and the lighting slot.
 /// ```
 pub(crate) mod asset_settings_v18 {
     /// Record length in bytes. Spec §Records of a Base Feature design.
