@@ -13,13 +13,13 @@
 //! and a solid body that holds such a region becomes a sheet body, which a
 //! writer writes as shells.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value as Json;
 
 use super::partial_topology_omitted;
 use crate::document::CadIr;
-use crate::ids::{CoedgeId, ShellId};
+use crate::ids::ShellId;
 use crate::report::loss::LossNote;
 use crate::topology::BodyKind;
 use cadmpeg_core::CodecError;
@@ -292,24 +292,16 @@ fn close_radial_rings(
     source: &crate::document::Topology,
     removed: &BTreeSet<&str>,
 ) {
-    let radial_next: HashMap<&str, &CoedgeId> = source
+    let radial_next: BTreeMap<_, _> = source
         .coedges
         .iter()
-        .map(|coedge| (coedge.id.as_str(), &coedge.radial_next))
+        .filter(|coedge| removed.contains(coedge.id.as_str()))
+        .map(|coedge| (coedge.id.as_str().to_owned(), coedge.radial_next.clone()))
         .collect();
     written
         .coedges
         .retain(|coedge| !removed.contains(coedge.id.as_str()));
-    for coedge in &mut written.coedges {
-        let mut next = coedge.radial_next.clone();
-        for _ in 0..removed.len() {
-            if !removed.contains(next.as_str()) {
-                break;
-            }
-            next = radial_next[next.as_str()].clone();
-        }
-        coedge.radial_next = next;
-    }
+    crate::topology::close_radial_rings(&mut written.coedges, &radial_next);
 }
 
 /// Leaves out of `out` each carrier that only `removed` referenced, keeping

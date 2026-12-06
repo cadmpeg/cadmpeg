@@ -20,20 +20,12 @@ use crate::{
 /// and optional writing variant. The writing type resolves from the reading
 /// type's own module.
 const WRITING_DECLARATIONS: &[(&str, &str, &str, Option<&str>)] = &[
-    // `Feature` writes through `serialization::FeatureWriteWire` on both
-    // routes: the standalone `Serialize` impl builds one, and the model route
-    // builds a `Vec<FeatureWriteWire>` beside the `Vec<FeatureRowWire>` it
-    // reads.
+    // `PolylineCurve` writes through `PolylineCurveWriteWire` in its
+    // hand-written `Serialize`.
     (
-        "crates/cadmpeg-ir/src/features.rs",
-        "FeatureReadWire",
-        "serialization::FeatureWriteWire",
-        None,
-    ),
-    (
-        "crates/cadmpeg-ir/src/features.rs",
-        "FeatureRowWire",
-        "serialization::FeatureWriteWire",
+        "crates/cadmpeg-ir/src/geometry/sampled.rs",
+        "PolylineCurveWire",
+        "PolylineCurveWriteWire",
         None,
     ),
     // `CadIr` writes through `CadIrWriteWire` in its hand-written `Serialize`.
@@ -54,15 +46,9 @@ const WRITING_DECLARATIONS: &[(&str, &str, &str, Option<&str>)] = &[
     // Each of these is read by a hand-written `Deserialize` impl for the type
     // named beside it, which derives `Serialize` and writes the keys.
     (
-        "crates/cadmpeg-ir/src/features/holes.rs",
-        "HoleShapeWire",
-        "HoleShape",
-        None,
-    ),
-    (
-        "crates/cadmpeg-ir/src/features/replace_face.rs",
-        "ReplaceFaceOperandsWire",
-        "ReplaceFaceOperands",
+        "crates/cadmpeg-ir/src/geometry/sampled.rs",
+        "PolygonalSurfaceWire",
+        "PolygonalSurface",
         None,
     ),
     (
@@ -72,15 +58,9 @@ const WRITING_DECLARATIONS: &[(&str, &str, &str, Option<&str>)] = &[
         None,
     ),
     (
-        "crates/cadmpeg-ir/src/features/sweeps.rs",
-        "SweepCircularRegionWire",
-        "SweepCircularRegion",
-        None,
-    ),
-    (
-        "crates/cadmpeg-ir/src/features/tree.rs",
-        "TreeChildrenWire",
-        "TreeChildren",
+        "crates/cadmpeg-ir/src/pmi.rs",
+        "TextStyleWire",
+        "TextStyle",
         None,
     ),
     // `TSplineSubtransform` writes its `Inline` form by delegating to
@@ -126,24 +106,12 @@ impl From<Declaration> for WritingDeclaration {
 ///
 /// `WireMembers` serializes a map by hand: it writes `free_vertex` only for
 /// the `Vertex` variant, so the key is left out for every other state.
-///
-/// `SweepSection` serializes through a hand-written `SectionWire`: it writes
-/// `value` beside `kind: "unresolved"` only for a named section, so the
-/// `Unresolved` payload's key is left out for an unnamed one.
-pub(crate) const HAND_WRITTEN_KEYS: &[(&str, &str, &str, WriteSpelling)] = &[
-    (
-        "crates/cadmpeg-asm/src/brep/records.rs",
-        "WireMembersWire",
-        "free_vertex",
-        WriteSpelling::Omitted,
-    ),
-    (
-        "crates/cadmpeg-ir/src/features/sweeps.rs",
-        "SweepSection",
-        "<tuple field>",
-        WriteSpelling::Omitted,
-    ),
-];
+pub(crate) const HAND_WRITTEN_KEYS: &[(&str, &str, &str, WriteSpelling)] = &[(
+    "crates/cadmpeg-asm/src/brep/records.rs",
+    "WireMembersWire",
+    "free_vertex",
+    WriteSpelling::Omitted,
+)];
 
 /// Every declaration of the three wire crates, indexed for writer resolution
 /// by its module path: two modules' same-named types are two declarations.

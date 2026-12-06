@@ -16,23 +16,24 @@
 //! The pass measures each geometry again, at the tolerances it has widened,
 //! until a measure widens no tolerance: a widened vertex raises the allowance
 //! of the comparisons it ends. It measures the current geometry, then the
-//! resolved state of each evaluation with content: its base
+//! resolved state of each evaluation and process state with content: its base
 //! with its delta applied, as validation resolves it. A vertex that only a
 //! resolved state compares with a moved position states its widened tolerance
 //! in that state's delta: the delta's own record, or a copy of the base's
 //! record, annotated as the base's record is, that the delta then restates.
 //! Each state is measured after the states its chain of bases passes, with the
-//! tolerances they widen, and over the records connected through references
-//! with a record its delta changes: every other vertex is compared as in the
-//! base, where it was measured. A state whose base is the current state or
-//! empty, or whose base the pass did not measure until a measure widened
-//! nothing, is measured whole. A state whose chain of bases the pass does not
-//! resolve, or that it does not measure before a resource ceiling, keeps its
-//! stored tolerances, and the pass charges
+//! tolerances they widen, at the vertices of each edge whose comparisons read
+//! a record its delta changes, and at the vertices of the edges at each vertex
+//! a measure there widens: every other vertex is compared as in the base,
+//! where a measure widened nothing further. A state whose base is the current
+//! state or empty, or whose base the pass did not measure until a measure
+//! widened nothing, is measured whole. A state whose chain of bases the pass
+//! does not resolve, or that it does not measure before a resource ceiling,
+//! keeps its stored tolerances, and the pass charges
 //! `geometry.vertex-tolerance-unmeasured` naming it. A geometry that still
 //! widens after one measure more than it holds vertices keeps the tolerances
 //! widened so far, and the pass charges that loss naming it. A record inside a
-//! history body or a witness body has no annotation key of its own, so its
+//! witness body has no annotation key of its own, so its
 //! widened tolerance could not be marked derived; it keeps its stored
 //! tolerance, and validation reports its gaps.
 
@@ -54,10 +55,11 @@ use crate::provenance::Exactness;
 use crate::report::loss::LossNote;
 use crate::scalar::PositiveLength;
 use crate::topology::{IncreasingParameterInterval, Vertex};
-use crate::validate::design::resolved::visit::{visit_resolved_states, StateView};
+use crate::validate::design::resolved::visit::StateView;
 use crate::validate::geometry_consistency::{
     pcurve_image_comparisons, ComparedCarrier, CurveEndComparisons, VertexComparison,
 };
+use crate::validate::process::evaluations::visit_resolved_states;
 use crate::CadIr;
 
 /// A compared position farther from the vertex than this many times the
@@ -74,14 +76,14 @@ const CARRIER_REFINEMENTS: usize = 48;
 const SURFACE_PROJECTION_WORK: usize = 1_000_000;
 
 /// Widens the tolerance of each vertex of the current geometry of `ir`, and
-/// of each resolved state of its evaluations, that a
+/// of each resolved state of its evaluations and process states, that a
 /// compared position misses; marks each widened tolerance derived in
 /// `annotations`; and returns the `geometry.vertex-tolerance-widened` loss
 /// where it widens one. The pass measures in a session of its own under
 /// `policy`. Where it meets a resource ceiling of that session, it widens no
 /// tolerance of the geometry it has not measured and returns the
 /// `geometry.vertex-tolerance-unmeasured` loss. That loss names each
-/// evaluation with content whose resolved state the pass
+/// evaluation and process state with content whose resolved state the pass
 /// does not measure, and each geometry that [`settle`] leaves unsettled.
 pub(super) fn widen(
     ir: &mut CadIr,
@@ -91,11 +93,12 @@ pub(super) fn widen(
     widen_measuring(ir, annotations, policy, Measured::Region)
 }
 
-/// What the pass measures of the resolved state of an evaluation.
+/// What the pass measures of the resolved state of an evaluation or a
+/// process state.
 #[derive(Clone, Copy)]
 enum Measured {
-    /// The records connected with a record its delta changes, over a base
-    /// the pass measured.
+    /// The vertices whose comparisons its delta changes, over a base the
+    /// pass measured.
     Region,
     /// Every record, which widens as `Region` does.
     #[cfg(test)]
@@ -114,10 +117,11 @@ fn widen_measuring(
     let measured = DecodeContext::from_root_bytes_limit(&[], &arena, policy)
         .map_err(CodecError::from)
         .and_then(|(ctx, _)| {
-            let first = measure(&ctx, ir, &read)?;
+            let mut distances = CarrierDistances::default();
+            let first = measure(&ctx, ir, &read, &mut distances)?;
             let current = settle(ir.geometry.vertices.len(), first, |widened| {
                 raise(&mut ir.geometry, widened, &mut stored);
-                measure(&ctx, ir, &read)
+                measure(&ctx, ir, &read, &mut distances)
             })?;
             let mut states = StateWidening::new(&current.widened, measured);
             let stopped = visit_resolved_states(&ctx, ir, &mut |state| {
@@ -206,13 +210,13 @@ fn widen_measuring(
         };
         losses.push(DecodeLossCode::VertexToleranceUnmeasured.note(format!(
             "the decode wrapper's vertex tolerance pass stopped ({stopped}), so it widened no \
-             vertex tolerance of the resolved states of evaluations it had not \
+             vertex tolerance of the resolved states of evaluations and process states it had not \
              measured{named}"
         )));
     } else if !unresolved.is_empty() {
         losses.push(DecodeLossCode::VertexToleranceUnmeasured.note(format!(
             "the decode wrapper's vertex tolerance pass resolved no state of {} evaluation(s) \
-             with content, so it widened no vertex tolerance of them: {}",
+             and process state(s) with content, so it widened no vertex tolerance of them: {}",
             unresolved.len(),
             unresolved.join(", ")
         )));
@@ -228,7 +232,7 @@ fn widen_measuring(
     losses
 }
 
-/// The ids of the evaluations with content that are not
+/// The ids of the evaluations and process states with content that are not
 /// `measured`, sorted.
 fn unresolved(ir: &CadIr, measured: impl Fn(&str) -> bool) -> Vec<String> {
     let mut unresolved: Vec<String> = ir
@@ -237,6 +241,13 @@ fn unresolved(ir: &CadIr, measured: impl Fn(&str) -> bool) -> Vec<String> {
         .iter()
         .filter(|evaluation| evaluation.content.is_some())
         .map(|evaluation| evaluation.id.as_str())
+        .chain(
+            ir.process
+                .states
+                .iter()
+                .filter(|state| state.content.is_some())
+                .map(|state| state.id.as_str()),
+        )
         .filter(|id| !measured(id))
         .map(str::to_owned)
         .collect();
@@ -245,9 +256,10 @@ fn unresolved(ir: &CadIr, measured: impl Fn(&str) -> bool) -> Vec<String> {
     unresolved
 }
 
-/// A vertex tolerance widened in the resolved state of an evaluation.
+/// A vertex tolerance widened in the resolved state of an evaluation or a
+/// process state, which that state's delta states.
 struct DeltaWidening {
-    /// The id of the evaluation.
+    /// The id of the evaluation or process state.
     holder: String,
     /// The vertex as the resolved state holds it, with its widened tolerance.
     vertex: Vertex,
@@ -263,13 +275,13 @@ struct StateWidening<'w> {
     /// The tolerances widened in the current geometry.
     current: &'w BTreeMap<String, f64>,
     measured: Measured,
-    /// For each vertex, each evaluation that widens it,
+    /// For each vertex, each evaluation or process state that widens it,
     /// with the tolerance it states there.
     by_state: HashMap<String, Vec<(String, PositiveLength)>>,
-    /// The evaluations whose resolved state the pass
+    /// The evaluations and process states whose resolved state the pass
     /// measured until a measure widened nothing.
     measured_states: HashSet<String>,
-    /// The evaluations whose resolved state still widened
+    /// The evaluations and process states whose resolved state still widened
     /// at the bound of [`settle`].
     unsettled: BTreeSet<String>,
     widened: Vec<DeltaWidening>,
@@ -324,45 +336,36 @@ impl<'w> StateWidening<'w> {
         read: &dyn Fn(&str) -> bool,
         state: &StateView<'_, '_>,
     ) -> Result<(), ResourceLimit> {
-        let base = state
-            .bases()
-            .next()
-            .filter(|base| self.measured_states.contains(*base));
-        let mut topology = match (self.measured, base) {
-            (Measured::Region, Some(_)) => state.region(ctx)?,
-            _ => state.whole(),
-        };
-        if topology.vertices.is_empty() {
-            self.measured_states.insert(state.holder.to_owned());
-            return Ok(());
-        }
-        for vertex in &mut topology.vertices {
-            let source = state.source(vertex.id.as_str());
-            if let Some(tolerance) = self.widened_below(state, vertex.id.as_str(), source) {
-                vertex.tolerance = Some(tolerance);
-            }
-        }
         let key = |id: &str| match state.source(id) {
             Some(holder) => format!("{holder} {id}"),
             None => id.to_owned(),
         };
         let read = |id: &str| read(&key(id));
-        let mut alone = CadIr::empty();
-        alone.fragment = ir.fragment;
-        alone.tolerances = ir.tolerances;
-        alone.geometry = topology;
-        let mut stored = HashMap::new();
-        let first = measure(ctx, &alone, &read)?;
-        let settled = settle(alone.geometry.vertices.len(), first, |widened| {
-            raise(&mut alone.geometry, widened, &mut stored);
-            measure(ctx, &alone, &read)
-        })?;
+        let base = state
+            .bases()
+            .next()
+            .filter(|base| self.measured_states.contains(*base));
+        let changed = match (self.measured, base) {
+            (Measured::Region, Some(_)) => state.changed_vertices(ctx)?,
+            _ => None,
+        };
+        let measured = match changed {
+            Some(vertices) => self.measure_changed(ctx, ir, &read, state, vertices)?,
+            None => None,
+        };
+        let Some((geometry, settled, stored)) = (match measured {
+            Some(measured) => Some(measured),
+            None => self.measure_whole(ctx, ir, &read, state)?,
+        }) else {
+            self.measured_states.insert(state.holder.to_owned());
+            return Ok(());
+        };
         if settled.settled {
             self.measured_states.insert(state.holder.to_owned());
         } else {
             self.unsettled.insert(state.holder.to_owned());
         }
-        for vertex in alone.geometry.vertices {
+        for vertex in geometry.vertices {
             let Some(tolerance) = settled
                 .widened
                 .get(vertex.id.as_str())
@@ -393,7 +396,105 @@ impl<'w> StateWidening<'w> {
         }
         Ok(())
     }
+
+    /// Measures every record of the state; `None` where it holds no vertex.
+    fn measure_whole(
+        &self,
+        ctx: &DecodeContext<'_>,
+        ir: &CadIr,
+        read: &dyn Fn(&str) -> bool,
+        state: &StateView<'_, '_>,
+    ) -> Result<Option<StateMeasure>, ResourceLimit> {
+        let mut alone = self.alone(ir, state, state.whole());
+        if alone.geometry.vertices.is_empty() {
+            return Ok(None);
+        }
+        let mut stored = HashMap::new();
+        let mut distances = CarrierDistances::default();
+        let first = measure(ctx, &alone, read, &mut distances)?;
+        let settled = settle(alone.geometry.vertices.len(), first, |widened| {
+            raise(&mut alone.geometry, widened, &mut stored);
+            measure(ctx, &alone, read, &mut distances)
+        })?;
+        Ok(Some((alone.geometry, settled, stored)))
+    }
+
+    /// Measures the comparisons ending at `vertices`, the vertices whose
+    /// comparisons the state's delta changes, and adds the vertices of the
+    /// edges at each vertex a measure widens: the allowances of their
+    /// comparisons rise with it. Every other vertex is compared as in the
+    /// base, where a measure widened nothing further, and widens nothing.
+    /// `None` where the references of a record cannot be read.
+    fn measure_changed<'a>(
+        &self,
+        ctx: &DecodeContext<'_>,
+        ir: &CadIr,
+        read: &dyn Fn(&str) -> bool,
+        state: &StateView<'_, 'a>,
+        mut vertices: BTreeSet<&'a str>,
+    ) -> Result<Option<StateMeasure>, ResourceLimit> {
+        let mut stored = HashMap::new();
+        if vertices.is_empty() {
+            let settled = Settled {
+                widened: BTreeMap::new(),
+                settled: true,
+            };
+            return Ok(Some((Topology::default(), settled, stored)));
+        }
+        let mut geometry = Topology::default();
+        let mut measure_at = |vertices: &BTreeSet<&'a str>,
+                              widened: &BTreeMap<String, f64>|
+         -> Result<Option<BTreeMap<String, f64>>, ResourceLimit> {
+            let Some(topology) = state.compared(ctx, vertices)? else {
+                return Ok(None);
+            };
+            let mut alone = self.alone(ir, state, topology);
+            raise(&mut alone.geometry, widened, &mut stored);
+            let mut measured = measure(ctx, &alone, read, &mut CarrierDistances::default())?;
+            measured.retain(|vertex, _| vertices.contains(vertex.as_str()));
+            geometry = alone.geometry;
+            Ok(Some(measured))
+        };
+        let Some(first) = measure_at(&vertices, &BTreeMap::new())? else {
+            return Ok(None);
+        };
+        let mut unreadable = false;
+        let settled = settle(state.vertex_count(), first, |widened| {
+            for vertex in widened.keys() {
+                let Some(adjacent) = state.adjacent_vertices(ctx, vertex)? else {
+                    unreadable = true;
+                    return Ok(BTreeMap::new());
+                };
+                vertices.extend(adjacent);
+            }
+            let measured = measure_at(&vertices, widened)?;
+            unreadable = measured.is_none();
+            Ok(measured.unwrap_or_default())
+        })?;
+        Ok((!unreadable).then_some((geometry, settled, stored)))
+    }
+
+    /// `topology` as the geometry of a document of its own, each vertex at
+    /// the tolerance the states below `state` widen.
+    fn alone(&self, ir: &CadIr, state: &StateView<'_, '_>, mut topology: Topology) -> CadIr {
+        for vertex in &mut topology.vertices {
+            let source = state.source(vertex.id.as_str());
+            if let Some(tolerance) = self.widened_below(state, vertex.id.as_str(), source) {
+                vertex.tolerance = Some(tolerance);
+            }
+        }
+        let mut alone = CadIr::empty();
+        alone.fragment = ir.fragment;
+        alone.tolerances = ir.tolerances;
+        alone.geometry = topology;
+        alone
+    }
 }
+
+/// A measured resolved state: its measured geometry at the widened
+/// tolerances, what settling stated, and the tolerance each raised vertex
+/// held before.
+type StateMeasure = (Topology, Settled, HashMap<String, Option<PositiveLength>>);
 
 /// The tolerances that measuring one geometry until a measure widens none
 /// states.
@@ -467,20 +568,29 @@ fn raise(
     }
 }
 
-/// States `vertex` in the delta of the evaluation `holder`:
+/// States `vertex` in the delta of the evaluation or process state `holder`:
 /// replaces the delta's record of its id, or adds it in id order. Returns the
 /// vertex's annotation key in that delta and whether the delta gained the
-/// record; `None` where no evaluation of that id has
+/// record; `None` where no evaluation or process state of that id has
 /// content.
 fn write_into_delta(ir: &mut CadIr, holder: &str, vertex: Vertex) -> Option<(AnnotationKey, bool)> {
-    let at = ir
+    let (key, delta) = if let Ok(at) = ir
         .design
         .evaluations
         .binary_search_by(|evaluation| evaluation.id.as_str().cmp(holder))
-        .ok()?;
-    let evaluation = &mut ir.design.evaluations[at];
-    let key = AnnotationKey::in_delta(&evaluation.id, &vertex.id);
-    let delta = &mut evaluation.content.as_mut()?.delta;
+    {
+        let evaluation = &mut ir.design.evaluations[at];
+        let key = AnnotationKey::in_delta(&evaluation.id, &vertex.id);
+        (key, &mut evaluation.content.as_mut()?.delta)
+    } else {
+        let states = &mut ir.process.states;
+        let at = states
+            .binary_search_by(|state| state.id.as_str().cmp(holder))
+            .ok()?;
+        let state = &mut states[at];
+        let key = AnnotationKey::in_delta(&state.id, &vertex.id);
+        (key, &mut state.content.as_mut()?.delta)
+    };
     let vertices = &mut delta.records.vertices;
     let inserted =
         match vertices.binary_search_by(|stated| stated.id.as_str().cmp(vertex.id.as_str())) {
@@ -510,13 +620,36 @@ fn computed(annotations: &Annotations, id: &str) -> bool {
     })
 }
 
+/// The distance of each vertex from each carrier it was measured from, by
+/// vertex id and the carrier's address. A pass raises the tolerances of one
+/// document between its measures and moves no vertex and no carrier, so a
+/// distance holds for each measure of the document.
+#[derive(Default)]
+struct CarrierDistances(HashMap<String, Vec<(CarrierAddress, Option<f64>)>>);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CarrierAddress {
+    Curve(usize),
+    Surface(usize),
+}
+
+impl From<ComparedCarrier<'_>> for CarrierAddress {
+    fn from(carrier: ComparedCarrier<'_>) -> Self {
+        match carrier {
+            ComparedCarrier::Curve(curve) => Self::Curve(std::ptr::from_ref(curve).addr()),
+            ComparedCarrier::Surface(surface) => Self::Surface(std::ptr::from_ref(surface).addr()),
+        }
+    }
+}
+
 /// The tolerance each vertex of `ir`'s geometry states after one measure,
 /// for the vertices it widens, measuring only between the records `read`
-/// admits.
+/// admits. `distances` holds the distances of earlier measures of `ir`.
 fn measure(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
     read: &dyn Fn(&str) -> bool,
+    distances: &mut CarrierDistances,
 ) -> Result<BTreeMap<String, f64>, ResourceLimit> {
     let index = ModelIndex::new_model_only(ir);
     // Each vertex read from the source, with its position.
@@ -566,10 +699,21 @@ fn measure(
         let Some(&position) = vertices.get(vertex) else {
             continue;
         };
+        let known = distances.0.entry(vertex.to_owned()).or_default();
         for &(distance, carrier) in &misses {
-            let carrier = match carrier {
-                ComparedCarrier::Curve(curve) => curve_distance(ctx, curve, position)?,
-                ComparedCarrier::Surface(surface) => surface_distance(ctx, surface, position)?,
+            let address = CarrierAddress::from(carrier);
+            let carrier = match known.iter().find(|(seen, _)| *seen == address) {
+                Some(&(_, measure)) => measure,
+                None => {
+                    let measure = match carrier {
+                        ComparedCarrier::Curve(curve) => curve_distance(ctx, curve, position)?,
+                        ComparedCarrier::Surface(surface) => {
+                            surface_distance(ctx, surface, position)?
+                        }
+                    };
+                    known.push((address, measure));
+                    measure
+                }
             };
             if carrier.is_none_or(|carrier| distance > CARRIER_DISTANCE_FACTOR * carrier) {
                 continue 'vertices;

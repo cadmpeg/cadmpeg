@@ -94,7 +94,7 @@ impl DecodeLossCode {
                 class: ArenaClass::Model,
             } => LossTaxonomy::GeometryNotTransferred,
             Self::DepthNotDelivered {
-                class: ArenaClass::Design,
+                class: ArenaClass::Design | ArenaClass::Process,
             } => LossTaxonomy::ParametricRecordOmitted,
             Self::IdRepeated
             | Self::NormalizeIncomplete

@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use super::construction::{kinds, Construction};
 use super::dimension::Dimension;
 use super::names::CodecName;
+use super::names::NativeName;
 use super::ops::assembly::{
     AssemblyContext, ComponentPattern, MirrorComponents, Place, PlaceSet, RigidGroup,
 };
@@ -34,11 +35,11 @@ use super::ops::surface::{
 use super::ops::swept::{Extrude, HelicalSweep, Loft, Primitive, Revolve, Rib, Sweep};
 use super::options::NativeOptions;
 use super::selection::{DefinitionRef, SetSelection};
-use crate::features::FeatureId;
-use crate::ids::{BodyId, ProductDefinitionId};
+use crate::design::ids::FeatureId;
+use crate::design::ids::SpreadsheetId;
+use crate::design::ids::{SketchId, SpatialSketchId};
+use crate::ids::{BodyId, Identity, ProductDefinitionId};
 use crate::scalar::{PositiveLength, PositiveReal};
-use crate::sketches::{SketchId, SpatialSketchId};
-use crate::spreadsheets::SpreadsheetId;
 use crate::tessellation::TessellationId;
 use crate::transform::Transform;
 
@@ -46,6 +47,7 @@ use crate::transform::Transform;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Feature {
     /// The feature's identity.
     pub id: FeatureId,
@@ -83,13 +85,45 @@ pub struct Feature {
         deserialize_with = "deserialize_component"
     )]
     pub component: Option<ProductDefinitionId>,
+    /// The feature in another scope that defines this one. `None` means the
+    /// source states no such feature.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_driven_by"
+    )]
+    pub driven_by: Option<Driver>,
+    /// The source states operation operands that this feature does not state.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_unstated"
+    )]
+    pub unstated: Option<crate::topology::Unstated>,
     /// The feature's native record.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_native_ref"
     )]
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
+}
+
+/// The feature that defines a feature generated in another scope.
+#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(
+    tag = "kind",
+    content = "value",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+#[derive(cadmpeg_derive::OneZero)]
+pub enum Driver {
+    /// A feature of this document.
+    Feature(FeatureId),
+    /// A feature this document does not state, by the source's name.
+    Native(NativeName),
 }
 
 /// A feature's one operation, the assembly context it runs in, and the
@@ -98,6 +132,7 @@ pub struct Feature {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct FeatureDefinition {
     /// The operation.
     pub operation: FeatureOperation,
@@ -134,6 +169,7 @@ pub struct FeatureDefinition {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum FuzzyTolerance {
     /// The modeling kernel's default tolerance.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -155,6 +191,7 @@ pub enum FuzzyTolerance {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum FeatureOperation {
     /// A planar sketch: names the sketch record the feature owns.
     Sketch(SketchId),
@@ -258,6 +295,10 @@ pub enum FeatureOperation {
     ComponentPattern(Box<ComponentPattern>),
     /// Components mirrored across a plane (§6.7).
     MirrorComponents(Box<MirrorComponents>),
+    /// A design feature whose removed volume is the volume a manufacturing
+    /// operation machines.
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
+    MaterialRemoval,
     /// A feature defined by stored geometry.
     Stored {
         /// The bodies the feature contributes, whose records are in the state
@@ -273,11 +314,26 @@ pub enum FeatureOperation {
         tessellations: Vec<TessellationId>,
         /// Where the geometry came from.
         origin: StoredOrigin,
+        /// Options of the feature whose meaning or typed home is not
+        /// established.
+        #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
+        native_options: NativeOptions,
+        /// Options of the feature that have no design meaning.
+        #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
+        source_settings: NativeOptions,
     },
-    /// An operation known without its operands.
+    /// An operation whose kind is known and whose typed form the decoder
+    /// could not build.
     Unresolved {
         /// The operation's family.
         family: OperationFamily,
+        /// Options read of the operation whose meaning or typed home is not
+        /// established.
+        #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
+        native_options: NativeOptions,
+        /// Options read of the operation that have no design meaning.
+        #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
+        source_settings: NativeOptions,
     },
     /// An operation whose meaning is not established.
     Native {
@@ -293,6 +349,16 @@ pub enum FeatureOperation {
 }
 
 impl FeatureOperation {
+    /// An operation of which only the family is known.
+    #[must_use]
+    pub const fn unresolved(family: OperationFamily) -> Self {
+        Self::Unresolved {
+            family,
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+        }
+    }
+
     /// Whether the operation's kind cannot change a state (§5.4): a sketch,
     /// a sheet, a datum, a pattern whose instances are features of their
     /// own, a template instance, a decal, a mesh section, and an
@@ -314,7 +380,7 @@ impl FeatureOperation {
                 )
             }
             Self::Mesh(mesh) => matches!(mesh.kind, super::ops::surface::MeshKind::Section { .. }),
-            Self::Unresolved { family } => matches!(
+            Self::Unresolved { family, .. } => matches!(
                 family,
                 OperationFamily::Sketch
                     | OperationFamily::SpatialSketch
@@ -348,7 +414,8 @@ impl FeatureOperation {
                         | OperationFamily::Joint
                         | OperationFamily::RigidGroup
                         | OperationFamily::ComponentPattern
-                        | OperationFamily::MirrorComponents
+                        | OperationFamily::MirrorComponents,
+                    ..
                 }
         )
     }
@@ -357,7 +424,7 @@ impl FeatureOperation {
     /// the operation's `kind`. `Unresolved` states its own family; `Native`
     /// and `Stored` have none.
     pub(crate) fn family(&self) -> Option<OperationFamily> {
-        if let Self::Unresolved { family } = self {
+        if let Self::Unresolved { family, .. } = self {
             return Some(*family);
         }
         let wire = crate::hash::finite_json::to_json_value(self).ok()?;
@@ -369,6 +436,7 @@ impl FeatureOperation {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum StoredOrigin {
     /// Geometry the source holds as the feature's own content, with no record
     /// of where it came from.
@@ -386,6 +454,7 @@ pub enum StoredOrigin {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Link {
     /// The linked entities. Its picks' contexts state the source definition,
     /// the assembly the link runs through, and the configuration each level
@@ -439,13 +508,14 @@ pub struct Link {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_native_ref"
     )]
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
 }
 
 /// The source's record of a link's associativity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum LinkState {
     /// The copy matches its source.
     Current,
@@ -462,6 +532,7 @@ pub enum LinkState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum OperationFamily {
     /// A planar sketch.
     Sketch,
@@ -565,6 +636,8 @@ pub enum OperationFamily {
     ComponentPattern,
     /// A mirror of components.
     MirrorComponents,
+    /// A material removal.
+    MaterialRemoval,
 }
 
 cadmpeg_core::named_optional_field!(deserialize_assembly<T>, T, "assembly");
@@ -572,6 +645,7 @@ cadmpeg_core::named_optional_field!(deserialize_associative<T>, T, "associative"
 cadmpeg_core::named_optional_field!(deserialize_bodies<T>, T, "bodies");
 cadmpeg_core::named_optional_field!(deserialize_component<T>, T, "component");
 cadmpeg_core::named_optional_field!(deserialize_document<T>, T, "document");
+cadmpeg_core::named_optional_field!(deserialize_driven_by<T>, T, "driven_by");
 cadmpeg_core::named_optional_field!(deserialize_fuzzy_tolerance<T>, T, "fuzzy_tolerance");
 cadmpeg_core::named_optional_field!(deserialize_name<T>, T, "name");
 cadmpeg_core::named_optional_field!(deserialize_native_ref<T>, T, "native_ref");
@@ -582,3 +656,4 @@ cadmpeg_core::named_optional_field!(deserialize_source<T>, T, "source");
 cadmpeg_core::named_optional_field!(deserialize_state<T>, T, "state");
 cadmpeg_core::named_optional_field!(deserialize_suppressed<T>, T, "suppressed");
 cadmpeg_core::named_optional_field!(deserialize_transform<T>, T, "transform");
+cadmpeg_core::named_optional_field!(deserialize_unstated<T>, T, "unstated");

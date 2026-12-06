@@ -7,9 +7,9 @@ use crate::validate::design::fixture::{assert_finding, design_findings, document
 
 fn designation(form_variance: &str, zone: FitZone) -> LimitsAndFits {
     LimitsAndFits {
-        form_variance: form_variance.to_owned(),
+        form_variance: cadmpeg_core::text::NonBlankString::new(form_variance).unwrap(),
         zone,
-        grade: "7".to_owned(),
+        grade: cadmpeg_core::text::NonBlankString::new("7").unwrap(),
         source: None,
     }
 }

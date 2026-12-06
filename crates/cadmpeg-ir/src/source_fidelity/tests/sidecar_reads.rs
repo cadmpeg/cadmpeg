@@ -133,7 +133,13 @@ fn fidelity_rejects_unknown_variants_and_preserves_open_maps() {
     ] {
         let mut changed = wire.clone();
         *changed.pointer_mut(&pointer).unwrap() = value;
-        assert!(DecodeSidecar::read(&changed.to_string()).is_err());
+        let (read, notes) = DecodeSidecar::read(&changed.to_string()).unwrap();
+        assert!(read.fidelity.is_none());
+        assert!(read.to_canonical_json().is_err());
+        assert_eq!(
+            notes[0].code,
+            crate::source_fidelity::sidecar_fidelity_unread_kind()
+        );
     }
     for note in [
         json!({"kind":"future"}),
@@ -141,6 +147,11 @@ fn fidelity_rejects_unknown_variants_and_preserves_open_maps() {
     ] {
         let mut changed = wire.clone();
         changed["fidelity"]["annotations"]["exactness"][record] = note;
-        assert!(DecodeSidecar::read(&changed.to_string()).is_err());
+        let (read, notes) = DecodeSidecar::read(&changed.to_string()).unwrap();
+        assert!(read.fidelity.is_none());
+        assert_eq!(
+            notes[0].code,
+            crate::source_fidelity::sidecar_fidelity_unread_kind()
+        );
     }
 }

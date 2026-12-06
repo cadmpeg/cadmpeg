@@ -16,7 +16,6 @@ fn coedge() -> Coedge {
         sense: Sense::Forward,
         pcurves: Vec::new(),
         use_curve: None,
-        native_ref: None,
     }
 }
 

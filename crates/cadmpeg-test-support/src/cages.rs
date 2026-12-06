@@ -42,7 +42,6 @@ pub fn push_cage(ir: &mut CadIr, codec: &str, cage: cadmpeg_ir::subd::SubdCage) 
             scheme: cadmpeg_ir::SubdScheme::CatmullClark,
             source_object: None,
             cage,
-            native_ref: None,
         },
         body.clone(),
         RegionId::mint(id("region")).expect("identity grammar"),

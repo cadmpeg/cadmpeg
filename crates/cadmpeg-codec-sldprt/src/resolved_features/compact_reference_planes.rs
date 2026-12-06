@@ -20,7 +20,7 @@ pub(crate) struct CompactReferencePlaneIndex {
     declared: Vec<(usize, u32)>,
     components: Vec<(usize, u32)>,
     component_frames: Vec<(usize, PlaneFrame)>,
-    principal_components: Vec<(usize, cadmpeg_ir::features::PrincipalPlane)>,
+    principal_components: Vec<(usize, crate::classification::PrincipalPlane)>,
 }
 
 /// Where a profile's plane reference source came from (`profile_source`).
@@ -93,7 +93,7 @@ impl CompactReferencePlaneIndex {
         &self,
         start: usize,
         end: usize,
-    ) -> Option<cadmpeg_ir::features::PrincipalPlane> {
+    ) -> Option<crate::classification::PrincipalPlane> {
         let custom = records_in_range(
             &self.component_frames,
             start,
@@ -328,7 +328,7 @@ fn unique_indexed_value<T: Copy + PartialEq>(records: &[(usize, T)]) -> Option<T
 
 fn compact_principal_reference_plane_record(
     bytes: &[u8],
-) -> Option<cadmpeg_ir::features::PrincipalPlane> {
+) -> Option<crate::classification::PrincipalPlane> {
     let source = View::u32_le_at(bytes, principal_component::SOURCE)?;
     let selector = View::u32_le_at(bytes, principal_component::SELECTOR)?;
     if source == 0
@@ -349,9 +349,9 @@ fn compact_principal_reference_plane_record(
     // feature number, which differs between parts, or the time stamp of the
     // padded form (`sldprt.md` §2).
     let plane = if selector == 2 {
-        cadmpeg_ir::features::PrincipalPlane::Top
+        crate::classification::PrincipalPlane::Top
     } else {
-        cadmpeg_ir::features::PrincipalPlane::Right
+        crate::classification::PrincipalPlane::Right
     };
     let (origin, normal, u_axis) = principal_sketch_frame(plane);
     let v_axis = normal.cross(u_axis);
@@ -504,9 +504,9 @@ fn front_lane_fallback_frame() -> PlaneFrame {
 /// (`sldprt.md` §2): the Top frame is the frame its principal-plane component
 /// record stores.
 pub(crate) fn principal_sketch_frame(
-    plane: cadmpeg_ir::features::PrincipalPlane,
+    plane: crate::classification::PrincipalPlane,
 ) -> (Point3, Vector3, Vector3) {
-    use cadmpeg_ir::features::PrincipalPlane;
+    use crate::classification::PrincipalPlane;
     match plane {
         PrincipalPlane::Front => (
             Point3::new(0.0, 0.0, 0.0),
@@ -535,7 +535,7 @@ pub(crate) enum PlaneBinding {
     Stored,
     /// A principal-plane component record of the profile's own object names
     /// the plane (`sldprt.md` §2).
-    Principal(cadmpeg_ir::features::PrincipalPlane),
+    Principal(crate::classification::PrincipalPlane),
     /// The frame is the principal Top plane that the profile's feature-input
     /// plane reference names.
     TopReference,
@@ -555,7 +555,7 @@ pub(crate) enum PlaneBinding {
 
 impl PlaneBinding {
     /// The principal plane whose own component record gave the frame.
-    pub(crate) fn principal(self) -> Option<cadmpeg_ir::features::PrincipalPlane> {
+    pub(crate) fn principal(self) -> Option<crate::classification::PrincipalPlane> {
         match self {
             Self::Principal(plane) => Some(plane),
             _ => None,
@@ -567,7 +567,7 @@ impl PlaneBinding {
 /// [`PlaneBinding::Stored`], recorded where its frame was chosen.
 #[derive(Debug, Default)]
 pub(crate) struct PlaneBindings(
-    std::collections::HashMap<cadmpeg_ir::sketches::SketchId, PlaneBinding>,
+    std::collections::HashMap<cadmpeg_ir::design::ids::SketchId, PlaneBinding>,
 );
 
 /// Named sketches grouped by the principal plane they lie on.
@@ -578,12 +578,12 @@ impl PlaneGroups {
     fn push(&mut self, placement: PlaneFrame, name: &str) {
         let plane = [
             (
-                cadmpeg_ir::features::PrincipalPlane::Front,
+                crate::classification::PrincipalPlane::Front,
                 "the Front plane",
             ),
-            (cadmpeg_ir::features::PrincipalPlane::Top, "the Top plane"),
+            (crate::classification::PrincipalPlane::Top, "the Top plane"),
             (
-                cadmpeg_ir::features::PrincipalPlane::Right,
+                crate::classification::PrincipalPlane::Right,
                 "the Right plane",
             ),
         ]
@@ -619,10 +619,10 @@ impl std::fmt::Display for PlaneGroups {
 impl PlaneBindings {
     pub(super) fn record(
         &mut self,
-        sketch: &cadmpeg_ir::sketches::SketchId,
+        sketch: &cadmpeg_ir::design::ids::SketchId,
         binding: PlaneBinding,
     ) {
-        if matches!(binding, PlaneBinding::Stored | PlaneBinding::Principal(_)) {
+        if binding == PlaneBinding::Stored {
             self.0.remove(sketch);
         } else {
             self.0.insert(sketch.clone(), binding);
@@ -633,13 +633,22 @@ impl PlaneBindings {
         self.0.extend(other.0);
     }
 
+    /// The principal plane that the component record of `sketch`'s own profile
+    /// names.
+    pub(crate) fn principal(
+        &self,
+        sketch: &cadmpeg_ir::design::ids::SketchId,
+    ) -> Option<crate::classification::PrincipalPlane> {
+        self.0.get(sketch)?.principal()
+    }
+
     /// The loss naming the recorded sketches by the route that gave each its
     /// plane. Which plane these sketches lie on is open item DI-73.
     pub(crate) fn note(
         &self,
-        sketches: &[cadmpeg_ir::sketches::Sketch],
+        sketches: &[crate::design_read::sketches::Sketch],
     ) -> Option<cadmpeg_ir::report::loss::LossNote> {
-        let top = principal_sketch_frame(cadmpeg_ir::features::PrincipalPlane::Top);
+        let top = principal_sketch_frame(crate::classification::PrincipalPlane::Top);
         let mut top_reference = crate::loss::NamedCount::default();
         let mut borrowed = PlaneGroups::default();
         let mut borrowed_over_own = PlaneGroups::default();

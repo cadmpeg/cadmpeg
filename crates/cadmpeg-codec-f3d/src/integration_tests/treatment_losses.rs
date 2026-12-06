@@ -1,17 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::design::feature_project::{
-    project_parameter_design_with_edge_identities, ProjectInputs,
-};
+use crate::design::edge_resolve::group_edges::{self, GroupEdges};
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::edge_identity::DesignEdgeOperand;
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::features::selections::EdgeSelection;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 
 #[test]
-fn edge_resolve_deleted_set_assumption_reaches_projection_losses() {
+fn edge_resolve_deleted_set_assumption_reaches_decode_losses() {
     let scope: DesignParameterScope = json::from_value(cadmpeg_core::json!({
         "id": "f3d:test/Design/BulkStream.dat:scope", "byte_offset": 0, "class_tag": "300",
         "record_index": 1, "frame_length": 200, "kind": "Fillet", "kind_offset": 32,
@@ -72,40 +68,47 @@ fn edge_resolve_deleted_set_assumption_reaches_projection_losses() {
     for (resolved, expected_notes) in [(None, 1), (Some(99), 0), (Some(10), 0)] {
         let mut operands = operands.clone();
         operands[0].resolved_edge_slot = resolved;
-        let projected = crate::test_support::with_decode_context(|ctx| {
-            let scopes = std::slice::from_ref(&scope);
-            let timelines = crate::design::test_support::synthetic_feature_timelines(scopes);
-            project_parameter_design_with_edge_identities(
+        let mut losses = Vec::new();
+        let resolved_groups = crate::test_support::with_decode_context(|ctx| {
+            group_edges::resolve(
                 ctx,
-                &ProjectInputs {
-                    scopes,
-                    timelines: &timelines,
-                    construction_groups: std::slice::from_ref(&group),
-                    edge_operands: &operands,
-                    ..Default::default()
+                group_edges::Sources {
+                    scopes: std::slice::from_ref(&scope),
+                    groups: std::slice::from_ref(&group),
+                    radius_groups: &[],
+                    operands: &operands,
+                    identities: &[],
+                    vertices: &[],
+                    owners: &[],
+                    parameters: &[],
+                    boundaries: &[],
                 },
+                &[],
+                &mut losses,
             )
         })
-        .unwrap();
-        let FeatureDefinition::Operation(FeatureOperation::Fillet { groups }) =
-            projected.features[0].evaluation.definition()
+        .unwrap()
+        .into_groups();
+        let Some(GroupEdges::State {
+            state_id,
+            slots,
+            unresolved,
+            ..
+        }) = resolved_groups.get(&group.id)
         else {
-            panic!("fixed Fillet projection");
+            panic!("the group states its historical edges");
         };
+        assert_eq!(*state_id, 7);
         if resolved == Some(99) {
-            assert!(
-                matches!(&groups[0].edges, EdgeSelection::HistoricalPartial { edges, unresolved, .. }
-                if edges.len() == 1 && edges[0].as_str().ends_with(":99")
-                    && unresolved.len() == 1 && unresolved[0] == operands[1].id)
-            );
+            assert_eq!(slots, &[99]);
+            assert_eq!(unresolved, &[operands[1].id.clone()]);
         } else {
-            assert!(
-                matches!(&groups[0].edges, EdgeSelection::Historical { edges, .. } if edges.len() == 2)
-            );
+            assert_eq!(slots, &[10, 11]);
+            assert!(unresolved.is_empty());
         }
-        assert_eq!(projected.projection_losses.len(), expected_notes);
+        assert_eq!(losses.len(), expected_notes);
         if expected_notes == 1 {
-            assert_eq!(projected.projection_losses[0],
+            assert_eq!(losses[0],
                 crate::loss::F3dLossCode::HistoricalEdgeSelectionDeletedSetAssumed.note(
                     "Group f3d:test/Design/BulkStream.dat:group-2 is read with the assumption that the treated edge set equals the transition-deleted set."
                 ));

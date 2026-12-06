@@ -13,7 +13,7 @@ use super::config::FIRST_BODY_ID;
 pub(in crate::writer) struct Extrusion {
     /// The feature's name.
     pub(in crate::writer) name: String,
-    /// The feature's object identifier: the history summary's source id.
+    /// The feature's object identifier.
     pub(in crate::writer) feature_id: u32,
     /// The object identifier of the sketch it extrudes, an earlier feature.
     pub(in crate::writer) sketch_id: u32,
@@ -50,7 +50,7 @@ const BLOCK76_HEAD: [u8; 8] = [0x00, 0x00, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00];
 const FAVOURITE_RUN_BEFORE_BLOCK: usize = 50;
 
 /// The parameter name of an extrusion's depth.
-const DEPTH_NAME: &str = "D1";
+pub(super) const DEPTH_NAME: &str = "D1";
 
 /// Writes `extrusion` as a top-level object. `profile` is the map index of
 /// the `moProfileFeature_c` it extrudes, `atom` that of the part's

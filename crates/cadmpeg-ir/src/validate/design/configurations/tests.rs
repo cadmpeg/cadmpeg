@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::design::configuration::{
     ArrangementKind, DefinitionOverride, FeatureStateOverride, OccurrenceOverride,
@@ -117,7 +117,7 @@ fn part_number_rules_need_what_they_read() {
     );
     assert_finding(
         &ir,
-        "neither the definition nor the override states a `Title`",
+        "neither the definition nor the override states a `title`",
     );
 }
 
@@ -169,9 +169,9 @@ fn parameter_tolerances_need_a_quantity() {
     let mut angle = parameter("angle", ValueKind::Quantity(Quantity::ANGLE));
     angle.tolerance = Some(Tolerance::Fit {
         fit: LimitsAndFits {
-            form_variance: "H".to_owned(),
+            form_variance: cadmpeg_core::text::NonBlankString::new("H").unwrap(),
             zone: crate::pmi::FitZone::Hole,
-            grade: "7".to_owned(),
+            grade: cadmpeg_core::text::NonBlankString::new("7").unwrap(),
             source: Some(crate::pmi::FitStandard::Iso286),
         },
         mate: None,
@@ -245,6 +245,37 @@ fn fusion() -> CadIr {
     ir.design.features[1].component = Some(id("definition", "bracket"));
     override_definition(&mut ir, "bracket");
     ir
+}
+
+#[test]
+fn a_definition_override_may_state_only_bom_properties() {
+    let mut ir = fusion();
+    place(&mut ir, "part", "bracket", "bracket");
+    let bracket = id("definition", "bracket");
+    {
+        let stated = ir.design.configurations[0]
+            .overrides
+            .definitions
+            .get_mut(&bracket)
+            .unwrap();
+        *stated = DefinitionOverride::default();
+    }
+    assert_finding(&ir, "definition override of");
+    {
+        let stated = ir.design.configurations[0]
+            .overrides
+            .definitions
+            .get_mut(&bracket)
+            .unwrap();
+        *stated = DefinitionOverride {
+            bom_properties: BTreeMap::from([(
+                cadmpeg_core::nonblank_literal!("Category"),
+                "Part".to_owned(),
+            )]),
+            ..DefinitionOverride::default()
+        };
+    }
+    assert_no_design_finding(&ir);
 }
 
 #[test]
@@ -367,4 +398,73 @@ fn occurrence_keys_name_occurrences_of_spanned_definitions() {
         .occurrences
         .insert(id("occurrence", "foreign"), unchanged());
     assert_finding(&ir, "test:design:occurrence#foreign is owned by");
+}
+
+#[test]
+fn parameter_override_values_follow_the_parameter_kind() {
+    use crate::design::parameter::ParameterValue;
+
+    let mut ir = document();
+    ir.design
+        .parameters
+        .push(parameter("length", ValueKind::Quantity(Quantity::LENGTH)));
+    ir.design.configurations[0].overrides.parameters.insert(
+        id("parameter", "length"),
+        ParameterOverride {
+            expression: None,
+            value: Some(ParameterValue::Integer(1)),
+        },
+    );
+    let has_mismatch = |ir: &CadIr| {
+        design_findings(ir)
+            .iter()
+            .any(|f| f.rule.as_str() == "design.override-value-does-not-follow-kind")
+    };
+    assert!(has_mismatch(&ir));
+    ir.design.configurations[0]
+        .overrides
+        .parameters
+        .get_mut(&id("parameter", "length"))
+        .unwrap()
+        .value = Some(ParameterValue::Number(FiniteReal::new(1.0).unwrap()));
+    assert!(!has_mismatch(&ir));
+    place(&mut ir, "part", "instance", "part");
+    let mut occurrence = unchanged();
+    occurrence.parameters.insert(
+        id("parameter", "length"),
+        ParameterOverride {
+            expression: None,
+            value: Some(ParameterValue::Integer(1)),
+        },
+    );
+    ir.design.scopes[0]
+        .occurrences
+        .insert(id("occurrence", "instance"), occurrence);
+    assert!(has_mismatch(&ir));
+    ir.design.scopes[0]
+        .occurrences
+        .get_mut(&id("occurrence", "instance"))
+        .unwrap()
+        .parameters
+        .get_mut(&id("parameter", "length"))
+        .unwrap()
+        .value = Some(ParameterValue::Number(FiniteReal::new(1.0).unwrap()));
+    assert!(!has_mismatch(&ir));
+    let mut shown = arrangement("shown", ArrangementKind::Positional);
+    shown.overrides.parameters.insert(
+        id("parameter", "length"),
+        ParameterOverride {
+            expression: None,
+            value: Some(ParameterValue::Integer(1)),
+        },
+    );
+    ir.design.arrangements.push(shown);
+    assert!(has_mismatch(&ir));
+    ir.design.arrangements[0]
+        .overrides
+        .parameters
+        .get_mut(&id("parameter", "length"))
+        .unwrap()
+        .value = Some(ParameterValue::Number(FiniteReal::new(1.0).unwrap()));
+    assert!(!has_mismatch(&ir));
 }

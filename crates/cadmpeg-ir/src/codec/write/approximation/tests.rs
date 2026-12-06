@@ -84,7 +84,6 @@ fn a_cornered_curve_on_a_spline_surface_is_fitted_with_a_pole_on_the_corner() {
         id: surface.clone(),
         geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(spline)),
         source_object: None,
-        native_ref: None,
     });
     let corner = (0.4, 0.5);
     let uv = [
@@ -144,6 +143,8 @@ fn a_cornered_curve_on_a_spline_surface_is_fitted_with_a_pole_on_the_corner() {
                 context,
                 tail: None,
             },
+
+            fit_tolerance: None,
         },
     ));
     ir.geometry.curves.push(Curve {
@@ -154,11 +155,10 @@ fn a_cornered_curve_on_a_spline_surface_is_fitted_with_a_pole_on_the_corner() {
         },
         parameter_range: None,
         source_object: None,
-        native_ref: None,
     });
 
     let arena = DecodeArena::new();
-    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Full);
+    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
     let mut approximator = Approximator::new(&ir, &context);
     let Some(SolvedCurveGeometry::Nurbs(fitted)) = approximator.curve(curve.as_str()) else {
         panic!("a cornered curve is fitted one smooth stretch at a time");
@@ -216,7 +216,6 @@ fn a_constant_parameter_curve_across_a_spline_surface_becomes_the_exact_isocurve
         id: surface.clone(),
         geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(spline)),
         source_object: None,
-        native_ref: None,
     });
     let nurbs = PcurveNurbs::new(
         1,
@@ -254,6 +253,8 @@ fn a_constant_parameter_curve_across_a_spline_surface_becomes_the_exact_isocurve
                 context,
                 tail: None,
             },
+
+            fit_tolerance: None,
         },
     ));
     ir.geometry.curves.push(Curve {
@@ -264,11 +265,10 @@ fn a_constant_parameter_curve_across_a_spline_surface_becomes_the_exact_isocurve
         },
         parameter_range: None,
         source_object: None,
-        native_ref: None,
     });
 
     let arena = DecodeArena::new();
-    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Full);
+    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
     let mut approximator = Approximator::new(&ir, &context);
     let Some(SolvedCurveGeometry::Nurbs(exact)) = approximator.curve(curve.as_str()) else {
         panic!("a constant-parameter curve on a spline surface has an exact spline form");
@@ -312,7 +312,6 @@ fn a_constant_parameter_curve_across_a_linear_sweep_becomes_the_moved_directrix(
         )),
         parameter_range: None,
         source_object: None,
-        native_ref: None,
     });
     let surface = SurfaceId::mint("test:approximation:surface#sweep").unwrap();
     let sweep = ProceduralSurfaceId::mint("test:approximation:construction#sweep").unwrap();
@@ -323,7 +322,6 @@ fn a_constant_parameter_curve_across_a_linear_sweep_becomes_the_moved_directrix(
             cache: None,
         },
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
         sweep,
@@ -370,6 +368,8 @@ fn a_constant_parameter_curve_across_a_linear_sweep_becomes_the_moved_directrix(
                 context,
                 tail: None,
             },
+
+            fit_tolerance: None,
         },
     ));
     ir.geometry.curves.push(Curve {
@@ -380,11 +380,10 @@ fn a_constant_parameter_curve_across_a_linear_sweep_becomes_the_moved_directrix(
         },
         parameter_range: None,
         source_object: None,
-        native_ref: None,
     });
 
     let arena = DecodeArena::new();
-    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Full);
+    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
     let mut approximator = Approximator::new(&ir, &context);
     let Some(SolvedCurveGeometry::Nurbs(exact)) = approximator.curve(curve.as_str()) else {
         panic!("a constant-parameter curve on a linear sweep has an exact spline form");
@@ -463,6 +462,8 @@ fn a_kinked_curve_on_a_plane_becomes_the_exact_spline_through_the_plane() {
                 context,
                 tail: None,
             },
+
+            fit_tolerance: None,
         },
     ));
     ir.geometry.curves.push(Curve {
@@ -473,11 +474,10 @@ fn a_kinked_curve_on_a_plane_becomes_the_exact_spline_through_the_plane() {
         },
         parameter_range: None,
         source_object: None,
-        native_ref: None,
     });
 
     let arena = DecodeArena::new();
-    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Full);
+    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
     let mut approximator = Approximator::new(&ir, &context);
     let Some(SolvedCurveGeometry::Nurbs(exact)) = approximator.curve(curve.as_str()) else {
         panic!("a spline on a plane has an exact spline form");
@@ -535,6 +535,8 @@ fn fitting_retains_an_evaluation_resource_refusal() {
                 context,
                 tail: None,
             },
+
+            fit_tolerance: None,
         },
     ));
     ir.geometry.curves.push(Curve {
@@ -545,10 +547,9 @@ fn fitting_retains_an_evaluation_resource_refusal() {
         },
         parameter_range: None,
         source_object: None,
-        native_ref: None,
     });
     let arena = DecodeArena::new();
-    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Full);
+    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
     let mut approximator = Approximator::new(&ir, &context);
     assert!(approximator.curve(curve.as_str()).is_none());
     let refusal = approximator
@@ -609,4 +610,137 @@ fn breaks_at_carrier_knots_fit_each_quadratic_span_at_the_seed() {
     // One level: the (3 * 3 + 1) by (3 * 4 + 1) grid, and 25 probes in each
     // of the 3 by 4 patches.
     assert_eq!(evaluations, 10 * 13 + 3 * 4 * 25);
+}
+
+/// Document with a unit cylinder about the Z axis and a bicubic spline surface `z = 0.3 x y`
+/// over `[-2, 2]²`, and a curve whose degree-one chart samples their intersection
+/// coarsely. Returns the document and the curve identity.
+fn cylinder_on_spline_intersection(linear: f64) -> (crate::CadIr, CurveId) {
+    use crate::geometry::analytic::CylinderSurface;
+    use crate::geometry::intersection_curves::IntcurveSupportSide;
+    use crate::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
+    use crate::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+    use crate::ids::SurfaceId;
+
+    let mut ir = crate::examples::unit_cube().unwrap();
+    ir.tolerances.linear = crate::scalar::PositiveLength::new(linear).unwrap();
+    let grid = [-2.0, -2.0 / 3.0, 2.0 / 3.0, 2.0];
+    let spline = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false),
+        NurbsSurfaceAxis::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false),
+        NurbsSurfaceLanes::new(
+            grid.iter()
+                .map(|&x| {
+                    grid.iter()
+                        .map(|&y| Point3::new(x, y, 0.3 * x * y))
+                        .collect()
+                })
+                .collect(),
+            None,
+        ),
+        false,
+    )
+    .unwrap();
+    let cylinder = CylinderSurface::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        crate::math::Vector3::new(0.0, 0.0, 1.0),
+        crate::math::Vector3::new(1.0, 0.0, 0.0),
+        1.0,
+    )
+    .unwrap();
+    let mut add = |name: &str, geometry: SolvedSurfaceGeometry| {
+        let id = SurfaceId::mint(name).unwrap();
+        ir.geometry.surfaces.push(Surface {
+            id: id.clone(),
+            geometry: SurfaceGeometry::Solved(geometry),
+            source_object: None,
+        });
+        id
+    };
+    let cylinder = add(
+        "test:approximation:surface#cylinder",
+        SolvedSurfaceGeometry::Cylinder(cylinder),
+    );
+    let spline = add(
+        "test:approximation:surface#free-form",
+        SolvedSurfaceGeometry::Nurbs(spline),
+    );
+    let segments = 8_u32;
+    let points: Vec<Point3> = (0..=segments)
+        .map(|i| {
+            let t = 0.3 + 1.6 * f64::from(i) / f64::from(segments);
+            Point3::new(t.cos(), t.sin(), 0.15 * (2.0 * t).sin())
+        })
+        .collect();
+    let mut knots = vec![0.0];
+    knots.extend((0..=segments).map(f64::from));
+    knots.push(f64::from(segments));
+    let chart = NurbsCurve::from_lanes(1, knots, points, None, false).unwrap();
+    let curve = CurveId::mint("test:approximation:curve#cylinder-on-spline").unwrap();
+    let construction =
+        ProceduralCurveId::mint("test:approximation:construction#cylinder-on-spline").unwrap();
+    let side = |surface| IntcurveSupportSide {
+        surface: Some(surface),
+        pcurve: None,
+    };
+    let context = IntcurveSupportContext::try_new(
+        [side(cylinder), side(spline)],
+        [0.0, f64::from(segments)],
+        [Vec::new(), Vec::new(), Vec::new()],
+    )
+    .unwrap();
+    ir.geometry.procedural_curves.push(ProceduralCurve::new(
+        construction.clone(),
+        ProceduralCurveDefinition::Intersection {
+            context,
+            asm: None,
+            cache: None,
+        },
+    ));
+    ir.geometry.curves.push(Curve {
+        id: curve.clone(),
+        geometry: CurveGeometry::Procedural {
+            construction,
+            cache: Some(SolvedCurveGeometry::Nurbs(chart)),
+        },
+        parameter_range: None,
+        source_object: None,
+    });
+    (ir, curve)
+}
+
+/// The largest departure of `fitted` from the cylinder and from the spline surface of
+/// [`cylinder_on_spline_intersection`], over the sampled parameters.
+fn departure_from_supports(fitted: &NurbsCurve, steps: u32) -> f64 {
+    let domain = crate::eval::nurbs_curve_parameter_domain(fitted)
+        .map(crate::topology::IncreasingParameterInterval::endpoints)
+        .unwrap();
+    (0..=steps)
+        .map(|i| {
+            let u = domain[0] + (domain[1] - domain[0]) * f64::from(i) / f64::from(steps);
+            let p =
+                crate::eval::decode::nurbs_curve_point_at(EvaluationAdmission::Standard, fitted, u)
+                    .unwrap()
+                    .get();
+            let on_cylinder = (p.x.hypot(p.y) - 1.0).abs();
+            let on_spline =
+                (p.z - 0.3 * p.x * p.y).abs() / (1.0 + 0.09 * (p.x * p.x + p.y * p.y)).sqrt();
+            on_cylinder.max(on_spline)
+        })
+        .fold(0.0, f64::max)
+}
+
+#[test]
+fn a_cylinder_spline_intersection_is_fitted_within_the_document_tolerance() {
+    let linear = 1.0e-5;
+    let (ir, curve) = cylinder_on_spline_intersection(linear);
+    let arena = DecodeArena::new();
+    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let mut approximator = Approximator::new(&ir, &context);
+    let Some(SolvedCurveGeometry::Nurbs(fitted)) = approximator.exact_intersection(curve.as_str())
+    else {
+        panic!("a cylinder and a spline surface meet in a fitted carrier");
+    };
+    assert!(departure_from_supports(&fitted, 4000) <= linear);
+    assert_eq!(approximator.free_form_curve_fits().0, 0);
 }

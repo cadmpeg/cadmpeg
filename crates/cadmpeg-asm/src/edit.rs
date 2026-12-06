@@ -543,7 +543,9 @@ impl AsmEditSet {
         Ok(())
     }
 
-    /// Replace one little-endian `f64` payload.
+    /// Replace one little-endian `f64` payload. A number has one zero
+    /// (cadir-v11.md §2.5): a payload that stores `value` keeps the sign of
+    /// its zero, and any other takes no negative zero.
     pub fn patch_f64_payload(
         bytes: &mut [u8],
         offset: usize,
@@ -552,10 +554,12 @@ impl AsmEditSet {
         let end = offset.checked_add(8).ok_or_else(|| {
             CodecError::Malformed("native double payload offset overflows".into())
         })?;
-        bytes
+        let payload = bytes
             .get_mut(offset..end)
-            .ok_or_else(|| CodecError::Malformed("native double payload is truncated".into()))?
-            .copy_from_slice(&value.to_le_bytes());
+            .ok_or_else(|| CodecError::Malformed("native double payload is truncated".into()))?;
+        if cadmpeg_core::decode::View::f64_le_at(payload, 0) != Some(value) {
+            payload.copy_from_slice(&(value + 0.0).to_le_bytes());
+        }
         Ok(())
     }
 
@@ -748,17 +752,20 @@ impl AsmEditSet {
                     tail,
                 )
             }
-            ProceduralCurveDefinition::Intersection {
-                context,
-                discontinuity_flag,
-                ..
-            } => patch_intersection_definition(
-                bytes,
-                self.ref_width,
-                record,
-                context,
-                *discontinuity_flag,
-            ),
+            ProceduralCurveDefinition::Intersection { context, asm, .. } => {
+                let Some(asm) = asm else {
+                    return Err(CodecError::Malformed(
+                        "intersection has no ASM record".into(),
+                    ));
+                };
+                patch_intersection_definition(
+                    bytes,
+                    self.ref_width,
+                    record,
+                    context,
+                    asm.discontinuity_flag,
+                )
+            }
             ProceduralCurveDefinition::ThreeSurfaceIntersection(definition_payload) => {
                 let context = definition_payload.context();
                 let selector = definition_payload.selector();
@@ -1202,6 +1209,11 @@ fn patch_two_sided_offset_definition(
     discontinuity_flag: bool,
     offsets: [f64; 2],
 ) -> Result<(), CodecError> {
+    let Some(lanes) = context.discontinuities() else {
+        return Err(CodecError::Malformed(
+            "two-sided offset layout is malformed".into(),
+        ));
+    };
     let record_bytes = record.bytes_in(bytes)?;
     let layout =
         crate::nurbs::proc_curve::two_sided_offset_patch_layout(record_bytes, stream_width)
@@ -1210,7 +1222,7 @@ fn patch_two_sided_offset_definition(
                     .discontinuities
                     .iter()
                     .map(Vec::len)
-                    .eq(context.discontinuities().iter().map(Vec::len))
+                    .eq(lanes.iter().map(Vec::len))
             })
             .ok_or_else(|| CodecError::Malformed("two-sided offset layout is malformed".into()))?;
     for (at, value) in layout
@@ -1220,7 +1232,7 @@ fn patch_two_sided_offset_definition(
     {
         AsmEditSet::patch_f64_payload(bytes, record.offset + at, value)?;
     }
-    for (locations, values) in layout.discontinuities.iter().zip(context.discontinuities()) {
+    for (locations, values) in layout.discontinuities.iter().zip(lanes) {
         for (at, value) in locations.iter().zip(values) {
             AsmEditSet::patch_f64_payload(bytes, record.offset + *at, value.get())?;
         }
@@ -1257,10 +1269,15 @@ fn patch_intcurve_context(
     context: &IntcurveSupportContext,
     label: &str,
 ) -> Result<(), CodecError> {
+    let Some(lanes) = context.discontinuities() else {
+        return Err(CodecError::malformed(format_args!(
+            "{label} context states no discontinuities"
+        )));
+    };
     if discontinuities
         .iter()
         .map(Vec::len)
-        .ne(context.discontinuities().iter().map(Vec::len))
+        .ne(lanes.iter().map(Vec::len))
     {
         return Err(CodecError::malformed(format_args!(
             "{label} context is incomplete"
@@ -1273,13 +1290,11 @@ fn patch_intcurve_context(
             .into_iter()
             .chain(discontinuities.into_iter().flatten())
             .zip(
-                context.parameter_range().endpoints().into_iter().chain(
-                    context
-                        .discontinuities()
-                        .iter()
-                        .flatten()
-                        .map(|value| value.get()),
-                ),
+                context
+                    .parameter_range()
+                    .endpoints()
+                    .into_iter()
+                    .chain(lanes.iter().flatten().map(|value| value.get())),
             ),
     )?;
     if let Some((offset, value)) = flag {
@@ -1392,11 +1407,16 @@ fn patch_projection_definition(
     let record_bytes = record.bytes_in(bytes)?;
     let layout = crate::nurbs::proc_curve::projection_patch_layout(record_bytes, stream_width)
         .ok_or_else(|| CodecError::Malformed("projection construction is malformed".into()))?;
+    let Some(lanes) = context.discontinuities() else {
+        return Err(CodecError::Malformed(
+            "projection context is incomplete".into(),
+        ));
+    };
     if layout
         .discontinuities
         .iter()
         .map(Vec::len)
-        .ne(context.discontinuities().iter().map(Vec::len))
+        .ne(lanes.iter().map(Vec::len))
     {
         return Err(CodecError::Malformed(
             "projection context is incomplete".into(),
@@ -2489,6 +2509,21 @@ mod tests {
         assert_eq!(&bytes[19..27], &42i64.to_le_bytes());
         assert_eq!(bytes[9], 0x0c);
         assert_eq!(bytes[18], 0x04);
+    }
+
+    #[test]
+    fn a_double_payload_holds_one_zero() {
+        for (stored, value, written) in [
+            (1.0_f64, -0.0_f64, 0.0_f64),
+            (1.0, 0.0, 0.0),
+            (-0.0, 0.0, -0.0),
+            (0.0, -0.0, 0.0),
+            (-0.0, 2.0, 2.0),
+        ] {
+            let mut bytes = stored.to_le_bytes();
+            AsmEditSet::patch_f64_payload(&mut bytes, 0, value).expect("double payload");
+            assert_eq!(bytes, written.to_le_bytes(), "{stored} takes {value}");
+        }
     }
 
     #[test]

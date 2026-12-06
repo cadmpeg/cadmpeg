@@ -130,7 +130,7 @@ fn a_configuration_state_is_not_after_its_suppressed_feature() {
         .design
         .configurations
         .iter_mut()
-        .find(|config| config.name == "Long")
+        .find(|config| config.name.as_ref().is_some_and(|name| name == "Long"))
         .unwrap();
     configuration.overrides.features.insert(
         feature.clone(),
@@ -156,7 +156,14 @@ fn a_configuration_state_is_not_after_its_suppressed_feature() {
     );
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let stored = crate::design_read::configurations::read(&native.feature_histories).unwrap();
     let result = super::super::states::configuration_states(
         &ctx,
         &ir,
@@ -167,6 +174,7 @@ fn a_configuration_state_is_not_after_its_suppressed_feature() {
             features: &ir.design.features,
             configurations: &ir.design.configurations,
             active: scope.active_configuration.as_ref(),
+            stored: &stored,
             current: &[],
             given_up: &std::collections::BTreeSet::new(),
         },
