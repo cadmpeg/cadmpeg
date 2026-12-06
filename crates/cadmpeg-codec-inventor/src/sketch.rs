@@ -2520,7 +2520,7 @@ fn project_constraint(
             let members = [resolve(entity)?, resolve(center)?];
             (
                 native(
-                    cadmpeg_core::text::NonBlankString::new("circle_center_alignment")?,
+                    cadmpeg_core::text::NonBlankString::new(read::CIRCLE_CENTER_KIND)?,
                     members,
                     None,
                     vec![

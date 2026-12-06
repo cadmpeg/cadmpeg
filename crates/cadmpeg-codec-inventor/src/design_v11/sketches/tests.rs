@@ -777,3 +777,122 @@ fn repeated_block_placements_restate_both_pairs_of_ends() {
         }
     }
 }
+
+#[test]
+fn a_circle_center_record_states_the_center_role_of_its_point() {
+    let mut ir = fixture();
+    let length = |value| Length::new(value).unwrap();
+    let angle = |value| Angle::new(value).unwrap();
+    add_entity(
+        &mut ir,
+        "circle",
+        Geometry::Circle {
+            center: Point2::new(2.0, 1.0),
+            radius: length(1.0),
+        },
+        false,
+    );
+    add_entity(
+        &mut ir,
+        "arc",
+        Geometry::Arc {
+            center: Point2::new(5.0, 0.0),
+            radius: length(1.0),
+            start_angle: angle(0.0),
+            end_angle: angle(1.0),
+        },
+        false,
+    );
+    add_entity(
+        &mut ir,
+        "center",
+        Geometry::Point {
+            position: Point2::new(2.0, 1.0),
+        },
+        false,
+    );
+    add_entity(
+        &mut ir,
+        "beside",
+        Geometry::Point {
+            position: Point2::new(5.5, 0.0),
+        },
+        false,
+    );
+    let entities = ir.entities.clone();
+    let center = |name: &str, curve: &str, point: &str| {
+        crate::sketch::read::design_constraint(
+            &crate::sketch::read::PendingConstraint {
+                decision: crate::sketch::read::RelationDecision::Native {
+                    native_kind: cadmpeg_core::text::NonBlankString::new(
+                        crate::sketch::read::CIRCLE_CENTER_KIND,
+                    )
+                    .expect("kind"),
+                    native_state: None,
+                    native_flags: None,
+                    entities: vec![entity_id(curve), entity_id(point)],
+                    parameter: None,
+                    operands: Vec::new(),
+                },
+                orientation: None,
+                id: cadmpeg_ir::design::ids::SketchConstraintId::mint(format!(
+                    "inventor:design:sketch-constraint#{name}"
+                ))
+                .expect("id"),
+                sketch: sketch_id(),
+                native_ref: format!("inventor:pmdc:constraint#{name}"),
+            },
+            &entities,
+            &BTreeMap::new(),
+        )
+    };
+    let constraints = vec![
+        center("bound", "circle", "center"),
+        center("beside", "arc", "beside"),
+        center("concentric", "circle", "arc"),
+    ];
+    let losses = project_reads(&mut ir, constraints, |_| {});
+
+    let point = |name: &str| {
+        ir.design
+            .sketch_entities
+            .iter()
+            .find(|entity| entity.id == entity_id(name))
+            .expect("point entity")
+    };
+    assert_eq!(
+        point("center").roles,
+        [EntityRole {
+            of: entity_id("circle"),
+            role: DefiningRole::Center,
+        }]
+    );
+    assert!(point("beside").roles.is_empty());
+    let kept = ir
+        .design
+        .sketch_constraints
+        .iter()
+        .map(|constraint| {
+            constraint
+                .id
+                .as_str()
+                .rsplit('#')
+                .next()
+                .unwrap()
+                .to_owned()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(kept, ["beside", "concentric"]);
+    assert!(ir
+        .design
+        .sketch_constraints
+        .iter()
+        .all(|constraint| matches!(constraint.relation, SketchRelation::Native { .. })));
+    assert_eq!(
+        losses
+            .iter()
+            .filter(|loss| loss.code.local_code() == "sketch.design-constraint-native")
+            .count(),
+        2
+    );
+}
