@@ -3902,7 +3902,7 @@
               "kind": "text",
               "value": {
                 "kind": "literal",
-                "value": "/work/Documents/diag-convert-lead/lane-techdraw/fixtures/expanded/techdraw-template.svg"
+                "value": "techdraw-template.svg"
               }
             },
             "fcstd:Focus": {
@@ -4082,7 +4082,7 @@
               "kind": "text",
               "value": {
                 "kind": "literal",
-                "value": "/work/Documents/diag-convert-lead/lane-techdraw/fixtures/expanded/techdraw-curves.svg"
+                "value": "techdraw-curves.svg"
               }
             }
           },
@@ -5723,23 +5723,23 @@
       "__arena_sha256": {
         "fcstd": {
           "annotations": "ba5045251dfa7a01bf949440c14b24b15266a8d53e5f74afa6d0eff1aae65a05",
-          "applications": "08e1868373e47dfd0e6c1b7d4c6c079e8930e58f5f4e038a8b3e0804d74d864e",
-          "byte_coverage": "8727150f01a0fcc57378d8e9cc7c927813cc6fc1d732f0113a67ba729fc0dffe",
+          "applications": "1a646ffd9cf9b2d19d8fe4d1c95261cf20061e90bca8ba595925279893ca6efb",
+          "byte_coverage": "f07b33b4b3efc899fecb645cf41a46f1761b00521b0902ed83b9334b1f44f57e",
           "carrier_census": "cf6a7b2be57c23d78f613764e483a421c8bbe0ac8148b0ada4508952599e7f5f",
           "document": "5589c596b4933b7f6546be577b25f24d0cd84659c3b3d1789e1d6fa26048b480",
           "drawings": "dc3ee574c6ef63a6cde619609554fb82594501cbe89f84ac704f6c9152065bd0",
           "element_maps": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-          "entries": "66d30ae86facfe34b30b8c3089c1fae47eb86c7a4f831b021dfe335114915c44",
+          "entries": "bef2638a7e519e0be7fa8b2e20f46421ad7f9ffa90059987ea9a1d6b906c520b",
           "extensions": "ba8bbc286e43722b4b1599f5e34612afb47138a3f59e8bc3e759bdb3b94ca958",
           "gui_documents": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "gui_properties": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "gui_view_providers": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "joints": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-          "logical_ledger": "c1cd104fc791ef3a5770103497cd62aaccbb06d82534ffca88225079f099e9f6",
-          "objects": "4611ee9ec4a94ab139b2e3e7beda6b0374598b704a9dc3df9f0c6624af042f5d",
-          "physical_ledger": "05aa8fd451f914b788856c6a3461f6908db60a9bcde25ed90943a10b8573bb69",
+          "logical_ledger": "029a237ca5ba09604efde7e481df557408f45123b103b81afc4afa55f74cdddf",
+          "objects": "2853e90e42d6845415caefec56735ac337b603fb08dc9d4c14304e9ced32d530",
+          "physical_ledger": "a3b03039deec7b9a500229fc9e301937e49a9a6acd136c4e1b2929fbf32ed554",
           "product_nodes": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-          "properties": "c4042e5ab77c772289a74f489171a93ffaa81785552ead4e6593cc3d0fba9ae1",
+          "properties": "bad61b77a507f7f9662717f98c9efc8a90a724910987c5e6192c1c9f4cbb7e6f",
           "shape_payloads": "246a4b7e5524afc239ea4353f5aac5240791ef7494f29362fb391d3c22d61952",
           "string_tables": "4f6f6cceca6ea119f3668ff3a172117f84c610a3266dc4414d3070969caa5c4f"
         }
@@ -6231,7 +6231,7 @@
       "fcstd_uncarried_local_sha256": "<elided: digest over tolerantly compared geometry>"
     },
     "content_digest": "<elided: digest over tolerantly compared geometry>",
-    "decode_digest": "57b255f1853b95539a2bb6617eda6441e247cf9fa4b7acd5e546060d0ba057c9",
+    "decode_digest": "801ee5685ef80fa9329e0e21c7f12c6bf917f48942c1a961132b3cdc9451e1d2",
     "file_digests": {},
     "retained_records": {},
     "unrepresented": []

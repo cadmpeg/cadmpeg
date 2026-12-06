@@ -148,8 +148,13 @@ fn carries_authoring_path(text: &str) -> bool {
             }
         }
     }
-    text.as_bytes().windows(3).any(|window| {
-        window[0].is_ascii_alphabetic() && window[1] == b':' && matches!(window[2], b'\\' | b'/')
+    let bytes = text.as_bytes();
+    bytes.windows(3).enumerate().any(|(index, window)| {
+        let standalone = index == 0 || !bytes[index - 1].is_ascii_alphanumeric();
+        standalone
+            && window[0].is_ascii_alphabetic()
+            && window[1] == b':'
+            && matches!(window[2], b'\\' | b'/')
     })
 }
 
@@ -170,8 +175,12 @@ fn authoring_path_detection() {
             "https://example.invalid{path}"
         )));
     }
-    for path in [r"C:\synthetic\template.svg", "D:/synthetic/template.svg"] {
-        assert!(carries_authoring_path(path));
+    for path in [
+        r"C:\synthetic\template.svg",
+        "D:/synthetic/template.svg",
+        "<File name=\"E:/synthetic/template.svg\"/>",
+    ] {
+        assert!(carries_authoring_path(path), "{path}");
     }
     for text in [
         "techdraw-template.svg",

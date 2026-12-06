@@ -1,7 +1,7 @@
 {
   "profile_version": 5,
   "format": "fcstd",
-  "manifest_sha256": "cbc03bd868f769e5eb5c5444410a936cc39a094013df11874b82cac2f0568197",
+  "manifest_sha256": "53f695a5c75c8a4bc7b9ed9f8ed69d38253c0c846a20122c5de156070533b788",
   "manifest_verified": true,
   "envelope": {
     "container": "ZIP-packaged FCStd",
@@ -5080,8 +5080,8 @@
     },
     {
       "filename": "techdraw-dimensions.FCStd",
-      "sha256": "b8a851cef1337a187f3776e9b6fbf8046b365dfd4955bfd6f2a155d8f389d58c",
-      "canonical_cadir_sha256": "61930759dfd2fe647c5f679b86f0db9df277405cf573bbb57f4e017292a5e0cb",
+      "sha256": "35766e17f443bb0c5e274df14cc2b02b1ab0f37edb81ab57d39eefd1b3ac876b",
+      "canonical_cadir_sha256": "de5223da24633a5a79b97a150eeed524a8a11b1118c5794e31a07cfa4097e1a3",
       "deterministic": true,
       "blocking_losses": 0,
       "neutral_errors": 0,
@@ -5189,8 +5189,8 @@
     },
     {
       "filename": "techdraw-pages.FCStd",
-      "sha256": "38414c4216a9ff3da55adff08d6e4005780ab236936f73e2805fac242c86ce00",
-      "canonical_cadir_sha256": "4808ea3706382089a77bf3d5c980e771d7ebe486f628017ad49f19b7b195c4ac",
+      "sha256": "b4a09e23e9b0673ef750f00046dd25ab36e3853cfd8f78c24d383eb94a633113",
+      "canonical_cadir_sha256": "751d0bae9593610a570bbf99668ec8d23dba7a6eb4ebcd94723e6f4179d907e9",
       "deterministic": true,
       "blocking_losses": 0,
       "neutral_errors": 0,
@@ -5294,8 +5294,8 @@
     },
     {
       "filename": "techdraw-variants.FCStd",
-      "sha256": "57b255f1853b95539a2bb6617eda6441e247cf9fa4b7acd5e546060d0ba057c9",
-      "canonical_cadir_sha256": "f4b8883794b587fa4c6a67088233d894d0daabde724724b1884bf32e96be2ccf",
+      "sha256": "801ee5685ef80fa9329e0e21c7f12c6bf917f48942c1a961132b3cdc9451e1d2",
+      "canonical_cadir_sha256": "c7fc018a22fe21328bcd64554de3288b2de17a11f5841cd094f8498478bef26d",
       "deterministic": true,
       "blocking_losses": 0,
       "neutral_errors": 0,
@@ -5403,8 +5403,8 @@
     },
     {
       "filename": "techdraw-views.FCStd",
-      "sha256": "1b22c22a63a43f8bd2cae6fcf3af8596f95b309f802e40620357dd8510e6693c",
-      "canonical_cadir_sha256": "9906c3d71c108023998e4033af84073b13191267be4e38e34fca5d33d275acf5",
+      "sha256": "fc9fd0fd68cc89215fb7bd2a764095c00ddd9238840ed94b05829f61083ae732",
+      "canonical_cadir_sha256": "df9f90515c5334eec4a61e5bb9112ceb926ef5ab00cc729c9710e9690ecd2cfa",
       "deterministic": true,
       "blocking_losses": 0,
       "neutral_errors": 0,
@@ -5512,8 +5512,8 @@
     },
     {
       "filename": "techdraw.FCStd",
-      "sha256": "bc6a3b88d923b2b69ed9d171e662076d18d3fc2dbd2d6622513dd1d3c9628bc9",
-      "canonical_cadir_sha256": "074b298b4a3f45712f89e478a466d32a319d3de27d9a29448fce7b82d0f46775",
+      "sha256": "757b3d8a748b554b639c7cf2e54c25de520672fb4c2f4adafa913a52f560e62b",
+      "canonical_cadir_sha256": "47e7449544b8d1fbe4d5b3b1bd7b664099919ffa5963ad56972f344ba046c451",
       "deterministic": true,
       "blocking_losses": 0,
       "neutral_errors": 0,
@@ -5621,8 +5621,8 @@
     },
     {
       "filename": "techdraw_annotations.FCStd",
-      "sha256": "e5fc333ebaf01c39b95c1bff3e0b5129303fd3c14e3a40bf991af9f0eaf913cd",
-      "canonical_cadir_sha256": "e13e937b005a2c0bfc9dde5a7cf949c5e69618a3ecc5f12027e6010bc93c93c6",
+      "sha256": "d2b54108dbd453b1e7b05efdd156dd69c6fa32f6bed29a83f7c74fd8577e38ae",
+      "canonical_cadir_sha256": "1a27e493b3e2c2cc6e57323a9d702914450703f2ab24ab02841fea1e6d6cdd92",
       "deterministic": true,
       "blocking_losses": 0,
       "neutral_errors": 0,

@@ -2,8 +2,8 @@
   "entries": [
     {
       "name": "Document.xml",
-      "payload_len": 77892,
-      "payload_sha256": "5722d4c91c654b66081d0c4913bd8ddc35ee7fdcf43c12d2835c156456d3fa38"
+      "payload_len": 77760,
+      "payload_sha256": "9f6901fce1892c640e73ab09370c372d0be407f5506e2b7eba5d2adecc244f5c"
     },
     {
       "name": "Box.Shape.brp",

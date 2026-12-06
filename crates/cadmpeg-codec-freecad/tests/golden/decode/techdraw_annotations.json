@@ -2301,7 +2301,7 @@
               "kind": "text",
               "value": {
                 "kind": "literal",
-                "value": "/work/side2/cadmpeg-freecad-l8-20260714/corpus/freecad_fcstd/fixtures/cc0_template.svg"
+                "value": "cc0_template.svg"
               }
             }
           },
@@ -2778,24 +2778,24 @@
       },
       "__arena_sha256": {
         "fcstd": {
-          "annotations": "1784e22a108026959bf2c49336b4ef8e19678a38e3dde26ca3b2099abc08530f",
-          "applications": "a961b2d945d9b273a502f7cf7967afcb1798cb4578d493bb23b8aa39b9b05855",
-          "byte_coverage": "4391f67acc73b8c6ce467512fcb5144e40eac2c1217bfbf9734b2374f84da4f3",
+          "annotations": "9f53598b85362bb2efbd3dd5eaa50b3bac34cc91fb367bd0b21b97466320d159",
+          "applications": "4d6b5e4bf84b6ba4ef2ae1fc7aa1e43ada5e4b57e3adb3814a380955b344be8d",
+          "byte_coverage": "e1f648ae76bcd28bdcc9fb39ed79b076f7894bd680271b4140bf703bca603e6e",
           "carrier_census": "efa84ccb5acbee7f3408b19c2d98278e5324cb914eae7422f6137782c9f45aec",
           "document": "49c32df2c71ab8d28178fc633c063765d5d41f35656d27686d0fabd47fb26485",
           "drawings": "ff1cc29b303e56020fa1ca4aba911864ec6b42ec20f32ff67fe436d4fefe8688",
           "element_maps": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-          "entries": "15062bc81bccdeda42a48c65ac8c5449ef947f778faf0263a1f599a1598c3787",
+          "entries": "f3c4bcd7edef6acd2928784cbd8d2841eb3ef159bd30549183e169c0c0d4d58d",
           "extensions": "591c321408a3afc92e72ad67590a489a98ea5d23662a7b93757493b8310b095f",
           "gui_documents": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "gui_properties": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "gui_view_providers": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "joints": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-          "logical_ledger": "4eb9318291d48812285dae23c93859ed14a61e165816d7ea528418fe73c0f528",
-          "objects": "856a18b2a710603a4859e7d9c5a96fc74bffe58c0845b17ff22d917d44748927",
-          "physical_ledger": "1b650d51864c08497954065ad6dd1bfdc6a6de6480e86ecd1ba90cd8a69881b0",
+          "logical_ledger": "4813d3c352cd89b34d01b482fd9890bf3f6c338cdbf0411e9a98ba71766f9cb0",
+          "objects": "5f24547d3180d446e198e44c7bc27d43261514a4dd2cba64fa62c04c6c8899bc",
+          "physical_ledger": "c782c18801d740a0d1a0bbed0512c2e001e279b88e776f5722602531e1bbc174",
           "product_nodes": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-          "properties": "d1923127ca26fa08fe69e8004b67f81f22b5dd6295b504198402b7ed5792c61e",
+          "properties": "c8b7762ff98dd7174f31f1b30cedd286bc914d723b6757f54e632788f17c49c9",
           "shape_payloads": "f0f267eb5382396b2bc292e9f88e5ca3b8b4d8dcea81903bc96040fb0fe44593",
           "string_tables": "4f6f6cceca6ea119f3668ff3a172117f84c610a3266dc4414d3070969caa5c4f"
         }
@@ -3029,7 +3029,7 @@
       "fcstd_uncarried_local_sha256": "<elided: digest over tolerantly compared geometry>"
     },
     "content_digest": "<elided: digest over tolerantly compared geometry>",
-    "decode_digest": "e5fc333ebaf01c39b95c1bff3e0b5129303fd3c14e3a40bf991af9f0eaf913cd",
+    "decode_digest": "d2b54108dbd453b1e7b05efdd156dd69c6fa32f6bed29a83f7c74fd8577e38ae",
     "file_digests": {},
     "retained_records": {},
     "unrepresented": []
