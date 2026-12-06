@@ -241,3 +241,30 @@ fn slice_measure_and_text_depth_agree_with_byte_scan_across_chunk_splits() {
         assert_eq!(chunked.outside, whole.outside, "chunk_size={chunk_size}");
     }
 }
+
+#[test]
+fn the_word_search_finds_the_first_delimiter_the_table_holds() {
+    let alphabet = b" \n0123456789.,:-eE\"{}[]Y_y\x7f\\az";
+    for len in 0..40 {
+        for seed in 0..alphabet.len() {
+            let bytes: Vec<u8> = (0..len)
+                .map(|at| alphabet[(seed + at * 7 + at / 3) % alphabet.len()])
+                .collect();
+            let expected = bytes
+                .iter()
+                .position(|&b| super::DEEP_DELIM[usize::from(b)])
+                .unwrap_or(bytes.len());
+            assert_eq!(super::find_deep_delim(&bytes), expected, "{bytes:?}");
+        }
+    }
+    for byte in 0..=u8::MAX {
+        let mut bytes = vec![b' '; 19];
+        bytes[11] = byte;
+        let expected = if super::DEEP_DELIM[usize::from(byte)] {
+            11
+        } else {
+            19
+        };
+        assert_eq!(super::find_deep_delim(&bytes), expected, "{byte:#x}");
+    }
+}
