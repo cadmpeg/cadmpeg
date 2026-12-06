@@ -576,3 +576,45 @@ fn table_top_frame_reads_marker_pairs_by_the_same_decision() {
         stored.cells()
     );
 }
+
+#[test]
+fn a_hole_block_runs_through_its_profile_sketches_to_the_next_feature() {
+    use crate::records::TreeParent;
+    use crate::resolved_features::holes::feature_block_in;
+    use std::collections::HashMap;
+
+    let mut history = native_history();
+    let hole = history.features[0].clone();
+    let mut sketch = |id: &str, parent: Option<&str>| {
+        let mut feature = hole.clone();
+        feature.id = id.into();
+        feature.kind = "ProfileFeature".into();
+        feature.source_id = None;
+        feature.tree_parent = parent.map(|record_id| TreeParent::Record {
+            record_id: record_id.into(),
+            source_id: None,
+        });
+        history.features.push(feature.clone());
+        feature
+    };
+    sketch("size-sketch", Some("native-hole"));
+    sketch("position-sketch", Some("native-hole"));
+    sketch("next-sketch", None);
+    let ranges = HashMap::from([
+        ("native-hole", (0, 10, 20)),
+        ("size-sketch", (10, 20, 30)),
+        ("position-sketch", (20, 30, 40)),
+        ("next-sketch", (30, 40, 90)),
+    ]);
+    let histories = [history];
+    assert_eq!(
+        feature_block_in(&ranges, &histories, &hole, 90),
+        Some((10, 40))
+    );
+    let mut alone = ranges.clone();
+    alone.remove("next-sketch");
+    assert_eq!(
+        feature_block_in(&alone, &histories, &hole, 90),
+        Some((10, 90))
+    );
+}

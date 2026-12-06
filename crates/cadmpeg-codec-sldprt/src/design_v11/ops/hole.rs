@@ -529,11 +529,11 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
     let mut standard = None;
     let mut conflicting_standard = false;
     for lane in reader.context.read.lanes {
-        let ranges = crate::resolved_features::holes::feature_object_byte_ranges(
+        let Some((start, end)) = crate::resolved_features::holes::feature_object_block(
             reader.context.read.histories,
             lane,
-        );
-        let Some(&(_, start, end)) = ranges.get(reader.record.id.as_str()) else {
+            reader.record,
+        ) else {
             continue;
         };
         let Some(value) =
@@ -551,6 +551,9 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
     }
     if standard.is_none() {
         reader.unread("the catalogue designation of a hole");
+    }
+    if let Some(thread) = thread.as_mut() {
+        thread.standard = standard.take();
     }
     FeatureOperation::Hole(Box::new(Hole {
         positions,
