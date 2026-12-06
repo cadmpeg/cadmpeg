@@ -7,11 +7,11 @@
 use std::collections::HashSet;
 
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::swept::Extrude;
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::sketches::SketchEntityId;
 
 use super::super::read::selections::Hops;
 use super::{assert_no_design_findings, no_ids, noted, timeline_feature};
@@ -59,9 +59,9 @@ pub(crate) fn read_fixture_for(ir: CadIr) -> (CadIr, DesignRead) {
         Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition as Geometry,
         SketchPlacement, SketchProfiles,
     };
+    use cadmpeg_ir::design::ids::{SketchConstraintId, SketchId};
     use cadmpeg_ir::math::{Point2, Point3, Vector3};
     use cadmpeg_ir::scalar::Length;
-    use cadmpeg_ir::sketches::{SketchConstraintId, SketchId};
 
     let native = crate::test_support::native::load_under(
         ir.native.namespace("sldprt").unwrap(),
@@ -483,7 +483,7 @@ fn add_c_ring(read: &mut DesignRead) {
 }
 
 fn line(
-    sketch: &cadmpeg_ir::sketches::SketchId,
+    sketch: &cadmpeg_ir::design::ids::SketchId,
     key: &str,
     from: [f64; 2],
     to: [f64; 2],

@@ -2,9 +2,9 @@
 //! Homogeneous sums and quotient derivatives with an extended exponent range.
 use super::admission::EvaluationRefusal;
 use super::decode;
-use crate::features::geometry::FinitePoint3;
 use crate::math::sum::{scaled_finite, ExactSignedSum, LaneProductSums, LaneSum, ScaledValue};
 use crate::scalar::FiniteReal;
+use crate::units::FinitePoint3;
 
 /// Cloneable pole traversal. Admission precedes each input-dependent advance.
 #[derive(Clone)]
@@ -20,10 +20,11 @@ impl<I: Iterator> Iterator for SumTerms<'_, '_, '_, I> {
     type Item = I::Item;
 
     fn next(&mut self) -> Option<Self::Item> {
-        if self.terms.size_hint().1 == Some(0) {
-            return None;
-        }
         if self.input_sized {
+            // An exhausted traversal charges no step for its end.
+            if self.terms.size_hint().1 == Some(0) {
+                return None;
+            }
             self.scratch.work(1)?;
             self.charged += 1;
         }
@@ -61,11 +62,27 @@ impl Homogeneous {
     /// one per replay and one for the constant coordinates, in that order, so
     /// the budget and the point of any refusal do not depend on how the
     /// traversals are shared.
+    ///
+    /// An admission without a work slice charges nothing, and no step of the
+    /// sum records a refusal or changes the session's, so the refusal it
+    /// holds on entry is the one every check would find. It is checked once,
+    /// before the terms are read.
     pub(super) fn sum(
         scratch: &decode::Scratch<'_, '_>,
         terms: impl Iterator<Item = Option<([f64; 2], f64, FinitePoint3)>> + Clone,
     ) -> Result<Option<Self>, EvaluationRefusal> {
-        let input_sized = terms.size_hint().1.is_none_or(|count| count > 2);
+        let charged = scratch.admission.work_slice().is_some();
+        let check = || {
+            if charged {
+                scratch.unless_refused()
+            } else {
+                Ok(())
+            }
+        };
+        if !charged {
+            scratch.unless_refused()?;
+        }
+        let input_sized = charged && terms.size_hint().1.is_none_or(|count| count > 2);
         let terms = SumTerms {
             terms,
             scratch,
@@ -80,7 +97,7 @@ impl Homogeneous {
             // A missing pole or a factor that is not finite leaves the first
             // lane undefined, and `product_sum` stops there.
             let Some((basis, weight, point)) = term else {
-                scratch.unless_refused()?;
+                check()?;
                 return Ok(None);
             };
             let shared = [basis[0], basis[1], weight];
@@ -88,7 +105,7 @@ impl Homogeneous {
                 .add(shared, [point.x, point.y, point.z, 1.0])
                 .is_none()
             {
-                scratch.unless_refused()?;
+                check()?;
                 return Ok(None);
             }
             if basis.contains(&0.0) || weight == 0.0 {
@@ -103,11 +120,11 @@ impl Homogeneous {
             }
             first = false;
         }
-        scratch.unless_refused()?;
+        check()?;
         let traversal_work = traversal.charged;
         let mut values = [None; 4];
         for (axis, (value, lane)) in values.iter_mut().zip(lanes.finish()).enumerate() {
-            if axis > 0 {
+            if axis > 0 && charged {
                 charge_traversal(scratch, traversal_work)?;
             }
             // `values` carries the same exact zero that `ExactSignedSum::finish`
@@ -118,7 +135,7 @@ impl Homogeneous {
                     let mut sum = ExactSignedSum::default();
                     for term in terms.clone() {
                         let Some((basis, weight, point)) = term else {
-                            scratch.unless_refused()?;
+                            check()?;
                             return Ok(None);
                         };
                         sum.add_factors([
@@ -128,12 +145,14 @@ impl Homogeneous {
                             [point.x, point.y, point.z, 1.0][axis],
                         ]);
                     }
-                    scratch.unless_refused()?;
+                    check()?;
                     sum.finish()
                 }
             };
         }
-        charge_traversal(scratch, traversal_work)?;
+        if charged {
+            charge_traversal(scratch, traversal_work)?;
+        }
         Ok(Some(Self { values, constant }))
     }
 

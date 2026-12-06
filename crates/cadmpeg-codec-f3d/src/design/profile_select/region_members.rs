@@ -98,7 +98,7 @@ fn unnamed_curves(
     curves: &[SketchCurveIdentity],
     sketch: &Sketch,
     entities: &[SketchEntity],
-) -> std::collections::HashSet<cadmpeg_ir::sketches::SketchEntityId> {
+) -> std::collections::HashSet<cadmpeg_ir::design::ids::SketchEntityId> {
     let marked = curves
         .iter()
         .filter(|curve| curve.tail_marker == Some(1))
@@ -251,7 +251,7 @@ pub(super) fn resolve_stale(
 
 fn assign_region(
     index: usize,
-    owned: &[Vec<cadmpeg_ir::sketches::SketchEntityId>],
+    owned: &[Vec<cadmpeg_ir::design::ids::SketchEntityId>],
     regions: &[crate::design::profiles::SketchProfileRegion],
     assignments: &mut [Option<usize>],
     visited: &mut [bool],

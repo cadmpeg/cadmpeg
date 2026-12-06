@@ -49,7 +49,7 @@ fn authored_core_operations_keep_feature_operands_and_parameters() {
         ir.design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap_or_else(|| panic!("missing {name}"))
     };
     let operation = |name: &str| json::to_value(&feature(name).definition.operation).unwrap();

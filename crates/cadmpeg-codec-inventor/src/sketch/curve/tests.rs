@@ -237,8 +237,8 @@ fn midpoint_controls_require_a_null_parameter_and_zero_suffix() {
             source,
         )
     }));
-    let sketch =
-        cadmpeg_ir::sketches::SketchId::mint("inventor:design:sketch#generated-2").expect("sketch");
+    let sketch = cadmpeg_ir::design::ids::SketchId::mint("inventor:design:sketch#generated-2")
+        .expect("sketch");
     let reads = sources
         .iter()
         .map(|source| crate::sketch::read::ReadEntity {

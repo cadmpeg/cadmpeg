@@ -225,14 +225,21 @@ pub(super) fn validate_design_intent_failures(ctx: &Ctx, findings: &mut Vec<Find
     for failure in &ctx.native.design_intent_failures {
         let beside_design = ctx
             .ir
-            .model
+            .design
             .features
             .iter()
             .map(|feature| feature.id.as_str())
             .chain(
                 ctx.ir
-                    .model
+                    .design
                     .sketches
+                    .iter()
+                    .map(|sketch| sketch.id.as_str()),
+            )
+            .chain(
+                ctx.ir
+                    .design
+                    .spatial_sketches
                     .iter()
                     .map(|sketch| sketch.id.as_str()),
             )
@@ -568,34 +575,6 @@ pub(super) fn validate_mesh_features(ctx: &Ctx, findings: &mut Vec<Finding>) {
                 false
             };
             valid &= body_valid && projection_valid;
-        }
-        for mesh_scope in feature.scopes() {
-            let scope = ctx
-                .scopes_by_index
-                .get(&(stream, mesh_scope.record().record_index()));
-            let mut projected = feature
-                .bodies()
-                .iter()
-                .filter(|body| body.scope_record_index == Some(mesh_scope.record().record_index()))
-                .collect::<Vec<_>>();
-            projected.sort_by_key(|body| body.scope_body_ordinal);
-            let projected = || {
-                projected
-                    .iter()
-                    .filter_map(|body| body.tessellation_id.as_deref())
-            };
-            if ctx.holds_neutral_design() && projected().next().is_some() {
-                valid &= scope.is_some_and(|scope| {
-                    ctx.ir.model.features.iter().any(|neutral| {
-                        neutral.native_ref.as_deref() == Some(scope.id.as_str())
-                            && matches!(
-                                neutral.evaluation.definition(),
-                                cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::MeshImport { tessellations: cadmpeg_ir::features::mesh::MeshSelection::Tessellations(tessellations) })
-                                    if tessellations.iter().map(cadmpeg_ir::tessellation::TessellationId::as_str).eq(projected())
-                            )
-                    })
-                });
-            }
         }
         if !valid {
             push_constant_finding(

@@ -10,7 +10,9 @@ use std::iter;
 
 use cadmpeg_core::decode::View;
 
-use super::{is_class_token, COMPACT_SCALAR_HEADER, VALUE_ONLY_SCALAR_HEADER};
+use super::{
+    is_class_token, COMPACT_SCALAR_HEADER, NAME_MARKER, SCALAR_HEADER, VALUE_ONLY_SCALAR_HEADER,
+};
 use crate::archive::{compound_opening, resolved_count};
 use crate::layout::feature_input_scalar_class_prefix as prefix;
 use crate::records::{
@@ -133,18 +135,73 @@ enum Slot<'a> {
 /// `Config-N` map the lane continues; the lane's declarations; and the
 /// relation class declared beside the token. It is contested where they
 /// name different classes, and assumed where only the declarations of a
-/// compound-file lane name it. A scalar whose class is not a parameter
-/// class, or whose token no source names, states nothing.
+/// compound-file lane name it. An unresolved token can also state a nonzero
+/// count when its own cell framing establishes the four-byte value.
 pub(crate) fn stated_parameters<'l>(
     lane: &'l FeatureInputLane,
     configuration: Option<&ConfigurationMap>,
 ) -> HashMap<&'l str, Statement> {
     let payload = lane.native_payload.as_slice();
-    let name_offsets = lane
+    let names = lane
         .names
         .iter()
-        .map(|name| (name.id.as_str(), name.offset))
+        .map(|name| (name.id.as_str(), name))
         .collect::<HashMap<_, _>>();
+    // A fully framed real witnesses the compact header unless another
+    // scalar establishes a different width.
+    let compact_header = 'header: {
+        let mut compact = false;
+        for scalar in &lane.scalars {
+            let Some(name) = names.get(scalar.name.as_str()) else {
+                continue;
+            };
+            let Some(header) = usize::try_from(name.offset)
+                .ok()
+                .and_then(|offset| offset.checked_add(NAME_MARKER.len() + 1))
+                .and_then(|offset| {
+                    offset.checked_add(name.value.encode_utf16().count().checked_mul(2)?)
+                })
+            else {
+                continue;
+            };
+            let Some(primary_end) = header.checked_add(SCALAR_HEADER.len()) else {
+                continue;
+            };
+            if payload.get(header..primary_end) == Some(SCALAR_HEADER) {
+                break 'header false;
+            }
+            let Some(short) = header.checked_add(VALUE_ONLY_SCALAR_HEADER.len()) else {
+                continue;
+            };
+            let Some(padded) = short.checked_add(8) else {
+                continue;
+            };
+            let scalar_offset = usize::try_from(scalar.offset).ok();
+            if scalar.value.is_some()
+                && (scalar_offset == Some(short)
+                    || (scalar_offset == Some(padded)
+                        && payload.get(short..padded) == Some(&[0; 8])))
+            {
+                break 'header false;
+            }
+            let Some(value) = header.checked_add(COMPACT_SCALAR_HEADER.len()) else {
+                continue;
+            };
+            let Some(trailer) = value.checked_add(size_of::<f64>()) else {
+                continue;
+            };
+            if payload.get(header..value) == Some(COMPACT_SCALAR_HEADER)
+                && scalar_offset == Some(value)
+                && scalar.value.is_some()
+                && scalar.role != FeatureInputScalarRole::Native
+                && (super::relation_records::compact_scalar_layout(payload, trailer)
+                    || super::relation_records::shifted_value_only_scalar_trailer(payload, trailer))
+            {
+                compact = true;
+            }
+        }
+        compact
+    };
     let declarations = lane
         .classes
         .iter()
@@ -163,7 +220,7 @@ pub(crate) fn stated_parameters<'l>(
         .scalars
         .iter()
         .filter_map(|scalar| {
-            let name = *name_offsets.get(scalar.name.as_str())?;
+            let name = names.get(scalar.name.as_str())?.offset;
             Some((scalar, name, slot(payload, &declarations, name)?))
         })
         .collect::<Vec<_>>();
@@ -190,14 +247,27 @@ pub(crate) fn stated_parameters<'l>(
         .filter_map(|(scalar, _, slot)| {
             let (class, assumed) = match slot {
                 Slot::Declared(name) => (ArchiveParameterClass::from_class_name(name)?, false),
-                Slot::Token(index) => match *tokens.get(&index)? {
-                    TokenClass::Parameter(class) => (class, false),
-                    TokenClass::Assumed(class) => (class, true),
-                    TokenClass::Contested => {
+                Slot::Token(index) => match tokens.get(&index).copied() {
+                    Some(TokenClass::Parameter(class)) => (class, false),
+                    Some(TokenClass::Assumed(ArchiveParameterClass::Integer))
+                        if scalar.value.is_none() =>
+                    {
+                        return framed_nonzero_count(payload, scalar, compact_header)
+                            .map(|count| (scalar.id.as_str(), Statement::Parameter(count)));
+                    }
+                    Some(TokenClass::Assumed(class)) => (class, true),
+                    Some(TokenClass::Contested) => {
                         return Some((scalar.id.as_str(), Statement::Contested))
+                    }
+                    None => {
+                        return framed_nonzero_count(payload, scalar, compact_header)
+                            .map(|count| (scalar.id.as_str(), Statement::Parameter(count)))
                     }
                 },
             };
+            if assumed && scalar.value.is_none() {
+                return None;
+            }
             let stated = stated(payload, scalar, class)?;
             Some((
                 scalar.id.as_str(),
@@ -209,6 +279,59 @@ pub(crate) fn stated_parameters<'l>(
             ))
         })
         .collect()
+}
+
+/// A nonzero count with a directly framed cell, or a compact-header cell
+/// where another scalar establishes that header. A zero prefix alone can
+/// also be the low half of a real cell.
+fn framed_nonzero_count(
+    payload: &[u8],
+    scalar: &FeatureInputScalar,
+    compact_header: bool,
+) -> Option<StatedParameter> {
+    let offset = usize::try_from(scalar.offset).ok()?;
+    let cell = count_cell(payload, offset)?;
+    if scalar.value.is_some()
+        || scalar.object_id.is_none()
+        || scalar
+            .archive_class
+            .is_some_and(|class| class != ArchiveParameterClass::Integer)
+        || (cell != offset && !(compact_header && cell == offset.checked_add(COUNT_LEN)?))
+        || ambiguous_count_cell(payload, offset)
+    {
+        return None;
+    }
+    let count = View::i32_le_at(payload, cell)?;
+    (count != 0).then_some(StatedParameter::Count(count))
+}
+
+/// Recover real cells only when their class is proved by this lane alone.
+/// A counted lane can depend on the separate configuration map, which a
+/// retained native lane cannot replay on its own.
+pub(crate) fn recover_lane_real_cells(lane: &mut FeatureInputLane) {
+    if crate::archive::resolved_count(&lane.native_payload).is_some()
+        || lane.scalars.iter().all(|scalar| scalar.value.is_some())
+    {
+        return;
+    }
+    let values = stated_parameters(lane, None)
+        .into_iter()
+        .filter_map(|(id, statement)| match statement {
+            Statement::Parameter(
+                StatedParameter::Length(value)
+                | StatedParameter::Angle(value)
+                | StatedParameter::Scaler(value),
+            ) => Some((id.to_owned(), value)),
+            _ => None,
+        })
+        .collect::<HashMap<_, _>>();
+    for scalar in &mut lane.scalars {
+        if scalar.value.is_none() && scalar.object_id.is_some() {
+            scalar.value = values
+                .get(&scalar.id)
+                .and_then(|value| cadmpeg_ir::scalar::FiniteReal::new(*value));
+        }
+    }
 }
 
 /// The parameter class of the relation class declared in place before the
@@ -537,15 +660,32 @@ fn stated(
     scalar: &FeatureInputScalar,
     class: ArchiveParameterClass,
 ) -> Option<StatedParameter> {
-    let value = scalar.value.get();
+    let real = || {
+        scalar
+            .value
+            .map(cadmpeg_ir::scalar::FiniteReal::get)
+            .or_else(|| {
+                let offset = usize::try_from(scalar.offset).ok()?;
+                let trailer = offset.checked_add(size_of::<f64>())?;
+                if !count_trailer(payload, trailer)
+                    && !super::scalars::class_reference_trailer(payload, trailer)
+                {
+                    return None;
+                }
+                View::f64_le_at(payload, offset).filter(|value| value.is_finite())
+            })
+    };
     Some(match class {
-        ArchiveParameterClass::Length => StatedParameter::Length(value),
-        ArchiveParameterClass::Angle => StatedParameter::Angle(value),
-        ArchiveParameterClass::Scaler => StatedParameter::Scaler(value),
-        ArchiveParameterClass::Integer => StatedParameter::Count(View::i32_le_at(
-            payload,
-            count_cell(payload, usize::try_from(scalar.offset).ok()?)?,
-        )?),
+        ArchiveParameterClass::Length => StatedParameter::Length(real()?),
+        ArchiveParameterClass::Angle => StatedParameter::Angle(real()?),
+        ArchiveParameterClass::Scaler => StatedParameter::Scaler(real()?),
+        ArchiveParameterClass::Integer => {
+            let offset = usize::try_from(scalar.offset).ok()?;
+            if ambiguous_count_cell(payload, offset) {
+                return None;
+            }
+            StatedParameter::Count(View::i32_le_at(payload, count_cell(payload, offset)?)?)
+        }
     })
 }
 
@@ -556,7 +696,7 @@ fn stated(
 /// trailer begins at the cell's +4 and none at its +8 (`docs/formats/sldprt.md`
 /// §2): a padded value-only scalar frames an eight-byte f64 cell there, whose
 /// low half is no count.
-fn count_cell(payload: &[u8], value: usize) -> Option<usize> {
+pub(super) fn count_cell(payload: &[u8], value: usize) -> Option<usize> {
     let header = value.checked_sub(VALUE_ONLY_SCALAR_HEADER.len())?;
     let compact = header.checked_add(COMPACT_SCALAR_HEADER.len())?;
     let behind_compact_header = payload.get(header..compact) == Some(COMPACT_SCALAR_HEADER)
@@ -570,6 +710,20 @@ fn count_cell(payload: &[u8], value: usize) -> Option<usize> {
     (count_trailer(payload, cell.checked_add(COUNT_LEN)?)
         && !count_trailer(payload, cell.checked_add(size_of::<f64>())?))
     .then_some(cell)
+}
+
+/// A zero prefix can frame a short count and also a later count and trailer.
+/// Neither candidate owns the scalar without further evidence.
+pub(super) fn ambiguous_count_cell(payload: &[u8], value: usize) -> bool {
+    let Some(later) = value.checked_add(8) else {
+        return false;
+    };
+    payload.get(value..later) == Some(&[0; 8])
+        && View::i32_le_at(payload, later).is_some_and(|count| count != 0)
+        && later
+            .checked_add(COUNT_LEN)
+            .is_some_and(|trailer| count_trailer(payload, trailer))
+        && count_cell(payload, value).is_some()
 }
 
 /// Whether a count's trailer begins at `at`: three zero bytes, then the

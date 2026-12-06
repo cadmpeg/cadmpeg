@@ -6,7 +6,8 @@ use crate::decode::analytic::edges::{
     periodic_conic_edge_parameter_range,
 };
 use crate::decode::analytic::pcurves::{
-    native_pcurve_midpoint, pcurve_backed_periodic_conic_parameter_range, NativePcurveCandidates,
+    native_pcurve_midpoint, pcurve_backed_periodic_conic_parameter_range, ModelSurfacePositions,
+    NativePcurveCandidates,
 };
 use crate::decode::surfaces::intersection_resolve::{
     curve_contains_points, select_unique_curve_candidate,
@@ -646,7 +647,7 @@ fn adjacent_face_pcurves_must_select_the_same_circle_arc() {
             &mut circle(),
             (7, [10, 11]),
             &candidates,
-            &surfaces,
+            (&surfaces, &ModelSurfacePositions::new(&surfaces)),
             points,
             &crate::decode::source_carriers::SourceUnitCarriers::default(),
         )
@@ -661,7 +662,7 @@ fn adjacent_face_pcurves_must_select_the_same_circle_arc() {
         &mut reversed,
         (7, [10, 11]),
         &candidates,
-        &surfaces,
+        (&surfaces, &ModelSurfacePositions::new(&surfaces)),
         reversed_points,
         &crate::decode::source_carriers::SourceUnitCarriers::default(),
     )
@@ -688,7 +689,7 @@ fn adjacent_face_pcurves_must_select_the_same_circle_arc() {
             &mut circle(),
             (7, [10, 11]),
             &candidates,
-            &surfaces,
+            (&surfaces, &ModelSurfacePositions::new(&surfaces)),
             points,
             &crate::decode::source_carriers::SourceUnitCarriers::default(),
         )

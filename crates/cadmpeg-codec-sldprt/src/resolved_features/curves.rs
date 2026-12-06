@@ -22,9 +22,9 @@ use crate::records::ObjectId;
 use crate::records::{FeatureInputLane, SketchInputEntity, SketchInputKind};
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
 
@@ -57,11 +57,11 @@ pub(crate) struct SketchPlaneFrame {
     pub(super) u_axis_source: SketchPlaneUAxisSource,
     /// The principal plane whose frame this is, when the frame comes from a
     /// principal-plane feature rather than from a stored or derived frame.
-    pub(super) principal: Option<cadmpeg_ir::features::PrincipalPlane>,
+    pub(super) principal: Option<crate::classification::PrincipalPlane>,
 }
 
 impl SketchPlaneFrame {
-    pub(super) fn principal(plane: cadmpeg_ir::features::PrincipalPlane) -> Self {
+    pub(super) fn principal(plane: crate::classification::PrincipalPlane) -> Self {
         let (origin, normal, u_axis) = principal_sketch_frame(plane);
         Self {
             origin,
@@ -2031,7 +2031,8 @@ pub(super) fn unique_dimensioned_rectangle_markers<'a>(
     if dimensions_mm.len() < 2 {
         return None;
     }
-    let mut points = Vec::new();
+    // A corner is a grid cell that holds exactly one marker.
+    let mut cells = HashMap::<(i64, i64), Option<&'a SketchInputEntity>>::new();
     for marker in markers {
         let Some([u, v]) = marker
             .coordinates_m
@@ -2039,68 +2040,77 @@ pub(super) fn unique_dimensioned_rectangle_markers<'a>(
         else {
             continue;
         };
-        let Some(cells) =
-            quantize(Point2::new(u * NATIVE_TO_IR, v * NATIVE_TO_IR), QUANTUM).cells()
+        let Some(cell) = quantize(Point2::new(u * NATIVE_TO_IR, v * NATIVE_TO_IR), QUANTUM).cells()
         else {
             continue;
         };
-        points.push((*marker, cells));
+        cells
+            .entry(cell)
+            .and_modify(|slot| *slot = None)
+            .or_insert(Some(*marker));
     }
-    let mut u = Vec::new();
-    let mut v = Vec::new();
-    for (_, point) in &points {
-        u.push(point.0);
-        v.push(point.1);
+    let corners = cells
+        .iter()
+        .filter_map(|(&cell, marker)| marker.map(|marker| (cell, marker)))
+        .collect::<HashMap<_, _>>();
+    let mut rows = std::collections::BTreeMap::<i64, Vec<i64>>::new();
+    for &(u, v) in corners.keys() {
+        rows.entry(v).or_default().push(u);
     }
-    u.sort_unstable_by(Ord::cmp);
-    u.dedup();
-    v.sort_unstable_by(Ord::cmp);
-    v.dedup();
-    let dimensions_match = |u0: i64, u1: i64, v0: i64, v1: i64| {
-        let (Some(u_cells), Some(v_cells)) = (
-            u1.checked_sub(u0)
-                .and_then(cadmpeg_core::convert::f64_from_i64),
-            v1.checked_sub(v0)
-                .and_then(cadmpeg_core::convert::f64_from_i64),
-        ) else {
-            return false;
-        };
-        let u_span = u_cells * QUANTUM;
-        let v_span = v_cells * QUANTUM;
-        dimensions_mm
-            .iter()
-            .enumerate()
-            .any(|(first_index, first)| {
+    for row in rows.values_mut() {
+        row.sort_unstable();
+    }
+    // The dimensions whose length a span of grid cells matches, by span.
+    let mut matching = HashMap::<i64, Vec<usize>>::new();
+    let mut dimensions_of = |cells: i64| -> Vec<usize> {
+        matching
+            .entry(cells)
+            .or_insert_with(|| {
+                let Some(span) = cadmpeg_core::convert::f64_from_i64(cells) else {
+                    return Vec::new();
+                };
+                let span = span * QUANTUM;
                 dimensions_mm
                     .iter()
                     .enumerate()
-                    .any(|(second_index, second)| {
-                        first_index != second_index
-                            && ((same_dimension_length(*first, u_span)
-                                && same_dimension_length(*second, v_span))
-                                || (same_dimension_length(*first, v_span)
-                                    && same_dimension_length(*second, u_span)))
-                    })
+                    .filter(|(_, length)| same_dimension_length(**length, span))
+                    .map(|(index, _)| index)
+                    .collect()
             })
+            .clone()
+    };
+    // Two distinct dimensions give the two spans.
+    let distinct_pair = |first: &[usize], second: &[usize]| {
+        first
+            .iter()
+            .any(|left| second.iter().any(|right| left != right))
     };
     let mut selected = None;
-    for (first_u_index, &u0) in u.iter().enumerate() {
-        for &u1 in &u[first_u_index + 1..] {
-            for (first_v_index, &v0) in v.iter().enumerate() {
-                for &v1 in &v[first_v_index + 1..] {
-                    if !dimensions_match(u0, u1, v0, v1) {
+    for (&v0, lower) in &rows {
+        for (first_u_index, &u0) in lower.iter().enumerate() {
+            for &u1 in &lower[first_u_index + 1..] {
+                let Some(u_cells) = u1.checked_sub(u0) else {
+                    continue;
+                };
+                let u_dimensions = dimensions_of(u_cells);
+                if u_dimensions.is_empty() {
+                    continue;
+                }
+                for (&v1, upper) in
+                    rows.range((std::ops::Bound::Excluded(v0), std::ops::Bound::Unbounded))
+                {
+                    if upper.binary_search(&u0).is_err() || upper.binary_search(&u1).is_err() {
                         continue;
                     }
-                    let corners = [(u0, v0), (u1, v0), (u1, v1), (u0, v1)];
-                    let matched = corners.map(|corner| {
-                        let mut matches = points
-                            .iter()
-                            .filter(|(_, point)| *point == corner)
-                            .map(|(marker, _)| *marker);
-                        let marker = matches.next()?;
-                        matches.next().is_none().then_some(marker)
-                    });
-                    let [Some(first), Some(second), Some(third), Some(fourth)] = matched else {
+                    let Some(v_cells) = v1.checked_sub(v0) else {
+                        continue;
+                    };
+                    if !distinct_pair(&u_dimensions, &dimensions_of(v_cells)) {
+                        continue;
+                    }
+                    let rectangle = [(u0, v0), (u1, v0), (u1, v1), (u0, v1)]
+                        .map(|corner| corners.get(&corner).copied());
+                    let [Some(first), Some(second), Some(third), Some(fourth)] = rectangle else {
                         continue;
                     };
                     if selected.replace([first, second, third, fourth]).is_some() {
@@ -2330,3 +2340,6 @@ pub(super) fn compact_line_chain_addresses(
 
 #[cfg(test)]
 mod curves_tests;
+
+#[cfg(test)]
+mod rectangle_search_tests;

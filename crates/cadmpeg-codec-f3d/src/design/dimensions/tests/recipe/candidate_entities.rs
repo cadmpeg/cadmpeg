@@ -13,7 +13,7 @@ fn recipe_linear_dimension_candidates_resolve_unique_vertical_distance() {
             SketchGeometry::point(Point2::new(u, v)).unwrap(),
         )
     };
-    let parameter = cadmpeg_ir::features::ParameterId::mint("synthetic:test:id#parameter")
+    let parameter = cadmpeg_ir::design::ids::ParameterId::mint("synthetic:test:id#parameter")
         .expect("identity grammar");
     let mut entities = vec![
         point("synthetic:test:id#first", -30.0, 2.0),
