@@ -280,7 +280,10 @@ reference.
 
 Explicit feature and operation provenance refers to the producer of the
 selected geometry revision. Rollback transitions establish that revision's
-producer interval. The final consumed selection includes edges reached by
+producer interval. A query with `historyType: "CREATION"` names the feature
+that created the operand; a later feature may have re-identified the operand,
+and the deterministic ID then belongs to that later feature. The operand
+depends on both features. The final consumed selection includes edges reached by
 tangent propagation. Compact fields and outer fields describe the same
 operand; outer deterministic IDs remain part of that operand.
 
