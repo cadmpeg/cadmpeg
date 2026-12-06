@@ -710,9 +710,12 @@ pub(crate) fn emit_export_plan(
         let annotations = plan.annotations().cloned();
         let (report, written) = artifact_store::write_plan_atomic(path, plan, spool)?;
         let sidecar = match written.iter().find(|file| &file.path == path) {
-            Some(file) if format == Format::Cadir => {
-                artifact_store::persist_decode_sidecar(path, &file.sha256, origin, annotations)?
-            }
+            Some(file) if format == Format::Cadir => artifact_store::persist_decode_sidecar(
+                path,
+                &file.sha256,
+                origin,
+                annotations.as_ref(),
+            )?,
             Some(_) | None => SidecarPersistOutcome::Absent,
         };
         Ok(ExportEmission {

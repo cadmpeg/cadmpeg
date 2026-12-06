@@ -4,6 +4,7 @@
 use super::Brep;
 use crate::container::ContainerScan;
 use crate::ids::ID_FORMAT;
+use cadmpeg_asm::brep::AsmBrep;
 use cadmpeg_asm::ids::IdFormat;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -164,75 +165,7 @@ impl Brep {
                 linked_edges.insert(edge.as_str());
             }
         }
-        let mut attributed_faces = HashSet::new();
-        for attribute in &self.asm.attributes {
-            if let AttributeTarget::Face(face) = &attribute.target.entity {
-                attributed_faces.insert(face.as_str());
-            }
-        }
-        let mut loops_by_face = HashMap::<&str, Vec<&str>>::new();
-        for row in &self.asm.loops {
-            loops_by_face
-                .entry(row.face.as_str())
-                .or_default()
-                .push(row.id.as_str());
-        }
-        let mut faces_by_shell = HashMap::<&str, Vec<&str>>::new();
-        for face in &self.asm.faces {
-            faces_by_shell
-                .entry(face.shell.as_str())
-                .or_default()
-                .push(face.id.as_str());
-        }
-        let mut edges_by_loop = HashMap::<&str, Vec<&str>>::new();
-        for coedge in &self.asm.coedges {
-            edges_by_loop
-                .entry(coedge.owner_loop.as_str())
-                .or_default()
-                .push(coedge.edge.as_str());
-        }
-        let shells = self
-            .asm
-            .shells
-            .iter()
-            .map(|shell| (shell.region.as_str(), shell))
-            .fold(
-                HashMap::<&str, Vec<_>>::new(),
-                |mut by_region, (region, shell)| {
-                    by_region.entry(region).or_default().push(shell);
-                    by_region
-                },
-            );
-        let mut regions = HashSet::new();
-        for row in &self.asm.regions {
-            let shells = shells.get(row.id.as_str()).map_or(&[][..], Vec::as_slice);
-            let mut edge_count = 0_usize;
-            let is_region = shells.iter().all(|shell| {
-                shell.wire_edges().next().is_none()
-                    && faces_by_shell
-                        .get(shell.id.as_str())
-                        .into_iter()
-                        .flatten()
-                        .all(|face| {
-                            !attributed_faces.contains(face)
-                                && loops_by_face
-                                    .get(face)
-                                    .into_iter()
-                                    .flatten()
-                                    .flat_map(|ring| edges_by_loop.get(ring).into_iter().flatten())
-                                    .all(|edge| {
-                                        edge_count += 1;
-                                        linked_edges.contains(edge)
-                                    })
-                        })
-            });
-            if is_region && edge_count != 0 {
-                regions.insert(row.body.clone());
-            } else {
-                regions.remove(&row.body);
-            }
-        }
-        regions
+        region_bodies(&self.asm, &linked_edges)
     }
 
     pub(crate) fn retain_bodies(
@@ -396,7 +329,8 @@ impl Brep {
         namespace: &str,
         body: &BodyId,
     ) -> Result<BodyId, CodecError> {
-        BodyId::mint(qualified_id(format, namespace, body.as_str())).map_err(CodecError::malformed)
+        BodyId::mint(Qualifier::new(format, namespace).id(body.as_str()))
+            .map_err(CodecError::malformed)
     }
 
     /// Qualify identity fields while preserving ordinary text and numeric payloads.
@@ -406,7 +340,8 @@ impl Brep {
         format: IdFormat,
         namespace: &str,
     ) -> Result<(), CodecError> {
-        let mut map = IdentityMap::new(|source: &str| Ok(qualified_id(format, namespace, source)));
+        let qualifier = Qualifier::new(format, namespace);
+        let mut map = IdentityMap::new(|source: &str| Ok(qualifier.id(source)));
         let source = std::mem::take(self);
         let rewritten = source.rewrite_identities(ctx, &mut map);
         map.finish()?;
@@ -445,8 +380,8 @@ impl Brep {
             });
         }
         if let Some(namespace) = namespace {
-            let mut map =
-                IdentityMap::new(|source: &str| Ok(qualified_id(ID_FORMAT, namespace, source)));
+            let qualifier = Qualifier::new(ID_FORMAT, namespace);
+            let mut map = IdentityMap::new(|source: &str| Ok(qualifier.id(source)));
             let rewritten = withheld.rewrite_identities(ctx, &mut map);
             map.finish()?;
             withheld = rewritten?;
@@ -462,11 +397,31 @@ impl Brep {
     }
 }
 
-/// The id `source` takes in the BREP graph of blob `namespace`.
-fn qualified_id(format: IdFormat, namespace: &str, source: &str) -> String {
-    let prefix = format!("{format}:");
-    let suffix = source.strip_prefix(prefix.as_str()).unwrap_or(source);
-    format!("{format}:brep/{namespace}/{suffix}")
+/// What gives each id of the BREP graph of one blob the id it takes in the
+/// graph of that blob's namespace.
+pub(crate) struct Qualifier {
+    /// The text that opens an id of the format.
+    format: String,
+    /// The text that opens a qualified id.
+    qualified: String,
+}
+
+impl Qualifier {
+    pub(crate) fn new(format: IdFormat, namespace: &str) -> Self {
+        Self {
+            format: format!("{format}:"),
+            qualified: format!("{format}:brep/{namespace}/"),
+        }
+    }
+
+    /// The id `source` takes.
+    pub(crate) fn id(&self, source: &str) -> String {
+        let suffix = source.strip_prefix(self.format.as_str()).unwrap_or(source);
+        let mut id = String::with_capacity(self.qualified.len() + suffix.len());
+        id.push_str(&self.qualified);
+        id.push_str(suffix);
+        id
+    }
 }
 
 impl RewriteIdentities for Brep {
@@ -503,6 +458,94 @@ impl RewriteIdentities for Brep {
         self.creation_timestamps = self.creation_timestamps.rewrite_identities(ctx, map)?;
         Ok(self)
     }
+}
+
+/// [`Brep::sketch_region_bodies`] of a graph whose sketch-curve links are
+/// those its attributes store.
+pub(crate) fn sketch_region_bodies(asm: &AsmBrep) -> HashSet<BodyId> {
+    let linked_edges = asm
+        .attributes
+        .iter()
+        .filter(|attribute| super::stores_sketch_curve_link(attribute))
+        .filter_map(|attribute| match &attribute.target.entity {
+            AttributeTarget::Edge(edge) => Some(edge.as_str()),
+            _ => None,
+        })
+        .collect();
+    region_bodies(asm, &linked_edges)
+}
+
+/// Bodies of `asm` with at least one edge, whose every edge is one of
+/// `linked_edges`, and whose faces store no attribute.
+fn region_bodies(asm: &AsmBrep, linked_edges: &HashSet<&str>) -> HashSet<BodyId> {
+    let mut attributed_faces = HashSet::new();
+    for attribute in &asm.attributes {
+        if let AttributeTarget::Face(face) = &attribute.target.entity {
+            attributed_faces.insert(face.as_str());
+        }
+    }
+    let mut loops_by_face = HashMap::<&str, Vec<&str>>::new();
+    for row in &asm.loops {
+        loops_by_face
+            .entry(row.face.as_str())
+            .or_default()
+            .push(row.id.as_str());
+    }
+    let mut faces_by_shell = HashMap::<&str, Vec<&str>>::new();
+    for face in &asm.faces {
+        faces_by_shell
+            .entry(face.shell.as_str())
+            .or_default()
+            .push(face.id.as_str());
+    }
+    let mut edges_by_loop = HashMap::<&str, Vec<&str>>::new();
+    for coedge in &asm.coedges {
+        edges_by_loop
+            .entry(coedge.owner_loop.as_str())
+            .or_default()
+            .push(coedge.edge.as_str());
+    }
+    let shells = asm
+        .shells
+        .iter()
+        .map(|shell| (shell.region.as_str(), shell))
+        .fold(
+            HashMap::<&str, Vec<_>>::new(),
+            |mut by_region, (region, shell)| {
+                by_region.entry(region).or_default().push(shell);
+                by_region
+            },
+        );
+    let mut regions = HashSet::new();
+    for row in &asm.regions {
+        let shells = shells.get(row.id.as_str()).map_or(&[][..], Vec::as_slice);
+        let mut edge_count = 0_usize;
+        let is_region = shells.iter().all(|shell| {
+            shell.wire_edges().next().is_none()
+                && faces_by_shell
+                    .get(shell.id.as_str())
+                    .into_iter()
+                    .flatten()
+                    .all(|face| {
+                        !attributed_faces.contains(face)
+                            && loops_by_face
+                                .get(face)
+                                .into_iter()
+                                .flatten()
+                                .flat_map(|ring| edges_by_loop.get(ring).into_iter().flatten())
+                                .all(|edge| {
+                                    edge_count += 1;
+                                    linked_edges.contains(edge)
+                                })
+                    })
+        });
+        if is_region && edge_count != 0 {
+            regions.insert(row.body.clone());
+        } else {
+            regions.remove(&row.body);
+        }
+    }
+    regions
 }
 
 #[cfg(test)]

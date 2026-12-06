@@ -123,6 +123,7 @@ pub(super) fn keep_faces_and_carriers(
         if r.head() != "face" {
             continue;
         }
+        out.mark(super::units::Pass::Faces, r.index);
         // A standalone face cannot supply the shell required by the neutral
         // topology. Do not reach its children or carriers through an owner
         // that the emit pass must omit.
@@ -312,7 +313,8 @@ pub(super) fn walk_reachable_topology(
         ..
     } = &mut *reach;
     // Walk each kept face's loops and coedge rings, collecting supporting graph.
-    let face_indices = kept_faces.iter().copied().collect::<Vec<_>>();
+    let mut face_indices = kept_faces.iter().copied().collect::<Vec<_>>();
+    face_indices.sort_unstable();
     for face_idx in face_indices {
         let Some(face) = by_index.get(&face_idx) else {
             continue;
@@ -619,6 +621,7 @@ pub(super) fn collect_wire_topology(
     // A coedge has one owner, so each is walked by at most one wire.
     let mut walked_coedges = HashSet::new();
     for shell in records.iter().filter(|record| record.head() == "shell") {
+        out.mark(super::units::Pass::WireShells, shell.index);
         let shell_index = i64::try_from(shell.index).map_err(|_| {
             cadmpeg_core::CodecError::malformed("ASM record index exceeds the i64 range")
         })?;
