@@ -248,7 +248,9 @@ feature to its Part Studio model.
 
 `UP_TO_NEXT` ends on the first stored planar face that every ray of the profile
 meets. The Boolean operation does not select the face. The profile is a closed
-convex line boundary. The rollback state lists the faces of every body before
+convex line boundary or one full circle. A profile of one region of a sketch
+uses the curves of the region boundary over their stored intervals; a region
+with a hole does not qualify. The rollback state lists the faces of every body before
 the feature. Each body stores a `type` and a `consumedByComposite` flag. A live
 body is a body that no composite consumes. Candidate faces and blocking faces
 belong to live bodies of every type. Each face stores a plane, line carriers,
