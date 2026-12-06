@@ -3,6 +3,7 @@
 
 use serde::Serialize;
 
+#[doc(hidden)]
 pub mod rewrite;
 /// Caller-accounted structural JSON projection.
 pub mod structural;
@@ -207,7 +208,7 @@ impl EntityKind {
     }
 
     /// Every registered entity kind in canonical arena order.
-    pub const ALL: [Self; 62] = [
+    pub const ALL: &'static [Self] = &[
         Self::Body,
         Self::Region,
         Self::Shell,
@@ -273,12 +274,20 @@ impl EntityKind {
     ];
 }
 
+mod sealed {
+    pub trait Arena {}
+    pub trait Entity {}
+}
+
+impl sealed::Entity for crate::topology::Region {}
+impl<T: EntitySchema> sealed::Arena for T {}
+
 /// The kind and identity of a record of any registered arena.
 ///
 /// Every [`EntitySchema`] record has them. A record of the `design` or
 /// `process` home has them without the identity rewrite of [`EntitySchema`];
-/// a design record shares the id of the `model` record it restates.
-pub trait ArenaRecord {
+/// a design scope shares the id of its product definition.
+pub trait ArenaRecord: sealed::Arena {
     /// The record's canonical arena kind.
     const KIND: EntityKind;
 
@@ -296,6 +305,7 @@ impl<T: EntitySchema> ArenaRecord for T {
 
 macro_rules! impl_arena_record {
     ($type:ty, $kind:ident, $($identity:tt)+) => {
+        impl sealed::Arena for $type {}
         impl ArenaRecord for $type {
             const KIND: EntityKind = EntityKind::$kind;
 
@@ -388,7 +398,7 @@ impl_arena_record!(crate::process::toolpath::Toolpath, ProcessToolpath, id);
 impl_arena_record!(crate::process::state::ProcessState, ProcessState, id);
 
 /// Schema behavior required for every entity admitted to a model arena.
-pub trait EntitySchema: Serialize + rewrite::typed::RewriteIdentities {
+pub trait EntitySchema: sealed::Entity + Serialize + rewrite::typed::RewriteIdentities {
     /// Entity's canonical arena kind.
     const KIND: EntityKind;
 
@@ -414,6 +424,7 @@ pub trait EntitySchema: Serialize + rewrite::typed::RewriteIdentities {
 
 macro_rules! impl_entity_schema {
     ($type:ty, $kind:ident, $identity:ident $(.$inner:tt)?; $($field:ident),+ $(,)?) => {
+        impl sealed::Entity for $type {}
         impl EntitySchema for $type {
             const KIND: EntityKind = EntityKind::$kind;
 
@@ -432,6 +443,7 @@ impl_entity_schema!(crate::topology::Loop, Loop, id; id, face, boundary);
 impl_entity_schema!(crate::topology::Coedge, Coedge, id; id, owner_loop, edge, radial_next, sense, pcurves, use_curve);
 impl_entity_schema!(crate::topology::Edge, Edge, id; id, carrier, ends, tolerance);
 impl_entity_schema!(crate::topology::Vertex, Vertex, id; id, point, tolerance);
+impl sealed::Entity for crate::topology::Point {}
 impl EntitySchema for crate::topology::Point {
     const KIND: EntityKind = EntityKind::Point;
     fn identity(&self) -> &str {
@@ -442,6 +454,7 @@ impl_entity_schema!(crate::geometry::Surface, Surface, id; id, geometry, source_
 impl_entity_schema!(crate::geometry::Curve, Curve, id; id, geometry, parameter_range, source_object);
 impl_entity_schema!(crate::subd::SubdSurface, SubdSurface, id; id, scheme, cage, source_object);
 impl_entity_schema!(crate::geometry::pcurve::Pcurve, Pcurve, id; id, geometry, metadata);
+impl sealed::Entity for crate::geometry::ProceduralSurface {}
 impl EntitySchema for crate::geometry::ProceduralSurface {
     const KIND: EntityKind = EntityKind::ProceduralSurface;
 
@@ -450,6 +463,7 @@ impl EntitySchema for crate::geometry::ProceduralSurface {
     }
 }
 
+impl sealed::Entity for crate::geometry::ProceduralCurve {}
 impl EntitySchema for crate::geometry::ProceduralCurve {
     const KIND: EntityKind = EntityKind::ProceduralCurve;
 
@@ -461,6 +475,7 @@ impl_entity_schema!(crate::assets::Asset, Asset, id; id, name, media_type, conte
 impl_entity_schema!(crate::products::ProductDefinition, ProductDefinition, id; id, kind, source_name, label, description, part_number, title, bom_properties, generated_from, storage, bodies, occurrences, instance_bodies, representations, default_representation, units, general_tolerance, unstated, active, native_ref);
 impl_entity_schema!(crate::products::Occurrence, Occurrence, id; id, prototype, transform, suppressed, visible, representation, overrides, name, native_ref);
 impl_entity_schema!(crate::drawings::Drawing, Drawing, id; id, name, visible, definition, assets, native_ref, unstated, native_options, source_settings);
+impl sealed::Entity for crate::tessellation::Tessellation {}
 impl EntitySchema for crate::tessellation::Tessellation {
     const KIND: EntityKind = EntityKind::Tessellation;
 

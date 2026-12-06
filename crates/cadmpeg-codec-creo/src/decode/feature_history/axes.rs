@@ -57,7 +57,7 @@ pub(in super::super) fn resolved_revolution_axis(
             let direction = normalize(std::array::from_fn(|axis| end[axis] - start[axis]))?;
             Some(RevolutionAxis {
                 origin: cadmpeg_ir::units::FinitePoint3::new(Point3::from(start))?,
-                direction: cadmpeg_ir::units::FeatureDirection3::new(Vector3::from(direction))?,
+                direction: cadmpeg_ir::units::NonzeroVector3::new(Vector3::from(direction))?,
             })
         });
     let Some(axis) = candidates.next() else {
@@ -208,7 +208,7 @@ pub(in super::super) fn full_turn_revolution_carrier_axis(
         }
     }
     cadmpeg_ir::units::FinitePoint3::new(Point3::from(origin))
-        .zip(cadmpeg_ir::units::FeatureDirection3::new(Vector3::from(
+        .zip(cadmpeg_ir::units::NonzeroVector3::new(Vector3::from(
             direction,
         )))
         .map(|(origin, direction)| RevolutionAxis { origin, direction })

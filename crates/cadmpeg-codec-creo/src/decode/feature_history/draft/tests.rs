@@ -445,3 +445,237 @@ fn section_datum_refuses_unresolved_placement() {
         Operation::DatumPlane(None),
     );
 }
+
+#[test]
+fn cap_direction_retains_only_agreeing_bounded_extent() {
+    use crate::decode::operation::ExtrudeExtent;
+    use crate::feature::entity::{entry_payload, FeatureEntityTable, FeatureEntityTableEntry};
+    use crate::surface::{
+        BoundaryType, InlineSurfaceCarrier, InlineType26MinorRadius, PlaneEnvelope,
+        PlaneEnvelopeRecord, PositionalCylinderFrame, SurfaceBodyBoundary, SurfaceKind,
+        SurfaceParameterCarrier, SurfaceParameterRecord, SurfaceRow,
+    };
+    use cadmpeg_ir::scalar::NonZeroLength;
+    let entry = |entity_id, class_id, source| FeatureEntityTableEntry {
+        entity_id,
+        payload: entry_payload(class_id, source, None, None),
+        prefixed: false,
+        offset: 0,
+        end_offset: 0,
+    };
+    let row = |id, kind| SurfaceRow {
+        id,
+        kind,
+        feature_id: 7,
+        reversed: false,
+        boundary_type: BoundaryType::Code00,
+        next_surface: 0,
+        offset: 0,
+    };
+    let envelope = |id, corners, equal| PlaneEnvelopeRecord {
+        surface_id: id,
+        body: Vec::new(),
+        envelope: PlaneEnvelope::Standard {
+            bounds_2d: [[None, None], [None, None]],
+            corners_3d: corners,
+        },
+        corner_coordinate_equal: equal,
+        scalar_tokens: Vec::new(),
+        row_offset: 0,
+        offset: 0,
+    };
+    let cylinder = |z, sign| {
+        let origin = [0.0, 0.0, z];
+        let axis = [0.0, 0.0, sign];
+        let frame = PositionalCylinderFrame::new(origin, axis, [1.0, 0.0, 0.0], 1.0, Some(13.0))
+            .expect("cylinder frame");
+        let parameter = SurfaceParameterRecord {
+            surface_id: 35,
+            body: Vec::new(),
+            scalar_tokens: Vec::new(),
+            opaque_spans: Vec::new(),
+            scalar_frames: Vec::new(),
+            carrier: SurfaceParameterCarrier::Resolved(InlineSurfaceCarrier::Cylinder {
+                frame,
+                split_bounds: None,
+            }),
+            boundary: SurfaceBodyBoundary::CompoundClose,
+            offset: 0,
+            type26_minor_radius: InlineType26MinorRadius::Absent,
+            body_offset: 0,
+        };
+        let surface = Surface {
+            id: SurfaceId::mint("creo:visibgeom:surface#35".to_string()).expect("surface id"),
+            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+                cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+                    Point3::new(0.0, 0.0, z),
+                    Vector3::new(0.0, 0.0, sign),
+                    Vector3::new(1.0, 0.0, 0.0),
+                    1.0,
+                )
+                .expect("cylinder"),
+            )),
+            source_object: None,
+        };
+        (parameter, surface)
+    };
+    let mut scan = crate::test_support::empty_container_scan();
+    scan.features.entity_tables.push(FeatureEntityTable::new(
+        7,
+        29,
+        vec![
+            entry(31, 204, None),
+            entry(32, 203, None),
+            entry(33, 200, Some(4)),
+            entry(34, 200, Some(5)),
+            entry(35, 200, Some(6)),
+        ],
+        &std::collections::BTreeSet::new(),
+        0,
+    ));
+    scan.surfaces
+        .nonvisible_rows
+        .extend([row(31, SurfaceKind::Plane), row(32, SurfaceKind::Plane)]);
+    scan.surfaces.rows.extend([
+        row(33, SurfaceKind::Plane),
+        row(34, SurfaceKind::Plane),
+        row(35, SurfaceKind::Cylinder),
+    ]);
+    scan.planes.nonvisible_envelopes.extend([
+        envelope(
+            31,
+            [
+                [Some(-1.0), Some(-1.0), Some(-6.0)],
+                [Some(1.0), Some(1.0), Some(-6.0)],
+            ],
+            [Some(false), Some(false), Some(true)],
+        ),
+        envelope(
+            32,
+            [
+                [Some(-0.8), Some(-0.8), Some(7.0)],
+                [Some(0.8), Some(0.8), Some(7.0)],
+            ],
+            [Some(false), Some(false), Some(true)],
+        ),
+    ]);
+    scan.planes.envelopes.extend([
+        envelope(
+            33,
+            [
+                [Some(0.6), Some(-0.5), Some(-5.0)],
+                [Some(0.6), Some(0.5), Some(6.0)],
+            ],
+            [Some(true), Some(false), Some(false)],
+        ),
+        envelope(
+            34,
+            [
+                [Some(-0.5), Some(0.6), Some(-5.0)],
+                [Some(0.5), Some(0.6), Some(6.0)],
+            ],
+            [Some(false), Some(true), Some(false)],
+        ),
+    ]);
+    let (parameter, surface) = cylinder(-6.0, 1.0);
+    scan.surfaces.parameters.push(parameter);
+    let mut ir = CadIr::empty();
+    ir.geometry.surfaces.push(surface);
+    let sources = crate::decode::source_carriers::SourceUnitCarriers::default();
+    assert_eq!(
+        super::linear_extrusion_extent_and_direction(&scan, &ir, &sources, 7).expect("admitted"),
+        Some((
+            (
+                Some(ExtrudeExtent::OneSided(
+                    NonZeroLength::new(13.0).expect("length")
+                )),
+                [0.0, 0.0, 1.0]
+            ),
+            false
+        ))
+    );
+    let (parameter, surface) = cylinder(7.0, -1.0);
+    scan.surfaces.parameters[0] = parameter;
+    ir.geometry.surfaces[0] = surface;
+    assert_eq!(
+        super::linear_extrusion_extent_and_direction(&scan, &ir, &sources, 7).expect("admitted"),
+        Some(((None, [0.0, 0.0, 1.0]), false))
+    );
+    scan.planes.envelopes.clear();
+    let (parameter, surface) = cylinder(-6.0, 1.0);
+    scan.surfaces.parameters[0] = parameter;
+    ir.geometry.surfaces[0] = surface;
+    assert_eq!(
+        crate::decode::sweep::planes::generated_cap_plane_extent(&scan, &ir, &sources, 7)
+            .expect("admitted"),
+        Some((None, [0.0, 0.0, 1.0]))
+    );
+    let (parameter, surface) = cylinder(-5.0, 1.0);
+    scan.surfaces.parameters[0] = parameter;
+    ir.geometry.surfaces[0] = surface;
+    assert!(
+        crate::decode::sweep::planes::generated_cap_plane_extent(&scan, &ir, &sources, 7)
+            .expect("admitted")
+            .is_none()
+    );
+    let (parameter, surface) = cylinder(-6.0, 1.0);
+    scan.surfaces.parameters[0] = parameter;
+    ir.geometry.surfaces[0] = surface;
+    scan.features.entity_tables[0] = FeatureEntityTable::new(
+        7,
+        29,
+        vec![
+            entry(31, 204, None),
+            entry(32, 203, None),
+            entry(33, 200, Some(4)),
+            entry(34, 200, Some(5)),
+            entry(35, 200, None),
+        ],
+        &std::collections::BTreeSet::new(),
+        0,
+    );
+    assert!(
+        crate::decode::sweep::planes::generated_cap_plane_extent(&scan, &ir, &sources, 7)
+            .expect("admitted")
+            .is_none()
+    );
+    scan.features.entity_tables[0] = FeatureEntityTable::new(
+        7,
+        29,
+        vec![
+            entry(31, 204, None),
+            entry(32, 203, None),
+            entry(33, 200, Some(4)),
+            entry(35, 200, None),
+        ],
+        &std::collections::BTreeSet::new(),
+        0,
+    );
+    assert_eq!(
+        crate::decode::sweep::planes::generated_cap_plane_extent(&scan, &ir, &sources, 7)
+            .expect("admitted"),
+        Some((None, [0.0, 0.0, 1.0]))
+    );
+    let (parameter, surface) = cylinder(7.0, -1.0);
+    scan.surfaces.parameters[0] = parameter;
+    ir.geometry.surfaces[0] = surface;
+    assert!(
+        crate::decode::sweep::planes::generated_cap_plane_extent(&scan, &ir, &sources, 7)
+            .expect("admitted")
+            .is_none()
+    );
+    let (parameter, surface) = cylinder(-6.0, 1.0);
+    scan.surfaces.parameters[0] = parameter;
+    ir.geometry.surfaces[0] = surface;
+    if let PlaneEnvelope::Standard { corners_3d, .. } =
+        &mut scan.planes.nonvisible_envelopes[0].envelope
+    {
+        corners_3d[0][0] = Some(-0.5);
+        corners_3d[1][0] = Some(0.5);
+    }
+    assert!(
+        crate::decode::sweep::planes::generated_cap_plane_extent(&scan, &ir, &sources, 7)
+            .expect("admitted")
+            .is_none()
+    );
+}

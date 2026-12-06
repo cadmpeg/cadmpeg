@@ -665,8 +665,8 @@ pub(crate) fn face_outer_bound_is_canonicalized_ahead_of_inner_bounds() {
             let crate::parse::Value::Reference(second) = bounds[1] else {
                 return None;
             };
-            let first_record = exchange.records().get(&first)?.partials.first();
-            let second_record = exchange.records().get(&second)?.partials.first();
+            let first_record = exchange.records().get(first)?.partials.first();
+            let second_record = exchange.records().get(second)?.partials.first();
             let (outer, inner) = if first_record.name == "FACE_OUTER_BOUND" {
                 (first, second)
             } else if second_record.name == "FACE_OUTER_BOUND" {
@@ -675,7 +675,7 @@ pub(crate) fn face_outer_bound_is_canonicalized_ahead_of_inner_bounds() {
                 return None;
             };
             let crate::parse::Value::Reference(outer_loop) =
-                exchange.records().get(&outer)?.partials[0]
+                exchange.records().get(outer)?.partials[0]
                     .parameters
                     .get(1)?
             else {

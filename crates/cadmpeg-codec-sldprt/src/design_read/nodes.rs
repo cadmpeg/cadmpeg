@@ -11,7 +11,7 @@ use cadmpeg_ir::design::ids::{SketchId, SpatialSketchId};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FeatureDatumPlaneFrame, FeatureSupportPlaneFrame};
+use cadmpeg_ir::units::{FinitePoint3, OrthogonalPlaneFrame};
 
 use crate::classification::{classify, FeatureClass};
 use crate::history::classify::{
@@ -26,7 +26,7 @@ use crate::history::project::{
     source_lookup_key, unique_source_bindings,
 };
 use crate::records::{Feature, FeatureHistory, FeatureInputLane, FeatureSource};
-use crate::resolved_features::component_paths::adjacent_extrusion_profiles;
+use crate::resolved_features::component_paths::{adjacent_extrusion_profiles, sketch_block_hosts};
 use crate::resolved_features::datums::{Datums, OffsetReference};
 use crate::resolved_features::terminations::sweep_reference_paths;
 
@@ -61,6 +61,10 @@ pub(crate) enum Role {
     Instance {
         /// The block definition's source, with its feature.
         block: Option<(u32, FeatureId)>,
+        /// The profile feature that owns the instance.
+        host: Option<FeatureId>,
+        /// The stored insertion origin in model coordinates.
+        origin: Option<FinitePoint3>,
         placement: Option<Transform>,
     },
     Plane(Plane),
@@ -79,7 +83,7 @@ pub(crate) enum Role {
 pub(crate) enum Plane {
     Principal(PrincipalPlane),
     Placed {
-        frame: FeatureDatumPlaneFrame,
+        frame: OrthogonalPlaneFrame,
         /// Whether the decoder constructs the u axis of `frame`.
         constructed: bool,
     },
@@ -95,7 +99,7 @@ pub(crate) enum Plane {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum PlaneReference {
     Feature(FeatureId),
-    Support(FeatureSupportPlaneFrame),
+    Support(OrthogonalPlaneFrame),
     Face,
 }
 
@@ -149,6 +153,7 @@ pub(crate) fn read(
     lanes: &[FeatureInputLane],
 ) -> Result<Vec<Node>, CodecError> {
     let adjacent = adjacent_extrusion_profiles(histories, lanes);
+    let block_hosts = sketch_block_hosts(histories, lanes);
     let paths = sweep_reference_paths(histories, lanes);
     let mut nodes = Vec::new();
     for history in histories {
@@ -172,6 +177,7 @@ pub(crate) fn read(
         let lookup = Lookup {
             history,
             datums,
+            lanes,
             natives,
             ids,
             by_source,
@@ -194,6 +200,12 @@ pub(crate) fn read(
                     }
                 }
                 Role::Sweep { path, .. } => *path |= paths.contains_key(&feature.id),
+                Role::Instance { host, .. } => {
+                    *host = block_hosts
+                        .get(feature.id.as_str())
+                        .map(|id| neutral_feature_id(id))
+                        .transpose()?;
+                }
                 _ => {}
             }
             nodes.push(Node {
@@ -215,6 +227,7 @@ pub(crate) fn read(
 struct Lookup<'a> {
     history: &'a FeatureHistory,
     datums: &'a Datums,
+    lanes: &'a [FeatureInputLane],
     natives: HashMap<String, &'a str>,
     ids: HashMap<String, FeatureId>,
     by_source: HashMap<FeatureSource, &'a Feature>,
@@ -252,7 +265,12 @@ impl Lookup<'_> {
                         .and_then(|source| {
                             Some((source.parse().ok()?, self.ids.get(source)?.clone()))
                         }),
-                    placement: sketch_block_placement(feature),
+                    host: None,
+                    origin: feature
+                        .properties
+                        .get("BlockOrigin")
+                        .and_then(|value| crate::history::literals::parse_point3_mm(value)),
+                    placement: sketch_block_placement(feature, self.history, self.lanes),
                 });
             }
             _ => {}
@@ -299,7 +317,7 @@ impl Lookup<'_> {
                     Some(PlaneReference::Feature(neutral_feature_id(plane)?))
                 }
                 Some(OffsetReference::Support((origin, normal, u_axis))) => {
-                    FeatureSupportPlaneFrame::new(*origin, *normal, *u_axis)
+                    OrthogonalPlaneFrame::new(*origin, *normal, *u_axis)
                         .map(PlaneReference::Support)
                 }
                 Some(OffsetReference::Face(_)) => Some(PlaneReference::Face),
@@ -331,7 +349,7 @@ impl Lookup<'_> {
         Ok(object.and_then(|object| {
             let (origin, normal, u_axis) = object.frame?;
             Some(Plane::Placed {
-                frame: FeatureDatumPlaneFrame::new(origin, normal, u_axis)?,
+                frame: OrthogonalPlaneFrame::new(origin, normal, u_axis)?,
                 constructed: object.constructed,
             })
         }))

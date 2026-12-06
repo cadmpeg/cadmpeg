@@ -174,13 +174,21 @@ fn a_section_dimension_is_the_literal_of_its_stored_number() {
 /// and no tree.
 #[test]
 fn a_dimension_of_a_type_with_no_unit_states_no_kind() {
-    let projected = project_one(&read(5, 99, real(3.0)));
+    let parameter = read(5, 99, real(3.0));
+    let (projected, losses) = project_all(std::slice::from_ref(&parameter), UnitSymbol::Mm);
+    let projected = &projected[0];
     assert_eq!(projected.kind, None);
     assert_eq!(
         projected.value,
         Some(ParameterValue::Number(FiniteReal::new(3.0).expect("value")))
     );
-    assert!(source_tokens(&projected).is_empty());
+    assert!(source_tokens(projected).is_empty());
+    let note = losses
+        .iter()
+        .find(|loss| loss.code == CreoLossCode::DesignParameterKindUnresolved.kind())
+        .expect("unresolved kind loss");
+    assert!(note.message.contains(parameter.id.as_str()));
+    assert!(note.message.contains("type 99"));
 
     let unread = project_one(&read(6, 99, None));
     assert_eq!((unread.kind, unread.value), (None, None));

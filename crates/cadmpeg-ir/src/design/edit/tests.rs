@@ -109,7 +109,7 @@ fn value_of(text: &str) -> Result<Value, EvalError> {
 
 fn number(text: &str) -> (f64, Quantity) {
     match value_of(text).unwrap() {
-        Value::Number { value, quantity } => (value, quantity),
+        Value::Number { value, quantity } => (value.get(), quantity),
         other => panic!("{text} is {other:?}"),
     }
 }
@@ -469,13 +469,17 @@ fn operators_check_their_operands() {
         Err(EvalError::Type(_))
     ));
     assert!(matches!(value_of("1 / 0"), Err(EvalError::Domain(_))));
+    assert!(matches!(
+        value_of("1e308 * 1e308"),
+        Err(EvalError::Domain(_))
+    ));
     assert!(matches!(value_of("sqrt(-1)"), Err(EvalError::Domain(_))));
     assert!(matches!(value_of("mod(1, 0)"), Err(EvalError::Domain(_))));
     assert!(matches!(value_of("t"), Err(EvalError::Unbound(_))));
     assert_eq!(
         value_of("if(true, 1, 1 / 0)"),
         Ok(Value::Number {
-            value: 1.0,
+            value: real(1.0),
             quantity: Quantity::REAL
         })
     );
@@ -510,7 +514,7 @@ fn a_deep_tree_evaluates_on_a_small_thread() {
         (
             Ok(Type::Number(Quantity::LENGTH)),
             Ok(Value::Number {
-                value: 1.0,
+                value: real(1.0),
                 quantity: Quantity::LENGTH
             })
         )

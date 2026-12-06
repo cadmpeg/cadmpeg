@@ -56,21 +56,21 @@ pub(crate) fn plan(
             recovered.sampled_fits.len(), recovered.residual_limit
         )));
     }
-    Ok(ExportBody {
-        bytes,
-        synthesis_cause: None,
-        census: outcome.census,
-        write_path: WritePath::Synthesized {
-            // STEP has no retained image: a provided fidelity is never replayed.
-            consumption: Consumption::NotConsumed,
-        },
-        coverage: ArenaCoverage::Declared(coverage(schema)),
+    Ok({
         // STEP holds no native record of any format.
-        native: NativeDispositions::dropped("which the STEP writer does not write"),
-        losses,
-        notes: outcome.notes,
-        written_row: None,
-        annotations: None,
+        let mut body = ExportBody::new(
+            bytes,
+            outcome.census,
+            WritePath::Synthesized {
+                // STEP has no retained image: a provided fidelity is never replayed.
+                consumption: Consumption::NotConsumed,
+            },
+            ArenaCoverage::Declared(coverage(schema)),
+            NativeDispositions::dropped("which the STEP writer does not write"),
+        );
+        body.losses = losses;
+        body.notes = outcome.notes;
+        body
     })
 }
 

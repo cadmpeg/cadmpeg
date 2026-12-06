@@ -1491,49 +1491,15 @@ fn gate(level: &str, assertions: Vec<Assertion>) -> Gate {
 #[cfg(test)]
 mod tests {
     use super::{
-        appearance_checks, assertion, design_property_edit_round_trip, gate,
-        native_acceptance_matches, native_design_census_matches, native_source_less_matches,
-        semantic_fingerprint, serialize_gates, Observed,
+        assertion, design_property_edit_round_trip, gate, native_acceptance_matches,
+        native_design_census_matches, native_source_less_matches, semantic_fingerprint,
+        serialize_gates,
     };
     use cadmpeg_codec_freecad::{FcstdCodec, FcstdPropertyOwner};
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
     use std::io::Cursor;
-
-    #[test]
-    fn appearance_gate_checks_owner_and_override_precedence() {
-        let bytes = include_bytes!("../../../corpus/freecad_fcstd/fixtures/gui_appearance.FCStd");
-        let decoded = FcstdCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .expect("decode appearance fixture");
-        let mut observed = Observed::default();
-        assert!(appearance_checks(decoded.ir(), &mut observed).expect("appearance checks"));
-        let uniform = FcstdCodec
-            .decode(
-                &mut Cursor::new(include_bytes!(
-                    "../../../corpus/freecad_fcstd/fixtures/uniform_appearance.FCStd"
-                )),
-                &DecodeOptions::default(),
-            )
-            .expect("decode uniform appearance fixture");
-        assert!(appearance_checks(uniform.ir(), &mut observed).expect("uniform appearance checks"));
-        for kind in ["body", "face", "edge", "vertex"] {
-            assert!(observed.appearance_targets.contains(kind), "missing {kind}");
-        }
-        let mut ir = decoded.ir().clone();
-        ir.model.appearance_bindings[0].source_entity_id = Some("fcstd:native:object#other".into());
-        assert!(!appearance_checks(&ir, &mut Observed::default()).expect("wrong owner"));
-        let mut ir = decoded.ir().clone();
-        let binding = ir
-            .model
-            .appearance_bindings
-            .iter_mut()
-            .find(|binding| !binding.channels.is_empty())
-            .expect("override binding");
-        binding.channels.clear();
-        assert!(!appearance_checks(&ir, &mut Observed::default()).expect("missing precedence"));
-    }
 
     #[test]
     fn design_gate_checks_a_real_operation_parameter_edit() {

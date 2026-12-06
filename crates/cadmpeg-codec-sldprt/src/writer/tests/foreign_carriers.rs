@@ -11,6 +11,9 @@ use cadmpeg_ir::units::FinitePoint3;
 
 use crate::SldprtCodec;
 
+const EPS_COORD: f64 = 1.0e-9;
+const EPS_RADIUS: f64 = 1.0e-9;
+
 fn cube() -> cadmpeg_ir::CadIr {
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
     ir.geometry.bodies[0].name = None;
@@ -162,9 +165,9 @@ fn a_vertex_loop_is_written_as_the_sole_fin_of_its_loop() {
         .position()
         .get();
     assert!(
-        (position.x - centre.x).abs() < 1.0e-9
-            && (position.y - centre.y).abs() < 1.0e-9
-            && (position.z - centre.z).abs() < 1.0e-9,
+        (position.x - centre.x).abs() < EPS_COORD
+            && (position.y - centre.y).abs() < EPS_COORD
+            && (position.z - centre.z).abs() < EPS_COORD,
         "{position:?} {centre:?}"
     );
     assert_eq!(decoded.geometry.faces.len(), 6);
@@ -395,13 +398,16 @@ fn a_signed_sphere_is_written_reversed_and_a_signed_or_spindle_torus_keeps_its_s
                 .unwrap();
         match (&geometry, &written) {
             (SolvedSurfaceGeometry::Sphere(stated), SolvedSurfaceGeometry::Sphere(read)) => {
-                assert!((read.radius().get() - stated.radius().get().abs()).abs() < 1.0e-9);
+                assert!((read.radius().get() - stated.radius().get().abs()).abs() < EPS_RADIUS);
             }
             (SolvedSurfaceGeometry::Torus(stated), SolvedSurfaceGeometry::Torus(read)) => {
                 assert!(
-                    (read.minor_radius().get() - stated.minor_radius().get().abs()).abs() < 1.0e-9
+                    (read.minor_radius().get() - stated.minor_radius().get().abs()).abs()
+                        < EPS_RADIUS
                 );
-                assert!((read.major_radius().get() - stated.major_radius().get()).abs() < 1.0e-9);
+                assert!(
+                    (read.major_radius().get() - stated.major_radius().get()).abs() < EPS_RADIUS
+                );
             }
             other => panic!("{other:?}"),
         }

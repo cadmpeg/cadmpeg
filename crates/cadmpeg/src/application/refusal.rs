@@ -9,7 +9,7 @@ use std::borrow::Cow;
 use std::fmt;
 use std::path::Path;
 
-use cadmpeg_core::decode::{DecodeDepth, ResourceDimension, ResourceFailure, ResourceLimit};
+use cadmpeg_core::decode::{DecodeDepth, ResourceFailure, ResourceLimit};
 use cadmpeg_core::dialect::DialectLayers;
 use cadmpeg_core::target::TargetRefusal;
 use cadmpeg_ir::codec::write::{StrictWriteRejection, WriterFailure};
@@ -491,13 +491,7 @@ struct ResourceReport {
 
 impl From<&ResourceLimit> for ResourceReport {
     fn from(limit: &ResourceLimit) -> Self {
-        let dimension = match limit.dimension {
-            ResourceDimension::InputBytes => "input_bytes",
-            ResourceDimension::DecompressedBytes => "decompressed_bytes",
-            ResourceDimension::RetainedBytes => "retained_bytes",
-            ResourceDimension::Entities => "entities",
-            ResourceDimension::RecursionDepth => "recursion_depth",
-        };
+        let dimension = limit.dimension.as_str();
         let reason = match limit.reason {
             ResourceFailure::BudgetExceeded => "budget_exceeded",
             ResourceFailure::AllocationFailed => "allocation_failed",
@@ -1031,15 +1025,14 @@ mod tests {
                 (ResourceFailure::BudgetExceeded, "budget_exceeded"),
                 (ResourceFailure::AllocationFailed, "allocation_failed"),
             ] {
-                let limit = ResourceLimit {
-                    scope: cadmpeg_core::decode::LimitScope::for_dimension(dimension),
+                let limit = ResourceLimit::new(
                     dimension,
                     reason,
-                    limit: u64::MAX,
-                    used: u64::MAX - 1,
-                    additional: 2,
-                    operation: "synthetic resource request",
-                };
+                    u64::MAX,
+                    u64::MAX - 1,
+                    2,
+                    "synthetic resource request",
+                );
                 let error = classify(DecodeFailure::Codec(
                     cadmpeg_core::CodecError::ResourceLimit(limit),
                 ));

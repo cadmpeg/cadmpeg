@@ -10,6 +10,7 @@
 //! components before `#`, the first a codec id). Compose typed IDs from an [`IdentityNamespace`]
 //! and an [`IdentityKey`]; validate existing strings with [`is_valid_identity`].
 
+#[doc(hidden)]
 pub mod comparison;
 
 use serde::Deserialize;

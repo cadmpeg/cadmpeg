@@ -18,6 +18,7 @@ const SUPPORT_TOML: &str = include_str!("../docs/dialect-support.toml");
 
 /// One dialect, as the two registries jointly describe it.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct DialectEntry {
     /// The registry id, `<format>:<name>`.
     pub id: DialectId,

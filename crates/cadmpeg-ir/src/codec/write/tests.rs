@@ -969,7 +969,7 @@ fn arena_dispositions_carry_each_declared_field() {
     assert!(!dispositions.carries(EntityKind::Point));
     assert!(dispositions.carries(EntityKind::Edge));
     let reported = uniform_dispositions(ArenaDisposition::Reported);
-    for kind in EntityKind::ALL {
+    for &kind in EntityKind::ALL {
         assert!(reported.carries(kind), "{kind:?}");
         assert!(ArenaCoverage::Complete.carries(kind), "{kind:?}");
     }

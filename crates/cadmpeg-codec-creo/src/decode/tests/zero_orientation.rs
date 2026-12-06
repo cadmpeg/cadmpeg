@@ -601,7 +601,7 @@ fn full_turn_revolution_uses_the_unique_generated_carrier_axis() {
         Some(RevolutionAxis {
             origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(2.0, 0.0, 0.0))
                 .expect("finite point fixture"),
-            direction: cadmpeg_ir::units::FeatureDirection3::new(Vector3::new(0.0, 1.0, 0.0))
+            direction: cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(0.0, 1.0, 0.0))
                 .expect("valid direction fixture"),
         })
     );
@@ -647,7 +647,7 @@ fn full_turn_revolution_uses_the_unique_generated_carrier_axis() {
         Some(RevolutionAxis {
             origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(2.0, 0.0, 0.0))
                 .expect("finite point fixture"),
-            direction: cadmpeg_ir::units::FeatureDirection3::new(Vector3::new(0.0, 1.0, 0.0))
+            direction: cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(0.0, 1.0, 0.0))
                 .expect("valid direction fixture"),
         })
     );
@@ -1470,7 +1470,7 @@ fn full_revolution_uses_exact_quadratic_circle_poles() {
         &RevolutionAxis {
             origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                 .expect("finite point fixture"),
-            direction: cadmpeg_ir::units::FeatureDirection3::new(Vector3::new(0.0, 0.0, 1.0))
+            direction: cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(0.0, 0.0, 1.0))
                 .expect("valid direction fixture"),
         },
         &"revolution directrix fixture",
@@ -1515,7 +1515,7 @@ fn revolved_spline_profile_preserves_intrinsic_surface_domain_and_boundary_sense
     .expect("valid section frame");
     let axis = RevolutionAxis {
         origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
-        direction: cadmpeg_ir::units::FeatureDirection3::new(Vector3::new(0.0, 1.0, 0.0)).unwrap(),
+        direction: cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(0.0, 1.0, 0.0)).unwrap(),
     };
     let spline = SectionGeometry::Nurbs {
         curve: cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(

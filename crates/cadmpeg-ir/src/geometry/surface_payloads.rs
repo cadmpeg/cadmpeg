@@ -426,7 +426,7 @@ const INVALID_REVOLUTION_AXIS: ProceduralGeometryError = ProceduralGeometryError
 /// Admit a revolution axis: a point on the axis with finite coordinates and
 /// a direction whose norm is within `1e-9` of one. Both revolution
 /// constructions store the axis in this form.
-pub fn admit_revolution_axis(
+pub(crate) fn admit_revolution_axis(
     origin: Point3,
     direction: Vector3,
 ) -> Result<(FinitePoint3, UnitVector3), ProceduralGeometryError> {

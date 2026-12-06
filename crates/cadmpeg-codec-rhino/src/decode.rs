@@ -73,15 +73,6 @@ impl From<cadmpeg_core::CodecError> for CandidateError {
     }
 }
 
-impl From<crate::history::ProjectionError> for CandidateError {
-    fn from(error: crate::history::ProjectionError) -> Self {
-        match error {
-            crate::history::ProjectionError::Admission(message) => Self::Admission(message),
-            crate::history::ProjectionError::Codec(error) => Self::Codec(error),
-        }
-    }
-}
-
 #[derive(Debug)]
 enum ReferenceFailure {
     Semantic(String),
@@ -2487,15 +2478,14 @@ impl<'a> DecodeContext<'a> {
         )?);
         Ok(Decoded {
             ir,
-            body: DecodeBody {
-                transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(
+            body: {
+                let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
                     cadmpeg_core::decode::DecodeDepth::Design,
                     self.geometry_transferred,
-                ),
-                coverage: cadmpeg_ir::report::decode::Coverage::default(),
-                losses,
-                notes,
-                transfer_ledger: cadmpeg_ir::report::decode::TransferLedger::default(),
+                ));
+                body.losses = losses;
+                body.notes = notes;
+                body
             },
             source_fidelity,
         })
@@ -6024,9 +6014,8 @@ pub(crate) fn decode(
     context.state_layouts()?;
     context.decode_dimensions()?;
     context.retain_unbound_history_geometry()?;
-    let dependencies = context.validate_candidate_fallible(|candidate, _annotations| {
-        crate::history::project(expand.ctx(), &scan.history, candidate)
-    });
+    let dependencies =
+        crate::history::project(expand.ctx(), &scan.history, context.session.document_mut()?);
     match dependencies {
         Ok(dropped) => {
             context.history = &scan.history;
@@ -6039,10 +6028,10 @@ pub(crate) fn decode(
                 )));
             }
         }
-        Err(CandidateError::Codec(error)) => return Err(error),
-        Err(error) => context.scan_warnings_for_class(
+        Err(crate::history::ProjectionError::Codec(error)) => return Err(error),
+        Err(crate::history::ProjectionError::Admission(error)) => context.scan_warnings_for_class(
             "history",
-            format_args!("history projection rejected atomically by IR validation: {error}"),
+            format_args!("history projection rejected atomically: {error}"),
         ),
     }
     context.commit()
