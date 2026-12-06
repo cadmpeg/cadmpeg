@@ -9,8 +9,9 @@ compression. JSON members carry UTF-8 text. Each member name is unique. A name u
 forward slashes between nonempty components. Components exclude `.`, `..`,
 colons and backslashes. Every member names a file.
 
-The root member `manifest.json` is a JSON object. Its `schema` string is
-`dutchman.onshape-bundle/1`. The integer after `/` selects the bundle schema.
+The root member `manifest.json` is a JSON object. The `schema` strings
+`dutchman.onshape-bundle/1` and `onshape-bundle/1` both select schema version 1.
+The integer after `/` selects the bundle schema.
 A schema selects the manifest and member semantics together.
 
 The optional `consistent` field is Boolean. `true` identifies a pinned
