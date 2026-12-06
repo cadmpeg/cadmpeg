@@ -816,34 +816,6 @@ fn nx_container_record_is_not_a_modeling_feature() {
 }
 
 #[test]
-fn nx_swp104_family_follows_its_parameter_class() {
-    let sweep = |class| {
-        label_definition(
-            "SWP104",
-            LabelSources {
-                sweep_class: class,
-                ..LabelSources::default()
-            },
-        )
-    };
-    assert_eq!(
-        sweep(Some("UGS::SWEEP_revolved_parms_mbf")),
-        Definition::Revolve
-    );
-    assert_eq!(sweep(Some("UGS::SWEEP_swept_parms")), Definition::Sweep);
-    for class in [
-        Some("UGS::SWEEP_cable_parms"),
-        Some("UGS::CM_profile"),
-        None,
-    ] {
-        assert!(
-            matches!(sweep(class), Definition::Native { .. }),
-            "{class:?}"
-        );
-    }
-}
-
-#[test]
 fn nx_block_placement_requires_native_dimensions_and_unique_axes() {
     ({
         let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
@@ -1183,4 +1155,32 @@ fn nx_combined_projection_keeps_native_parameters_without_target_face_semantics(
         label_definition("CPROJ_CMB", sources),
         Definition::CombinedProjection { parameters }
     );
+}
+
+#[test]
+fn nx_swp104_family_follows_its_parameter_class() {
+    let sweep = |class| {
+        label_definition(
+            "SWP104",
+            LabelSources {
+                sweep_class: class,
+                ..LabelSources::default()
+            },
+        )
+    };
+    assert_eq!(
+        sweep(Some("UGS::SWEEP_revolved_parms_mbf")),
+        Definition::Revolve
+    );
+    assert_eq!(sweep(Some("UGS::SWEEP_swept_parms")), Definition::Sweep);
+    for class in [
+        Some("UGS::SWEEP_cable_parms"),
+        Some("UGS::CM_profile"),
+        None,
+    ] {
+        assert!(
+            matches!(sweep(class), Definition::Native { .. }),
+            "{class:?}"
+        );
+    }
 }

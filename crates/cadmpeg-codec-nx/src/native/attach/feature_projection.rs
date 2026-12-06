@@ -940,18 +940,18 @@ pub(super) fn label_definition(kind: &str, sources: LabelSources<'_>) -> Definit
         "POINT" => Definition::Datum(DatumKind::Point),
         "DATUM_CSYS" => Definition::Datum(DatumKind::CoordinateSystem),
         "BRIDGE_CURVE" => Definition::BridgeCurve,
-        "SWP104" => match sources.sweep_class {
-            Some("UGS::SWEEP_revolved_parms_mbf") => Definition::Revolve,
-            Some("UGS::SWEEP_swept_parms") => Definition::Sweep,
-            _ => Definition::Native {
-                parameters: sources.native_parameters,
-            },
         },
         "EXTRACT_BODY" => Definition::ExtractBody {
             source: BodyOperand::Unread,
         },
         "MASTER SNAPSHOT BODY" => Definition::Snapshot,
         "SKIN" | "THRU_CURVE" => Definition::Loft,
+        "SWP104" => match sources.sweep_class {
+            Some("UGS::SWEEP_revolved_parms_mbf") => Definition::Revolve,
+            Some("UGS::SWEEP_swept_parms") => Definition::Sweep,
+            _ => Definition::Native {
+                parameters: sources.native_parameters,
+            },
         "THRU_CURVE_MESH" => Definition::CurveMesh,
         "Studio Surface" => Definition::FreeformSurface,
         "DRAFT" => Definition::Draft,
