@@ -1667,7 +1667,7 @@ Feature-label class `07bf96d3344d4745cb00a48531198cd7` identifies the solid Bend
 | 8 | Ordered body selection | `83aadad54f4375dacd1003b260a8a422` |
 | 9 | Feature dimensions | `71f23ed8d2115094a00049803603c8c9` |
 
-The size-mode selector is the null pattern of slots 2 and 3: angle mode has only slot 2; arc-length mode has only slot 3. Slots 4 and 6 store false, and slot 7 stores true. Their control semantics are open in DR-1243.
+The size-mode selector is the null pattern of slots 2 and 3: angle mode has only slot 2; arc-length mode has only slot 3. Slots 4 and 6 store false, and slot 7 stores true. Their control semantics are open in DR-1244.
 
 Length parameters store centimetres; angle parameters store radians. The boundary patch uses the profile-selection grammar of section 13. The body selection uses the ordered wrapper references of section 13.
 
