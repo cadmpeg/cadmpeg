@@ -2531,10 +2531,10 @@ fn snap_sphere_pole_azimuths(
 #[cfg(test)]
 mod incidence_tests {
     use super::circle_axis_from_carrier;
-    use cadmpeg_ir::features::geometry::FinitePoint3;
     use cadmpeg_ir::geometry::analytic::PlaneSurface;
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
     use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::units::FinitePoint3;
     use cadmpeg_ir::units::OrthonormalFrame3;
 
     #[test]
