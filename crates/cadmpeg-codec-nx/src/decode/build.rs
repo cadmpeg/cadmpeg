@@ -15,6 +15,7 @@ use super::pcurves::{
     completion_transfer_budget_limit, transfer_budget_exhausted, EndpointWitnesses,
     IntersectionEntityStarts, IntersectionIncidenceIndex, MAX_EXACT_BOUNDARY_TRANSFER_SAMPLES,
 };
+use super::procedural_owners::{index_curve_owners, index_surface_owners};
 use super::report::{build_geometry_report, CompletionBudgetStatus};
 use super::support_uv::{
     assign_ext11_support_uv_with_index,
@@ -1957,10 +1958,12 @@ fn prune_unreferenced_unknown_carriers(ir: &mut CadIr) {
             used_curves.insert(curve.clone());
         }
     }
+    let surface_owners = index_surface_owners(&ir.geometry.surfaces);
+    let curve_owners = index_curve_owners(&ir.geometry.curves);
     loop {
         let previous = (used_surfaces.len(), used_curves.len());
         for procedural in &ir.geometry.procedural_surfaces {
-            let Some(owner) = ir.geometry.procedural_surface_owner(&procedural.id) else {
+            let Some(owner) = surface_owners.owner(&procedural.id) else {
                 continue;
             };
             if !used_surfaces.contains(owner) {
@@ -1989,7 +1992,7 @@ fn prune_unreferenced_unknown_carriers(ir: &mut CadIr) {
             }
         }
         for procedural in &ir.geometry.procedural_curves {
-            let Some(owner) = ir.geometry.procedural_curve_owner(&procedural.id) else {
+            let Some(owner) = curve_owners.owner(&procedural.id) else {
                 continue;
             };
             if !used_curves.contains(owner) {
@@ -2471,11 +2474,13 @@ fn prune_inactive_geometry(ir: &mut CadIr) {
         }
     }
 
+    let surface_owners = index_surface_owners(&ir.geometry.surfaces);
+    let curve_owners = index_curve_owners(&ir.geometry.curves);
     loop {
         let old_surface_count = surfaces.len();
         let old_curve_count = curves.len();
         for procedural in &ir.geometry.procedural_surfaces {
-            let Some(owner) = ir.geometry.procedural_surface_owner(&procedural.id) else {
+            let Some(owner) = surface_owners.owner(&procedural.id) else {
                 continue;
             };
             if !surfaces.contains(owner) {
@@ -2504,7 +2509,7 @@ fn prune_inactive_geometry(ir: &mut CadIr) {
             }
         }
         for procedural in &ir.geometry.procedural_curves {
-            let Some(owner) = ir.geometry.procedural_curve_owner(&procedural.id) else {
+            let Some(owner) = curve_owners.owner(&procedural.id) else {
                 continue;
             };
             if !curves.contains(owner) {

@@ -203,6 +203,10 @@ impl NameTable {
     pub const fn entries(&self) -> &BTreeMap<EntityRef, NameEntry> {
         &self.0
     }
+
+    pub(crate) fn entries_mut(&mut self) -> &mut BTreeMap<EntityRef, NameEntry> {
+        &mut self.0
+    }
 }
 
 impl From<BTreeMap<EntityRef, NameEntry>> for NameTable {
