@@ -5,6 +5,7 @@ pub(crate) mod identities;
 
 use std::collections::HashMap;
 
+use identities::MixedBuildHasher;
 pub use identities::{FastBuildHasher, IdentityHasher};
 use std::sync::OnceLock;
 
@@ -19,7 +20,7 @@ use crate::topology::{Body, Coedge, Edge, Face, Loop, Point, Region, Shell, Vert
 
 /// Borrowed identity text mapped to its first inserted value.
 struct BorrowedIdentityIndex<'ir, V> {
-    slots: HashMap<&'ir str, V, FastBuildHasher>,
+    slots: HashMap<&'ir str, V, MixedBuildHasher>,
 }
 
 impl<'ir, V> BorrowedIdentityIndex<'ir, V> {
@@ -300,7 +301,7 @@ macro_rules! define_model_index {
                     self.native_view().for_each(|_, _, records| slots += records.len());
                     slots += self.additional_native_identities.len();
                 }
-                let mut identities = BorrowedIdentityIndex { slots: HashMap::with_capacity_and_hasher(slots, FastBuildHasher::default()) };
+                let mut identities = BorrowedIdentityIndex { slots: HashMap::with_capacity_and_hasher(slots, MixedBuildHasher::default()) };
                 $(for entity in &self.ir.$home.$field {
                     let declared = IdentityOwner::neutral(entity);
                     let owner = identities.entry(entity.identity(), || declared);

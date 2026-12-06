@@ -8,7 +8,9 @@ use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::CadIr;
 
 use crate::session::{findings, MeasureOptions};
-use crate::test_support::builders::{plate_with_hole, service_context, square_with_split_side};
+use crate::test_support::builders::{
+    plate_with_hole, prism, service_context, square_with_split_side,
+};
 
 fn run(ir: &CadIr) -> Vec<Finding> {
     let ctx = service_context();
@@ -151,4 +153,39 @@ fn a_flipped_cube_face_is_an_orientation_warning_on_the_face_and_its_body() {
     );
     assert_eq!(body_finding.related, [flipped]);
     assert_eq!(found.len(), 2, "{found:#?}");
+}
+
+#[test]
+fn a_flipped_face_late_in_a_many_faced_body_is_found_in_face_order() {
+    let mut solid = prism(16);
+    assert_eq!(run(&solid), Vec::new());
+    let flipped: Vec<String> = [5, 16]
+        .map(|index| {
+            let face = &mut solid.geometry.faces[index];
+            face.sense = match face.sense {
+                Sense::Forward => Sense::Reversed,
+                Sense::Reversed => Sense::Forward,
+            };
+            face.id.as_str().to_owned()
+        })
+        .to_vec();
+    let body = solid.geometry.bodies[0].id.as_str().to_owned();
+    let found = run(&solid);
+    let entities: Vec<Option<&str>> = found
+        .iter()
+        .map(|finding| finding.entity.as_deref())
+        .collect();
+    assert_eq!(
+        entities,
+        [
+            Some(flipped[0].as_str()),
+            Some(flipped[1].as_str()),
+            Some(body.as_str())
+        ],
+        "{found:#?}"
+    );
+    assert!(found.iter().all(
+        |finding| finding.check == Check::Orientation && finding.severity == Severity::Warning
+    ));
+    assert_eq!(found[2].related, flipped);
 }

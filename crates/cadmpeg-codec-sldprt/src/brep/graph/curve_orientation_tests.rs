@@ -576,7 +576,7 @@ fn an_edge_on_a_chart_inverts_each_vertex_into_one_run_of_spans() {
     let range = |carrier: &crate::brep::intersection::IntersectionCarrier, ends: [[f64; 3]; 2]| {
         super::chart_edge_range(
             &ctx,
-            carrier,
+            &carrier.carrier.geometry,
             ends.map(|p| Point3::new(p[0], p[1], p[2])),
             0.01,
         )

@@ -262,7 +262,10 @@ fn cam_obeys_requested_content_scope() {
             ..DecodeOptions::default()
         };
         let result = F3dCodec.decode(&mut Cursor::new(&part), &options).unwrap();
-        assert!(manufacturing(result.ir()).is_empty());
+        assert_eq!(
+            manufacturing(result.ir()).is_empty(),
+            depth == cadmpeg_core::decode::DecodeDepth::Geometry
+        );
     }
 }
 
@@ -412,7 +415,7 @@ fn cam_process_uses_setup_order_tool_references_and_canonical_rates() {
         technology["spindle"]["value"]["value"]["value"],
         speed["id"]
     );
-    let report = cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).unwrap();
+    let report = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
     assert!(
         report
             .findings
