@@ -860,6 +860,39 @@ fn rollback_boundary_rows_are_admitted_before_topology_or_step_construction() {
 }
 
 #[test]
+fn embedded_step_consumes_the_parent_entity_allowance() {
+    let bytes = members(&fixture("plate-fillet"), |members| {
+        members.retain(|path, _| !path.contains("/bodydetails/"));
+        members.insert(
+            "partstudios/studio/bodydetails/index.json".into(),
+            b"[]".to_vec(),
+        );
+        members.insert(
+            "partstudios/studio/features.json".into(),
+            br#"{"features":[]}"#.to_vec(),
+        );
+    });
+    // The history admission of an empty feature list charges 2; the embedded
+    // STEP member's records then draw on the same allowance.
+    let mut policy = DecodePolicy::default();
+    policy.limits.max_entities = 3;
+    let arena = DecodeArena::new();
+    let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+    let CodecError::ResourceLimit(limit) = codec().decode_impl(&ctx, root).unwrap_err() else {
+        panic!("the embedded STEP member must exhaust the caller's entity allowance");
+    };
+    assert_eq!(
+        limit.dimension,
+        cadmpeg_core::decode::ResourceDimension::Entities
+    );
+    assert!(
+        !limit.operation.starts_with("Onshape"),
+        "{}",
+        limit.operation
+    );
+}
+
+#[test]
 fn explicit_unresolved_dependency_relations_retain_native_construction() {
     for reference in ["Plate", "unresolved-source"] {
         let bytes = edit(&fixture("plate-fillet"), |path, response| {
@@ -991,6 +1024,51 @@ fn unresolved_variables_refuse_sketch_dimension_values_and_leave_inactive_values
                 "through_all"
             );
         }
+        validate(result);
+    }
+}
+
+#[test]
+fn tapped_lookup_path_does_not_supply_missing_construction_facts() {
+    for (missing, expected) in [
+        ("all", "hand is missing"),
+        ("hand", "hand is missing"),
+        ("tip", "parameter tipAngle is missing"),
+    ] {
+        let bytes = edit(&fixture("hole-forms"), |path, response| {
+            if !path.ends_with("features.json") {
+                return;
+            }
+            let feature = &mut response["features"][5];
+            if missing != "tip" {
+                let table = parameter(feature, "standardTappedOrClearance")["value"]
+                    .as_object_mut()
+                    .unwrap();
+                table.remove("hand");
+                table.remove("modeled");
+                table.remove("cosmetic");
+            }
+            if missing != "hand" {
+                feature["parameters"]
+                    .as_array_mut()
+                    .unwrap()
+                    .retain(|p| p["parameterId"] != "tipAngle" && p["parameterId"] != "depthToTip");
+            }
+        });
+        let result = decode(&bytes);
+        assert!(
+            result.report().losses.iter().any(|note| {
+                note.code.to_string() == "onshape/history.not-supported"
+                    && note.message.contains(expected)
+            }),
+            "{missing}: {:?}",
+            result.report().losses
+        );
+        let operation = crate::test_support::review::design_operation(result.ir(), "Tapped");
+        assert_eq!(operation["kind"], "unresolved");
+        assert!(operation["value"]["native_options"]
+            .get("onshape:holeDepth")
+            .is_some());
         validate(result);
     }
 }

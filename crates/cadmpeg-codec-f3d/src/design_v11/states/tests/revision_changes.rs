@@ -60,6 +60,7 @@ fn archived_revision_switch_restores_edge_without_a_local_bulletin() {
         &current,
         &Versions::new(&target, &current),
         &diff,
+        None,
         &mut delta,
     )
     .unwrap();
@@ -116,6 +117,7 @@ fn changed_edge_uses_archived_value_instead_of_equal_head_value() {
         &before,
         &Versions::new(&after, &before),
         &diff,
+        None,
         &mut delta,
     )
     .unwrap();
@@ -141,6 +143,7 @@ fn equal_active_revisions_leave_the_delta_empty() {
         &state,
         &Versions::new(&state, &state),
         &diff,
+        None,
         &mut delta,
     )
     .unwrap();
@@ -179,7 +182,7 @@ fn stepper_keeps_the_first_targets_head_revisions_across_steps() {
         "f3d:brep",
     );
     stepper.revisions(9, revisions(70));
-    stepper.head(archived.clone());
+    stepper.head(archived.clone(), 0);
     for (state, revision) in [(8, 71), (7, 70)] {
         stepper.revisions(state, revisions(revision));
         stepper.state(
@@ -189,6 +192,8 @@ fn stepper_keeps_the_first_targets_head_revisions_across_steps() {
                 projected_ends: 0,
                 unknowns: Vec::new(),
                 notes: Vec::new(),
+                sequence: 0,
+                dirty: None,
             }),
         );
     }

@@ -1295,6 +1295,13 @@ globally within that context. ISO 10303-43 requires a
 must receive the same unit. The format defines no document-wide unit
 occurrence or precedence between independent contexts.
 
+CADIR decision: a unit-owning representation reaches geometry through the
+`item` of `STYLED_ITEM`, `OVER_RIDING_STYLED_ITEM`, and
+`CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM`. This includes a
+`DRAUGHTING_MODEL` with a `REPRESENTATION` partial. Presentation representation
+types contribute styles; unit candidates come from the unit-owning
+representations that reach the geometry.
+
 CADIR decision: a carrier used by several representation contexts receives a
 per-carrier scale only when all length or plane-angle scales for that carrier
 agree. A conflict does not select a context or source occurrence; the carrier

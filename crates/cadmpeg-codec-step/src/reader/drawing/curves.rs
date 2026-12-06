@@ -36,7 +36,7 @@ pub(super) fn stroke(
     angle: f64,
     losses: &mut Vec<LossNote>,
 ) -> Option<(DrawingCurve, Vec<u64>)> {
-    let (curve, set) = drawn(exchange, exchange.records().get(&id)?)?;
+    let (curve, set) = drawn(exchange, exchange.records().get(id)?)?;
     let mut sources = vec![curve];
     sources.extend(set);
     let geometry = curve_geometry(exchange, curve, unit, angle, &mut sources, losses)?;
@@ -59,7 +59,7 @@ fn drawn(exchange: &Exchange, record: &RawRecord) -> Option<(u64, Option<u64>)> 
         None => record.partial("STYLED_ITEM")?.parameters.as_slice(),
     };
     let item = parameters.last()?.reference()?;
-    let set = exchange.records().get(&item);
+    let set = exchange.records().get(item);
     match set.and_then(|set| named_parameter(set, "GEOMETRIC_CURVE_SET", 1)) {
         Some(members) => match members.list()? {
             [member] => Some((member.reference()?, Some(item))),
@@ -78,7 +78,7 @@ pub(in crate::reader) fn plane_curves(exchange: &Exchange) -> BTreeSet<u64> {
         for item in items.unwrap_or_default() {
             let curve = item
                 .reference()
-                .and_then(|item| exchange.records().get(&item))
+                .and_then(|item| exchange.records().get(item))
                 .filter(|item| item.partial("ANNOTATION_CURVE_OCCURRENCE").is_some())
                 .and_then(|item| drawn(exchange, item));
             let Some((curve, _)) = curve else {
@@ -88,7 +88,7 @@ pub(in crate::reader) fn plane_curves(exchange: &Exchange) -> BTreeSet<u64> {
             curves.extend(
                 exchange
                     .records()
-                    .get(&curve)
+                    .get(curve)
                     .and_then(|record| record.partial("TRIMMED_CURVE"))
                     .and_then(|trimmed| trimmed.parameters.get(1))
                     .and_then(ValueExt::reference),
@@ -106,7 +106,7 @@ fn curve_geometry(
     sources: &mut Vec<u64>,
     losses: &mut Vec<LossNote>,
 ) -> Option<DrawingCurveGeometry> {
-    let record = exchange.records().get(&id)?;
+    let record = exchange.records().get(id)?;
     let geometry = if let Some(conic) = Conic::read(exchange, record, unit) {
         conic.whole()?
     } else if let Some(polyline) = record.partial("POLYLINE") {
@@ -133,7 +133,7 @@ fn curve_geometry(
             by_parameter: master.enumeration() != Some("CARTESIAN"),
         };
         let forward = sense.logical()?;
-        let basis = exchange.records().get(&basis_id)?;
+        let basis = exchange.records().get(basis_id)?;
         if let Some(line) = basis.partial("LINE") {
             DrawingCurveGeometry::Line {
                 start: FiniteVector::new(trims.on_line(&line.parameters, first)?)?,
@@ -313,7 +313,7 @@ impl Trims<'_> {
             let vector = self
                 .exchange
                 .records()
-                .get(&line.get(2)?.reference()?)?
+                .get(line.get(2)?.reference()?)?
                 .partial("VECTOR")?;
             let axis = direction(self.exchange, vector.parameters.get(1)?.reference()?)?;
             let length = vector.parameters.get(2)?.typed_number()? * self.unit;
@@ -343,7 +343,7 @@ impl Trims<'_> {
 
 /// A two-dimensional `CARTESIAN_POINT` scaled by `unit`.
 pub(super) fn point(exchange: &Exchange, id: u64, unit: f64) -> Option<[f64; 2]> {
-    let partial = exchange.records().get(&id)?.partial("CARTESIAN_POINT")?;
+    let partial = exchange.records().get(id)?.partial("CARTESIAN_POINT")?;
     match partial.parameters.get(1)?.list()? {
         [x, y] => Some([x.typed_number()? * unit, y.typed_number()? * unit]),
         _ => None,
@@ -352,7 +352,7 @@ pub(super) fn point(exchange: &Exchange, id: u64, unit: f64) -> Option<[f64; 2]>
 
 /// A two-dimensional `DIRECTION` of unit length.
 pub(super) fn direction(exchange: &Exchange, id: u64) -> Option<[f64; 2]> {
-    let partial = exchange.records().get(&id)?.partial("DIRECTION")?;
+    let partial = exchange.records().get(id)?.partial("DIRECTION")?;
     match partial.parameters.get(1)?.list()? {
         [x, y] => HypotDirection2::normalized_with_length([x.typed_number()?, y.typed_number()?])
             .map(|(direction, _)| direction.get()),

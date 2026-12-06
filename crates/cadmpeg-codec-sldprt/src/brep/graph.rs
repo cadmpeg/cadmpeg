@@ -1565,6 +1565,7 @@ fn closed_edge_start(
     let [low, high] = carrier
         .parameter_range
         .map_or(domain, cadmpeg_ir::units::FiniteVector::get);
+    let [low, high] = [low.min(high), low.max(high)];
     if carrier.parameter_range.is_some() {
         let full = match geometry {
             SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_) => {
@@ -2124,11 +2125,15 @@ fn attach_surface_curve(
             breaks,
         )?;
         let (geometry, note, exactness) = match fitted {
-            Some(fitted) => (
-                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(fitted)),
-                fitted_note,
-                Exactness::Derived,
-            ),
+            Some(fitted) => {
+                out.approximations
+                    .surface_curve(super::fit::FIT_TOLERANCE_MM);
+                (
+                    CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(fitted)),
+                    fitted_note,
+                    Exactness::Derived,
+                )
+            }
             None => (
                 CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
                 "unknown_curve",
@@ -11861,3 +11866,6 @@ mod face_color_tests;
 
 #[cfg(test)]
 mod approximation_loss_tests;
+
+#[cfg(test)]
+mod ring_admission_tests;

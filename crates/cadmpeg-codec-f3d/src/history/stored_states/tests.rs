@@ -117,7 +117,7 @@ fn read_head(
 struct Collected(Vec<(Want, Result<super::StateRecords, String>)>);
 
 impl super::Sink for Collected {
-    fn head(&mut self, _: cadmpeg_ir::document::Topology) {}
+    fn head(&mut self, _: cadmpeg_ir::document::Topology, _: u64) {}
 
     fn state(&mut self, want: &Want, records: Result<super::StateRecords, String>) {
         self.0.push((want.clone(), records));
@@ -222,4 +222,161 @@ fn a_want_of_the_head_state_that_keeps_consumed_bodies_is_read() {
         assert_eq!(read.head, head);
         assert!(matches!(states.0.as_slice(), [(found, Ok(_))] if *found == want));
     });
+}
+
+/// A history whose states insert bodies, update edges of earlier bodies, and
+/// insert and delete a tool body.
+const CHANGES: crate::test_support::history_stream::DesignScale =
+    crate::test_support::history_stream::DesignScale {
+        states: 6,
+        bodies: 6,
+        faces_per_body: 2,
+        updates_per_state: 2,
+    };
+
+/// The bodies of the head of the history `bytes` and each of its states.
+fn head_bodies_and_states(bytes: &[u8]) -> (BTreeSet<cadmpeg_ir::ids::BodyId>, BTreeSet<Want>) {
+    let wanted = super::state_ids(&blob(bytes))
+        .expect("state headers")
+        .into_keys()
+        .map(|state| Want {
+            state,
+            consumed: BTreeSet::new(),
+        })
+        .collect::<BTreeSet<_>>();
+    let current = crate::test_support::with_decode_context(|ctx| {
+        let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
+        read_head(ctx, bytes, &reader)
+            .expect("no ceiling")
+            .expect("history read")
+            .head_unnamed
+    });
+    assert!(!current.is_empty());
+    (current, wanted)
+}
+
+/// The states `wanted` of the history `bytes` whose head bodies `current`
+/// are current, read on `ctx`.
+fn read_states(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+    current: &BTreeSet<cadmpeg_ir::ids::BodyId>,
+    wanted: &BTreeSet<Want>,
+) -> Vec<(Want, Result<super::StateRecords, String>)> {
+    let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
+    let mut states = Collected::default();
+    let read = reader
+        .read(
+            ctx,
+            &blob(bytes),
+            current,
+            &BTreeSet::new(),
+            wanted,
+            &mut states,
+        )
+        .expect("no ceiling");
+    assert!(read.is_ok(), "{:?}", read.err());
+    states.0
+}
+
+#[test]
+fn each_stored_state_decodes_as_the_model_decode_does() {
+    let bytes = CHANGES.history_smbh();
+    let (current, wanted) = head_bodies_and_states(&bytes);
+    let states =
+        crate::test_support::with_decode_context(|ctx| read_states(ctx, &bytes, &current, &wanted));
+    assert_eq!(states.len(), CHANGES.states);
+    for (want, records) in &states {
+        let records = records.as_ref().unwrap_or_else(|reason| panic!("{reason}"));
+        assert!(
+            !records.records.faces.is_empty(),
+            "state {} has no faces",
+            want.state
+        );
+    }
+}
+
+#[test]
+fn each_stored_state_of_a_namespaced_blob_decodes_as_the_model_decode_does() {
+    let bytes = CHANGES.history_smbh();
+    let (current, wanted) = head_bodies_and_states(&bytes);
+    let current = current
+        .iter()
+        .map(|body| crate::brep::Brep::qualified_body(crate::ids::ID_FORMAT, "source", body))
+        .collect::<Result<BTreeSet<_>, _>>()
+        .expect("qualified body ids");
+    let states = crate::test_support::with_decode_context(|ctx| {
+        let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
+        let mut states = Collected::default();
+        let read = reader
+            .read(
+                ctx,
+                &Blob {
+                    namespace: Some("source"),
+                    ..blob(&bytes)
+                },
+                &current,
+                &BTreeSet::new(),
+                &wanted,
+                &mut states,
+            )
+            .expect("no ceiling");
+        assert!(read.is_ok(), "{:?}", read.err());
+        states.0
+    });
+    assert_eq!(states.len(), CHANGES.states);
+    for (want, records) in &states {
+        let records = records.as_ref().unwrap_or_else(|reason| panic!("{reason}"));
+        assert!(
+            records
+                .records
+                .faces
+                .iter()
+                .all(|face| face.id.as_str().starts_with("f3d:brep/source/")),
+            "state {} holds an unqualified face",
+            want.state
+        );
+        assert!(records.dirty.is_some() || records.sequence == 1);
+    }
+}
+
+#[test]
+fn each_stored_state_that_does_not_fit_is_refused_as_the_model_decode_refuses_it() {
+    let bytes = CHANGES.history_smbh();
+    let (current, wanted) = head_bodies_and_states(&bytes);
+    let head = retained(|ctx| {
+        read_states(ctx, &bytes, &current, &BTreeSet::new());
+    });
+    let all = retained(|ctx| {
+        read_states(ctx, &bytes, &current, &wanted);
+    });
+    assert!(all > head);
+    let mut policy = DecodePolicy::desktop();
+    policy.limits.max_retained_bytes = head + (all - head) / 2;
+    let states = crate::test_support::with_decode_policy(&policy, |ctx| {
+        read_states(ctx, &bytes, &current, &wanted)
+    });
+    assert!(states.iter().any(|(_, records)| records.is_ok()));
+    assert!(states.iter().any(|(_, records)| records.is_err()));
+}
+
+#[test]
+fn a_stored_state_names_as_dirty_only_the_records_of_the_bodies_it_changes() {
+    let bytes = CHANGES.history_smbh();
+    let (current, wanted) = head_bodies_and_states(&bytes);
+    let states =
+        crate::test_support::with_decode_context(|ctx| read_states(ctx, &bytes, &current, &wanted));
+    // Each state changes the bodies of at most one state's board; the
+    // first state holds only the bodies it changes.
+    let narrowed = states
+        .iter()
+        .filter_map(|(_, records)| records.as_ref().ok())
+        .filter(|records| {
+            records
+                .dirty
+                .as_ref()
+                .is_some_and(|dirty| dirty.arenas.faces.here.len() < records.records.faces.len())
+        })
+        .count();
+    assert_eq!(narrowed + 1, CHANGES.states);
 }

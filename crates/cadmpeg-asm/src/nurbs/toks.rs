@@ -686,11 +686,21 @@ pub(crate) fn admit_subtype_references(
     records: &[crate::sab::Record],
     table: &SubtypeTable,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let mut reach = ReferenceReach::new(table);
+    admit_subtype_references_with(ctx, records, table, &mut ReferenceReach::new(table))
+}
+
+/// [`admit_subtype_references`] with the reaches of the definitions of
+/// `table` that `reach` has walked.
+pub(crate) fn admit_subtype_references_with(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    records: &[crate::sab::Record],
+    table: &SubtypeTable,
+    reach: &mut ReferenceReach,
+) -> Result<(), cadmpeg_core::CodecError> {
     let mut guards = Vec::new();
     for record in records {
         for index in subtype_refs(&record.tokens) {
-            let depth = reach.of(index);
+            let depth = reach.of(table, index);
             while guards.len() < depth {
                 guards.push(ctx.enter_nested("follow ASM subtype reference")?);
             }
@@ -706,8 +716,7 @@ pub(crate) fn admit_subtype_references(
 /// Definitions are explored once, on first reference, in strongly connected
 /// components (iterative Tarjan); a component's reach is its followed
 /// definitions plus the largest reach below it.
-struct ReferenceReach<'t> {
-    table: &'t SubtypeTable,
+pub(crate) struct ReferenceReach {
     order: Vec<Option<usize>>,
     low: Vec<usize>,
     on_stack: Vec<bool>,
@@ -718,10 +727,9 @@ struct ReferenceReach<'t> {
     next_order: usize,
 }
 
-impl<'t> ReferenceReach<'t> {
-    fn new(table: &'t SubtypeTable) -> Self {
+impl ReferenceReach {
+    pub(crate) fn new(table: &SubtypeTable) -> Self {
         Self {
-            table,
             order: vec![None; table.defs.len()],
             low: vec![0; table.defs.len()],
             on_stack: vec![false; table.defs.len()],
@@ -735,23 +743,23 @@ impl<'t> ReferenceReach<'t> {
 
     /// The reach of definition `index`; zero for an index the table does not
     /// hold as a balanced scope, which no walk follows.
-    fn of(&mut self, index: usize) -> usize {
+    fn of(&mut self, table: &SubtypeTable, index: usize) -> usize {
         if index >= self.order.len() {
             return 0;
         }
         if self.order[index].is_none() {
-            self.explore(index);
+            self.explore(table, index);
         }
         self.component[index].map_or(0, |component| self.reach[component])
     }
 
-    fn visit(&mut self, index: usize, stack: &mut Vec<usize>) {
+    fn visit(&mut self, table: &SubtypeTable, index: usize, stack: &mut Vec<usize>) {
         self.order[index] = Some(self.next_order);
         self.low[index] = self.next_order;
         self.next_order += 1;
         stack.push(index);
         self.on_stack[index] = true;
-        if let Some(scope) = self.table.span(index) {
+        if let Some(scope) = table.span(index) {
             self.followed[index] = true;
             self.edges[index] = subtype_refs(scope.tokens())
                 .filter(|&target| target < self.order.len())
@@ -759,16 +767,16 @@ impl<'t> ReferenceReach<'t> {
         }
     }
 
-    fn explore(&mut self, root: usize) {
+    fn explore(&mut self, table: &SubtypeTable, root: usize) {
         let mut stack = Vec::new();
-        self.visit(root, &mut stack);
+        self.visit(table, root, &mut stack);
         let mut frames = vec![(root, 0usize)];
         while let Some(&mut (index, ref mut position)) = frames.last_mut() {
             if let Some(&target) = self.edges[index].get(*position) {
                 *position += 1;
                 match self.order[target] {
                     None => {
-                        self.visit(target, &mut stack);
+                        self.visit(table, target, &mut stack);
                         frames.push((target, 0));
                     }
                     Some(order) if self.on_stack[target] => {
@@ -978,6 +986,47 @@ mod tests {
                 super::admit_subtype_references(&ctx, &records, &table).is_ok(),
                 admitted
             );
+        }
+    }
+
+    #[test]
+    fn reaches_kept_across_tables_admit_each_table_as_its_own_reaches_do() {
+        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+        // Definitions 0 -> 1 -> 2 form a chain; one table enters it at 0, the
+        // other at 2.
+        let node = |target: Option<i64>| {
+            let mut tokens = vec![Token::SubtypeOpen, Token::Ident("node".into())];
+            tokens.extend(target.into_iter().flat_map(reference));
+            tokens.push(Token::SubtypeClose);
+            tokens
+        };
+        let definitions = [
+            reference_record(0, node(Some(1))),
+            reference_record(1, node(Some(2))),
+            reference_record(2, node(None)),
+        ];
+        let table = super::SubtypeTable::from_records(&definitions);
+        let deep = [reference_record(3, reference(0).to_vec())];
+        let shallow = [reference_record(4, reference(2).to_vec())];
+        let admits =
+            |records: &[crate::sab::Record], reach: &mut super::ReferenceReach, depth: u64| {
+                let arena = DecodeArena::new();
+                let mut policy = DecodePolicy::service();
+                policy.limits.max_recursion_depth = depth;
+                let (ctx, _) = DecodeContext::from_root_bytes(&[0], &arena, &policy).unwrap();
+                super::admit_subtype_references_with(&ctx, records, &table, reach).is_ok()
+            };
+        for (first, second, depth) in [(&deep, &shallow, 1), (&shallow, &deep, 3)] {
+            let mut kept = super::ReferenceReach::new(&table);
+            assert!(admits(first, &mut kept, 3));
+            for depth in [depth - 1, depth] {
+                assert_eq!(
+                    admits(second, &mut kept, depth),
+                    admits(second, &mut super::ReferenceReach::new(&table), depth),
+                );
+            }
+            assert!(admits(second, &mut kept, depth));
+            assert!(!admits(second, &mut kept, depth - 1));
         }
     }
 
