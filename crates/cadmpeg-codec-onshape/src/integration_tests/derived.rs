@@ -36,6 +36,24 @@ fn derived_studio_states_stored_geometry_and_generated_boolean_operands() {
         "intermediate bodies must not enter final geometry"
     );
     assert!(!has_unsupported(&report), "{:?}", report.losses());
+    let root = model
+        .ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|definition| definition.is_root())
+        .unwrap();
+    assert_eq!(
+        root.storage,
+        cadmpeg_ir::products::Storage::File {
+            document: cadmpeg_ir::products::ExternalDocument {
+                version: cadmpeg_core::text::NonBlankString::new("222222222222222222222222"),
+                ..cadmpeg_ir::products::ExternalDocument::document_id("111111111111111111111111")
+                    .with_object("studio")
+            },
+            source: None,
+        }
+    );
     let combine = crate::test_support::review::design_operation(&model.ir, "Cut");
     assert_eq!(combine["kind"], "combine");
     assert_eq!(combine["value"]["op"]["kind"], "cut");

@@ -91,6 +91,7 @@ fn a_later_timeline_reports_only_built_state_changing_features() {
 
 fn ordered(name: &str, features: &[&str]) -> Container {
     Container::Ordered {
+        name: None,
         id: cadmpeg_ir::design::ids::ContainerId::mint(format!("f3d:design:timeline#{name}"))
             .unwrap(),
         kind: OrderedKind::Timeline,

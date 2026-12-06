@@ -9,10 +9,10 @@ use crate::test_support::push_generated_scalar;
 use crate::test_support::test_design as design;
 use crate::test_support::test_design::Value;
 use crate::test_support::visibgeom_payload;
+use cadmpeg_ir::design::ids::FeatureId as IrFeatureId;
 use cadmpeg_ir::design::options::{Boolean, BooleanOp};
 use cadmpeg_ir::design::parameter::ParameterOwner;
 use cadmpeg_ir::design::selection::{PickTarget, Picked, Picks};
-use cadmpeg_ir::features::FeatureId as IrFeatureId;
 use std::collections::BTreeSet;
 use std::io::Cursor;
 
@@ -113,8 +113,7 @@ fn decode_transfers_strong_parents_as_ordered_dependencies() {
         design::parents(feature),
         ["creo:model:feature#1", "creo:model:feature#2"]
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 
@@ -155,8 +154,7 @@ fn decode_resolves_feature_dependencies_independently_of_storage_order() {
         design::parents(feature),
         ["creo:model:feature#1", "creo:model:feature#2"]
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 
@@ -402,8 +400,7 @@ fn decode_transfers_feature_dimensions_as_owned_parameters() {
         assert_eq!(extrude.output.boolean, None);
     }
 
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 
@@ -639,8 +636,7 @@ fn decode_retains_bounded_unresolved_dimension_value_tokens() {
                  scalar encodings remain unresolved",
             )
     }));
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 
@@ -708,8 +704,7 @@ fn decode_retains_dimensions_from_repeated_feature_definition_ids() {
         .parameters
         .iter()
         .all(|parameter| { design::value(parameter) == Some(Value::Length(1.0)) }));
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 

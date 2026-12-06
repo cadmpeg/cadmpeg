@@ -28,7 +28,7 @@ use serde_json::Value;
 
 use crate::error::Error;
 use crate::loss::OnshapeLossCode;
-use archive::{Bundle, SCHEMA};
+use archive::{is_schema_1, Bundle};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_ir::codec::Decoded;
 use cadmpeg_ir::unknown::part::{record_given_up, Cause, GivenUpPart};
@@ -417,11 +417,12 @@ pub(super) fn read(
     report.notes.append(&mut bundle.losses);
     report.parts.append(&mut bundle.given_up);
     let manifest = bundle.json("manifest.json")?;
-    if manifest.get("schema").and_then(Value::as_str) != Some(SCHEMA) {
+    if !is_schema_1(&manifest["schema"]) {
         return Err(Error::Decode(
             "Onshape bundle schema is not supported yet; fetch a format 1 bundle".into(),
         ));
     }
+    report.schema = manifest["schema"].as_str().map(str::to_owned);
     match manifest.get("consistent") {
         Some(Value::Bool(false)) => report.push_coded(
             "manifest.json",
@@ -450,7 +451,8 @@ pub(super) fn read(
     bundle.admit_topology(ctx, report)?;
     let manifest = bundle.json("manifest.json")?;
     let elements = rows(manifest, "elements").map_err(Error::Decode)?;
-    let mut model = if studio_root(manifest, elements)?.is_some() {
+    let studio = studio_root(manifest, elements)?;
+    let mut model = if studio.is_some() {
         let mut session = Session {
             ctx,
             bundle: &bundle,
@@ -466,6 +468,23 @@ pub(super) fn read(
         .notes
         .extend(bundle.retain_assets(ctx, &mut model.ir)?);
     report.commit_parts(ctx, &mut model.ir, &mut model.source_fidelity)?;
+    let element = studio.or_else(|| assembly::root_element(manifest, elements));
+    let document = root_document(manifest, element);
+    if let Some(root) = model.ir.state_root_definition(
+        ctx,
+        cadmpeg_ir::ids::ProductDefinitionId::compose(
+            &cadmpeg_ir::identity_namespace!("onshape", "model", "product"),
+            cadmpeg_ir::identity_key!("root"),
+        ),
+        document.clone(),
+    )? {
+        if let cadmpeg_ir::products::Storage::File {
+            document: stated, ..
+        } = &mut root.storage
+        {
+            *stated = document;
+        }
+    }
     Ok(model)
 }
 
@@ -478,6 +497,28 @@ struct Session<'s, 'a> {
     /// The read of each referenced studio by its member folder. A studio that several
     /// derived features name is read once.
     studios: std::collections::BTreeMap<String, Result<std::rc::Rc<Model>, String>>,
+}
+
+/// The identities the bundle records about its own document: its id, the
+/// version it captures (its microversion where it captures a workspace), and
+/// the root element.
+fn root_document(
+    manifest: &Value,
+    element: Option<&str>,
+) -> cadmpeg_ir::products::ExternalDocument {
+    use cadmpeg_core::text::NonBlankString;
+    let field = |pointer: &str| manifest.pointer(pointer).and_then(Value::as_str);
+    let version = if field("/document/workspace_or_version") == Some("v") {
+        field("/document/wvid")
+    } else {
+        field("/document/microversion")
+    };
+    cadmpeg_ir::products::ExternalDocument {
+        document_id: field("/document/id").and_then(NonBlankString::new),
+        version: version.and_then(NonBlankString::new),
+        object: element.and_then(NonBlankString::new),
+        ..Default::default()
+    }
 }
 
 /// The Part Studio element a manifest selects, or `None` when the manifest does not
@@ -872,10 +913,19 @@ fn studio_in(
                     mapping_loss_code(feature, region_budget_exhausted, suppressed.is_ok(), &cause);
                 loss(report, name, &reason, model.source_step.is_some(), code);
                 if design::Source::independently_projected(feature) && suppressed.is_ok() {
-                    legacy = report
-                        .notes
-                        .pop()
-                        .map(|note| design::Legacy { note, cause });
+                    let note = report.notes.pop();
+                    if !matches!(
+                        feature.get("featureType").and_then(Value::as_str),
+                        Some(
+                            "offsetSurface"
+                                | "extendSurface"
+                                | "fill"
+                                | "boundarySurface"
+                                | "ruledSurface"
+                        )
+                    ) {
+                        legacy = note.map(|note| design::Legacy { note, cause });
+                    }
                 }
             }
         }
@@ -1054,6 +1104,8 @@ pub(super) struct Report {
     pub(super) notes: Vec<cadmpeg_ir::report::loss::LossNote>,
     /// The members the decode gives up, in the order it gives them up.
     pub(super) parts: Vec<GivenUpPart>,
+    /// The manifest's schema string, as stored.
+    pub(super) schema: Option<String>,
 }
 impl Report {
     fn push_coded(&mut self, subject: &str, code: OnshapeLossCode, detail: impl Into<String>) {

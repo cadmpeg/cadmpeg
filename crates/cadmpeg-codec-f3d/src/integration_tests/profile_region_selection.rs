@@ -89,7 +89,7 @@ fn fixture_with_flags(
     Vec<SketchCurveIdentity>,
     DesignParameterScope,
 ) {
-    let sketch_id = cadmpeg_ir::sketches::SketchId::mint("synthetic:test:sketch#42").unwrap();
+    let sketch_id = cadmpeg_ir::design::ids::SketchId::mint("synthetic:test:sketch#42").unwrap();
     let mut entities = Vec::new();
     let mut curves = Vec::new();
     for (index, geometry) in geometry.into_iter().enumerate() {
@@ -213,7 +213,6 @@ fn bound_fixture_with_losses(
                 members: &[],
                 sketches: &sketches,
                 curve_resolution: &SketchCurveSelectionResolution {
-                    scopes: &scopes,
                     groups: &[],
                     operands: &[],
                     profile_curves: &[],

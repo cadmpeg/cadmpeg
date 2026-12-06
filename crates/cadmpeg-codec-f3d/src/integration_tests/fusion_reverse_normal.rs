@@ -16,8 +16,7 @@ fn decoded(bytes: &[u8]) -> DecodeResult {
     let result = F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode the corpus file");
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone()).unwrap();
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     result
 }
@@ -133,8 +132,7 @@ fn decoded_with_inferred_history(bytes: &[u8]) -> (Value, bool) {
     let result = F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode the corpus file");
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone()).unwrap();
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     let inferred = result
         .report()
@@ -142,7 +140,8 @@ fn decoded_with_inferred_history(bytes: &[u8]) -> (Value, bool) {
         .iter()
         .any(|loss| loss.code == F3dLossCode::HistoricalBodyRecipeHistoryInferred.kind());
     (
-        cadmpeg_test_support::wire::in_memory_json(result.ir()),
+        cadmpeg_core::serde_erase::json::to_value(result.ir())
+            .expect("serialize the decoded document"),
         inferred,
     )
 }
@@ -242,15 +241,11 @@ fn each_linked_scope_of_a_two_component_reverse_normal_reverses_its_own_body() {
     for feature in features {
         let records = reversed_records(feature);
         assert_eq!(records.len(), 1, "{feature}");
-        let decoded = ir["model"]["features"]
-            .as_array()
-            .unwrap()
+        let scope = linked
             .iter()
-            .find(|decoded| decoded["id"] == feature["id"])
-            .unwrap();
-        let source = &decoded["definition"]["value"]["value"]["source"];
-        assert_eq!(source["kind"], "resolved");
-        let bodies = source["value"]["bodies"].as_array().unwrap();
+            .find(|scope| scope["id"] == feature["native_ref"])
+            .expect("feature scope");
+        let bodies = scope["output_bodies"].as_array().expect("output bodies");
         let [body] = bodies.as_slice() else {
             panic!("one reversed body")
         };

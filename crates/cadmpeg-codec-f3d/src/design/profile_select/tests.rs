@@ -4,10 +4,10 @@ use cadmpeg_core::decode::u64_from_index;
 
 use super::{
     historical_profile_face_candidates, resolve_entity_selection_path,
-    resolve_entity_selection_profile, resolved_loft_entity_selection_path,
-    resolved_sketch_profile_regions, resolved_spatial_extrude_profile_selection,
-    resolved_spatial_sketch_profile_regions, spatial_profile_containing_entity,
-    EntitySelectionPathResolution, ExtrudeProfileResolution, SketchProfileResolution,
+    resolve_entity_selection_profile, resolved_sketch_profile_regions,
+    resolved_spatial_extrude_profile_selection, resolved_spatial_sketch_profile_regions,
+    spatial_profile_containing_entity, EntitySelectionPathResolution, ExtrudeProfileResolution,
+    SketchProfileResolution,
 };
 use crate::design::geometry::{region_containing_points, ProfileGeometryWork};
 use crate::design::profiles::PathCurves;
@@ -35,16 +35,15 @@ use crate::records::{
         sketch_profile::DesignSketchProfileRegionSelection,
     },
 };
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use std::collections::{HashMap, HashSet};
 
 mod counted_regions;
 mod crossing_loops;
 mod duplicate_identities;
 mod loft_sketch_profile_binding;
-mod path_pattern_binding;
 mod resolution_rules;
 mod revolve_axis;
 mod spatial_transition;
@@ -234,7 +233,7 @@ fn profile_region_member(curve_primary_id: u32) -> DesignSketchProfileRegionMemb
 }
 
 fn spatial_line(
-    sketch: &cadmpeg_ir::sketches::SpatialSketchId,
+    sketch: &cadmpeg_ir::design::ids::SpatialSketchId,
     primary_id: u64,
     start: Point3,
     end: Point3,
@@ -247,7 +246,7 @@ fn spatial_line(
 }
 
 fn spatial_profile(
-    sketch: &cadmpeg_ir::sketches::SpatialSketchId,
+    sketch: &cadmpeg_ir::design::ids::SpatialSketchId,
     primary_ids: &[u64],
 ) -> SpatialSketchProfile {
     SpatialSketchProfile::new(
@@ -269,7 +268,7 @@ fn spatial_profile(
 fn spatial_extrude_profile_uses_persistent_curve_member_without_history() {
     crate::test_support::with_decode_context(|decode_ctx| {
         let sketch_id =
-            cadmpeg_ir::sketches::SpatialSketchId::mint("f3d:model:spatial-sketch#selection")
+            cadmpeg_ir::design::ids::SpatialSketchId::mint("f3d:model:spatial-sketch#selection")
                 .unwrap();
         let sketch = SpatialSketch {
             id: sketch_id.clone(),
@@ -620,7 +619,7 @@ fn loft_spatial_profile_regions_collapse_coincident_curve_revisions() {
     else {
         unreachable!()
     };
-    *center = cadmpeg_ir::features::geometry::FinitePoint3::new(Point3 {
+    *center = cadmpeg_ir::units::FinitePoint3::new(Point3 {
         x: 0.1,
         ..center.get()
     })
@@ -676,7 +675,7 @@ fn loft_multi_member_planar_entity_path_preserves_order_and_requires_complete_pr
         &sketch_entities,
     );
     assert_eq!(
-        resolved_loft_entity_selection_path(&group, &resolution),
+        resolve_entity_selection_path(&group, &resolution.path_resolution()),
         Some(
             PathCurves::sketch(
                 sketch.clone(),
@@ -698,7 +697,7 @@ fn loft_multi_member_planar_entity_path_preserves_order_and_requires_complete_pr
         &sketches,
         &sketch_entities,
     );
-    assert!(resolved_loft_entity_selection_path(&group, &mixed_resolution).is_none());
+    assert!(resolve_entity_selection_path(&group, &mixed_resolution.path_resolution()).is_none());
 
     let incomplete_resolution = planar_resolution(
         &operands,
@@ -707,7 +706,9 @@ fn loft_multi_member_planar_entity_path_preserves_order_and_requires_complete_pr
         &sketches,
         &sketch_entities,
     );
-    assert!(resolved_loft_entity_selection_path(&group, &incomplete_resolution).is_none());
+    assert!(
+        resolve_entity_selection_path(&group, &incomplete_resolution.path_resolution()).is_none()
+    );
 }
 
 #[test]

@@ -436,13 +436,20 @@ pub(crate) fn object_at_mut<'a>(
 ///   fields;
 /// * `/source/identity/dialects/primary/declared` and
 ///   `/source/identity/dialects/extra/#/declared` - `DialectMatch::declared`,
-///   the version fields the source declared verbatim.
+///   the version fields the source declared verbatim;
+/// * `/model/product_definitions/#/storage/source/attributes`,
+///   `/model/product_definitions/#/storage/source/identity/dialects/primary/declared`
+///   and `.../extra/#/declared` - the same `SourceMeta` maps, on the source
+///   record of a component file an assembly decode merged in.
 ///
 /// Every other accepting node is a failure.
 pub const FREE_FORM_SHAPES: &[&str] = &[
     "/model/appearance_bindings/#/channels",
     "/model/appearances/#/properties",
     "/model/product_definitions/#/bom_properties",
+    "/model/product_definitions/#/storage/source/attributes",
+    "/model/product_definitions/#/storage/source/identity/dialects/extra/#/declared",
+    "/model/product_definitions/#/storage/source/identity/dialects/primary/declared",
     "/source/attributes",
     "/source/identity/dialects/extra/#/declared",
     "/source/identity/dialects/primary/declared",

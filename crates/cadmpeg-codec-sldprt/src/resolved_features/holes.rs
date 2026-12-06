@@ -116,12 +116,17 @@ pub(crate) fn hole_profiles<'a>(
         {
             continue;
         }
-        let profile =
-            if let Some(profile) = hole_profile_from_position_source(feature, history, lanes) {
-                Some(profile)
-            } else {
-                hole_profile_from_child_order(feature, history)
-            };
+        let profile = if let Some(profile) = hole_profile_from_position_source(
+            feature,
+            history,
+            lanes,
+            &is_hole_profile_construction,
+            false,
+        ) {
+            Some(profile)
+        } else {
+            hole_profile_from_child_order(feature, history)
+        };
         found.extend(profile.map(|(profile, rank)| (feature_index, profile, rank)));
     }
     let mut claimed_profiles = claimed_hole_profiles(&history.features);
@@ -232,6 +237,8 @@ fn hole_profile_from_position_source<'a>(
     feature: &crate::records::Feature,
     history: &'a crate::records::FeatureHistory,
     lanes: &[FeatureInputLane],
+    profile_matches: &impl Fn(&'a crate::records::Feature) -> bool,
+    serialized_only: bool,
 ) -> Option<(&'a crate::records::Feature, u8)> {
     let mut sources = lanes
         .iter()
@@ -250,49 +257,73 @@ fn hole_profile_from_position_source<'a>(
     };
     let serialized_successor = || -> Option<(&'a crate::records::Feature, u8)> {
         let position = unique_position()?;
-        let mut profile: Option<&crate::records::Feature> = None;
+        let hole_source = feature.source_value();
+        let next_hole = hole_source.and_then(|source| {
+            history
+                .features
+                .iter()
+                .filter(|other| classify(other) == Some(FeatureClass::Hole))
+                .filter_map(crate::records::Feature::source_value)
+                .filter(|other| *other > source)
+                .min()
+        });
+        let mut profile: Option<(&crate::records::Feature, u8)> = None;
         for lane in lanes {
             if hole_position_sketch_source(feature, lane) != Some(source) {
                 continue;
             }
             let names = FeatureObjectNames::new(&lane.names);
             let position_offset = names.of(position).map(|name| name.offset)?;
-            let mut minimum = None;
+            let mut successors = history
+                .features
+                .iter()
+                .filter_map(|candidate| {
+                    let offset = names.of(candidate)?.offset;
+                    (offset > position_offset).then_some((offset, candidate))
+                })
+                .collect::<Vec<_>>();
+            successors.sort_unstable_by_key(|(offset, _)| *offset);
+            let mut skipped_threads = false;
             let mut successor = None;
-            let mut ambiguous = false;
-            for candidate in &history.features {
-                let Some(offset) = names.of(candidate).map(|name| name.offset) else {
-                    continue;
-                };
-                if offset <= position_offset {
+            for (index, &(offset, candidate)) in successors.iter().enumerate() {
+                if successors
+                    .get(index + 1)
+                    .is_some_and(|next| next.0 == offset)
+                {
+                    return None;
+                }
+                if classify(candidate) == Some(FeatureClass::CosmeticThread) {
+                    let thread = candidate.source_value()?;
+                    if !(hole_source? < thread && thread < next_hole?) {
+                        return None;
+                    }
+                    skipped_threads = true;
                     continue;
                 }
-                if minimum.is_none_or(|minimum| offset < minimum) {
-                    minimum = Some(offset);
-                    successor = Some(candidate);
-                    ambiguous = false;
-                } else if minimum == Some(offset) {
-                    ambiguous = true;
+                if classify(candidate) != Some(FeatureClass::Sketch) || !profile_matches(candidate)
+                {
+                    return None;
                 }
+                successor = Some((candidate, if skipped_threads { 3 } else { 4 }));
+                break;
             }
             let successor = successor?;
-            if ambiguous
-                || classify(successor) != Some(FeatureClass::Sketch)
-                || !is_hole_profile_construction(successor)
+            if profile
+                .is_some_and(|profile| profile.0.id != successor.0.id || profile.1 != successor.1)
             {
-                return None;
-            }
-            if profile.is_some_and(|profile| profile.id != successor.id) {
                 return None;
             }
             if profile.is_none() {
                 profile = Some(successor);
             }
         }
-        profile.map(|profile| (profile, 4))
+        profile
     };
     if let Some(profile) = serialized_successor() {
         return Some(profile);
+    }
+    if serialized_only {
+        return None;
     }
     let adjacent_sources = [source.checked_sub(1), source.checked_add(1)];
     let mut first = None;
@@ -302,7 +333,7 @@ fn hole_profile_from_position_source<'a>(
             .source_value()
             .is_some_and(|source| adjacent_sources.contains(&Some(source)))
             || classify(candidate) != Some(FeatureClass::Sketch)
-            || !is_hole_profile_construction(candidate)
+            || !profile_matches(candidate)
         {
             continue;
         }
@@ -329,7 +360,7 @@ fn hole_profile_from_position_source<'a>(
             .source_value()
             .is_some_and(|source| lower < source && source < upper)
             || classify(candidate) != Some(FeatureClass::Sketch)
-            || !is_hole_profile_construction(candidate)
+            || !profile_matches(candidate)
         {
             continue;
         }
@@ -351,7 +382,7 @@ fn hole_profile_from_position_source<'a>(
         if !adjacent_ordinals.contains(&Some(candidate.ordinal))
             || candidate.id == position.id
             || classify(candidate) != Some(FeatureClass::Sketch)
-            || !is_hole_profile_construction(candidate)
+            || !profile_matches(candidate)
         {
             continue;
         }
@@ -361,6 +392,58 @@ fn hole_profile_from_position_source<'a>(
         first = Some(candidate);
     }
     first.map(|profile| (profile, 1))
+}
+
+/// Profiles immediately following a hole's serialized position sketch, where
+/// their source identities and geometry establish the association and no
+/// other hole claims it.
+pub(crate) fn serialized_hole_profiles<'a>(
+    history: &'a crate::records::FeatureHistory,
+    lanes: &[FeatureInputLane],
+    profile_matches: &impl Fn(&'a crate::records::Feature) -> bool,
+) -> Vec<(&'a crate::records::Feature, &'a crate::records::Feature)> {
+    let claimed = claimed_hole_profiles(&history.features);
+    let candidates = history
+        .features
+        .iter()
+        .filter(|hole| {
+            classify(hole) == Some(FeatureClass::Hole)
+                && !hole.properties.contains_key("DissectableChildren")
+        })
+        .filter_map(|hole| {
+            let (profile, rank) =
+                hole_profile_from_position_source(hole, history, lanes, profile_matches, true)?;
+            let position = lanes
+                .iter()
+                .find_map(|lane| hole_position_sketch_source(hole, lane))?;
+            let source = hole.source_value()?;
+            let profile_source = profile.source_value()?;
+            let between =
+                source.min(position) < profile_source && profile_source < source.max(position);
+            let preceding = position < source && profile_source.checked_add(1) == Some(position);
+            let following = position < source
+                && source - position <= 2
+                && profile_source > source
+                && (profile_source - source <= 2
+                    || position.checked_add(1) == Some(source)
+                    || rank == 3);
+            let following_position = source.checked_add(1) == Some(position)
+                && position.checked_add(2) == Some(profile_source);
+            if !between && !preceding && !following && !following_position {
+                return None;
+            }
+            (!claimed.contains(&hole_profile_source(profile)) && !claimed.contains(&profile.id))
+                .then_some((hole, profile))
+        })
+        .collect::<Vec<_>>();
+    let mut counts = HashMap::<&str, usize>::new();
+    for (_, profile) in &candidates {
+        *counts.entry(profile.id.as_str()).or_default() += 1;
+    }
+    candidates
+        .into_iter()
+        .filter(|(_, profile)| counts.get(profile.id.as_str()) == Some(&1))
+        .collect()
 }
 
 fn hole_profile_from_child_order<'a>(
@@ -713,6 +796,7 @@ fn same<Q: Copy + Into<f64>>(
 pub(crate) fn axial_hole_profile<'a>(
     profile: &'a crate::records::Feature,
     ProfileGeometry { lines, points }: &ProfileGeometry,
+    length: &impl Fn(&str, &str) -> Option<cadmpeg_ir::scalar::PositiveLength>,
 ) -> Option<DrawnHole<'a>> {
     let has_source_dimensions = profile
         .content
@@ -722,16 +806,23 @@ pub(crate) fn axial_hole_profile<'a>(
     let mut angles = Vec::new();
     let mut lengths = Vec::new();
     let mut flat_bottom = false;
+    let mut unread_length = false;
     let mut add_expression = |name: &'a str, value: &str| {
-        let name = Some(name);
-        if let Some(value) = crate::history::literals::strip_diameter_modifier(value)
-            .and_then(crate::history::literals::parse_dimension_length_mm)
-            .and_then(|value| cadmpeg_ir::scalar::PositiveLength::try_from(value).ok())
-        {
-            diameters.push(Shown { name, value });
+        if crate::history::literals::strip_diameter_modifier(value).is_some() {
+            if let Some(value) = length(name, value) {
+                diameters.push(Shown {
+                    name: Some(name),
+                    value,
+                });
+            } else {
+                unread_length = true;
+            }
         }
         if let Some(angle) = crate::history::literals::parse_bounded_angle_rad(value) {
-            angles.push(Shown { name, value: angle });
+            angles.push(Shown {
+                name: Some(name),
+                value: angle,
+            });
         }
         flat_bottom |= crate::history::literals::parse_angle_rad(value).is_some_and(|angle| {
             (angle.get() - std::f64::consts::PI).abs() <= EPS_HOLE_EXACT_GEOMETRY
@@ -739,13 +830,14 @@ pub(crate) fn axial_hole_profile<'a>(
         if crate::history::literals::strip_diameter_modifier(value).is_none()
             && crate::history::literals::parse_bounded_angle_rad(value).is_none()
         {
-            if let Some(length) = crate::history::literals::parse_dimension_length_mm(value)
-                .and_then(|value| cadmpeg_ir::scalar::PositiveLength::try_from(value).ok())
-            {
+            if let Some(value) = length(name, value) {
                 lengths.push(Shown {
-                    name,
-                    value: length,
+                    name: Some(name),
+                    value,
                 });
+            } else if crate::history::literals::parse_positive_dimension_length_mm(value).is_some()
+            {
+                unread_length = true;
             }
         }
     };
@@ -763,13 +855,16 @@ pub(crate) fn axial_hole_profile<'a>(
             add_expression(name.as_str(), value);
         }
     }
+    if unread_length {
+        return None;
+    }
     diameters.sort_by(|left, right| left.get().total_cmp(&right.get()));
     diameters.dedup_by(|later, kept| same(later, kept, EPS_HOLE_GEOMETRY));
     angles.sort_by(|left, right| left.get().total_cmp(&right.get()));
     angles.dedup_by(|later, kept| same(later, kept, EPS_HOLE_EXACT_GEOMETRY));
     lengths.sort_by(|left, right| left.get().total_cmp(&right.get()));
     lengths.dedup_by(|later, kept| same(later, kept, EPS_HOLE_GEOMETRY));
-    let dimension_only = drawn_hole(profile).filter(|_| {
+    let dimension_only = drawn_hole(profile, length).filter(|_| {
         matches!(
             (diameters.as_slice(), lengths.as_slice(), angles.as_slice()),
             ([_], [_], [] | [_])
@@ -1268,7 +1363,7 @@ pub(super) fn principal_profile_frame(
     end: usize,
 ) -> Option<(
     (Point3, Vector3, Vector3),
-    cadmpeg_ir::features::PrincipalPlane,
+    crate::classification::PrincipalPlane,
 )> {
     let plane = plane_index.principal_profile_plane(start, end)?;
     if plane_index.has_component_frame(context_start.min(start), end) {
@@ -1283,7 +1378,7 @@ pub(super) fn principal_profile_frame(
                 reference.u_axis_source == SketchPlaneUAxisSource::Native
                     && reference.as_tuple()
                         == super::compact_reference_planes::principal_sketch_frame(
-                            cadmpeg_ir::features::PrincipalPlane::Front,
+                            crate::classification::PrincipalPlane::Front,
                         )
             })
     };
@@ -1427,7 +1522,7 @@ pub(super) fn reference_support_frame_with_cache(
                     && reference.u_axis_source == SketchPlaneUAxisSource::Native
                     && reference.as_tuple()
                         == super::compact_reference_planes::principal_sketch_frame(
-                            cadmpeg_ir::features::PrincipalPlane::Front,
+                            crate::classification::PrincipalPlane::Front,
                         )
                 {
                     if let Some(frame) = plane_index.preserved_principal_fallback(start, end) {
@@ -1438,7 +1533,7 @@ pub(super) fn reference_support_frame_with_cache(
                     }
                 }
                 let binding =
-                    if reference.principal == Some(cadmpeg_ir::features::PrincipalPlane::Top) {
+                    if reference.principal == Some(crate::classification::PrincipalPlane::Top) {
                         PlaneBinding::TopReference
                     } else if route == SourceRoute::Profile {
                         PlaneBinding::Stored

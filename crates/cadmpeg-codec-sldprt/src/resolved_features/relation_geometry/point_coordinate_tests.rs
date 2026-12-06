@@ -18,14 +18,17 @@ use crate::records::{
 use crate::records::{SketchInputKind, SketchInputLink, SketchRelationKind};
 use crate::resolved_features::stream_readings::SolidEdges;
 use crate::resolved_features::transforms::tests::marker;
-use cadmpeg_ir::features::{ConfigurationId, FeatureId};
+use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::ids::{PointId, VertexId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::topology::{Point as BrepPoint, Vertex};
 use std::collections::BTreeMap;
+
+const EPS_COORD: f64 = 1.0e-9;
+const EPS_SAME_POINT: f64 = 1.0e-6;
 
 /// A sketch feature that binds its sketch, the sketch's entities and the lane
 /// of one point marker stored at `coordinates_m`, whose three anchor markers
@@ -479,10 +482,8 @@ impl Readings {
                     let point = PointId::mint(format!("synthetic:test:id#point-{index}")).unwrap();
                     points.push(BrepPoint::new(
                         point.clone(),
-                        cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
-                            place.u, place.v, 0.0,
-                        ))
-                        .unwrap(),
+                        cadmpeg_ir::units::FinitePoint3::new(Point3::new(place.u, place.v, 0.0))
+                            .unwrap(),
                         None,
                     ));
                     vertices.push(Vertex {
@@ -592,7 +593,7 @@ fn drawn_at(entities: &[SketchEntity], marker: &str) -> Point2 {
 
 fn assert_near(actual: Point2, expected: Point2) {
     assert!(
-        (actual.u - expected.u).abs() < 1.0e-9 && (actual.v - expected.v).abs() < 1.0e-9,
+        (actual.u - expected.u).abs() < EPS_COORD && (actual.v - expected.v).abs() < EPS_COORD,
         "{actual:?} against {expected:?}"
     );
 }
@@ -699,7 +700,7 @@ fn readings_within_the_linear_resolution_place_the_point_together() {
     let losses = readings.project().into_notes().collect::<Vec<_>>();
     let position = drawn_at(&readings.entities, &readings.marker);
     assert!(
-        (position.u - FRAMED.u).hypot(position.v - FRAMED.v) < 1.0e-6,
+        (position.u - FRAMED.u).hypot(position.v - FRAMED.v) < EPS_SAME_POINT,
         "{position:?}"
     );
     assert!(losses.is_empty(), "{losses:?}");

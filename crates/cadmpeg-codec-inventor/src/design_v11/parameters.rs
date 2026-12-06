@@ -10,11 +10,11 @@ use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{
     self, Expression, ExpressionDialect, ExpressionToken, Neutral, Node,
 };
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
 use cadmpeg_ir::design::units::{Quantity, Unit, ValueKind};
-use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::CadIr;
 
@@ -34,7 +34,12 @@ pub(super) fn project(
     let super::ParameterRecords {
         parameters, tables, ..
     } = records;
-    let Some(part) = ir.model.product_definitions.first() else {
+    let Some(part) = ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|definition| definition.is_root())
+    else {
         return Ok(());
     };
     let raw = unique_index(
@@ -229,10 +234,23 @@ fn expression(
     if text_start < text.len() {
         tokens.push(ExpressionToken::Text(text[text_start..].into()));
     }
-    if let Ok(mut tree) = expr::parse(&neutral, &refs, &[]) {
-        if normalize(&mut tree, kinds).as_ref() == Some(kind) {
-            return Expression::Neutral(Neutral(tree));
+    if parameter
+        .dependencies
+        .iter()
+        .all(|id| parameters.contains_key(id))
+    {
+        if let Ok(mut tree) = expr::parse(&neutral, &refs, &[]) {
+            if normalize(&mut tree, kinds).as_ref() == Some(kind) {
+                return Expression::Neutral(Neutral(tree));
+            }
         }
+    }
+    if let [ExpressionToken::Reference(reference)] = tokens.as_slice() {
+        return Expression::Source {
+            dialect: ExpressionDialect::Inventor,
+            tokens: vec![ExpressionToken::Text(text.to_owned())],
+            unplaced: vec![reference.clone()],
+        };
     }
     Expression::Source {
         dialect: ExpressionDialect::Inventor,
@@ -243,7 +261,7 @@ fn expression(
 
 fn normalize(
     tree: &mut Node<ParameterRef>,
-    kinds: &BTreeMap<cadmpeg_ir::features::ParameterId, ValueKind>,
+    kinds: &BTreeMap<cadmpeg_ir::design::ids::ParameterId, ValueKind>,
 ) -> Option<ValueKind> {
     use cadmpeg_ir::design::expr::{BinaryOp, Function, MulOp, UnaryOp};
     match tree {

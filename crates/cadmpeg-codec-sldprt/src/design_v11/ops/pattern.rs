@@ -8,12 +8,12 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{AxisValue, Construction, ConstructionKind};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
+use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::body::{Pattern, PatternInstances, PatternSeeds};
 use cadmpeg_ir::design::ops::shared::{
     CircularLayout, LinearLayout, LinearRun, MirrorLayout, PatternLayout, PatternRun, Spacing,
 };
-use cadmpeg_ir::design::options::NativeOptions;
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{NativeOwner, OrderedSelection, PickTarget, Picked};
 use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
@@ -217,9 +217,15 @@ impl Reader<'_> {
         })
     }
 
-    /// An angle of a full turn spreads the count over the turn; another angle
-    /// `D2` is the angle between neighbours.
-    fn circular(&mut self, operands: &PatternOperands<'_>) -> PatternLayout {
+    /// An angle of a full turn spreads the count over the turn. The stored
+    /// files do not settle what another angle spaces (`sldprt-open-items.md`
+    /// EV-39), so its spacing is native, with the angle and the count kept as
+    /// native options under their dimension names.
+    fn circular(
+        &mut self,
+        operands: &PatternOperands<'_>,
+        options: &mut NativeOptions,
+    ) -> PatternLayout {
         let walked = self.context.read.seeds(self.record).and_then(|(lane, _)| {
             walked_circular(
                 self.context.read.objects.witnessed.patterns,
@@ -243,26 +249,36 @@ impl Reader<'_> {
             self.holds(name, &ValueKind::Integer)
                 && self.value(name, &ValueKind::Integer, count).is_some()
         })
-        .or_else(|| held(&|name| Some(name) != angle));
-        let count = self.count(count.unwrap_or_default());
+        .or_else(|| held(&|name| Some(name) != angle))
+        .unwrap_or_default();
         let turn = angle.and_then(|name| self.value(name, &ANGLE, Angle::new)?.0);
-        let turn = turn.map(Angle::get);
-        let spacing = match angle {
-            Some(_) if turn.is_some_and(|turn| (turn - TAU).abs() <= EPS_FULL_TURN_RAD) => {
-                Spacing::Fit { count }
+        let spacing = if turn.is_some_and(|turn| (turn.get() - TAU).abs() <= EPS_FULL_TURN_RAD) {
+            Spacing::Fit {
+                count: self.count(count),
             }
-            Some(name @ "D2") if turn.is_some() => {
-                self.out.pattern_pitches.push(self.feature.id.clone());
-                self.inferred("definition.operation.value.layout.value.angular.spacing");
-                Spacing::Pitch {
-                    count,
-                    pitch: self.named_size(name, &ANGLE, Angle::new),
-                }
+        } else {
+            let count = self
+                .named_size(count, &ValueKind::Integer, |value| {
+                    self::count(value).map(i64::from)
+                })
+                .map(|dimension| (count, NativeOption::Integer(dimension)));
+            if count.is_none() {
+                self.unread("the count of a pattern");
             }
-            _ => {
+            let angle = angle.and_then(|name| {
+                let dimension = self.named_size(name, &ANGLE, Angle::new)?;
+                Some((name, NativeOption::Angle(dimension)))
+            });
+            if angle.is_none() {
                 self.unread("the angle of a circular pattern");
-                Spacing::Pitch { count, pitch: None }
             }
+            options.extend(count.into_iter().chain(angle).filter_map(|(name, option)| {
+                Some((
+                    CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), name)?,
+                    option,
+                ))
+            }));
+            Spacing::Native(cadmpeg_core::nonblank_literal!("sldprt:circular_angle"))
         };
         PatternLayout::Circular(CircularLayout {
             axis,
@@ -322,12 +338,13 @@ fn native_seed(lane: &str, at: usize, slot: usize, name: Option<&str>) -> Option
 
 pub(super) fn read(mut reader: Reader<'_>) -> FeatureOperation {
     let none = PatternOperands::default();
+    let mut native_options = NativeOptions::new();
     let record = reader.record;
     let operands = reader.context.read.objects.patterns.get(&record.id);
     let operands = operands.unwrap_or(&none);
     let layout = match pattern_form(record) {
         Some(NativePatternClass::Linear) => reader.linear(operands),
-        Some(NativePatternClass::Circular) => reader.circular(operands),
+        Some(NativePatternClass::Circular) => reader.circular(operands, &mut native_options),
         Some(NativePatternClass::CurveDriven) => reader.along(operands),
         Some(NativePatternClass::Mirror) => reader.mirror(operands),
         None => {
@@ -350,7 +367,7 @@ pub(super) fn read(mut reader: Reader<'_>) -> FeatureOperation {
         seeds,
         layout,
         instances: PatternInstances::Implicit(Vec::new()),
-        native_options: NativeOptions::new(),
+        native_options,
         source_settings: NativeOptions::new(),
     }))
 }

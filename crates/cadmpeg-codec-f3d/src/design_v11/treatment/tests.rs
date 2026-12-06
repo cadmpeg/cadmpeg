@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::design_v11::body::tests::{
-    edge_at, group, names, picks, referring, scope, state, Document, Stated, STREAM,
+    edge_at, face_operand, group, names, picks, referring, scope, state, Document, Stated, STREAM,
 };
 use crate::loss::F3dLossCode;
 use crate::records::feature::fixed_parameters::{
@@ -16,9 +16,9 @@ use crate::records::topology::fillet::DesignFilletRadiusLaw;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::selection::{Members, OrderedSelection, Picks, Propagation};
 use cadmpeg_ir::design::units::ValueKind;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::units::FinitePoint3;
 use serde_json::Value;
 
 const EDGES: DesignOperandRole = DesignOperandRole::BODIES_B;
@@ -491,10 +491,10 @@ fn a_chamfer_states_the_form_the_sizes_and_the_side_of_each_set() {
         ])
         .owners([(20, 0.1), (24, 0.2), (28, 0.3), (32, 0.4), (36, 0.5)])
         .stated();
-    assert!(stated.lost("the tangent-chain flag"));
+    assert!(!stated.lost("the tangent-chain flag"));
     assert!(stated.noted(F3dLossCode::ChamferAngleReferenceAssumed));
     assert!(stated.noted(F3dLossCode::ChamferReferenceFaceAssumed));
-    assert!(stated.noted(F3dLossCode::ChamferTangentChainAssumed));
+    assert!(!stated.noted(F3dLossCode::ChamferTangentChainAssumed));
     assert!(stated.noted(F3dLossCode::ChamferParameterValueAssumed));
     let held = chamfer(&stated);
     assert_eq!(
@@ -533,8 +533,8 @@ fn a_chamfer_states_the_form_the_sizes_and_the_side_of_each_set() {
         ]
     );
     assert_eq!(seeds(&held.sets[0].edges), [101]);
-    assert_eq!(names(&held.sets[1].edges), [111]);
-    assert_eq!(names(&held.sets[2].edges), [121]);
+    assert_eq!(seeds(&held.sets[1].edges), [111]);
+    assert_eq!(seeds(&held.sets[2].edges), [121]);
 }
 
 #[test]
@@ -554,7 +554,7 @@ fn a_face_group_takes_the_size_of_the_one_set() {
         ])
         .owners([(20, 0.1), (24, 0.2)])
         .stated();
-    assert!(stated.lost("the tangent-chain flag"));
+    assert!(!stated.lost("the tangent-chain flag"));
     assert!(stated.noted(F3dLossCode::ChamferReferenceFaceAssumed));
     let held = chamfer(&stated);
     assert_eq!(held.sets.len(), 2);
@@ -594,6 +594,102 @@ fn a_tangent_chain_keeps_the_rule_of_the_picks_that_it_extends() {
     let edges = chamfer_of(group(0, 100, &[101], EDGES));
     let of_edges = &chamfer(&edges).sets[0].edges;
     assert_eq!(term(of_edges), (&SelectionRule::Explicit, true));
+}
+
+#[test]
+fn the_flag_byte_of_every_set_form_states_the_tangent_chain() {
+    let equal = cadmpeg_core::json!({
+        "kind": "equal_distance", "distance_owner_record_index": 20
+    });
+    let distances = cadmpeg_core::json!({
+        "kind": "two_distances",
+        "first_owner_record_index": 20, "second_owner_record_index": 24
+    });
+    let angle = cadmpeg_core::json!({
+        "kind": "distance_angle",
+        "distance_owner_record_index": 20, "angle_owner_record_index": 24
+    });
+    for (spec, frame_length, assumed) in [
+        (&equal, 83, false),
+        (&distances, 93, false),
+        (&angle, 93, false),
+        (&equal, 82, true),
+        (&equal, 93, true),
+        (&distances, 83, true),
+        (&distances, 82, true),
+        (&angle, 82, true),
+    ] {
+        for tangent_chain in [false, true] {
+            let mut set = bevel(200, 100, spec);
+            set["frame_length"] = frame_length.into();
+            set["tangent_chain"] = tangent_chain.into();
+            let stated = Document::new([chamfer_scope(&cadmpeg_core::json!([set]))])
+                .groups([group(0, 100, &[101], EDGES)])
+                .owners([(20, 0.1), (24, 0.5)])
+                .stated();
+            let case = format!(
+                "{} frame {frame_length}, flag {tangent_chain}",
+                spec["kind"]
+            );
+            assert_eq!(
+                term(&chamfer(&stated).sets[0].edges),
+                (&SelectionRule::Explicit, tangent_chain),
+                "{case}"
+            );
+            assert!(!stated.lost("the tangent-chain flag"), "{case}");
+            assert_eq!(
+                stated.noted(F3dLossCode::ChamferTangentChainAssumed),
+                assumed,
+                "{case}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_group_whose_members_differ_from_the_entries_is_an_assumed_tangent_chain() {
+    let spec = cadmpeg_core::json!({
+        "kind": "two_distances",
+        "first_owner_record_index": 20, "second_owner_record_index": 24
+    });
+    for (members, assumed) in [(&[101][..], false), (&[101, 102, 103][..], true)] {
+        let mut set = bevel(200, 100, &spec);
+        set["entry_count"] = 1.into();
+        let stated = Document::new([chamfer_scope(&cadmpeg_core::json!([set]))])
+            .groups([group(0, 100, members, EDGES)])
+            .owners([(20, 0.1), (24, 0.2)])
+            .stated();
+        assert_eq!(
+            stated.noted(F3dLossCode::ChamferTangentChainAssumed),
+            assumed,
+            "{} members",
+            members.len()
+        );
+    }
+}
+
+#[test]
+fn a_compact_set_without_its_edge_group_charges_the_assumed_tangent_chain() {
+    let equal = cadmpeg_core::json!({
+        "kind": "equal_distance", "distance_owner_record_index": 20
+    });
+    for tangent_chain in [false, true] {
+        let mut set = bevel(200, 100, &equal);
+        set["frame_length"] = 82.into();
+        set["tangent_chain"] = tangent_chain.into();
+        let stated = Document::new([chamfer_scope(&cadmpeg_core::json!([set]))])
+            .groups([group(0, 110, &[111], DesignOperandRole::ROLE_0X10)])
+            .owners([(20, 0.1)])
+            .stated();
+        assert!(
+            stated.noted(F3dLossCode::ChamferTangentChainAssumed),
+            "flag {tangent_chain}"
+        );
+        assert!(
+            !stated.lost("the tangent-chain flag"),
+            "flag {tangent_chain}"
+        );
+    }
 }
 
 #[test]
@@ -744,4 +840,63 @@ fn the_only_lane_of_a_fixed_fillet_belongs_to_its_only_group() {
     let (edges, section) = section(set);
     assert_eq!(names(edges), [101]);
     assert_eq!(section.size, Some(radius(5.0)));
+}
+
+/// One group of role `BODIES_A` whose one member is `member` and whose trailing
+/// run names one set flag.
+fn full_round_group(member: u32) -> DesignConstructionOperandGroup {
+    let mut wire = json::to_value(group(0, 100, &[member], DesignOperandRole::BODIES_A)).unwrap();
+    wire["frame"]["trailing_record_indices"] = cadmpeg_core::json!([225]);
+    wire["frame"]["trailing_record_offsets"] = cadmpeg_core::json!([40]);
+    wire["frame"]["trailing_flags"] = cadmpeg_core::json!([{
+        "record_index": 225, "byte_offset": 40, "class_tag": "321",
+        "value": true, "value_offset": 52
+    }]);
+    json::from_value(wire).unwrap()
+}
+
+#[test]
+fn a_bounded_center_face_without_a_scalar_owner_is_a_full_round() {
+    let document = |owned: bool, face: bool| {
+        let fillet = scope(DesignFeatureKind::Fillet);
+        let fillet = if owned {
+            referring(fillet, &[20])
+        } else {
+            fillet
+        };
+        let mut document = Document::new([fillet]).groups([full_round_group(101)]);
+        if owned {
+            document = document.owners([(20, 0.5)]);
+        }
+        if face {
+            document
+                .records
+                .design_face_operands
+                .push(face_operand(101, 7));
+        }
+        document
+    };
+    let round = document(false, true).stated();
+    let [FilletSet::FullRound {
+        first,
+        center,
+        second,
+    }] = fillet(&round).sets.as_slice()
+    else {
+        panic!("expected one full round")
+    };
+    assert!(matches!(first, RoundSide::Automatic {}));
+    assert!(matches!(second, RoundSide::Automatic {}));
+    assert_eq!(names(center), [101]);
+
+    for (owned, face) in [(false, false), (true, true)] {
+        let stated = document(owned, face).stated();
+        assert!(
+            fillet(&stated)
+                .sets
+                .iter()
+                .all(|set| matches!(set, FilletSet::Edges { .. })),
+            "owned {owned}, face {face}"
+        );
+    }
 }

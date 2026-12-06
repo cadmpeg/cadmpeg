@@ -229,15 +229,19 @@ fn finalize_result(
         linear_tolerances,
     } = stated;
     let members = member_keys::MemberKeys::new(&ir.model, &instance_scopes);
+    let mut scopes = match ir.native.namespace("f3d") {
+        Some(namespace) => namespace.arena_as_for_decode(ctx, "design_parameter_scopes")?,
+        None => Vec::new(),
+    };
     body.losses.extend(crate::tree::own_once(
         ctx,
         &mut ir,
         &mut joints,
+        &mut scopes,
         &instance_scopes,
     )?);
     body.losses
         .extend(merge::charge_placement_bound_joints(&ir.model, &joints));
-    crate::design::owners::release_unbound(&mut ir.model);
     body.losses
         .extend(crate::tree::state_root_definition(ctx, &mut ir)?);
     members.apply(
@@ -271,7 +275,7 @@ fn finalize_result(
             Ok(())
         },
     )?;
-    crate::design_v11::exactness::annotate(&mut source_fidelity.annotations, projected.marks)?;
+    crate::design_v11::exactness::annotate(&ir, &mut source_fidelity.annotations, projected.marks)?;
     ir.finalize();
     ir.source = Some(source);
     Ok(Decoded {

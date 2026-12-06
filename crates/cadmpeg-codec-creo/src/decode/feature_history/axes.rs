@@ -11,8 +11,8 @@ use crate::vecmath::dot;
 use crate::vecmath::normalize;
 use crate::vecmath::unit_length;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::ids::FeatureId as IrFeatureId;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::FeatureId as IrFeatureId;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveAngle;
@@ -56,10 +56,8 @@ pub(in super::super) fn resolved_revolution_axis(
             let end = section_point_in_model(transform, *end);
             let direction = normalize(std::array::from_fn(|axis| end[axis] - start[axis]))?;
             Some(RevolutionAxis {
-                origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::from(start))?,
-                direction: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::from(
-                    direction,
-                ))?,
+                origin: cadmpeg_ir::units::FinitePoint3::new(Point3::from(start))?,
+                direction: cadmpeg_ir::units::NonzeroVector3::new(Vector3::from(direction))?,
             })
         });
     let Some(axis) = candidates.next() else {
@@ -209,10 +207,10 @@ pub(in super::super) fn full_turn_revolution_carrier_axis(
             return None;
         }
     }
-    cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::from(origin))
-        .zip(cadmpeg_ir::features::geometry::FeatureDirection3::new(
-            Vector3::from(direction),
-        ))
+    cadmpeg_ir::units::FinitePoint3::new(Point3::from(origin))
+        .zip(cadmpeg_ir::units::NonzeroVector3::new(Vector3::from(
+            direction,
+        )))
         .map(|(origin, direction)| RevolutionAxis { origin, direction })
 }
 

@@ -29,11 +29,14 @@ use crate::resolved_features::relation_loci::relation_operand_marker;
 use crate::resolved_features::selections::input_owned_edge_selections;
 use crate::resolved_features::LEGACY_EXTENDED_SKETCH_MARKER;
 use crate::resolved_features::LEGACY_SKETCH_MARKER;
-use cadmpeg_ir::features::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use std::collections::{BTreeMap, HashMap};
+
+const EPS_FIT: f64 = 1.0e-8;
+const EPS_ARC_CONNECT: f64 = 1.0e-8;
 
 #[test]
 fn doubled_point_distance_constrains_the_owned_profile_line() {
@@ -286,7 +289,7 @@ fn marker_backed_sketch_projects_endpoint_backed_lines_and_minor_arcs() {
             "synthetic:test:id#plane",
             "plane-native",
             Role::Plane(Plane::Principal(
-                cadmpeg_ir::features::PrincipalPlane::Front,
+                crate::classification::PrincipalPlane::Front,
             )),
         ),
         feature(
@@ -675,13 +678,13 @@ fn marker_circle_fit_requires_one_circle_through_every_endpoint() {
         Point2::new(0.0, -2.0),
     ];
     assert_eq!(
-        fitted_marker_circle(&points, 1.0e-8),
+        fitted_marker_circle(&points, EPS_FIT),
         Some((Point2::new(0.0, 0.0), 2.0))
     );
     let mut inconsistent = points;
     inconsistent[3] = Point2::new(0.0, -3.0);
-    assert_eq!(fitted_marker_circle(&inconsistent, 1.0e-8), None);
-    assert_eq!(fitted_marker_circle(&points[..2], 1.0e-8), None);
+    assert_eq!(fitted_marker_circle(&inconsistent, EPS_FIT), None);
+    assert_eq!(fitted_marker_circle(&points[..2], EPS_FIT), None);
 }
 
 #[test]
@@ -715,7 +718,7 @@ fn connected_marker_arcs_use_their_shared_endpoint_circle() {
         arc("a1", "p1", "p2"),
     ];
 
-    resolve_connected_marker_arcs(&mut entities, 1.0e-8);
+    resolve_connected_marker_arcs(&mut entities, EPS_ARC_CONNECT);
 
     for entity in &entities[3..] {
         assert!(matches!(*entity.geometry.definition(),
@@ -733,7 +736,7 @@ fn connected_marker_arcs_use_their_shared_endpoint_circle() {
                 .expect("nonempty source identity"),
         );
     }
-    resolve_connected_marker_arcs(&mut entities, 1.0e-8);
+    resolve_connected_marker_arcs(&mut entities, EPS_ARC_CONNECT);
     assert!(entities[3..].iter().all(|entity| matches!(
         *entity.geometry.definition(),
         SketchGeometryDefinition::Arc { .. }

@@ -394,6 +394,7 @@ fn switching_exchanges_every_current_state_of_the_scope() {
         .bodies
         .push(id("body", 3));
     document.design.containers.push(Container::Ordered {
+        name: None,
         id: id("container", 2),
         kind: OrderedKind::Body,
         members: vec![Member::Feature(feature(4))],
