@@ -2,10 +2,10 @@
 //! Helix path, curve, and surface constructions.
 
 use super::legacy_cache::LegacyCache;
-use crate::features::geometry::{FinitePoint3, FiniteVector3};
 use crate::math::{Point3, Vector3};
 use crate::scalar::FiniteReal;
 use crate::units::FiniteVector;
+use crate::units::{FinitePoint3, FiniteVector3};
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};

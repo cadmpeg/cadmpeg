@@ -16,13 +16,13 @@ use std::collections::BTreeMap;
 
 use crate::assets::AssetId;
 use crate::design::options::NativeOptions;
-use crate::features::geometry::FinitePoint3;
 use crate::geometry::pcurve::PcurveNurbs;
 use crate::ids::Identity;
 use crate::math::Vector3;
 use crate::pmi::PmiTarget;
 use crate::references::InstanceTarget;
 use crate::scalar::{Angle, PositiveLength, PositiveReal};
+use crate::units::FinitePoint3;
 use crate::units::{FiniteVector, NonzeroVector, UnitVector2};
 
 crate::ids::id_type!(

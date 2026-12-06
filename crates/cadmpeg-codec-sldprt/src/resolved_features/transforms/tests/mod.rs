@@ -33,11 +33,11 @@ pub(in crate::resolved_features) fn marker(
 }
 
 fn sketch_node(
-    sketch: Option<cadmpeg_ir::sketches::SketchId>,
+    sketch: Option<cadmpeg_ir::design::ids::SketchId>,
     native: &str,
 ) -> crate::design_read::nodes::Node {
     crate::design_read::nodes::Node {
-        id: cadmpeg_ir::features::FeatureId::mint("synthetic:test:id#feature").unwrap(),
+        id: cadmpeg_ir::design::ids::FeatureId::mint("synthetic:test:id#feature").unwrap(),
         name: None,
         suppressed: false,
         native_ref: native.into(),
@@ -61,8 +61,8 @@ mod transform_votes;
 
 fn sketch_entity(geometry: SketchGeometryDefinition) -> SketchEntity {
     SketchEntity::new(
-        cadmpeg_ir::sketches::SketchEntityId::mint("synthetic:test:id#entity").unwrap(),
-        cadmpeg_ir::sketches::SketchId::mint("synthetic:test:id#sketch").unwrap(),
+        cadmpeg_ir::design::ids::SketchEntityId::mint("synthetic:test:id#entity").unwrap(),
+        cadmpeg_ir::design::ids::SketchId::mint("synthetic:test:id#sketch").unwrap(),
         crate::design_read::sketches::SketchGeometry::try_from(geometry).unwrap(),
     )
 }

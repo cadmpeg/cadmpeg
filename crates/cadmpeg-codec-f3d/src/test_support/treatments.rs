@@ -1,15 +1,109 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Treatment sets read from and written into v10 treatment definitions, so
-//! that blend binding tests state their groups as definitions.
+//! Treatment sets read from and written into fillet and chamfer definitions
+//! that a test states, so that blend binding tests state their groups as
+//! definitions.
 
 use crate::design::edge_resolve::group_edges::{GroupEdges, TreatmentSet, TreatmentSize};
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
-use cadmpeg_ir::features::edge_treatments::{ChamferSpec, RadiusSpec};
-use cadmpeg_ir::features::selections::EdgeSelection;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureId, FeatureOperation};
-use cadmpeg_ir::ids::HistoricalEdgeId;
-use std::collections::HashMap;
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::ids::{EdgeId, FeatureInputTopologyId, HistoricalEdgeId};
+use cadmpeg_ir::scalar::PositiveLength;
+use std::collections::{HashMap, HashSet};
+
+/// The edges that a treatment group selects.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum EdgeSelection {
+    Unresolved,
+    Edges(Vec<EdgeId>),
+    /// Distinct edges of the feature's input topology `state`.
+    Historical {
+        state: FeatureInputTopologyId,
+        edges: Vec<HistoricalEdgeId>,
+        native: String,
+    },
+    /// The edges of `state` that history proves for part of the native
+    /// group, and the native members it does not prove.
+    HistoricalPartial {
+        state: FeatureInputTopologyId,
+        edges: Vec<HistoricalEdgeId>,
+        unresolved: Vec<String>,
+        native: String,
+    },
+    Native(String),
+}
+
+fn distinct<T: Eq + std::hash::Hash>(members: &[T]) -> bool {
+    let mut seen = HashSet::new();
+    members.iter().all(|member| seen.insert(member))
+}
+
+impl EdgeSelection {
+    fn historical(
+        state: FeatureInputTopologyId,
+        edges: Vec<HistoricalEdgeId>,
+        native: String,
+    ) -> Option<Self> {
+        (!edges.is_empty() && distinct(&edges) && !native.trim().is_empty()).then_some(
+            Self::Historical {
+                state,
+                edges,
+                native,
+            },
+        )
+    }
+
+    fn historical_partial(
+        state: FeatureInputTopologyId,
+        edges: Vec<HistoricalEdgeId>,
+        unresolved: Vec<String>,
+        native: String,
+    ) -> Option<Self> {
+        (distinct(&edges)
+            && !unresolved.is_empty()
+            && unresolved.iter().all(|member| !member.trim().is_empty())
+            && distinct(&unresolved)
+            && !native.trim().is_empty())
+        .then_some(Self::HistoricalPartial {
+            state,
+            edges,
+            unresolved,
+            native,
+        })
+    }
+}
+
+/// The radius of a fillet group.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum RadiusSpec {
+    Constant { radius: PositiveLength },
+    Chordal { chord_length: PositiveLength },
+}
+
+/// The setback of a chamfer group.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum ChamferSpec {
+    Distance { distance: PositiveLength },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct FilletGroup {
+    pub(crate) edges: EdgeSelection,
+    pub(crate) radius: RadiusSpec,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ChamferGroup {
+    pub(crate) edges: EdgeSelection,
+    pub(crate) spec: ChamferSpec,
+}
+
+/// A fillet or chamfer definition.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Definition {
+    Fillet { groups: Vec<FilletGroup> },
+    Chamfer { groups: Vec<ChamferGroup> },
+}
 
 /// The history-input edge `slot` of `feature` at `state_id`.
 fn edge_id(feature: &FeatureId, state_id: i64, slot: i64) -> HistoricalEdgeId {
@@ -51,9 +145,9 @@ pub(crate) fn selection(edges: &GroupEdges, feature: &FeatureId, native: &str) -
                 .collect();
             let native = native.to_owned();
             if unresolved.is_empty() {
-                EdgeSelection::historical(state, edges, native).ok()
+                EdgeSelection::historical(state, edges, native)
             } else {
-                EdgeSelection::historical_partial(state, edges, unresolved.clone(), native).ok()
+                EdgeSelection::historical_partial(state, edges, unresolved.clone(), native)
             }
         }
     };
@@ -72,12 +166,7 @@ pub(crate) fn group_edges(selection: &EdgeSelection, feature: &FeatureId) -> Gro
             edges,
             unresolved,
             ..
-        } => (
-            state,
-            edges.as_slice(),
-            unresolved.iter().map(|id| id.as_str().to_owned()).collect(),
-        ),
-        _ => return GroupEdges::Current(Vec::new()),
+        } => (state, edges.as_slice(), unresolved.clone()),
     };
     let state_id = state
         .as_str()
@@ -98,7 +187,7 @@ pub(crate) fn group_edges(selection: &EdgeSelection, feature: &FeatureId) -> Gro
 
 /// The sets of a fillet or chamfer definition.
 pub(crate) fn sets<'a>(
-    definition: &FeatureDefinition,
+    definition: &Definition,
     feature: &FeatureId,
     scope: &DesignParameterScope,
     groups: &'a [DesignConstructionOperandGroup],
@@ -129,47 +218,29 @@ pub(crate) fn sets<'a>(
             size,
         }
     };
-    let FeatureDefinition::Operation(operation) = definition else {
-        panic!("expected an operation");
-    };
-    match operation {
-        FeatureOperation::Fillet { groups } => groups
+    match definition {
+        Definition::Fillet { groups } => groups
             .iter()
             .map(|group| {
                 let size = match group.radius {
                     RadiusSpec::Constant { radius } => TreatmentSize::Radius(radius.get()),
-                    _ => TreatmentSize::Other,
+                    RadiusSpec::Chordal { .. } => TreatmentSize::Other,
                 };
                 set(&group.edges, size)
             })
             .collect(),
-        FeatureOperation::Chamfer { groups, .. } => groups
+        Definition::Chamfer { groups } => groups
             .iter()
             .map(|group| {
-                let size = match group.spec {
-                    ChamferSpec::Distance { distance } => {
-                        TreatmentSize::Setbacks([distance.get(); 2])
-                    }
-                    ChamferSpec::TwoDistances { first, second } => {
-                        TreatmentSize::Setbacks([first.get(), second.get()])
-                    }
-                    ChamferSpec::Unresolved { .. } | ChamferSpec::DistanceAngle { .. } => {
-                        TreatmentSize::Other
-                    }
-                };
-                set(&group.edges, size)
+                let ChamferSpec::Distance { distance } = group.spec;
+                set(&group.edges, TreatmentSize::Setbacks([distance.get(); 2]))
             })
             .collect(),
-        other => panic!("expected a treatment, got {other:?}"),
     }
 }
 
 /// Write the edges of `sets` into `definition`.
-pub(crate) fn write(
-    definition: &mut FeatureDefinition,
-    feature: &FeatureId,
-    sets: Vec<TreatmentSet<'_>>,
-) {
+pub(crate) fn write(definition: &mut Definition, feature: &FeatureId, sets: Vec<TreatmentSet<'_>>) {
     let edges = sets
         .into_iter()
         .filter_map(|set| Some((set.group?.id.clone(), set.edges)))
@@ -178,23 +249,18 @@ pub(crate) fn write(
 }
 
 fn copy_treatment(
-    definition: &mut FeatureDefinition,
+    definition: &mut Definition,
     feature: &FeatureId,
     groups: &HashMap<String, GroupEdges>,
 ) {
-    let (FeatureDefinition::Operation(operation)
-    | FeatureDefinition::PostProcess { operation, .. }) = definition;
-    let selections: Vec<&mut EdgeSelection> = match operation {
-        FeatureOperation::Fillet { groups } => groups.iter_mut().map(|g| &mut g.edges).collect(),
-        FeatureOperation::Chamfer { groups, .. } => {
-            groups.iter_mut().map(|g| &mut g.edges).collect()
-        }
-        _ => return,
+    let selections: Vec<&mut EdgeSelection> = match definition {
+        Definition::Fillet { groups } => groups.iter_mut().map(|g| &mut g.edges).collect(),
+        Definition::Chamfer { groups } => groups.iter_mut().map(|g| &mut g.edges).collect(),
     };
     for edges in selections {
         let native = match &*edges {
             EdgeSelection::Native(native) => native.clone(),
-            EdgeSelection::HistoricalPartial { native, .. } => native.as_str().to_owned(),
+            EdgeSelection::HistoricalPartial { native, .. } => native.clone(),
             _ => continue,
         };
         if let Some(group) = groups.get(&native) {

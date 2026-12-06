@@ -53,9 +53,8 @@ fn symbolic_thread_pipeline_checks_witness_without_inventing_faces_or_extent() {
         matches!(thread.spec.major_diameter, Some(Dimension::Literal(value)) if value.get() == 3.0)
     );
     assert!(thread.spec.length.is_none());
-    let (mut ir, report, fidelity) = result.into_parts();
-    let validation =
-        cadmpeg_ir::validate_neutral_with_source_fidelity(&ir, &fidelity, report.losses).unwrap();
+    let (mut ir, _report, fidelity) = result.into_parts();
+    let validation = cadmpeg_ir::validate_neutral_with_source_fidelity(&ir, &fidelity).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     crate::test_support::with_decode_context(|ctx| {
         assert!(

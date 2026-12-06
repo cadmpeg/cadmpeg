@@ -4,7 +4,6 @@ use super::{attach, replaceable};
 use crate::families::FamilyEntityAdmission;
 use crate::wire::records::consolidated_records;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, PlaneSurface, SphereSurface};
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::geometry::{
@@ -17,6 +16,7 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::topology::{
     Coedge, Edge, Face, FaceLoops, Loop, LoopBoundary, LoopRing, Point, Sense, Vertex,
 };
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 const RADIUS: f64 = 2.5;

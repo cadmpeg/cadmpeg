@@ -23,8 +23,8 @@ use crate::records::sketch_relations::SketchRelationOperand;
 use crate::records::topology::extrude_selection::{
     DesignExtrudeSelectionGroup, DesignExtrudeSelectionGroupWire, DesignExtrudeSelectionMember,
 };
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 fn extrude_group(members: Vec<u32>) -> DesignExtrudeSelectionGroup {
     let member_offsets = vec![37; members.len()];

@@ -4,8 +4,8 @@
 use crate::design::sketches::{Sketch, SketchFrame};
 use std::collections::{BTreeSet, HashMap};
 
+use crate::design::face_resolve::FaceSelection;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::selections::FaceSelection;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 

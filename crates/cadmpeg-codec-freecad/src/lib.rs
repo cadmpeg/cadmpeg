@@ -2,9 +2,10 @@
 //! Read and write ZIP-packaged `FreeCAD` `.FCStd` documents.
 //!
 //! [`FcstdCodec`] implements [`cadmpeg_ir::codec::Codec`] and
-//! [`cadmpeg_ir::codec::write::Encoder`]. Retained writes preserve
-//! unedited persistence records and named side entries. Other target bands and
-//! edits without a lossless serializer are rejected explicitly.
+//! [`cadmpeg_ir::codec::write::Encoder`]. Decode reads `Document.xml` and side
+//! entries for schemas 2, 3, and 4 into [`CadIr`]. Retained writes patch
+//! `Document.xml` and repack side entries deterministically while keeping
+//! unedited XML records and named side entries intact.
 //!
 //! <!-- generated: capability fcstd -->
 //! Support: L5 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#freecad-fcstd)).
@@ -1362,15 +1363,14 @@ impl CodecBackend for FcstdCodec {
                 digest,
             );
         }
-        let mut body = DecodeBody {
-            transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(
+        let mut body = {
+            let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
                 ctx.depth(),
                 geometry_transferred,
-            ),
-            coverage: cadmpeg_ir::report::decode::Coverage::default(),
-            losses,
-            notes: summary_notes,
-            transfer_ledger: cadmpeg_ir::report::decode::TransferLedger::default(),
+            ));
+            body.losses = losses;
+            body.notes = summary_notes;
+            body
         };
         if design_beyond_depth {
             body.source_holds(cadmpeg_core::decode::ArenaClass::Design);

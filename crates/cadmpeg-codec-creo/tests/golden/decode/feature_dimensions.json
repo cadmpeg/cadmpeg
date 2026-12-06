@@ -1005,6 +1005,30 @@
         },
         "message": "The model length unit is unread; length values are interpreted as millimetres",
         "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "feature.extrude-direction-unresolved",
+            "kind": "feature_history_retained",
+            "namespace": "creo"
+          }
+        },
+        "message": "Extrusion travel directions are unread; source feature records remain native: creo:model:feature#40",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "feature.extrude-start-unresolved",
+            "kind": "feature_history_retained",
+            "namespace": "creo"
+          }
+        },
+        "message": "Extrusion start relative to the profile is unread; source feature records remain native: creo:model:feature#40",
+        "severity": "warning"
       }
     ],
     "notes": [

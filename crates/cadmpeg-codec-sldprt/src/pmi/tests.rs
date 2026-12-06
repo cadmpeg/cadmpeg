@@ -10,8 +10,8 @@ use crate::SldprtCodec;
 
 use crate::design_read::nodes::{Node, Role};
 use crate::design_read::parameters::{Parameter, ParameterValue, PmiDimensionSubtype};
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::units::UnitSymbol;
-use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::scalar::{FiniteReal, Length};
 
 use super::{dimension_subtype, exact_count, parameter_is_count, patch_payload, patch_slots};
@@ -407,7 +407,7 @@ fn configuration_values_after_refinement(values: &[ParameterValue]) -> Vec<Param
     assert_eq!(refined.len(), 1);
     let ids = (0..values.len())
         .map(|ordinal| {
-            cadmpeg_ir::features::ConfigurationId::mint(format!(
+            cadmpeg_ir::design::ids::ConfigurationId::mint(format!(
                 "synthetic:test:id#configuration{ordinal}"
             ))
             .expect("identity grammar")

@@ -16,6 +16,7 @@ use crate::design::evaluation::{
 };
 use crate::design::expr::{parse, Expression, Neutral};
 use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
+use crate::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use crate::design::ids::{OperationId, ProcessParameterId, SetupId};
 use crate::design::options::{NativeOption, NativeOptions};
 use crate::design::parameter::{
@@ -25,7 +26,6 @@ use crate::design::refs::{Evaluated, Member, Position};
 use crate::design::scope::DesignScope;
 use crate::design::selection::{Anchor, Picks, Selection};
 use crate::design::units::{Quantity, ValueKind};
-use crate::features::{ConfigurationId, FeatureId, ParameterId};
 use crate::ids::ProductDefinitionId;
 use crate::pmi::{
     FitZone, LimitsAndFits, PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind,

@@ -49,20 +49,25 @@ fn decode_result(ir: CadIr) -> DecodeResult {
 }
 
 fn with_parameter(mut ir: CadIr) -> CadIr {
-    ir.model
+    let scope = ir.model.product_definitions[0].id.clone();
+    ir.design
         .parameters
-        .push(crate::features::parameters::DesignParameter {
-            product_definition: None,
-            id: crate::features::ParameterId::mint("synthetic:test:parameter#depth").unwrap(),
+        .push(crate::design::parameter::DesignParameter {
+            id: crate::design::ids::ParameterId::mint("synthetic:test:parameter#depth").unwrap(),
+            scope,
             owner: None,
-            ordinal: 0,
-            name: "D1".into(),
-            expression: "1mm".into(),
-            display: None,
+            position: None,
+            name: None,
+            kind: None,
+            unit: None,
+            definition: crate::design::parameter::ParameterDefinition::Driven,
             value: None,
-            dependencies: crate::features::selections::DistinctMembers::default(),
-            properties: BTreeMap::new(),
-            pmi: None,
+            display: None,
+            tolerance: None,
+            decimals: None,
+            comment: None,
+            native_options: BTreeMap::new(),
+            source_settings: BTreeMap::new(),
             native_ref: None,
         });
     ir
@@ -323,8 +328,8 @@ fn sealed_decode_keeps_a_cyclic_model_and_validation_reports_the_cycle() {
         .expect("a cycle between records does not refuse the decode");
     assert_eq!(result.ir().geometry.curves.len(), 1);
     assert_eq!(result.ir().geometry.surfaces.len(), 2);
-    let report = crate::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the decoded model");
+    let report =
+        crate::validate::validate_neutral(result.ir()).expect("validate the decoded model");
     let expected =
         format!("malformed curve/surface reference cycle: {curve} -> {surface} -> {curve}");
     assert!(report
@@ -396,7 +401,7 @@ fn sealed_decode_keeps_the_geometry_when_the_design_projection_fails() {
     let cube = with_parameter(unit_cube().unwrap());
     assert_eq!(result.ir().geometry.bodies, cube.geometry.bodies);
     assert_eq!(result.ir().geometry.faces.len(), cube.geometry.faces.len());
-    assert_eq!(result.ir().model.parameters, cube.model.parameters);
+    assert_eq!(result.ir().design.parameters, cube.design.parameters);
     assert!(result.ir().design.scopes.is_empty());
     let unreadable = result
         .report()
@@ -791,7 +796,7 @@ fn the_wrapper_keeps_records_of_a_class_the_scope_excludes() {
     let ir = with_parameter(unit_cube().expect("valid unit cube fixture"));
     for (depth, arena) in [
         (DecodeDepth::Container, "bodies"),
-        (DecodeDepth::Geometry, "parameters"),
+        (DecodeDepth::Geometry, "design.parameters"),
     ] {
         let mut decoded = decoded(ir.clone());
         decoded.body.transfer = crate::report::decode::DecodeTransfer::at(depth, true);
@@ -803,7 +808,7 @@ fn the_wrapper_keeps_records_of_a_class_the_scope_excludes() {
         )
         .expect("a breach of the scope does not refuse the decode");
         assert_eq!(result.ir().scope(), depth.scope());
-        assert_eq!(result.ir().model.parameters.len(), 1);
+        assert_eq!(result.ir().design.parameters.len(), 1);
         let violations = result.ir().scope_violations();
         assert!(
             violations.contains(&ScopeViolation::Populated {
@@ -827,11 +832,11 @@ fn the_wrapper_keeps_records_of_a_class_the_scope_excludes() {
     // class empty, so the recorded scope keeps the design records and leaves
     // the process out.
     assert_eq!(result.ir().scope(), ContentScope::design());
-    assert_eq!(result.ir().model.parameters.len(), 1);
+    assert_eq!(result.ir().design.parameters.len(), 1);
 
     let result = decode_result(ir);
     assert_eq!(result.ir().scope(), ContentScope::design());
-    assert_eq!(result.ir().model.parameters.len(), 1);
+    assert_eq!(result.ir().design.parameters.len(), 1);
 }
 
 /// A design-depth decode leaves `process` false (§2.1). Reading the document
@@ -895,10 +900,8 @@ impl CodecBackend for RepeatedIdentityCodec {
             let mut point = ir.geometry.points[0].clone();
             if self.differ {
                 point.set_position(
-                    crate::features::geometry::FinitePoint3::new(crate::math::Point3::new(
-                        at, 0.0, 0.0,
-                    ))
-                    .expect("finite"),
+                    crate::units::FinitePoint3::new(crate::math::Point3::new(at, 0.0, 0.0))
+                        .expect("finite"),
                 );
             }
             ir.geometry.points.push(point);
@@ -1439,7 +1442,7 @@ fn assert_resolves(result: &DecodeResult) {
         .collect::<Vec<_>>();
     owned.sort_unstable();
     assert_eq!(owned, constructions.into_iter().collect::<Vec<_>>());
-    let unresolved = crate::validate::validate_neutral(ir, Vec::new())
+    let unresolved = crate::validate::validate_neutral(ir)
         .unwrap()
         .findings
         .into_iter()
@@ -1941,4 +1944,6 @@ fn a_binding_on_a_charged_record_is_dropped() {
     )));
 }
 
+mod one_zero;
+mod spool;
 mod unread_xml;

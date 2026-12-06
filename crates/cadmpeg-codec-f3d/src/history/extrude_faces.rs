@@ -3,8 +3,8 @@
 
 use std::collections::HashMap;
 
+use crate::design::face_resolve::FaceSelection;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::selections::FaceSelection;
 
 use super::extrude_target::Targets;
 use super::face_selections::extrude_selection_state;

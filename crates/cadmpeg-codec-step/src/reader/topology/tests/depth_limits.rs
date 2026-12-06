@@ -78,7 +78,7 @@ fn face_attribute_recursion_refuses_depth_limit() {
         DecodeContext::from_root_bytes(source, &arena, &policy).expect("source fits policy");
     let error = super::super::face_attributes(
         4,
-        exchange.records().get(&4).expect("face record"),
+        exchange.records().get(4).expect("face record"),
         &exchange,
         &mut std::collections::BTreeSet::new(),
         &ctx,
