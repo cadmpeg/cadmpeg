@@ -1759,11 +1759,13 @@ fn parse_trim_record_with_length_encoding(
 }
 
 pub(crate) fn boundary_cycles(triangles: &[[u32; 3]]) -> Option<Vec<Vec<u32>>> {
-    let mut edge_directions = HashMap::<(u32, u32), u8>::with_capacity(
+    type FastBuildHasher = cadmpeg_ir::index::FastBuildHasher;
+    let mut edge_directions = HashMap::<(u32, u32), u8, _>::with_capacity_and_hasher(
         triangles
             .len()
             .checked_mul(3)
             .map_or(triangles.len(), |edges| edges / 2 + 1),
+        FastBuildHasher::default(),
     );
     for &[a, b, c] in triangles {
         for (start, end) in [(a, b), (b, c), (c, a)] {
@@ -1785,7 +1787,8 @@ pub(crate) fn boundary_cycles(triangles: &[[u32; 3]]) -> Option<Vec<Vec<u32>>> {
             }
         }
     }
-    let mut successors = HashMap::with_capacity(edge_directions.len());
+    let mut successors =
+        HashMap::with_capacity_and_hasher(edge_directions.len(), FastBuildHasher::default());
     for (&(low, high), &directions) in &edge_directions {
         let boundary = match directions {
             1 => Some((low, high)),
@@ -1800,7 +1803,7 @@ pub(crate) fn boundary_cycles(triangles: &[[u32; 3]]) -> Option<Vec<Vec<u32>>> {
             successors.insert(start, end);
         }
     }
-    let mut seen = HashSet::new();
+    let mut seen = HashSet::with_capacity_and_hasher(successors.len(), FastBuildHasher::default());
     let mut cycles = Vec::new();
     for &start in successors.keys() {
         if seen.contains(&start) {
