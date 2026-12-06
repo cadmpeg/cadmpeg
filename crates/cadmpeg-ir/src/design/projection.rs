@@ -4,15 +4,21 @@
 //! The projection reads no source byte: it restates records the decoder
 //! already read. A projection that fails is given up as one part (§3.3 of
 //! the CADIR v11 specification): the design layer stays as it was before the
-//! projection, and one `record.unreadable` loss names the layer.
+//! projection, and one `record.undecoded` loss names the layer.
+
+use std::collections::HashMap;
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 
-use crate::document::CadIr;
+use crate::design::dimension::Dimension;
+use crate::design::feature::FeatureOperation;
+use crate::design::names::CodecName;
+use crate::design::options::NativeOption;
+use crate::document::{CadIr, Design};
 use crate::report::loss::LossNote;
-use crate::report::Severity;
-use crate::unknown::part::record_unreadable_kind;
+use crate::unknown::part::Cause;
 
 /// Runs `project`, the `codec` decoder's projection of the v11 design layer
 /// of `ir`, as one part.
@@ -20,8 +26,9 @@ use crate::unknown::part::record_unreadable_kind;
 /// Where `project` fails with an error that does not end the session, `ir`
 /// holds the design records and product definitions it held before the
 /// projection, `losses` holds the losses it held before the projection and
-/// one `record.unreadable` that names the layer. The geometry and the model
-/// records stand.
+/// one `record.undecoded` that names the layer. The geometry and the model
+/// records stand. Where `project` succeeds, each sketch feature takes the
+/// name of its sketch ([`name_sketch_owners`]).
 ///
 /// # Errors
 ///
@@ -42,14 +49,61 @@ pub fn project_layer(
         ir.model.product_definitions = definitions;
         losses.truncate(reported);
         losses.push(
-            LossNote::new(
-                record_unreadable_kind(),
-                format!("{codec} v11 design layer is not stated: {error}"),
-            )
-            .with_severity(Severity::Error),
+            Cause::Undecoded.note(format!("{codec} v11 design layer is not stated: {error}")),
         );
+    } else {
+        name_sketch_owners(&mut ir.design, codec);
     }
     Ok(())
+}
+
+/// Moves the name of each sketch that a sketch feature owns to the feature
+/// (§6.1). A sketch name that differs from its feature's is the source
+/// setting `<codec>:sketch_name`.
+pub fn name_sketch_owners(design: &mut Design, codec: &str) {
+    let mut owners = design
+        .features
+        .iter_mut()
+        .filter(|feature| {
+            matches!(
+                feature.definition.operation,
+                FeatureOperation::Sketch(_) | FeatureOperation::SpatialSketch(_)
+            )
+        })
+        .map(|feature| (&feature.id, &mut feature.name))
+        .collect::<HashMap<_, _>>();
+    let sketches = design
+        .sketches
+        .iter_mut()
+        .map(|sketch| (&sketch.owner, &mut sketch.name, &mut sketch.source_settings))
+        .chain(
+            design
+                .spatial_sketches
+                .iter_mut()
+                .map(|sketch| (&sketch.owner, &mut sketch.name, &mut sketch.source_settings)),
+        );
+    for (owner, name, settings) in sketches {
+        let Some(owner) = owners.get_mut(owner) else {
+            continue;
+        };
+        let Some(name) = name.take() else {
+            continue;
+        };
+        if owner.as_ref() == Some(&name) {
+            continue;
+        }
+        match owner {
+            None => **owner = Some(name),
+            Some(_) => {
+                if let (Ok(key), Some(name)) = (
+                    CodecName::try_from(format!("{codec}:sketch_name")),
+                    NonBlankString::new(name),
+                ) {
+                    settings.insert(key, NativeOption::Text(Dimension::Literal(name)));
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]

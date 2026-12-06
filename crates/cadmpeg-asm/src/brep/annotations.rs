@@ -9,10 +9,11 @@ use crate::sab::Record;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
-use cadmpeg_ir::ids::{AttributeId, ProceduralCurveId, ProceduralSurfaceId};
+use cadmpeg_ir::ids::{AttributeId, Identity, ProceduralCurveId, ProceduralSurfaceId};
 use std::collections::{HashMap, HashSet};
 
 /// Provenance tag for a source record or a synthetic procedural entity.
+#[derive(Debug)]
 pub enum AnnotationTag {
     /// The full name stored by a source SAB record.
     Record(String),
@@ -41,9 +42,10 @@ impl AnnotationTag {
 }
 
 /// One sparse v1 annotation produced while SAB record offsets are available.
+#[derive(Debug)]
 pub struct AnnotationRecord {
     /// Globally unique IR entity id.
-    pub id: String,
+    pub id: Identity,
     /// BREP ZIP entry containing the source SAB record.
     pub stream: String,
     /// Byte offset in the decompressed ASM stream.
@@ -131,8 +133,7 @@ pub(super) fn emit_annotation_records(
             i64::try_from(record.index).map_err(|_| {
                 cadmpeg_core::CodecError::malformed("ASM record index exceeds the i64 range")
             })?,
-        )
-        .into_string();
+        );
         if emitted_ids.contains(entity_id.as_str()) {
             let mut derived_fields = Vec::new();
             match record.head() {
@@ -210,10 +211,10 @@ pub(super) fn emit_annotation_records(
                 derived_fields,
             });
         }
-        let attribute_id = brep_id!(format, AttributeId, "attribute", record.index).into_string();
+        let attribute_id = brep_id!(format, AttributeId, "attribute", record.index);
         if attribute_ids.contains(attribute_id.as_str()) {
             out.annotation_records.push(AnnotationRecord {
-                id: attribute_id,
+                id: attribute_id.into(),
                 stream: stream_copy()?,
                 offset: cadmpeg_core::decode::u64_from_index(record.offset),
                 tag: AnnotationTag::Record(record.name.clone()),
@@ -223,7 +224,7 @@ pub(super) fn emit_annotation_records(
         let unknown_id = unknown_record_id(record, format)?;
         if unknown_ids.contains(unknown_id.as_str()) {
             out.annotation_records.push(AnnotationRecord {
-                id: unknown_id.into_string(),
+                id: unknown_id.into(),
                 stream: stream_copy()?,
                 offset: cadmpeg_core::decode::u64_from_index(record.offset),
                 tag: AnnotationTag::Record(record.name.clone()),
@@ -232,17 +233,21 @@ pub(super) fn emit_annotation_records(
         }
         for (synthetic_id, tag) in [
             (
-                brep_id!(
+                Identity::from(brep_id!(
                     format,
                     ProceduralSurfaceId,
                     "procedural_surface",
                     record.index
-                )
-                .into_string(),
+                )),
                 AnnotationTag::ProceduralSurface,
             ),
             (
-                brep_id!(format, ProceduralCurveId, "procedural_curve", record.index).into_string(),
+                Identity::from(brep_id!(
+                    format,
+                    ProceduralCurveId,
+                    "procedural_curve",
+                    record.index
+                )),
                 AnnotationTag::ProceduralCurve,
             ),
         ] {
@@ -260,12 +265,12 @@ pub(super) fn emit_annotation_records(
     for (index, entity_id, tag) in carriers
         .procedural_support_sources
         .iter()
-        .map(|(index, id)| (index, id.as_str(), AnnotationTag::ProceduralSupport))
+        .map(|(index, id)| (index, id.as_ref(), AnnotationTag::ProceduralSupport))
         .chain(
             carriers
                 .procedural_curve_child_sources
                 .iter()
-                .map(|(index, id)| (index, id.as_str(), AnnotationTag::ProceduralCurveChild)),
+                .map(|(index, id)| (index, id.as_ref(), AnnotationTag::ProceduralCurveChild)),
         )
     {
         let record = by_index.get(index).ok_or_else(|| {
@@ -275,7 +280,7 @@ pub(super) fn emit_annotation_records(
         })?;
 
         out.annotation_records.push(AnnotationRecord {
-            id: entity_id.to_owned(),
+            id: entity_id.clone(),
             stream: stream_copy()?,
             offset: cadmpeg_core::decode::u64_from_index(record.offset),
             tag,
@@ -283,6 +288,199 @@ pub(super) fn emit_annotation_records(
         });
     }
     Ok(())
+}
+
+/// Charges what [`emit_annotation_records`] charges, in as many charges,
+/// and keeps no annotation record.
+pub(super) fn charge_annotation_records(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    out: &mut AsmBrep,
+    records: &[Record],
+    by_index: &HashMap<i64, &Record>,
+    carriers: &Carriers,
+    stream: &str,
+    format: IdFormat,
+) -> Result<(), cadmpeg_core::CodecError> {
+    let Some(count) = annotation_count(out, records, by_index, carriers, format) else {
+        emit_annotation_records(ctx, out, records, by_index, carriers, stream, format)?;
+        out.annotation_records.clear();
+        return Ok(());
+    };
+    let bytes = cadmpeg_core::decode::u64_from_index(stream.len());
+    for _ in 0..count {
+        ctx.retain_bytes(bytes, "ASM annotation stream")?;
+    }
+    Ok(())
+}
+
+/// The number of records [`emit_annotation_records`] builds, read from the
+/// ids `out` holds. `None` where that decode can fail before it builds them
+/// all: a record head that is no identity component, a synthetic entity
+/// whose source record is missing, or two records with one index.
+fn annotation_count(
+    out: &AsmBrep,
+    records: &[Record],
+    by_index: &HashMap<i64, &Record>,
+    carriers: &Carriers,
+    format: IdFormat,
+) -> Option<usize> {
+    if by_index.len() != records.len() {
+        return None;
+    }
+    let mut heads = HashMap::new();
+    for record in records {
+        if !*heads
+            .entry(record.head())
+            .or_insert_with(|| unknown_record_id(record, format).is_ok())
+        {
+            return None;
+        }
+    }
+    let synthetic =
+        carriers.procedural_support_sources.len() + carriers.procedural_curve_child_sources.len();
+    if carriers
+        .procedural_support_sources
+        .iter()
+        .map(|(index, _)| index)
+        .chain(
+            carriers
+                .procedural_curve_child_sources
+                .iter()
+                .map(|(index, _)| index),
+        )
+        .any(|index| !by_index.contains_key(index))
+    {
+        return None;
+    }
+    let entity = IdPrefix::of(id(format, 0).as_str())?;
+    let attribute = IdPrefix::of(brep_id!(format, AttributeId, "attribute", 0_i64).as_str())?;
+    let surface = IdPrefix::of(
+        Identity::from(brep_id!(
+            format,
+            ProceduralSurfaceId,
+            "procedural_surface",
+            0_i64
+        ))
+        .as_str(),
+    )?;
+    let curve = IdPrefix::of(
+        Identity::from(brep_id!(
+            format,
+            ProceduralCurveId,
+            "procedural_curve",
+            0_i64
+        ))
+        .as_str(),
+    )?;
+    let namespace = format!("{format}:brep:");
+    let mut annotated = HashSet::new();
+    for entity_id in out
+        .bodies
+        .iter()
+        .map(|entity| entity.id.as_str())
+        .chain(out.regions.iter().map(|entity| entity.id.as_str()))
+        .chain(out.shells.iter().map(|entity| entity.id.as_str()))
+        .chain(out.faces.iter().map(|entity| entity.id.as_str()))
+        .chain(out.loops.iter().map(|entity| entity.id.as_str()))
+        .chain(out.coedges.iter().map(|entity| entity.id.as_str()))
+        .chain(out.edges.iter().map(|entity| entity.id.as_str()))
+        .chain(out.vertices.iter().map(|entity| entity.id.as_str()))
+        .chain(out.points.iter().map(|entity| entity.id.as_str()))
+        .chain(out.surfaces.iter().map(|entity| entity.id.as_str()))
+        .chain(out.curves.iter().map(|entity| entity.id.as_str()))
+        .chain(out.pcurves.iter().map(|entity| entity.id.as_str()))
+    {
+        if let Some(index) = entity.index(entity_id) {
+            annotated.insert((AnnotationKind::Entity, index));
+        }
+    }
+    for attribute_id in out.attributes.iter().map(|entry| entry.id.as_str()) {
+        if let Some(index) = attribute.index(attribute_id) {
+            annotated.insert((AnnotationKind::Attribute, index));
+        }
+    }
+    for unknown in &out.unknowns {
+        let Some((kind, key)) = unknown
+            .id()
+            .as_str()
+            .strip_prefix(namespace.as_str())
+            .and_then(|rest| rest.rsplit_once('#'))
+        else {
+            continue;
+        };
+        let Some(index) = canonical_index(key) else {
+            continue;
+        };
+        let head = by_index.get(&index).map(|record| record.head());
+        if head.map(|head| {
+            if head.is_empty() {
+                "untyped-record"
+            } else {
+                head
+            }
+        }) == Some(kind)
+        {
+            annotated.insert((AnnotationKind::Unknown, index));
+        }
+    }
+    for procedural_id in out
+        .procedural_surfaces
+        .iter()
+        .map(|(_, entity)| entity.id.as_str())
+        .chain(
+            out.procedural_curves
+                .iter()
+                .map(|(_, entity)| entity.id.as_str()),
+        )
+    {
+        if let Some(index) = surface.index(procedural_id) {
+            annotated.insert((AnnotationKind::ProceduralSurface, index));
+        } else if let Some(index) = curve.index(procedural_id) {
+            annotated.insert((AnnotationKind::ProceduralCurve, index));
+        }
+    }
+    Some(
+        annotated
+            .iter()
+            .filter(|(_, index)| by_index.contains_key(index))
+            .count()
+            + synthetic,
+    )
+}
+
+/// The id kinds that [`emit_annotation_records`] mints for each record.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum AnnotationKind {
+    Entity,
+    Attribute,
+    Unknown,
+    ProceduralSurface,
+    ProceduralCurve,
+}
+
+/// The text before the record index of one id kind.
+struct IdPrefix(String);
+
+impl IdPrefix {
+    /// The prefix of `minted`, the id of record `0`.
+    fn of(minted: &str) -> Option<Self> {
+        minted
+            .strip_suffix('0')
+            .map(|prefix| Self(prefix.to_owned()))
+    }
+
+    /// The record index whose id of this kind is `id`.
+    fn index(&self, id: &str) -> Option<i64> {
+        canonical_index(id.strip_prefix(self.0.as_str())?)
+    }
+}
+
+/// The index whose decimal text is `key`.
+fn canonical_index(key: &str) -> Option<i64> {
+    let canonical = key.bytes().all(|byte| byte.is_ascii_digit())
+        && !key.is_empty()
+        && (key == "0" || !key.starts_with('0'));
+    canonical.then(|| key.parse().ok()).flatten()
 }
 
 #[cfg(test)]

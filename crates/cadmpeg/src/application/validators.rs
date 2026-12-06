@@ -21,18 +21,11 @@ pub(crate) fn validate_loaded(
     let arena = DecodeArena::new();
     let result = (|| {
         let ctx = DecodeContext::for_loaded_input(&arena, policy, document.input_bytes)?;
-        // A neutral load has no decode report; the sidecar it ignored is its
-        // one loss.
-        let mut losses = document
-            .decode_report()
-            .map_or_else(Vec::new, |report| report.losses.clone());
-        losses.extend(document.stale_sidecar.clone());
         let report = cadmpeg_registry::check_with_context(
             &ctx,
             inputs,
             &document.ir,
             document.fidelity(),
-            losses,
             work,
         )?;
         ctx.finish_session()?;
@@ -47,6 +40,7 @@ mod tests {
     mod deltas_source;
 
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    use cadmpeg_core::serde_erase::json;
     use cadmpeg_ir::CadIr;
     use cadmpeg_registry::validate_native;
     use cadmpeg_registry::InputCatalog;
@@ -77,9 +71,8 @@ mod tests {
         )
         .expect_err("validation must admit the loaded input length");
         assert_eq!(error.exit_code(), 2);
-        let report =
-            serde_json::to_value(error.refusal().expect("typed resource refusal").report())
-                .expect("serialize resource evidence");
+        let report = json::to_value(error.refusal().expect("typed resource refusal").report())
+            .expect("serialize resource evidence");
         assert_eq!(report["stage"], "check");
         assert_eq!(report["resource"]["dimension"], "input_bytes");
         assert_eq!(report["resource"]["operation"], "admit loaded input length");

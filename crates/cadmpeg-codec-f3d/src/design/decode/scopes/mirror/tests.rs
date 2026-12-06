@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_core::serde_erase::json;
 
 use super::compact_feature_reference;
 use super::exact_legacy_mirror_scope_count;
@@ -100,6 +101,53 @@ fn class_413_mirror_scope_decodes_inline_tolerance() {
     assert_eq!(offset, 32 + 51);
     assert_eq!(carrier.first_reference, 12);
     assert_eq!(carrier.second_reference, 11);
+}
+
+/// The class-413 tail starts after the stored feature-family name, so its
+/// offsets move by two bytes per UTF-16 code unit of that name. Both names
+/// have 8 code units; their UTF-8 byte and `char` counts differ from 8.
+#[test]
+fn class_413_mirror_scope_tail_follows_the_stored_localized_name() {
+    for stored in ["Symétrie", "Mirror\u{1d510}"] {
+        let kind_end = 32 + 2 * stored.encode_utf16().count();
+        assert_eq!(kind_end, 48);
+        let mut bytes = vec![0; kind_end + 77];
+        let mut scope = DesignParameterScope::empty(
+            "scope",
+            crate::records::feature::scope::DesignFeatureKind::Mirror,
+            10,
+        );
+        scope.class_tag =
+            crate::records::references::DesignClassTag::try_from("413".to_owned()).unwrap();
+        scope.paired_class_tag =
+            crate::records::references::DesignClassTag::try_from("262".to_owned()).unwrap();
+        scope
+            .try_edit(|draft| {
+                draft.kind_offset = 32;
+                draft.feature_ordinal_offset = u64_from_index(kind_end);
+                draft.previous_history_state_id_offset = Some(u64_from_index(kind_end + 31));
+                draft.frame_length = u64_from_index(kind_end + 77);
+                draft.paired_byte_offset = u64_from_index(kind_end + 77);
+            })
+            .unwrap();
+        bytes[kind_end + 35..kind_end + 39].copy_from_slice(&89_u32.to_le_bytes());
+        bytes[kind_end + 39..kind_end + 47].copy_from_slice(&0.25_f64.to_le_bytes());
+        bytes[kind_end + 47..kind_end + 51].copy_from_slice(&89_u32.to_le_bytes());
+        bytes[kind_end + 51] = 1;
+        bytes[kind_end + 52..kind_end + 56].copy_from_slice(&12_u32.to_le_bytes());
+        bytes[kind_end + 64] = 1;
+        bytes[kind_end + 65..kind_end + 69].copy_from_slice(&11_u32.to_le_bytes());
+
+        assert_eq!(exact_legacy_mirror_scope_tolerance(&bytes, &scope), None);
+        scope.source_kind = Some(stored.to_owned());
+        let (value, offset, carrier) = exact_legacy_mirror_scope_tolerance(&bytes, &scope)
+            .expect("localized class-413 tolerance");
+        assert_eq!(value.get(), 0.25);
+        assert_eq!(offset, u64_from_index(kind_end + 39));
+        assert_eq!(carrier.marker_offset, u64_from_index(kind_end + 35));
+        assert_eq!(carrier.first_reference, 12);
+        assert_eq!(carrier.second_reference, 11);
+    }
 }
 
 #[test]
@@ -333,19 +381,19 @@ fn mirror_unique_match_preserves_zero_one_and_many() {
 #[test]
 fn a_mirror_without_a_body_or_face_group_takes_its_ordinal_one_role_0x10_group_as_seed() {
     let group = |record_index: u32, ordinal: u32, role: u64, members: &[u32]| {
-        serde_json::from_value::<
-            crate::records::topology::construction::DesignConstructionOperandGroup,
-        >(serde_json::json!({
-            "id": format!("f3d:Design/BulkStream.dat:group#{record_index}"),
-            "scope_record_index": 10, "scope_reference_ordinal": ordinal,
-            "record_index": record_index, "byte_offset": 0, "class_tag": "282",
-            "members": members, "member_offsets": vec![0; members.len()],
-            "frame": {"member_count_offset": 0, "opaque_index": 1,
-                "opaque_index_offset": 18, "opaque_scalar": 0.0,
-                "opaque_scalar_offset": 22, "variant": false},
-            "role": role, "role_offset": 0,
-            "paired_class_tag": "261", "paired_byte_offset": 0
-        }))
+        json::from_value::<crate::records::topology::construction::DesignConstructionOperandGroup>(
+            cadmpeg_core::json!({
+                "id": format!("f3d:Design/BulkStream.dat:group#{record_index}"),
+                "scope_record_index": 10, "scope_reference_ordinal": ordinal,
+                "record_index": record_index, "byte_offset": 0, "class_tag": "282",
+                "members": members, "member_offsets": vec![0; members.len()],
+                "frame": {"member_count_offset": 0, "opaque_index": 1,
+                    "opaque_index_offset": 18, "opaque_scalar": 0.0,
+                    "opaque_scalar_offset": 22, "variant": false},
+                "role": role, "role_offset": 0,
+                "paired_class_tag": "261", "paired_byte_offset": 0
+            }),
+        )
         .expect("construction group")
     };
     let faces = 0x4_u64 << 32;

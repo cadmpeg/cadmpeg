@@ -24,9 +24,9 @@ fn signed_axes_use_the_declared_field_despite_auxiliary_vectors() {
             let mut expected = [0.0; 3];
             expected[axis] = sign;
             let b = frame(expected);
-            let actual = unique_declared_draft_direction(&b, 0, b.len())
-                .expect("complete declared frame")
-                .get();
+            let actual =
+                unique_declared_draft_direction(&b, 0, b.len()).expect("complete declared frame");
+            let actual = actual.as_raw();
             assert_eq!([actual.x, actual.y, actual.z], expected);
         }
     }

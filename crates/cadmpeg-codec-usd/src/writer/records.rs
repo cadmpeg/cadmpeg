@@ -22,7 +22,9 @@ use cadmpeg_ir::topology::{AnchoredVertexUse, Body, BodyKind, Coedge, LoopBounda
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
-use cadmpeg_tessellate::{CoedgeTrace, FaceMesh, Tessellator};
+use cadmpeg_tessellate::{CoedgeTrace, Tessellator};
+
+use super::brep::FaceMeshes;
 
 use crate::brep::nurbs::{harmonic_arc, Nurbs};
 use crate::brep::{
@@ -594,11 +596,10 @@ fn solved_surface(geometry: &SolvedSurfaceGeometry) -> Option<(SurfaceRecord, Ch
 struct Exporter<'t, 'ir> {
     ir: &'ir CadIr,
     index: &'t ModelIndex<'ir>,
-    tessellator: &'t mut Tessellator<'ir>,
-    /// Every face needs a mesh: the body has no tessellation of its own.
-    meshes_wanted: bool,
-    /// The mesh of each face record, when it has one.
-    meshes: Vec<Option<FaceMesh>>,
+    /// The tessellation of each non-planar face not yet written.
+    pending: FaceMeshes,
+    /// The tessellation of each written face that has one.
+    meshes: FaceMeshes,
     brep: Brep,
     vertices: BTreeMap<VertexId, usize>,
     edges: BTreeMap<EdgeId, usize>,
@@ -633,21 +634,17 @@ pub(super) struct Exported {
     /// The IR face of each face record.
     pub(super) faces: Vec<FaceId>,
     pub(super) unwritten: Unwritten,
+    /// The tessellation of each face that has one.
+    pub(super) meshes: FaceMeshes,
 }
 
 impl<'t, 'ir> Exporter<'t, 'ir> {
-    fn new(
-        ir: &'ir CadIr,
-        index: &'t ModelIndex<'ir>,
-        tessellator: &'t mut Tessellator<'ir>,
-        meshes_wanted: bool,
-    ) -> Self {
+    fn new(ir: &'ir CadIr, index: &'t ModelIndex<'ir>) -> Self {
         Self {
             ir,
             index,
-            tessellator,
-            meshes_wanted,
-            meshes: Vec::new(),
+            pending: FaceMeshes::new(),
+            meshes: FaceMeshes::new(),
             brep: Brep {
                 tolerance: ir.tolerances.linear.get(),
                 angle_scale: 1.0,
@@ -1029,6 +1026,20 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
         Some((Catalog::Nurbs, self.brep.nurbs_pcurves.len() - 1))
     }
 
+    fn planar(&self, surface: Reference) -> bool {
+        matches!(surface, (Catalog::Analytic, index)
+            if self.brep.analytic_surfaces[index].kind == SurfaceKind::Plane)
+    }
+
+    /// The face has a surface record that is not a plane, so its derived
+    /// pcurves come from its mesh.
+    fn wants_mesh(&mut self, face_id: &FaceId) -> bool {
+        self.index
+            .faces(face_id.as_str(), StandardIndex)
+            .and_then(|face| self.surface(&face.surface))
+            .is_some_and(|(surface, _)| !self.planar(surface))
+    }
+
     fn face(&mut self, face_id: &FaceId) {
         let Some(face) = self.index.faces(face_id.as_str(), StandardIndex) else {
             return;
@@ -1038,21 +1049,21 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             self.brep.valid = false;
             return;
         };
-        let planar = matches!(surface, (Catalog::Analytic, index)
-            if self.brep.analytic_surfaces[index].kind == SurfaceKind::Plane);
-        let mesh = if self.meshes_wanted || !planar {
-            match self.tessellator.face(face_id) {
-                Ok(mesh) => Some(mesh),
-                Err(refusal) => {
-                    self.unwritten
-                        .unmeshed
-                        .push(format!("{face_id}: {refusal}"));
-                    None
-                }
-            }
-        } else {
+        let planar = self.planar(surface);
+        let tessellated = if planar {
             None
+        } else {
+            // A face that two shells list keeps the mesh of its first use.
+            self.pending
+                .remove(face_id)
+                .or_else(|| self.meshes.get(face_id).cloned())
         };
+        if let Some(Err(refusal)) = &tessellated {
+            self.unwritten
+                .unmeshed
+                .push(format!("{face_id}: {refusal}"));
+        }
+        let mesh = tessellated.as_ref().and_then(|result| result.as_ref().ok());
         let mut loops = Vec::new();
         for loop_id in face.loops.boundary().into_iter().flatten() {
             let Some(loop_) = self.index.loops(loop_id.as_str(), StandardIndex) else {
@@ -1134,7 +1145,9 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             id,
         });
         self.faces.push(face_id.clone());
-        self.meshes.push(mesh);
+        if let Some(tessellated) = tessellated {
+            self.meshes.insert(face_id.clone(), tessellated);
+        }
     }
 
     /// The period of each record parameter of a surface record.
@@ -1342,34 +1355,50 @@ fn analytic_pcurve(
     })
 }
 
-/// The B-rep of `body`, or `None` when it has no faces. Each face gets a
-/// mesh when `meshes_wanted`, and each non-planar face gets one for its
-/// derived pcurves.
+/// The B-rep of `body`, or `None` when it has no faces. Each non-planar
+/// face gets a mesh for its derived pcurves.
 pub(super) fn export<'ir>(
     ir: &'ir CadIr,
     index: &ModelIndex<'ir>,
     body: &Body,
     tessellator: &mut Tessellator<'ir>,
-    meshes_wanted: bool,
 ) -> Option<Exported> {
-    let geometry = &index.ir().geometry;
-    let lists = geometry.child_lists();
+    let lists = index.child_lists();
     let regions = lists.complete_body_regions(&body.id)?;
     let complete = regions
         .iter()
-        .map(|region| lists.complete_shells(region))
+        .map(|region| {
+            lists.complete_shells(region).map(|shells| {
+                shells
+                    .iter()
+                    .filter_map(|shell| index.shells(shell.as_str(), StandardIndex))
+                    .map(|shell| lists.stated_shell_faces(&shell.id))
+                    .filter(|faces| !faces.is_empty())
+                    .collect::<Vec<_>>()
+            })
+        })
         .collect::<Option<Vec<_>>>()?;
-    let mut exporter = Exporter::new(ir, index, tessellator, meshes_wanted);
+    // A surface record can add curve records, so the faces that need a mesh
+    // are found by an exporter whose records are discarded.
+    let meshed: Vec<&FaceId> = {
+        let mut scratch = Exporter::new(ir, index);
+        complete
+            .iter()
+            .flatten()
+            .flat_map(|faces| faces.iter())
+            .map(|face| &face.id)
+            .filter(|face| scratch.wants_mesh(face))
+            .collect()
+    };
+    let mut exporter = Exporter::new(ir, index);
+    exporter.pending = meshed
+        .iter()
+        .map(|face| (*face).clone())
+        .zip(tessellator.faces(&meshed))
+        .collect();
     for shells in complete {
         let mut region_shells = Vec::new();
-        for shell_id in shells {
-            let Some(shell) = index.shells(shell_id.as_str(), StandardIndex) else {
-                continue;
-            };
-            let shell_faces = lists.stated_shell_faces(&shell.id);
-            if shell_faces.is_empty() {
-                continue;
-            }
+        for shell_faces in shells {
             let start = exporter.brep.faces.len();
             for face in shell_faces {
                 exporter.face(&face.id);
@@ -1422,7 +1451,7 @@ pub(super) fn export<'ir>(
     }
     // A source whose vertices and edges lie off their surfaces states that
     // distance as its tolerance.
-    for mesh in exporter.meshes.iter().flatten() {
+    for mesh in exporter.meshes.values().flatten() {
         tolerance = tolerance.max(mesh.deviation * DEVIATION_MARGIN);
     }
     exporter.brep.tolerance = tolerance;
@@ -1433,6 +1462,7 @@ pub(super) fn export<'ir>(
         brep: exporter.brep,
         faces: exporter.faces,
         unwritten: exporter.unwritten,
+        meshes: exporter.meshes,
     })
 }
 

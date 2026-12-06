@@ -1,21 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
-#![cfg_attr(test, allow(clippy::unwrap_used))]
-//! Decode and encode `OpenUSD` layers.
+//! Read and write `OpenUSD` layers (`.usda`, `.usdc`) and packages (`.usdz`)
+//! through [`cadmpeg_ir::CadIr`].
 //!
-//! A layer is a USDA text file or a USDC binary file, alone or as the root
-//! layer of a USDZ package. [`UsdCodec`] detects both encodings from their
-//! first bytes and classifies the layer dialect from its header. A USDC layer
-//! is read into the same parsed form as a USDA layer. The layer is composed
-//! within itself: selected variants, internal
-//! references, and the prim hierarchy. Prims become product definitions and
-//! occurrences; meshes become tessellations; NURBS patches and curves become
-//! NURBS carriers. Arcs to other layers stay external prototypes.
+//! [`UsdCodec`] detects USDA text, USDC binary (versions 0.0.1 through 0.15.0),
+//! and USDZ archives from their leading bytes, composes the root layer stack
+//! (sublayers, selected variants, references, payloads, inherits, specializes,
+//! and instancing), and converts prims, meshes, NURBS patches/curves, and
+//! `UsdPreviewSurface` materials into millimetre-normalized IR. External layer
+//! references remain external prototypes. Encode writes USDA, USDC 0.8.0, or
+//! USDZ.
 //!
 //! <!-- generated: capability usd -->
 //! Support: L2 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#openusd-layers)).
 //! <!-- /generated: capability usd -->
 
 mod brep;
+mod color;
 mod decode;
 mod detect;
 mod dialect;
@@ -51,27 +51,27 @@ use cadmpeg_ir::ContainerSummary;
 /// USDZ package of a USDA 1.0 root layer.
 const TARGETS: &[TargetDescriptor] = &[
     TargetDescriptor {
-        id: dialect::USD_USDA_1_0,
+        id: dialect::registry_ids::USD_USDA_1_0,
         aliases: &["usda", "1.0"],
     },
     TargetDescriptor {
-        id: dialect::USD_USDA_1_1,
+        id: dialect::registry_ids::USD_USDA_1_1,
         aliases: &["1.1"],
     },
     TargetDescriptor {
-        id: dialect::USD_USDA_1_2,
+        id: dialect::registry_ids::USD_USDA_1_2,
         aliases: &["1.2"],
     },
     TargetDescriptor {
-        id: dialect::USD_USDA_1_3,
+        id: dialect::registry_ids::USD_USDA_1_3,
         aliases: &["1.3"],
     },
     TargetDescriptor {
-        id: dialect::USD_USDZ,
+        id: dialect::registry_ids::USD_USDZ,
         aliases: &["usdz"],
     },
     TargetDescriptor {
-        id: dialect::USD_USDC_0_8_0,
+        id: dialect::registry_ids::USD_USDC_0_8_0,
         aliases: &["usdc", "0.8.0"],
     },
 ];
@@ -84,7 +84,7 @@ const TARGET_VERSIONS: [&str; 6] = ["1.0", "1.1", "1.2", "1.3", "1.0", "1.0"];
 pub struct UsdCodec;
 
 impl CodecBackend for UsdCodec {
-    const FORMAT: FormatId = FormatId::new(dialect::FORMAT);
+    const FORMAT: FormatId = FormatId::new(dialect::registry_ids::FORMAT);
 
     fn detect_impl(
         &self,
@@ -118,40 +118,50 @@ impl CodecBackend for UsdCodec {
 
 impl EncoderBackend for UsdCodec {
     const FORMAT: FormatId = <Self as CodecBackend>::FORMAT;
+    const NAME: &'static str = "USD";
     /// Writes topology, geometry, tessellations, appearances, and placements;
     /// design arenas are not read.
-    const REQUEST: DecodeDepth = DecodeDepth::Full;
+    const REQUEST: DecodeDepth = DecodeDepth::Design;
+    const REUSES_SOURCE: bool = false;
+    const APPLIES_DEACTIVATION: bool = true;
     type Target = Catalog;
     const TARGET: Catalog = Catalog::new(TARGETS, Some(0));
 
     fn plan_resolved(
         &self,
+        ctx: &DecodeContext<'_>,
         input: EncodeInput<'_>,
         target: ResolvedWrite<'_>,
     ) -> Result<ExportBody, CodecError> {
         let packaged = target
-            .entry()
-            .is_some_and(|entry| entry.id == dialect::USD_USDZ);
+            .synthesized_row()
+            .is_some_and(|(_, entry)| entry.id == dialect::registry_ids::USD_USDZ);
         let binary = target
-            .entry()
-            .is_some_and(|entry| entry.id == dialect::USD_USDC_0_8_0);
-        let (mut body, members) = writer::plan(input, &target, packaged)?;
+            .synthesized_row()
+            .is_some_and(|(_, entry)| entry.id == dialect::registry_ids::USD_USDC_0_8_0);
+        let (mut body, members) = writer::plan(ctx, input, &target, packaged)?;
         if binary {
-            body.bytes = crate_layer(&body.bytes)?;
-            let metres = input.scene.meters_per_unit.unwrap_or(1.0);
+            let (bytes, left_out) = crate_layer(ctx, &body.bytes)?;
+            body.bytes = bytes;
+            body.losses
+                .extend(cadmpeg_ir::codec::write::value_unwritable(
+                    "USDC",
+                    "leaves out the fields whose value has no USDC 0.8.0 form",
+                    left_out,
+                ));
+            let metres = input
+                .scene
+                .meters_per_unit
+                .map_or(1.0, cadmpeg_ir::scalar::PositiveReal::get);
             body.notes = vec![format!(
                 "USDC 0.8.0 binary layer, {}",
                 writer::units_note(metres)
             )];
         }
         if packaged {
-            let mut all = vec![(usdz::ROOT_MEMBER, body.bytes.as_slice())];
-            all.extend(
-                members
-                    .iter()
-                    .map(|(name, bytes)| (name.as_str(), bytes.as_slice())),
-            );
-            body.bytes = usdz::package(&all)?;
+            let (bytes, losses) = usdz::package_layer(&body.bytes, &members);
+            body.bytes = bytes;
+            body.losses.extend(losses);
             body.notes
                 .push(format!("USDZ package, root layer {}", usdz::ROOT_MEMBER));
         }
@@ -159,13 +169,21 @@ impl EncoderBackend for UsdCodec {
     }
 }
 
-/// The USDC form of the written text layer `text`.
-fn crate_layer(text: &[u8]) -> Result<Vec<u8>, CodecError> {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let policy = cadmpeg_core::decode::DecodePolicy::default();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(text, &arena, &policy)?;
-    let layer = text::grammar::parse_layer(&ctx, text)?;
-    ctx.finish_session()?;
+/// The USDC form of the written text layer `text`, and the fields left out
+/// because their value has no USDC form.
+///
+/// The text is this writer's own, so it parses: only the encode session's
+/// budget stops the parse.
+fn crate_layer(ctx: &DecodeContext<'_>, text: &[u8]) -> Result<(Vec<u8>, Vec<String>), CodecError> {
+    let layer = text::grammar::parse_layer(ctx, text).inspect_err(|error| {
+        debug_assert!(
+            matches!(error, CodecError::ResourceLimit(_)),
+            "the written layer parses: {error}"
+        );
+    })?;
+    if let Some(limit) = ctx.resource_refusal() {
+        return Err(CodecError::ResourceLimit(limit));
+    }
     usdc::write::write(&layer)
 }
 

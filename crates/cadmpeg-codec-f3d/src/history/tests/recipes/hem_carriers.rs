@@ -17,7 +17,7 @@ fn hem_bend_carriers_prove_directional_gap_forms() {
         super::super::super::hem_gap_forms::hem_gap_length_form(
             [&flat_inner, &flat_outer].into_iter()
         ),
-        Some(super::super::super::hem_gap_forms::HemGapLengthForm::Flat)
+        Some(crate::records::feature::sheet_metal::DesignHemGapForm::Flat)
     );
 
     let open_inner = cylinder(1.25);
@@ -26,7 +26,7 @@ fn hem_bend_carriers_prove_directional_gap_forms() {
         super::super::super::hem_gap_forms::hem_gap_length_form(
             [&open_inner, &open_outer].into_iter()
         ),
-        Some(super::super::super::hem_gap_forms::HemGapLengthForm::Open)
+        Some(crate::records::feature::sheet_metal::DesignHemGapForm::Open)
     );
 
     assert_eq!(

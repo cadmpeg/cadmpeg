@@ -2,7 +2,9 @@
 //! D16: a configuration's definition override restates every dimension at a
 //! place of the base definition with the base's value.
 
-use serde_json::{json, Value};
+use cadmpeg_core::json;
+use cadmpeg_core::serde_erase::json;
+use serde_json::Value;
 
 use super::super::fixture::{design_findings, document, feature, on_the_smallest_default_stack};
 use crate::design::configuration::FeatureStateOverride;
@@ -17,7 +19,7 @@ fn offset_plane(offset: &Value, after: &Value) -> FeatureDefinition {
 }
 
 fn optioned_plane(offset: &Value, after: &Value, options: &Value) -> FeatureDefinition {
-    serde_json::from_value(json!({"operation": {"kind": "datum", "value": {
+    json::from_value(json!({"operation": {"kind": "datum", "value": {
         "element": {"kind": "plane", "value": {
             "inputs": [{
                 "role": {"subject": "whole", "relation": {"kind": "offset"}},
@@ -83,6 +85,20 @@ fn options(count: i64, depth: &Value) -> Value {
     })
 }
 
+/// A definition override is the feature's definition in its configuration:
+/// its selections resolve in the state that enters the feature.
+#[test]
+fn a_definition_override_anchors_its_selections_in_the_state_entering_the_feature() {
+    let plane = offset_plane(&literal(10.0), &json!([]));
+    let ir = overridden(plane);
+    let rule = "design.selection-anchored-input-not-definition-sketch";
+    let found = design_findings(&ir)
+        .into_iter()
+        .filter(|finding| finding.rule.as_str() == rule)
+        .collect::<Vec<_>>();
+    assert!(found.is_empty(), "{found:#?}");
+}
+
 #[test]
 fn a_definition_override_restates_the_base_dimensions() {
     assert!(!d16(&overridden(offset_plane(&literal(10.0), &json!([])))));
@@ -123,7 +139,7 @@ fn the_comparison_of_the_deepest_construction_runs_on_the_smallest_default_stack
                 "reference": {"kind": "built", "value": {"kind": "plane", "inputs": inputs, "after": [], "resolved_in": {}}}
             }]);
         }
-        serde_json::from_value(json!({"operation": {"kind": "datum", "value": {
+        json::from_value(json!({"operation": {"kind": "datum", "value": {
             "element": {"kind": "plane", "value": {
                 "inputs": inputs,
                 "after": [],

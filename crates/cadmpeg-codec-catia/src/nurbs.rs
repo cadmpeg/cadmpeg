@@ -7,7 +7,6 @@
 
 use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_usize};
 
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::nurbs::KnotVector;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsError};
@@ -16,6 +15,7 @@ use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveReal;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{FinitePoint2, FiniteVector, OrthonormalFrame3, UnitVector3};
 
 const EPS_NURBS_COARSE_GEOMETRY: f64 = 1.0e-6;
@@ -48,26 +48,148 @@ fn pcurve_weights_are_positive(nurbs: &PcurveNurbs) -> bool {
 #[derive(Debug, Default)]
 pub(crate) struct LaneRefusals {
     notes: Vec<cadmpeg_ir::report::loss::LossNote>,
+    /// Refused source records not yet given up.
+    given_up: Vec<RefusedFrame>,
+    /// Refusals recorded since the notes were last taken. A refusal's
+    /// give-up is the one entry for the record, so it adds no note.
+    refused: usize,
+    /// The kind and offset of every frame the sink has given up or holds, so
+    /// a record two routes or the native decode read and refuse is given up
+    /// once.
+    charged: std::collections::BTreeSet<(&'static str, usize)>,
+}
+
+/// The frame of a source carrier record a reader framed, which a refusal of
+/// the record gives up as a part (`catia.md`, Partial decode).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SourceFrame<'a> {
+    /// The part kind the frame is given up as.
+    pub(crate) kind: &'static str,
+    /// The frame's offset in the `CATPart` image.
+    pub(crate) offset: usize,
+    /// The frame's bytes.
+    pub(crate) bytes: &'a [u8],
+}
+
+#[derive(Debug)]
+struct RefusedFrame {
+    kind: &'static str,
+    offset: usize,
+    bytes: Vec<u8>,
+    cause: cadmpeg_ir::unknown::part::Cause,
+    why: cadmpeg_ir::report::loss::LossNote,
+    /// The records the decode drops because they need this record.
+    dropped: Vec<cadmpeg_ir::ids::Identity>,
 }
 
 impl LaneRefusals {
     /// An empty sink.
     pub(crate) fn new() -> Self {
-        Self { notes: Vec::new() }
+        Self::default()
     }
 
     /// Take every refusal recorded so far, in the order the readers stated
     /// them, and leave the sink empty.
     pub(crate) fn take_notes(&mut self) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+        self.refused = 0;
         std::mem::take(&mut self.notes)
     }
 
-    /// How many refusals the sink holds.
+    /// How many refusals the sink holds, with each refusal of a record
+    /// given up.
     ///
     /// The router reads this before and after a route, so it can state how
     /// many records a route refused before it transferred no model.
     pub(crate) fn note_count(&self) -> usize {
-        self.notes.len()
+        self.notes.len() + self.refused
+    }
+
+    /// Give up the frame of every refused source record recorded so far, and
+    /// leave the sink without them. `image` is the kept record that holds the
+    /// whole file image, when the decode keeps one: each part then keeps only
+    /// the digest of its frame and links to that record.
+    ///
+    /// # Errors
+    ///
+    /// The refusal of a part a decode cannot give up (`DecodeParts`).
+    pub(crate) fn take_given_up(
+        &mut self,
+        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        image: Option<&cadmpeg_ir::ids::Identity>,
+    ) -> Result<Vec<cadmpeg_ir::unknown::part::GivenUpPart>, cadmpeg_core::CodecError> {
+        use cadmpeg_ir::unknown::part::{DecodeParts, Part};
+        std::mem::take(&mut self.given_up)
+            .into_iter()
+            .map(|frame| {
+                let part = Part::at(
+                    "catia",
+                    frame.kind,
+                    cadmpeg_core::decode::u64_from_index(frame.offset),
+                    &frame.bytes,
+                    [cadmpeg_core::decode::ArenaClass::Model],
+                )
+                .dropping(frame.dropped);
+                ctx.give_up_part(
+                    match image {
+                        Some(image) => part.contained_in(image.clone()).digest_only(),
+                        None => part,
+                    },
+                    frame.cause,
+                    cadmpeg_core::CodecError::malformed(format_args!(
+                        "{}: {}",
+                        frame.why.code, frame.why.message
+                    )),
+                )
+            })
+            .collect()
+    }
+
+    /// Give up the source record framed by `frame`, whose carrier the
+    /// document then holds nowhere, for `cause` as `why` states: the IR
+    /// carrier refuses lanes that the record states. The give-up is the one
+    /// entry for the record, so a further refusal of it adds nothing.
+    fn give_up(
+        &mut self,
+        frame: SourceFrame<'_>,
+        cause: cadmpeg_ir::unknown::part::Cause,
+        why: cadmpeg_ir::report::loss::LossNote,
+    ) {
+        self.refused += 1;
+        if self.charged.insert((frame.kind, frame.offset)) {
+            self.given_up.push(RefusedFrame {
+                kind: frame.kind,
+                offset: frame.offset,
+                bytes: frame.bytes.to_vec(),
+                cause,
+                why,
+                dropped: Vec::new(),
+            });
+        }
+    }
+
+    /// Whether the sink holds the frame of `kind` at `offset` and has not
+    /// given it up yet.
+    pub(crate) fn holds(&self, kind: &str, offset: usize) -> bool {
+        self.given_up
+            .iter()
+            .any(|frame| frame.kind == kind && frame.offset == offset)
+    }
+
+    /// Names `records` as dropped because they need the frame of `kind` at
+    /// `offset` that the sink holds.
+    pub(crate) fn drop_with(
+        &mut self,
+        kind: &str,
+        offset: usize,
+        records: impl IntoIterator<Item = cadmpeg_ir::ids::Identity>,
+    ) {
+        if let Some(frame) = self
+            .given_up
+            .iter_mut()
+            .find(|frame| frame.kind == kind && frame.offset == offset)
+        {
+            frame.dropped.extend(records);
+        }
     }
 
     pub(crate) fn push_pcurve_circle_plane_mismatch(&mut self, source_offset: usize) {
@@ -76,6 +198,18 @@ impl LaneRefusals {
                 "Withheld a derived spherical pcurve at source offset {source_offset}: its midpoint leaves the edge circle plane"
             )),
         );
+    }
+
+    pub(crate) fn remove_pcurve_circle_plane_mismatch(&mut self, source_offset: usize) {
+        let needle = format!("at source offset {source_offset}:");
+        let kind = crate::loss::CatiaLossCode::GeometryPcurveCirclePlaneMismatch.kind();
+        if let Some(pos) = self
+            .notes
+            .iter()
+            .position(|note| note.code == kind && note.message.contains(&needle))
+        {
+            self.notes.remove(pos);
+        }
     }
 
     pub(crate) fn push_body_selection(&mut self, resolved: bool, excluded: usize) {
@@ -233,6 +367,94 @@ impl LaneRefusals {
         );
     }
 
+    pub(crate) fn push_circle_branch_bounds_inferred(&mut self, source: usize, gap: f64) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::GeometryConicBranchBoundsInferred.note(format!(
+                "For circular edge support at offset {source}, selected the unambiguous circle branch whose extrema exceed incident face bounds beyond the standard roundoff allowance; raw stored-box excess {gap:.9} mm."
+            )),
+        );
+    }
+
+    pub(crate) fn push_antipodal_semicircle_inferred(&mut self, source: usize) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::GeometryAntipodalSemicircleInferred.note(format!(
+                "For antipodal circular edge support at offset {source}, adjacent-face bounds did not distinguish the two semicircles; assigned the positive semicircle from loop ordering."
+            )),
+        );
+    }
+
+    pub(crate) fn push_plane_normal_inferred(&mut self, target: u32, pos: usize) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::GeometryPlaneNormalInferred.note(format!(
+                "For standard plane surface {target:#x} at offset {pos}, inferred the axis-aligned normal sign from zero-thickness face bounds relative to the part AABB center."
+            )),
+        );
+    }
+
+    pub(crate) fn push_allocation_backward_delta_inferred(&mut self, count: usize) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::SourceAllocationBackwardDeltaInferred.note(format!(
+                "Interpreted {count} consolidated allocation header delta(s) in `4n+3`, `06`, `0a`, or `0e` form as backward address steps."
+            )),
+        );
+    }
+
+    pub(crate) fn push_unresolved_5f_carrier(&mut self, tag: u64) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::GeometryUnresolvedCarriers.note(format!(
+                "Left standard face carrier {tag:#x} unknown because its class-0x5f record is a compact face node or failed counted-owner validation."
+            )),
+        );
+    }
+
+    pub(crate) fn push_surface_membership_tolerance_relaxed(
+        &mut self,
+        relaxed_edges: usize,
+        tolerance_mm: f64,
+    ) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::TopologySurfaceMembershipToleranceRelaxed.note(format!(
+                "Admitted endpoint surface memberships and edge checks within the widened {tolerance_mm} mm tolerance on {relaxed_edges} standard edge(s)."
+            )),
+        );
+    }
+
+    pub(crate) fn push_native_endpoint_pair_on_face_unverified(&mut self, edges: usize) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::TopologyNativeEndpointPairOnFaceUnverified.note(format!(
+                "Retained the native B:5e endpoint pair on {edges} standard edge(s) whose candidate pairs failed the incident-face on-surface check."
+            )),
+        );
+    }
+
+    pub(crate) fn push_planar_circle_vertex_refined(
+        &mut self,
+        vertices: usize,
+        max_displacement_mm: f64,
+    ) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::GeometryPlanarCircleVertexRefined.note(format!(
+                "Snapped {vertices} planar circle-circle intersection vertex/vertices from stored `05 08 01` positions; maximum displacement {max_displacement_mm:.9} mm."
+            )),
+        );
+    }
+
+    pub(crate) fn push_revolution_winding_pcurves_dropped(&mut self, uses: usize) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::GeometryRevolutionWindingPcurvesDropped.note(format!(
+                "Discarded {uses} non-planar coedge pcurve use(s) after revolution wire winding flipped their edge arc intervals."
+            )),
+        );
+    }
+
+    pub(crate) fn push_closed_shell_solid_inferred(&mut self, solids: usize) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::TopologyClosedShellSolidInferred.note(format!(
+                "Promoted {solids} closed manifold owned-patch shell(s) to solid body kind without an explicit native body-kind enum."
+            )),
+        );
+    }
+
     pub(crate) fn push_sheet_boundary_recovery(
         &mut self,
         code: crate::loss::CatiaLossCode,
@@ -373,11 +595,7 @@ impl LaneRefusals {
         record: impl std::fmt::Display,
         error: &cadmpeg_ir::geometry::nurbs::NurbsError,
     ) {
-        self.notes.push(
-            crate::loss::CatiaLossCode::GeometryAnalyticPayloadInvalid.note(format!(
-            "A CATIA carrier record states lanes the IR carrier refuses: {record} states {error}"
-        )),
-        );
+        self.notes.push(lane_refusal_note(record, error));
     }
 
     /// Record one refusal a lane solver stated, against the record that stated
@@ -405,6 +623,15 @@ impl LaneRefusals {
             )),
         );
     }
+}
+
+fn lane_refusal_note(
+    record: impl std::fmt::Display,
+    error: &cadmpeg_ir::geometry::nurbs::NurbsError,
+) -> cadmpeg_ir::report::loss::LossNote {
+    crate::loss::CatiaLossCode::GeometryAnalyticPayloadInvalid.note(format!(
+        "A CATIA carrier record states lanes the IR carrier refuses: {record} states {error}"
+    ))
 }
 
 /// Whether a source-stated parameter range is readable, and a named refusal in
@@ -444,6 +671,69 @@ pub(crate) fn note_refusal<T>(
             None
         }
     }
+}
+
+/// Record a carrier refusal against the source record that stated it, give
+/// up that record's frame, and answer `None`.
+///
+/// This is [`note_refusal`] for a reader of a source carrier record, whose
+/// refused lanes leave the document without that carrier; a carrier the
+/// decoder derives from records it keeps, or a record the caller keeps in
+/// another form, goes through [`note_refusal`].
+pub(crate) fn give_up_refused<T>(
+    result: Result<T, cadmpeg_ir::geometry::nurbs::NurbsError>,
+    refusal: &mut LaneRefusals,
+    record: impl std::fmt::Display,
+    frame: SourceFrame<'_>,
+) -> Option<T> {
+    match result {
+        Ok(value) => Some(value),
+        Err(error) => {
+            let cause = match error {
+                NurbsError::NonFinitePole { .. } | NurbsError::UnusableWeight { .. } => {
+                    cadmpeg_ir::unknown::part::Cause::Unreadable
+                }
+                _ => cadmpeg_ir::unknown::part::Cause::Undecoded,
+            };
+            refusal.give_up(frame, cause, lane_refusal_note(record, &error));
+            None
+        }
+    }
+}
+
+/// The poles a record states, refused at the first one that is not finite.
+pub(crate) fn finite_poles(
+    field: &str,
+    poles: Vec<Point3>,
+) -> Result<Vec<FinitePoint3>, NurbsError> {
+    poles
+        .into_iter()
+        .enumerate()
+        .map(|(index, pole)| {
+            FinitePoint3::new(pole).ok_or_else(|| NurbsError::NonFinitePole {
+                field: field.to_owned(),
+                index,
+            })
+        })
+        .collect()
+}
+
+/// The weights a record states, refused at the first one no pole can carry.
+pub(crate) fn usable_weights(
+    field: &str,
+    weights: Vec<f64>,
+) -> Result<Vec<cadmpeg_ir::scalar::NonZeroReal>, NurbsError> {
+    weights
+        .into_iter()
+        .enumerate()
+        .map(|(index, weight)| {
+            cadmpeg_ir::scalar::NonZeroReal::new(weight).ok_or_else(|| NurbsError::UnusableWeight {
+                field: field.to_owned(),
+                index,
+                weight,
+            })
+        })
+        .collect()
 }
 
 /// Reverse a supported pcurve over an increasing source-stated range.
@@ -1089,7 +1379,6 @@ mod tests {
 
     #[test]
     // These checked constructors must accept the explicit test fixtures.
-    #[allow(clippy::unwrap_used)]
     fn canonical_nurbs_range_clamps_rounding_at_the_domain_boundary() {
         let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
             NurbsCurve::from_lanes(
@@ -1242,7 +1531,6 @@ mod tests {
 
     #[test]
     // These checked constructors must accept the explicit test fixtures.
-    #[allow(clippy::unwrap_used)]
     fn reversed_nurbs_preserves_active_subrange() {
         let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
             NurbsCurve::from_lanes(
@@ -1330,7 +1618,6 @@ mod tests {
 
     #[test]
     // These checked constructors must accept the explicit test fixtures.
-    #[allow(clippy::unwrap_used)]
     fn surface_isocurve_preserves_tiny_weights_and_knot_domain() {
         let tiny = 1e-200;
         let surface = NurbsSurface::from_lanes(
@@ -1368,7 +1655,6 @@ mod tests {
 
     #[test]
     // These checked constructors must accept the explicit test fixtures.
-    #[allow(clippy::unwrap_used)]
     fn surface_isocurve_rejects_nonfinite_output() {
         let surface = |control_points: Vec<Point3>, weights: Option<Vec<f64>>| {
             NurbsSurface::from_lanes(
@@ -1628,7 +1914,6 @@ mod tests {
 
     #[test]
     // These checked constructors must accept the explicit test fixtures.
-    #[allow(clippy::unwrap_used)]
     fn reversing_geometry_rejects_nonfinite_reconstruction() {
         let pcurve_line = PcurveGeometry::Line(
             cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
@@ -1723,6 +2008,78 @@ mod tests {
         assert!(
             refusal.take_notes().is_empty(),
             "the sink is empty once its notes are taken"
+        );
+    }
+
+    #[test]
+    fn a_refused_source_record_gives_up_its_frame_once() {
+        let mut refusal = LaneRefusals::new();
+        let short_weight_lane = || {
+            PcurveNurbs::from_lanes(
+                1,
+                vec![0.0, 0.0, 1.0, 1.0],
+                vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)],
+                Some(vec![1.0]),
+                false,
+            )
+        };
+        let frame_bytes = [0xa5, 0x03, 0x34, 0x07, 0x11];
+        let frame = super::SourceFrame {
+            kind: "a5-nurbs-surface",
+            offset: 64,
+            bytes: &frame_bytes,
+        };
+        for _ in 0..2 {
+            assert!(super::give_up_refused(
+                short_weight_lane(),
+                &mut refusal,
+                "a5 NURBS surface record at byte 64",
+                frame,
+            )
+            .is_none());
+        }
+        assert_eq!(refusal.note_count(), 2, "two refusals of one record");
+        // The give-up is the one entry for the record's lost carrier.
+        assert!(refusal.take_notes().is_empty());
+        assert_eq!(refusal.note_count(), 0);
+
+        let parts =
+            crate::test_support::with_service_context(|ctx| refusal.take_given_up(ctx, None))
+                .expect("give up the refused frame");
+        let [part] = parts.as_slice() else {
+            panic!("one given-up frame: {parts:?}");
+        };
+        let expected = cadmpeg_ir::unknown::part::Part::at(
+            "catia",
+            "a5-nurbs-surface",
+            64,
+            &frame_bytes,
+            [cadmpeg_core::decode::ArenaClass::Model],
+        )
+        .id()
+        .expect("part id");
+        assert_eq!(part.id(), &expected);
+        let loss = part.loss();
+        assert_eq!(
+            loss.code,
+            cadmpeg_ir::unknown::part::record_undecoded_kind()
+        );
+        assert_eq!(loss.severity, cadmpeg_ir::report::Severity::Warning);
+        assert!(
+            loss.message.contains("lanes the IR carrier refuses"),
+            "{}",
+            loss.message
+        );
+        assert!(
+            loss.message.contains(&format!(" record={expected}: ")),
+            "{}",
+            loss.message
+        );
+        assert!(loss.message.ends_with("dropped=[]"), "{}", loss.message);
+        assert!(
+            crate::test_support::with_service_context(|ctx| refusal.take_given_up(ctx, None))
+                .expect("an empty sink")
+                .is_empty()
         );
     }
 
@@ -1864,5 +2221,16 @@ mod tests {
         let point = circular_helix_point(&helix, std::f64::consts::PI).expect("finite helix point");
         assert!((point.x + 1.0).abs() < DOMAIN_ROUNDING);
         assert!((point.z - 0.5).abs() < DOMAIN_ROUNDING);
+    }
+
+    #[test]
+    fn remove_pcurve_circle_plane_mismatch_clears_matching_offset_only() {
+        let mut refusal = LaneRefusals::new();
+        refusal.push_pcurve_circle_plane_mismatch(100);
+        refusal.push_pcurve_circle_plane_mismatch(200);
+        refusal.remove_pcurve_circle_plane_mismatch(100);
+        let notes = refusal.take_notes();
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0].message.contains("at source offset 200:"));
     }
 }

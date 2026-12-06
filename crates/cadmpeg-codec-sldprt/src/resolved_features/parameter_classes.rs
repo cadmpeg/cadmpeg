@@ -2,13 +2,17 @@
 //! The parameter each named scalar's own record states (`docs/formats/sldprt.md`
 //! §2): the class of its parameter object, written immediately before its
 //! name record as a class declaration or a class token, and its value read in
-//! that class's cell.
+//! that class's cell; and the relation class a sketch dimension's relation
+//! object names with a class token.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::iter;
 
 use cadmpeg_core::decode::View;
 
-use super::{is_class_token, COMPACT_SCALAR_HEADER, VALUE_ONLY_SCALAR_HEADER};
+use super::{
+    is_class_token, COMPACT_SCALAR_HEADER, NAME_MARKER, SCALAR_HEADER, VALUE_ONLY_SCALAR_HEADER,
+};
 use crate::archive::{compound_opening, resolved_count};
 use crate::layout::feature_input_scalar_class_prefix as prefix;
 use crate::records::{
@@ -131,18 +135,73 @@ enum Slot<'a> {
 /// `Config-N` map the lane continues; the lane's declarations; and the
 /// relation class declared beside the token. It is contested where they
 /// name different classes, and assumed where only the declarations of a
-/// compound-file lane name it. A scalar whose class is not a parameter
-/// class, or whose token no source names, states nothing.
+/// compound-file lane name it. An unresolved token can also state a nonzero
+/// count when its own cell framing establishes the four-byte value.
 pub(crate) fn stated_parameters<'l>(
     lane: &'l FeatureInputLane,
     configuration: Option<&ConfigurationMap>,
 ) -> HashMap<&'l str, Statement> {
     let payload = lane.native_payload.as_slice();
-    let name_offsets = lane
+    let names = lane
         .names
         .iter()
-        .map(|name| (name.id.as_str(), name.offset))
+        .map(|name| (name.id.as_str(), name))
         .collect::<HashMap<_, _>>();
+    // A fully framed real witnesses the compact header unless another
+    // scalar establishes a different width.
+    let compact_header = 'header: {
+        let mut compact = false;
+        for scalar in &lane.scalars {
+            let Some(name) = names.get(scalar.name.as_str()) else {
+                continue;
+            };
+            let Some(header) = usize::try_from(name.offset)
+                .ok()
+                .and_then(|offset| offset.checked_add(NAME_MARKER.len() + 1))
+                .and_then(|offset| {
+                    offset.checked_add(name.value.encode_utf16().count().checked_mul(2)?)
+                })
+            else {
+                continue;
+            };
+            let Some(primary_end) = header.checked_add(SCALAR_HEADER.len()) else {
+                continue;
+            };
+            if payload.get(header..primary_end) == Some(SCALAR_HEADER) {
+                break 'header false;
+            }
+            let Some(short) = header.checked_add(VALUE_ONLY_SCALAR_HEADER.len()) else {
+                continue;
+            };
+            let Some(padded) = short.checked_add(8) else {
+                continue;
+            };
+            let scalar_offset = usize::try_from(scalar.offset).ok();
+            if scalar.value.is_some()
+                && (scalar_offset == Some(short)
+                    || (scalar_offset == Some(padded)
+                        && payload.get(short..padded) == Some(&[0; 8])))
+            {
+                break 'header false;
+            }
+            let Some(value) = header.checked_add(COMPACT_SCALAR_HEADER.len()) else {
+                continue;
+            };
+            let Some(trailer) = value.checked_add(size_of::<f64>()) else {
+                continue;
+            };
+            if payload.get(header..value) == Some(COMPACT_SCALAR_HEADER)
+                && scalar_offset == Some(value)
+                && scalar.value.is_some()
+                && scalar.role != FeatureInputScalarRole::Native
+                && (super::relation_records::compact_scalar_layout(payload, trailer)
+                    || super::relation_records::shifted_value_only_scalar_trailer(payload, trailer))
+            {
+                compact = true;
+            }
+        }
+        compact
+    };
     let declarations = lane
         .classes
         .iter()
@@ -161,7 +220,7 @@ pub(crate) fn stated_parameters<'l>(
         .scalars
         .iter()
         .filter_map(|scalar| {
-            let name = *name_offsets.get(scalar.name.as_str())?;
+            let name = names.get(scalar.name.as_str())?.offset;
             Some((scalar, name, slot(payload, &declarations, name)?))
         })
         .collect::<Vec<_>>();
@@ -188,14 +247,27 @@ pub(crate) fn stated_parameters<'l>(
         .filter_map(|(scalar, _, slot)| {
             let (class, assumed) = match slot {
                 Slot::Declared(name) => (ArchiveParameterClass::from_class_name(name)?, false),
-                Slot::Token(index) => match *tokens.get(&index)? {
-                    TokenClass::Parameter(class) => (class, false),
-                    TokenClass::Assumed(class) => (class, true),
-                    TokenClass::Contested => {
+                Slot::Token(index) => match tokens.get(&index).copied() {
+                    Some(TokenClass::Parameter(class)) => (class, false),
+                    Some(TokenClass::Assumed(ArchiveParameterClass::Integer))
+                        if scalar.value.is_none() =>
+                    {
+                        return framed_nonzero_count(payload, scalar, compact_header)
+                            .map(|count| (scalar.id.as_str(), Statement::Parameter(count)));
+                    }
+                    Some(TokenClass::Assumed(class)) => (class, true),
+                    Some(TokenClass::Contested) => {
                         return Some((scalar.id.as_str(), Statement::Contested))
+                    }
+                    None => {
+                        return framed_nonzero_count(payload, scalar, compact_header)
+                            .map(|count| (scalar.id.as_str(), Statement::Parameter(count)))
                     }
                 },
             };
+            if assumed && scalar.value.is_none() {
+                return None;
+            }
             let stated = stated(payload, scalar, class)?;
             Some((
                 scalar.id.as_str(),
@@ -207,6 +279,59 @@ pub(crate) fn stated_parameters<'l>(
             ))
         })
         .collect()
+}
+
+/// A nonzero count with a directly framed cell, or a compact-header cell
+/// where another scalar establishes that header. A zero prefix alone can
+/// also be the low half of a real cell.
+fn framed_nonzero_count(
+    payload: &[u8],
+    scalar: &FeatureInputScalar,
+    compact_header: bool,
+) -> Option<StatedParameter> {
+    let offset = usize::try_from(scalar.offset).ok()?;
+    let cell = count_cell(payload, offset)?;
+    if scalar.value.is_some()
+        || scalar.object_id.is_none()
+        || scalar
+            .archive_class
+            .is_some_and(|class| class != ArchiveParameterClass::Integer)
+        || (cell != offset && !(compact_header && cell == offset.checked_add(COUNT_LEN)?))
+        || ambiguous_count_cell(payload, offset)
+    {
+        return None;
+    }
+    let count = View::i32_le_at(payload, cell)?;
+    (count != 0).then_some(StatedParameter::Count(count))
+}
+
+/// Recover real cells only when their class is proved by this lane alone.
+/// A counted lane can depend on the separate configuration map, which a
+/// retained native lane cannot replay on its own.
+pub(crate) fn recover_lane_real_cells(lane: &mut FeatureInputLane) {
+    if crate::archive::resolved_count(&lane.native_payload).is_some()
+        || lane.scalars.iter().all(|scalar| scalar.value.is_some())
+    {
+        return;
+    }
+    let values = stated_parameters(lane, None)
+        .into_iter()
+        .filter_map(|(id, statement)| match statement {
+            Statement::Parameter(
+                StatedParameter::Length(value)
+                | StatedParameter::Angle(value)
+                | StatedParameter::Scaler(value),
+            ) => Some((id.to_owned(), value)),
+            _ => None,
+        })
+        .collect::<HashMap<_, _>>();
+    for scalar in &mut lane.scalars {
+        if scalar.value.is_none() && scalar.object_id.is_some() {
+            scalar.value = values
+                .get(&scalar.id)
+                .and_then(|value| cadmpeg_ir::scalar::FiniteReal::new(*value));
+        }
+    }
 }
 
 /// The parameter class of the relation class declared in place before the
@@ -250,6 +375,272 @@ pub(super) fn relation_kind(name: &str) -> Option<ArchiveParameterClass> {
     })
 }
 
+/// Whether `name` is a class of the relation slot of a sketch dimension's
+/// relation object (§2).
+fn takes_relation_slot(name: &str) -> bool {
+    relation_kind(name).is_some() || matches!(name, "sgArcLenDist" | "sgBsOrdHDim" | "sgBsOrdVDim")
+}
+
+/// The relation class that the relation-class token of each display or
+/// driving scalar of a feature in `features` names (§2), by scalar id. The
+/// lane's own class tokens of those relation slots and of the parameter
+/// slots of its display and driving scalars, ascending, map onto the lane's
+/// declarations of the classes that take those slots, in stream order, with
+/// each token first used after its declaration and given a class of its own
+/// slot. A token to which every such mapping gives one declaration names
+/// that declaration's class. A compound-file lane does not state which
+/// tokens are its own (open item EV-05); every token of it is read as its
+/// own, and a relation class named there holds only where the sketch points
+/// of its dimension measure the dimension's value.
+pub(super) fn token_relation_classes<'l>(
+    lane: &'l FeatureInputLane,
+    features: &HashSet<&str>,
+) -> HashMap<&'l str, &'l FeatureInputClass> {
+    let payload = lane.native_payload.as_slice();
+    let held = resolved_count(payload);
+    let name_offsets = lane
+        .names
+        .iter()
+        .map(|name| (name.id.as_str(), name.offset))
+        .collect::<HashMap<_, _>>();
+    let parameter_declarations = lane
+        .classes
+        .iter()
+        .filter(|class| ArchiveParameterClass::from_class_name(&class.name).is_some())
+        .filter_map(|class| {
+            let length = u64::try_from(class.name.len()).ok()?;
+            Some((
+                class
+                    .offset
+                    .checked_add(DECLARATION_PREFIX)?
+                    .checked_add(length)?,
+                class.offset,
+            ))
+        })
+        .collect::<HashMap<_, _>>();
+    let tokens = lane
+        .scalars
+        .iter()
+        .filter(|scalar| {
+            matches!(
+                scalar.role,
+                FeatureInputScalarRole::Driving | FeatureInputScalarRole::Display
+            ) && scalar
+                .feature_ref
+                .as_deref()
+                .is_some_and(|feature| features.contains(feature))
+        })
+        .filter_map(|scalar| {
+            let name = *name_offsets.get(scalar.name.as_str())?;
+            let token = relation_token(payload, &parameter_declarations, name)?;
+            held.is_none_or(|count| u32::from(token) >= count)
+                .then_some((scalar.id.as_str(), name, token))
+        })
+        .collect::<Vec<_>>();
+    let mut first_use = BTreeMap::<u16, (u64, ClassSlot)>::new();
+    for &(_, name, token) in &tokens {
+        first_use
+            .entry(token)
+            .and_modify(|(first, _)| *first = (*first).min(name))
+            .or_insert((name, ClassSlot::Relation));
+    }
+    let ends = lane
+        .classes
+        .iter()
+        .filter_map(|class| Some((declaration_end(class)?, class.name.as_str())))
+        .collect::<HashMap<_, _>>();
+    let mut parameter_use = BTreeMap::<u16, u64>::new();
+    let mut framed = BTreeSet::new();
+    for scalar in &lane.scalars {
+        let Some(&name) = name_offsets.get(scalar.name.as_str()) else {
+            continue;
+        };
+        let Some(Slot::Token(token)) = slot(payload, &ends, name) else {
+            continue;
+        };
+        if held.is_some_and(|count| u32::from(token) < count) {
+            continue;
+        }
+        parameter_use
+            .entry(token)
+            .and_modify(|first| *first = (*first).min(name))
+            .or_insert(name);
+        if matches!(
+            scalar.role,
+            FeatureInputScalarRole::Driving | FeatureInputScalarRole::Display
+        ) {
+            framed.insert(token);
+        }
+    }
+    for (token, name) in parameter_use {
+        if !framed.contains(&token) {
+            continue;
+        }
+        if first_use
+            .insert(token, (name, ClassSlot::Parameter))
+            .is_some()
+        {
+            return HashMap::new();
+        }
+    }
+    let mut declared = lane
+        .classes
+        .iter()
+        .filter_map(|class| {
+            if takes_relation_slot(&class.name) {
+                Some((class, ClassSlot::Relation))
+            } else {
+                ArchiveParameterClass::from_class_name(&class.name)
+                    .map(|_| (class, ClassSlot::Parameter))
+            }
+        })
+        .collect::<Vec<_>>();
+    declared.sort_by_key(|(class, _)| class.offset);
+    let redeclared = declared.iter().enumerate().any(|(index, (class, _))| {
+        declared[..index]
+            .iter()
+            .any(|(earlier, _)| earlier.name == class.name)
+    });
+    if redeclared {
+        return HashMap::new();
+    }
+    let ordered = first_use
+        .into_iter()
+        .map(|(token, (first, slot))| (token, first, slot))
+        .collect::<Vec<_>>();
+    let named = ordered
+        .iter()
+        .zip(only_assignments(
+            ordered.len(),
+            declared.len(),
+            |token, declaration| {
+                let (_, first_use, slot) = ordered[token];
+                let (class, taken) = declared[declaration];
+                taken == slot && class.offset < first_use
+            },
+        ))
+        .filter_map(|(&(token, _, slot), declaration)| {
+            (slot == ClassSlot::Relation).then_some((token, declared[declaration?].0))
+        })
+        .collect::<HashMap<_, _>>();
+    tokens
+        .into_iter()
+        .filter_map(|(scalar, _, token)| Some((scalar, *named.get(&token)?)))
+        .collect()
+}
+
+/// The relation-class token of the relation object before the name record
+/// at `name` (§2): at prefix +0, followed by the zero u32, where the
+/// parameter class at prefix +6 is a token or a declaration that ends at the
+/// name record. `parameter_declarations` holds the offset of each
+/// parameter-class declaration by its end.
+fn relation_token(
+    payload: &[u8],
+    parameter_declarations: &HashMap<u64, u64>,
+    name: u64,
+) -> Option<u16> {
+    let parameter = match parameter_declarations.get(&name) {
+        Some(&declaration) => declaration,
+        None => {
+            name.checked_sub(u64::try_from(prefix::LEN - prefix::PARAMETER_CLASS_TOKEN).ok()?)?
+        }
+    };
+    let start = usize::try_from(parameter)
+        .ok()?
+        .checked_sub(prefix::PARAMETER_CLASS_TOKEN)?;
+    let token = View::u16_le_at(payload, start.checked_add(prefix::RELATION_CLASS_TOKEN)?)?;
+    let zero = View::u32_le_at(payload, start.checked_add(prefix::ZERO)?)?;
+    (is_class_token(token) && zero == 0).then_some(token & 0x7fff)
+}
+
+/// The slot of a sketch dimension's relation object that a class takes (§2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ClassSlot {
+    Relation,
+    Parameter,
+}
+
+/// The offset at which the class declaration `class` ends.
+pub(super) fn declaration_end(class: &FeatureInputClass) -> Option<u64> {
+    class
+        .offset
+        .checked_add(DECLARATION_PREFIX)?
+        .checked_add(u64::try_from(class.name.len()).ok()?)
+}
+
+/// For each of `tokens` class tokens, ascending by index, the one of
+/// `declarations` declarations, in stream order, that every order-preserving
+/// assignment gives it, where `fits` admits each token and its declaration;
+/// `None` where the assignments differ or none exists.
+pub(super) fn only_assignments(
+    tokens: usize,
+    declarations: usize,
+    fits: impl Fn(usize, usize) -> bool,
+) -> Vec<Option<usize>> {
+    // `forward[t][d]`: the tokens up to `t` have an assignment that gives
+    // `t` the declaration `d`; `backward[t][d]`: the tokens from `t` on.
+    let mut forward = Vec::<Vec<bool>>::new();
+    for token in 0..tokens {
+        let previous = forward.last();
+        let mut earlier = previous.is_none();
+        let row = (0..declarations)
+            .map(|declaration| fits(token, declaration))
+            .zip(
+                previous
+                    .into_iter()
+                    .flatten()
+                    .copied()
+                    .chain(iter::repeat(false)),
+            )
+            .map(|(fit, reached)| {
+                let here = earlier && fit;
+                earlier |= reached;
+                here
+            })
+            .collect();
+        forward.push(row);
+    }
+    let mut backward = Vec::<Vec<bool>>::new();
+    for token in (0..tokens).rev() {
+        let next = backward.last();
+        let mut later = next.is_none();
+        let mut row = (0..declarations)
+            .map(|declaration| fits(token, declaration))
+            .rev()
+            .zip(
+                next.into_iter()
+                    .flat_map(|row| row.iter().rev())
+                    .copied()
+                    .chain(iter::repeat(false)),
+            )
+            .map(|(fit, reached)| {
+                let here = later && fit;
+                later |= reached;
+                here
+            })
+            .collect::<Vec<_>>();
+        row.reverse();
+        backward.push(row);
+    }
+    backward.reverse();
+    forward
+        .iter()
+        .zip(&backward)
+        .map(|(forward, backward)| {
+            let mut both = forward
+                .iter()
+                .zip(backward)
+                .enumerate()
+                .filter(|&(_, (&forward, &backward))| forward && backward)
+                .map(|(declaration, _)| declaration);
+            match (both.next(), both.next()) {
+                (Some(declaration), None) => Some(declaration),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
 /// The parameter-class slot before the name record at `name`: a declaration
 /// that ends there, else the class token in the slot.
 fn slot<'a>(payload: &[u8], declarations: &HashMap<u64, &'a str>, name: u64) -> Option<Slot<'a>> {
@@ -269,15 +660,32 @@ fn stated(
     scalar: &FeatureInputScalar,
     class: ArchiveParameterClass,
 ) -> Option<StatedParameter> {
-    let value = scalar.value.get();
+    let real = || {
+        scalar
+            .value
+            .map(cadmpeg_ir::scalar::FiniteReal::get)
+            .or_else(|| {
+                let offset = usize::try_from(scalar.offset).ok()?;
+                let trailer = offset.checked_add(size_of::<f64>())?;
+                if !count_trailer(payload, trailer)
+                    && !super::scalars::class_reference_trailer(payload, trailer)
+                {
+                    return None;
+                }
+                View::f64_le_at(payload, offset).filter(|value| value.is_finite())
+            })
+    };
     Some(match class {
-        ArchiveParameterClass::Length => StatedParameter::Length(value),
-        ArchiveParameterClass::Angle => StatedParameter::Angle(value),
-        ArchiveParameterClass::Scaler => StatedParameter::Scaler(value),
-        ArchiveParameterClass::Integer => StatedParameter::Count(View::i32_le_at(
-            payload,
-            count_cell(payload, usize::try_from(scalar.offset).ok()?)?,
-        )?),
+        ArchiveParameterClass::Length => StatedParameter::Length(real()?),
+        ArchiveParameterClass::Angle => StatedParameter::Angle(real()?),
+        ArchiveParameterClass::Scaler => StatedParameter::Scaler(real()?),
+        ArchiveParameterClass::Integer => {
+            let offset = usize::try_from(scalar.offset).ok()?;
+            if ambiguous_count_cell(payload, offset) {
+                return None;
+            }
+            StatedParameter::Count(View::i32_le_at(payload, count_cell(payload, offset)?)?)
+        }
     })
 }
 
@@ -288,7 +696,7 @@ fn stated(
 /// trailer begins at the cell's +4 and none at its +8 (`docs/formats/sldprt.md`
 /// §2): a padded value-only scalar frames an eight-byte f64 cell there, whose
 /// low half is no count.
-fn count_cell(payload: &[u8], value: usize) -> Option<usize> {
+pub(super) fn count_cell(payload: &[u8], value: usize) -> Option<usize> {
     let header = value.checked_sub(VALUE_ONLY_SCALAR_HEADER.len())?;
     let compact = header.checked_add(COMPACT_SCALAR_HEADER.len())?;
     let behind_compact_header = payload.get(header..compact) == Some(COMPACT_SCALAR_HEADER)
@@ -302,6 +710,20 @@ fn count_cell(payload: &[u8], value: usize) -> Option<usize> {
     (count_trailer(payload, cell.checked_add(COUNT_LEN)?)
         && !count_trailer(payload, cell.checked_add(size_of::<f64>())?))
     .then_some(cell)
+}
+
+/// A zero prefix can frame a short count and also a later count and trailer.
+/// Neither candidate owns the scalar without further evidence.
+pub(super) fn ambiguous_count_cell(payload: &[u8], value: usize) -> bool {
+    let Some(later) = value.checked_add(8) else {
+        return false;
+    };
+    payload.get(value..later) == Some(&[0; 8])
+        && View::i32_le_at(payload, later).is_some_and(|count| count != 0)
+        && later
+            .checked_add(COUNT_LEN)
+            .is_some_and(|trailer| count_trailer(payload, trailer))
+        && count_cell(payload, value).is_some()
 }
 
 /// Whether a count's trailer begins at `at`: three zero bytes, then the

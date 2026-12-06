@@ -8,9 +8,9 @@ pub mod bounds;
 
 pub(super) mod admitted;
 
-use crate::features::geometry::FinitePoint3;
 use crate::math::Point3;
 use crate::scalar::{FiniteReal, NonZeroReal};
+use crate::units::FinitePoint3;
 use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
@@ -179,7 +179,14 @@ pub struct WeightedPole3<P = Point3> {
 /// exactly one spelling.
 // A source states raw positions; a `NurbsCurve` holds the admitted poles,
 // whose positions are `FinitePoint3` values.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    cadmpeg_derive::DeserializeTagged,
+    cadmpeg_derive::StructuralOrd,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
@@ -196,9 +203,19 @@ pub enum NurbsPoles3<P = Point3> {
     },
 }
 
+pub(super) mod sealed {
+    pub trait Sealed {}
+    impl Sealed for super::Point3 {}
+    impl Sealed for super::FinitePoint3 {}
+    impl Sealed for crate::math::Point2 {}
+    impl Sealed for crate::units::FinitePoint2 {}
+    impl Sealed for f64 {}
+    impl Sealed for crate::scalar::FiniteReal {}
+}
+
 /// A pole value a producer hands a NURBS store: a raw value, which the store
 /// admits in its own refusal order, or an admitted value, which it keeps.
-pub trait PoleValue<T>: Copy {
+pub trait PoleValue<T>: sealed::Sealed + Copy {
     /// Whether pole admission retains the input vector storage.
     /// The admitted value, absent when a raw value is not finite.
     fn admit(self) -> Option<T>;
@@ -497,7 +514,14 @@ impl<P: Copy> NurbsPoles3<P> {
 /// ```
 // A source states raw positions; a `NurbsSurface` holds the admitted grid,
 // whose positions are `FinitePoint3` values.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    cadmpeg_derive::DeserializeTagged,
+    cadmpeg_derive::StructuralOrd,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
@@ -839,6 +863,7 @@ impl<'de> Deserialize<'de> for BsplineSurface {
 
 /// Structural error in a NURBS knot or pole carrier.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[non_exhaustive]
 pub enum NurbsError {
     /// A source stated a weight lane that does not cover its pole lane.
     #[error("{field}: {poles} pole(s) against {weights} weight(s)")]
@@ -859,6 +884,14 @@ pub enum NurbsError {
         index: usize,
         /// The refused weight.
         weight: f64,
+    },
+    /// A source stated a pole coordinate that is not finite.
+    #[error("{field}: pole {index} is not finite")]
+    NonFinitePole {
+        /// The carrier field the pole belongs to.
+        field: String,
+        /// Position of the pole in the lane the source stated.
+        index: usize,
     },
     /// A knot vector, degree, grid or coordinate the carrier cannot state.
     #[error("{0}")]

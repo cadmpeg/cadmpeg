@@ -67,6 +67,8 @@ use cadmpeg_ir::topology::{
 };
 use cadmpeg_ir::CadIr;
 
+const EPS_CONTAINS: f64 = 1.0e-9;
+
 mod display_references;
 mod display_tables;
 mod extended_forms;
@@ -84,6 +86,12 @@ macro_rules! assign_unique_surface_owners {
             &std::collections::HashSet::default(),
             &mut Vec::new(),
         )
+        .map(|owned| {
+            owned
+                .iter()
+                .map(|id| id.as_str().to_owned())
+                .collect::<Vec<_>>()
+        })
     }};
 }
 
@@ -240,7 +248,6 @@ fn add_face(ir: &mut CadIr, name: &str, geometry: SurfaceGeometry, corners: [Poi
         id: surface_id.clone(),
         geometry,
         source_object: None,
-        native_ref: None,
     });
 
     let coedge_ids = (0..4)
@@ -256,15 +263,13 @@ fn add_face(ir: &mut CadIr, name: &str, geometry: SurfaceGeometry, corners: [Poi
             .expect("identity grammar");
         ir.geometry.points.push(Point::new(
             point_id.clone(),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(corner)
-                .expect("a finite position is a point"),
+            cadmpeg_ir::units::FinitePoint3::new(corner).expect("a finite position is a point"),
             None,
         ));
         ir.geometry.vertices.push(Vertex {
             id: vertex_id,
             point: point_id,
             tolerance: None,
-            native_ref: None,
         });
     }
     for (index, origin) in corners.iter().copied().enumerate() {
@@ -281,7 +286,6 @@ fn add_face(ir: &mut CadIr, name: &str, geometry: SurfaceGeometry, corners: [Poi
                 cadmpeg_ir::geometry::analytic::LineCurve::try_new(origin, direction).unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.edges.push(Edge {
             id: edge_id.clone(),
@@ -293,7 +297,6 @@ fn add_face(ir: &mut CadIr, name: &str, geometry: SurfaceGeometry, corners: [Poi
                     .expect("identity grammar"),
             )),
             tolerance: None,
-            native_ref: None,
         });
         ir.geometry.coedges.push(Coedge {
             id: coedge_ids[index].clone(),
@@ -303,7 +306,6 @@ fn add_face(ir: &mut CadIr, name: &str, geometry: SurfaceGeometry, corners: [Poi
             sense: Sense::Forward,
             pcurves: Vec::new(),
             use_curve: None,
-            native_ref: None,
         });
     }
     ir.geometry.loops.push(Loop {
@@ -312,7 +314,6 @@ fn add_face(ir: &mut CadIr, name: &str, geometry: SurfaceGeometry, corners: [Poi
         boundary: cadmpeg_ir::topology::LoopBoundary::Ring(
             cadmpeg_ir::topology::LoopRing::new(coedge_ids, Vec::new()).expect("valid loop ring"),
         ),
-        native_ref: None,
     });
     ir.geometry.faces.push(Face {
         id: face_id.clone(),
@@ -323,7 +324,6 @@ fn add_face(ir: &mut CadIr, name: &str, geometry: SurfaceGeometry, corners: [Poi
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     });
     face_id
 }
@@ -413,7 +413,7 @@ fn flat_test_nurbs_surface() -> NurbsSurface {
         .try_map_control_points(|_, point| {
             let mut point = point.get();
             point.z = 0.0;
-            cadmpeg_ir::features::geometry::FinitePoint3::new(point).ok_or_else(|| {
+            cadmpeg_ir::units::FinitePoint3::new(point).ok_or_else(|| {
                 cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
                     "control_points contains a non-finite point".into(),
                 )
@@ -478,7 +478,6 @@ fn add_cylindrical_patch_face(ir: &mut CadIr, name: &str, min_z: f64, max_z: f64
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
 
     let vertex_ids = corners
@@ -491,15 +490,13 @@ fn add_cylindrical_patch_face(ir: &mut CadIr, name: &str, min_z: f64, max_z: f64
                 .expect("identity grammar");
             ir.geometry.points.push(Point::new(
                 point_id.clone(),
-                cadmpeg_ir::features::geometry::FinitePoint3::new(*point)
-                    .expect("a finite position is a point"),
+                cadmpeg_ir::units::FinitePoint3::new(*point).expect("a finite position is a point"),
                 None,
             ));
             ir.geometry.vertices.push(Vertex {
                 id: vertex_id.clone(),
                 point: point_id,
                 tolerance: None,
-                native_ref: None,
             });
             vertex_id
         })
@@ -555,7 +552,6 @@ fn add_cylindrical_patch_face(ir: &mut CadIr, name: &str, min_z: f64, max_z: f64
             id: curve_id.clone(),
             geometry,
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.edges.push(Edge {
             id: edge_id.clone(),
@@ -565,7 +561,6 @@ fn add_cylindrical_patch_face(ir: &mut CadIr, name: &str, min_z: f64, max_z: f64
                 vertex_ids[next].clone(),
             )),
             tolerance: None,
-            native_ref: None,
         });
         ir.geometry.coedges.push(Coedge {
             id: coedge_ids[index].clone(),
@@ -575,7 +570,6 @@ fn add_cylindrical_patch_face(ir: &mut CadIr, name: &str, min_z: f64, max_z: f64
             sense: Sense::Forward,
             pcurves: Vec::new(),
             use_curve: None,
-            native_ref: None,
         });
     }
     ir.geometry.loops.push(Loop {
@@ -584,7 +578,6 @@ fn add_cylindrical_patch_face(ir: &mut CadIr, name: &str, min_z: f64, max_z: f64
         boundary: cadmpeg_ir::topology::LoopBoundary::Ring(
             cadmpeg_ir::topology::LoopRing::new(coedge_ids, Vec::new()).expect("valid loop ring"),
         ),
-        native_ref: None,
     });
     ir.geometry.faces.push(Face {
         id: face_id.clone(),
@@ -595,7 +588,6 @@ fn add_cylindrical_patch_face(ir: &mut CadIr, name: &str, min_z: f64, max_z: f64
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     });
     face_id
 }
@@ -609,7 +601,6 @@ fn model_with_body() -> CadIr {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     }];
     ir.geometry.regions = vec![Region::new(
@@ -735,7 +726,10 @@ fn persistent_surface_identity_binds_one_face_and_body() {
             &bindings,
             &std::collections::HashSet::default()
         ),
-        vec!["synthetic:test:tessellation#mesh"]
+        vec![
+            cadmpeg_ir::tessellation::TessellationId::mint("synthetic:test:tessellation#mesh")
+                .unwrap()
+        ]
     );
     assert_eq!(ir.model.tessellations[0].of.faces(), vec![face]);
     assert_eq!(
@@ -865,7 +859,10 @@ fn persistent_surface_identity_distinguishes_trailing_path_fields() {
             &[binding],
             &std::collections::HashSet::default()
         ),
-        vec!["synthetic:test:tessellation#mesh"]
+        vec![
+            cadmpeg_ir::tessellation::TessellationId::mint("synthetic:test:tessellation#mesh")
+                .unwrap()
+        ]
     );
     assert_eq!(ir.model.tessellations[0].of.faces(), vec![second]);
 }
@@ -895,7 +892,10 @@ fn face_key_binds_one_table_to_one_face_and_body() {
             &[key_binding("synthetic:test:tessellation#mesh", 0x4173_00a7)],
             &std::collections::HashSet::default(),
         ),
-        vec!["synthetic:test:tessellation#mesh"]
+        vec![
+            cadmpeg_ir::tessellation::TessellationId::mint("synthetic:test:tessellation#mesh")
+                .unwrap()
+        ]
     );
     assert_eq!(ir.model.tessellations[0].of.faces(), vec![second]);
     assert_eq!(
@@ -987,7 +987,10 @@ fn a_face_key_repeated_on_a_stored_body_binds_the_active_face() {
             &[key_binding("synthetic:test:tessellation#mesh", 7)],
             &std::collections::HashSet::from([stored_body]),
         ),
-        vec!["synthetic:test:tessellation#mesh"]
+        vec![
+            cadmpeg_ir::tessellation::TessellationId::mint("synthetic:test:tessellation#mesh")
+                .unwrap()
+        ]
     );
     assert_eq!(ir.model.tessellations[0].of.faces(), vec![active]);
     assert_eq!(
@@ -1021,7 +1024,10 @@ fn a_persistent_identity_repeated_on_a_stored_body_binds_the_active_face() {
             &[binding],
             &std::collections::HashSet::from([stored_body]),
         ),
-        vec!["synthetic:test:tessellation#mesh"]
+        vec![
+            cadmpeg_ir::tessellation::TessellationId::mint("synthetic:test:tessellation#mesh")
+                .unwrap()
+        ]
     );
     assert_eq!(ir.model.tessellations[0].of.faces(), vec![active]);
     assert_eq!(
@@ -1537,7 +1543,7 @@ fn coincident_nurbs_and_analytic_supports_do_not_fall_through_to_analytic_fit() 
 fn circular_hole_excludes_crossing_triangles_but_allows_boundary_chords() {
     let trim = PlanarTrim {
         frame: PlaneFrame::new(
-            cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
@@ -1574,15 +1580,15 @@ fn circular_hole_excludes_crossing_triangles_but_allows_boundary_chords() {
         [0, 1, 2],
     );
 
-    assert!(planar_contains_mesh!(trim, &boundary_chord, 1.0e-9));
-    assert!(!planar_contains_mesh!(trim, &crossing, 1.0e-9));
+    assert!(planar_contains_mesh!(trim, &boundary_chord, EPS_CONTAINS));
+    assert!(!planar_contains_mesh!(trim, &crossing, EPS_CONTAINS));
 }
 
 #[test]
 fn polygonal_planar_hole_excludes_inner_face_mesh() {
     let trim = PlanarTrim {
         frame: PlaneFrame::new(
-            cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
@@ -1700,22 +1706,6 @@ fn decode_reports_display_list_geometry() {
             .decode(&mut cur, &DecodeOptions::default())
             .unwrap(),
     );
-    let source = result.ir().source.as_ref().expect("source metadata");
-
-    assert_eq!(
-        source
-            .attributes
-            .get("displaylist_vertices")
-            .map(String::as_str),
-        Some("3")
-    );
-    assert_eq!(
-        source
-            .attributes
-            .get("displaylist_triangles")
-            .map(String::as_str),
-        Some("1")
-    );
     assert_eq!(result.ir().model.tessellations.len(), 1);
     assert_eq!(result.ir().model.tessellations[0].vertices().len(), 3);
     assert_eq!(result.ir().model.tessellations[0].vertices()[1].x, 1000.0);
@@ -1817,13 +1807,6 @@ fn decode_rejects_inconsistent_display_list_table() {
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
     assert!(result.ir().model.tessellations.is_empty());
-    assert!(!result
-        .ir()
-        .source
-        .as_ref()
-        .unwrap()
-        .attributes
-        .contains_key("displaylist_vertices"));
 }
 
 #[test]

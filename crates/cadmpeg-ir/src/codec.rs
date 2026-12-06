@@ -24,11 +24,12 @@ use crate::report::{
 };
 use crate::source_fidelity::SourceFidelity;
 use crate::ContainerSummary;
+use cadmpeg_core::decode::tree::{XmlNote, XmlUnread};
 use cadmpeg_core::decode::{
     ArenaClass, ContentScope, DecodeArena, DecodeContext, DecodeDepth, DecodePolicy,
     InspectOptions, LimitScope, ResourceLimits, View, WholeInput,
 };
-use cadmpeg_core::dialect::FormatIdentity;
+use cadmpeg_core::dialect::{DialectLayers, FormatIdentity};
 use cadmpeg_core::{CodecError, ReadSeek};
 use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]
@@ -96,7 +97,8 @@ impl fmt::Display for Confidence {
     }
 }
 
-/// Options controlling source decoding.
+/// Options controlling source decoding. Build them with
+/// `..DecodeOptions::default()`: a release can add a field.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DecodeOptions {
     /// How much of the source to transfer.
@@ -121,6 +123,7 @@ pub struct DecodeResult {
     ir: CadIr,
     report: DecodeReport,
     source_fidelity: SourceFidelity,
+    rendering: Option<crate::hash::Rendering>,
 }
 
 /// A decode refused by the caller's [`Strictness`], bound to the loss in its
@@ -192,6 +195,7 @@ pub struct Decoded {
 
 /// A [`DecodeReport`] without its classification.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct DecodeBody {
     /// The depth the backend delivered and its geometry outcome. The sealed
     /// wrapper records this depth on the document.
@@ -255,10 +259,44 @@ impl DecodeResult {
         format: FormatId,
         strictness: &Strictness,
     ) -> Result<Self, DecodeFailure> {
+        Self::from_decoded_inner(ctx, decoded, format, strictness, true)
+    }
+
+    /// Finalizes backend output with classification, depth, normalization, and
+    /// the caller's strict-loss policy without computing canonical JSON
+    /// content or omitted-arena digests. The digest walk finds the records
+    /// past the CADIR bounds, so this path gives up none of them.
+    ///
+    /// Intended for internal read-back validation that inspects only `ir()`
+    /// and discards `source_fidelity().content_digest`.
+    #[doc(hidden)]
+    pub fn from_decoded_without_digests(
+        ctx: &DecodeContext<'_>,
+        decoded: Decoded,
+        format: FormatId,
+        strictness: &Strictness,
+    ) -> Result<Self, DecodeFailure> {
+        Self::from_decoded_inner(ctx, decoded, format, strictness, false)
+    }
+
+    fn from_decoded_inner(
+        ctx: &DecodeContext<'_>,
+        decoded: Decoded,
+        format: FormatId,
+        strictness: &Strictness,
+        record_digests: bool,
+    ) -> Result<Self, DecodeFailure> {
+        crate::document::check_state_chain_limit(&decoded.ir, &ctx.policy().limits)?;
         let mut result = DecodeResult::new(decoded, format, ctx.depth(), ctx.policy())?;
-        result.give_up_repeated_ids();
-        result.record_content_digest(ctx.policy())?;
-        result.record_omitted_arenas_baseline(ctx.policy());
+        result.charge_unread_xml(ctx);
+        result.name_dropped_records(ctx)?;
+        result.give_up_repeated_ids(ctx, format)?;
+        if !ctx.container_only() {
+            result.widen_vertex_tolerances(ctx.policy());
+        }
+        if record_digests {
+            result.record_content_digest(ctx, format)?;
+        }
         if result.report().format() != format.as_str() {
             return Err(CodecError::WrongFormat(format!(
                 "codec {:?} decoded a {:?} document",
@@ -277,7 +315,39 @@ impl DecodeResult {
             };
             return Err(DecodeFailure::StrictRejected { rejection });
         }
+        crate::one_zero::OneZero::one_zero(&mut result.ir);
         Ok(result)
+    }
+
+    /// Charges what the session's XML parses left unread from DOCTYPEs.
+    fn charge_unread_xml(&mut self, ctx: &DecodeContext<'_>) {
+        for XmlNote {
+            operation,
+            unread,
+            documents,
+            references,
+        } in ctx.take_xml_notes()
+        {
+            self.report.losses.push(match unread {
+                XmlUnread::ExternalSubset => DecodeLossCode::XmlExternalSubsetUnread.note(format!(
+                    "{operation}: {documents} XML text(s) name an external DTD subset; the \
+                     decoder does not read it, so its declarations do not apply"
+                )),
+                XmlUnread::AttributeDefaults => {
+                    DecodeLossCode::XmlAttributeDefaultsUnapplied.note(format!(
+                        "{operation}: the DTD of {documents} XML text(s) declares attribute \
+                         defaults; the decoder does not apply them"
+                    ))
+                }
+                XmlUnread::ExternalEntity => {
+                    DecodeLossCode::XmlExternalEntityUnexpanded.note(format!(
+                        "{operation}: {references} reference(s) in {documents} XML text(s) \
+                         refer to an entity with an unread declaration or replacement. Each expands \
+                         to empty text"
+                    ))
+                }
+            });
+        }
     }
 
     /// Builds a result by stamping the document's source classification onto
@@ -309,9 +379,7 @@ impl DecodeResult {
             source_fidelity,
         } = decoded;
         let scope = recorded_scope(&ir, body.transfer.depth().scope(), requested.scope());
-        ir.set_scope(scope).map_err(|error| {
-            CodecError::malformed(format_args!("codec {format:?} decoded {error}"))
-        })?;
+        ir.set_scope(scope);
         for class in scope.missing_from(requested.scope()) {
             if body
                 .losses
@@ -360,153 +428,248 @@ impl DecodeResult {
             ir,
             report: DecodeReport::from_body(classification, body),
             source_fidelity,
+            rendering: None,
         })
-    }
-
-    /// Records the digest of the arenas the CADIR wire omits as the
-    /// document returns, beside the content digest, which covers the wire
-    /// form alone. Where it cannot be taken, the content digest decides alone.
-    fn record_omitted_arenas_baseline(&mut self, policy: &DecodePolicy) {
-        let arena = DecodeArena::new();
-        let Ok((digest_ctx, _)) = DecodeContext::from_root_bytes(&[], &arena, policy) else {
-            return;
-        };
-        if let Ok(digest) = crate::hash::omitted_arenas_local_sha256(&digest_ctx, &self.ir) {
-            self.ir.model.record_omitted_arenas_baseline(digest);
-        }
     }
 
     /// States one copy of each id a decoder emitted more than once in one
     /// arena where the copies hold one value, and none where they differ
-    /// (§2.8), charging one `decode/id.repeated` loss per such id that names
-    /// it, the arena, and the number of copies.
-    fn give_up_repeated_ids(&mut self) {
-        for repeated in self.ir.drop_repeated_ids() {
-            self.report
-                .losses
-                .push(DecodeLossCode::IdRepeated.note(format!(
-                    "the decoder emitted {} {} times in arena {}, and the copies differ, so the \
-                 document states none of them; dropped=[{}]",
-                    repeated.id, repeated.copies, repeated.arena, repeated.id
-                )));
+    /// (§2.8): the id is given up as a part (§3.3), and one
+    /// `decode/id.repeated` loss names it, the arena, the number of copies,
+    /// its stub, and the records its give-up drops and marks.
+    fn give_up_repeated_ids(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        format: FormatId,
+    ) -> Result<(), CodecError> {
+        let repeated = self.ir.repeated_ids(crate::document::DifferingCopies::Keep);
+        if repeated.is_empty() {
+            return Ok(());
         }
+        let copies: std::collections::BTreeMap<crate::give_up::Seed, usize> = repeated
+            .into_iter()
+            .map(|repeated| {
+                (
+                    crate::give_up::Seed {
+                        arena: repeated.arena,
+                        id: repeated.id,
+                    },
+                    repeated.copies,
+                )
+            })
+            .collect();
+        let losses = crate::give_up::give_up(
+            ctx,
+            &mut self.ir,
+            &mut self.source_fidelity,
+            format.as_str(),
+            copies.keys().cloned().collect(),
+            |seed, released, retained| {
+                DecodeLossCode::IdRepeated.note(format!(
+                    "the decoder emitted {} {} times in arena {}, and the copies differ, so the \
+                     document states none of them; record={}; {}",
+                    seed.id,
+                    copies.get(seed).copied().unwrap_or_default(),
+                    seed.arena,
+                    retained.stub,
+                    released.tail(&seed.id)
+                ))
+            },
+        )?;
+        self.report.losses.extend(losses);
+        Ok(())
+    }
+
+    /// States the tolerance of each vertex the source stores farther from a
+    /// position part 10 compares it with than the coincidence allowance
+    /// there, and charges the pass's losses (§2.3).
+    fn widen_vertex_tolerances(&mut self, policy: &DecodePolicy) {
+        let losses =
+            vertex_tolerance::widen(&mut self.ir, &mut self.source_fidelity.annotations, policy);
+        self.report.losses.extend(losses);
     }
 
     /// Records the SHA-256 of the canonical JSON of the document the decode
     /// returns as the sidecar's `content_digest` (§3.1, Rule B). The digest
-    /// walks the document in a session of its own under `policy`, the
-    /// decode's, so a ceiling it meets refuses no part of the decode. A
-    /// document with no canonical JSON states no digest, so every writer reads
-    /// it as edited, and a `decode/content-digest.unavailable` Warning says why.
+    /// walks the document in a session of its own under the decode's
+    /// policy, with a recursion ceiling of at least
+    /// [`crate::bounds::DIGEST_WALK_DEPTH`], so a ceiling it meets refuses no
+    /// part of the decode. The records it gives up retain their text in
+    /// `ctx`, the decode's session.
     ///
     /// The same walk finds each record the decoder stated past a bound of
-    /// §2.5, which §2.8 states none of. Each such record is given up, with a
-    /// `decode/record.unreadable` Error that names it, and the document is
-    /// digested again without it. A procedural construction whose carrier is
-    /// given up goes with it. Other records that reference a given-up record
-    /// keep the reference (interim: the shared give-up pass of §2.8 does not
-    /// exist yet). The walk admits at least
-    /// [`crate::bounds::DIGEST_WALK_DEPTH`] levels, whatever the policy's
+    /// §2.5, which §2.8 states none of. Each expression past the bound of an
+    /// expression is stated `Source` with no tokens, the form §3.3 gives an
+    /// expression of which nothing is read, with a `record.undecoded` Warning
+    /// that names its record. Each other such record is given up as a part
+    /// (§3.3), with a `record.undecoded` Warning that names it and the
+    /// records its give-up drops and marks, and the document is digested
+    /// again without it. Each value outside every record past a bound is
+    /// stated as the value it takes when unstated, with a `record.undecoded`
+    /// Warning that names its field. The walk admits
+    /// at least [`crate::bounds::DIGEST_WALK_DEPTH`] levels, whatever the policy's
     /// recursion ceiling, so that it digests a document within the bound and
     /// writes the first container past it before it is refused. A refused
     /// walk stops in the record it was refused in, so the wrapper walks again
     /// after each give-up.
-    fn record_content_digest(&mut self, policy: &DecodePolicy) -> Result<(), CodecError> {
+    fn record_content_digest(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        format: FormatId,
+    ) -> Result<(), CodecError> {
         let policy = DecodePolicy {
             limits: ResourceLimits {
-                max_recursion_depth: policy
+                max_recursion_depth: ctx
+                    .policy()
                     .limits
                     .max_recursion_depth
                     .max(crate::bounds::DIGEST_WALK_DEPTH),
-                ..policy.limits
+                ..ctx.policy().limits
             },
         };
+        let spool = ctx.spool();
         let walk = |ir: &CadIr| {
             let arena = DecodeArena::new();
             let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy)?;
-            Ok::<_, CodecError>(crate::hash::measured_content_digest(&ctx, ir))
+            let (digest, mut measured) = crate::hash::measured_content_digest(&ctx, ir, spool);
+            if matches!(
+                digest,
+                Err(crate::hash::DigestError::CanonicalJson(
+                    crate::hash::finite_json::CanonicalJsonError::Resource(
+                        cadmpeg_core::CodecError::ResourceLimit(ref limit)
+                    )
+                )) if limit.dimension == cadmpeg_core::decode::ResourceDimension::RecursionDepth
+            ) {
+                if let Ok(full) = crate::hash::measure_document_bounds(ir) {
+                    measured = full;
+                }
+            }
+            Ok::<_, CodecError>((digest, measured))
         };
         let (mut digest, mut measured) = walk(&self.ir)?;
-        while self.give_up_records_past_the_bounds(std::mem::take(&mut measured.records)) {
+        if self.restate_expressions_past_the_bound(&measured.records) {
             (digest, measured) = walk(&self.ir)?;
         }
-        if let Some(bound) = measured.outside {
-            self.report.losses.push(
-                DecodeLoss::new(
-                    crate::unknown::part::record_unreadable_kind(),
-                    format!(
-                        "the document {} outside every record, which the decode wrapper keeps",
-                        bound.describe()
-                    ),
-                )
-                .with_severity(crate::report::Severity::Error),
-            );
+        while self.give_up_records_past_the_bounds(ctx, format, &measured.records)? {
+            (digest, measured) = walk(&self.ir)?;
         }
-        match digest.map_err(CodecError::from) {
-            Ok(digest) => self.source_fidelity.content_digest = Some(digest),
-            Err(error) => {
-                self.source_fidelity.content_digest = None;
+        if !measured.outside.is_empty() {
+            for unstated in crate::bounds::unstate_outside(&mut self.ir, &measured.outside)? {
                 self.report
                     .losses
-                    .push(DecodeLossCode::ContentDigestUnavailable.note(format!(
-                        "the decode wrapper took no content digest of the document ({error}), \
-                         so a writer reads the document as edited and replays no source file"
+                    .push(crate::unknown::part::Cause::Undecoded.note(format!(
+                        "the decode wrapper states {} ({})",
+                        unstated.what, unstated.field
                     )));
             }
+            (digest, measured) = walk(&self.ir)?;
+            while self.give_up_records_past_the_bounds(ctx, format, &measured.records)? {
+                (digest, measured) = walk(&self.ir)?;
+            }
+        }
+        if let Some(bound) = measured.outside.values().next() {
+            let fields: std::collections::BTreeSet<&str> = measured
+                .outside
+                .keys()
+                .map(|outside| outside.field.as_str())
+                .collect();
+            self.report
+                .losses
+                .push(crate::unknown::part::Cause::Undecoded.note(format!(
+                    "the document {} outside every record ({}), which the decode wrapper keeps",
+                    bound.describe(),
+                    fields.into_iter().collect::<Vec<_>>().join(", ")
+                )));
+        }
+        let rendering = digest.map_err(CodecError::from)?;
+        self.source_fidelity.content_digest = Some(rendering.content_digest());
+        if spool.is_some() && measured.records.is_empty() && measured.outside.is_empty() {
+            self.rendering = Some(rendering);
         }
         Ok(())
     }
 
-    /// Gives up each record of `records`, last first in each arena so the
-    /// places of the others hold, and returns whether it gave up any. The
-    /// document writes each arena in identity order, so the arenas are put in
-    /// that order first.
-    fn give_up_records_past_the_bounds(
+    /// States `Source` with no tokens each expression past its bound in the
+    /// records of `records` that pass that bound, the partial form §3.3 gives
+    /// an expression, so that each such record and each record that needs it
+    /// stays, and returns whether it restated one. Each restated record
+    /// charges one `record.undecoded` Warning that names it.
+    fn restate_expressions_past_the_bound(
         &mut self,
-        records: std::collections::BTreeMap<crate::bounds::Place, crate::bounds::Bound>,
+        records: &std::collections::BTreeMap<crate::bounds::Place, crate::bounds::Bound>,
     ) -> bool {
-        if records.is_empty() {
+        if !records
+            .values()
+            .any(|bound| *bound == crate::bounds::Bound::Expression)
+        {
             return false;
         }
         self.ir.finalize();
-        let mut gave_up = false;
-        for (place, bound) in records.into_iter().rev() {
-            let Some((id, dropped)) = self.ir.remove_record(&place) else {
-                continue;
-            };
-            gave_up = true;
-            // Dropped constructions move the places of their arena, so the
-            // next walk finds the records still past a bound.
-            let moved = !dropped.is_empty();
-            let arena = match &place {
-                crate::bounds::Place::Home { home, arena, .. } => format!("{home}.{arena}"),
-                crate::bounds::Place::Native { codec, arena, .. } => {
-                    format!("native.{codec}.{arena}")
-                }
-            };
-            self.report.losses.push(
-                DecodeLoss::new(
-                    crate::unknown::part::record_unreadable_kind(),
-                    format!(
-                        "record {id} of arena {arena} {}, so the decode wrapper gave it up{}",
-                        bound.describe(),
-                        if dropped.is_empty() {
-                            String::new()
-                        } else {
-                            format!(
-                                " with the constructions it owned; dropped=[{}]",
-                                dropped.join(", ")
-                            )
-                        }
-                    ),
-                )
-                .with_severity(crate::report::Severity::Error),
-            );
-            if moved {
-                break;
-            }
+        let seeds: Vec<crate::give_up::Seed> = records
+            .iter()
+            .filter(|(_, bound)| **bound == crate::bounds::Bound::Expression)
+            .filter_map(|(place, _)| self.ir.record_at(place))
+            .collect();
+        let restated = crate::give_up::restate_past_the_bound(&mut self.ir, &seeds);
+        for seed in &restated {
+            self.report
+                .losses
+                .push(crate::unknown::part::Cause::Undecoded.note(format!(
+                    "record {} of arena {} {}, so the decode wrapper states each such \
+                     expression Source with no tokens",
+                    seed.id,
+                    seed.arena,
+                    crate::bounds::Bound::Expression.describe()
+                )));
         }
-        gave_up
+        !restated.is_empty()
+    }
+
+    /// Gives up each record of `records` as a part (§3.3) and returns
+    /// whether it gave up any. The places index the arenas in identity
+    /// order, so the arenas are put in that order first.
+    fn give_up_records_past_the_bounds(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        format: FormatId,
+        records: &std::collections::BTreeMap<crate::bounds::Place, crate::bounds::Bound>,
+    ) -> Result<bool, CodecError> {
+        if records.is_empty() {
+            return Ok(false);
+        }
+        self.ir.finalize();
+        let bounds: std::collections::BTreeMap<crate::give_up::Seed, String> = records
+            .iter()
+            .filter_map(|(place, bound)| {
+                self.ir
+                    .record_at(place)
+                    .map(|seed| (seed, bound.describe()))
+            })
+            .collect();
+        let losses = crate::give_up::give_up(
+            ctx,
+            &mut self.ir,
+            &mut self.source_fidelity,
+            format.as_str(),
+            bounds.keys().cloned().collect(),
+            |seed, released, retained| {
+                crate::unknown::part::Cause::Undecoded.note(format!(
+                    "part {} path={:?} length={} record={}: record {} of arena {} {}, so the \
+                     decode wrapper gave it up; {}",
+                    seed.arena.kind(),
+                    released.path,
+                    retained.length,
+                    retained.stub,
+                    seed.id,
+                    seed.arena,
+                    bounds.get(seed).map_or("", String::as_str),
+                    released.tail(&seed.id)
+                ))
+            },
+        )?;
+        let gave_up = !losses.is_empty();
+        self.report.losses.extend(losses);
+        Ok(gave_up)
     }
 
     /// Borrow the finalized IR.
@@ -522,6 +685,14 @@ impl DecodeResult {
     /// Borrow the decode-time source fidelity.
     pub fn source_fidelity(&self) -> &SourceFidelity {
         &self.source_fidelity
+    }
+
+    /// The rendering of [`Self::ir`] that the decode left in the spool of
+    /// its context ([`DecodeContext::with_spool`]): `None` without a spool,
+    /// and where the document holds a record or value past a bound of §2.5,
+    /// which a CADIR write does not write as the decode rendered it.
+    pub fn rendering(&self) -> Option<&crate::hash::Rendering> {
+        self.rendering.as_ref()
     }
 
     /// Consume into IR, report, and source fidelity.
@@ -593,6 +764,18 @@ pub trait CodecBackend {
         ctx: &DecodeContext<'_>,
         root: View<'_>,
     ) -> Result<ContainerSummary, CodecError>;
+
+    /// Classify the acquired root view's dialects without full container
+    /// inspection when the codec supports a lightweight header path.
+    ///
+    /// Defaults to [`Self::inspect_impl`].
+    fn classify_impl(
+        &self,
+        ctx: &DecodeContext<'_>,
+        root: View<'_>,
+    ) -> Result<Option<DialectLayers>, CodecError> {
+        Ok(self.inspect_impl(ctx, root)?.dialects().cloned())
+    }
 
     /// Decode the acquired root view, reporting incomplete or approximate
     /// transfer.
@@ -680,6 +863,14 @@ pub trait Codec: sealed::Sealed {
         options: &InspectOptions,
     ) -> Result<ContainerSummary, CodecError>;
 
+    /// Classifies the source's dialects under inspection options, using a
+    /// lightweight header path when the codec provides one.
+    fn classify_dialects(
+        &self,
+        reader: &mut dyn ReadSeek,
+        options: &InspectOptions,
+    ) -> Result<Option<DialectLayers>, CodecError>;
+
     /// Decodes the source under its input and resource limits.
     ///
     /// `options.strictness` refuses the completed decode with
@@ -748,7 +939,7 @@ impl<C: CodecBackend + ?Sized> Codec for C {
         let policy = DecodePolicy {
             limits: options.limits,
         };
-        let (ctx, root) = DecodeContext::read_root(reader, &arena, &policy, DecodeDepth::Full)?;
+        let (ctx, root) = DecodeContext::read_root(reader, &arena, &policy, DecodeDepth::Design)?;
         let result = self.inspect_impl(&ctx, root);
         ctx.finish_session()?;
         let result = result?;
@@ -760,6 +951,21 @@ impl<C: CodecBackend + ?Sized> Codec for C {
             )));
         }
         Ok(result)
+    }
+
+    fn classify_dialects(
+        &self,
+        reader: &mut dyn ReadSeek,
+        options: &InspectOptions,
+    ) -> Result<Option<DialectLayers>, CodecError> {
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy {
+            limits: options.limits,
+        };
+        let (ctx, root) = DecodeContext::read_root(reader, &arena, &policy, DecodeDepth::Design)?;
+        let result = self.classify_impl(&ctx, root);
+        ctx.finish_session()?;
+        result
     }
 
     fn decode(
@@ -785,15 +991,27 @@ impl<C: CodecBackend + ?Sized> Codec for C {
     }
 }
 
-mod loss;
+mod dropped;
+pub(crate) mod loss;
+mod vertex_tolerance;
 pub mod write;
 
 #[cfg(test)]
 mod tests;
 
-/// The scope a decode records: the delivered scope, less each class the
-/// request excludes whose arenas the document leaves empty.
+/// The scope a decode records.
+///
+/// `process` is not a requested class. A decode that holds design holds it
+/// too, and the fold then drops it where the request excludes it and the
+/// process arenas are empty. A geometry-depth scope cannot hold it: process
+/// requires design.
 fn recorded_scope(ir: &CadIr, delivered: ContentScope, requested: ContentScope) -> ContentScope {
+    let with_process = delivered.with(ArenaClass::Process, true);
+    let delivered = if with_process.unmet_requirement().is_none() {
+        with_process
+    } else {
+        delivered
+    };
     ArenaClass::ALL
         .into_iter()
         .rev()

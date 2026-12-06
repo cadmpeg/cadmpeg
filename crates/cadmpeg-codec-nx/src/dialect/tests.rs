@@ -2,11 +2,9 @@
 //! The registry is the oracle for the pinned ids, so the test reads it rather
 //! than a second copy of the list.
 
-#![allow(clippy::unwrap_used)]
-
+use super::registry_ids::FORMAT;
 use super::{
-    classify_layers, NxDialect, DECLARED_SPLMSSTR_VERSION, DECLARED_UGII_VERSION, FORMAT,
-    PARASOLID_FORMAT,
+    classify_layers, NxDialect, DECLARED_SPLMSSTR_VERSION, DECLARED_UGII_VERSION, PARASOLID_FORMAT,
 };
 use crate::container::Container;
 use crate::container::MAGIC;
@@ -69,10 +67,7 @@ fn extracted_parasolid_schema_emits_a_kernel_layer() {
 
     assert_eq!(losses.len(), 1);
     assert_eq!(losses[0].code, NxLossCode::KernelDialectUnverified.kind());
-    assert_eq!(
-        losses[0].strict_consequence(),
-        cadmpeg_ir::report::loss::StrictConsequence::Reject
-    );
+    assert_eq!(losses[0].code.strict_floor(), None);
     assert!(losses[0].message.contains("SCH_TEST_1_9999"));
 }
 
@@ -102,10 +97,7 @@ fn a_named_sldprt_parasolid_schema_remains_unverified_under_nx() {
     assert_eq!(kernel.admission(), &Admission::Residual);
     assert_eq!(losses.len(), 1);
     assert_eq!(losses[0].code, NxLossCode::KernelDialectUnverified.kind());
-    assert_eq!(
-        losses[0].strict_consequence(),
-        cadmpeg_ir::report::loss::StrictConsequence::Reject
-    );
+    assert_eq!(losses[0].code.strict_floor(), None);
     assert!(losses[0].message.contains("host did not verify"));
 }
 

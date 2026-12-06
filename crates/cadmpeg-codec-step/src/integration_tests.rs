@@ -2,14 +2,17 @@
 //! Integration contracts over synthesized STEP Part 21 exchanges.
 
 mod assembly_bodies;
+mod body_names;
 mod closed_faces;
 mod context_uncertainties;
 mod csg_solids;
 mod declared_measures;
+mod general_tolerance;
 mod header_attributes;
 mod partial_geometry;
 mod plant_units;
 mod pmi_scope;
+mod presentation_units;
 mod schema_module_edition;
 mod spindle_sheets;
 mod tessellated_parts;
@@ -17,7 +20,6 @@ mod tolerance_zones;
 
 use cadmpeg_test_support::{wire, EditableDecodeResult};
 
-use cadmpeg_ir::codec::write::target::TargetRequest;
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
@@ -83,8 +85,7 @@ mod measured_geometry;
 mod nist_pmi_conformance;
 
 fn assert_valid(result: &EditableDecodeResult) {
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
     assert!(result.ir().native.namespace("step").is_some());
 }
@@ -201,10 +202,7 @@ fn writer_pipeline_round_trips_the_full_cube_across_schemas_and_refuses_lossy_st
             options: options.clone(),
         };
         let plan = codec
-            .plan(
-                EncodeInput::new(&edited, Some(result.source_fidelity())),
-                TargetRequest::Inherit,
-            )
+            .plan(EncodeInput::new(&edited, Some(result.source_fidelity())))
             .expect("edited STEP document plan");
         assert!(matches!(
             plan.report().write_path(),

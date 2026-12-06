@@ -8,16 +8,17 @@
 //! describe the CADIR bytes is ignored with `sidecar.stale`, and the document
 //! loads without it.
 
+use std::cell::{Cell, RefCell};
 use std::fs::File;
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, bail, Context, Result};
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, Spool};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::ExportPlan;
+use cadmpeg_ir::codec::write::{ExportPlan, PlannedOutput};
 use cadmpeg_ir::hash::digest::Sha256Digest;
-use cadmpeg_ir::report::export::ExportReport;
+use cadmpeg_ir::report::export::{EntityCensus, ExportReport};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::source_fidelity::sidecar_stale_kind;
@@ -138,7 +139,7 @@ pub(crate) fn read_bounded_text(path: &Path, max_bytes: u64) -> Result<String, C
     let arena = DecodeArena::new();
     let mut policy = DecodePolicy::default();
     policy.limits.max_input_bytes = max_bytes;
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
     let mut bytes = Vec::new();
     ctx.complete_input(&mut file, &mut bytes)?;
     let text =
@@ -153,7 +154,7 @@ pub(crate) enum SidecarLoad {
     /// No sidecar is beside the document.
     Absent,
     /// The sidecar describes the document's bytes.
-    Matching(Box<DecodeSidecar>),
+    Matching(Box<DecodeSidecar>, Vec<LossNote>),
     /// The sidecar is ignored: the loss says why.
     Stale(LossNote),
 }
@@ -196,7 +197,7 @@ pub(crate) fn load_matching_sidecar(
         Err(error @ CodecError::ResourceLimit(_)) => return Err(error.into()),
         Err(error) => return Ok(stale(error.to_string())),
     };
-    let sidecar = match DecodeSidecar::from_json(&text) {
+    let (sidecar, notes) = match DecodeSidecar::read(&text) {
         Ok(sidecar) => sidecar,
         Err(error) => return Ok(stale(format!("it does not parse: {error}"))),
     };
@@ -206,7 +207,7 @@ pub(crate) fn load_matching_sidecar(
             cadir_path.display()
         )));
     }
-    Ok(SidecarLoad::Matching(Box::new(sidecar)))
+    Ok(SidecarLoad::Matching(Box::new(sidecar), notes))
 }
 
 /// Refuse to overwrite the input path, or an existing output without force.
@@ -248,10 +249,7 @@ pub(crate) fn check_distinct_output_paths(
 }
 
 fn absolute_output_path(output: &Path) -> Result<PathBuf> {
-    let parent = output
-        .parent()
-        .filter(|path| !path.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
+    let parent = parent_dir(output);
     if output.exists() {
         Ok(std::fs::canonicalize(output)?)
     } else {
@@ -263,12 +261,50 @@ fn absolute_output_path(output: &Path) -> Result<PathBuf> {
     }
 }
 
+/// The path of each output of `outputs`: an output the caller named is
+/// written beside `destination` under that name, and the output the
+/// destination names to `destination`.
+pub(crate) fn output_paths(destination: &Path, outputs: &[PlannedOutput]) -> Vec<PathBuf> {
+    outputs
+        .iter()
+        .map(|output| output_path(destination, output))
+        .collect()
+}
+
+fn output_path(destination: &Path, output: &PlannedOutput) -> PathBuf {
+    let parent = parent_dir(destination);
+    output
+        .name
+        .as_ref()
+        .map_or_else(|| destination.to_owned(), |name| parent.join(name.as_str()))
+}
+
+/// Refuse the outputs of a plan before any of them is written: an output at
+/// the input path, an existing output without `--force`, two outputs at one
+/// path, or an output at the path of the command report.
+pub(crate) fn check_plan_outputs(
+    input: &Path,
+    destination: &FileDestination,
+    report: Option<&FileDestination>,
+    paths: &[PathBuf],
+) -> Result<()> {
+    for (index, path) in paths.iter().enumerate() {
+        if path != &destination.path {
+            check_output_path(input, path, destination.overwrite)?;
+        }
+        for earlier in &paths[..index] {
+            check_distinct_output_paths(earlier, "CAD output", path, "CAD output")?;
+        }
+        if let Some(report) = report {
+            check_distinct_output_paths(path, "CAD output", &report.path, "command report")?;
+        }
+    }
+    Ok(())
+}
+
 /// Stage bytes then atomically replace `output`.
 fn write_bytes_atomic(output: &Path, bytes: &[u8]) -> Result<()> {
-    let parent = output
-        .parent()
-        .filter(|path| !path.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
+    let parent = parent_dir(output);
     let mut temporary = tempfile::NamedTempFile::new_in(parent)
         .with_context(|| format!("creating temporary output in {}", parent.display()))?;
     temporary
@@ -281,15 +317,157 @@ fn write_bytes_atomic(output: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// Stage an export plan and hash the emitted bytes.
+/// One file an export wrote: its path, the census of the output it holds,
+/// and the SHA-256 of its bytes.
+pub(crate) struct WrittenFile {
+    pub(crate) path: PathBuf,
+    pub(crate) entities: usize,
+    pub(crate) sha256: Sha256Digest,
+}
+
+/// The temporary file beside a CADIR output that receives the payload as
+/// the decode and the plan render it. Standard output has none: its plan
+/// holds the payload.
+#[derive(Debug)]
+pub(crate) struct PayloadSpool {
+    dir: PathBuf,
+    file: RefCell<BufWriter<tempfile::NamedTempFile>>,
+    /// The spool holds bytes appended since its file was created.
+    holds: Cell<bool>,
+    failure: RefCell<Option<io::Error>>,
+}
+
+impl PayloadSpool {
+    /// The spool of a payload for `output`; `None` where its temporary file
+    /// cannot be created, and the plan then holds the payload.
+    pub(crate) fn beside(output: &Path) -> Option<Self> {
+        let dir = parent_dir(output).to_owned();
+        let file = Self::create(&dir).ok()?;
+        Some(Self {
+            dir,
+            file: RefCell::new(file),
+            holds: Cell::new(false),
+            failure: RefCell::new(None),
+        })
+    }
+
+    fn create(dir: &Path) -> io::Result<BufWriter<tempfile::NamedTempFile>> {
+        tempfile::NamedTempFile::new_in(dir).map(|file| BufWriter::with_capacity(1 << 20, file))
+    }
+
+    fn record(&self, result: io::Result<()>) {
+        if let Err(error) = result {
+            self.failure.borrow_mut().get_or_insert(error);
+        }
+    }
+
+    /// Atomically replaces `output` with the spooled payload, or refuses
+    /// with the first failure of a write to it.
+    fn persist(self, output: &Path) -> Result<()> {
+        if let Some(error) = self.failure.into_inner() {
+            return Err(error)
+                .with_context(|| format!("writing temporary output for {}", output.display()));
+        }
+        self.file
+            .into_inner()
+            .into_inner()
+            .map_err(io::IntoInnerError::into_error)
+            .with_context(|| format!("flushing temporary output for {}", output.display()))?
+            .persist(output)
+            .map_err(|error| error.error)
+            .with_context(|| format!("persisting temporary output to {}", output.display()))?;
+        Ok(())
+    }
+}
+
+impl Spool for PayloadSpool {
+    /// Discards the spooled bytes by replacing the file with a new one. A
+    /// file truncated to zero length is written back to the disk when it is
+    /// closed on some file systems (ext4 `auto_da_alloc`), which blocks the
+    /// rename for as long as the write-back takes.
+    fn restart(&self) {
+        if self.failure.borrow().is_some() || !self.holds.get() {
+            return;
+        }
+        match Self::create(&self.dir) {
+            Ok(file) => {
+                drop(self.file.replace(file).into_parts());
+                self.holds.set(false);
+            }
+            Err(error) => self.record(Err(error)),
+        }
+    }
+
+    fn append(&self, bytes: &[u8]) {
+        if self.failure.borrow().is_some() {
+            return;
+        }
+        self.holds.set(true);
+        let result = self.file.borrow_mut().write_all(bytes);
+        self.record(result);
+    }
+}
+
+fn parent_dir(output: &Path) -> &Path {
+    output
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."))
+}
+
+/// Stage each output of an export plan at its path ([`output_paths`]) and
+/// return the report with each file written, in the plan's output order.
+/// The files are not written as one transaction: where a write fails, the
+/// error names the files written before it. A plan that wrote its payload
+/// to `spool` ([`ExportPlan::spooled`]) persists the spool at `output`.
 pub(super) fn write_plan_atomic(
     output: &Path,
     plan: ExportPlan,
-) -> Result<(ExportReport, Sha256Digest)> {
-    let parent = output
-        .parent()
-        .filter(|path| !path.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
+    spool: Option<PayloadSpool>,
+) -> Result<(ExportReport, Vec<WrittenFile>)> {
+    let entities: Vec<usize> = plan.censuses().iter().map(EntityCensus::total).collect();
+    if let Some(sha256) = plan.spooled().cloned() {
+        let spool = spool.ok_or_else(|| {
+            anyhow!(
+                "the plan for {} wrote its payload to a spool the write does not hold",
+                output.display()
+            )
+        })?;
+        spool.persist(output)?;
+        let report = plan.write_to(&mut io::sink())?;
+        let written = WrittenFile {
+            path: output.to_owned(),
+            entities: entities.first().copied().unwrap_or_default(),
+            sha256,
+        };
+        return Ok((report, vec![written]));
+    }
+    if output_paths(output, plan.outputs()) != [output] {
+        let mut written = Vec::new();
+        let result = plan.write_each(|planned, bytes| {
+            let path = output_path(output, planned);
+            write_bytes_atomic(&path, bytes).map_err(io::Error::other)?;
+            written.push(WrittenFile {
+                path,
+                entities: entities.get(written.len()).copied().unwrap_or_default(),
+                sha256: Sha256Digest::from_bytes(Sha256::digest(bytes).into()),
+            });
+            Ok(())
+        });
+        let report = result.with_context(|| {
+            let paths: Vec<String> = written
+                .iter()
+                .map(|file| file.path.display().to_string())
+                .collect();
+            format!(
+                "writing the outputs of {}; written before the failure: [{}]",
+                output.display(),
+                paths.join(", ")
+            )
+        })?;
+        return Ok((report, written));
+    }
+    let parent = parent_dir(output);
     let mut temporary = tempfile::NamedTempFile::new_in(parent)
         .with_context(|| format!("creating temporary output in {}", parent.display()))?;
     let mut sink = TempFileWriter {
@@ -304,12 +482,17 @@ pub(super) fn write_plan_atomic(
         .flush()
         .with_context(|| format!("flushing temporary output for {}", output.display()))?;
     drop(writer);
-    let digest = sink.finish();
+    let sha256 = sink.finish();
     temporary
         .persist(output)
         .map_err(|error| error.error)
         .with_context(|| format!("persisting temporary output to {}", output.display()))?;
-    Ok((report, digest))
+    let written = WrittenFile {
+        path: output.to_owned(),
+        entities: entities.first().copied().unwrap_or_default(),
+        sha256,
+    };
+    Ok((report, vec![written]))
 }
 
 /// Persist or remove the decode-fidelity sidecar beside a CADIR file.
@@ -317,14 +500,14 @@ pub(super) fn write_plan_atomic(
 /// A decoded origin causes a second atomic rename after the CADIR write.
 /// The pair is not transactional; see the module docs. A neutral origin
 /// removes a stale sidecar.
-/// The annotations of the records of the arenas the CADIR wire omits stay
-/// out of the sidecar, since the written document holds none of those
-/// records.
+/// The sidecar holds `annotations`, the plan's annotations of the written
+/// document, which a CADIR plan states for every document with a decode
+/// origin.
 pub(super) fn persist_decode_sidecar(
     cadir_path: &Path,
     cadir_sha256: &Sha256Digest,
     origin: &LoadOrigin,
-    ir: &cadmpeg_ir::CadIr,
+    annotations: Option<&cadmpeg_ir::Annotations>,
 ) -> Result<SidecarPersistOutcome> {
     let Some(path) = decode_sidecar_path(cadir_path) else {
         return Err(anyhow!(
@@ -336,26 +519,71 @@ pub(super) fn persist_decode_sidecar(
         LoadOrigin::Decoded {
             report, fidelity, ..
         }
-        | LoadOrigin::Restored { report, fidelity } => {
-            let mut fidelity = fidelity.as_ref().clone();
-            let omitted = ir.model.omitted_record_ids();
-            fidelity
-                .annotations
-                .retain_entities(|id| !omitted.contains(id));
-            let sidecar =
-                DecodeSidecar::bind_sha256(cadir_sha256.clone(), report.clone(), fidelity);
-            let mut bytes = sidecar.to_canonical_json()?.into_bytes();
-            bytes.push(b'\n');
-            write_bytes_atomic(&path, &bytes)?;
-            Ok(SidecarPersistOutcome::Wrote(path))
+        | LoadOrigin::Read { report, fidelity } => {
+            write_decode_sidecar(
+                cadir_path,
+                &path,
+                cadir_sha256,
+                report,
+                fidelity,
+                annotations,
+            )?;
+        }
+        LoadOrigin::Restored { report, fidelity } => {
+            write_decode_sidecar(
+                cadir_path,
+                &path,
+                cadir_sha256,
+                report,
+                fidelity,
+                annotations,
+            )?;
         }
         LoadOrigin::Neutral if path.exists() => {
             std::fs::remove_file(&path)
                 .with_context(|| format!("removing stale decode sidecar {}", path.display()))?;
-            Ok(SidecarPersistOutcome::RemovedStale(path))
+            return Ok(SidecarPersistOutcome::RemovedStale(path));
         }
-        LoadOrigin::Neutral => Ok(SidecarPersistOutcome::Absent),
+        LoadOrigin::Neutral => return Ok(SidecarPersistOutcome::Absent),
     }
+    Ok(SidecarPersistOutcome::Wrote(path))
+}
+
+/// Writes atomically to `path` the sidecar that binds `report` and
+/// `fidelity`, with `annotations` in place of its own, to the CADIR file
+/// `cadir_path` whose SHA-256 is `cadir_sha256`.
+fn write_decode_sidecar<R: serde::Serialize + ?Sized>(
+    cadir_path: &Path,
+    path: &Path,
+    cadir_sha256: &Sha256Digest,
+    report: &R,
+    fidelity: &cadmpeg_ir::SourceFidelity,
+    annotations: Option<&cadmpeg_ir::Annotations>,
+) -> Result<()> {
+    let Some(annotations) = annotations else {
+        return Err(anyhow!(
+            "the CADIR plan for {} states no annotations of the written document",
+            cadir_path.display()
+        ));
+    };
+    let parent = parent_dir(path);
+    let temporary = tempfile::NamedTempFile::new_in(parent)
+        .with_context(|| format!("creating temporary output in {}", parent.display()))?;
+    let mut writer = BufWriter::new(temporary);
+    DecodeSidecar::write_bound(&mut writer, cadir_sha256, report, fidelity, annotations)
+        .with_context(|| format!("writing decode sidecar {}", path.display()))?;
+    writer
+        .write_all(b"\n")
+        .with_context(|| format!("writing decode sidecar {}", path.display()))?;
+    let temporary = writer
+        .into_inner()
+        .map_err(io::IntoInnerError::into_error)
+        .with_context(|| format!("flushing decode sidecar {}", path.display()))?;
+    temporary
+        .persist(path)
+        .map_err(|error| error.error)
+        .with_context(|| format!("persisting temporary output to {}", path.display()))?;
+    Ok(())
 }
 
 /// Result of attempting to keep a CADIR sidecar in sync with its document.
@@ -393,9 +621,10 @@ impl Write for TempFileWriter<'_> {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::default_trait_access)]
+#[allow(clippy::default_trait_access)]
 mod tests {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+    use cadmpeg_core::serde_erase::json;
     use cadmpeg_core::CodecError;
     use std::fs::File;
     #[cfg(feature = "nx")]
@@ -403,8 +632,8 @@ mod tests {
     use std::path::Path;
 
     use super::{
-        check_output_path, load_matching_sidecar, read_bounded_text, FileDestination,
-        OptionalFileDestination, OutputDestinations, SidecarLoad,
+        check_output_path, check_plan_outputs, load_matching_sidecar, read_bounded_text,
+        FileDestination, OptionalFileDestination, OutputDestinations, SidecarLoad,
     };
     #[cfg(feature = "nx")]
     use cadmpeg_core::decode::InspectOptions;
@@ -429,12 +658,82 @@ mod tests {
         let arena = DecodeArena::new();
         let mut policy = DecodePolicy::default();
         policy.limits.max_input_bytes = max_bytes;
-        let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+        let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
         let mut file = File::open(path)?;
         let result =
             cadmpeg_container::compound::read_detection_prefix(&ctx, &mut file, prefix_len);
         ctx.finish_session()?;
         result
+    }
+
+    /// A plan of `input.cadir.json` that writes `assembly.sldprt`, the
+    /// destination, and the further outputs `others` beside it.
+    fn plan_paths(dir: &Path, others: &[&str]) -> (std::path::PathBuf, Vec<std::path::PathBuf>) {
+        let input = dir.join("input.cadir.json");
+        std::fs::write(&input, b"{}").unwrap();
+        let mut paths = vec![dir.join("assembly.sldprt")];
+        paths.extend(others.iter().map(|name| dir.join(name)));
+        (input, paths)
+    }
+
+    fn destination(dir: &Path, overwrite: bool) -> FileDestination {
+        FileDestination {
+            path: dir.join("assembly.sldprt"),
+            overwrite,
+        }
+    }
+
+    #[test]
+    fn an_existing_further_output_is_refused_without_force() {
+        let dir = tempfile::tempdir().unwrap();
+        let (input, paths) = plan_paths(dir.path(), &["part.sldprt"]);
+        std::fs::write(&paths[1], b"kept").unwrap();
+        let error =
+            check_plan_outputs(&input, &destination(dir.path(), false), None, &paths).unwrap_err();
+        assert!(error.to_string().contains("pass --force"), "{error}");
+        check_plan_outputs(&input, &destination(dir.path(), true), None, &paths).unwrap();
+    }
+
+    #[test]
+    fn a_further_output_at_the_input_path_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let (input, paths) = plan_paths(dir.path(), &["input.cadir.json"]);
+        let error =
+            check_plan_outputs(&input, &destination(dir.path(), true), None, &paths).unwrap_err();
+        assert!(
+            error.to_string().contains("refusing to overwrite input"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn two_outputs_at_one_path_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let (input, paths) = plan_paths(dir.path(), &["part.sldprt", "part.sldprt"]);
+        let error =
+            check_plan_outputs(&input, &destination(dir.path(), false), None, &paths).unwrap_err();
+        assert!(
+            error.to_string().contains("resolve to the same path"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_further_output_at_the_report_path_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let (input, paths) = plan_paths(dir.path(), &["part.sldprt"]);
+        let report = FileDestination {
+            path: dir.path().join("part.sldprt"),
+            overwrite: false,
+        };
+        let error = check_plan_outputs(
+            &input,
+            &destination(dir.path(), false),
+            Some(&report),
+            &paths,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("command report"), "{error}");
     }
 
     #[test]
@@ -536,9 +835,9 @@ mod tests {
         let path = directory.path().join("part.cadir.json");
         let text = CadIr::empty().to_canonical_json().unwrap();
         std::fs::write(&path, &text).unwrap();
-        let report: DecodeReport = serde_json::from_value(serde_json::json!({
+        let report: DecodeReport = json::from_value(cadmpeg_core::json!({
             "identity": {"kind": "unclassified", "format": "test"},
-            "transfer": {"kind": "full", "geometry_transferred": false},
+            "transfer": {"kind": "design", "geometry_transferred": false},
             "coverage": {},
             "losses": [],
             "notes": [],
@@ -557,7 +856,7 @@ mod tests {
         .unwrap();
 
         let loaded = load_matching_sidecar(&path, text.as_bytes(), 1024 * 1024).unwrap();
-        assert!(matches!(loaded, SidecarLoad::Matching(_)));
+        assert!(matches!(loaded, SidecarLoad::Matching(..)));
 
         std::fs::write(&path, format!("{text}\n")).unwrap();
         let loaded =

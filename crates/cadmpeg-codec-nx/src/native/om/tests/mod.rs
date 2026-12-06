@@ -9,6 +9,7 @@ use crate::test_support::test_prt::prt_with_arrangements;
 use crate::test_support::test_prt::prt_with_indexed_om_section;
 use crate::test_support::test_prt::prt_with_named_payloads;
 use crate::test_support::test_prt::prt_with_size_framed_om_section;
+use cadmpeg_core::serde_erase::json;
 use cadmpeg_test_support::EditableDecodeResult;
 
 #[test]
@@ -19,10 +20,10 @@ fn data_block_reference_wire_preserves_feature_token_and_rejects_mismatch() {
         (0, vec![0x90, 0, 0]),
         (6466, vec![0x90, 0x19, 0x42]),
     ] {
-        let wire = serde_json::json!({"id":"reference", "data_block":"block", "ordinal":0,
+        let wire = cadmpeg_core::json!({"id":"reference", "data_block":"block", "ordinal":0,
             "object_id":value, "raw_object_id":cadmpeg_ir::native::bytes::NativeBytes::from(raw), "source_offset":12});
-        let record: super::DataBlockReference = serde_json::from_value(wire.clone()).unwrap();
-        assert_eq!(serde_json::to_value(record).unwrap(), wire);
+        let record: super::DataBlockReference = json::from_value(wire.clone()).unwrap();
+        assert_eq!(json::to_value(record).unwrap(), wire);
     }
     for (value, raw) in [
         (1, vec![0]),
@@ -31,9 +32,9 @@ fn data_block_reference_wire_preserves_feature_token_and_rejects_mismatch() {
         (0, vec![0x90, 0]),
         (0, vec![0, 0]),
     ] {
-        let wire = serde_json::json!({"id":"reference", "data_block":"block", "ordinal":0,
+        let wire = cadmpeg_core::json!({"id":"reference", "data_block":"block", "ordinal":0,
             "object_id":value, "raw_object_id":cadmpeg_ir::native::bytes::NativeBytes::from(raw), "source_offset":12});
-        assert!(serde_json::from_value::<super::DataBlockReference>(wire)
+        assert!(json::from_value::<super::DataBlockReference>(wire)
             .unwrap_err()
             .to_string()
             .contains("object_id/raw_object_id"));
@@ -346,22 +347,22 @@ fn stable_data_block_identity_excludes_position_and_scopes_role() {
 fn control_form_wire_checks_nonempty_counts_and_derived_length() {
     let json = r#"{"id":"c","data_block":"b","kind":"zero_prefixed","value_count":2,"byte_len":8,"source_offset":0}"#;
     let value: super::DataBlockControlForm = serde_json::from_str(json).unwrap();
-    assert_eq!(serde_json::to_string(&value).unwrap(), json);
+    assert_eq!(json::to_string(&value).unwrap(), json);
     for (field, invalid) in [("value_count", 0), ("byte_len", 0), ("byte_len", 7)] {
         let mut wire: serde_json::Value = serde_json::from_str(json).unwrap();
         wire[field] = invalid.into();
-        assert!(serde_json::from_value::<super::DataBlockControlForm>(wire)
+        assert!(json::from_value::<super::DataBlockControlForm>(wire)
             .unwrap_err()
             .to_string()
             .contains(field));
     }
     let json = r#"{"id":"c","data_block":"b","kind":"product_anchored","value_count":2,"byte_len":1,"source_offset":0}"#;
     let value: super::DataBlockControlForm = serde_json::from_str(json).unwrap();
-    assert_eq!(serde_json::to_string(&value).unwrap(), json);
+    assert_eq!(json::to_string(&value).unwrap(), json);
     for field in ["value_count", "byte_len"] {
         let mut wire: serde_json::Value = serde_json::from_str(json).unwrap();
         wire[field] = 0.into();
-        assert!(serde_json::from_value::<super::DataBlockControlForm>(wire)
+        assert!(json::from_value::<super::DataBlockControlForm>(wire)
             .unwrap_err()
             .to_string()
             .contains(field));
@@ -372,18 +373,18 @@ fn control_form_wire_checks_nonempty_counts_and_derived_length() {
 fn control_leading_value_preserves_wire_and_rejects_width_mismatch() {
     let json = r#"{"id":"c","data_block":"b","kind":"product_anchored","value_count":2,"leading_value_width":2,"leading_value":0,"byte_len":26,"source_offset":0}"#;
     let value: super::DataBlockControlForm = serde_json::from_str(json).unwrap();
-    assert_eq!(serde_json::to_string(&value).unwrap(), json);
+    assert_eq!(json::to_string(&value).unwrap(), json);
     let mut wire: serde_json::Value = serde_json::from_str(json).unwrap();
     wire["leading_value_width"] = 4.into();
     assert!(
-        serde_json::from_value::<super::DataBlockControlForm>(wire.clone())
+        json::from_value::<super::DataBlockControlForm>(wire.clone())
             .unwrap_err()
             .to_string()
             .contains("leading_value_width")
     );
     wire["leading_value_width"] = 2.into();
     wire["leading_value"] = 65536.into();
-    assert!(serde_json::from_value::<super::DataBlockControlForm>(wire)
+    assert!(json::from_value::<super::DataBlockControlForm>(wire)
         .unwrap_err()
         .to_string()
         .contains("leading_value"));
@@ -509,10 +510,6 @@ fn om_numeric_expression_retains_formula_without_literal_value() {
     assert_eq!(expressions[0].name.as_str(), "p9");
     assert_eq!(expressions[0].expression, "p2 * 2 + p7_radius");
     assert_eq!(expressions[0].constant_value(), None);
-    assert_eq!(
-        super::expression_parameter_names(expressions[0].expression).collect::<Vec<_>>(),
-        vec!["p2", "p7_radius"]
-    );
 }
 
 #[test]
@@ -574,18 +571,22 @@ fn decode_retains_typed_nx_numeric_expression() {
     );
     let parameter = result
         .ir()
-        .model
+        .design
         .parameters
         .iter()
-        .find(|parameter| parameter.name == expressions[0].name.as_str())
-        .expect("required invariant");
+        .find(|parameter| {
+            parameter
+                .name
+                .as_ref()
+                .is_some_and(|name| name.as_str() == expressions[0].name.as_str())
+        })
+        .expect("design parameter");
     assert_eq!(
-        parameter.properties.get("declaration"),
-        Some(&declarations[0].id)
-    );
-    assert_eq!(
-        parameter.properties.get("declaration_object_id"),
-        Some(&"258".to_string())
+        parameter
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
+        Some(expressions[0].id.as_str())
     );
     let om_records = result
         .source_fidelity()
@@ -667,7 +668,7 @@ fn decode_retains_typed_nx_numeric_expression() {
     assert_eq!(references.len(), 3);
     assert_eq!(references[0].record, object_records[1].id);
     assert_eq!(references[0].object_id, 0x102);
-    let wire = serde_json::to_value(&references).unwrap();
+    let wire = json::to_value(&references).unwrap();
     assert_eq!(wire[0]["value"], 0x1234_5678);
     assert_eq!(wire[0]["target_record"], serde_json::Value::Null);
     assert_eq!(wire[1]["kind"], "tagged28");
@@ -691,30 +692,28 @@ fn decode_retains_typed_nx_numeric_expression() {
     assert_eq!(handles[0].records, vec![object_records[1].id.clone()]);
     assert_eq!(handles[0].occurrence_count, 1);
     assert!(handles[0].external_records.is_empty());
-    assert_eq!(result.ir().model.features.len(), 1);
-    assert!(matches!(
-        result.ir().model.features[0].evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::TreeNode {
-                role: cadmpeg_ir::features::tree::FeatureTreeNodeRole::Equations,
-                ..
-            }
-        )
-    ));
-    assert_eq!(result.ir().model.features[0].suppressed, Some(false));
-    assert_eq!(result.ir().model.parameters.len(), 1);
-    assert_eq!(result.ir().model.parameters[0].expression, "120");
-    let parameter = &result.ir().model.parameters[0];
-    assert_eq!(parameter.name, expressions[0].name.as_str());
-    assert!(matches!(
-        parameter.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Angle(
-            value
-        )) if value.get() == 120_f64.to_radians()
-    ));
-    assert_eq!(parameter.native_ref.as_ref(), Some(&expressions[0].id));
-    let validation = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model");
+    assert!(result.ir().design.features.is_empty());
+    assert_eq!(result.ir().design.parameters.len(), 1);
+    let parameter = &result.ir().design.parameters[0];
+    assert_eq!(
+        parameter
+            .name
+            .as_ref()
+            .map(cadmpeg_core::text::NonBlankString::as_str),
+        Some(expressions[0].name.as_str())
+    );
+    assert!(
+        matches!(parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if value.get() == 120_f64.to_radians())
+    );
+    assert_eq!(
+        parameter
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
+        Some(expressions[0].id.as_str())
+    );
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 }
 
@@ -922,28 +921,29 @@ fn decode_retains_nx_arrangement_configurations() {
     assert!(configurations[0].is_default);
     assert_eq!(configurations[1].name, "Exploded");
     assert!(!configurations[1].is_default);
-    assert_eq!(result.ir().model.configurations.len(), 2);
-    assert_eq!(result.ir().model.configurations[0].ordinal, 0);
-    assert_eq!(result.ir().model.configurations[0].source_index, Some(0));
+    let arrangements = &result.ir().design.arrangements;
+    assert_eq!(arrangements.len(), 2);
     assert_eq!(
-        result.ir().model.configurations[0].name.as_deref(),
+        arrangements[0]
+            .name
+            .as_ref()
+            .map(cadmpeg_core::text::NonBlankString::as_str),
         Some("Model")
     );
-    assert!(result.ir().model.configurations[0].active);
-    assert!(result.ir().model.configurations[0].bodies.is_none());
-    assert_eq!(result.ir().geometry.bodies.len(), 1);
-    for configuration in &result.ir().model.configurations {
-        assert!(configuration.parameter_values.is_empty());
-        assert!(configuration.parameter_overrides.is_empty());
-        assert!(configuration.feature_states.is_empty());
-    }
-    assert_eq!(result.ir().model.configurations[1].ordinal, 1);
     assert_eq!(
-        result.ir().model.configurations[1].name.as_deref(),
+        arrangements[1]
+            .name
+            .as_ref()
+            .map(cadmpeg_core::text::NonBlankString::as_str),
         Some("Exploded")
     );
-    assert!(!result.ir().model.configurations[1].active);
-    assert!(result.ir().model.configurations[1].bodies.is_none());
+    assert_eq!(result.ir().geometry.bodies.len(), 1);
+    assert!(result.ir().design.scopes[0]
+        .active_arrangements
+        .contains(&arrangements[0].id));
+    assert!(!result.ir().design.scopes[0]
+        .active_arrangements
+        .contains(&arrangements[1].id));
     let uses = result
         .ir()
         .native
@@ -954,10 +954,6 @@ fn decode_retains_nx_arrangement_configurations() {
     assert_eq!(uses.len(), 1);
     assert_eq!(uses[0].configuration, configurations[0].id);
     assert_eq!(uses[0].name, "Model");
-    assert_eq!(
-        result.ir().model.configurations[0].properties["active_attribute_use"],
-        uses[0].id
-    );
     let attributes = result
         .ir()
         .native
@@ -971,8 +967,8 @@ fn decode_retains_nx_arrangement_configurations() {
     let mut duplicate = attributes.clone();
     duplicate.push(attributes[0].clone());
     assert!(super::configuration_attribute_uses(&configurations, &duplicate).is_empty());
-    let validation = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 }
 
@@ -993,10 +989,10 @@ fn nx_neutral_active_configuration_requires_the_exact_attribute_join() {
         assert!(native[0].is_default);
         assert!(result
             .ir()
-            .model
-            .configurations
+            .design
+            .scopes
             .iter()
-            .all(|configuration| !configuration.active && configuration.bodies.is_none()));
+            .all(|scope| scope.active_arrangements.is_empty()));
     }
 }
 mod material_and_external_records;

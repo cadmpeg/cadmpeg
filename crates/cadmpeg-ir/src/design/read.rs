@@ -13,9 +13,7 @@
 
 use std::cell::Cell;
 
-use cadmpeg_core::decode::{
-    LimitScope, ResourceDimension, ResourceFailure, ResourceLimit, ResourceLimits,
-};
+use cadmpeg_core::decode::{LimitScope, ResourceDimension, ResourceLimit, ResourceLimits};
 use cadmpeg_core::CodecError;
 use serde::de::DeserializeOwned;
 
@@ -52,8 +50,8 @@ pub fn from_str<T: DeserializeOwned>(text: &str, limits: &ResourceLimits) -> Res
     })
 }
 
-/// Runs `read` under the nesting ceilings of `limits` and returns its result
-/// with the first ceiling it ran past.
+/// Runs `read` under the state-chain ceiling of `limits` and returns its
+/// result with the refusal of a chain past it.
 pub(crate) fn with_limits<R>(
     limits: &ResourceLimits,
     read: impl FnOnce() -> R,
@@ -87,15 +85,14 @@ pub(super) fn within_state_chain(depth: u64) -> Result<(), String> {
     if depth <= limit {
         return Ok(());
     }
-    let refusal = ResourceLimit {
-        scope: LimitScope::for_dimension(ResourceDimension::RecursionDepth),
-        dimension: ResourceDimension::RecursionDepth,
-        reason: ResourceFailure::BudgetExceeded,
+    let refusal = ResourceLimit::budget_exceeded(
+        ResourceDimension::RecursionDepth,
         limit,
-        used: limit,
-        additional: depth - limit,
-        operation: "CADIR state base chain depth",
-    };
+        limit,
+        depth - limit,
+        "CADIR state base chain depth",
+    )
+    .with_scope(LimitScope::Session);
     session.refusal.get_or_insert(refusal);
     SESSION.set(session);
     Err(format!(

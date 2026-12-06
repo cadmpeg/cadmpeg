@@ -32,7 +32,6 @@ pub(super) fn embedded_image_asset(
     ctx.retain_bytes(u64_from_index(bytes.len()), "retain F3D embedded image")?;
     let data = bytes.to_vec();
     let name = asset_name.to_owned();
-    let native_ref = crate::ids::native_scoped_id(&entry.name, "image", 0);
     Ok(Some(
         Asset::try_new(
             crate::ids::neutral_asset_id(&entry.name),
@@ -42,7 +41,7 @@ pub(super) fn embedded_image_asset(
                 data: cadmpeg_ir::assets::AssetData::new(data)
                     .ok_or_else(|| CodecError::Malformed("asset data must not be empty".into()))?,
             },
-            Some(native_ref),
+            None,
         )
         .map_err(CodecError::Malformed)?,
     ))
@@ -100,12 +99,13 @@ pub(super) fn decode_scoped_images<T>(
 
 #[cfg(test)]
 mod tests {
+    use cadmpeg_core::serde_erase::json;
     use std::io::{Cursor, Write};
 
     use zip::CompressionMethod;
 
-    use crate::test_support::manifest_test::write_synthetic_manifests;
-    use crate::test_support::zip_test::with_scan;
+    use crate::test_support::manifest_fixture::write_synthetic_manifests;
+    use crate::test_support::zip_fixture::with_scan;
 
     #[test]
     fn embedded_image_asset_reads_unique_entry() {
@@ -123,10 +123,7 @@ mod tests {
             let asset = super::embedded_image_asset(&ctx, scan, NAME)
                 .unwrap()
                 .unwrap();
-            assert_eq!(
-                asset.native_ref.as_deref(),
-                Some("f3d:FusionAssetName[Active]/Design1/Images.BlobParts/mark.png:image#0")
-            );
+            assert_eq!(asset.native_ref, None);
             assert_eq!(
                 asset.content,
                 cadmpeg_ir::assets::AssetContent::Embedded {
@@ -181,7 +178,7 @@ mod tests {
         let archive = zip.finish().unwrap().into_inner();
         let stream = crate::ids::native_scope(ENTRY);
         let scope: crate::records::feature::scope::DesignParameterScope =
-            serde_json::from_value(serde_json::json!({
+            json::from_value(cadmpeg_core::json!({
                 "id": format!("{stream}:scope#1"),
                 "byte_offset": 0,
                 "class_tag": "300",

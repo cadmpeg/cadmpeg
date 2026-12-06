@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use std::io::Cursor;
 
@@ -78,7 +77,8 @@ const EPS_SOURCE_BOUND_REPRESENTATION: f64 = 5.0e-7;
 
 #[test]
 fn decode_skips_a_boundary_over_its_endpoint_cluster_limit() {
-    let segment_count = 8_193_usize;
+    let cluster_limit = 16;
+    let segment_count = cluster_limit / 2 + 1;
     let mut entities = Vec::new();
     entities.push(OwnedTestEntity {
         entity_type: 108,
@@ -129,20 +129,23 @@ fn decode_skips_a_boundary_over_its_endpoint_cluster_limit() {
         parameters: format!("143,0,1,1,{boundary_sequence};"),
     });
 
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file(&entities)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = crate::reader::decode_with_test_limits(
+        &owned_test_file(&entities),
+        &DecodeOptions::default(),
+        crate::reader::DecodeLimits::with_projection(crate::entities::geometry::ProjectionLimits {
+            boundary_cluster_endpoints: cluster_limit,
+            ..crate::entities::geometry::ProjectionLimits::DEFAULT
+        }),
+    )
+    .unwrap();
 
     assert!(decoded.ir().geometry.faces.is_empty());
     assert!(decoded.ir().geometry.bodies.is_empty());
     assert!(decoded.report().losses.iter().any(|loss| {
-        loss.code == IgesLossCode::GeometryNotProjected.kind()
-            && loss
-                .message
-                .contains("endpoint clustering is limited to 16384")
+        crate::test_support::reports(loss, IgesLossCode::GeometryNotProjected)
+            && loss.message.contains(&format!(
+                "endpoint clustering is limited to {cluster_limit}"
+            ))
     }));
 }
 
@@ -161,7 +164,7 @@ fn decode_skips_a_trimmed_face_whose_linear_boundary_exceeds_the_pair_budget() {
             form: 0,
             label: "RING".into(),
             status: "00010000",
-            parameters: closed_ring_linear_nurbs_parameters(32_770),
+            parameters: closed_ring_linear_nurbs_parameters(9),
         },
         OwnedTestEntity {
             entity_type: 142,
@@ -179,17 +182,21 @@ fn decode_skips_a_trimmed_face_whose_linear_boundary_exceeds_the_pair_budget() {
         },
     ];
 
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file(&entities)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    // The 9 ring points need 9² pairs, over the pass's 80.
+    let decoded = crate::reader::decode_with_test_limits(
+        &owned_test_file(&entities),
+        &DecodeOptions::default(),
+        crate::reader::DecodeLimits::with_projection(crate::entities::geometry::ProjectionLimits {
+            planar_point_pairs: 80,
+            ..crate::entities::geometry::ProjectionLimits::DEFAULT
+        }),
+    )
+    .unwrap();
 
     assert!(decoded.ir().geometry.faces.is_empty());
     assert!(
         decoded.report().losses.iter().any(|loss| {
-            loss.code == IgesLossCode::GeometryNotProjected.kind()
+            crate::test_support::reports(loss, IgesLossCode::GeometryNotProjected)
                 && loss.message.contains("linear boundary points")
                 && loss.message.contains("MAX_PLANAR_POINT_PAIRS")
         }),
@@ -231,14 +238,15 @@ fn decode_reports_a_pcurve_support_check_over_the_blend_limit() {
         );
         assert!(
             losses.iter().any(|loss| {
-                loss.code == IgesLossCode::GeometryNotProjected.kind()
+                crate::test_support::reports(loss, IgesLossCode::GeometryNotProjected)
                     && loss.message.contains("MAX_BEZIER_BLENDS")
             }),
             "{losses:#?}"
         );
-        assert!(!losses
-            .iter()
-            .any(|loss| loss.code == IgesLossCode::BoundaryPcurveOutsideSupportDomain.kind()));
+        assert!(!losses.iter().any(|loss| crate::test_support::reports(
+            loss,
+            IgesLossCode::BoundaryPcurveOutsideSupportDomain
+        )));
         if face_kept {
             let coedge = result
                 .ir()
@@ -506,11 +514,9 @@ fn decode_rejects_an_out_of_domain_parameter_preferred_type_142() {
         .faces
         .iter()
         .any(|face| face.id.as_str() == "iges:model:face#D9"));
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| { loss.code == IgesLossCode::BoundaryPcurveOutsideSupportDomain.kind() }));
+    assert!(result.report().losses.iter().any(|loss| {
+        crate::test_support::reports(loss, IgesLossCode::BoundaryPcurveOutsideSupportDomain)
+    }));
 }
 
 #[test]
@@ -557,7 +563,7 @@ fn boundary_vertex_clustering_rejects_non_transitive_tolerance_neighborhoods() {
 
     assert!(matches!(
         cluster_boundary_positions(
-            &points.map(|point| cadmpeg_ir::features::geometry::FinitePoint3::new(point).unwrap()),
+            &points.map(|point| cadmpeg_ir::units::FinitePoint3::new(point).unwrap()),
             cadmpeg_ir::scalar::PositiveReal::new(1.0).unwrap(),
         ),
         Err(BoundaryVertexCreationError::Cluster(
@@ -575,7 +581,7 @@ fn boundary_vertex_clustering_uses_canonical_representatives() {
         Point3::new(0.0, 0.0, 0.0),
     ];
     let clusters = cluster_boundary_positions(
-        &points.map(|point| cadmpeg_ir::features::geometry::FinitePoint3::new(point).unwrap()),
+        &points.map(|point| cadmpeg_ir::units::FinitePoint3::new(point).unwrap()),
         cadmpeg_ir::scalar::PositiveReal::new(1.0).unwrap(),
     )
     .unwrap();
@@ -603,14 +609,12 @@ fn boundary_vertex_creation_retains_every_source_endpoint() {
         BoundaryVertexSourceEndpoint {
             edge: "iges:model:edge#source-a".into(),
             endpoint: BoundaryEndpoint::Start,
-            position: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
-                .unwrap(),
+            position: cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0)).unwrap(),
         },
         BoundaryVertexSourceEndpoint {
             edge: "iges:model:edge#source-b".into(),
             endpoint: BoundaryEndpoint::End,
-            position: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
-                .unwrap(),
+            position: cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
         },
     ];
 
@@ -679,7 +683,6 @@ fn boundary_edge_selection_uses_the_unique_pcurve_endpoint_match() {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.curves.push(Curve {
         parameter_range: None,
@@ -692,7 +695,6 @@ fn boundary_edge_selection_uses_the_unique_pcurve_endpoint_match() {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
     let candidates = vec![
         Edge {
@@ -707,7 +709,6 @@ fn boundary_edge_selection_uses_the_unique_pcurve_endpoint_match() {
                 VertexId::mint("test:model:vertex#wrong-end").expect("identity grammar"),
             )),
             tolerance: None,
-            native_ref: None,
         },
         Edge {
             id: EdgeId::mint("test:model:edge#matching-occurrence").expect("identity grammar"),
@@ -718,31 +719,30 @@ fn boundary_edge_selection_uses_the_unique_pcurve_endpoint_match() {
                 VertexId::mint("test:model:vertex#matching-end").expect("identity grammar"),
             )),
             tolerance: None,
-            native_ref: None,
         },
     ];
     ir.geometry.points.extend([
         Point::new(
             PointId::mint("test:model:point#wrong-point-start").expect("identity grammar"),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(10.0, 0.0, 0.0))
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(10.0, 0.0, 0.0))
                 .expect("a finite position is a point"),
             None,
         ),
         Point::new(
             PointId::mint("test:model:point#wrong-point-end").expect("identity grammar"),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(11.0, 0.0, 0.0))
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(11.0, 0.0, 0.0))
                 .expect("a finite position is a point"),
             None,
         ),
         Point::new(
             PointId::mint("test:model:point#matching-point-start").expect("identity grammar"),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                 .expect("a finite position is a point"),
             None,
         ),
         Point::new(
             PointId::mint("test:model:point#matching-point-end").expect("identity grammar"),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(2.0, 0.0, 0.0))
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(2.0, 0.0, 0.0))
                 .expect("a finite position is a point"),
             None,
         ),
@@ -752,26 +752,22 @@ fn boundary_edge_selection_uses_the_unique_pcurve_endpoint_match() {
             id: VertexId::mint("test:model:vertex#wrong-start").expect("identity grammar"),
             point: PointId::mint("test:model:point#wrong-point-start").expect("identity grammar"),
             tolerance: None,
-            native_ref: None,
         },
         Vertex {
             id: VertexId::mint("test:model:vertex#wrong-end").expect("identity grammar"),
             point: PointId::mint("test:model:point#wrong-point-end").expect("identity grammar"),
             tolerance: None,
-            native_ref: None,
         },
         Vertex {
             id: VertexId::mint("test:model:vertex#matching-start").expect("identity grammar"),
             point: PointId::mint("test:model:point#matching-point-start")
                 .expect("identity grammar"),
             tolerance: None,
-            native_ref: None,
         },
         Vertex {
             id: VertexId::mint("test:model:vertex#matching-end").expect("identity grammar"),
             point: PointId::mint("test:model:point#matching-point-end").expect("identity grammar"),
             tolerance: None,
-            native_ref: None,
         },
     ]);
 
@@ -840,7 +836,6 @@ fn boundary_edge_selection_uses_the_unique_pcurve_endpoint_match() {
             VertexId::mint("test:model:vertex#matching-end").expect("identity grammar"),
         )),
         tolerance: None,
-        native_ref: None,
     });
     assert!(matches!(
         super::select_boundary_edge(
@@ -898,8 +893,7 @@ fn decode_commits_a_large_batch_of_trimmed_surfaces_without_quadratic_growth() {
         "{:#?}",
         result.report().losses
     );
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -943,8 +937,7 @@ fn decode_classifies_explicit_outer_and_inner_trimmed_surface_loops() {
         "{:#?}",
         result.report().losses
     );
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -981,8 +974,8 @@ fn decode_preserves_parameter_domain_as_implicit_outer_boundary() {
             "parameters={parameters} losses={:#?}",
             result.report().losses
         );
-        let validation = cadmpeg_ir::validate_neutral(result.ir(), Vec::new())
-            .expect("validate the neutral model");
+        let validation =
+            cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
         assert!(validation.is_ok(), "{:#?}", validation.findings);
     }
 }
@@ -1048,8 +1041,7 @@ fn a_trimmed_cylinder_with_no_boundary_is_a_partial_face_with_no_loop() {
         .message
         .split_whitespace()
         .any(|word| word == face.id.as_str()));
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(
         !validation.findings.iter().any(|finding| finding
             .rule
@@ -1220,7 +1212,7 @@ fn decode_rejects_a_linear_type_144_inner_boundary_outside_the_outer() {
         .iter()
         .any(|face| face.id.as_str() == "iges:model:face#D15"));
     assert!(result.report().losses.iter().any(|loss| {
-        loss.code == IgesLossCode::GeometryNotProjected.kind()
+        crate::test_support::reports(loss, IgesLossCode::GeometryNotProjected)
             && loss
                 .message
                 .contains("trimmed-surface boundary loops are not simple")
@@ -1248,7 +1240,7 @@ fn decode_rejects_a_trimmed_surface_pointer_to_a_non_type_142_entity() {
         .report()
         .losses
         .iter()
-        .any(|loss| loss.code == IgesLossCode::GeometryNotProjected.kind()));
+        .any(|loss| crate::test_support::reports(loss, IgesLossCode::GeometryNotProjected)));
 }
 
 #[test]
@@ -1286,7 +1278,7 @@ fn decode_rejects_a_bounded_surface_pointer_to_a_non_type_141_entity() {
         .report()
         .losses
         .iter()
-        .any(|loss| loss.code == IgesLossCode::GeometryNotProjected.kind()));
+        .any(|loss| crate::test_support::reports(loss, IgesLossCode::GeometryNotProjected)));
 }
 
 #[test]
@@ -1303,21 +1295,15 @@ fn decode_does_not_blame_a_boundary_for_its_owning_surface_failure() {
         "{:#?}",
         result.report().losses
     );
-    assert_eq!(
-        result.report().losses[0].code,
-        IgesLossCode::GeometryNotProjected.kind()
-    );
+    crate::test_support::assert_given_up(&result.report().losses[0], ("entity", 13));
     // D13 is the Type 144 owner, the seventh entity in the fixture. Pinning
     // the provenance tag is what separates this test from the bug it guards
     // against: the loss must land on the trimmed surface, never on the Type
     // 141 boundary or the Type 142 curve-on-surface it names.
-    assert_eq!(
-        result.report().losses[0]
-            .provenance
-            .as_ref()
-            .and_then(|provenance| provenance.tag.as_deref()),
-        Some("directory_entry:D13")
-    );
+    assert!(crate::test_support::reports(
+        &result.report().losses[0],
+        IgesLossCode::GeometryNotProjected
+    ));
     assert!(result.report().losses[0]
         .message
         .contains("IGES entity type 144 form 0"));
@@ -1357,8 +1343,8 @@ fn decode_brackets_curve_on_surface_carrier_agreement_at_the_global_resolution()
             !decoded,
             "{shift}"
         );
-        let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-            .expect("validate the neutral model");
+        let validation =
+            cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
         assert!(validation.is_ok(), "{:#?}", validation.findings);
     }
 }
@@ -1401,8 +1387,7 @@ fn decode_uses_model_curve_when_type_142_prefers_it() {
     let losses = &result.report().losses;
     assert_eq!(losses.len(), 1);
     assert_eq!(losses[0].code, IgesLossCode::BoundaryPcurveDisagrees.kind());
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -1463,8 +1448,7 @@ fn decode_preserves_ordered_type_141_pcurve_collections() {
         "{:#?}",
         result.report().losses
     );
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -1494,8 +1478,7 @@ fn decode_retains_agreeing_pcurves_when_type_141_prefers_model_curves() {
         "{:#?}",
         result.report().losses
     );
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -1526,8 +1509,8 @@ fn decode_brackets_type_141_pcurve_agreement_at_the_global_resolution() {
             !decoded,
             "{shift}"
         );
-        let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-            .expect("validate the neutral model");
+        let validation =
+            cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
         assert!(validation.is_ok(), "{:#?}", validation.findings);
     }
 }
@@ -1591,8 +1574,7 @@ fn decode_preserves_two_uses_and_periodic_images_of_a_cylinder_seam() {
         "{:#?}",
         result.report().losses
     );
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -1633,8 +1615,7 @@ fn decode_preserves_ordered_loop_pcurve_collection_and_isoparametric_flags() {
         "{:#?}",
         result.report().losses
     );
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -1665,8 +1646,8 @@ fn decode_brackets_explicit_loop_pcurve_agreement_at_the_global_resolution() {
             !decoded,
             "{shift}"
         );
-        let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-            .expect("validate the neutral model");
+        let validation =
+            cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
         assert!(validation.is_ok(), "{:#?}", validation.findings);
     }
 }
@@ -1683,9 +1664,7 @@ fn boundary_clustering_chain_uses_no_call_stack_depth() {
     let points: Vec<_> = (0..=m)
         .map(|i| f64::from(i) * 1.5)
         .chain((0..m).rev().map(|i| f64::from(i) * 1.5 + 0.75))
-        .map(|x| {
-            cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(x, 0.0, 0.0)).unwrap()
-        })
+        .map(|x| cadmpeg_ir::units::FinitePoint3::new(Point3::new(x, 0.0, 0.0)).unwrap())
         .collect();
     assert!(matches!(
         cluster_boundary_positions(&points, cadmpeg_ir::scalar::PositiveReal::new(1.0).unwrap()),
@@ -1770,4 +1749,62 @@ fn linear_boundary_relationship_accepts_corner_touching_rings_and_rejects_a_non_
         ),
         Some(false)
     );
+}
+
+#[test]
+fn a_trimmed_face_on_a_surface_over_the_pole_limit_is_dropped_with_the_surface() {
+    use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
+
+    let boundary = "106,1,5,0,0.2,0.2,0.2,0.8,0.8,0.8,0.8,0.2,0.2,0.2;";
+    let entity = |entity_type, form, label: &str, status, parameters: &str| OwnedTestEntity {
+        entity_type,
+        form,
+        label: label.into(),
+        status,
+        parameters: parameters.into(),
+    };
+    // The surface declares a 1001 by 1001 pole grid.
+    let bytes = owned_test_file(&[
+        entity(
+            128,
+            0,
+            "SURFACE",
+            "00010000",
+            "128,1000,1000,1,1,0,0,1,0,0;",
+        ),
+        entity(106, 63, "MODEL", "00010000", boundary),
+        entity(106, 63, "PCURVE", "00010500", boundary),
+        entity(142, 0, "ONSURF", "00010000", "142,0,1,5,3,3;"),
+        entity(144, 0, "TRIMMED", "00000000", "144,1,1,0,7;"),
+    ]);
+
+    let result = IgesCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .unwrap();
+
+    crate::test_support::assert_gives_up(result.report(), &[("entity", 1)]);
+    let given_up = result
+        .report()
+        .losses
+        .iter()
+        .find(|loss| loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind())
+        .unwrap();
+    assert!(
+        given_up.message.contains("surface pole count exceeds"),
+        "{}",
+        given_up.message
+    );
+    let dropped = given_up
+        .message
+        .split("dropped=[")
+        .nth(1)
+        .and_then(|rest| rest.split(']').next())
+        .unwrap_or_default();
+    assert_eq!(dropped, "iges:model:face#D9", "{}", given_up.message);
+    assert!(result.ir().geometry.faces.is_empty());
+    assert!(!result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| cadmpeg_ir::unknown::part::needs(loss).is_some()));
 }

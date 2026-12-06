@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use crate::examples::unit_cube;
 use crate::report::check::Check;
@@ -10,7 +9,7 @@ fn ids_are_globally_unique_across_arenas() {
     let mut ir = unit_cube().expect("valid unit cube fixture");
     ir.geometry.points[0].id =
         crate::ids::PointId::mint(ir.geometry.vertices[0].id.as_str()).unwrap();
-    assert!(validate_neutral(&ir, Vec::new())
+    assert!(validate_neutral(&ir)
         .expect("validate the neutral model")
         .findings
         .iter()
@@ -21,7 +20,7 @@ fn ids_are_globally_unique_across_arenas() {
 fn arena_ids_must_be_sorted() {
     let mut ir = unit_cube().expect("valid unit cube fixture");
     ir.geometry.points.swap(0, 1);
-    assert!(validate_neutral(&ir, Vec::new())
+    assert!(validate_neutral(&ir)
         .expect("validate the neutral model")
         .findings
         .iter()
@@ -52,7 +51,12 @@ fn native_order_groups_preserve_combined_name_and_finding_order() {
     }
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let mut findings = Vec::new();
-    super::check_identity_and_order(&crate::index::ModelIndex::build(&ir), &mut findings).unwrap();
+    super::check_identity_and_order(
+        &crate::index::ModelIndex::build(&ir),
+        &crate::validate::products::decode_set::file_keys(&ir),
+        &mut findings,
+    )
+    .unwrap();
     assert_eq!(
         findings
             .iter()
@@ -88,8 +92,7 @@ fn duplicate_identity_findings_keep_model_then_native_visit_order() {
     ] {
         ir.geometry.points.push(crate::topology::Point::new(
             id.try_into().unwrap(),
-            crate::features::geometry::FinitePoint3::new(crate::math::Point3::new(0.0, 0.0, 0.0))
-                .unwrap(),
+            crate::units::FinitePoint3::new(crate::math::Point3::new(0.0, 0.0, 0.0)).unwrap(),
             None,
         ));
     }
@@ -106,7 +109,12 @@ fn duplicate_identity_findings_keep_model_then_native_visit_order() {
     }
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let mut findings = Vec::new();
-    super::check_identity_and_order(&crate::index::ModelIndex::build(&ir), &mut findings).unwrap();
+    super::check_identity_and_order(
+        &crate::index::ModelIndex::build(&ir),
+        &crate::validate::products::decode_set::file_keys(&ir),
+        &mut findings,
+    )
+    .unwrap();
     assert_eq!(
         findings
             .iter()

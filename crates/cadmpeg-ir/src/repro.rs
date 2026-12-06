@@ -9,6 +9,7 @@ use crate::hash::finite_json::{
 use crate::scalar::FiniteReal;
 use crate::{report::check::Finding, CadIr};
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 #[cfg(feature = "schema")]
@@ -27,7 +28,10 @@ pub mod selection;
 pub type Document = CadIr;
 
 /// Caller context retained without interpretation.
+///
+/// Start with [`CutOptions::default`] and assign the fields to change.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct CutOptions {
     /// Application data for the consented bundle.
     pub context: Map<String, Value>,
@@ -51,6 +55,7 @@ impl Default for CutOptions {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[non_exhaustive]
 pub struct ManifestEntry {
     /// Dotted arena address.
     pub arena: NonBlankString,
@@ -64,6 +69,7 @@ pub struct ManifestEntry {
 
 /// A fragment and its reproduction contract.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct Bundle {
     /// A normal CADIR document with its fragment flag set.
     pub document: Document,
@@ -79,7 +85,7 @@ pub struct Bundle {
     pub incomplete_reason: Option<String>,
 }
 
-/// Reproduction metadata stored in a normal CADIR document.
+/// Reproduction metadata stored beside a CADIR document.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -148,30 +154,35 @@ fn plain_json(value: &AttributeJson) -> Value {
     }
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BundleWire {
+    document: Document,
+    metadata: BundleMetadata,
+}
+
 impl Serialize for Bundle {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut document = self.document.clone();
-        document.repro = Some(Box::new(BundleMetadata {
-            signature: self.signature.clone(),
-            roots: self.roots.clone(),
-            context: typed_json(&Value::Object(self.context.clone())),
-            manifest: self.manifest.clone(),
-            incomplete_reason: self.incomplete_reason.clone().and_then(NonBlankString::new),
-        }));
-        document.serialize(serializer)
+        BundleWire {
+            document: self.document.clone(),
+            metadata: BundleMetadata {
+                signature: self.signature.clone(),
+                roots: self.roots.clone(),
+                context: typed_json(&Value::Object(self.context.clone())),
+                manifest: self.manifest.clone(),
+                incomplete_reason: self.incomplete_reason.clone().and_then(NonBlankString::new),
+            },
+        }
+        .serialize(serializer)
     }
 }
 
 impl<'de> Deserialize<'de> for Bundle {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let mut document = crate::document::CadIr::deserialize(deserializer)?;
+        let BundleWire { document, metadata } = BundleWire::deserialize(deserializer)?;
         if !document.fragment {
             return Err(serde::de::Error::custom("bundle requires fragment=true"));
         }
-        let metadata = document
-            .repro
-            .take()
-            .ok_or_else(|| serde::de::Error::custom("bundle requires repro metadata"))?;
         Ok(Self {
             document,
             signature: metadata.signature,
@@ -364,7 +375,7 @@ pub fn cut_with_native(
     native_text_replacements: &BTreeMap<String, String>,
 ) -> Result<Bundle, CodecError> {
     let projection = project(document, options)?;
-    let mut value: Value = serde_json::from_slice(&projection).map_err(CodecError::malformed)?;
+    let mut value: Value = json::from_slice(&projection).map_err(CodecError::malformed)?;
     let roots: Vec<String> = finding
         .entity
         .iter()
@@ -380,9 +391,6 @@ pub fn cut_with_native(
         ));
     }
     value["fragment"] = Value::Bool(true);
-    if let Some(object) = value.as_object_mut() {
-        object.remove("repro");
-    }
     let signature = Signature::new(finding, finding_codec(document), Stage::Check);
     let (value, roots) = privacy::strip(
         value,
@@ -421,6 +429,7 @@ impl Bundle {
         let mut fragment = Document::empty();
         fragment.fragment = true;
         fragment.tolerances = document.tolerances;
+        fragment.up_axis = document.up_axis;
         fragment.source = document
             .source
             .as_ref()
@@ -450,9 +459,7 @@ impl Bundle {
                         .ok_or_else(|| CodecError::malformed("an arena address is blank"))?,
                     rows: u64_from_index(values.as_array().map_or(0, Vec::len)),
                     serialized_bytes: u64_from_index(
-                        serde_json::to_vec(values)
-                            .map_err(CodecError::malformed)?
-                            .len(),
+                        json::to_vec(values).map_err(CodecError::malformed)?.len(),
                     ),
                 })
             })

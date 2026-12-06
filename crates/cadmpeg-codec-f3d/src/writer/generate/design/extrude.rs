@@ -8,11 +8,11 @@
 use std::collections::HashMap;
 
 use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin};
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::{BodyId, CoedgeId, EdgeId, FaceId};
 use cadmpeg_ir::topology::Sense;
@@ -22,7 +22,7 @@ use super::item::{new_solid, Profiled, Rows};
 use super::parameters::{OwnedParameter, ParameterPlan};
 use super::sketch::{CurveGeometry, PlannedSketch};
 
-use profile::ProfileLoop;
+use profile::{ProfileLoop, ProfileRegion};
 
 pub(super) mod profile;
 
@@ -43,12 +43,21 @@ pub(super) struct ExtrudePlan<'a> {
     /// The loops of the profile region in stored order: the exterior loop
     /// in ring order from the curve of side token `3`, then the holes.
     pub(super) profile: Vec<ProfileLoop>,
+    /// Whether a curve that bounds nothing runs inside the profile region.
+    pub(super) open_curve: bool,
     /// Whether the extrude travels against its sketch's normal: its
     /// `AlongDistance` is negative and its side tokens run against each
     /// loop's ring (f3d.md §3.1, "Side-face walk").
     pub(super) reversed: bool,
     pub(super) along: OwnedParameter,
     pub(super) taper: OwnedParameter,
+    /// The body and faces of its state; `None` for a rolled-back extrude.
+    pub(super) result: Option<ExtrudeResult<'a>>,
+}
+
+/// The result body of an `Extrude` item and its faces.
+#[derive(Debug)]
+pub(super) struct ExtrudeResult<'a> {
     pub(super) body: &'a BodyId,
     pub(super) start_cap: &'a FaceId,
     pub(super) end_cap: &'a FaceId,
@@ -90,7 +99,7 @@ pub(super) fn entries(
 /// The distance of a one-sided blind span, in mm, and its binding.
 enum Amount<'a> {
     Literal(f64),
-    Parameter(&'a cadmpeg_ir::features::ParameterId),
+    Parameter(&'a cadmpeg_ir::design::ids::ParameterId),
 }
 
 /// The rows of `extrude` after the shared rows of `rows`, in order; the
@@ -110,7 +119,7 @@ pub(super) fn plan<'a>(
         planned,
         after,
         preceding,
-        loops,
+        region: ProfileRegion { loops, open_curve },
         linear,
     } = rows.profiled(&extrude.profile)?;
     let reversed = direction(extrude)?;
@@ -126,9 +135,20 @@ pub(super) fn plan<'a>(
         return Err("its extent is not one-sided blind");
     }
     new_solid(&extrude.output)?;
-    let faces = Faces::new(target, body, linear, target.tolerances.angular.get())
-        .matched(planned, &loops, distance, reversed)
-        .ok_or("its faces do not match its profile")?;
+    let result = body
+        .map(|body| {
+            let faces = Faces::new(target, body, linear, target.tolerances.angular.get())
+                .matched(planned, &loops, distance, reversed)
+                .ok_or("its faces do not match its profile")?;
+            Ok::<_, &'static str>(ExtrudeResult {
+                body,
+                start_cap: faces.start_cap,
+                end_cap: faces.end_cap,
+                sides: faces.sides,
+                links: faces.links,
+            })
+        })
+        .transpose()?;
     let taper_ordinal = ordinal
         .checked_add(1)
         .ok_or("its parameters exceed the source ordinals")?;
@@ -177,14 +197,11 @@ pub(super) fn plan<'a>(
         after,
         preceding,
         profile: loops,
+        open_curve,
         reversed,
         along,
         taper,
-        body,
-        start_cap: faces.start_cap,
-        end_cap: faces.end_cap,
-        sides: faces.sides,
-        links: faces.links,
+        result,
     })
 }
 
@@ -204,6 +221,7 @@ fn direction(extrude: &Extrude) -> Result<bool, &'static str> {
     let established = matches!(extrude.origin, None | Some(ExtrudeOrigin::ProfilePlane))
         && extrude.loops.is_none()
         && extrude.draft.is_none()
+        && extrude.native_options.is_empty()
         && extrude.fit.is_none()
         && extrude.outside.is_none()
         && extrude.sheet_cut.is_none();
@@ -574,11 +592,15 @@ pub(super) fn stamp(
     use crate::records::sketch_links::{SketchCurveLink, SketchLinkSense};
     use cadmpeg_core::CodecError;
     use cadmpeg_ir::attributes::AttributeTarget;
-    let faces = [(START_TOKEN, plan.start_cap), (END_TOKEN, plan.end_cap)]
+    let result = plan
+        .result
+        .as_ref()
+        .ok_or_else(|| CodecError::Malformed("a rolled-back Extrude has no result".into()))?;
+    let faces = [(START_TOKEN, result.start_cap), (END_TOKEN, result.end_cap)]
         .into_iter()
-        .chain((FIRST_SIDE_TOKEN..).zip(plan.sides.iter().copied()));
-    name_result("extrude", plan.preceding, plan.body, faces, native)?;
-    for ((profile_loop, at), coedges) in plan.entries().zip(&plan.links) {
+        .chain((FIRST_SIDE_TOKEN..).zip(result.sides.iter().copied()));
+    name_result("extrude", plan.preceding, result.body, faces, native)?;
+    for ((profile_loop, at), coedges) in plan.entries().zip(&result.links) {
         let entry = profile_loop.entries[at];
         let sense = if profile_loop.exterior {
             Some(
@@ -625,7 +647,7 @@ pub(super) fn name_result<'f>(
     let reference = i64::try_from(identity)
         .map_err(|_| CodecError::malformed(format_args!("{family} identity")))?;
     native.persistent_design_links.push(PersistentDesignLink {
-        id: format!("f3d:generated:{family}-body#0"),
+        id: format!("f3d:generated:{family}-body#{identity}"),
         target: AttributeTarget::Body(body.clone()),
         design_id: DesignPersistentIdText::try_from(identity.to_string())
             .map_err(CodecError::Malformed)?,
@@ -637,7 +659,7 @@ pub(super) fn name_result<'f>(
         native
             .persistent_subentity_tags
             .push(PersistentSubentityTag {
-                id: format!("f3d:generated:{family}-face#{token}"),
+                id: format!("f3d:generated:{family}-face#{identity}.{token}"),
                 target: AttributeTarget::Face(face.clone()),
                 selector: i64::try_from(text.len())
                     .map_err(|_| CodecError::NotImplemented("face token".into()))?,

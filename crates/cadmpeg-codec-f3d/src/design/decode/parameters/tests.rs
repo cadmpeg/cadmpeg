@@ -6,6 +6,7 @@
     clippy::uninlined_format_args
 )]
 
+use cadmpeg_core::serde_erase::json;
 use std::io::{Cursor, Write};
 
 use zip::CompressionMethod;
@@ -21,9 +22,10 @@ use crate::records::{
     recipes::{ConstructionRecipe, ConstructionRecipeKind},
 };
 use crate::test_support::lp_utf16;
-use crate::test_support::manifest_test::write_synthetic_manifests;
-use crate::test_support::zip_test::with_scan;
+use crate::test_support::manifest_fixture::write_synthetic_manifests;
+use crate::test_support::zip_fixture::with_scan;
 
+mod class_287_form;
 mod comment_field;
 mod compact_null_owner;
 mod expression_flags;
@@ -730,8 +732,8 @@ fn legacy_parameter_owner_68_uses_parameter_scalar_and_zero_scope() {
     assert_eq!(parsed.scope_record_index(), 0);
     assert_eq!(parsed.local_ordinal(), 0);
     assert_eq!(
-        serde_json::from_value::<crate::records::parameters::DesignParameterOwnerWire>(
-            serde_json::to_value(&parsed).unwrap()
+        json::from_value::<crate::records::parameters::DesignParameterOwnerWire>(
+            json::to_value(&parsed).unwrap()
         )
         .unwrap()
         .owned_ordinal,
@@ -798,10 +800,8 @@ fn legacy_parameter_owner_68_requires_its_admitted_class_and_shape() {
     assert!(
         super::parse_admitted_legacy_parameter_owner_68(&malformed, evaluated, 0, true).is_none()
     );
-    let wire = serde_json::to_value(&typed).unwrap();
-    assert!(
-        serde_json::from_value::<crate::records::parameters::DesignParameterOwner>(wire).is_ok()
-    );
+    let wire = json::to_value(&typed).unwrap();
+    assert!(json::from_value::<crate::records::parameters::DesignParameterOwner>(wire).is_ok());
 }
 
 #[test]
@@ -861,8 +861,8 @@ fn legacy_parameter_owner_88_repeats_a_nonzero_scope_without_a_scalar_lane() {
     assert_eq!(parsed.scope_record_index(), 77);
     assert_eq!(parsed.local_ordinal(), 0);
     assert_eq!(
-        serde_json::from_value::<crate::records::parameters::DesignParameterOwnerWire>(
-            serde_json::to_value(&parsed).unwrap()
+        json::from_value::<crate::records::parameters::DesignParameterOwnerWire>(
+            json::to_value(&parsed).unwrap()
         )
         .unwrap()
         .owned_ordinal,
@@ -1318,15 +1318,23 @@ fn parameter_owner_uses_the_paired_same_index_header_as_its_boundary() {
     })
     .expect("a supported owner after an unsupported owner still decodes");
     assert_eq!(decoded.unparsed, [native_parameters[0].id.clone()]);
-    let projected = super::parameters_for_projection(&native_parameters, &decoded.unparsed);
-    assert_eq!(native_parameters.len(), 2);
-    assert_eq!(projected.len(), 1);
-    assert_eq!(projected[0].record_index, 55);
-    assert_eq!(projected[0].id, native_parameters[1].id);
-    assert!(matches!(
-        super::parameters_for_projection(&native_parameters, &[]),
-        std::borrow::Cow::Borrowed(_)
-    ));
+    let stated = crate::design::parameters::read(
+        &crate::design::parameters::Inputs {
+            parameters: &native_parameters,
+            owners: &decoded.owners,
+            ..Default::default()
+        },
+        &mut Vec::new(),
+    )
+    .unwrap();
+    assert!(stated.iter().any(|parameter| {
+        parameter.record == native_parameters[0].id
+            && native_parameters[0].owner_record_index()
+                == match parameter.owner {
+                    crate::design::parameters::Owner::Unresolved(record) => Some(record),
+                    _ => None,
+                }
+    }));
     assert_eq!(decoded.owners.len(), 1);
     assert_eq!(decoded.owners[0].record_index(), 54);
     assert_eq!(decoded.owners[0].parameter_record_index(), 55);
@@ -1877,7 +1885,7 @@ fn wide_owned_parameter_accepts_eleven_zero_bytes_after_expression() {
     assert_eq!(parameter.owner_record_index(), Some(1));
     assert_eq!(parameter.expression(), "5 mm");
     assert_eq!(parameter.source_kind(), "AlongDistance");
-    let wire = serde_json::to_value(&parameter).unwrap();
+    let wire = json::to_value(&parameter).unwrap();
     assert_eq!(wire["source_kind_offset"], 77);
     assert_eq!(parameter.name(), "d1");
     assert_eq!(parameter.evaluated_value().get(), 1.0);

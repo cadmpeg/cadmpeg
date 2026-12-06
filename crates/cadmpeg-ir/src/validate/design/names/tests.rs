@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The order rule of names on the current geometry (part 10, Names).
 
+use cadmpeg_core::serde_erase::json;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::design::container::{Container, OrderedKind, Rollback};
@@ -55,8 +56,10 @@ fn named_by_prototype(instance: bool) -> CadIr {
         occurrences: BTreeMap::new(),
         current: Vec::new(),
         unproduced: BTreeSet::default(),
+        unstated: None,
     });
     ir.design.containers.push(Container::Ordered {
+        name: None,
         id: id("container", "child-timeline"),
         kind: OrderedKind::Timeline,
         members: vec![Member::Feature(feature("proto"))],
@@ -67,7 +70,7 @@ fn named_by_prototype(instance: bool) -> CadIr {
     ir.design
         .features
         .push(unresolved("proto", OperationFamily::Extrude));
-    let name: TopoName = serde_json::from_value(serde_json::json!({
+    let name: TopoName = json::from_value(cadmpeg_core::json!({
         "kind": "generated",
         "value": {"kind": "face", "feature": feature("proto")},
     }))

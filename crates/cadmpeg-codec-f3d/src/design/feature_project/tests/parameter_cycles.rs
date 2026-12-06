@@ -5,7 +5,7 @@ use std::io::{Cursor, Write};
 
 use crate::loss::F3dLossCode;
 use crate::test_support::lp_utf16;
-use crate::test_support::manifest_test::write_synthetic_manifests;
+use crate::test_support::manifest_fixture::write_synthetic_manifests;
 use crate::F3dCodec;
 
 fn decode_parameters(records: &[(u32, &str, &str)]) -> DecodeResult {
@@ -44,12 +44,37 @@ fn decode_parameters(records: &[(u32, &str, &str)]) -> DecodeResult {
     let decoded = F3dCodec
         .decode(&mut Cursor::new(archive), &DecodeOptions::default())
         .unwrap();
-    assert_eq!(decoded.ir().model.parameters.len(), records.len());
+    assert_eq!(
+        crate::test_support::native_fixture::f3d_native(decoded.ir())
+            .design_parameters
+            .len(),
+        records.len()
+    );
     decoded
 }
 
-fn dependencies(decoded: &DecodeResult) -> std::collections::BTreeMap<&str, Vec<&str>> {
-    let parameters = &decoded.ir().model.parameters;
+fn parameters(decoded: &DecodeResult) -> Vec<crate::design::parameters::Parameter> {
+    let native = crate::test_support::native_fixture::f3d_native(decoded.ir());
+    crate::design::parameters::read(
+        &crate::design::parameters::Inputs {
+            parameters: &native.design_parameters,
+            owners: &native.design_parameter_owners,
+            scopes: &native.design_parameter_scopes,
+            ordinals: crate::design::features::ordinals(
+                &native.design_parameter_scopes,
+                &native.design_feature_timelines,
+            ),
+            annotation_frames: &native.design_dimension_annotation_frames,
+            presentation_frames: &native.design_dimension_presentation_frames,
+        },
+        &mut Vec::new(),
+    )
+    .expect("source parameters read")
+}
+
+fn dependencies(
+    parameters: &[crate::design::parameters::Parameter],
+) -> std::collections::BTreeMap<&str, Vec<&str>> {
     parameters
         .iter()
         .map(|parameter| {
@@ -77,24 +102,20 @@ fn parameter_cycle_preserves_an_acyclic_dependency_into_the_cycle() {
     let records = [(0, "C", "A"), (1, "A", "B"), (2, "B", "A")];
     for order in [[0, 1, 2], [2, 1, 0], [1, 2, 0]] {
         let decoded = decode_parameters(&order.map(|index| records[index]));
+        let parameters = parameters(&decoded);
         assert_eq!(
-            dependencies(&decoded),
+            dependencies(&parameters),
             std::collections::BTreeMap::from([("A", vec![]), ("B", vec!["A"]), ("C", vec!["A"])])
         );
-        let parameters = &decoded.ir().model.parameters;
         let ordinal = |name| parameters.iter().find(|p| p.name == name).unwrap().ordinal;
         assert!(ordinal("A") < ordinal("C"));
         assert!(ordinal("A") < ordinal("B"));
-        let loss = decoded
-            .report()
-            .losses
-            .iter()
-            .find(|loss| loss.code == F3dLossCode::ParameterExpressionUnbound.kind())
-            .unwrap();
-        assert!(loss
-            .message
-            .starts_with("1 decoded parameter expression symbol(s)"));
-        let native = crate::test_support::native_test::f3d_native(decoded.ir());
+        assert!(decoded.ir().design.parameters.is_empty());
+        assert!(decoded.report().losses.iter().any(|loss| {
+            loss.code == F3dLossCode::ParameterUnprojected.kind()
+                && loss.message.starts_with("3 decoded Design parameter(s)")
+        }));
+        let native = crate::test_support::native_fixture::f3d_native(decoded.ir());
         assert_eq!(native.design_parameters.len(), 3);
         assert!(native
             .design_parameters
@@ -111,8 +132,9 @@ fn parameter_cycle_preserves_dependencies_between_distinct_cycles() {
         (2, "C", "D"),
         (3, "D", "C"),
     ]);
+    let parameters = parameters(&decoded);
     assert_eq!(
-        dependencies(&decoded),
+        dependencies(&parameters),
         std::collections::BTreeMap::from([
             ("A", vec!["D"]),
             ("B", vec!["A"]),
@@ -120,7 +142,6 @@ fn parameter_cycle_preserves_dependencies_between_distinct_cycles() {
             ("D", vec!["C"]),
         ])
     );
-    let parameters = &decoded.ir().model.parameters;
     let ordinal = |name| parameters.iter().find(|p| p.name == name).unwrap().ordinal;
     assert!(ordinal("C") < ordinal("D"));
     assert!(ordinal("D") < ordinal("A"));
@@ -130,7 +151,8 @@ fn parameter_cycle_preserves_dependencies_between_distinct_cycles() {
 #[test]
 fn parameter_cycle_ordering_resumes_before_breaking_another_cycle() {
     let decoded = decode_parameters(&[(0, "A", "D"), (1, "B", "C"), (2, "C", "B"), (3, "D", "A")]);
-    let mut ordered = decoded.ir().model.parameters.iter().collect::<Vec<_>>();
+    let parameters = parameters(&decoded);
+    let mut ordered = parameters.iter().collect::<Vec<_>>();
     ordered.sort_by_key(|parameter| parameter.ordinal);
     assert_eq!(
         ordered
@@ -166,7 +188,7 @@ fn decode_chain(chain: &[(u32, String, String)]) -> DecodeResult {
 #[test]
 fn parameter_ordering_within_its_cap_orders_a_reversed_chain() {
     let decoded = decode_chain(&reversed_chain(10));
-    let parameters = &decoded.ir().model.parameters;
+    let parameters = parameters(&decoded);
     let by_name = |name: String| parameters.iter().find(|p| p.name == name).unwrap();
     for index in 1..10 {
         let parameter = by_name(format!("P{index}"));
@@ -187,7 +209,7 @@ fn parameter_ordering_past_its_cap_keeps_source_ordinals_and_reports_dropped_edg
     // each: about 3000^2 work units, past the per-scope cap.
     let chain = reversed_chain(3000);
     let decoded = decode_chain(&chain);
-    let parameters = &decoded.ir().model.parameters;
+    let parameters = parameters(&decoded);
     assert!(parameters
         .iter()
         .all(|parameter| parameter.dependencies.is_empty()));
@@ -198,15 +220,11 @@ fn parameter_ordering_past_its_cap_keeps_source_ordinals_and_reports_dropped_edg
             .unwrap();
         assert_eq!(parameter.ordinal, *ordinal);
     }
-    let loss = decoded
-        .report()
-        .losses
-        .iter()
-        .find(|loss| loss.code == F3dLossCode::ParameterExpressionUnbound.kind())
-        .unwrap();
-    assert!(loss
-        .message
-        .starts_with("2999 decoded parameter expression symbol(s)"));
+    assert!(decoded.ir().design.parameters.is_empty());
+    assert!(decoded.report().losses.iter().any(|loss| {
+        loss.code == F3dLossCode::ParameterUnprojected.kind()
+            && loss.message.starts_with("3000 decoded Design parameter(s)")
+    }));
     let skip = decoded
         .report()
         .losses

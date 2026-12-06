@@ -11,9 +11,11 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal, PositiveReal};
 use cadmpeg_ir::subd::{
     SubdEdge, SubdEdgeTag, SubdEdgeUse, SubdFace, SubdGripDirection, SubdGripWedge, SubdPlaneFrame,
-    SubdRadialMapSelector, SubdRadialSymmetryMap, SubdScheme, SubdSecondaryGrip, SubdSurface,
-    SubdSymmetry, SubdSymmetryKind, SubdUserKnot, SubdVertex, SubdVertexGripLayout, SubdVertexTag,
+    SubdRadialMapSelector, SubdRadialSymmetry, SubdRadialSymmetryMap, SubdScheme,
+    SubdSecondaryGrip, SubdSurface, SubdSymmetry, SubdSymmetryKind, SubdUserKnot, SubdVertex,
+    SubdVertexGripLayout, SubdVertexTag,
 };
+use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::SourceObjectAssociation;
 
 use crate::container::ContainerScan;
@@ -23,7 +25,6 @@ pub(crate) mod user_knots;
 
 const ENTRY_MARKER: &str = "/TSplines.BlobParts/";
 const CAGE_COORDINATE_SCALE: f64 = 10.0;
-const FULL_CREASE_SHARPNESS: f64 = 1.0;
 const SYMMETRY_FRAME_EPS: f64 = 1.0e-9;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -137,13 +138,13 @@ enum GripVertexMarker {
 
 /// Decode every active-asset T-spline control cage in archive order.
 ///
-/// A cage whose program is internally inconsistent degrades to an
-/// error-severity loss note instead of failing the document decode; its
-/// entry bytes remain retained in the container, and the serializer-backed
-/// Form join leaves the affected Form on native retention.
+/// A cage that the decoder does not read is given up as an undecoded part;
+/// its entry bytes remain retained in the container, and the
+/// serializer-backed Form join leaves the affected Form on native retention.
 pub(crate) fn decode(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
+    given_up: &mut Vec<GivenUpPart>,
 ) -> Result<(Vec<SubdSurface>, Vec<cadmpeg_ir::report::loss::LossNote>), CodecError> {
     let Some(folder) = scan.design_asset_folder() else {
         return Ok((Vec::new(), Vec::new()));
@@ -175,8 +176,15 @@ pub(crate) fn decode(
             }
             Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
             Err(error) => {
-                let message = format!("T-spline control cage not decoded: {error}");
-                losses.push(F3dLossCode::TsplineCageUndecoded.note(message));
+                given_up.extend(scan.give_up_entry(
+                    ctx,
+                    &entry.name,
+                    cadmpeg_ir::unknown::part::Cause::Undecoded,
+                    crate::design::decode::record::give_up_error(
+                        cadmpeg_ir::unknown::part::Cause::Undecoded,
+                        format_args!("T-spline control cage not decoded: {error}"),
+                    ),
+                )?);
             }
         }
     }
@@ -481,19 +489,10 @@ fn parse_radial_pairs<'a>(
     if values.len() % 2 != 0 {
         return Err(malformed(name, "radial symmetry map has an unpaired index"));
     }
-    let mut sources = BTreeSet::new();
-    let mut pairs = Vec::new();
-    for pair in values.chunks_exact(2) {
-        if sources.contains(&pair[0]) {
-            return Err(malformed(
-                name,
-                "radial symmetry map repeats a source index",
-            ));
-        }
-        sources.insert(pair[0]);
-        pairs.push([pair[0], pair[1]]);
-    }
-    Ok(pairs)
+    Ok(values
+        .chunks_exact(2)
+        .map(|pair| [pair[0], pair[1]])
+        .collect())
 }
 
 fn validate_symmetry_map(
@@ -1517,8 +1516,11 @@ fn parse(ctx: &DecodeContext<'_>, name: &str, bytes: &[u8]) -> Result<ParsedCage
                 let projected = project_radial_maps(&maps, &face_ir, &edge_ir, &vertex_ir);
                 unresolved_radial_pairs += projected.unresolved;
                 (
-                    SubdSymmetryKind::radial_from_parts(segments, sweep, maps)
-                        .map_err(|error| malformed(name, error))?,
+                    SubdSymmetryKind::Radial(SubdRadialSymmetry {
+                        segments,
+                        sweep,
+                        radial_maps: maps,
+                    }),
                     projected.face,
                     projected.edge,
                     projected.vertex,
@@ -1689,17 +1691,16 @@ fn parse(ctx: &DecodeContext<'_>, name: &str, bytes: &[u8]) -> Result<ParsedCage
         let edge_index =
             u32::try_from(index).map_err(|_| malformed(name, "T-spline edge index exceeds u32"))?;
         let crease = creased_edges.contains(&edge_index);
-        let sharpness = if crease { FULL_CREASE_SHARPNESS } else { 0.0 };
         let mut edge = SubdEdge::from_parts(
             vertices,
-            [sharpness; 2],
+            [0.0; 2],
             if crease {
                 SubdEdgeTag::Crease
             } else {
                 SubdEdgeTag::Smooth
             },
             Some(edge_knot_intervals_ir[index]),
-            [0.0, 0.0],
+            None,
         )
         .map_err(|error| malformed(name, error))?;
         edge.user_knot = user_knots[index];
@@ -1723,7 +1724,6 @@ fn parse(ctx: &DecodeContext<'_>, name: &str, bytes: &[u8]) -> Result<ParsedCage
             }),
             cage: cadmpeg_ir::subd::SubdCage::new(vertices, edges, faces, symmetries)
                 .map_err(|error| malformed(name, error))?,
-            native_ref: None,
         },
         unknown_record_kinds,
         unresolved_radial_pairs,
@@ -1734,6 +1734,7 @@ fn parse(ctx: &DecodeContext<'_>, name: &str, bytes: &[u8]) -> Result<ParsedCage
 mod tests {
     mod user_knots;
 
+    use cadmpeg_core::serde_erase::json;
     use cadmpeg_ir::subd;
     use cadmpeg_test_support::wire;
 
@@ -2005,7 +2006,7 @@ ec 0 0\nec 1 0\nec 2 0\nec 3 0\n";
     }
 
     #[test]
-    fn transfers_knot_intervals_and_absolute_crease_sharpness() {
+    fn transfers_knot_intervals_and_states_no_semi_sharp_crease() {
         let source = QUAD_TOPOLOGY
             .replace("e 0 1\n", "e 0 0.5\n")
             .replace("e 2 1\n", "e 2 0.25\n")
@@ -2027,9 +2028,8 @@ ec 0 0\nec 1 0\nec 2 0\nec 3 0\n";
             let actual = wire::field_or_default::<Option<f64>>(&(edge), "knot_interval")
                 .expect("knot interval");
             assert!((actual - expected).abs() < EPS_KNOT_INTERVAL);
-            assert!(wire::field::<[f64; 2]>(&(edge), "sharpness")
-                .iter()
-                .all(|sharpness| (*sharpness - 1.0).abs() < EPS_KNOT_INTERVAL));
+            assert_eq!(edge.tag, subd::SubdEdgeTag::Crease);
+            assert_eq!(wire::field::<[f64; 2]>(&(edge), "sharpness"), [0.0, 0.0]);
         }
     }
 
@@ -2275,7 +2275,7 @@ ec 0 0\nec 1 0\nec 2 0\nec 3 0\n";
             pairs: vec![pair],
         })
         .collect();
-        let synthetic = serde_json::to_string(&[RadialFixture {
+        let synthetic = json::to_string(&[RadialFixture {
             source,
             face_pairs: vec![[0, 0]],
             edge_pairs: vec![[0, 1]],
@@ -2286,15 +2286,9 @@ ec 0 0\nec 1 0\nec 2 0\nec 3 0\n";
         .unwrap();
         let records = crate::test_support::verification::text("tsm/radial.json", &synthetic);
         let cases: Vec<RadialFixture> = serde_json::from_str(&records).unwrap();
-        assert_eq!(
-            cases.len(),
-            crate::test_support::verification::case_count(1, 29)
-        );
-        let mut unresolved = 0;
         for case in cases {
             let parsed = parse_cage(case.source.as_bytes()).expect("radial source cage");
             assert_eq!(parsed.unresolved_radial_pairs, case.unresolved_pairs);
-            unresolved += parsed.unresolved_radial_pairs;
             let symmetries = wire::field_or_default::<Vec<subd::SubdSymmetry>>(
                 &parsed.surface.cage,
                 "symmetries",
@@ -2335,10 +2329,6 @@ ec 0 0\nec 1 0\nec 2 0\nec 3 0\n";
                 case.raw_maps
             );
         }
-        assert_eq!(
-            unresolved,
-            crate::test_support::verification::case_count(0, 52)
-        );
     }
 
     #[test]

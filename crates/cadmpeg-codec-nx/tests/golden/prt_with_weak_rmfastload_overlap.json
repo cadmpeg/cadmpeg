@@ -3592,7 +3592,6 @@
         "physics_scenes": [],
         "pmi": [],
         "point_clouds": [],
-        "presentation_documents": [],
         "presentation_layers": [],
         "product_definitions": [
           {
@@ -3605,7 +3604,6 @@
             "instance_bodies": [],
             "kind": "part",
             "occurrences": [],
-            "representations": [],
             "storage": {
               "document": {},
               "kind": "file"
@@ -3613,10 +3611,8 @@
           }
         ],
         "rigid_bodies": [],
-        "semantic_annotations": [],
         "solver_settings": [],
-        "tessellations": [],
-        "view_presentations": []
+        "tessellations": []
       },
       "native": {
         "nx": {
@@ -4263,7 +4259,7 @@
       "scope": {
         "design": true,
         "model": true,
-        "process": true
+        "process": false
       },
       "source": {
         "attributes": {},
@@ -4307,8 +4303,8 @@
         }
       },
       "tolerances": {
-        "angular": 1e-10,
-        "linear": 1e-6
+        "angular": 1e-11,
+        "linear": 0.00001
       },
       "units": {
         "angle": "radian",
@@ -4388,8 +4384,7 @@
             "value": {
               "code": "source.kernel-dialect-unverified",
               "kind": "source_dialect_unverified",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "The Parasolid stream at stream@121 declares schema \"SCH_TEST_1_9999\", which has no declared grammar. It was admitted as the `parasolid:unknown` residual layer without substituting another schema grammar; bounded structural recovery retains the source stream.",
@@ -4401,8 +4396,7 @@
             "value": {
               "code": "source.kernel-dialect-unverified",
               "kind": "source_dialect_unverified",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "The Parasolid stream at stream@1657 declares schema \"SCH_TEST_1_9999\", which has no declared grammar. It was admitted as the `parasolid:unknown` residual layer without substituting another schema grammar; bounded structural recovery retains the source stream.",
@@ -4414,8 +4408,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#0 FACE 300 states no loop on a plane, which no face covers whole: face nx:s0:face#300 is stated partial",
@@ -4427,8 +4420,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#0 FACE 301 states no loop on a plane, which no face covers whole: face nx:s0:face#301 is stated partial",
@@ -4440,8 +4432,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#0 FACE 302 states no loop on a plane, which no face covers whole: face nx:s0:face#302 is stated partial",
@@ -4453,8 +4444,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#0 FACE 303 states no loop on a plane, which no face covers whole: face nx:s0:face#303 is stated partial",
@@ -4466,8 +4456,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#0 FACE 304 states no loop on a plane, which no face covers whole: face nx:s0:face#304 is stated partial",
@@ -4479,8 +4468,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#0 FACE 305 states no loop on a plane, which no face covers whole: face nx:s0:face#305 is stated partial",
@@ -4492,8 +4480,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#0 FACE 306 states no loop on a plane, which no face covers whole: face nx:s0:face#306 is stated partial",
@@ -4505,8 +4492,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#0 FACE 307 states no loop on a plane, which no face covers whole: face nx:s0:face#307 is stated partial",
@@ -4518,8 +4504,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#0 FACE 308 states no loop on a plane, which no face covers whole: face nx:s0:face#308 is stated partial",
@@ -4531,8 +4516,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#0 FACE 309 states no loop on a plane, which no face covers whole: face nx:s0:face#309 is stated partial",
@@ -4544,8 +4528,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#0 FACE 310 states no loop on a plane, which no face covers whole: face nx:s0:face#310 is stated partial",
@@ -4557,8 +4540,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#0 FACE 311 states no loop on a plane, which no face covers whole: face nx:s0:face#311 is stated partial",
@@ -4570,8 +4552,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#0 FACE 312 states no loop on a plane, which no face covers whole: face nx:s0:face#312 is stated partial",
@@ -4583,8 +4564,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#0 FACE 313 states no loop on a plane, which no face covers whole: face nx:s0:face#313 is stated partial",
@@ -4596,8 +4576,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#0 FACE 314 states no loop on a plane, which no face covers whole: face nx:s0:face#314 is stated partial",
@@ -4609,8 +4588,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#0 FACE 315 states no loop on a plane, which no face covers whole: face nx:s0:face#315 is stated partial",
@@ -4622,8 +4600,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#0 FACE 316 states no loop on a plane, which no face covers whole: face nx:s0:face#316 is stated partial",
@@ -4635,8 +4612,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#0 FACE 317 states no loop on a plane, which no face covers whole: face nx:s0:face#317 is stated partial",
@@ -4648,8 +4624,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#0 FACE 318 states no loop on a plane, which no face covers whole: face nx:s0:face#318 is stated partial",
@@ -4661,8 +4636,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#0 FACE 319 states no loop on a plane, which no face covers whole: face nx:s0:face#319 is stated partial",
@@ -4674,8 +4648,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#0 FACE 320 states no loop on a plane, which no face covers whole: face nx:s0:face#320 is stated partial",
@@ -4687,8 +4660,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#0 FACE 321 states no loop on a plane, which no face covers whole: face nx:s0:face#321 is stated partial",
@@ -4700,8 +4672,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#0 FACE 322 states no loop on a plane, which no face covers whole: face nx:s0:face#322 is stated partial",
@@ -4713,8 +4684,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#0 FACE 323 states no loop on a plane, which no face covers whole: face nx:s0:face#323 is stated partial",
@@ -4726,8 +4696,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#0 FACE 324 states no loop on a plane, which no face covers whole: face nx:s0:face#324 is stated partial",
@@ -4739,8 +4708,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#0 FACE 325 states no loop on a plane, which no face covers whole: face nx:s0:face#325 is stated partial",
@@ -4752,8 +4720,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#0 FACE 326 states no loop on a plane, which no face covers whole: face nx:s0:face#326 is stated partial",
@@ -4765,8 +4732,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#0 FACE 327 states no loop on a plane, which no face covers whole: face nx:s0:face#327 is stated partial",
@@ -4778,8 +4744,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#0 FACE 328 states no loop on a plane, which no face covers whole: face nx:s0:face#328 is stated partial",
@@ -4791,8 +4756,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#0 FACE 329 states no loop on a plane, which no face covers whole: face nx:s0:face#329 is stated partial",
@@ -4804,8 +4768,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#0 FACE 330 states no loop on a plane, which no face covers whole: face nx:s0:face#330 is stated partial",
@@ -4817,8 +4780,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#0 FACE 331 states no loop on a plane, which no face covers whole: face nx:s0:face#331 is stated partial",
@@ -4830,8 +4792,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#0 FACE 332 states no loop on a plane, which no face covers whole: face nx:s0:face#332 is stated partial",
@@ -4843,8 +4804,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#0 FACE 333 states no loop on a plane, which no face covers whole: face nx:s0:face#333 is stated partial",
@@ -4856,8 +4816,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#0 FACE 334 states no loop on a plane, which no face covers whole: face nx:s0:face#334 is stated partial",
@@ -4869,8 +4828,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#0 FACE 335 states no loop on a plane, which no face covers whole: face nx:s0:face#335 is stated partial",
@@ -4882,8 +4840,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#0 FACE 336 states no loop on a plane, which no face covers whole: face nx:s0:face#336 is stated partial",
@@ -4895,8 +4852,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#0 FACE 337 states no loop on a plane, which no face covers whole: face nx:s0:face#337 is stated partial",
@@ -4908,8 +4864,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#0 FACE 338 states no loop on a plane, which no face covers whole: face nx:s0:face#338 is stated partial",
@@ -4921,8 +4876,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#0 FACE 339 states no loop on a plane, which no face covers whole: face nx:s0:face#339 is stated partial",
@@ -4934,8 +4888,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#0 FACE 340 states no loop on a plane, which no face covers whole: face nx:s0:face#340 is stated partial",
@@ -4947,8 +4900,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#0 FACE 341 states no loop on a plane, which no face covers whole: face nx:s0:face#341 is stated partial",
@@ -4960,8 +4912,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#0 FACE 342 states no loop on a plane, which no face covers whole: face nx:s0:face#342 is stated partial",
@@ -4973,8 +4924,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#0 FACE 343 states no loop on a plane, which no face covers whole: face nx:s0:face#343 is stated partial",
@@ -4986,8 +4936,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#0 FACE 344 states no loop on a plane, which no face covers whole: face nx:s0:face#344 is stated partial",
@@ -4999,8 +4948,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#0 FACE 345 states no loop on a plane, which no face covers whole: face nx:s0:face#345 is stated partial",
@@ -5012,8 +4960,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#0 FACE 346 states no loop on a plane, which no face covers whole: face nx:s0:face#346 is stated partial",
@@ -5025,8 +4972,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#0 FACE 347 states no loop on a plane, which no face covers whole: face nx:s0:face#347 is stated partial",
@@ -5038,8 +4984,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#0 FACE 348 states no loop on a plane, which no face covers whole: face nx:s0:face#348 is stated partial",
@@ -5051,8 +4996,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#0 FACE 349 states no loop on a plane, which no face covers whole: face nx:s0:face#349 is stated partial",
@@ -5064,8 +5008,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#1 FACE 300 states no loop on a plane, which no face covers whole: face nx:s1:face#300 is stated partial",
@@ -5077,8 +5020,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#1 FACE 301 states no loop on a plane, which no face covers whole: face nx:s1:face#301 is stated partial",
@@ -5090,8 +5032,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#1 FACE 302 states no loop on a plane, which no face covers whole: face nx:s1:face#302 is stated partial",
@@ -5103,8 +5044,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#1 FACE 303 states no loop on a plane, which no face covers whole: face nx:s1:face#303 is stated partial",
@@ -5116,8 +5056,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#1 FACE 304 states no loop on a plane, which no face covers whole: face nx:s1:face#304 is stated partial",
@@ -5129,8 +5068,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#1 FACE 305 states no loop on a plane, which no face covers whole: face nx:s1:face#305 is stated partial",
@@ -5142,8 +5080,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#1 FACE 306 states no loop on a plane, which no face covers whole: face nx:s1:face#306 is stated partial",
@@ -5155,8 +5092,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#1 FACE 307 states no loop on a plane, which no face covers whole: face nx:s1:face#307 is stated partial",
@@ -5168,8 +5104,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#1 FACE 308 states no loop on a plane, which no face covers whole: face nx:s1:face#308 is stated partial",
@@ -5181,8 +5116,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#1 FACE 309 states no loop on a plane, which no face covers whole: face nx:s1:face#309 is stated partial",
@@ -5194,8 +5128,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#1 FACE 310 states no loop on a plane, which no face covers whole: face nx:s1:face#310 is stated partial",
@@ -5207,8 +5140,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#1 FACE 311 states no loop on a plane, which no face covers whole: face nx:s1:face#311 is stated partial",
@@ -5220,8 +5152,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#1 FACE 312 states no loop on a plane, which no face covers whole: face nx:s1:face#312 is stated partial",
@@ -5233,8 +5164,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#1 FACE 313 states no loop on a plane, which no face covers whole: face nx:s1:face#313 is stated partial",
@@ -5246,8 +5176,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#1 FACE 314 states no loop on a plane, which no face covers whole: face nx:s1:face#314 is stated partial",
@@ -5259,8 +5188,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#1 FACE 315 states no loop on a plane, which no face covers whole: face nx:s1:face#315 is stated partial",
@@ -5272,8 +5200,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#1 FACE 316 states no loop on a plane, which no face covers whole: face nx:s1:face#316 is stated partial",
@@ -5285,8 +5212,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#1 FACE 317 states no loop on a plane, which no face covers whole: face nx:s1:face#317 is stated partial",
@@ -5298,8 +5224,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#1 FACE 318 states no loop on a plane, which no face covers whole: face nx:s1:face#318 is stated partial",
@@ -5311,8 +5236,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#1 FACE 319 states no loop on a plane, which no face covers whole: face nx:s1:face#319 is stated partial",
@@ -5324,8 +5248,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#1 FACE 320 states no loop on a plane, which no face covers whole: face nx:s1:face#320 is stated partial",
@@ -5337,8 +5260,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#1 FACE 321 states no loop on a plane, which no face covers whole: face nx:s1:face#321 is stated partial",
@@ -5350,8 +5272,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#1 FACE 322 states no loop on a plane, which no face covers whole: face nx:s1:face#322 is stated partial",
@@ -5363,8 +5284,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#1 FACE 323 states no loop on a plane, which no face covers whole: face nx:s1:face#323 is stated partial",
@@ -5376,8 +5296,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#1 FACE 324 states no loop on a plane, which no face covers whole: face nx:s1:face#324 is stated partial",
@@ -5389,8 +5308,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#1 FACE 325 states no loop on a plane, which no face covers whole: face nx:s1:face#325 is stated partial",
@@ -5402,8 +5320,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#1 FACE 326 states no loop on a plane, which no face covers whole: face nx:s1:face#326 is stated partial",
@@ -5415,8 +5332,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#1 FACE 327 states no loop on a plane, which no face covers whole: face nx:s1:face#327 is stated partial",
@@ -5428,8 +5344,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#1 FACE 328 states no loop on a plane, which no face covers whole: face nx:s1:face#328 is stated partial",
@@ -5441,8 +5356,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#1 FACE 329 states no loop on a plane, which no face covers whole: face nx:s1:face#329 is stated partial",
@@ -5454,8 +5368,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#1 FACE 330 states no loop on a plane, which no face covers whole: face nx:s1:face#330 is stated partial",
@@ -5467,8 +5380,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#1 FACE 331 states no loop on a plane, which no face covers whole: face nx:s1:face#331 is stated partial",
@@ -5480,8 +5392,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#1 FACE 332 states no loop on a plane, which no face covers whole: face nx:s1:face#332 is stated partial",
@@ -5493,8 +5404,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#1 FACE 333 states no loop on a plane, which no face covers whole: face nx:s1:face#333 is stated partial",
@@ -5506,8 +5416,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#1 FACE 334 states no loop on a plane, which no face covers whole: face nx:s1:face#334 is stated partial",
@@ -5519,8 +5428,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#1 FACE 335 states no loop on a plane, which no face covers whole: face nx:s1:face#335 is stated partial",
@@ -5532,8 +5440,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#1 FACE 336 states no loop on a plane, which no face covers whole: face nx:s1:face#336 is stated partial",
@@ -5545,8 +5452,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#1 FACE 337 states no loop on a plane, which no face covers whole: face nx:s1:face#337 is stated partial",
@@ -5558,8 +5464,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#1 FACE 338 states no loop on a plane, which no face covers whole: face nx:s1:face#338 is stated partial",
@@ -5571,8 +5476,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#1 FACE 339 states no loop on a plane, which no face covers whole: face nx:s1:face#339 is stated partial",
@@ -5584,8 +5488,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#1 FACE 340 states no loop on a plane, which no face covers whole: face nx:s1:face#340 is stated partial",
@@ -5597,8 +5500,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#1 FACE 341 states no loop on a plane, which no face covers whole: face nx:s1:face#341 is stated partial",
@@ -5610,8 +5512,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#1 FACE 342 states no loop on a plane, which no face covers whole: face nx:s1:face#342 is stated partial",
@@ -5623,8 +5524,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#1 FACE 343 states no loop on a plane, which no face covers whole: face nx:s1:face#343 is stated partial",
@@ -5636,8 +5536,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#1 FACE 344 states no loop on a plane, which no face covers whole: face nx:s1:face#344 is stated partial",
@@ -5649,8 +5548,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#1 FACE 345 states no loop on a plane, which no face covers whole: face nx:s1:face#345 is stated partial",
@@ -5662,8 +5560,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#1 FACE 346 states no loop on a plane, which no face covers whole: face nx:s1:face#346 is stated partial",
@@ -5675,8 +5572,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#1 FACE 347 states no loop on a plane, which no face covers whole: face nx:s1:face#347 is stated partial",
@@ -5688,8 +5584,7 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#1 FACE 348 states no loop on a plane, which no face covers whole: face nx:s1:face#348 is stated partial",
@@ -5701,11 +5596,34 @@
             "value": {
               "code": "topology.face-boundary-unstated",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "parasolid#1 FACE 349 states no loop on a plane, which no face covers whole: face nx:s1:face#349 is stated partial",
+          "severity": "warning"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "body.resolution-unread",
+              "kind": "decode_diagnostic",
+              "namespace": "nx"
+            }
+          },
+          "message": "body nx:s0:body#2 stores no res_linear value the decoder reads; the part's linear tolerance excludes it",
+          "severity": "warning"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "body.resolution-unread",
+              "kind": "decode_diagnostic",
+              "namespace": "nx"
+            }
+          },
+          "message": "body nx:s1:body#2 stores no res_linear value the decoder reads; the part's linear tolerance excludes it",
           "severity": "warning"
         }
       ],
@@ -5715,7 +5633,7 @@
       ],
       "transfer": {
         "geometry_transferred": true,
-        "kind": "full"
+        "kind": "design"
       },
       "transfer_ledger": {
         "entries": []
@@ -8161,8 +8079,7 @@
           "value": {
             "code": "source.kernel-dialect-unverified",
             "kind": "source_dialect_unverified",
-            "namespace": "nx",
-            "strict_floor": "warning"
+            "namespace": "nx"
           }
         },
         "message": "The Parasolid stream at stream@121 declares schema \"SCH_TEST_1_9999\", which has no declared grammar. It was admitted as the `parasolid:unknown` residual layer without substituting another schema grammar; bounded structural recovery retains the source stream.",
@@ -8174,8 +8091,7 @@
           "value": {
             "code": "source.kernel-dialect-unverified",
             "kind": "source_dialect_unverified",
-            "namespace": "nx",
-            "strict_floor": "warning"
+            "namespace": "nx"
           }
         },
         "message": "The Parasolid stream at stream@1657 declares schema \"SCH_TEST_1_9999\", which has no declared grammar. It was admitted as the `parasolid:unknown` residual layer without substituting another schema grammar; bounded structural recovery retains the source stream.",

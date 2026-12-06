@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_core::serde_erase::json;
 
 use crate::design::decode::operands::construction_groups::bind_lost_edge_groups;
 use crate::design::decode::operands::construction_groups::parse_construction_operand_identity;
@@ -338,7 +339,8 @@ fn sketch_profile_resolves_a_leading_zero_entity_suffix() {
 
 #[test]
 fn generated_base_flange_profile_frame_resolves() {
-    let (bytes, _) = crate::test_support::streams_test::generated_design_base_flange_bulkstream();
+    let (bytes, _) =
+        crate::test_support::streams_fixture::generated_design_base_flange_bulkstream();
     let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
     let profile_offset = records
         .offsets(1501)
@@ -723,15 +725,15 @@ fn nested_entity_selection_member_retains_compact_and_expanded_identities() {
 
     let operand = parse_entity_selection_operand(&bytes, &group, 0, &record)
         .expect("nested entity-selection frame");
-    let wire = serde_json::to_value(&operand).unwrap();
+    let wire = json::to_value(&operand).unwrap();
     assert!(wire.get("serialization_form").is_none());
     let mut form_one = bytes.clone();
     form_one[serialization_form_at..serialization_form_at + 4].copy_from_slice(&1u32.to_le_bytes());
     let form_one_operand = parse_entity_selection_operand(&form_one, &group, 0, &record).unwrap();
-    let wire = serde_json::to_value(&form_one_operand).unwrap();
+    let wire = json::to_value(&form_one_operand).unwrap();
     assert_eq!(wire["serialization_form"], 1);
     let restored: crate::records::topology::entity_selection::DesignEntitySelectionOperand =
-        serde_json::from_value(wire).unwrap();
+        json::from_value(wire).unwrap();
     assert_eq!(restored, form_one_operand);
     form_one[serialization_form_at..serialization_form_at + 4].copy_from_slice(&2u32.to_le_bytes());
     assert!(parse_entity_selection_operand(&form_one, &group, 0, &record).is_none());
@@ -796,9 +798,9 @@ fn nested_entity_selection_member_retains_compact_and_expanded_identities() {
         assert_eq!(operand.secondary().unwrap().identity.value, 183);
         assert_eq!(operand.next_record_index(), successor);
         assert_eq!(operand.next_byte_offset(), u64_from_index(next_at));
-        let wire = serde_json::to_vec(&operand).unwrap();
+        let wire = json::to_vec(&operand).unwrap();
         let restored: crate::records::topology::entity_selection::DesignEntitySelectionOperand =
-            serde_json::from_slice(&wire).unwrap();
+            json::from_slice(&wire).unwrap();
         assert_eq!(restored, operand);
     }
 
@@ -1150,7 +1152,7 @@ fn sketch_profile_region_member_retains_its_secondary_curve_identity() {
         Some(247)
     );
     let round_trip: crate::records::topology::sketch_profile::DesignSketchProfileRegionMember =
-        serde_json::from_value(serde_json::to_value(parsed).unwrap()).unwrap();
+        json::from_value(json::to_value(parsed).unwrap()).unwrap();
     assert_eq!(&round_trip, parsed);
     for zero in [
         member::ZERO_WORD_AFTER_PRIMARY,
@@ -1165,6 +1167,11 @@ fn sketch_profile_region_member_retains_its_secondary_curve_identity() {
 /// A nested entity-selection member 100 whose `N+3` identity record carries
 /// `identity` after its indexed header.
 fn nested_selection_with_identity(identity: &[u8]) -> Vec<u8> {
+    nested_selection_with_context(identity, "2b40eee7-408c-429b-9216-8b6f7e9a62c9")
+}
+
+/// `nested_selection_with_identity` with the LP-UTF16 context text `context`.
+fn nested_selection_with_context(identity: &[u8], context: &str) -> Vec<u8> {
     use crate::test_support::{indexed_header, lp_utf16};
     let record_index = 100;
     let mut bytes = Vec::new();
@@ -1175,7 +1182,7 @@ fn nested_selection_with_identity(identity: &[u8]) -> Vec<u8> {
     bytes.extend_from_slice(&[0; 6]);
     bytes.extend_from_slice(&1u32.to_le_bytes());
     lp_utf16(&mut bytes, "7b3dec6f-f69c-4bfa-a537-9274f341c66e");
-    lp_utf16(&mut bytes, "2b40eee7-408c-429b-9216-8b6f7e9a62c9");
+    lp_utf16(&mut bytes, context);
     bytes.extend_from_slice(&2u32.to_le_bytes());
     bytes.extend_from_slice(&[0; 4]);
     indexed_header(&mut bytes, *b"257", record_index);
@@ -1192,6 +1199,46 @@ fn compact_sketch_point_identity(sketch: u64, point: u64) -> Vec<u8> {
     identity.extend_from_slice(&sketch.to_le_bytes());
     identity.extend_from_slice(&point.to_le_bytes());
     identity
+}
+
+#[test]
+fn a_braced_context_uuid_reads_as_its_unbraced_uuid() {
+    let mut compact = vec![0; 10];
+    compact.extend_from_slice(&600u64.to_le_bytes());
+    let plain = super::super::entity_selections::parse_entity_selection_frame(
+        &nested_selection_with_context(&compact, "2b40eee7-408c-429b-9216-8b6f7e9a62c9"),
+        100,
+        0,
+        "369",
+    )
+    .expect("unbraced context UUID");
+    let braced = super::super::entity_selections::parse_entity_selection_frame(
+        &nested_selection_with_context(&compact, "{2B40EEE7-408C-429B-9216-8B6F7E9A62C9}"),
+        100,
+        0,
+        "369",
+    )
+    .expect("braced context UUID");
+    assert_eq!(braced.context_id, "2B40EEE7-408C-429B-9216-8B6F7E9A62C9");
+    assert_eq!(braced.context_id_offset, plain.context_id_offset + 2);
+    assert_eq!(braced.primary_identity, 600);
+    assert!(braced.secondary.is_none());
+    for context in [
+        "{2b40eee7-408c-429b-9216-8b6f7e9a62c9",
+        "2b40eee7-408c-429b-9216-8b6f7e9a62c9}",
+        "{2b40eee7-408c-429b-9216-8b6f7e9a62}",
+    ] {
+        assert!(
+            super::super::entity_selections::parse_entity_selection_frame(
+                &nested_selection_with_context(&compact, context),
+                100,
+                0,
+                "369",
+            )
+            .is_none(),
+            "{context}"
+        );
+    }
 }
 
 #[test]
@@ -1274,8 +1321,8 @@ fn a_compact_sketch_point_identity_round_trips_through_the_operand_record() {
     assert_eq!(operand.secondary(), frame.secondary);
     assert_eq!(operand.next_record_index(), 104);
     assert_eq!(operand.next_byte_offset(), 266);
-    let wire = serde_json::to_value(&operand).unwrap();
-    let reloaded: DesignEntitySelectionOperand = serde_json::from_value(wire).unwrap();
+    let wire = json::to_value(&operand).unwrap();
+    let reloaded: DesignEntitySelectionOperand = json::from_value(wire).unwrap();
     assert_eq!(reloaded, operand);
 }
 
@@ -1360,6 +1407,7 @@ fn a_sketch_point_frame_matches_no_curve_and_names_no_topology_identity() {
         geometry: None,
         planar_z_noise: None,
         tail_marker: None,
+        construction: None,
     };
     assert!(!super::super::entity_selections::entity_selection_matches_curve(&point, &curve));
     assert!(super::super::entity_selections::entity_selection_matches_curve(&pair, &curve));

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native lane-validation findings.
-#![allow(clippy::unwrap_used)]
 
 use std::io::Cursor;
 
@@ -47,7 +46,7 @@ fn native_validation_rejects_broken_history_root_graph() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Configuration Name="Default"/><Feature Name="Root" Type="Custom" id="1"><Feature Name="Nested" Type="Custom" id="2"/></Feature></Keywords>"#,
     ));
     let decoded = SldprtCodec
@@ -126,7 +125,7 @@ fn native_validation_reports_omitted_history_roots_in_record_order() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Configuration Name="A"/><Configuration Name="B"/><Configuration Name="C"/><Feature Name="R1" Type="Custom" id="1"/><Feature Name="R2" Type="Custom" id="2"/><Feature Name="R3" Type="Custom" id="3"/><Feature Name="R4" Type="Custom" id="4"/></Keywords>"#,
     ));
     let decoded = SldprtCodec
@@ -242,15 +241,9 @@ fn native_validation_rejects_edited_relation_binding() {
             .message
             .contains("relation bindings do not match the native payload")
     }));
-    let error = crate::test_support::plan_inherited_write(
-        decoded.ir(),
-        decoded.source_fidelity(),
-        &mut Vec::new(),
-    )
-    .unwrap_err();
-    assert!(error
-        .to_string()
-        .contains("relation bindings do not match the native payload"));
+    let error =
+        crate::test_support::plan_inherited_write_declined(decoded.ir(), decoded.source_fidelity());
+    assert!(error.contains("relation bindings do not match the native payload"));
 }
 
 #[test]
@@ -258,7 +251,7 @@ fn native_validation_rejects_edited_relation_instance() {
     let mut source = sldprt_with_compact_relation_pair(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
     let decoded = SldprtCodec
@@ -282,15 +275,9 @@ fn native_validation_rejects_edited_relation_instance() {
             .message
             .contains("relation instances do not match the native payload")
     }));
-    let error = crate::test_support::plan_inherited_write(
-        decoded.ir(),
-        decoded.source_fidelity(),
-        &mut Vec::new(),
-    )
-    .unwrap_err();
-    assert!(error
-        .to_string()
-        .contains("relation instances do not match the native payload"));
+    let error =
+        crate::test_support::plan_inherited_write_declined(decoded.ir(), decoded.source_fidelity());
+    assert!(error.contains("relation instances do not match the native payload"));
 }
 
 #[test]

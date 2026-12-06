@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Template instances and body operations.
 
+use cadmpeg_core::serde_erase::json;
 use std::collections::BTreeMap;
 
-use serde_json::json;
+use cadmpeg_core::json;
 
 use super::joints::connectors;
 use super::{
@@ -130,7 +131,7 @@ fn combines() -> Vec<Combine> {
         Combine {
             target: Some(faces(36)),
             tools: ordered(37),
-            op: Some(BooleanOp::UnionTrim),
+            op: Some(BooleanOp::Native(text("catia:union_trim"))),
             tools_after: Some(ToolDisposition::Absorbed),
             new_component: new_components().pop(),
             native_options: options(),
@@ -307,17 +308,17 @@ fn scale_factors() -> Vec<ScaleFactors> {
         ScaleFactors::Uniform(literal(non_zero(2.0))),
         ScaleFactors::PerAxis {
             factors: [
-                literal(non_zero(1.0)),
-                parameter(46),
-                literal(non_zero(-0.5)),
+                Some(literal(non_zero(1.0))),
+                Some(parameter(46)),
+                Some(literal(non_zero(-0.5))),
             ],
             frame: Some(Box::new(frame_construction())),
         },
         ScaleFactors::PerAxis {
             factors: [
-                literal(non_zero(1.0)),
-                literal(non_zero(2.0)),
-                literal(non_zero(3.0)),
+                Some(literal(non_zero(1.0))),
+                Some(literal(non_zero(2.0))),
+                Some(literal(non_zero(3.0))),
             ],
             frame: None,
         },
@@ -346,18 +347,22 @@ fn steps() -> Vec<TransformStep> {
     vec![
         TransformStep::Translate {
             direction: direction_construction(),
-            distance: literal(length(5.0)),
+            distance: Some(literal(length(5.0))),
         },
         TransformStep::Components {
             frame: Some(frame_construction()),
-            delta: [literal(length(1.0)), parameter(47), literal(length(0.0))],
+            delta: [
+                Some(literal(length(1.0))),
+                Some(parameter(47)),
+                Some(literal(length(0.0))),
+            ],
         },
         TransformStep::Components {
             frame: None,
             delta: [
-                literal(length(1.0)),
-                literal(length(2.0)),
-                literal(length(3.0)),
+                Some(literal(length(1.0))),
+                Some(literal(length(2.0))),
+                Some(literal(length(3.0))),
             ],
         },
         TransformStep::PointToPoint {
@@ -366,7 +371,7 @@ fn steps() -> Vec<TransformStep> {
         },
         TransformStep::Rotate {
             axis: axis_construction(),
-            angle: literal(angle(0.25)),
+            angle: Some(literal(angle(0.25))),
         },
         TransformStep::FrameToFrame {
             from: frame_construction(),
@@ -374,11 +379,11 @@ fn steps() -> Vec<TransformStep> {
         },
         TransformStep::Scale {
             center: Some(Locus::Centroid),
-            factors: ScaleFactors::Uniform(literal(non_zero(0.5))),
+            factors: Some(ScaleFactors::Uniform(literal(non_zero(0.5)))),
         },
         TransformStep::Scale {
             center: None,
-            factors: scale_factors().remove(1),
+            factors: Some(scale_factors().remove(1)),
         },
         TransformStep::Fixed(Transform::identity()),
         TransformStep::Constrained {
@@ -405,11 +410,11 @@ fn transform_modes() -> Vec<TransformMode> {
     vec![
         TransformMode::Move,
         TransformMode::Copy {
-            count: literal(4),
+            count: Some(literal(4)),
             divisions: Some(literal(4)),
         },
         TransformMode::Copy {
-            count: parameter(48),
+            count: Some(parameter(48)),
             divisions: None,
         },
     ]
@@ -521,21 +526,21 @@ fn grafts() -> Vec<Graft> {
 fn flex_kinds() -> Vec<FlexKind> {
     vec![
         FlexKind::Bend {
-            angle: literal(angle(1.5)),
+            angle: Some(literal(angle(1.5))),
             radius: Some(literal(PositiveLength::new(20.0).unwrap())),
         },
         FlexKind::Bend {
-            angle: parameter(57),
+            angle: Some(parameter(57)),
             radius: None,
         },
         FlexKind::Twist {
-            angle: literal(angle(0.5)),
+            angle: Some(literal(angle(0.5))),
         },
         FlexKind::Taper {
-            factor: literal(FiniteReal::new(1.5).unwrap()),
+            factor: Some(literal(FiniteReal::new(1.5).unwrap())),
         },
         FlexKind::Stretch {
-            distance: literal(length(-3.0)),
+            distance: Some(literal(length(-3.0))),
         },
         FlexKind::Native(text("sldprt:flex")),
     ]
@@ -641,7 +646,7 @@ fn every_template_and_body_operation_is_a_feature_operation_arm() {
 #[test]
 fn the_examples_of_section_2_5() {
     let copy = TransformMode::Copy {
-        count: literal(4),
+        count: Some(literal(4)),
         divisions: Some(literal(4)),
     };
     assert_eq!(
@@ -677,7 +682,7 @@ fn an_option_field_is_omitted_and_a_list_field_is_always_written() {
         steps: Vec::new(),
         resolved: None,
     };
-    assert_eq!(serde_json::to_string(&empty).unwrap(), r#"{"steps":[]}"#);
+    assert_eq!(json::to_string(&empty).unwrap(), r#"{"steps":[]}"#);
     refuses::<Transformation>("{}");
     let message = refuses::<Transformation>(r#"{"steps": [], "resolved": null}"#);
     assert!(message.contains("resolved"), "{message}");
@@ -748,9 +753,9 @@ fn fixed_length_arrays_hold_their_length() {
     let step = TransformStep::Components {
         frame: None,
         delta: [
-            literal(length(1.0)),
-            literal(length(2.0)),
-            literal(length(3.0)),
+            Some(literal(length(1.0))),
+            Some(literal(length(2.0))),
+            Some(literal(length(3.0))),
         ],
     };
     let mut value = to_value(&step);

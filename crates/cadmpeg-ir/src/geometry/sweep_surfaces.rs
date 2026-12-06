@@ -12,11 +12,20 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// Structurally selected native sweep payload.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    cadmpeg_derive::DeserializeTagged,
+    cadmpeg_derive::StructuralOrd,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
-#[serde(bound(deserialize = "R: Deserialize<'de>, V: Deserialize<'de>, P: Deserialize<'de>"))]
+#[serde(bound(
+    deserialize = "R: ::serde::de::DeserializeOwned, V: ::serde::de::DeserializeOwned, P: ::serde::de::DeserializeOwned"
+))]
 #[cfg_attr(
     feature = "schema",
     schemars(
@@ -197,7 +206,7 @@ pub enum SweepSurfaceLayout<R = f64, V = Vector3, P = Point3> {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[serde(bound(deserialize = "R: Deserialize<'de>"))]
+#[serde(bound(deserialize = "R: ::serde::de::DeserializeOwned"))]
 #[cfg_attr(feature = "schema", schemars(bound = "R: JsonSchema + Serialize"))]
 pub struct SweepRevisionForm<R = f64> {
     /// Positive serializer-revision integer following the subtype name.
@@ -216,7 +225,9 @@ pub struct SweepRevisionForm<R = f64> {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[serde(bound(deserialize = "R: Deserialize<'de>, V: Deserialize<'de>, P: Deserialize<'de>"))]
+#[serde(bound(
+    deserialize = "R: ::serde::de::DeserializeOwned, V: ::serde::de::DeserializeOwned, P: ::serde::de::DeserializeOwned"
+))]
 #[cfg_attr(
     feature = "schema",
     schemars(
@@ -227,8 +238,13 @@ pub struct SweepSurfaceConstruction<R = f64, V = Vector3, P = Point3> {
     /// Leading native sweep enum.
     pub primary_kind: i64,
     /// Cache contract: the revision-gated form, or the legacy solved-cache
-    /// tolerance this construction states instead.
-    pub cache: CacheContract<SweepRevisionForm<R>>,
+    /// tolerance this construction states instead. Absent: it states neither.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_contract"
+    )]
+    pub cache: Option<CacheContract<SweepRevisionForm<R>>>,
     /// Structurally selected sweep layout.
     pub layout: SweepSurfaceLayout<R, V, P>,
     /// Six ordered solved-surface discontinuity arrays.
@@ -240,3 +256,4 @@ pub struct SweepSurfaceConstruction<R = f64, V = Vector3, P = Point3> {
 cadmpeg_core::named_optional_field!(deserialize_profile_frame<P, V>, (P, V), "profile_frame");
 cadmpeg_core::named_optional_field!(deserialize_auxiliary_curve, CurveId, "auxiliary_curve");
 cadmpeg_core::named_optional_field!(deserialize_legacy_flag, bool, "legacy_flag");
+cadmpeg_core::named_optional_field!(deserialize_contract<F>, CacheContract<F>, "cache");

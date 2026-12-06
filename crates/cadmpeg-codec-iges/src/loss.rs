@@ -22,29 +22,10 @@ use cadmpeg_ir::report::{
     loss::{LossKind, LossNote, LossTaxonomy},
     Severity,
 };
-macro_rules! loss_codes {
-    ($( $(#[$meta:meta])* $variant:ident => $code:literal ),+ $(,)?) => {
-        /// A stable identifier for one IGES transfer loss.
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-        pub(crate) enum IgesLossCode {
-            $( $(#[$meta])* $variant ),+
-        }
-
-        impl IgesLossCode {
-            /// Every code in declaration order.
-            #[cfg(test)]
-            const ALL: &'static [Self] = &[$(Self::$variant),+];
-
-            /// The stable string identifier.
-            #[must_use]
-            pub(crate) const fn code(self) -> &'static str {
-                match self { $(Self::$variant => $code),+ }
-            }
-        }
-    };
-}
-
-loss_codes! {
+cadmpeg_ir::loss_codes! {
+    /// A stable identifier for one IGES transfer loss.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+    pub(crate) enum IgesLossCode {
     /// A Directory presentation or naming field remains source-only.
     DirectoryMetadataUnreadable => "directory.metadata-unreadable",
     /// A readable display field violates a source rule without changing geometry.
@@ -69,8 +50,6 @@ loss_codes! {
     ParameterLiteralUnusable => "parameter.literal-unusable",
     /// Redundant spline claims disagreed with the serialized carrier mathematics.
     SplineClaimRecovered => "geometry.spline-claim-recovered",
-    /// A NURBS coordinate or parameter transformation produced a non-finite value.
-    NurbsTransformNonFinite => "geometry.nurbs-transform-non-finite",
     /// A boundary pcurve leaves the finite parameter domain of its support surface.
     BoundaryPcurveOutsideSupportDomain => "topology.boundary-pcurve-outside-support-domain",
     /// An alternate boundary pcurve does not compose its model-space curve.
@@ -88,10 +67,6 @@ loss_codes! {
     ParameterCountOverdeclared => "parameter.count-overdeclared",
     /// A Type 422 attribute table states a count no row grid can be read from.
     AttributeTableCountUnstatable => "parameter.attribute-table-count-unstatable",
-    /// One Directory Entry record kept its raw cards because its typed fields were not recovered.
-    DirectoryRecordQuarantined => "directory.record-quarantined",
-    /// A Compressed ASCII Data record restated an earlier Directory sequence and is not stated.
-    DirectoryRecordRepeated => "directory.record-repeated",
     /// One entity's Parameter Data kept its raw cards because its tokens were not recovered.
     ParameterDataQuarantined => "parameter.data-quarantined",
     /// Card framing came from the card census because the file's own declaration did not.
@@ -117,8 +92,12 @@ loss_codes! {
     CompositeCarrierDegraded => "curve.composite-carrier-degraded",
     /// A Global metadata field is absent or malformed and was not transferred.
     GlobalMetadataFieldUnusable => "global.metadata-field-unusable",
-    /// A Global comparison context came from this codec's specification.
+    /// A Global comparison context came from this codec's specification for
+    /// a field that the declared version lets the file omit or supply as zero.
     GlobalSemanticContextSubstituted => "global.semantic-context-substituted",
+    /// A Global comparison field is malformed, or absent where the declared
+    /// version requires it; the context came from this codec's specification.
+    GlobalSemanticContextInvalid => "global.semantic-context-invalid",
     /// A Global real used a recoverable noncanonical numeric spelling.
     GlobalNumericSyntaxRecovered => "global.numeric-syntax-recovered",
     /// The Global fields 13, 14, and 15 produced no millimetre length factor.
@@ -127,20 +106,19 @@ loss_codes! {
     GlobalNoncanonicalFraming => "global.noncanonical-framing",
     /// The declared Global specification version is outside the verified set.
     SourceDialectUnverified => "source.dialect-unverified",
-    /// The selected write target differs from the same-format source dialect.
-    SourceDialectDisplaced => "target.source-dialect-displaced",
-    /// Preserved source image required for a byte-exact write was unavailable.
-    PreservedSourceUnavailable => "source.preserved-image-unavailable",
+    /// The Global version flag is not an integer, or is below `1`; the
+    /// decoder recovered an effective version.
+    SourceVersionFlagInvalid => "source.version-flag-invalid",
     /// Procedural definitions were reduced to writable solved carriers.
     ProceduralReduced => "geometry.procedural-reduced",
     /// Different coedge pcurves were compared at discrete parameters.
     EdgePcurveAgreementSampled => "geometry.edge-pcurve-agreement-sampled",
     /// A recovered edge was fitted at sampled parameters.
     EdgePcurveSampledToBspline => "geometry.edge-pcurve-sampled-to-bspline",
-    /// A native passthrough arena is not regenerated by the semantic writer.
-    PassthroughRecordOmitted => "writer.passthrough-omitted",
     /// The emitted Global minimum resolution exceeds the neutral declaration.
     WriterMinimumResolutionAdjusted => "writer.minimum-resolution-adjusted",
+    /// A source Global field the written Global states with another value.
+    WriterGlobalFieldNotRestated => "writer.global-field-not-restated",
     /// An unowned dependent edge was withheld.
     WriterSupportEdgeNotRepresented => "writer.support-edge-not-represented",
     /// Free-geometry points or vertices have no topology output, or an
@@ -152,12 +130,18 @@ loss_codes! {
     WriterSupportGeometryNotRepresented => "writer.support-geometry-not-represented",
     /// A body name cannot be encoded as a Type 406 Form 15 name.
     WriterBodyNameNotRepresented => "writer.body-name-not-represented",
-    /// A body has no owning Directory Entry for its color.
+    /// A body has no owning Directory Entry for its color, or the Directory
+    /// Entry of a trimmed surface states the color of its face.
     WriterBodyColorNotRepresented => "writer.body-color-not-represented",
     /// IGES Directory color cannot carry a body opacity value.
     WriterBodyOpacityNotRepresented => "writer.body-opacity-not-represented",
     /// A free-geometry body has no single Directory Entry for visibility.
     WriterBodyVisibilityNotRepresented => "writer.body-visibility-not-represented",
+    /// IGES Directory color cannot carry a face opacity value.
+    WriterFaceOpacityNotRepresented => "writer.face-opacity-not-represented",
+    /// An appearance or an appearance binding that the written file does not
+    /// state.
+    WriterAppearanceNotRepresented => "writer.appearance-not-represented",
     /// A face the writer cannot write was dropped with the records only it uses.
     WriterFaceOmitted => "writer.face-omitted",
     /// A body the writer cannot write was dropped with the records only it uses.
@@ -165,13 +149,27 @@ loss_codes! {
     /// An open shell was written as unjoined trimmed surfaces for a version
     /// that defines no open shell.
     WriterOpenShellUnjoined => "writer.open-shell-unjoined",
+    /// A solid was written as unjoined trimmed surfaces for a version that
+    /// defines no manifold solid B-rep.
+    WriterSolidUnjoined => "writer.solid-unjoined",
     /// An open edge with no stated range was written over one of several
     /// ranges its vertices bound, or between its vertices' feet on its curve.
     WriterEdgeRangeAssumed => "writer.edge-range-assumed",
+    /// A face was written with its model-space boundary, without the parameter
+    /// curves that have no exact image on its written support.
+    WriterPcurveOmitted => "writer.pcurve-omitted",
+    /// A topology record outside the written faces was omitted.
+    WriterUnownedTopologyOmitted => "writer.unowned-topology-omitted",
+    /// Source pcurve wrapper metadata has no IGES representation.
+    WriterPcurveMetadataNotRepresented => "writer.pcurve-metadata-not-represented",
+    /// A face whose outer and inner loops have no Type 142 form was written
+    /// as a Type 143 with its loops unclassified.
+    WriterLoopClassificationOmitted => "writer.loop-classification-omitted",
     /// A vertex tolerance was raised to its distance from an edge's curve.
     VertexToleranceWidened => "geometry.vertex-tolerance-widened",
     /// The decoded document holds an error-severity validation finding.
     ProjectionInvalid => "projection.invalid",
+    }
 }
 
 impl IgesLossCode {
@@ -179,10 +177,8 @@ impl IgesLossCode {
     #[must_use]
     const fn severity(self) -> Severity {
         match self {
-            Self::PreservedSourceUnavailable | Self::GlobalLengthUnitUnresolved => {
-                Severity::Blocking
-            }
-            Self::ProceduralReduced => Severity::Info,
+            Self::GlobalLengthUnitUnresolved => Severity::Blocking,
+            Self::ProceduralReduced | Self::VertexToleranceWidened => Severity::Info,
             Self::EdgePcurveAgreementSampled | Self::EdgePcurveSampledToBspline => {
                 Severity::Warning
             }
@@ -196,7 +192,6 @@ impl IgesLossCode {
             | Self::GeometryNotProjected
             | Self::ParameterLiteralUnusable
             | Self::SplineClaimRecovered
-            | Self::NurbsTransformNonFinite
             | Self::BoundaryPcurveOutsideSupportDomain
             | Self::BoundaryPcurveDisagrees
             | Self::BoundaryWindingUnresolved
@@ -205,8 +200,6 @@ impl IgesLossCode {
             | Self::ParameterBoundaryAmbiguous
             | Self::ParameterCountOverdeclared
             | Self::AttributeTableCountUnstatable
-            | Self::DirectoryRecordQuarantined
-            | Self::DirectoryRecordRepeated
             | Self::ParameterDataQuarantined
             | Self::CardFramingRecovered
             | Self::DisplayDataNotProjected
@@ -220,14 +213,15 @@ impl IgesLossCode {
             | Self::CompositeCarrierDegraded
             | Self::GlobalMetadataFieldUnusable
             | Self::GlobalSemanticContextSubstituted
+            | Self::GlobalSemanticContextInvalid
             | Self::GlobalNumericSyntaxRecovered
             | Self::DirectoryMetadataUnreadable
             | Self::DirectoryMetadataNoncanonical
             | Self::GlobalNoncanonicalFraming
             | Self::SourceDialectUnverified
-            | Self::SourceDialectDisplaced
-            | Self::PassthroughRecordOmitted
+            | Self::SourceVersionFlagInvalid
             | Self::WriterMinimumResolutionAdjusted
+            | Self::WriterGlobalFieldNotRestated
             | Self::WriterSupportGeometryNotRepresented
             | Self::WriterSupportEdgeNotRepresented
             | Self::WriterFreeGeometryOmitted
@@ -236,9 +230,15 @@ impl IgesLossCode {
             | Self::WriterBodyColorNotRepresented
             | Self::WriterBodyOpacityNotRepresented
             | Self::WriterBodyVisibilityNotRepresented
+            | Self::WriterFaceOpacityNotRepresented
+            | Self::WriterAppearanceNotRepresented
             | Self::WriterEdgeRangeAssumed
+            | Self::WriterPcurveOmitted
+            | Self::WriterPcurveMetadataNotRepresented
+            | Self::WriterUnownedTopologyOmitted
+            | Self::WriterLoopClassificationOmitted
             | Self::WriterOpenShellUnjoined
-            | Self::VertexToleranceWidened
+            | Self::WriterSolidUnjoined
             | Self::ProjectionInvalid => Severity::Warning,
             Self::WriterFaceOmitted | Self::WriterBodyOmitted => Severity::Error,
         }
@@ -250,7 +250,10 @@ impl IgesLossCode {
             Self::WriterSupportEdgeNotRepresented
             | Self::WriterFaceOmitted
             | Self::WriterBodyOmitted
-            | Self::WriterOpenShellUnjoined => LossTaxonomy::TopologyNotTransferred,
+            | Self::WriterOpenShellUnjoined
+            | Self::WriterSolidUnjoined
+            | Self::WriterLoopClassificationOmitted
+            | Self::WriterUnownedTopologyOmitted => LossTaxonomy::TopologyNotTransferred,
             Self::WriterEdgeRangeAssumed => LossTaxonomy::TopologyGaugeSubstituted,
             Self::VertexToleranceWidened
             | Self::OccurrenceExpansionOutputTruncated
@@ -279,47 +282,65 @@ impl IgesLossCode {
             | Self::GlobalMetadataFieldUnusable => LossTaxonomy::MetadataNotTransferred,
             Self::CompositeCarrierDegraded
             | Self::GlobalLengthUnitUnresolved
-            | Self::NurbsTransformNonFinite
             | Self::GeometryNotProjected
             | Self::WriterSupportGeometryNotRepresented
             | Self::WriterFreeGeometryOmitted
-            | Self::WriterDuplicateCarrierOmitted => LossTaxonomy::GeometryNotTransferred,
+            | Self::WriterDuplicateCarrierOmitted
+            | Self::WriterPcurveOmitted => LossTaxonomy::GeometryNotTransferred,
             Self::SplineClaimRecovered
             | Self::RuledDevelopabilityRecovered
             | Self::GlobalSemanticContextSubstituted
+            | Self::GlobalSemanticContextInvalid
             | Self::GlobalNumericSyntaxRecovered
             | Self::DirectoryMetadataUnreadable
             | Self::DirectoryMetadataNoncanonical
             | Self::GlobalNoncanonicalFraming
             | Self::ParameterCountOverdeclared
             | Self::AttributeTableCountUnstatable
-            | Self::DirectoryRecordQuarantined
-            | Self::DirectoryRecordRepeated
             | Self::ParameterDataQuarantined
             | Self::ParameterLiteralUnusable
             | Self::CardFramingRecovered => LossTaxonomy::NoncanonicalSourceSyntax,
-            Self::SourceDialectUnverified => LossTaxonomy::SourceDialectUnverified,
-            Self::SourceDialectDisplaced => LossTaxonomy::SourceDialectDisplaced,
-            Self::PreservedSourceUnavailable => LossTaxonomy::PreservedSourceUnavailable,
+            Self::SourceDialectUnverified | Self::SourceVersionFlagInvalid => {
+                LossTaxonomy::SourceDialectUnverified
+            }
             Self::ProceduralReduced => LossTaxonomy::ProceduralReduced,
             Self::EdgePcurveAgreementSampled | Self::EdgePcurveSampledToBspline => {
                 LossTaxonomy::GeometryAgreementSampled
             }
-            Self::PassthroughRecordOmitted => LossTaxonomy::PassthroughRecordOmitted,
-            Self::WriterMinimumResolutionAdjusted | Self::WriterBodyNameNotRepresented => {
-                LossTaxonomy::MetadataNotTransferred
-            }
-            Self::WriterBodyColorNotRepresented | Self::WriterBodyOpacityNotRepresented => {
-                LossTaxonomy::MaterialNotTransferred
-            }
+            Self::WriterMinimumResolutionAdjusted
+            | Self::WriterGlobalFieldNotRestated
+            | Self::WriterBodyNameNotRepresented
+            | Self::WriterPcurveMetadataNotRepresented => LossTaxonomy::MetadataNotTransferred,
+            Self::WriterBodyColorNotRepresented
+            | Self::WriterBodyOpacityNotRepresented
+            | Self::WriterFaceOpacityNotRepresented
+            | Self::WriterAppearanceNotRepresented => LossTaxonomy::MaterialNotTransferred,
             Self::WriterBodyVisibilityNotRepresented => LossTaxonomy::MetadataNotTransferred,
         }
     }
 
-    /// Namespaced [`LossKind`] for this local code, classified by taxonomy.
+    /// The strict floor `iges.md` (Decode admission) states: each code that
+    /// records a structural defect of the file pins Warning.
+    const fn strict_floor(self) -> Option<Severity> {
+        match self {
+            Self::PointerUnresolved
+            | Self::DirectoryMetadataNoncanonical
+            | Self::GlobalSemanticContextInvalid
+            | Self::SourceVersionFlagInvalid
+            | Self::GlobalNumericSyntaxRecovered
+            | Self::GlobalLengthUnitUnresolved
+            | Self::GlobalNoncanonicalFraming
+            | Self::ParameterLiteralUnusable
+            | Self::ParameterCountOverdeclared
+            | Self::CardFramingRecovered => Some(Severity::Warning),
+            _ => None,
+        }
+    }
+
+    /// Namespaced [`LossKind`] for this local code.
     #[must_use]
     pub(crate) fn kind(self) -> LossKind {
-        LossKind::namespaced(
+        cadmpeg_ir::report::loss::NamespacedLossKind::new(
             const {
                 match cadmpeg_ir::report::loss::LossNamespace::new("iges") {
                     Ok(namespace) => namespace,
@@ -329,13 +350,14 @@ impl IgesLossCode {
             self.code(),
             self.shared_taxonomy(),
         )
+        .with_strict_floor(self.strict_floor())
+        .into()
     }
 
     /// Build a [`LossNote`] for this code with the given per-instance message.
     ///
     /// The structured code is `iges/<local>`; the message is the per-instance
-    /// text only. Severity comes from the local code and the strict floor from
-    /// the shared taxonomy.
+    /// text only. Severity and strict floor come from the local code.
     #[must_use]
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         LossNote::new(self.kind(), message).with_severity(self.severity())
@@ -344,7 +366,7 @@ impl IgesLossCode {
 
 #[cfg(test)]
 mod tests {
-    use super::IgesLossCode;
+    use super::{IgesLossCode, Severity};
     use std::collections::BTreeSet;
 
     /// Value-level golden: the stable string form of every code, pinned.
@@ -366,7 +388,6 @@ mod tests {
                 "geometry.not-projected",
                 "parameter.literal-unusable",
                 "geometry.spline-claim-recovered",
-                "geometry.nurbs-transform-non-finite",
                 "topology.boundary-pcurve-outside-support-domain",
                 "topology.boundary-pcurve-disagrees",
                 "topology.boundary-winding-unresolved",
@@ -375,8 +396,6 @@ mod tests {
                 "parameter.boundary-ambiguous",
                 "parameter.count-overdeclared",
                 "parameter.attribute-table-count-unstatable",
-                "directory.record-quarantined",
-                "directory.record-repeated",
                 "parameter.data-quarantined",
                 "card.framing-recovered",
                 "presentation.display-data-not-projected",
@@ -390,17 +409,17 @@ mod tests {
                 "curve.composite-carrier-degraded",
                 "global.metadata-field-unusable",
                 "global.semantic-context-substituted",
+                "global.semantic-context-invalid",
                 "global.numeric-syntax-recovered",
                 "global.length-unit-unresolved",
                 "global.noncanonical-framing",
                 "source.dialect-unverified",
-                "target.source-dialect-displaced",
-                "source.preserved-image-unavailable",
+                "source.version-flag-invalid",
                 "geometry.procedural-reduced",
                 "geometry.edge-pcurve-agreement-sampled",
                 "geometry.edge-pcurve-sampled-to-bspline",
-                "writer.passthrough-omitted",
                 "writer.minimum-resolution-adjusted",
+                "writer.global-field-not-restated",
                 "writer.support-edge-not-represented",
                 "writer.free-geometry-omitted",
                 "writer.duplicate-carrier-omitted",
@@ -409,10 +428,17 @@ mod tests {
                 "writer.body-color-not-represented",
                 "writer.body-opacity-not-represented",
                 "writer.body-visibility-not-represented",
+                "writer.face-opacity-not-represented",
+                "writer.appearance-not-represented",
                 "writer.face-omitted",
                 "writer.body-omitted",
                 "writer.open-shell-unjoined",
+                "writer.solid-unjoined",
                 "writer.edge-range-assumed",
+                "writer.pcurve-omitted",
+                "writer.unowned-topology-omitted",
+                "writer.pcurve-metadata-not-represented",
+                "writer.loop-classification-omitted",
                 "geometry.vertex-tolerance-widened",
                 "projection.invalid",
             ]
@@ -433,6 +459,48 @@ mod tests {
                     .all(|b| b.is_ascii_lowercase() || b == b'.' || b == b'-'),
                 "code {text} is not lowercase kebab"
             );
+        }
+    }
+
+    #[test]
+    fn the_unjoined_solid_and_the_omitted_pcurve_pin_no_strict_floor() {
+        for code in [
+            IgesLossCode::WriterSolidUnjoined,
+            IgesLossCode::WriterPcurveOmitted,
+        ] {
+            assert_eq!(code.note("").code.strict_floor(), None, "{}", code.code());
+        }
+    }
+
+    /// The codes that record a recovery from input that breaks the format
+    /// pin Warning, and no other code pins a floor (`iges.md`, Decode
+    /// admission).
+    #[test]
+    fn only_the_recovery_codes_pin_a_strict_floor() {
+        let floored = IgesLossCode::ALL
+            .iter()
+            .filter(|code| code.note("").code.strict_floor().is_some())
+            .map(|code| code.code())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            floored,
+            [
+                "directory.metadata-noncanonical",
+                "parameter.literal-unusable",
+                "graph.pointer-unresolved",
+                "parameter.count-overdeclared",
+                "card.framing-recovered",
+                "global.semantic-context-invalid",
+                "global.numeric-syntax-recovered",
+                "global.length-unit-unresolved",
+                "global.noncanonical-framing",
+                "source.version-flag-invalid",
+            ]
+        );
+        for code in IgesLossCode::ALL {
+            if let Some(floor) = code.note("").code.strict_floor() {
+                assert_eq!(floor, Severity::Warning, "{}", code.code());
+            }
         }
     }
 

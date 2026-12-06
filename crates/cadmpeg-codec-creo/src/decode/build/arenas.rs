@@ -2,6 +2,7 @@
 //! Native reference-geometry and model-namespace arena emission.
 
 use crate::decode::native::CreoArena;
+use cadmpeg_core::decode::DecodeDepth;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::AnnotationBuilder;
@@ -151,6 +152,23 @@ pub(super) fn emit_geometry_arenas(
         ));
     }
     let surface_rows = first_surface_rows(surface_rows, losses);
+    let nonvisible_surface_rows = first_surface_rows(
+        surface_row_records(scan, &scan.surfaces.nonvisible_rows, "novisgeom"),
+        losses,
+    );
+    let cross_section_surface_rows = first_surface_rows(
+        surface_row_records(
+            scan,
+            &scan.surfaces.cross_section_rows,
+            "cross_section_geometry",
+        ),
+        losses,
+    );
+    // The arenas are design-depth output; a geometry decode keeps only the
+    // repeated-row losses above, which describe the source.
+    if ctx.depth() < DecodeDepth::Design {
+        return Ok(());
+    }
     emit_uniform(
         ctx,
         ir,
@@ -165,10 +183,6 @@ pub(super) fn emit_geometry_arenas(
             exactness: Exactness::ByteExact,
         },
     )?;
-    let nonvisible_surface_rows = first_surface_rows(
-        surface_row_records(scan, &scan.surfaces.nonvisible_rows, "novisgeom"),
-        losses,
-    );
     emit_uniform(
         ctx,
         ir,
@@ -183,14 +197,6 @@ pub(super) fn emit_geometry_arenas(
             exactness: Exactness::ByteExact,
         },
     )?;
-    let cross_section_surface_rows = first_surface_rows(
-        surface_row_records(
-            scan,
-            &scan.surfaces.cross_section_rows,
-            "cross_section_geometry",
-        ),
-        losses,
-    );
     emit_uniform(
         ctx,
         ir,
@@ -684,7 +690,7 @@ pub(super) fn emit_geometry_arenas(
     for (record, offset) in &pcurve_endpoints {
         annotate(
             annotations,
-            &record.id,
+            super::super::native::native_key(&record.id)?,
             "VisibGeom",
             cadmpeg_core::decode::u64_from_index(*offset),
             "pcurve_endpoint_frames",
@@ -714,6 +720,16 @@ pub(super) fn emit_geometry_arenas(
             exactness: Exactness::ByteExact,
         },
     )?;
+    for definition in &feature_definitions {
+        let id = super::super::native::native_key(&definition.id)?;
+        for field in [
+            "sketch_segment_count",
+            "dimension_count",
+            "section_profiles",
+        ] {
+            annotations.field_exactness(&id, field, Exactness::Derived)?;
+        }
+    }
     let feature_entities = feature_entity_records(scan);
     emit_uniform(
         ctx,
@@ -961,11 +977,16 @@ pub(super) fn emit_geometry_arenas(
         let source_section = source_section_ref(scan, source.expression_offset);
         annotate(
             annotations,
-            &expression.id,
+            super::super::native::native_key(&expression.id)?,
             source_section,
             cadmpeg_core::decode::u64_from_index(source.expression_offset),
             "curve_expression_program",
             Exactness::ByteExact,
+        )?;
+        annotations.field_exactness(
+            super::super::native::native_key(&expression.id)?,
+            "entity_type",
+            Exactness::Derived,
         )?;
     }
     store_arena(ctx, ir, CreoArena::CurveExpressions, &curve_expressions)?;
@@ -985,7 +1006,7 @@ pub(super) fn emit_geometry_arenas(
                 .map_or("MdlStatus", |section| section.name());
             annotate(
                 annotations,
-                &state.id,
+                super::super::native::native_key(&state.id)?,
                 section,
                 cadmpeg_core::decode::u64_from_index(state.offset),
                 "feature_operation_state",
@@ -1012,7 +1033,7 @@ pub(super) fn emit_geometry_arenas(
     if let Some(family_table) = family_table_record(scan) {
         annotate(
             annotations,
-            super::super::records::CreoFamilyTableRecord::ID,
+            super::super::native::native_key(super::super::records::CreoFamilyTableRecord::ID)?,
             "FamilyInf",
             cadmpeg_core::decode::u64_from_index(family_table.offset),
             "configuration_driver_table_pointer",

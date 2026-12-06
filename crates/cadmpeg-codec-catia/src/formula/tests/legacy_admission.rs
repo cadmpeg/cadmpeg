@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Entity admission for the three legacy parameter packet forms.
 
-use cadmpeg_ir::document::CadIr;
+use cadmpeg_core::serde_erase::json;
 
 fn legacy_values() -> crate::native::CatiaNative {
     let mut bytes = Vec::new();
@@ -59,13 +59,10 @@ fn legacy_values() -> crate::native::CatiaNative {
 
 fn assert_first_candidate_refused(native: &crate::native::CatiaNative) {
     crate::test_support::with_entity_limit(0, |ctx| {
-        let mut ir = CadIr::empty();
         let Err(cadmpeg_core::CodecError::ResourceLimit(limit)) =
             crate::formula::transfer_parameters(
                 ctx,
-                &mut ir,
                 native,
-                &mut cadmpeg_ir::Annotations::default(),
                 &crate::decode::ModelingGraphScope::Unscoped,
             )
         else {
@@ -77,7 +74,6 @@ fn assert_first_candidate_refused(native: &crate::native::CatiaNative) {
         );
         assert_eq!(limit.used, 0);
         assert_eq!(limit.operation, "admit CATIA formula candidate");
-        assert!(ir.model.parameters.is_empty());
     });
 }
 
@@ -111,32 +107,29 @@ fn formula_legacy_integer_limit_refuses_before_candidate_creation() {
 #[test]
 fn formula_legacy_candidates_transfer_under_service_profile() {
     let native = legacy_values();
-    let mut ir = CadIr::empty();
-    crate::test_support::with_service_context(|ctx| {
+    let transfer = crate::test_support::with_service_context(|ctx| {
         crate::formula::transfer_parameters(
             ctx,
-            &mut ir,
             &native,
-            &mut cadmpeg_ir::Annotations::default(),
             &crate::decode::ModelingGraphScope::Unscoped,
         )
     })
     .expect("transfer parameters");
-    assert_eq!(ir.model.parameters.len(), 3);
+    assert_eq!(transfer.parameters.len(), 3);
 }
 
 #[test]
 fn legacy_types_follow_unique_selector_chains() {
     let descriptor = |entity_id: u32, value: serde_json::Value| {
-        serde_json::from_value::<crate::native::CatiaLegacyTypeDescriptor>(serde_json::json!({
+        json::from_value::<crate::native::CatiaLegacyTypeDescriptor>(cadmpeg_core::json!({
             "byte_offset": 0,
             "entity_id": entity_id,
             "value": value,
         }))
         .expect("descriptor wire")
     };
-    let name = |value: &str| serde_json::json!({ "Name": { "value": value } });
-    let selector = |value: u32| serde_json::json!({ "Selector": { "value": value } });
+    let name = |value: &str| cadmpeg_core::json!({ "Name": { "value": value } });
+    let selector = |value: u32| cadmpeg_core::json!({ "Selector": { "value": value } });
     let descriptors = [
         descriptor(1, name("Length")),
         descriptor(2, selector(1)),

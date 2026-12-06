@@ -4,10 +4,10 @@
 use crate::records::identity::Located;
 use crate::records::mesh::{DesignOccurrenceKey, DesignRelaxedGuidText};
 use crate::records::sketch_placement::SketchPlacementMatrix;
-use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use serde::{Deserialize, Serialize};
 use std::num::NonZeroU32;
 
@@ -152,7 +152,7 @@ pub(crate) enum DesignCircularPatternAxis {
     /// Axis selected through wrappers of one persistent historical topology identity.
     HistoricalEdge {
         /// Referenced wrappers and the offsets of their shared identity.
-        wrappers: cadmpeg_ir::features::selections::NonEmptyMembers<DesignPatternAxisWrapper>,
+        wrappers: cadmpeg_ir::members::NonEmptyMembers<DesignPatternAxisWrapper>,
         /// Persistent ASM identity shared by the wrappers.
         persistent_identity: u64,
         /// Resolved model-space axis, when exact.
@@ -271,7 +271,7 @@ pub(crate) struct DesignPatternAxisWrapper {
 }
 
 /// Axis construction carried by a fixed circular-pattern scope.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum DesignCircularPatternAxisWire {
     /// Axis coordinates stored directly in the Design record.
@@ -430,13 +430,16 @@ impl From<DesignCircularPatternAxis> for DesignCircularPatternAxisWire {
 }
 
 /// Instances one rectangular-pattern instance search admits.
+// resource-cap: MAX_RECTANGULAR_PATTERN_INSTANCES = 4
 pub(crate) const MAX_RECTANGULAR_PATTERN_INSTANCES: usize = 4_096;
 
 /// Bytes one instance record may span in a rectangular-pattern instance search.
+// resource-cap: MAX_RECTANGULAR_PATTERN_RECORD_BYTES = 4
 pub(crate) const MAX_RECTANGULAR_PATTERN_RECORD_BYTES: usize = 1 << 20;
 
 /// Bytes the instance records of one rectangular-pattern instance search may
 /// span together.
+// resource-cap: MAX_RECTANGULAR_PATTERN_SCANNED_BYTES = 4
 pub(crate) const MAX_RECTANGULAR_PATTERN_SCANNED_BYTES: usize = 1 << 24;
 
 /// Transform comparisons one rectangular-pattern instance search may make
@@ -814,50 +817,6 @@ impl DesignRectangularPatternConstruction {
         }
     }
 
-    /// The neutral grid positions of the suppressed instances: `[first,
-    /// second]` over the active directions. A symmetric direction numbers its
-    /// instances as the neutral grid does: odd positions along the direction,
-    /// even ones against it. A position that stands for the coincident
-    /// instances of an inactive direction is omitted when all of them are
-    /// suppressed. `None` when a key names no position within both counts.
-    pub(crate) fn omitted_grid_positions(&self) -> Option<Vec<[u32; 2]>> {
-        let Some(distribution) = self.distribution() else {
-            return Some(Vec::new());
-        };
-        let counts = [self.u_count(), self.v_count()];
-        let extents = [self.u_extent(), self.v_extent()];
-        let active = [0, 1].map(|axis| counts[axis] > 1 && extents[axis] != 0.0);
-        let copies: u64 = (0..2)
-            .filter(|axis| !active[*axis])
-            .map(|axis| u64::from(counts[axis]))
-            .product();
-        let positions = distribution
-            .suppressed
-            .value
-            .iter()
-            .map(|key| {
-                let position = suppressed_instance_position(*key)?;
-                (position[0] < counts[0] && position[1] < counts[1]).then_some(position)
-            })
-            .collect::<Option<std::collections::BTreeSet<_>>>()?;
-        let mut suppressed = std::collections::BTreeMap::<[u32; 2], u64>::new();
-        for [u, v] in positions {
-            let neutral = match active {
-                [true, true] => [u, v],
-                [true, false] => [u, 0],
-                [false, true] => [v, 0],
-                [false, false] => [0, 0],
-            };
-            *suppressed.entry(neutral).or_default() += 1;
-        }
-        Some(
-            suppressed
-                .into_iter()
-                .filter_map(|(position, count)| (count == copies).then_some(position))
-                .collect(),
-        )
-    }
-
     pub(crate) fn distribution(&self) -> Option<&DesignRectangularPatternDistribution> {
         self.distribution.as_ref()
     }
@@ -1203,6 +1162,7 @@ mod tests {
     };
     use crate::records::identity::Located;
     use crate::records::sketch_placement::SketchPlacementMatrix;
+    use cadmpeg_core::serde_erase::json;
 
     #[test]
     fn suppressed_instance_keys_name_their_grid_positions() {
@@ -1226,85 +1186,6 @@ mod tests {
         assert!(super::suppressed_instance_position(u32::MAX).is_some());
     }
 
-    #[test]
-    fn suppressed_keys_map_to_the_active_directions() {
-        // `keys` suppressed in a pattern of the given counts and extents.
-        let with = |counts: [u32; 2], extents: [f64; 2], symmetric: bool, keys: Vec<u32>| {
-            let mut wire = DesignRectangularPatternConstructionWire::from(construction(None));
-            [wire.u_count, wire.v_count] = counts;
-            [wire.u_extent, wire.v_extent] = extents;
-            wire.distribution = Some(DesignRectangularPatternDistribution {
-                record_index: 9,
-                symmetric: Located {
-                    value: symmetric,
-                    offset: 109,
-                },
-                symmetric_two: Located {
-                    value: false,
-                    offset: 110,
-                },
-                total_extent: Located {
-                    value: false,
-                    offset: 158,
-                },
-                compute_option: Located {
-                    value: 0,
-                    offset: 146,
-                },
-                seed_kind: Located {
-                    value: 0,
-                    offset: 150,
-                },
-                body_references: Located {
-                    value: 0,
-                    offset: 134,
-                },
-                untyped_body_references: 0,
-                suppressed: Located {
-                    value: keys,
-                    offset: 170,
-                },
-            });
-            DesignRectangularPatternConstruction::try_from(wire)
-                .expect("construction")
-                .omitted_grid_positions()
-        };
-        // Both directions active: `[u, v]`.
-        assert_eq!(
-            with([3, 3], [1.2, 1.2], false, vec![5, 13]),
-            Some(vec![[1, 1], [2, 2]])
-        );
-        // Only direction one active: `[u, 0]`; a key off that direction refuses.
-        assert_eq!(
-            with([5, 1], [2.4, 0.6], false, vec![3, 10]),
-            Some(vec![[1, 0], [3, 0]])
-        );
-        assert_eq!(with([5, 1], [2.4, 0.6], false, vec![2]), None);
-        // Only direction two active: its index becomes the first coordinate.
-        assert_eq!(
-            with([1, 4], [0.6, 1.8], false, vec![2, 7]),
-            Some(vec![[1, 0], [3, 0]])
-        );
-        // A symmetric direction keeps the neutral numbering: position 1 lies
-        // along it and position 2 against it.
-        assert_eq!(
-            with([3, 1], [1.2, 0.0], true, vec![3, 6]),
-            Some(vec![[1, 0], [2, 0]])
-        );
-        // A position of a coincident direction two is omitted when all three
-        // of its instances are suppressed.
-        assert_eq!(with([3, 3], [1.2, 0.0], false, vec![3]), Some(Vec::new()));
-        assert_eq!(
-            with([3, 3], [1.2, 0.0], false, vec![3, 5, 8, 6]),
-            Some(vec![[1, 0]])
-        );
-        // No key, or no distribution block, omits nothing.
-        assert_eq!(with([3, 3], [1.2, 0.0], true, Vec::new()), Some(Vec::new()));
-        assert_eq!(
-            construction(None).omitted_grid_positions(),
-            Some(Vec::new())
-        );
-    }
     use std::num::NonZeroU32;
 
     #[derive(serde::Serialize)]
@@ -1380,9 +1261,9 @@ mod tests {
             .unwrap(),
             persistent_identity: 7,
             resolved: resolved.then(|| DesignAxis {
-                origin: cadmpeg_ir::features::geometry::FinitePoint3::new(
-                    cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-                )
+                origin: cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+                    0.0, 0.0, 0.0,
+                ))
                 .unwrap(),
                 direction: cadmpeg_ir::units::UnitVector3::new(cadmpeg_ir::math::Vector3::new(
                     0.0, 0.0, 1.0,
@@ -1406,10 +1287,7 @@ mod tests {
         };
         for axis in [inline, circular_axis(false), circular_axis(true)] {
             let owned = DesignCircularPatternAxisWire::from(axis.clone());
-            assert_eq!(
-                serde_json::to_vec(&axis).unwrap(),
-                serde_json::to_vec(&owned).unwrap()
-            );
+            assert_eq!(json::to_vec(&axis).unwrap(), json::to_vec(&owned).unwrap());
         }
     }
 
@@ -1420,7 +1298,7 @@ mod tests {
             id: "f3d:native:circular-pattern-axis#0",
             value: &axis,
         };
-        crate::test_support::native_test::assert_borrowed_native_retained_limit(
+        crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
             &record,
             "design_parameter_scopes",
             || CIRCULAR_PATTERN_AXIS_CLONE_COUNT.with(|count| count.set(0)),
@@ -1436,8 +1314,8 @@ mod tests {
         ] {
             let owned = DesignRectangularPatternInstancesWire::from(instances.clone());
             assert_eq!(
-                serde_json::to_vec(&instances).unwrap(),
-                serde_json::to_vec(&owned).unwrap()
+                json::to_vec(&instances).unwrap(),
+                json::to_vec(&owned).unwrap()
             );
         }
     }
@@ -1449,7 +1327,7 @@ mod tests {
             id: "f3d:native:pattern-instances#0",
             value: &instances,
         };
-        crate::test_support::native_test::assert_borrowed_native_retained_limit(
+        crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
             &record,
             "design_parameter_scopes",
             || RECTANGULAR_PATTERN_INSTANCES_CLONE_COUNT.with(|count| count.set(0)),
@@ -1462,8 +1340,8 @@ mod tests {
         for record in [construction(None), construction(Some(components()))] {
             let owned = DesignRectangularPatternConstructionWire::from(record.clone());
             assert_eq!(
-                serde_json::to_vec(&record).unwrap(),
-                serde_json::to_vec(&owned).unwrap()
+                json::to_vec(&record).unwrap(),
+                json::to_vec(&owned).unwrap()
             );
         }
     }
@@ -1475,7 +1353,7 @@ mod tests {
             id: "f3d:native:pattern-construction#0",
             value: &construction,
         };
-        crate::test_support::native_test::assert_borrowed_native_retained_limit(
+        crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
             &record,
             "design_parameter_scopes",
             || RECTANGULAR_PATTERN_CONSTRUCTION_CLONE_COUNT.with(|count| count.set(0)),
@@ -1485,10 +1363,10 @@ mod tests {
 
     #[test]
     fn historical_pattern_axis_refuses_empty_wrapper_arrays() {
-        let mut wire = serde_json::to_value(circular_axis(false)).unwrap();
-        wire["wrapper_record_indices"] = serde_json::json!([]);
-        wire["identity_offsets"] = serde_json::json!([]);
-        let error = serde_json::from_value::<DesignCircularPatternAxis>(wire).unwrap_err();
+        let mut wire = json::to_value(circular_axis(false)).unwrap();
+        wire["wrapper_record_indices"] = cadmpeg_core::json!([]);
+        wire["identity_offsets"] = cadmpeg_core::json!([]);
+        let error = json::from_value::<DesignCircularPatternAxis>(wire).unwrap_err();
         assert!(error.to_string().contains("wrappers must be nonempty"));
     }
 
@@ -1496,18 +1374,18 @@ mod tests {
     fn rectangular_pattern_instances_validate_scalar_count_and_active_axis() {
         for count in [0, 1, 3] {
             let mut record = construction(Some(components()));
-            let previous = serde_json::to_vec(&record).unwrap();
+            let previous = json::to_vec(&record).unwrap();
             let frames = (0..count).map(frame).collect();
             assert!(record
                 .try_set_instances(Some(DesignRectangularPatternInstances::Bodies(frames)))
                 .is_err());
-            assert_eq!(serde_json::to_vec(&record).unwrap(), previous);
-            let mut wire = serde_json::to_value(&record).unwrap();
-            wire["instances"] = serde_json::to_value(DesignRectangularPatternInstances::Bodies(
+            assert_eq!(json::to_vec(&record).unwrap(), previous);
+            let mut wire = json::to_value(&record).unwrap();
+            wire["instances"] = json::to_value(DesignRectangularPatternInstances::Bodies(
                 (0..count).map(frame).collect(),
             ))
             .unwrap();
-            assert!(serde_json::from_value::<DesignRectangularPatternConstruction>(wire).is_err());
+            assert!(json::from_value::<DesignRectangularPatternConstruction>(wire).is_err());
         }
         let mut wire = DesignRectangularPatternConstructionWire::from(construction(None));
         wire.v_count = 2;
@@ -1577,9 +1455,9 @@ mod tests {
         });
         let record = DesignRectangularPatternConstruction::try_from(wire.clone()).unwrap();
         assert_eq!(record.distribution(), wire.distribution.as_ref());
-        let json = serde_json::to_value(&record).unwrap();
+        let json = json::to_value(&record).unwrap();
         assert_eq!(
-            serde_json::from_value::<DesignRectangularPatternConstruction>(json).unwrap(),
+            json::from_value::<DesignRectangularPatternConstruction>(json).unwrap(),
             record
         );
     }
@@ -1587,7 +1465,7 @@ mod tests {
     #[test]
     fn rectangular_pattern_capped_instance_search_round_trips_without_instances() {
         let uncapped = construction(None);
-        assert!(serde_json::to_value(&uncapped)
+        assert!(json::to_value(&uncapped)
             .unwrap()
             .get("instance_search_cap")
             .is_none());
@@ -1598,10 +1476,10 @@ mod tests {
             record.instance_search_cap(),
             Some(RectangularPatternSearchCap::ScannedBytes)
         );
-        let value = serde_json::to_value(&record).unwrap();
+        let value = json::to_value(&record).unwrap();
         assert_eq!(value["instance_search_cap"], "scanned-bytes");
         assert_eq!(
-            serde_json::from_value::<DesignRectangularPatternConstruction>(value).unwrap(),
+            json::from_value::<DesignRectangularPatternConstruction>(value).unwrap(),
             record
         );
         wire.instances = Some(components());
@@ -1697,7 +1575,7 @@ mod tests {
             offset: 63,
         });
         let record = DesignRectangularPatternConstruction::try_from(wire.clone()).unwrap();
-        let encoded = serde_json::to_value(&record).unwrap();
+        let encoded = json::to_value(&record).unwrap();
         for (field, value) in [
             ("distance_type", 6),
             ("selection_kind", 9),
@@ -1705,33 +1583,29 @@ mod tests {
         ] {
             let mut corrupt = encoded.clone();
             corrupt["directions"][0][field] = value.into();
-            assert!(
-                serde_json::from_value::<DesignRectangularPatternConstruction>(corrupt).is_err()
-            );
+            assert!(json::from_value::<DesignRectangularPatternConstruction>(corrupt).is_err());
         }
         let mut span = encoded.clone();
         span["directions"][0]["distance_type"] = 8.into();
         span["directions"][0]["selection_kind"] = 16.into();
-        span["directions"][0]["displacement"] = serde_json::json!([0.0, 0.0, 1.0]);
-        assert!(serde_json::from_value::<DesignRectangularPatternConstruction>(span).is_ok());
+        span["directions"][0]["displacement"] = cadmpeg_core::json!([0.0, 0.0, 1.0]);
+        assert!(json::from_value::<DesignRectangularPatternConstruction>(span).is_ok());
         let mut zero = encoded.clone();
-        zero["secondary_direction"]["value"] = serde_json::json!([0.0, 0.0, 0.0]);
-        assert!(serde_json::from_value::<DesignRectangularPatternConstruction>(zero).is_err());
+        zero["secondary_direction"]["value"] = cadmpeg_core::json!([0.0, 0.0, 0.0]);
+        assert!(json::from_value::<DesignRectangularPatternConstruction>(zero).is_err());
         let mut missing = encoded;
-        missing["directions"] = serde_json::json!([]);
-        assert!(serde_json::from_value::<DesignRectangularPatternConstruction>(missing).is_err());
+        missing["directions"] = cadmpeg_core::json!([]);
+        assert!(json::from_value::<DesignRectangularPatternConstruction>(missing).is_err());
         let mut inactive_one = wire.clone();
         inactive_one.u_extent = 0.0;
         let record = DesignRectangularPatternConstruction::try_from(inactive_one).unwrap();
         assert_eq!(record.active_direction_count(), 1);
         assert_eq!(record.directions().len(), 1);
         assert!(record.secondary_direction().is_some());
-        assert!(
-            serde_json::from_value::<DesignRectangularPatternConstruction>(
-                serde_json::to_value(&record).unwrap()
-            )
-            .is_ok()
-        );
+        assert!(json::from_value::<DesignRectangularPatternConstruction>(
+            json::to_value(&record).unwrap()
+        )
+        .is_ok());
         wire.v_count = 1;
         wire.v_extent = 0.0;
         assert!(DesignRectangularPatternConstruction::try_from(wire).is_err());

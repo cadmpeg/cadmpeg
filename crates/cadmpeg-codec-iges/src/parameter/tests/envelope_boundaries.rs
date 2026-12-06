@@ -144,8 +144,7 @@ fn blank_parameter_field_is_an_omitted_value() {
         .unwrap();
 
     assert_eq!(result.ir().geometry.points.len(), 1);
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 
@@ -235,13 +234,26 @@ fn a_back_pointer_naming_another_entry_quarantines_both_records() {
     let result = IgesCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .unwrap();
-    let native = result.ir().native.namespace("iges").unwrap();
     let losses = &result.report().losses;
-    let code = IgesLossCode::ParameterDataQuarantined.kind();
-    assert_eq!(native.arenas()["quarantined_parameter_records"].len(), 2);
+    for sequence in [1, 3] {
+        assert_eq!(
+            crate::test_support::given_up_part_bytes(&result, ("parameter-data", sequence)).len(),
+            80
+        );
+    }
     assert!(result.ir().geometry.points.is_empty());
     assert_eq!(losses.len(), 2, "{losses:#?}");
-    assert!(losses.iter().all(|loss| loss.code == code));
+    assert_eq!(
+        crate::test_support::reported_count(
+            result.report(),
+            IgesLossCode::ParameterDataQuarantined
+        ),
+        2
+    );
+    crate::test_support::assert_gives_up(
+        result.report(),
+        &[("parameter-data", 1), ("parameter-data", 3)],
+    );
 }
 
 #[test]

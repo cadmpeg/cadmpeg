@@ -4,7 +4,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde_json::{json, Value};
+use cadmpeg_core::json;
+use serde_json::Value;
 
 use crate::design::evaluation::{EvaluationStatus, StateContent, StateDelta};
 use crate::design::names::NameEntry;
@@ -45,7 +46,7 @@ fn after_feature(name: &str) -> Value {
 fn rolled_back(pick: &Value) -> CadIr {
     let a = feature(
         "a",
-        json!({"kind": "unresolved", "value": {"family": "extrude"}}),
+        json!({"kind": "unresolved", "value": {"family": "extrude", "native_options": {}, "source_settings": {}}}),
     );
     let b = feature(
         "b",
@@ -82,6 +83,8 @@ fn rolled_back(pick: &Value) -> CadIr {
             "rollback": {"kind": "end"}
         }
     })));
+    ir.model.product_definitions.push(super::part());
+    crate::examples::add_document_root(&mut ir);
     ir.design.scopes.push(DesignScope {
         definition: id("product_definition", "part"),
         roots: vec![id("container", "timeline")],
@@ -90,6 +93,7 @@ fn rolled_back(pick: &Value) -> CadIr {
         occurrences: BTreeMap::new(),
         current: Vec::new(),
         unproduced: BTreeSet::default(),
+        unstated: None,
     });
     ir.design.features = vec![a, b];
     let records = crate::examples::unit_cube().unwrap().geometry;

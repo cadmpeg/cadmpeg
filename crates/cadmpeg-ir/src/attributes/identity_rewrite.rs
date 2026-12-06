@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Rewrite the identities owned by these fields.
 
-use super::{AttributeJson, AttributeMapEntry, AttributeTarget, AttributeValue, SourceAttribute};
+use super::{AttributeJson, AttributeTarget, AttributeValue, SourceAttribute};
 use crate::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -20,7 +20,20 @@ macro_rules! rewrite_native_target {
                     _ => None,
                 },
             ),)*
-            Some("document" | "tessellation" | "record") => Ok(()),
+            Some("document") => Ok(()),
+            Some("record") => match $value.get_mut("value") {
+                Some(record) => crate::schema::rewrite::typed::native_fields::rewrite_field(
+                    $ctx,
+                    record,
+                    "id",
+                    $map,
+                    |owner: &Self| match owner {
+                        Self::Record { id, .. } => Some(id),
+                        _ => None,
+                    },
+                ),
+                None => Ok(()),
+            },
             _ => Err(CodecError::malformed(
                 "native attribute target has an invalid kind",
             )),
@@ -29,10 +42,10 @@ macro_rules! rewrite_native_target {
 }
 
 impl RewriteIdentities for AttributeTarget {
-    fn rewrite_native_value<F: FnMut(&str) -> Result<String, CodecError>>(
+    fn rewrite_native_value(
         ctx: &DecodeContext<'_>,
         value: &mut serde_json::Value,
-        map: &mut IdentityMap<'_, F>,
+        map: &mut IdentityMap<'_>,
     ) -> Result<(), CodecError> {
         let _depth = ctx.enter_nested("walk native attribute target")?;
 
@@ -56,10 +69,9 @@ impl RewriteIdentities for AttributeTarget {
             "product_definition" => ProductDefinition,
             "occurrence" => Occurrence,
             "pmi" => Pmi,
-            "semantic_annotation" => SemanticAnnotation,
             "drawing" => Drawing,
-            "view_presentation" => ViewPresentation,
             "configuration" => Configuration,
+            "tessellation" => Tessellation,
         )
     }
     fn visit_identity_references(
@@ -89,9 +101,7 @@ impl RewriteIdentities for AttributeTarget {
             Self::Occurrence(id) => id.visit_identity_references(ctx, visitor),
             Self::Tessellation(id) => id.visit_identity_references(ctx, visitor),
             Self::Pmi(id) => id.visit_identity_references(ctx, visitor),
-            Self::SemanticAnnotation(id) => id.visit_identity_references(ctx, visitor),
             Self::Drawing(id) => id.visit_identity_references(ctx, visitor),
-            Self::ViewPresentation(id) => id.visit_identity_references(ctx, visitor),
             Self::Configuration(id) => id.visit_identity_references(ctx, visitor),
             Self::Record { arena, id } => {
                 arena.visit_identity_references(ctx, visitor)?;
@@ -99,10 +109,10 @@ impl RewriteIdentities for AttributeTarget {
             }
         }
     }
-    fn rewrite_identities<F: FnMut(&str) -> Result<String, CodecError>>(
+    fn rewrite_identities(
         self,
         ctx: &DecodeContext<'_>,
-        map: &mut IdentityMap<'_, F>,
+        map: &mut IdentityMap<'_>,
     ) -> Result<Self, CodecError> {
         let _depth = ctx.enter_nested("typed rewrite variant")?;
 
@@ -128,11 +138,7 @@ impl RewriteIdentities for AttributeTarget {
             Self::Occurrence(id) => Self::Occurrence(id.rewrite_identities(ctx, map)?),
             Self::Tessellation(id) => Self::Tessellation(id.rewrite_identities(ctx, map)?),
             Self::Pmi(id) => Self::Pmi(id.rewrite_identities(ctx, map)?),
-            Self::SemanticAnnotation(id) => {
-                Self::SemanticAnnotation(id.rewrite_identities(ctx, map)?)
-            }
             Self::Drawing(id) => Self::Drawing(id.rewrite_identities(ctx, map)?),
-            Self::ViewPresentation(id) => Self::ViewPresentation(id.rewrite_identities(ctx, map)?),
             Self::Configuration(id) => Self::Configuration(id.rewrite_identities(ctx, map)?),
             Self::Record { arena, id } => Self::Record {
                 arena: arena.rewrite_identities(ctx, map)?,
@@ -150,13 +156,10 @@ rewrite_enum!(AttributeValue, []; {
     Reference(field0),
     Parameter(field0),
     Vector(field0),
-    Map(field0),
     SubReference {object, subelements},
     ExternalReference {document, object, subelements},
     EmptyReference,
-    Json(field0),
 });
-rewrite_record!(AttributeMapEntry, []; {key, value});
 rewrite_enum!(AttributeJson, []; {
     Null,
     Boolean(field0),
@@ -167,4 +170,11 @@ rewrite_enum!(AttributeJson, []; {
     Array(field0),
     Object(field0),
 });
-rewrite_record!(SourceAttribute, []; {id, target, name, values, native_ref});
+rewrite_record!(SourceAttribute, []; {id, target, name, values});
+
+one_zero_enum!(AttributeTarget; {
+    Document, Body(value), Face(value), Shell(value), Loop(value), Coedge(value), Edge(value),
+    Vertex(value), Region(value), Surface(value), Curve(value), Point(value), Feature(value),
+    Sketch(value), Parameter(value), ProductDefinition(value), Occurrence(value),
+    Tessellation(value), Pmi(value), Drawing(value), Configuration(value), Record {arena, id},
+});

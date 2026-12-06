@@ -1,8 +1,7 @@
 //! Every owned lane must corroborate a sweep operation.
 
 use super::*;
-use cadmpeg_ir::features::sweeps::SweepMode;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+use crate::resolved_features::scalars::FeatureObjectNames;
 
 fn sweep_history() -> FeatureHistory {
     FeatureHistory {
@@ -75,17 +74,13 @@ fn sweep_lane(code: u32) -> FeatureInputLane {
     }
 }
 
-fn projected_mode(lanes: &[FeatureInputLane]) -> SweepMode {
+fn projected_join(lanes: &[FeatureInputLane]) -> bool {
     let histories = [sweep_history()];
-    let mut features = crate::history::project::project_features(&histories)
-        .expect("authored sweep history projects");
-    super::super::bind_sweep_operations(&mut features, &histories, lanes, Some(8));
-    let FeatureDefinition::Operation(FeatureOperation::Sweep { shape, .. }) =
-        features[0].evaluation.definition()
-    else {
-        panic!("history must remain a sweep");
-    };
-    shape.mode()
+    let lane_names = lanes
+        .iter()
+        .map(|lane| (lane, FeatureObjectNames::new(&lane.names)))
+        .collect::<Vec<_>>();
+    super::super::sweep_joins(&histories[0].features[0], &lane_names, Some(8))
 }
 
 #[test]
@@ -95,15 +90,10 @@ fn an_owned_unknown_word_cannot_corroborate_join_in_either_lane_order() {
             vec![sweep_lane(15), sweep_lane(code)],
             vec![sweep_lane(code), sweep_lane(15)],
         ] {
-            assert!(matches!(projected_mode(&lanes), SweepMode::Unresolved {}));
+            assert!(!projected_join(&lanes));
         }
     }
-    assert!(matches!(
-        projected_mode(&[sweep_lane(15), sweep_lane(15)]),
-        SweepMode::Solid {
-            op: cadmpeg_ir::features::sweeps::SolidSweepOperation::Join
-        }
-    ));
+    assert!(projected_join(&[sweep_lane(15), sweep_lane(15)]));
 }
 
 #[test]
@@ -114,7 +104,7 @@ fn malformed_or_ambiguous_owned_lanes_cannot_disappear_from_consensus() {
     ambiguous.names.push(ambiguous.names[0].clone());
     for bad in [malformed, ambiguous] {
         for lanes in [vec![sweep_lane(15), bad.clone()], vec![bad, sweep_lane(15)]] {
-            assert!(matches!(projected_mode(&lanes), SweepMode::Unresolved {}));
+            assert!(!projected_join(&lanes));
         }
     }
 }
@@ -124,10 +114,5 @@ fn a_lane_without_an_owner_does_not_veto_an_independent_sweep() {
     let mut unrelated = sweep_lane(17);
     unrelated.names[0].object_id = ObjectId::from_value(73);
     unrelated.names[0].value = "Other".into();
-    assert!(matches!(
-        projected_mode(&[sweep_lane(15), unrelated]),
-        SweepMode::Solid {
-            op: cadmpeg_ir::features::sweeps::SolidSweepOperation::Join
-        }
-    ));
+    assert!(projected_join(&[sweep_lane(15), unrelated]));
 }

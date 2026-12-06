@@ -90,10 +90,10 @@ fn typed_ordered_map_rewrite_accepts_keys_without_hashing() {
         ) -> Result<(), CodecError> {
             self.0.visit_identity_references(ctx, visitor)
         }
-        fn rewrite_identities<F: FnMut(&str) -> Result<String, CodecError>>(
+        fn rewrite_identities(
             self,
             ctx: &DecodeContext<'_>,
-            map: &mut IdentityMap<'_, F>,
+            map: &mut IdentityMap<'_>,
         ) -> Result<Self, CodecError> {
             self.0.rewrite_identities(ctx, map).map(Self)
         }
@@ -147,7 +147,7 @@ fn typed_identity_rewrite_retains_its_grammar_proof_through_the_cache() {
 #[test]
 fn typed_rewrite_skips_identity_free_point_grids() {
     let rows = (0..4096)
-        .map(|_| vec![crate::features::geometry::FinitePoint3::ZERO; 4])
+        .map(|_| vec![crate::units::FinitePoint3::ZERO; 4])
         .collect::<Vec<_>>();
     let outer = rows.as_ptr();
     let inner = rows[0].as_ptr();
@@ -164,7 +164,7 @@ fn typed_rewrite_skips_identity_free_point_grids() {
     assert!(rows
         .iter()
         .flatten()
-        .all(|point| *point == crate::features::geometry::FinitePoint3::ZERO));
+        .all(|point| *point == crate::units::FinitePoint3::ZERO));
     map.finish().unwrap();
     drop(map);
     ctx.finish_session().unwrap();

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-use crate::features::geometry::FinitePoint3;
 use crate::geometry::sampled::{PolylineCurve, PolylineSamples, PolylineVertex};
 use crate::math::Point3;
-use crate::scalar::FiniteReal;
+use crate::scalar::{FiniteReal, NonNegativeReal};
+use crate::units::FinitePoint3;
+use cadmpeg_core::serde_erase::json;
 
 fn raw(parameters: Option<[f64; 3]>) -> PolylineSamples {
     let points = [
@@ -67,7 +68,7 @@ fn polyline_construction_preserves_diagnostic_order() {
     );
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     assert_eq!(
-        PolylineCurve::from_checked_samples(checked(Some([0., 0., 0.])), -1.)
+        PolylineCurve::from_checked_samples(checked(Some([0., 0., 0.])), Some(-1.))
             .expect_err("negative deflection")
             .to_string(),
         "chordal_deflection must be finite and non-negative"
@@ -80,7 +81,7 @@ fn polyline_construction_accepts_both_lanes_and_either_parameter_direction() {
     for parameters in [None, Some([0., 1., 2.]), Some([2., 1., 0.])] {
         let curve = PolylineCurve::new(raw(parameters), 0.25).expect("valid");
         assert_eq!(
-            serde_json::from_str::<PolylineCurve>(&serde_json::to_string(&curve).expect("wire"))
+            serde_json::from_str::<PolylineCurve>(&json::to_string(&curve).expect("wire"))
                 .expect("context-free serde"),
             curve
         );
@@ -95,7 +96,7 @@ fn checked_polyline_construction_moves_sample_rows() {
                 let address = points.as_ptr();
                 let curve = PolylineCurve::from_checked_samples(
                     PolylineSamples::Unparameterized { points },
-                    0.25,
+                    Some(0.25),
                 )
                 .expect("valid");
                 let PolylineSamples::Unparameterized { points } = &curve.samples else {
@@ -108,7 +109,7 @@ fn checked_polyline_construction_moves_sample_rows() {
                 let address = vertices.as_ptr();
                 let curve = PolylineCurve::from_checked_samples(
                     PolylineSamples::Parameterized { vertices },
-                    0.25,
+                    Some(0.25),
                 )
                 .expect("valid");
                 let PolylineSamples::Parameterized { vertices } = &curve.samples else {
@@ -118,6 +119,9 @@ fn checked_polyline_construction_moves_sample_rows() {
                 curve
             }
         };
-        assert_eq!(curve.chordal_deflection().get(), 0.25);
+        assert_eq!(
+            curve.chordal_deflection().map(NonNegativeReal::get),
+            Some(0.25)
+        );
     }
 }

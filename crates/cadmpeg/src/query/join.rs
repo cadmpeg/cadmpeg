@@ -330,7 +330,7 @@ fn canonical_key(value: &Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{join_records, JoinMode, JoinSpec, ROWS_BUILT};
-    use serde_json::json;
+    use cadmpeg_core::json;
     use serde_json::Value;
 
     fn spec<'a>(
@@ -346,7 +346,7 @@ mod tests {
             right,
             left_key,
             right_key,
-            left_arena: "model.features",
+            left_arena: "design.features",
             right_arena: "native.rhino.unknowns",
             mode,
             files,
@@ -370,7 +370,7 @@ mod tests {
         assert_eq!(rows[0]["key"], "n1");
         assert_eq!(rows[0]["left"]["id"], "f1");
         assert_eq!(rows[0]["right"]["id"], "n1");
-        assert_eq!(rows[0]["left_arena"], "model.features");
+        assert_eq!(rows[0]["left_arena"], "design.features");
         assert_eq!(rows[0]["right_arena"], "native.rhino.unknowns");
         assert!(rows[0].get("left_file").is_none());
     }

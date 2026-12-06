@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Historical edge-operand binding tests.
-#![allow(clippy::unwrap_used)]
 
 use crate::history::edge_operand_history::bind_edge_operand_history_candidates;
+use cadmpeg_core::serde_erase::json;
 use std::collections::HashMap;
 
 #[test]
@@ -23,7 +23,7 @@ fn sole_transition_deletion_does_not_supply_operand_identity() {
         })
         .unwrap();
     let mut operand: crate::records::topology::edge_identity::DesignEdgeOperand =
-        serde_json::from_value(serde_json::json!({
+        json::from_value(cadmpeg_core::json!({
             "id": format!("{stream}:design-edge-operand#20"),
             "scope_record_index": 10,
             "scope_reference_ordinal": 0,
@@ -112,7 +112,7 @@ fn a_rebind_that_stops_before_the_transition_clears_its_deleted_edges() {
 
     let stream = "f3d:Design/BulkStream.dat";
     let mut operand: crate::records::topology::edge_identity::DesignEdgeOperand =
-        serde_json::from_value(serde_json::json!({
+        json::from_value(cadmpeg_core::json!({
             "id": format!("{stream}:design-edge-operand#20"),
             "scope_record_index": 10,
             "scope_reference_ordinal": 0,
@@ -214,7 +214,7 @@ fn primary_reference_edges_bind_in_the_named_input_topology() {
                 })
                 .unwrap();
             let mut operand: crate::records::topology::edge_identity::DesignEdgeOperand =
-                serde_json::from_value(serde_json::json!({
+                json::from_value(cadmpeg_core::json!({
                     "id": format!("{stream}:design-edge-operand#20"),
                     "scope_record_index": 10,
                     "scope_reference_ordinal": 0,
@@ -364,12 +364,30 @@ fn primary_reference_edges_bind_in_the_named_input_topology() {
 
 #[test]
 fn revolve_axis_edge_is_shared_by_the_first_recipe_side_faces() {
+    first_side_faces_share_the_operand_edge(
+        &crate::records::feature::scope::DesignFeatureKind::Revolve,
+    );
+}
+
+#[test]
+fn sweep_path_edge_is_shared_by_the_first_recipe_side_faces() {
+    first_side_faces_share_the_operand_edge(
+        &crate::records::feature::scope::DesignFeatureKind::Sweep,
+    );
+}
+
+/// An edge recipe of a `kind` scope without selector contexts resolves to the
+/// edge that its first side's support faces share, and a Revolve also states
+/// the axis of that edge.
+fn first_side_faces_share_the_operand_edge(
+    kind: &crate::records::feature::scope::DesignFeatureKind,
+) {
     use crate::history_records::{
         AsmDeltaState, AsmHistoricalCoedge, AsmHistoricalCurveAxis,
         AsmHistoricalOptionalCarrierBinding, AsmHistoricalPersistentSubentityTag,
         AsmHistoricalRelation, AsmHistoricalTopology,
     };
-    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    use crate::records::feature::scope::DesignParameterScope;
     use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
     use cadmpeg_ir::math::{Point3, Vector3};
     let program = [
@@ -388,7 +406,7 @@ fn revolve_axis_edge_is_shared_by_the_first_recipe_side_faces() {
         let stream = "f3d:Design/BulkStream.dat";
         let mut scope = DesignParameterScope::empty(
             &format!("{stream}:design-parameter-scope#10"),
-            DesignFeatureKind::Revolve,
+            kind.clone(),
             10,
         );
         scope
@@ -398,9 +416,9 @@ fn revolve_axis_edge_is_shared_by_the_first_recipe_side_faces() {
                 draft.layout_fixture_tail();
             })
             .unwrap();
-        let reference = |token: &str| serde_json::json!({"selector": 1, "selector_offset": 0, "token": token, "token_offset": 0, "design_reference": 50, "design_reference_offset": 0});
+        let reference = |token: &str| cadmpeg_core::json!({"selector": 1, "selector_offset": 0, "token": token, "token_offset": 0, "design_reference": 50, "design_reference_offset": 0});
         let mut operand: crate::records::topology::edge_identity::DesignEdgeOperand =
-            serde_json::from_value(serde_json::json!({
+            json::from_value(cadmpeg_core::json!({
                 "id": format!("{stream}:design-edge-operand#20"),
                 "scope_record_index": 10,
                 "scope_reference_ordinal": 0,
@@ -556,14 +574,14 @@ fn revolve_axis_edge_is_shared_by_the_first_recipe_side_faces() {
         assert_eq!(operand.resolved_edge_slot, expected, "{second_token}");
         assert_eq!(
             operand.resolved_axis,
-            expected.and_then(
-                |_| crate::records::feature::patterns::DesignAxis::from_parts(
-                    cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(-5.0, 0.0, 0.0))?,
-                    cadmpeg_ir::features::geometry::FiniteVector3::new(Vector3::new(
-                        0.0, 1.0, 0.0
-                    ))?,
-                )
-            ),
+            expected
+                .filter(|_| *kind == crate::records::feature::scope::DesignFeatureKind::Revolve)
+                .and_then(
+                    |_| crate::records::feature::patterns::DesignAxis::from_parts(
+                        cadmpeg_ir::units::FinitePoint3::new(Point3::new(-5.0, 0.0, 0.0))?,
+                        cadmpeg_ir::units::FiniteVector3::new(Vector3::new(0.0, 1.0, 0.0))?,
+                    )
+                ),
             "{second_token}"
         );
     }

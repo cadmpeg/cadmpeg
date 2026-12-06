@@ -6,11 +6,10 @@
 //! ND, DEPDB, and unknown — so the synthetic frames below are that row's only
 //! evidence that classification reaches it at all.
 
-#![allow(clippy::unwrap_used)]
-
+use super::registry_ids::FORMAT;
 use super::{
     classify, DECLARED_LEGACY_ASCII_PRODUCT_RELEASE, DECLARED_LEGACY_ASCII_SCHEMA,
-    DECLARED_VERSION_LINE, FORMAT,
+    DECLARED_VERSION_LINE,
 };
 use crate::container::scan_bytes_ok;
 use crate::container::{Layout, UnknownLayout};
@@ -276,12 +275,7 @@ fn the_dialect_unverified_loss_carries_the_shared_taxonomy() {
         note.code.taxonomy(),
         cadmpeg_ir::report::loss::LossTaxonomy::SourceDialectUnverified
     );
-    // The shared taxonomy carries a strict floor of `Warning`, so
-    // a pinned decode strictness admits classified layouts only for Creo.
-    assert_eq!(
-        note.code.strict_floor(),
-        Some(cadmpeg_ir::report::Severity::Warning)
-    );
+    assert_eq!(note.code.strict_floor(), None);
 }
 
 #[test]

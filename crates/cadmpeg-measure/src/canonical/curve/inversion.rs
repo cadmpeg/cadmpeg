@@ -4,8 +4,9 @@
 mod boundary;
 mod speed;
 
+use crate::FastMap;
 use std::cmp::Ordering;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::BinaryHeap;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_core::CodecError;
@@ -15,25 +16,28 @@ use cadmpeg_ir::eval::{
     curve_tangent_solved, finite_or_refusal, nurbs_curve_parameter_domain,
     nurbs_curve_parameter_near_point,
 };
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::nurbs::bounds::speed_bound_by;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength};
 use cadmpeg_ir::topology::{IncreasingParameterInterval, ParameterInterval};
+use cadmpeg_ir::units::FinitePoint3;
 
 use boundary::BoundaryIndex;
 use speed::FiniteSpeed;
 
+// resource-cap: MAX_CURVE_PARAMETER_INTERVALS = 4
 const MAX_CURVE_PARAMETER_INTERVALS: usize = 512;
+// resource-cap: MAX_CURVE_PARAMETER_NEWTON_ITERATIONS = 4
 const MAX_CURVE_PARAMETER_NEWTON_ITERATIONS: usize = 12;
 
+// resource-cap: MAX_CACHED_CURVE_POINTS = N
 const MAX_CACHED_CURVE_POINTS: usize = 1 << 12;
 
 #[derive(Default)]
 struct CurvePoints {
-    values: HashMap<u64, Option<FinitePoint3>>,
+    values: FastMap<u64, Option<FinitePoint3>>,
 }
 
 impl CurvePoints {

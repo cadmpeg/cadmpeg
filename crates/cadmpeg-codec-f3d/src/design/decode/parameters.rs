@@ -39,7 +39,6 @@ use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::FiniteReal;
-use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 macro_rules! parameter_text {
@@ -70,8 +69,8 @@ pub(crate) fn decode_recipes(scan: &ContainerScan) -> Result<Vec<ConstructionRec
 pub(crate) struct UnparsedParameterRecords {
     /// Design `BulkStream` entry name.
     pub(crate) stream: String,
-    /// Number of distinct unparsed frames.
-    pub(crate) count: usize,
+    /// Byte range of each unparsed frame in the stream.
+    pub(crate) frames: Vec<std::ops::Range<usize>>,
 }
 
 /// A count of decoded parameters in one Design `BulkStream`.
@@ -88,7 +87,7 @@ pub(crate) struct StreamParameterCount {
 pub(crate) struct DecodedParameters {
     /// Canonical parameter records, sorted by identity.
     pub(crate) parameters: Vec<DesignParameter>,
-    /// Per-stream counts of parameter frames that match no grammar.
+    /// Per-stream ranges of parameter frames that match no grammar.
     pub(crate) unparsed: Vec<UnparsedParameterRecords>,
     /// Per-stream counts of decoded parameters with a set uninterpreted
     /// expression-trailer flag.
@@ -105,7 +104,7 @@ pub(crate) struct DecodedParameters {
 /// Decode every indexed parameter record in each Design `BulkStream`.
 ///
 /// A frame whose tail names the stream's parameter collection and that matches
-/// no parameter grammar is counted per stream so the caller reports it instead
+/// no parameter grammar is listed per stream so the caller reports it instead
 /// of dropping it silently.
 pub(crate) fn decode_parameters(scan: &ContainerScan) -> Result<DecodedParameters, CodecError> {
     let mut out = Vec::new();
@@ -123,7 +122,7 @@ pub(crate) fn decode_parameters(scan: &ContainerScan) -> Result<DecodedParameter
         let tail_targets = parameter_tail_targets(scan, &entry.name)?;
         let mut position = 0usize;
         let mut emitted_record_indices = HashSet::new();
-        let mut unparsed_count = 0usize;
+        let mut unparsed_frames = Vec::new();
         let mut trailer_flag_count = 0usize;
         let mut driven_flag_count = 0usize;
         let mut null_owner_count = 0usize;
@@ -156,7 +155,7 @@ pub(crate) fn decode_parameters(scan: &ContainerScan) -> Result<DecodedParameter
                         null_owner_count += usize::from(compact_null_owner);
                         header_flag_count += usize::from(header_flag);
                     }
-                    None => unparsed_count = next_unparsed_count(unparsed_count)?,
+                    None => unparsed_frames.push(at..end),
                 }
                 position = end;
             } else {
@@ -164,15 +163,15 @@ pub(crate) fn decode_parameters(scan: &ContainerScan) -> Result<DecodedParameter
                     || tail_targets.marks_parameter_frame(frame)
                     || (refused && !tail_targets.collections.is_empty())
                 {
-                    unparsed_count = next_unparsed_count(unparsed_count)?;
+                    unparsed_frames.push(at..end);
                 }
                 position = at + 1;
             }
         }
-        if unparsed_count != 0 {
+        if !unparsed_frames.is_empty() {
             unparsed.push(UnparsedParameterRecords {
                 stream: entry.name.clone(),
-                count: unparsed_count,
+                frames: unparsed_frames,
             });
         }
         if trailer_flag_count != 0 {
@@ -245,7 +244,7 @@ pub(in crate::design) struct ParsedDesignParameter {
 #[derive(Clone, Copy, Default)]
 struct TrailerFlagNotes {
     /// Whether the expression trailer sets a flag the decoder does not
-    /// interpret: the compact opaque flag, or a flag byte of a nine-byte or
+    /// interpret: a compact opaque, third, or fourth flag, or a flag byte of a nine-byte or
     /// ten-byte trailer that `DiscriminatedTrailer.uninterpreted` names.
     uninterpreted: bool,
     /// Whether the driven flag of a nine-byte or ten-byte trailer is set.
@@ -339,6 +338,16 @@ pub(crate) fn parse_design_parameter_record(payload: &[u8]) -> Option<DesignPara
         .into_record(TEST_PARAMETER_STREAM, 0)
 }
 
+/// Decode a bounded parameter frame at its location in the Design stream.
+pub(crate) fn decode_parameter_frame(
+    frame: &[u8],
+    stream: &str,
+    at: usize,
+) -> Result<Option<DesignParameter>, CodecError> {
+    Ok(parse_design_parameter(frame)?
+        .and_then(|parsed| locate_design_parameter(parsed, stream, at)))
+}
+
 /// Design `BulkStream` name used when a test parses one isolated frame.
 #[cfg(test)]
 const TEST_PARAMETER_STREAM: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
@@ -351,12 +360,6 @@ fn locate_design_parameter(
     at: usize,
 ) -> Option<DesignParameter> {
     parsed.into_record(stream, u64::try_from(at).ok()?)
-}
-
-fn next_unparsed_count(count: usize) -> Result<usize, CodecError> {
-    count.checked_add(1).ok_or_else(|| {
-        CodecError::malformed("Fusion Design unparsed parameter count exceeds the platform range")
-    })
 }
 
 pub(in crate::design) fn parse_design_parameter(
@@ -431,6 +434,12 @@ pub(in crate::design) fn parse_design_parameter(
         header
             .or_else(|| {
                 parse_comment_discriminated_parameter(payload, class_tag.clone(), record_index)
+            })
+            .or_else(|| {
+                match parse_legacy_287_design_parameter(payload, class_tag.clone(), record_index) {
+                    Ok(value) => value.map(Ok),
+                    Err(error) => Some(Err(error)),
+                }
             })
             .or_else(|| {
                 match parse_compact_null_owner_design_parameter(payload, class_tag, record_index) {
@@ -555,15 +564,21 @@ fn wide_expression_trailer_flags(bytes: &[u8]) -> Option<WideTrailerFlags> {
 }
 
 fn compact_owned_trailer_flags(trailer: &[u8]) -> Option<(bool, bool)> {
-    if trailer.len() != compact_trailer::LEN
-        || trailer.get(compact_trailer::ZERO_RUN_3..) != Some(&[0; 3][..])
-    {
+    if trailer.len() != compact_trailer::LEN || trailer.get(compact_trailer::ZERO) != Some(&0) {
         return None;
     }
+    trailer_flag(trailer, compact_trailer::THIRD_FLAG)?;
+    trailer_flag(trailer, compact_trailer::FOURTH_FLAG)?;
     Some((
         trailer_flag(trailer, compact_trailer::DRIVEN)?,
         trailer_flag(trailer, compact_trailer::OPAQUE_FLAG)?,
     ))
+}
+
+fn compact_owned_trailer_sets_a_later_flag(trailer: &[u8]) -> bool {
+    [compact_trailer::THIRD_FLAG, compact_trailer::FOURTH_FLAG]
+        .iter()
+        .any(|&at| trailer.get(at) == Some(&1))
 }
 
 /// Parse the discriminated or ordinary compact owned form. `shift` counts the
@@ -649,9 +664,6 @@ fn parse_header_form(
         None => parameter_text!(payload, source_kind_at, 1..=256),
     };
     let compact_flag = compact_flags.is_some_and(|(_, opaque)| opaque);
-    if compact_flag && source_kind != "Side1Offset" {
-        return None;
-    }
     let (document_flag, text) = match (wide_flags, flagged) {
         (Some(wide), _) => (wide.document, wide.text),
         (None, Some(flagged)) => (flagged.document, flagged.text),
@@ -739,7 +751,10 @@ fn parse_header_form(
             offset: FrameRelative(i128::from(u64_from_index(source_kind_end + 4))),
         }),
         trailer_flags: TrailerFlagNotes {
-            uninterpreted: compact_flag || flagged.is_some_and(|flagged| flagged.uninterpreted),
+            uninterpreted: compact_flag
+                || (compact_flags.is_some()
+                    && compact_owned_trailer_sets_a_later_flag(expression_trailer))
+                || flagged.is_some_and(|flagged| flagged.uninterpreted),
             assumed_driven: flagged.is_some_and(|flagged| flagged.record.driven),
         },
         compact_null_owner: false,
@@ -872,7 +887,8 @@ fn parameter_comment(payload: &[u8], shift: usize) -> Option<(String, usize)> {
     lp_utf16_bounded(payload, prefix::COMMENT_LENGTH + shift, 0..=4096)
 }
 
-/// Parse the class-287 owned parameter family.
+/// Parse the class-287 owned parameter family, which a frame of each class
+/// tag can store.
 ///
 /// This family uses the compact-owned prefix. Its expression is followed by one
 /// of the two fixed five-byte trailers.
@@ -897,20 +913,21 @@ fn parse_legacy_287_design_parameter(
             source_ordinal,
             Some(owner_record_index),
             legacy_287::EXPRESSION_LENGTH,
+            CompactTrailers::Feature,
         )
     })();
     parsed.transpose()
 }
 
-/// Read a class-372 frame in the compact prefix with the null owner.
+/// Read a frame in the compact prefix with the null owner: a document
+/// parameter or a feature parameter.
 fn parse_compact_null_owner_design_parameter(
     payload: &[u8],
     class_tag: crate::records::references::DesignClassTag,
     record_index: u32,
 ) -> Result<Option<ParsedDesignParameter>, CodecError> {
     let parsed = (|| {
-        if class_tag.as_str() != COMPACT_NULL_OWNER_CLASS_TAG
-            || payload.get(null_owner::ZERO_RUN_15..null_owner::SOURCE_ORDINAL) != Some(&[0; 15])
+        if payload.get(null_owner::ZERO_RUN_15..null_owner::SOURCE_ORDINAL) != Some(&[0; 15])
             || payload.get(null_owner::OWNER_MARKER) != Some(&null_owner::OWNER_MARKER_VALUE)
         {
             return None;
@@ -923,9 +940,19 @@ fn parse_compact_null_owner_design_parameter(
             source_ordinal,
             None,
             null_owner::EXPRESSION_LENGTH,
+            CompactTrailers::FeatureOrDocument,
         )
     })();
     parsed.transpose()
+}
+
+/// Five-byte expression trailers that a compact frame admits.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CompactTrailers {
+    /// Three zero bytes, the compact flag, and a zero byte.
+    Feature,
+    /// The feature trailer, or four zero bytes and the document flag `1`.
+    FeatureOrDocument,
 }
 
 /// The remainder shared by the class-287 and compact null-owner forms: the
@@ -939,12 +966,19 @@ fn compact_trailer_parameter(
     source_ordinal: u32,
     owner_record_index: Option<u32>,
     expression_at: usize,
+    trailers: CompactTrailers,
 ) -> Option<Result<ParsedDesignParameter, CodecError>> {
     let (expression, expression_end) = parameter_text!(payload, expression_at, 1..=256);
     let expression_trailer_end = expression_end.checked_add(CLASS_287_EXPRESSION_TRAILER_LEN)?;
     let expression_trailer = payload.get(expression_end..expression_trailer_end)?;
-    let compact_flag = match expression_trailer {
-        [0, 0, 0, flag @ (0 | 1), 0] => *flag == 1,
+    let (compact_flag, document) = match expression_trailer {
+        [0, 0, 0, flag @ (0 | 1), 0] => (*flag == 1, false),
+        trailer
+            if trailer == TYPED_DOCUMENT_EXPRESSION_TRAILER
+                && trailers != CompactTrailers::Feature =>
+        {
+            (false, true)
+        }
         _ => return None,
     };
     let source_kind_at = expression_trailer_end;
@@ -969,7 +1003,10 @@ fn compact_trailer_parameter(
     };
     let evaluated_value = View::f64_le_at(payload, name_end)?;
     let tail_start = name_end.checked_add(8)?;
-    if !is_parameter_tail(payload.get(tail_start..)?) || source_kind.is_empty() {
+    if !is_parameter_tail(payload.get(tail_start..)?)
+        || source_kind.is_empty()
+        || (document && !crate::records::parameters::is_document_source_kind(&source_kind))
+    {
         return None;
     }
     Some(Ok(ParsedDesignParameter {
@@ -996,15 +1033,12 @@ fn compact_trailer_parameter(
             uninterpreted: compact_flag,
             assumed_driven: false,
         },
-        compact_null_owner: owner_record_index.is_none(),
+        compact_null_owner: owner_record_index.is_none() && !document,
         header_flag: false,
     }))
 }
 
 const CLASS_287_EXPRESSION_TRAILER_LEN: usize = 5;
-
-/// Class tag of the compact null-owner parameter form.
-const COMPACT_NULL_OWNER_CLASS_TAG: &str = "372";
 
 /// Design type of a parameter collection, which every parameter tail names.
 const PARAMETER_TAIL_TYPE_GUID: &str = "B0556F58-EE09-46A7-B18F-E296F48E5B13";
@@ -1315,24 +1349,6 @@ pub(crate) struct DecodedParameterOwners {
     pub(crate) trailer_flags: Vec<StreamParameterCount>,
 }
 
-/// Keep parameters with unsupported owner frames in native storage only.
-pub(crate) fn parameters_for_projection<'a>(
-    parameters: &'a [DesignParameter],
-    unparsed_owners: &[String],
-) -> Cow<'a, [DesignParameter]> {
-    if unparsed_owners.is_empty() {
-        return Cow::Borrowed(parameters);
-    }
-    let unparsed: HashSet<&str> = unparsed_owners.iter().map(String::as_str).collect();
-    Cow::Owned(
-        parameters
-            .iter()
-            .filter(|parameter| !unparsed.contains(parameter.id.as_str()))
-            .cloned()
-            .collect(),
-    )
-}
-
 /// Decode the exact same-index-delimited owner frame for every owned Design
 /// parameter. Retain an unsupported binding without an interpreted owner.
 pub(crate) fn decode_parameter_owners(
@@ -1366,7 +1382,6 @@ pub(crate) fn decode_parameter_owners(
         .iter()
         .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
     {
-        let bytes = scan.entry_bytes(&entry.name)?;
         let stream = crate::ids::native_scope(&entry.name);
         if streams.contains_key(&stream) {
             return Err(CodecError::Malformed(
@@ -1377,7 +1392,7 @@ pub(crate) fn decode_parameter_owners(
         // Primary frames whose MetaStream type is the parameter-owner type.
         let owner_typed = super::meta::metadata_for_bulk_stream(scan, &entry.name)?
             .and_then(|meta| {
-                super::meta::design_primary_frames(bytes, &meta)
+                super::meta::scan_design_primary_frames(scan, &entry.name, &meta)
                     .ok()
                     .map(|frames| {
                         frames
@@ -1394,9 +1409,9 @@ pub(crate) fn decode_parameter_owners(
                     })
             })
             .unwrap_or_default();
-        streams
-            .entry(stream)
-            .or_insert((entry, IndexedRecordOffsets::build(bytes), owner_typed));
+        if let std::collections::hash_map::Entry::Vacant(slot) = streams.entry(stream) {
+            slot.insert((entry, scan.design_record_offsets(&entry.name)?, owner_typed));
+        }
     }
     let mut out = Vec::new();
     // Pipe scalar owners are canonical records of their scope; they are read
@@ -1552,7 +1567,7 @@ fn pipe_scalar_owners(
         return Ok(Vec::new());
     }
     let bytes = scan.entry_bytes(entry_name)?;
-    let Ok(frames) = super::meta::design_primary_frames(bytes, &meta) else {
+    let Ok(frames) = super::meta::scan_design_primary_frames(scan, entry_name, &meta) else {
         return Ok(Vec::new());
     };
     let mut registrations = HashMap::<u64, usize>::new();

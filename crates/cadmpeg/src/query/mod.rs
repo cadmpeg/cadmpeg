@@ -18,6 +18,7 @@ mod output;
 mod schema;
 mod schema_infer;
 
+use cadmpeg_core::serde_erase::json;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::io::{BufReader, Read, Seek, SeekFrom};
@@ -61,17 +62,15 @@ pub(crate) enum QueryView {
     ///
     /// `query schema types ARENA` prints what this binary's IR types allow — every
     /// field of an arena's element type, which fields are optional, and
-    /// every variant of a tagged union (`FaceSelection`'s `value` is
-    /// absent, a string, an array, or an object depending on `kind`; the
-    /// discriminator of a feature's `definition` is
-    /// `.definition.definition`). Bare `query schema` lists every
+    /// every variant of a tagged union; the discriminator of a feature's
+    /// operation is `.definition.operation.kind`. Bare `query schema` lists every
     /// `<home>.<arena>` and its element type; `sidecar` prints the
     /// `<stem>.fidelity.json` decode-sidecar shape.
     ///
     /// Native arena records are per-document. `query schema file FILE ARENA`
     /// infers each dotted path's presence, JSON type, an example, and a
     /// `relation` column (`id` / `ref` / `refs`) from the records
-    /// (`layout_prefix  435/710  array`). Unknown arena names
+    /// (`name  3/4  string`). Unknown arena names
     /// list every addressable arena and its entry count. Which arenas a
     /// given document actually has also comes from `query counts FILE`.
     Schema(SchemaArgs),
@@ -113,8 +112,8 @@ pub(crate) enum QueryView {
     /// Validates the sidecar before listing or extracting anything.
     ///
     /// The bare view lists `retained_records` as a table (stream, offset,
-    /// bytes, whether the bytes are retained, id) with annotation counts
-    /// on standard error. `--stream NAME` reassembles that stream's
+    /// bytes, whether the bytes are retained, untyped classes, id) with
+    /// annotation counts on standard error. `--stream NAME` reassembles that stream's
     /// retained bytes byte-exactly into `-o FILE` (or stdout with
     /// `--binary-stdout`) — replacing the
     /// `jq '.fidelity.retained_records[].data' | base64 -d` pipeline.
@@ -221,11 +220,27 @@ struct ReportProbe {
     #[serde(default)]
     decode_report: Option<DecodeReportProbe>,
     #[serde(default)]
+    read_report: Option<DecodeReportProbe>,
+    #[serde(default)]
+    sidecar_stale: Option<LossProbe>,
+    #[serde(default)]
+    inputs: Vec<LoadReportProbe>,
+    #[serde(default)]
     check_report: Option<CheckReportProbe>,
     #[serde(default)]
     export: Option<ExportReportProbe>,
     #[serde(default)]
     measure: Option<MeasureProbe>,
+}
+
+#[derive(Deserialize)]
+struct LoadReportProbe {
+    #[serde(default)]
+    decode_report: Option<DecodeReportProbe>,
+    #[serde(default)]
+    read_report: Option<DecodeReportProbe>,
+    #[serde(default)]
+    sidecar_stale: Option<LossProbe>,
 }
 
 /// Lenient measure body: rows are counted, not parsed; unavailable counts
@@ -290,12 +305,33 @@ struct RefusalProbe {
     target: Option<Value>,
 }
 
+/// Lenient format identity: a classified one states its layers, and an
+/// unclassified one its format.
+#[derive(Default, Deserialize)]
+struct IdentityProbe {
+    #[serde(default, deserialize_with = "deserialize_identity_format")]
+    format: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_identity_dialects")]
+    dialects: Option<DialectLayers>,
+}
+
+cadmpeg_core::named_optional_field!(deserialize_identity_format, String, "format");
+cadmpeg_core::named_optional_field!(deserialize_identity_dialects, DialectLayers, "dialects");
+
+impl IdentityProbe {
+    fn format(&self) -> Option<&str> {
+        let classified = self
+            .dialects
+            .as_ref()
+            .map(|layers| layers.primary().format());
+        classified.or(self.format.as_deref())
+    }
+}
+
 #[derive(Deserialize)]
 struct ContainerSummaryProbe {
     #[serde(default)]
-    format: Option<String>,
-    #[serde(default)]
-    dialects: Option<DialectLayers>,
+    identity: IdentityProbe,
     #[serde(default)]
     losses: Vec<LossProbe>,
 }
@@ -308,7 +344,7 @@ struct ExportReportProbe {
     losses: Vec<LossProbe>,
 }
 
-#[derive(Deserialize)]
+#[derive(cadmpeg_derive::DeserializeTagged)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum ExportIdentityProbe {
     Cadir {},
@@ -320,15 +356,13 @@ enum ExportIdentityProbe {
 #[derive(Deserialize)]
 struct DecodeReportProbe {
     #[serde(default)]
-    format: Option<String>,
+    identity: IdentityProbe,
     #[serde(default)]
     transfer: Option<DecodeTransferProbe>,
     #[serde(default)]
     coverage: BTreeMap<String, u64>,
     #[serde(default)]
     losses: Vec<LossProbe>,
-    #[serde(default)]
-    dialects: Option<DialectLayers>,
 }
 
 /// Lenient decode-transfer state: the tag reads as a string so a future state
@@ -347,8 +381,6 @@ struct CheckReportProbe {
     entity_counts: BTreeMap<String, u64>,
     #[serde(default)]
     findings: Vec<FindingProbe>,
-    #[serde(default)]
-    losses: Vec<LossProbe>,
 }
 
 #[derive(Deserialize)]
@@ -365,7 +397,7 @@ struct FindingProbe {
     entity: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq, Eq)]
 struct LossProbe {
     #[serde(default)]
     code: Option<LossCodeProbe>,
@@ -377,12 +409,12 @@ struct LossProbe {
 
 /// Wire loss code: `{ kind, value: { namespace, code, kind } }`; the loss
 /// kind is not projected.
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq, Eq)]
 struct LossCodeProbe {
     value: NamespacedLossCodeProbe,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq, Eq)]
 struct NamespacedLossCodeProbe {
     namespace: String,
     code: String,
@@ -397,37 +429,41 @@ impl LossCodeProbe {
 #[cfg(test)]
 mod tests {
     use super::{push_decode_dialect_summary, DecodeReportProbe};
+    use cadmpeg_core::serde_erase::json;
 
     #[test]
     fn summary_cells_keep_text_and_json_distinct_from_field_names() {
         let text = super::SummaryCell::from("not JSON".to_owned());
         let structured = super::SummaryCell::from(
-            serde_json::value::to_raw_value(&serde_json::json!({"a": 1})).unwrap(),
+            serde_json::value::to_raw_value(&cadmpeg_core::json!({"a": 1})).unwrap(),
         );
         let rows = std::collections::BTreeMap::from([
             ("ordinary_dialects", text),
             ("other_name", structured),
         ]);
-        let value = serde_json::to_value(&rows).unwrap();
+        let value = json::to_value(&rows).unwrap();
         assert_eq!(value["ordinary_dialects"], "not JSON");
-        assert_eq!(value["other_name"], serde_json::json!({"a": 1}));
+        assert_eq!(value["other_name"], cadmpeg_core::json!({"a": 1}));
     }
 
     #[test]
     fn decode_summary_names_every_extra_dialect_layer() {
-        let decode: DecodeReportProbe = serde_json::from_value(serde_json::json!({
-            "dialects": {
-                "primary": {
-                    "dialect": "f3d:archive-2",
-                    "declared": {"manifest_version": "2"},
-                    "admission": {"kind": "admitted"}
-                },
-                "extra": [{
-                    "dialect": "acis:sab-22300",
-                    "declared": {"save_format": "22300"},
-                    "admission": {"kind": "unverified", "using": "sab-22200"},
-                    "instance": "member:model.sab"
-                }]
+        let decode: DecodeReportProbe = json::from_value(cadmpeg_core::json!({
+            "identity": {
+                "kind": "classified",
+                "dialects": {
+                    "primary": {
+                        "dialect": "f3d:archive-2",
+                        "declared": {"manifest_version": "2"},
+                        "admission": {"kind": "admitted"}
+                    },
+                    "extra": [{
+                        "dialect": "acis:sab-22300",
+                        "declared": {"save_format": "22300"},
+                        "admission": {"kind": "unverified", "using": "sab-22200"},
+                        "instance": "member:model.sab"
+                    }]
+                }
             }
         }))
         .unwrap();
@@ -592,7 +628,9 @@ fn run_aggregate(view: &AggregateView) -> Result<()> {
     }
 }
 
+// resource-cap: MAX_QUERY_INPUT_BYTES = N
 const MAX_QUERY_INPUT_BYTES: u64 = 256 * 1024 * 1024;
+// resource-cap: MAX_COUNTS_INPUT_BYTES = N
 const MAX_COUNTS_INPUT_BYTES: u64 = 1024 * 1024 * 1024;
 
 fn counts_large_file(args: &QueryArgs) -> Result<()> {
@@ -660,7 +698,7 @@ enum ArtifactKind {
 /// The sniff skips every value it does not name, so a view that goes on to
 /// materialize the document pays for one body parse, not two.
 fn sniff_kind(bytes: &[u8], path: &Path) -> Result<ArtifactKind> {
-    let sniff: KindProbe = serde_json::from_slice(bytes).with_context(|| {
+    let sniff: KindProbe = json::from_slice(bytes).with_context(|| {
         format!(
             "{} is not a JSON object; query reads a command report (--report/-o), \
              a decoded CADIR document, or a .fidelity.json decode sidecar",
@@ -700,18 +738,22 @@ fn classify_kind(sniff: &KindProbe, path: &Path) -> Result<ArtifactKind> {
 fn detect(bytes: &[u8], path: &Path) -> Result<Artifact> {
     match sniff_kind(bytes, path)? {
         ArtifactKind::Report => {
-            let report: ReportProbe = serde_json::from_slice(bytes)
+            let report: ReportProbe = json::from_slice(bytes)
                 .with_context(|| format!("parsing the command report {}", path.display()))?;
             Ok(Artifact::Report(Box::new(report)))
         }
         ArtifactKind::Cadir => {
-            let cadir: CadirProbe = serde_json::from_slice(bytes)
+            let cadir: CadirProbe = json::from_slice(bytes)
                 .with_context(|| format!("parsing the CADIR document {}", path.display()))?;
             Ok(Artifact::Cadir(cadir))
         }
         ArtifactKind::Sidecar => {
-            let sidecar: SidecarProbe = serde_json::from_slice(bytes)
-                .with_context(|| format!("parsing the decode sidecar {}", path.display()))?;
+            let sidecar: SidecarProbe = json::from_slice(bytes).with_context(|| {
+                format!(
+                    "decode sidecar report is unread by this build: {}",
+                    path.display()
+                )
+            })?;
             Ok(Artifact::Sidecar(sidecar))
         }
     }
@@ -773,7 +815,7 @@ impl SummaryCell {
 }
 
 fn counts_json(map: &BTreeMap<String, u64>) -> serde_json::Value {
-    serde_json::json!(map)
+    cadmpeg_core::json!(map)
 }
 
 fn summary(artifact: &Artifact, args: &QueryArgs) -> Result<()> {
@@ -805,14 +847,18 @@ fn summary(artifact: &Artifact, args: &QueryArgs) -> Result<()> {
                 rows.push(("generator".to_owned(), cell(generator).into()));
             }
             if let Some(summary) = &report.summary {
-                if let Some(format) = &summary.format {
+                if let Some(format) = summary.identity.format() {
                     rows.push(("inspect_format".to_owned(), cell(format).into()));
                 }
-                push_dialect_layers_summary(&mut rows, "inspect", summary.dialects.as_ref())?;
+                push_dialect_layers_summary(
+                    &mut rows,
+                    "inspect",
+                    summary.identity.dialects.as_ref(),
+                )?;
             }
             match &report.decode_report {
                 Some(decode) => {
-                    if let Some(format) = &decode.format {
+                    if let Some(format) = decode.identity.format() {
                         rows.push(("decode_format".to_owned(), cell(format).into()));
                     }
                     if let Some(transfer) = decode
@@ -855,10 +901,6 @@ fn summary(artifact: &Artifact, args: &QueryArgs) -> Result<()> {
                             count_severity(&validation.findings, &["warning"]),
                         )
                         .into(),
-                    ));
-                    rows.push((
-                        "check_losses".to_owned(),
-                        validation.losses.len().to_string().into(),
                     ));
                     rows.push((
                         "entity_count_rows".to_owned(),
@@ -935,7 +977,7 @@ fn summary(artifact: &Artifact, args: &QueryArgs) -> Result<()> {
             ));
             match &sidecar.report {
                 Some(decode) => {
-                    if let Some(format) = &decode.format {
+                    if let Some(format) = decode.identity.format() {
                         rows.push(("decode_format".to_owned(), cell(format).into()));
                     }
                     rows.push((
@@ -1030,7 +1072,7 @@ fn push_decode_dialect_summary(
     rows: &mut Vec<(String, SummaryCell)>,
     decode: &DecodeReportProbe,
 ) -> Result<()> {
-    push_dialect_layers_summary(rows, "decode", decode.dialects.as_ref())
+    push_dialect_layers_summary(rows, "decode", decode.identity.dialects.as_ref())
 }
 
 struct DialectLayersOutput<'a>(&'a DialectLayers);
@@ -1072,14 +1114,14 @@ impl Serialize for DialectMatchOutput<'_> {
 
 fn admission_value(matched: &DialectMatch) -> Value {
     match matched.admission() {
-        Admission::Admitted => serde_json::json!("admitted"),
-        Admission::Unverified { using } => serde_json::json!({
+        Admission::Admitted => cadmpeg_core::json!("admitted"),
+        Admission::Unverified { using } => cadmpeg_core::json!({
             "unverified": {
                 "using": matched.grammar_id(using)
             }
         }),
-        Admission::Residual => serde_json::json!("residual"),
-        Admission::Refused => serde_json::json!("refused"),
+        Admission::Residual => cadmpeg_core::json!("residual"),
+        Admission::Refused => cadmpeg_core::json!("refused"),
     }
 }
 
@@ -1210,7 +1252,7 @@ fn findings(artifact: &Artifact, args: &QueryArgs) -> Result<()> {
         let payload = rows
             .iter()
             .map(|finding| {
-                serde_json::json!({
+                cadmpeg_core::json!({
                     "check": finding.check,
                     "rule": finding.rule,
                     "severity": finding.severity,
@@ -1241,38 +1283,59 @@ fn findings(artifact: &Artifact, args: &QueryArgs) -> Result<()> {
 
 fn losses(artifact: &Artifact, args: &QueryArgs) -> Result<()> {
     note_unvalidated_sidecar_fidelity(artifact);
-    let (rows, export_losses, note): (&[LossProbe], &[LossProbe], Option<&str>) = match artifact {
+    let mut rows: Vec<&LossProbe> = Vec::new();
+    let note = match artifact {
         Artifact::Report(report) => {
-            let (rows, note): (&[LossProbe], Option<&str>) =
-                match (&report.check_report, &report.decode_report, &report.summary) {
-                    (Some(validation), _, _) => (&validation.losses, None),
-                    (None, Some(decode), _) => (&decode.losses, None),
-                    (None, None, Some(summary)) => (&summary.losses, None),
-                    (None, None, None) if report.measure.is_some() => (
-                        &[],
-                        Some(
-                            "(this measure report has no decode stage; `query summary` counts \
-                             its unavailable values)",
-                        ),
-                    ),
-                    (None, None, None) => (
-                        &[],
-                        Some("(this report has no inspect, decode, check, or export stage)"),
-                    ),
-                };
-            let export_losses = report
-                .export
-                .as_ref()
-                .map_or(&[][..], |export| export.losses.as_slice());
-            (
-                rows,
-                export_losses,
-                if report.export.is_some() { None } else { note },
-            )
+            let mut has_stage = false;
+            for (decode, read, stale) in std::iter::once((
+                &report.decode_report,
+                &report.read_report,
+                &report.sidecar_stale,
+            ))
+            .chain(report.inputs.iter().map(|input| {
+                (
+                    &input.decode_report,
+                    &input.read_report,
+                    &input.sidecar_stale,
+                )
+            })) {
+                for section in [decode, read].into_iter().flatten() {
+                    rows.extend(&section.losses);
+                    has_stage = true;
+                }
+                if let Some(loss) = stale {
+                    if ![decode, read]
+                        .into_iter()
+                        .flatten()
+                        .any(|section| section.losses.contains(loss))
+                    {
+                        rows.push(loss);
+                    }
+                    has_stage = true;
+                }
+            }
+            if let Some(summary) = &report.summary {
+                rows.extend(&summary.losses);
+                has_stage = true;
+            }
+            if let Some(export) = &report.export {
+                rows.extend(&export.losses);
+                has_stage = true;
+            }
+            if has_stage {
+                None
+            } else if report.measure.is_some() {
+                Some("(this measure report has no decode stage; `query summary` counts its unavailable values)")
+            } else {
+                Some("(this report has no inspect, decode, check, or export stage)")
+            }
         }
         Artifact::Sidecar(sidecar) => match &sidecar.report {
-            Some(decode) => (&decode.losses, &[], None),
-            None => (&[], &[], Some("(this sidecar has no decode report)")),
+            Some(decode) => {
+                rows.extend(&decode.losses);
+                None
+            }
+            None => Some("(this sidecar has no decode report)"),
         },
         Artifact::Cadir(_) => bail!(
             "a CADIR document has no loss notes; losses are in the report written \
@@ -1282,9 +1345,8 @@ fn losses(artifact: &Artifact, args: &QueryArgs) -> Result<()> {
     if args.json {
         let payload = rows
             .iter()
-            .chain(export_losses)
             .map(|loss| {
-                serde_json::json!({
+                cadmpeg_core::json!({
                     "code": loss.code.as_ref().map(LossCodeProbe::display),
                     "severity": loss.severity,
                     "message": loss.message,
@@ -1294,7 +1356,7 @@ fn losses(artifact: &Artifact, args: &QueryArgs) -> Result<()> {
         print_json("losses", serde_json::Value::Array(payload))?;
     } else {
         println!("severity\tcode\tmessage");
-        for loss in rows.iter().chain(export_losses) {
+        for loss in rows {
             println!(
                 "{}\t{}\t{}",
                 opt(loss.severity.as_ref()),
@@ -1340,7 +1402,7 @@ fn counts(artifact: &Artifact, args: &QueryArgs) -> Result<()> {
             if args.json {
                 let mut map = serde_json::Map::new();
                 for (namespace, arena, entries) in &rows {
-                    map.insert(format!("{namespace}.{arena}"), serde_json::json!(entries));
+                    map.insert(format!("{namespace}.{arena}"), cadmpeg_core::json!(entries));
                 }
                 print_json("counts", serde_json::Value::Object(map))?;
             } else {

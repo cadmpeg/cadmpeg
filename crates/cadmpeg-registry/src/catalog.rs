@@ -199,6 +199,7 @@ pub enum ResolvedSource<'a> {
 /// Each message states the fact and nothing else. The remedy is the caller's:
 /// a CLI names its own override flag, and an embedder has no flag to name.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum ResolveSourceError {
     /// Detection resource or codec refusal.
     #[error(transparent)]
@@ -252,6 +253,7 @@ impl InputCatalog {
                             feature = "fcstd",
                             feature = "f3d",
                             feature = "solidedge",
+                            feature = "ironcad",
                             feature = "inventor",
                             feature = "sldprt",
                             feature = "catia",
@@ -263,6 +265,7 @@ impl InputCatalog {
                             feature = "sat",
                             feature = "pvz",
                             feature = "edrawings",
+                            feature = "alibre",
                             feature = "usd",
                             feature = "onshape"
                         ))]
@@ -584,7 +587,7 @@ mod tests {
     #[cfg(feature = "fcstd")]
     #[test]
     fn an_io_or_resource_error_in_detection_ends_detection() {
-        use cadmpeg_core::decode::{LimitScope, ResourceDimension, ResourceFailure, ResourceLimit};
+        use cadmpeg_core::decode::{LimitScope, ResourceDimension, ResourceLimit};
         use cadmpeg_core::CodecError;
 
         let catalog = InputCatalog::with_builtins();
@@ -593,15 +596,9 @@ mod tests {
             .err()
             .expect("I/O ends detection");
         assert!(matches!(error, CodecError::Io(_)));
-        let limit = ResourceLimit {
-            scope: LimitScope::Session,
-            dimension: ResourceDimension::InputBytes,
-            reason: ResourceFailure::BudgetExceeded,
-            limit: 4,
-            used: 4,
-            additional: 1,
-            operation: "detect",
-        };
+        let limit =
+            ResourceLimit::budget_exceeded(ResourceDimension::InputBytes, 4, 4, 1, "detect")
+                .with_scope(LimitScope::Session);
         let error = catalog
             .ranked(|_| Err(CodecError::ResourceLimit(limit)))
             .err()
@@ -629,6 +626,21 @@ mod tests {
         assert_eq!(descriptor.extensions(), ["par", "psm", "asm"]);
         assert!(descriptor.codec().is_some());
         assert!(crate::Format::from_name("solidedge")
+            .expect("registry loads")
+            .is_none());
+    }
+
+    #[cfg(feature = "ironcad")]
+    #[test]
+    fn ironcad_is_registered_as_a_read_only_family_codec() {
+        let catalog = InputCatalog::with_builtins();
+        let descriptor = catalog
+            .descriptors()
+            .find(|descriptor| descriptor.format_id().as_str() == "ironcad")
+            .expect("IronCAD descriptor exists");
+        assert_eq!(descriptor.extensions(), ["ics"]);
+        assert!(descriptor.codec().is_some());
+        assert!(crate::Format::from_name("ironcad")
             .expect("registry loads")
             .is_none());
     }

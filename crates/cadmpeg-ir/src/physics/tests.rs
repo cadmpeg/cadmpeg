@@ -3,6 +3,7 @@
 use super::{Collider, ColliderShape, MassProperties, PhysicsTarget, PrincipalInertia};
 use crate::ids::{BodyId, ColliderId, MassPropertiesId, OccurrenceId};
 use crate::scalar::{NonNegativeReal, PositiveReal};
+use cadmpeg_core::serde_erase::json;
 
 #[test]
 fn mass_properties_round_trip_through_json() {
@@ -20,15 +21,11 @@ fn mass_properties_round_trip_through_json() {
             axes: None,
         }),
         material: None,
-        native_ref: None,
     };
-    let json = serde_json::to_value(&mass).unwrap();
+    let json = json::to_value(&mass).unwrap();
     assert_eq!(json["target"]["entity"]["kind"], "occurrence");
     assert!(json.get("density").is_none());
-    assert_eq!(
-        serde_json::from_value::<MassProperties>(json).unwrap(),
-        mass
-    );
+    assert_eq!(json::from_value::<MassProperties>(json).unwrap(), mass);
 }
 
 #[test]
@@ -44,33 +41,32 @@ fn a_native_collider_shape_keeps_its_name() {
         },
         enabled: true,
         material: None,
-        native_ref: None,
     };
-    let json = serde_json::to_value(&collider).unwrap();
+    let json = json::to_value(&collider).unwrap();
     assert_eq!(
         json["shape"],
-        serde_json::json!({"kind": "native", "name": "sdf"})
+        cadmpeg_core::json!({"kind": "native", "name": "sdf"})
     );
-    assert_eq!(serde_json::from_value::<Collider>(json).unwrap(), collider);
+    assert_eq!(json::from_value::<Collider>(json).unwrap(), collider);
 }
 
 #[test]
 fn an_explicit_null_mass_is_refused() {
-    let json = serde_json::json!({
+    let json = cadmpeg_core::json!({
         "id": "test:model:mass#0",
         "target": {"kind": "occurrence", "occurrence": "test:model:occurrence#0"},
         "mass": null,
     });
-    let error = serde_json::from_value::<MassProperties>(json).unwrap_err();
+    let error = json::from_value::<MassProperties>(json).unwrap_err();
     assert!(error.to_string().contains("mass"), "{error}");
 }
 
 #[test]
 fn a_rigid_body_keeps_its_initial_velocities_and_rest_state() {
     use super::RigidBody;
-    use crate::features::geometry::FiniteVector3;
     use crate::ids::RigidBodyId;
     use crate::math::Vector3;
+    use crate::units::FiniteVector3;
     let body = RigidBody {
         id: RigidBodyId::mint("test:model:rigid-body#0").unwrap(),
         target: PhysicsTarget::Occurrence {
@@ -82,10 +78,9 @@ fn a_rigid_body_keeps_its_initial_velocities_and_rest_state() {
         linear_velocity: FiniteVector3::new(Vector3::new(100.0, 0.0, 0.0)),
         angular_velocity: None,
         starts_asleep: true,
-        native_ref: None,
     };
-    let json = serde_json::to_value(&body).unwrap();
+    let json = json::to_value(&body).unwrap();
     assert!(json.get("angular_velocity").is_none());
     assert_eq!(json["starts_asleep"], true);
-    assert_eq!(serde_json::from_value::<RigidBody>(json).unwrap(), body);
+    assert_eq!(json::from_value::<RigidBody>(json).unwrap(), body);
 }

@@ -96,13 +96,13 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Need.** We keep the two slots without a change. To write them from a neutral model, we must know what they hold. To write a type-zero member into a save-format-23200 stream, or into a stream with a save format version between 22600 and 23200, we must know if that stream keeps the ASM integer. **Settling specimen:** a document whose type-zero member carries a non-null spline slot separates the slot types by the count of scalars per control point, and a save-format-23200 stream holding a revision-gated loft settles the gate.
 
-### GC-23. Cache-first intcurve leading enum values other than `0` and `2`
+### GC-23. Cache-first intcurve leading enum values other than `0`, `1`, and `2`
 
-**Question.** What layouts do the cache-first intcurve leading enum values other than `0` and `2` select?
+**Question.** What layouts do the cache-first intcurve leading enum values other than `0`, `1`, and `2` select? What do the two integers of the summary form (`1`) count?
 
-**Known.** `asm.md` §6.3 "**Cache-first subtype selection**" gives the layouts of `0` and `2`. The decoder reads both and retains a record with any other value verbatim. Value `2` paired with the complete value-zero cache payload is refused on read; the valid value-two layout replaces that cache rather than retaining it. A `par_int_cur` whose leading enum carries the spelling `summary`, `historical`, or `optimal` over an otherwise untouched cache-first payload is also refused. Each refusal rejects only the complete submitted value-and-layout pair and does not narrow other layouts or spellings.
+**Known.** `asm.md` §6.3 "**Cache-first subtype selection**" gives the layouts of `0`, `1`, and `2`. The decoder reads all three and retains a record with any other value verbatim. The two integers of the summary form store the values `3` and `2`. Value `2` paired with the complete value-zero cache payload is refused on read; the valid value-two layout replaces that cache rather than retaining it. A `par_int_cur` whose leading enum carries the spelling `summary`, `historical`, or `optimal` over an otherwise untouched cache-first payload is also refused. Each refusal rejects only the complete submitted value-and-layout pair and does not narrow other layouts or spellings.
 
-**Need.** We cannot read a record with a value other than `0` or `2`. **Settling specimen:** a document whose cache-first intcurve leading enum carries a value other than `0` or `2` gives that value's layout. GC-27 gives the separate limit that value `2` reaches.
+**Need.** We cannot read a record with a value other than `0`, `1`, or `2`, and cannot name the fields of the two summary-form integers. **Settling specimen:** a document whose cache-first intcurve leading enum carries a value other than `0`, `1`, or `2` gives that value's layout; a summary-form intcurve whose approximating curve has a changed degree and knot count shows what the two integers count. GC-27 gives the separate limit that value `2` reaches.
 
 ### GC-25. Payload after a true shared revision-gated surface tail logical
 
@@ -421,13 +421,21 @@ projection.
 
 **Need.** A writer that adds a state must write a correct `stream_size`.
 
+### HS-02. Value of the `history_entry_count` preamble field
+
+**Question.** What does the fourth preamble field, `history_entry_count`, count?
+
+**Known.** `asm.md` §3.1 "The history-container record" gives the preamble. The field stores a positive value, and the least value is `1`. A chain of two states stores values from `1` to above `2000`. Longer chains store values from `1` to above `40000`. Two histories with the same states, the same records and the same bulletin-board changes store different values. Thus the stored history does not set the value.
+
+**Need.** A history stream saved after each edit of a series of edits of one design, in one session and over more than one session, with edits that add a feature and edits that undo one: the field compared across the saves with the edits and the sessions.
+
 ## 7. External kernel layers
 
 ### XL-01. Semantics of SAT source-stream recovery
 
 **Question.** What native record layout does each recovered SAT source extent carry, and which stream owns each rebased reference?
 
-**Known.** `asm.md` §2.3 "Other pure ACIS and SpaceClaim SAB envelopes use" states that the byte layouts in §§5–6 cover the named ACIS bands. A SAT text-grammar section is still missing. The SAT decoder recovers independently headed concatenated streams with rebased entity tables, retains record extensions and legacy spline contexts natively, and withholds a later stream with an unreadable or different native layout. These behaviours carry the loss codes `SourceConcatenatedStreamsRecovered`, `SourceRecordExtensionsUnprojected`, and `SourceStreamLayoutUnprojected`. The SAT goldens are code-built streams with no source stream file, so they test that the decoder follows these rules on synthetic streams.
+**Known.** `asm.md` §2.3 "SpaceClaim SAB envelopes use" states that the byte layouts in §§5–6 cover the named ACIS bands. A SAT text-grammar section is still missing. The SAT decoder recovers independently headed concatenated streams with rebased entity tables, retains record extensions and legacy spline contexts natively, and withholds a later stream with an unreadable or different native layout. These behaviours carry the loss codes `SourceConcatenatedStreamsRecovered`, `SourceRecordExtensionsUnprojected`, and `SourceStreamLayoutUnprojected`. The SAT goldens are code-built streams with no source stream file, so they test that the decoder follows these rules on synthetic streams.
 
 **Need.** Native SAT specimens with concatenated streams, record extensions, legacy contexts, and divergent later-stream layouts must settle each recovered extent's grammar and reference ownership. Until then the recovered extents stay unprojected.
 
@@ -437,7 +445,7 @@ projection.
 
 **Question.** Which native records own a SAT shell with no admissible member or owner, a standalone face, and a body-owned wire?
 
-**Known.** The SAT decoder omits a shell with no admissible member or owner, a standalone face with no shell owner, and a body-owned wire, and retains each source record. These behaviours carry the loss codes `TopologyShellUnprojected`, `TopologyFaceOwnerUnprojected`, and `TopologyWireOwnerUnprojected`.
+**Known.** The SAT decoder omits a shell with no admissible member or owner and a standalone face with no shell owner, and charges each one `record.undecoded` with the source record retained. It omits a body-owned wire, retains its source record, and charges `TopologyWireOwnerUnprojected`.
 
 **Need.** Native specimens or an authoritative ownership rule must give each record its neutral owner or confirm the ownerless case. Until then these records stay unprojected.
 
@@ -453,3 +461,37 @@ projection.
 
 **Note.** The schema-row map and the residual rule live in `crates/cadmpeg-parasolid/src/lib.rs:179-192`. This item tracks the layer without adding a facade or codec.
 
+
+## 8. Interned binary encoding
+
+### BE-01. Header extension of an interned ACIS binary stream
+
+**Question.** What do the boolean and the string of the header extension encode (`asm.md` §2.4 "An interned ACIS binary stream")?
+
+**Known.** The header extension stores the token `0x0A` and one `0x07` string of 77 bytes. The string holds uppercase ASCII letters, digits, and `_`. Two streams of one kernel record pair store the same string. The framer also reads the token `0x0B` alone as a header extension. The decoder reads the tokens and projects neither.
+
+**Need.** Save one model in two sessions and on two installations, and save a model with the extension boolean false if a save option selects it. Compare the boolean and the string, and the bytes that follow a `0x0B` extension.
+
+### BE-02. Extension integers of the interned entity prefix
+
+**Question.** What do the extension integer of the extended entity prefix and the `body` integer before the first lump encode (`asm.md` §2.4 "A record whose fields 1 and 2")?
+
+**Known.** The extension integer is `-1` in each record that carries the extended prefix. A `transform` record stores the attribute reference and the entity-id integer, then its matrix. The `body` integer is `0`. The decoder removes both integers before it reads the §5.2 fields, retains the kernel record, and charges `ironcad.body.extensions-retained`.
+
+**Need.** Save a body with a pattern, a body with several lumps, and a body after a boolean operation. Compare the extension integers and the `body` integer.
+
+### BE-03. Record tails of an interned ACIS binary stream
+
+**Question.** What do the record tails of `asm.md` §2.4 "In `body`, `lump`, `shell`" encode?
+
+**Known.** The first tail boolean is `TRUE` with two positions in each tail of some streams, and `FALSE` with no positions in each tail of other streams. The two positions are the low and high corners of the axis-aligned box of the record's geometry in model units: a face on a cone and a full-circle edge store boxes wider than their vertices. The second `face` boolean is `FALSE`, or `TRUE` with four doubles that are the parameter extents of the face on its surface: `-5`, `5`, `-2.5`, `2.5` on the top face of a 10 × 5 × 2 cm block, `-2.5`, `2.5`, `-2.5`, `2.5` on the cap of a cylinder of radius 2.5 cm, and `0`, `2`, `-π`, `π` on the side face of that cylinder. The `loop` enumeration value takes `0`, `1`, and `4`. The decoder reads the tails and projects none.
+
+**Need.** Save one body with the box option of the save toggled, a face with two loops, and a stream after a move without a recompute. Compare the tail booleans, boxes, face doubles, and loop enumeration values and references.
+
+### BE-04. Identifier encoding of the construction-history partition
+
+**Question.** Does the construction-history partition of an interned ACIS binary stream store its identifiers through the same name table as the solved record sequence (`asm.md` §2.4 "Each `0x0D` and `0x0E` payload")?
+
+**Known.** An interned identifier holds the text, the byte `%`, and a little-endian `u32` name id, and the 1-byte length counts all three parts. The `delta_state` marker of `asm.md` §3.2 "Each history node is a linked construction state" is therefore longer than its 11-byte class name in such a stream. A BREP stream takes the interned form when its kernel header declares a save format in `1100..10000` (`f3d.md` §2 "The BREP header selects the identifier encoding"). The solved record sequence of that stream frames through the header's selection, and the construction-history partition of the same stream frames with no name table. A partition that holds interned identifiers therefore gives no `delta_state` marker, and the stream decodes no construction history. No committed f3d BREP stream declares a save format in `1100..10000`, so no committed stream shows the encoding of the partition.
+
+**Need.** A BREP stream whose kernel header declares a save format in `1100..10000` and whose construction-history partition holds interned identifiers gives the encoding of that partition. Until one arrives, a stream whose header selects the intern table decodes its solved model and no history.
