@@ -31,7 +31,7 @@ use crate::records::{
 };
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::design::ops::sketch::{PlanarCurve, RadialMeasure};
 use cadmpeg_ir::geometry::pcurve::evaluator::PcurveEvaluatorLanes;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
@@ -2823,6 +2823,27 @@ pub(crate) fn project_spatial_dimension_constraints(
                             None
                         }
                     });
+                    let radial = parameter.as_ref().and_then(|parameter| {
+                        let expected = *parameter_lengths.get(parameter)?;
+                        let scope = native_stream(constraint.native_ref.as_deref()?)?;
+                        let mut measured = operands.iter().filter_map(|operand| {
+                            operand_field(operand)
+                                .is_some_and(|field| field == "locus")
+                                .then(|| spatial_by_record.get(&(scope, operand.object_index?)))
+                                .flatten()
+                                .copied()
+                        });
+                        let entity = measured.next()?;
+                        if measured.next().is_some() || entity.sketch != sketch {
+                            return None;
+                        }
+                        spatial_radial_dimension_definition(
+                            entity,
+                            native_kind.as_str(),
+                            expected,
+                            parameter,
+                        )
+                    });
                     let owner_scoped = (|| -> Option<SpatialSketchConstraintDefinition> {
                         if operands.len() != 1
                             || operands[0].native_kind != "dimension_companion"
@@ -2872,14 +2893,17 @@ pub(crate) fn project_spatial_dimension_constraints(
                                 )
                             })
                     })();
-                    symmetry.or(offset).or(distance).or(owner_scoped).unwrap_or(
-                        SpatialSketchConstraintDefinition::Native {
+                    symmetry
+                        .or(offset)
+                        .or(distance)
+                        .or(radial)
+                        .or(owner_scoped)
+                        .unwrap_or(SpatialSketchConstraintDefinition::Native {
                             native_kind,
                             native_state,
                             parameter,
                             operands,
-                        },
-                    )
+                        })
                 }
                 _ => return None,
             };
@@ -2907,6 +2931,7 @@ pub(crate) fn project_spatial_dimension_constraints(
                 | SpatialSketchConstraintDefinition::PointDistance { parameter, .. }
                 | SpatialSketchConstraintDefinition::PointLineDistance { parameter, .. }
                 | SpatialSketchConstraintDefinition::LineLength { parameter, .. }
+                | SpatialSketchConstraintDefinition::Radial { parameter, .. }
                 | SpatialSketchConstraintDefinition::RepeatedLineLength { parameter, .. }
                 | SpatialSketchConstraintDefinition::ParallelLineDistance { parameter, .. }
                 | SpatialSketchConstraintDefinition::RepeatedParallelLineDistance {
@@ -3509,6 +3534,39 @@ fn spatial_curve(geometry: &crate::design::sketches::SpatialSketchGeometry) -> b
             | SpatialSketchGeometry::Arc { .. }
             | SpatialSketchGeometry::Nurbs { .. }
     )
+}
+
+/// The radius or diameter dimension of a spatial circle or arc whose measure
+/// is `expected` millimetres.
+fn spatial_radial_dimension_definition(
+    entity: &crate::design::sketches::SpatialSketchEntity,
+    source_kind: &str,
+    expected: f64,
+    parameter: &cadmpeg_ir::design::ids::ParameterId,
+) -> Option<SpatialSketchConstraintDefinition> {
+    let radius = match &entity.geometry {
+        SpatialSketchGeometry::Circle { radius, .. }
+        | SpatialSketchGeometry::Arc { radius, .. } => radius.get(),
+        _ => return None,
+    };
+    let (measure, measured) = if source_kind.starts_with("Radius Dimension")
+        || source_kind.starts_with("Radial Dimension")
+    {
+        (RadialMeasure::Radius, radius)
+    } else if source_kind.starts_with("Diameter Dimension") {
+        (RadialMeasure::Diameter, 2.0 * radius)
+    } else {
+        return None;
+    };
+    let scale = 1.0 + measured.max(expected.abs());
+    (expected.is_finite()
+        && (measured - expected.abs()).abs()
+            <= EPS_DIMENSIONS_SPATIAL_POINT_DISTANCE_MATCHES_E9 * scale)
+        .then(|| SpatialSketchConstraintDefinition::Radial {
+            entity: entity.id().clone(),
+            measure,
+            parameter: parameter.clone(),
+        })
 }
 
 fn spatial_point_distance_matches(
