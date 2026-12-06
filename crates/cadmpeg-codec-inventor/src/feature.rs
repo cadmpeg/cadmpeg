@@ -1852,6 +1852,7 @@ const SHELL_CLASS_ID: ClassId = ClassId(NativeBytes::new([
 
 /// Native family names of feature-label classes outside the neutral families.
 const NATIVE_CLASSES: &[([u8; 16], &str)] = &[
+    ([0x07, 0xbf, 0x96, 0xd3, 0x34, 0x4d, 0x47, 0x45, 0xcb, 0x00, 0xa4, 0x85, 0x31, 0x19, 0x8c, 0xd7], "BendPart"),
     (
         [
             0x08, 0x43, 0xc7, 0xc2, 0x24, 0x4c, 0x2d, 0xee, 0x62, 0xb9, 0x5a, 0xb0, 0x11, 0x18,
@@ -3048,6 +3049,12 @@ pub(crate) fn unrecognized_class_losses(
             }
         }
     }
+    let bends = nodes.native().filter(|(_, family)| *family == "BendPart").count();
+    let bend_loss = (bends != 0).then(|| {
+        crate::loss::InventorLossCode::FeatureBendPartOperandsNative.note(format!(
+            "Retained {bends} solid Bend Part feature(s) natively: sketch line, radius, angle or arc length, side, bend-size mode, and body selection are unresolved."
+        ))
+    });
     classes
         .into_iter()
         .map(|(class, count)| {
@@ -3055,6 +3062,7 @@ pub(crate) fn unrecognized_class_losses(
                 "Retained {count} feature(s) of unrecognized feature-label class {class} as native."
             ))
         })
+        .chain(bend_loss)
         .collect()
 }
 
@@ -4560,6 +4568,15 @@ use cadmpeg_core::serde_erase::json as json_wire;
 
 #[cfg(test)]
 pub(crate) mod tests {
+    #[test]
+    fn solid_bend_part_class_has_a_distinct_native_family() {
+        let class = super::ClassId::try_from(
+            "07bf96d3344d4745cb00a48531198cd7".to_owned(),
+        ).expect("class id");
+        assert_eq!(super::native_kind(Some(class)), "BendPart");
+        assert!(super::FeatureFamily::from_class_id(class).is_none());
+    }
+
     mod holes;
     mod sheet_metal;
     mod surface_extrusion;

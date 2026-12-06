@@ -1649,6 +1649,10 @@ The operand collection is nonempty, and its members are distinct surface-body wr
 
 Exactly one body key is live in `state_after` and in no body record live in `state_before` (section 13.10), and no body key is live in `state_before` and in no body record live in `state_after`.
 
+### 13.13 Solid Bend Part
+
+Feature-label class `07bf96d3344d4745cb00a48531198cd7` identifies the solid Bend Part feature.
+
 ## 14. Document kind
 
 `Pm*` segment families identify a part document. `Am*` segment families identify an assembly document. A document that contains both families has the distinct `mixed_part_assembly` kind. Property metadata can identify a part, assembly, drawing, or presentation only when segment-family evidence does not already identify the kind.
