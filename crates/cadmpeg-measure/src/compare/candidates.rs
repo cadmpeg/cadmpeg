@@ -17,7 +17,7 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_core::decode::{u64_from_index, ResourceDimension, ResourceFailure, ResourceLimit};
+use cadmpeg_core::decode::{u64_from_index, ResourceDimension, ResourceLimit};
 
 use super::rows::{body_rows, kind_name, measurable, signature_only, Context};
 use crate::aggregate::{corners, lower_bound};
@@ -34,15 +34,13 @@ impl PairWork {
     /// Charge one pair evaluation, or refuse when the allowance is spent.
     fn charge(&mut self) -> Result<(), ResourceLimit> {
         if self.used >= self.allowance {
-            return Err(ResourceLimit {
-                scope: cadmpeg_core::decode::LimitScope::for_dimension(ResourceDimension::Entities),
-                dimension: ResourceDimension::Entities,
-                reason: ResourceFailure::BudgetExceeded,
-                limit: u64_from_index(self.allowance),
-                used: u64_from_index(self.used),
-                additional: 1,
-                operation: "geometry comparison pair allowance",
-            });
+            return Err(ResourceLimit::budget_exceeded(
+                ResourceDimension::Entities,
+                u64_from_index(self.allowance),
+                u64_from_index(self.used),
+                1,
+                "geometry comparison pair allowance",
+            ));
         }
         self.used += 1;
         Ok(())

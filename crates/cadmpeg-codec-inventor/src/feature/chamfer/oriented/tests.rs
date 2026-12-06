@@ -19,8 +19,8 @@ const EDGE_SOURCE: u32 = 9;
 const FACE_SOURCE: u32 = 9;
 const EDGE_FACES: [i64; 2] = [21, 22];
 
-fn point(x: f64) -> cadmpeg_ir::features::geometry::FinitePoint3 {
-    cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(x, 0.0, 0.0)).expect("point")
+fn point(x: f64) -> cadmpeg_ir::units::FinitePoint3 {
+    cadmpeg_ir::units::FinitePoint3::new(Point3::new(x, 0.0, 0.0)).expect("point")
 }
 
 fn context() -> DecodeContext<'static> {
@@ -421,15 +421,11 @@ fn whole_projection(inventory: FeatureInventory) -> crate::feature::FeatureProje
     let neutral = [
         neutral_parameter(
             &raw[0],
-            cadmpeg_ir::features::parameters::ParameterValue::Length(
-                Length::new(SLOT_FIRST).expect("length"),
-            ),
+            crate::design::ParameterValue::Length(Length::new(SLOT_FIRST).expect("length")),
         ),
         neutral_parameter(
             &raw[1],
-            cadmpeg_ir::features::parameters::ParameterValue::Length(
-                Length::new(SLOT_SECOND).expect("length"),
-            ),
+            crate::design::ParameterValue::Length(Length::new(SLOT_SECOND).expect("length")),
         ),
     ];
     crate::feature::fillet::tests::project_inventory_fixture(inventory, raw, &neutral)

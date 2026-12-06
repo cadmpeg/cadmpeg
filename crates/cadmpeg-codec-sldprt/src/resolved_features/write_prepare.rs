@@ -8,8 +8,8 @@ use super::SPATIAL_VERTEX_PREFIX;
 use crate::design_read::spatial_sketches::SpatialSketchGeometryDefinition;
 use crate::design_read::DesignRead;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::ids::SpatialSketchId;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::sketches::SpatialSketchId;
 use std::collections::HashMap;
 
 /// A generated object or parameter name: 1 to 128 UTF-16 code units behind

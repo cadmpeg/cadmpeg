@@ -92,9 +92,10 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
     }
     Ok(Decoded {
         ir,
-        body: DecodeBody {
-            losses,
-            ..DecodeBody::new(DecodeTransfer::at(ctx.depth(), geometry_transferred))
+        body: {
+            let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), geometry_transferred));
+            body.losses = losses;
+            body
         },
         source_fidelity,
     })

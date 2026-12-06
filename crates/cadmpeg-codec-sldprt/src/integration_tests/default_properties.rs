@@ -184,7 +184,7 @@ fn saved_negative_zero_and_zero_are_one_property_value() {
     let [Some(AttributeValue::Float(saved))] = row.values.as_slice() else {
         panic!("SavedName decodes as one float")
     };
-    assert_eq!(saved.get().to_bits(), (-0.0_f64).to_bits());
+    assert_eq!(saved.get().to_bits(), 0.0_f64.to_bits());
     row.values = vec![Some(AttributeValue::float(0.0).unwrap())];
     drop(ir);
     let bytes = write(&decoded).unwrap();

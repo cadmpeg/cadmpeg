@@ -291,13 +291,13 @@ pub(super) fn incident_loop_counts_satisfy_sides(counts: &[i64], required: &[Opt
 }
 
 pub(super) fn bind_face_selection(
-    selection: &mut cadmpeg_ir::features::selections::FaceSelection,
+    selection: &mut crate::design::face_resolve::FaceSelection,
     scope: &crate::records::feature::scope::DesignParameterScope,
     groups: &[crate::records::topology::construction::DesignConstructionOperandGroup],
     operands: &[crate::records::topology::face::DesignFaceOperand],
     updated_face_slots: &[i64],
 ) {
-    let cadmpeg_ir::features::selections::FaceSelection::Native(native) = selection else {
+    let crate::design::face_resolve::FaceSelection::Native(native) = selection else {
         return;
     };
     if native == &scope.id {
@@ -391,7 +391,7 @@ pub(super) fn bind_face_selection(
         ) {
             if !matches!(
                 resolved,
-                cadmpeg_ir::features::selections::FaceSelection::Native(_)
+                crate::design::face_resolve::FaceSelection::Native(_)
             ) {
                 *selection = resolved;
             }
@@ -495,7 +495,7 @@ pub(super) fn bind_face_selection(
         faces.push(candidate.clone());
     }
     if !faces.is_empty() {
-        *selection = cadmpeg_ir::features::selections::FaceSelection::Resolved {
+        *selection = crate::design::face_resolve::FaceSelection::Resolved {
             faces,
             native: native.to_owned(),
         };
@@ -961,6 +961,13 @@ pub(crate) fn bind_entity_selection_history(
                 .collect()
         }
     };
+    let faces = StateFaces::new(
+        &identities_by_history,
+        operands
+            .iter()
+            .filter_map(crate::records::topology::entity_selection::DesignEntitySelectionOperand::topology_identities)
+            .map(|(primary, _)| primary),
+    );
     for operand in operands {
         operand.historical_edge_candidates.clear();
         operand.historical_face_candidates.clear();
@@ -968,8 +975,11 @@ pub(crate) fn bind_entity_selection_history(
         let Some((primary, secondary)) = operand.topology_identities() else {
             continue;
         };
-        operand.historical_face_candidates =
-            entity_selection_face_candidates_from_refs(primary, &identities_by_history);
+        operand.historical_face_candidates = entity_selection_face_candidates_from_refs(
+            primary,
+            &identities_by_history,
+            |ordinal, _, index, identity| faces.face(ordinal, index, identity),
+        );
         let stream = crate::ids::native_stream(&operand.id);
         let mut matching_scopes = scopes.iter().filter(|scope| {
             scope.record_index == operand.scope_record_index
@@ -1017,6 +1027,11 @@ pub(crate) fn bind_hole_selection_history(
         .map(|selection| selection.primary_identity)
         .collect::<Vec<_>>();
     let identities_by_history = per_history_identities(histories, &primaries);
+    let identities_by_history = identities_by_history
+        .iter()
+        .map(|(history, index)| (*history, index))
+        .collect::<Vec<_>>();
+    let faces = StateFaces::new(&identities_by_history, primaries);
     for scope in scopes {
         let Some(construction) = scope.hole_construction_mut() else {
             continue;
@@ -1024,8 +1039,11 @@ pub(crate) fn bind_hole_selection_history(
         let Some(selection) = &mut construction.face_selection else {
             continue;
         };
-        selection.historical_face_candidates =
-            entity_selection_face_candidates(selection.primary_identity, &identities_by_history);
+        selection.historical_face_candidates = entity_selection_face_candidates_from_refs(
+            selection.primary_identity,
+            &identities_by_history,
+            |ordinal, _, index, identity| faces.face(ordinal, index, identity),
+        );
     }
 }
 
@@ -1443,8 +1461,8 @@ pub(crate) fn bind_mirror_selection_planes(
             continue;
         }
         let (Some(origin), Some(normal)) = (
-            cadmpeg_ir::features::geometry::FinitePoint3::new(plane.origin),
-            cadmpeg_ir::features::geometry::FiniteVector3::new(plane.normal),
+            cadmpeg_ir::units::FinitePoint3::new(plane.origin),
+            cadmpeg_ir::units::FiniteVector3::new(plane.normal),
         ) else {
             continue;
         };
@@ -1982,41 +2000,117 @@ pub(super) fn entity_selection_face_candidates(
         .iter()
         .map(|(history, index)| (*history, index))
         .collect::<Vec<_>>();
-    entity_selection_face_candidates_from_refs(local_id, &refs)
+    entity_selection_face_candidates_from_refs(local_id, &refs, |_, history, index, identity| {
+        let topology = history.topology(history.states().get(index)?)?;
+        unique_identity_face(identity, topology)
+    })
 }
 
+/// The kind, entity, and state ids that `local_id` names in `identities`, and
+/// the index of the one member state of `history` with each state id.
+fn identity_states(
+    history: &AsmHistory,
+    identities: &HistoricalIdentityIndex,
+    local_id: u64,
+) -> Option<(AsmHistoricalEntityKind, i64, Vec<i64>, Vec<usize>)> {
+    let (kind, entity_ref, state_ids) = identities.selection_identity_kind(local_id)?;
+    let mut indexes = Vec::with_capacity(state_ids.len());
+    for state_id in &state_ids {
+        let mut states = history
+            .states()
+            .iter()
+            .enumerate()
+            .filter(|(_, state)| state.state_id == *state_id);
+        let (index, _) = states.next()?;
+        if states.next().is_some() {
+            return None;
+        }
+        indexes.push(index);
+    }
+    Some((kind, entity_ref, state_ids, indexes))
+}
+
+/// The face that the historical entity `identity` names in `topology`, when
+/// it names exactly one.
+fn unique_identity_face(
+    (kind, entity_ref): (AsmHistoricalEntityKind, i64),
+    topology: &AsmHistoricalTopology,
+) -> Option<i64> {
+    let mut faces = historical_identity_faces(kind, entity_ref, topology).into_iter();
+    let face = faces.next()?;
+    faces.next().is_none().then_some(face)
+}
+
+/// The faces that historical entities name in member states, read for a set
+/// of identities in one pass over the states of each history.
+struct StateFaces(HashMap<(usize, usize, AsmHistoricalEntityKind, i64), Option<i64>>);
+
+impl StateFaces {
+    fn new(
+        histories: &[(&AsmHistory, &HistoricalIdentityIndex)],
+        local_ids: impl IntoIterator<Item = u64>,
+    ) -> Self {
+        let local_ids = local_ids.into_iter().collect::<BTreeSet<_>>();
+        let mut faces = HashMap::new();
+        for (ordinal, (history, identities)) in histories.iter().enumerate() {
+            let mut queries = HashMap::<usize, HashSet<(AsmHistoricalEntityKind, i64)>>::new();
+            for &local_id in &local_ids {
+                if let Some((kind, entity_ref, _, indexes)) =
+                    identity_states(history, identities, local_id)
+                {
+                    for index in indexes {
+                        queries.entry(index).or_default().insert((kind, entity_ref));
+                    }
+                }
+            }
+            let wanted = queries.keys().copied().collect::<BTreeSet<_>>();
+            history.visit_topologies(&wanted, |index, topology| {
+                for &(kind, entity_ref) in &queries[&index] {
+                    let face = topology
+                        .and_then(|topology| unique_identity_face((kind, entity_ref), topology));
+                    faces.insert((ordinal, index, kind, entity_ref), face);
+                }
+            });
+        }
+        Self(faces)
+    }
+
+    fn face(
+        &self,
+        ordinal: usize,
+        index: usize,
+        (kind, entity_ref): (AsmHistoricalEntityKind, i64),
+    ) -> Option<i64> {
+        self.0
+            .get(&(ordinal, index, kind, entity_ref))
+            .copied()
+            .flatten()
+    }
+}
+
+/// The face candidates of `local_id` in each history, where `state_face`
+/// gives the face that a historical entity names in the member state at an
+/// index of the history at an ordinal of `histories`.
 fn entity_selection_face_candidates_from_refs(
     local_id: u64,
     histories: &[(&AsmHistory, &HistoricalIdentityIndex)],
+    mut state_face: impl FnMut(usize, &AsmHistory, usize, (AsmHistoricalEntityKind, i64)) -> Option<i64>,
 ) -> Vec<crate::records::topology::entity_selection::DesignEntitySelectionFaceCandidate> {
     use crate::records::topology::entity_selection::DesignEntitySelectionFaceCandidate;
 
     let mut candidates = Vec::new();
-    'histories: for (history, identities) in histories {
-        let Some((kind, entity_ref, state_ids)) = identities.selection_identity_kind(local_id)
+    'histories: for (ordinal, (history, identities)) in histories.iter().enumerate() {
+        let Some((kind, entity_ref, state_ids, indexes)) =
+            identity_states(history, identities, local_id)
         else {
             continue;
         };
         let mut face_slot = None;
-        for state_id in &state_ids {
-            let mut states = history
-                .states()
-                .iter()
-                .filter(|state| state.state_id == *state_id);
-            let Some(state) = states.next() else {
+        for index in indexes {
+            let Some(state_face) = state_face(ordinal, history, index, (kind, entity_ref)) else {
                 continue 'histories;
             };
-            if states.next().is_some() {
-                continue 'histories;
-            }
-            let Some(topology) = history.topology(state) else {
-                continue 'histories;
-            };
-            let mut faces = historical_identity_faces(kind, entity_ref, topology).into_iter();
-            let Some(state_face) = faces.next() else {
-                continue 'histories;
-            };
-            if faces.next().is_some() || face_slot.is_some_and(|face| face != state_face) {
+            if face_slot.is_some_and(|face| face != state_face) {
                 continue 'histories;
             }
             face_slot = Some(state_face);

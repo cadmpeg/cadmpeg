@@ -20,7 +20,6 @@ use cadmpeg_ir::codec::write::{
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::eval::model_surface_point;
 use cadmpeg_ir::eval::EvaluationFailure;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsError, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
@@ -41,6 +40,7 @@ use cadmpeg_ir::topology::{
     BodyKind, Coedge, Color, Edge, FaceBoundary, IncreasingParameterInterval, Loop,
     LoopBoundaryRole, PcurveUse, Region, Sense,
 };
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{FinitePoint2, FiniteVector, OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::CadIr;
 use std::borrow::Cow;
@@ -155,6 +155,7 @@ mod rational_support;
 mod source_global;
 pub(crate) mod target;
 mod turn_cut;
+mod unbounded_uses;
 mod unjoined;
 
 fn body(
@@ -166,20 +167,20 @@ fn body(
     note: &str,
     counts: BTreeMap<String, usize>,
 ) -> ExportBody {
-    ExportBody {
-        bytes,
-        synthesis_cause: None,
-        census: EntityCensus {
-            basis: CensusBasis::TargetRecords,
-            counts: cadmpeg_ir::CensusKey::count_map(counts),
-        },
-        write_path,
-        coverage,
-        native,
-        losses,
-        notes: vec![note.into()],
-        written_row: None,
-        annotations: None,
+    {
+        let mut body = ExportBody::new(
+            bytes,
+            EntityCensus {
+                basis: CensusBasis::TargetRecords,
+                counts: cadmpeg_ir::CensusKey::count_map(counts),
+            },
+            write_path,
+            coverage,
+            native,
+        );
+        body.losses = losses;
+        body.notes = vec![note.into()];
+        body
     }
 }
 
@@ -216,17 +217,6 @@ const SYNTHESIS_COVERAGE: ArenaDispositions = {
         procedural_surfaces: Reported,
         procedural_curves: Dropped,
         assets: Omitted,
-        features: Omitted,
-        feature_input_topologies: Omitted,
-        feature_result_topologies: Omitted,
-        configurations: Omitted,
-        parameters: Omitted,
-        sketches: Omitted,
-        sketch_entities: Omitted,
-        sketch_constraints: Omitted,
-        spatial_sketches: Omitted,
-        spatial_sketch_entities: Omitted,
-        spatial_sketch_constraints: Omitted,
         product_definitions: Omitted,
         occurrences: Omitted,
         drawings: Omitted,
@@ -642,6 +632,30 @@ fn synthesize(
     ir: &CadIr,
     version: crate::IgesVersion,
 ) -> Result<Synthesis, Unwritten> {
+    let mut metadata_losses = Vec::new();
+    for pcurve in &ir.geometry.pcurves {
+        let fields = [
+            (pcurve.wrapper_reversed().is_some(), "wrapper reversal"),
+            (pcurve.native_tail_flags().is_some(), "native tail flags"),
+            (pcurve.uv_offset().is_some(), "source UV offset"),
+            (
+                pcurve.fit_tolerance().is_some(),
+                "parameter-space fit tolerance",
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(present, name)| present.then_some(name))
+        .collect::<Vec<_>>();
+        if !fields.is_empty() {
+            metadata_losses.push(
+                IgesLossCode::WriterPcurveMetadataNotRepresented.note(format!(
+                    "IGES does not encode {} of pcurve {}",
+                    fields.join(", "),
+                    pcurve.id
+                )),
+            );
+        }
+    }
     // IGES holds no cage, so a cage body is not written either (§5.6); the
     // `subds` coverage charges the cage.
     let cageless = cadmpeg_ir::codec::write::without_cage_bodies(ir);
@@ -673,7 +687,12 @@ fn synthesize(
     let stated = exact::state_pcurves(ctx, ranged.as_ref(), admitted)?;
     let (restated, omitted_pcurves, seam_cuts) =
         rational_support::rational_analytic_supports(ctx, stated.as_ref(), admitted)?;
-    let (placed, placement_losses) = placement::placed_bodies(ctx, restated.as_ref())?;
+    let (bounded, unbounded_losses) = if brep {
+        unbounded_uses::omit_unbounded_uses(restated.as_ref())
+    } else {
+        (Cow::Borrowed(restated.as_ref()), Vec::new())
+    };
+    let (placed, placement_losses) = placement::placed_bodies(ctx, bounded.as_ref())?;
     let forward = exact::forward_normals(placed.as_ref());
     let oriented = if brep {
         Cow::Borrowed(forward.as_ref())
@@ -686,8 +705,10 @@ fn synthesize(
     reject_owned_wire_topology(ir)?;
     let unbounded_analytic = validate_analytic_surface_context(ir)?;
     let mut losses = partial_losses;
+    losses.extend(metadata_losses);
     losses.extend(range_losses);
     losses.extend(omitted_pcurves);
+    losses.extend(unbounded_losses);
     losses.extend(placement_losses);
     losses.extend(unbounded_analytic);
     losses.extend(procedural_reduction_losses(ir)?);
@@ -752,14 +773,14 @@ fn synthesize(
     let mut entities = if has_brep_topology(ir) {
         brep_entities(
             ctx,
-            validate_brep_topology(ctx, &index, version)?,
+            validate_brep_topology(ctx, &index, version, &mut losses)?,
             &mut presentations,
             &mut losses,
         )?
     } else if has_trimmed_sheet_topology(ir) {
         topology_entities(
             ctx,
-            validate_trimmed_sheet_topology(ctx, &index, version)?,
+            validate_trimmed_sheet_topology(ctx, &index, version, &mut losses)?,
             &seam_cuts,
             &mut presentations,
             &mut losses,
@@ -1707,6 +1728,7 @@ fn validate_brep_topology<'a>(
     ctx: &DecodeContext<'_>,
     index: &'a TopologyIndex<'a>,
     version: crate::IgesVersion,
+    losses: &mut Vec<LossNote>,
 ) -> Result<ValidatedTopology<'a>, Unwritten> {
     let ir = index.ir;
     let bodies = ir
@@ -2088,73 +2110,28 @@ fn validate_brep_topology<'a>(
     if owned_regions.len() != supported_region_count
         || owned_shells.len() != supported_shell_count
         || owned_faces.len() != ir.geometry.faces.len()
-        || used_loops.len() != ir.geometry.loops.len()
-        || used_coedges.len() != ir.geometry.coedges.len()
-        || admitted_edges.len() != ir.geometry.edges.len()
-        || admitted_vertices.len() != ir.geometry.vertices.len()
-        || used_brep_pcurve_ids(ir).len() != ir.geometry.pcurves.len()
     {
-        let geometry = &ir.geometry;
-        let records = geometry
-            .faces
-            .iter()
-            .map(|face| face.id.as_str())
-            .filter(|id| !owned_faces.contains(*id))
-            .chain(
-                geometry
-                    .loops
-                    .iter()
-                    .map(|loop_| loop_.id.as_str())
-                    .filter(|id| !used_loops.contains(*id)),
-            )
-            .chain(
-                geometry
-                    .coedges
-                    .iter()
-                    .map(|coedge| coedge.id.as_str())
-                    .filter(|id| !used_coedges.contains(*id)),
-            )
-            .chain(
-                geometry
-                    .edges
-                    .iter()
-                    .map(|edge| edge.id.as_str())
-                    .filter(|id| !admitted_edges.contains(*id)),
-            )
-            .chain(
-                geometry
-                    .vertices
-                    .iter()
-                    .map(|vertex| vertex.id.as_str())
-                    .filter(|id| !admitted_vertices.contains(*id)),
-            )
-            .map(str::to_owned)
-            .collect();
         return Err(Unwritten {
-            records,
-            error: CodecError::NotImplemented(format!(
-                "IGES B-rep topology ownership is incomplete: regions {}/{} shells {}/{} \
-             faces {}/{} loops {}/{} coedges {}/{} edges {}/{} vertices {}/{} \
-             pcurves {}/{}",
-                owned_regions.len(),
-                supported_region_count,
-                owned_shells.len(),
-                supported_shell_count,
-                owned_faces.len(),
-                ir.geometry.faces.len(),
-                used_loops.len(),
-                ir.geometry.loops.len(),
-                used_coedges.len(),
-                ir.geometry.coedges.len(),
-                admitted_edges.len(),
-                ir.geometry.edges.len(),
-                admitted_vertices.len(),
-                ir.geometry.vertices.len(),
-                used_brep_pcurve_ids(ir).len(),
-                ir.geometry.pcurves.len()
-            )),
+            records: ir
+                .geometry
+                .faces
+                .iter()
+                .filter(|face| !owned_faces.contains(face.id.as_str()))
+                .map(|face| face.id.as_str().to_owned())
+                .collect(),
+            error: CodecError::NotImplemented("IGES B-rep topology ownership is incomplete".into()),
         });
     }
+    let used_pcurves = used_brep_pcurve_ids(ir, &used_loops, &used_coedges);
+    report_unowned_topology(
+        ir,
+        &used_loops,
+        &used_coedges,
+        &admitted_edges,
+        &admitted_vertices,
+        &used_pcurves,
+        losses,
+    );
 
     for (edge_id, uses) in &edge_coedges {
         named(edge_id, || {
@@ -2239,7 +2216,6 @@ fn validate_brep_topology<'a>(
         .iter()
         .map(|face| face.surface.as_str())
         .collect::<BTreeSet<_>>();
-    let used_pcurves = used_brep_pcurve_ids(ir);
     Ok(ValidatedTopology {
         index,
         version,
@@ -2262,7 +2238,7 @@ fn brep_entities(
     let version = topology.version;
     let ignored_carriers = ignored_carrier_geometry(ctx, ir)?;
     let mut topology_point_ids = std::collections::BTreeSet::new();
-    for coedge in &ir.geometry.coedges {
+    for coedge in topology.coedges.values() {
         let Some(edge) = index.edges.get(coedge.edge.as_str()).copied() else {
             continue;
         };
@@ -2272,7 +2248,7 @@ fn brep_entities(
             }
         }
     }
-    for loop_ in &ir.geometry.loops {
+    for loop_ in topology.loops.values() {
         for vertex_id in loop_.vertices() {
             if let Some(vertex) = index.vertices.get(vertex_id.as_str()).copied() {
                 topology_point_ids.insert(vertex.point.as_str().to_owned());
@@ -2305,7 +2281,7 @@ fn brep_entities(
     }
 
     let mut topology_edge_ids = std::collections::BTreeSet::new();
-    for coedge in &ir.geometry.coedges {
+    for coedge in topology.coedges.values() {
         topology_edge_ids.insert(coedge.edge.as_str().to_owned());
     }
     let mut consumed_curve_ids = ir
@@ -2993,11 +2969,16 @@ fn brep_sense(sense: Sense) -> i32 {
     }
 }
 
-fn used_brep_pcurve_ids(ir: &CadIr) -> std::collections::BTreeSet<String> {
+fn used_brep_pcurve_ids(
+    ir: &CadIr,
+    loops: &BTreeSet<String>,
+    coedges: &BTreeSet<String>,
+) -> BTreeSet<String> {
     let mut ids = ir
         .geometry
         .coedges
         .iter()
+        .filter(|coedge| coedges.contains(coedge.id.as_str()))
         .flat_map(|coedge| coedge.pcurves.iter())
         .map(|use_| use_.pcurve.as_str().to_owned())
         .collect::<std::collections::BTreeSet<_>>();
@@ -3005,10 +2986,56 @@ fn used_brep_pcurve_ids(ir: &CadIr) -> std::collections::BTreeSet<String> {
         ir.geometry
             .loops
             .iter()
+            .filter(|loop_| loops.contains(loop_.id.as_str()))
             .flat_map(Loop::vertex_pcurves)
             .map(|use_| use_.pcurve.as_str().to_owned()),
     );
     ids
+}
+
+fn report_unowned_topology(
+    ir: &CadIr,
+    loops: &BTreeSet<String>,
+    coedges: &BTreeSet<String>,
+    edges: &BTreeSet<String>,
+    vertices: &BTreeSet<String>,
+    pcurves: &BTreeSet<String>,
+    losses: &mut Vec<LossNote>,
+) {
+    let geometry = &ir.geometry;
+    let omitted = geometry
+        .loops
+        .iter()
+        .map(|x| ("loop", x.id.as_str(), loops))
+        .chain(
+            geometry
+                .coedges
+                .iter()
+                .map(|x| ("coedge", x.id.as_str(), coedges)),
+        )
+        .chain(
+            geometry
+                .edges
+                .iter()
+                .map(|x| ("edge", x.id.as_str(), edges)),
+        )
+        .chain(
+            geometry
+                .vertices
+                .iter()
+                .map(|x| ("vertex", x.id.as_str(), vertices)),
+        )
+        .chain(
+            geometry
+                .pcurves
+                .iter()
+                .map(|x| ("pcurve", x.id.as_str(), pcurves)),
+        );
+    for (kind, id, _) in omitted.filter(|(_, id, used)| !used.contains(*id)) {
+        losses.push(IgesLossCode::WriterUnownedTopologyOmitted.note(format!(
+            "IGES does not encode unowned {kind} topology record {id}"
+        )));
+    }
 }
 
 struct IgnoredCarrierGeometry {
@@ -3259,10 +3286,9 @@ fn topology_entities(
     let ownership = ownership::SourceOwnership::build(ir);
     let version = topology.version;
     let ignored_carriers = ignored_carrier_geometry(ctx, ir)?;
-    let topology_edge_ids = ir
-        .geometry
+    let topology_edge_ids = topology
         .coedges
-        .iter()
+        .values()
         .map(|coedge| coedge.edge.as_str().to_owned())
         .collect::<std::collections::BTreeSet<_>>();
     let mut entities = Vec::new();
@@ -3620,6 +3646,7 @@ fn validate_trimmed_sheet_topology<'a>(
     ctx: &DecodeContext<'_>,
     index: &'a TopologyIndex<'a>,
     version: crate::IgesVersion,
+    losses: &mut Vec<LossNote>,
 ) -> Result<ValidatedTopology<'a>, Unwritten> {
     let ir = index.ir;
     if ir.geometry.faces.is_empty() {
@@ -3955,15 +3982,6 @@ fn validate_trimmed_sheet_topology<'a>(
                                     coedge.id, pcurve_use.pcurve
                                 ))
                             })?;
-                        if pcurve.wrapper_reversed().is_some()
-                            || pcurve.native_tail_flags().is_some()
-                        {
-                            return Err(CodecError::NotImplemented(format!(
-                                "IGES semantic writer does not encode pcurve wrapper metadata {}",
-                                pcurve.id
-                            ))
-                            .into());
-                        }
                         let Some(parameter_range) = pcurve.parameter_range() else {
                             return Err(CodecError::NotImplemented(format!(
                                 "IGES semantic writer requires a parameter range for pcurve {}",
@@ -4005,55 +4023,15 @@ fn validate_trimmed_sheet_topology<'a>(
     admitted_edges.extend(ignored_carriers.edges.iter().cloned());
     let mut admitted_vertices = used_vertices.clone();
     admitted_vertices.extend(ignored_carriers.vertices.iter().cloned());
-    if used_loops.len() != ir.geometry.loops.len()
-        || used_coedges.len() != ir.geometry.coedges.len()
-        || admitted_edges.len() != ir.geometry.edges.len()
-        || admitted_vertices.len() != ir.geometry.vertices.len()
-        || used_pcurves.len() != ir.geometry.pcurves.len()
-    {
-        let geometry = &ir.geometry;
-        let records = geometry
-            .loops
-            .iter()
-            .map(|loop_| loop_.id.as_str())
-            .filter(|id| !used_loops.contains(*id))
-            .chain(
-                geometry
-                    .coedges
-                    .iter()
-                    .map(|coedge| coedge.id.as_str())
-                    .filter(|id| !used_coedges.contains(*id)),
-            )
-            .chain(
-                geometry
-                    .pcurves
-                    .iter()
-                    .map(|pcurve| pcurve.id.as_str())
-                    .filter(|id| !used_pcurves.contains(*id)),
-            )
-            .chain(
-                geometry
-                    .edges
-                    .iter()
-                    .map(|edge| edge.id.as_str())
-                    .filter(|id| !admitted_edges.contains(*id)),
-            )
-            .chain(
-                geometry
-                    .vertices
-                    .iter()
-                    .map(|vertex| vertex.id.as_str())
-                    .filter(|id| !admitted_vertices.contains(*id)),
-            )
-            .map(str::to_owned)
-            .collect();
-        return Err(Unwritten {
-            records,
-            error: CodecError::NotImplemented(
-                "IGES semantic writer requires every topology arena entry to belong to a supported sheet face".into(),
-            ),
-        });
-    }
+    report_unowned_topology(
+        ir,
+        &used_loops,
+        &used_coedges,
+        &admitted_edges,
+        &admitted_vertices,
+        &used_pcurves,
+        losses,
+    );
     let used_surfaces = ir
         .geometry
         .faces
@@ -5276,12 +5254,6 @@ fn validate_brep_pcurve_uses(
                 orientation.owner, pcurve_use.pcurve
             )));
         }
-        if pcurve.wrapper_reversed().is_some() || pcurve.native_tail_flags().is_some() {
-            return Err(CodecError::NotImplemented(format!(
-                "IGES B-rep {} does not encode pcurve wrapper metadata {}",
-                orientation.owner, pcurve.id
-            )));
-        }
         pcurve_entity(orientation.ctx, orientation.index, pcurve)?;
     }
     orientation.validate(uses)
@@ -5793,7 +5765,7 @@ fn construction_carrier_interval(
         .record_bounds()
         .map(cadmpeg_ir::geometry::RecordBounds::get)
     {
-        None => {
+        None | Some([None, None, _, _]) => {
             if let Some(range) = ir
                 .geometry
                 .curves
@@ -8344,8 +8316,8 @@ fn placement(origin: Point3, x_axis: Vector3, y_axis: Vector3) -> Result<Placeme
     let y_axis = divided(y_axis - x_axis.scale(x_axis.dot(y_axis)));
     let z_axis = divided(x_axis.cross(y_axis));
     let column = |axis: Vector3, field: &str| {
-        cadmpeg_ir::features::geometry::FiniteVector3::new(axis)
-            .map(cadmpeg_ir::features::geometry::FiniteVector3::components)
+        cadmpeg_ir::units::FiniteVector3::new(axis)
+            .map(cadmpeg_ir::units::FiniteVector3::components)
             .ok_or_else(|| {
                 CodecError::NotImplemented(format!(
                     "IGES writer computed the non-finite placement {field} {axis:?}, which \
