@@ -576,3 +576,90 @@ fn table_top_frame_reads_marker_pairs_by_the_same_decision() {
         stored.cells()
     );
 }
+
+#[test]
+fn profile_face_frame_overrides_inherited_front_reference() {
+    use crate::classification::PrincipalPlane;
+    use crate::resolved_features::compact_reference_planes::{
+        principal_sketch_frame, CompactReferencePlaneIndex, PlaneBinding,
+    };
+    use crate::resolved_features::curves::{SketchPlaneFrame, SketchPlaneUAxisSource};
+    use crate::resolved_features::holes::reference_support_frame;
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use std::collections::HashMap;
+
+    let mut payload = super::profile_reference_plane_payload(false);
+    let start = payload.len();
+    payload.extend(b"\xff\xff\x01\x00\x12\x00moFaceRefPlnData_c");
+    let body = payload.len();
+    payload.resize(body + 97, 0);
+    for (offset, value) in [(8, 0.02_f64), (32, 1.0), (49, 1.0), (89, -1.0)] {
+        payload[body + offset..body + offset + 8].copy_from_slice(&value.to_le_bytes());
+    }
+    payload[body + 48] = 1;
+    let frames = HashMap::from([(
+        2,
+        SketchPlaneFrame::from_frame(
+            principal_sketch_frame(PrincipalPlane::Front),
+            SketchPlaneUAxisSource::Native,
+        ),
+    )]);
+    let index = CompactReferencePlaneIndex::new(&payload);
+    let support =
+        reference_support_frame(&payload, &frames, &index, 0, start, payload.len()).unwrap();
+    assert_eq!(support.binding, PlaneBinding::Stored);
+    assert_eq!(
+        support.frame,
+        (
+            Point3::new(0.0, 20.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+    );
+    payload[body + 48] = 0;
+    let index = CompactReferencePlaneIndex::new(&payload);
+    assert!(matches!(
+        reference_support_frame(&payload, &frames, &index, 0, start, payload.len())
+            .unwrap()
+            .binding,
+        PlaneBinding::Borrowed { .. }
+    ));
+}
+
+#[test]
+fn profile_face_frame_yields_to_a_plane_record_of_the_profile() {
+    use crate::classification::PrincipalPlane;
+    use crate::resolved_features::compact_reference_planes::{
+        principal_sketch_frame, CompactReferencePlaneIndex,
+    };
+    use crate::resolved_features::curves::{SketchPlaneFrame, SketchPlaneUAxisSource};
+    use crate::resolved_features::holes::reference_support_frame;
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use std::collections::HashMap;
+
+    let start = super::profile_reference_plane_payload(false).len();
+    let mut payload = super::profile_reference_plane_payload(true);
+    payload.extend(b"\xff\xff\x01\x00\x12\x00moFaceRefPlnData_c");
+    let body = payload.len();
+    payload.resize(body + 97, 0);
+    for (offset, value) in [(8, 0.02_f64), (32, 1.0), (49, 1.0), (89, -1.0)] {
+        payload[body + offset..body + offset + 8].copy_from_slice(&value.to_le_bytes());
+    }
+    payload[body + 48] = 1;
+    let frames = HashMap::from([(
+        2,
+        SketchPlaneFrame::from_frame(
+            principal_sketch_frame(PrincipalPlane::Front),
+            SketchPlaneUAxisSource::Native,
+        ),
+    )]);
+    let index = CompactReferencePlaneIndex::new(&payload);
+    assert!(index.holds_plane_record(start, payload.len()));
+    let face = (
+        Point3::new(0.0, 20.0, 0.0),
+        Vector3::new(0.0, 1.0, 0.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    );
+    let support = reference_support_frame(&payload, &frames, &index, 0, start, payload.len());
+    assert!(support.is_none_or(|support| support.frame != face));
+}
