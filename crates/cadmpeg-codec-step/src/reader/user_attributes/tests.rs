@@ -116,6 +116,18 @@ fn a_part_attribute_reads_its_value_by_kind() {
             "VALUE_REPRESENTATION_ITEM('',DESCRIPTIVE_MEASURE('A'))",
             AttributeValue::String("A".into()),
         ),
+        (
+            "BOOLEAN_REPRESENTATION_ITEM('',.T.)",
+            AttributeValue::Boolean(true),
+        ),
+        (
+            "(DESCRIPTIVE_REPRESENTATION_ITEM('NIST') REPRESENTATION_ITEM('Company'))",
+            AttributeValue::String("NIST".into()),
+        ),
+        (
+            "(REPRESENTATION_ITEM('') VALUE_REPRESENTATION_ITEM(COUNT_MEASURE(3.)))",
+            AttributeValue::Integer(3),
+        ),
     ] {
         let (ir, losses) = decode(&attribute(&part, 920, 6, "Modeled By", "Modeled By", item));
         assert!(losses.is_empty(), "{item}: {losses:?}");
@@ -169,8 +181,19 @@ fn an_attribute_of_another_form_stays_unread() {
             "its value is a measure with a unit, which an attribute value does not carry",
         ),
         (
-            attribute(&part, 920, 6, "Flag", "Flag", "BOOLEAN_REPRESENTATION_ITEM('',.T.)"),
+            attribute(&part, 920, 6, "Flag", "Flag", "CARTESIAN_POINT('',(0.,0.,0.))"),
             "its item is of a kind that the decoder does not read",
+        ),
+        (
+            attribute(
+                &part,
+                920,
+                6,
+                "Length",
+                "Length",
+                "VALUE_REPRESENTATION_ITEM('',LENGTH_MEASURE(25.4))"
+            ),
+            "its value is a measure with a unit, which an attribute value does not carry",
         ),
         (
             attribute(&part, 920, 6, "Code", "Code", "INTEGER_REPRESENTATION_ITEM('',1.5)"),
@@ -268,5 +291,108 @@ fn the_validation_counts_check_the_read_attributes() {
     assert!(
         message.ends_with("states 1 real user attributes and the decode reads 0"),
         "{message}"
+    );
+}
+
+#[test]
+fn semantic_text_stays_with_pmi() {
+    let part = part(&[CUBE]);
+    let (ir, losses) = decode(&attribute(
+        &part,
+        920,
+        6,
+        "semantic text",
+        "semantic text",
+        "DESCRIPTIVE_REPRESENTATION_ITEM('','D')",
+    ));
+    assert!(losses.is_empty(), "{losses:?}");
+    assert!(attributes(&ir).is_empty());
+}
+
+#[test]
+fn two_associations_of_one_property_read_one_attribute() {
+    let part = part(&[CUBE]);
+    let (ir, losses) = decode(&format!(
+        "{}#940=GENERAL_PROPERTY_ASSOCIATION('',$,#921,#920);
+{}",
+        attribute(
+            &part,
+            920,
+            6,
+            "Company",
+            "Company",
+            "DESCRIPTIVE_REPRESENTATION_ITEM('','NIST')"
+        ),
+        validation(&part, 950, 6, [1, 0, 0])
+    ));
+    assert!(losses.is_empty(), "{losses:?}");
+    assert_eq!(attributes(&ir).len(), 1);
+}
+
+#[test]
+fn counts_without_attributes_are_compared() {
+    let part = part(&[CUBE]);
+    let (_, losses) = decode(&validation(&part, 950, 6, [3, 0, 0]));
+    assert_eq!(
+        losses
+            .iter()
+            .map(|(code, _)| code.as_str())
+            .collect::<Vec<_>>(),
+        ["step/user-attribute.count-differs"]
+    );
+    assert!(losses[0]
+        .1
+        .ends_with("states 3 text user attributes and the decode reads 0"));
+}
+
+#[test]
+fn counts_stated_as_value_items_are_compared() {
+    let part = part(&[CUBE]);
+    let counts = format!(
+        "#950=PROPERTY_DEFINITION('attribute validation property','',#6);
+         #951=PROPERTY_DEFINITION_REPRESENTATION(#950,#952);
+         #952=REPRESENTATION('',(#953,#954),#{});
+         #953=VALUE_REPRESENTATION_ITEM('text user attributes',NUMERIC_MEASURE(1.));
+         #954=VALUE_REPRESENTATION_ITEM('part user attributes',NUMERIC_MEASURE(1.));
+",
+        part.context
+    );
+    let one = attribute(
+        &part,
+        920,
+        6,
+        "Company",
+        "Company",
+        "DESCRIPTIVE_REPRESENTATION_ITEM('','NIST')",
+    );
+    let (_, losses) = decode(&format!("{one}{counts}"));
+    assert!(losses.is_empty(), "{losses:?}");
+    let (_, losses) = decode(&counts);
+    assert_eq!(losses.len(), 2, "{losses:?}");
+}
+
+#[test]
+fn different_counts_of_one_kind_are_not_compared() {
+    let part = part(&[CUBE]);
+    let (_, losses) = decode(&format!(
+        "{}{}",
+        validation(&part, 950, 6, [1, 0, 0]),
+        validation(&part, 960, part.shape, [2, 0, 0])
+    ));
+    let messages = losses
+        .iter()
+        .map(|(_, message)| message.as_str())
+        .collect::<Vec<_>>();
+    assert!(
+        messages.iter().any(|message| message.ends_with(
+            "state different counts of text user attributes; the count is not compared"
+        )),
+        "{messages:?}"
+    );
+    assert!(
+        !messages
+            .iter()
+            .any(|message| message.contains("text user attributes and the decode reads")),
+        "{messages:?}"
     );
 }

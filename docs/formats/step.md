@@ -2386,28 +2386,37 @@ not infer a product body placement.
 
 A user-defined attribute of a part is a `PROPERTY_DEFINITION` whose name is
 the attribute name, whose definition is a product definition or its
-`PRODUCT_DEFINITION_SHAPE`, and that a `GENERAL_PROPERTY_ASSOCIATION` relates
-to a `GENERAL_PROPERTY` of the same name. A
+`PRODUCT_DEFINITION_SHAPE`, and that `GENERAL_PROPERTY_ASSOCIATION`s relate
+to `GENERAL_PROPERTY`s of the same name. A
 `PROPERTY_DEFINITION_REPRESENTATION` links it to a representation with one
-item, which holds the value: the description of a
+item, which holds the value in the attribute that the item adds to
+`REPRESENTATION_ITEM`, in a simple or a complex instance: the description of a
 `DESCRIPTIVE_REPRESENTATION_ITEM` is text, an `INTEGER_REPRESENTATION_ITEM`
-an integer, a `REAL_REPRESENTATION_ITEM` a real, and a
-`VALUE_REPRESENTATION_ITEM` a `COUNT_MEASURE` integer, a text measure
-(`DESCRIPTIVE_MEASURE`, `LABEL`, `TEXT`) or another numeric measure as a real.
-An `attribute validation property` of the product definition states the
-number of its text, integer and real attributes with
-`INTEGER_REPRESENTATION_ITEM`s named `text user attributes`,
-`integer user attributes` and `real user attributes`.
+an integer, a `REAL_REPRESENTATION_ITEM` a real, a
+`BOOLEAN_REPRESENTATION_ITEM` a boolean, and a `VALUE_REPRESENTATION_ITEM`
+states a typed value. An `attribute validation property` of the product
+definition states, with `INTEGER_REPRESENTATION_ITEM`s or
+`VALUE_REPRESENTATION_ITEM`s named `text user attributes`,
+`integer user attributes`, `real user attributes`,
+`boolean user attributes` and `part user attributes`, the number of its
+attributes of each kind and in all. A property named `semantic text` is PMI
+semantic text.
 
-The decoder reads each such attribute of a product definition whose shape the
-product structure reads as a source attribute of that product definition,
-with the property name and its one value. It reports an attribute that it
-does not read with `user-attribute.unread`: no single linked representation,
-a representation without a single item, a `MEASURE_REPRESENTATION_ITEM`,
-whose unit an attribute value does not carry, an item of another type, or an
-item without a value of its type. It compares the attributes read with the
-counts of the attribute validation property and reports each count that
-differs with `user-attribute.count-differs`.
+The decoder reads each such attribute of a product definition that the
+product structure reads, other than semantic text, as a source attribute of
+that product definition, with the property name and its one value. A
+`COUNT_MEASURE` value is an integer, or a real where it has a fraction; a
+`NUMERIC_MEASURE`, `RATIO_MEASURE` or `POSITIVE_RATIO_MEASURE` value is a
+real; a `DESCRIPTIVE_MEASURE`, `LABEL` or `TEXT` value is text. It reports an
+attribute that it does not read with `user-attribute.unread`: no single
+linked representation, a representation without a single item, a
+`MEASURE_REPRESENTATION_ITEM` or another typed value with a unit, which an
+attribute value does not carry, an item of another type, or an item without a
+value of its type. It compares the attributes read of each kind, and in all,
+with the counts of the attribute validation properties of the product
+definition, and reports each count that differs, each count that does not
+read, and each kind whose counts differ between properties with
+`user-attribute.count-differs`.
 
 Product definitions and product-definition formations use the inherited base
 attribute prefix. A direct subtype carries that prefix in its own parameter
