@@ -1483,7 +1483,8 @@ impl SourcePosition {
     }
 }
 
-/// Definition naming before and after a join selects the owner as its identity.
+/// A definition is named by its stored identifier, or by the owner that a
+/// replay binding or an exact owner join selects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DefinitionIdentity {
     /// A recorded or inherited identifier, with ownership independent of its name.
@@ -7819,9 +7820,9 @@ pub(crate) fn bind_section_owners(
 }
 
 /// Name each definition that stores no identifier by its owner, as a bound
-/// owner, when no other definition has that number as its identity or owner.
-/// Otherwise the definition keeps identity zero, so the definition and feature
-/// namespaces never meet in one name.
+/// owner, when no other definition has that number as its identity or its
+/// owner. Otherwise the definition keeps identity zero and an offset-qualified
+/// name, so that one number never names two definitions.
 pub(crate) fn name_definitions_by_owner(
     mut definitions: Vec<FeatureDefinition>,
 ) -> Vec<FeatureDefinition> {
