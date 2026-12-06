@@ -28,6 +28,8 @@ use crate::design_read::nodes::Role;
 use crate::design_read::DesignRead;
 use crate::loss::SldprtLossCode;
 
+const EPS_VALUE: f64 = 1.0e-9;
+
 const SKETCH: &str = "sldprt:model:sketch#test";
 
 fn reading() -> (CadIr, crate::native::SldprtNative, DesignRead) {
@@ -476,7 +478,7 @@ fn a_reference_dimension_parameter_no_sketch_dimension_binds_is_driven() {
     let Some(ParameterValue::Number(value)) = &unbound.value else {
         panic!("a length: {unbound:#?}");
     };
-    assert!((value.get() - 6.5).abs() < 1e-9, "{unbound:#?}");
+    assert!((value.get() - 6.5).abs() < EPS_VALUE, "{unbound:#?}");
     assert_eq!(
         unbound.display,
         Some(cadmpeg_ir::design::parameter::DimensionDisplay::Diameter)
