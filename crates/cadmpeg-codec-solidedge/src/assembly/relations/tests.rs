@@ -832,7 +832,7 @@ fn further_relation_operand_slots_keep_order_and_repeats() {
 }
 
 #[test]
-fn rigid_set_and_coordinate_system_states_use_the_placement_values() {
+fn further_relation_states_use_the_placement_values() {
     for (form, len, state, words) in [
         (13, 28, 8, vec![(20, SECOND), (24, FIRST)]),
         (
@@ -852,6 +852,21 @@ fn rigid_set_and_coordinate_system_states_use_the_placement_values() {
                 (128, FIRST),
                 (132, PICKS[0]),
                 (136, PICKS[1]),
+            ],
+        ),
+        (
+            15,
+            52,
+            40,
+            vec![
+                (8, SECOND),
+                (12, SECOND),
+                (16, FIRST),
+                (20, FIRST),
+                (24, PICKS[0]),
+                (28, PICKS[1]),
+                (32, PICKS[0]),
+                (36, PICKS[1]),
             ],
         ),
     ] {
@@ -884,7 +899,7 @@ fn rigid_set_and_coordinate_system_states_use_the_placement_values() {
                 messages
                     .iter()
                     .any(|message| message.contains("pick slots are associated")),
-                form == 14
+                form == 14 || form == 15
             );
         }
     }

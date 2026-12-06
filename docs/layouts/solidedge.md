@@ -805,8 +805,9 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 8 | 16 | `references` | `u32[4]` | little | spec | A `CLSID_SECenterPlaneConstraint` object is 52 bytes long. |
 | 24 | 16 | `picks` | `u32[4]` | little | spec | A `CLSID_SECenterPlaneConstraint` object is 52 bytes long. |
+| 40 | 4 | `state` | `u32` | little | spec | The `u32` at offset 40 holds the relation state. |
 
 Unstated regions:
 
 - `0..8` (8 B): No field is stated in this range.
-- `40..52` (12 B): No field is stated in this range.
+- `44..52` (8 B): No field is stated in this range.

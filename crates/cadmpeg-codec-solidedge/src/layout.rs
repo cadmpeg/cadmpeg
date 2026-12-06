@@ -655,4 +655,6 @@ pub(crate) mod assembly_center_plane {
     pub(crate) const REFERENCES: usize = 8;
     /// Offset of `picks` (`u32[4]`, little-endian). Spec §9.11.
     pub(crate) const PICKS: usize = 24;
+    /// Offset of `state` (`u32`, little-endian). Spec §9.11.
+    pub(crate) const STATE: usize = 40;
 }

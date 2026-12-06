@@ -1991,7 +1991,14 @@ type = "u32[4]"
 source = "spec"
 anchor = "A `CLSID_SECenterPlaneConstraint` object is 52 bytes long."
 
-[[record.gap]]
+[[record.field]]
+name = "state"
 offset = 40
-size = 12
+type = "u32"
+source = "spec"
+anchor = "The `u32` at offset 40 holds the relation state."
+
+[[record.gap]]
+offset = 44
+size = 8
 note = "No field is stated in this range."

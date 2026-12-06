@@ -880,6 +880,8 @@ Four `u32` occurrence references start at offset 8. Four `u32` pick
 identifiers start at offset 24. Repeated references occupy separate slots.
 Occurrence references name `CLSID_JAsmReference` objects. Pick identifiers
 name `CLSID_JMembassy` objects.
+The `u32` at offset 40 holds the relation state. A change of only the
+suppression state changes bytes 0, 1 and 3 of this word.
 
 ## 10. Kernel stream map
 

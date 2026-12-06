@@ -456,7 +456,7 @@ fn placement(
                     CENTER_CLASS => (
                         assembly_center_plane::LEN,
                         "centre-plane",
-                        None,
+                        Some(assembly_center_plane::STATE),
                         &[(
                             assembly_center_plane::REFERENCES,
                             Some(assembly_center_plane::PICKS),
