@@ -309,7 +309,7 @@ terminal meaning remain unresolved. Exact framing does not supply those roles.
 
 **Known.** `catia.md` §6.3 "A B-family scalar class-`25` parameter map" defines the complete affine and sampled maps, allocation addressing forms, sites, fit tolerance, and adjacent class-`06` use-pair framing. The same section defines the target and source representation order and the width-coded allocation addresses. B-family class `25` and A8 class `25` have separate headers and payloads. Two-operand scalar maps retain exact sample pairing and source positions. The separate A8 sampled parameter map is defined in §6.7. An A-family scalar sampled map can carry more than twelve site pairs. Its operands select the same representations as its class-`62` owner occurrences.
 
-**Need.** Transfer the wider A-family sampled map and its selected representations. Establish the address semantics for the remaining operand forms through independent owner and carrier relations. Resolve the multi-operand payloads beginning `83` or `84` separately. Obtain a complete witness before admitting an unlisted scalar selector.
+**Need.** Transfer the wider A-family sampled map and its selected representations. Establish the address semantics for the remaining operand forms through independent owner and carrier relations. Resolve the multi-operand payloads beginning `83` or `84`, as well as the `82 <ref1> <ref2> 0a 05 00` dual-carrier extrusion directrix selector (`0x0005`) and field roles, separately. Obtain a complete witness before admitting an unlisted scalar selector.
 
 **Conflict.** A record-distance reading and a weighted-address reading can select different wrappers for a backward-distance operand. Their parameter ranges do not distinguish the alternatives when the selected wrappers have no evaluable domain.
 
@@ -596,3 +596,35 @@ limits do not establish the endpoint parameters of an operand-only side.
 sides. Change the lower trim, save again, and compare the side operands,
 endpoint selectors, support limits and ring records to identify the
 stored endpoint relation.
+
+### SN-42. `b2 03 2c` extrusion tail flags and `b2 03 27` extended bitmasks
+
+**Question.** What roles do the 2-byte and 8-byte tails on `b2 03 2c` extrusions carry, and which additional `layout`/`frame` bits can occur on `b2 03 27` bitmask planes?
+
+**Known.** `catia.md` §6.5 defines `b2 03 27` bitmask planes for `(layout & 0x8f) == 0x84` and `08 <mask> <frame>` with `frame` in `0x18..=0x1f`. Extrusion `b2 03 2c` carriers admit 2-byte (`byte % 4 == 1`) or 8-byte tails after `[v_lim0, v_lim1]`.
+
+**Need.** Author extrusions with varied draft/extension limits and bitmask planes across tilted axes and compare the tail bytes and layout masks.
+
+### SN-43. Zero-thickness standard plane normal sign and antipodal semicircle fallback
+
+**Question.** Which stored record field resolves the normal sign of an axis-aligned zero-thickness standard plane lacking a trim frame or `b2 03 27` carrier, and which witness resolves antipodal semicircle pairs lacking differing opposite face centers?
+
+**Known.** The decoder assigns the zero-thickness plane normal sign relative to the part AABB center with `geometry.plane-normal-inferred` and assigns ambiguous antipodal semicircles from loop ordering with `geometry.antipodal-semicircle-inferred`.
+
+**Need.** Compare standard plane pocket floors and antipodal cylindrical bosses across opposing body orientations to establish any remaining unparsed orientation field.
+
+### CN-03. `BagRep` and `3DRep` header reserved bytes and ancestor visibility precedence
+
+**Question.** Which roles do the 21-byte (`+7..+28`) and 3-byte (`+35..+38`) regions in `mds_bagrep_header` and `mds_rep_allocation_header` carry, and how do conflicting ancestor `Show` and `NoShow` overrides combine?
+
+**Known.** `catia.md` §3.6 defines the 42-byte `BagRep` header (`04 FD FF`, `has_sphere` at `+3`, `entity_id` at `+28`, `kind` at `+32`, `vis_byte` at `+34`, `child_count` at `+38`) and 32-byte `3DRep` header (`cgm_allocation_end` at `+28`). The decoder skips both reserved regions and treats any ancestor `NoShow` or `vis_byte == 0` as hidden.
+
+**Need.** Save nested `PartBody`, `HybridBody`, and `Geometrical Set` containers with bounding spheres enabled and disabled, and toggle parent vs child Show/NoShow states to settle the reserved header fields and override precedence.
+
+### CN-04. `7C0B` per-entity property opcodes
+
+**Question.** Which visualization attributes correspond to `7C0B` per-entity value packets outside `VPGlobal` (`0x83..=0x86`, `0x87 E6..=E9`, `0x8C`/`0x8F`, `0x8E EE`, `0x8E E5`)?
+
+**Known.** `catia.md` §7.4 defines the per-entity property framing and `VPGlobal` inline visibility bits (`0x01` present, `0x08` `NoShow`). Other packets are skipped structurally while matching catalog keys.
+
+**Need.** Toggle color, transparency, line type, thickness, and rendering attributes on individual bodies and compare the resulting `7C0B` property key selectors and value packets.
