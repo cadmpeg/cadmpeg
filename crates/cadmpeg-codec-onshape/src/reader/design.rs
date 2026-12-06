@@ -46,6 +46,7 @@ mod sketches;
 #[derive(Debug)]
 pub(super) enum Read {
     Refused,
+    Frozen(Value),
     Thin(Box<Thin>),
     Plane(OffsetPlane),
     Variable,
