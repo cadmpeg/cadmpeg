@@ -45,6 +45,7 @@ const POSITION_BYTES: u64 = 24;
 /// Bytes one retained triangle takes.
 const TRIANGLE_BYTES: u64 = 12;
 /// Most shell failures a loss message lists.
+// resource-cap: MAX_LISTED = N
 const MAX_LISTED: usize = 5;
 
 /// A body that was built.
@@ -635,7 +636,6 @@ pub(super) fn emit(
         definition.source_name = source_name;
         definition.label = label;
         definition.bodies = bodies;
-        definition.native_ref = only.map(|library| library.path.clone());
         ir.model.product_definitions.push(definition);
         part_definition.insert(set_index, index);
     }
@@ -674,7 +674,6 @@ pub(super) fn emit(
             source_name: Some(display_name(scene, index)),
             label: None,
             bodies: Vec::new(),
-            native_ref: Some(node.segment.clone()),
             ..ProductDefinition::new(crate::ids::definition(definition), Storage::Embedded)
         });
         assembly_definition.insert(index, definition);
@@ -716,7 +715,6 @@ pub(super) fn emit(
         if inferred {
             inferred_visibility.push(display_name(scene, index));
         }
-        occurrence.native_ref = Some(node.segment.clone());
         ir.model.product_definitions[owner]
             .occurrences
             .push(occurrence.id.clone());

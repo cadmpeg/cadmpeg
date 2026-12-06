@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Rollback-mark decode tests of the v11 design of a part.
-#![allow(clippy::unwrap_used)]
 
 use super::*;
 
 fn marked_feature(name: &str, suppressed: bool) -> cadmpeg_ir::design::feature::Feature {
     cadmpeg_ir::design::feature::Feature {
+        unstated: None,
         id: crate::history::project::neutral_feature_id(name).unwrap(),
         name: Some(name.to_owned()),
         suppressed: Some(Dimension::Literal(suppressed)),
@@ -198,7 +198,7 @@ fn part_with_marks(keywords: &[u8], class: &str, record_mark: u32) -> Marked {
     partition.extend(test_pmarks::complete(test_pmarks::prefix(1)));
     let mut source = outer_header();
     source.extend(make_block(0x20, "Contents/Config-0-Partition", &partition));
-    source.extend(make_block(0x42, "Contents/Keywords", keywords));
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", keywords));
     source.extend(make_block(
         0x20,
         "Contents/Config-0",
@@ -430,7 +430,7 @@ fn earlier_sphere_fixture(tip_kind: SphereTip) -> Vec<u8> {
     };
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         format!(
             r#"<Keywords Name="Marked">{rows}
             <Extrusion Name="Later" Type="BossExtrude" id="9"/>
@@ -473,7 +473,6 @@ fn serialized_marks_order_the_timeline_and_replay_a_nonempty_earlier_brep() {
     let [current] = ir.design.scopes[0].current.as_slice() else {
         panic!("expected Current to hold the newer sphere");
     };
-    assert_eq!(current.native_ref.as_deref(), Some("PMARK 43"));
     let [earlier] = ir.design.evaluations.as_slice() else {
         panic!(
             "expected the boss evaluation: {:#?}",
@@ -484,7 +483,6 @@ fn serialized_marks_order_the_timeline_and_replay_a_nonempty_earlier_brep() {
         earlier.of,
         Evaluated::State(Position::After(Member::Feature(boss)))
     );
-    assert_eq!(earlier.native_ref.as_deref(), Some("PMARK 17"));
     let content = earlier.content.as_ref().unwrap();
     assert_eq!(content.base, StateBase::Current(current.at.clone()));
     assert_eq!(current.bodies.len(), 1);
@@ -516,8 +514,9 @@ fn an_empty_current_partition_replays_the_deleted_body_from_empty() {
 }
 
 #[test]
-fn a_nonactive_configuration_tip_keeps_its_mark_and_bases_its_earlier_state() {
+fn a_nonactive_configuration_tip_bases_its_earlier_state() {
     use cadmpeg_ir::design::evaluation::StateBase;
+    use cadmpeg_ir::design::refs::Evaluated;
 
     let result = part_with_earlier_sphere(SphereTip::Alternate);
     let [tip, earlier] = result.ir().design.evaluations.as_slice() else {
@@ -526,9 +525,12 @@ fn a_nonactive_configuration_tip_keeps_its_mark_and_bases_its_earlier_state() {
             result.report().losses
         );
     };
-    assert_eq!(tip.native_ref.as_deref(), Some("PMARK 43"));
-    assert_eq!(earlier.native_ref.as_deref(), Some("PMARK 17"));
     assert_eq!(tip.configuration, earlier.configuration);
+    let boss = feature_named(result.ir(), "Boss").id.clone();
+    assert_eq!(
+        earlier.of,
+        Evaluated::State(Position::After(Member::Feature(boss)))
+    );
     let content = earlier.content.as_ref().unwrap();
     assert_eq!(content.base, StateBase::Evaluation(tip.id.clone()));
     assert_eq!(content.delta.records.surfaces.len(), 1);
@@ -679,7 +681,7 @@ fn an_unclaimed_empty_bookkeeping_mark_is_not_a_missing_feature_state() {
     );
     let mut source = outer_header();
     source.extend(make_block(0x20, "Contents/Config-0-Partition", &partition));
-    source.extend(make_block(0x42, "Contents/Keywords", MARKED_KEYWORDS));
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", MARKED_KEYWORDS));
     let result = SldprtCodec
         .decode(
             &mut Cursor::new(native_envelope_fixture(&source)),

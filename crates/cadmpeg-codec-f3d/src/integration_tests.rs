@@ -17,13 +17,16 @@ mod emboss_operands;
 mod encode_sets;
 mod external_placement;
 mod f30_placements;
-mod fillet_projection;
+mod feature_input_geometry;
 mod fusion_circular_patterns;
 mod fusion_combine_middle_lists;
 mod fusion_combine_patterns;
 mod fusion_combine_producers;
 mod fusion_combine_tools;
 mod fusion_copy_paste;
+mod fusion_cylinder_489;
+mod fusion_extrude_start_offset;
+mod fusion_join_participants;
 mod fusion_joint_tail;
 mod fusion_mirror_remove;
 mod fusion_patterns;
@@ -50,12 +53,11 @@ mod reference_rows;
 mod saved_cadir;
 mod scan;
 mod scene;
+mod sidecarless_routes;
 mod sketch_regions;
-mod split_face_binding;
 mod split_face_secondary_proof;
 mod tracking_path_headers;
 mod treatment_losses;
-mod work_planes;
 
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_test_support::{wire, EditableDecodeResult};
@@ -70,19 +72,19 @@ use cadmpeg_core::decode::InspectOptions;
 use cadmpeg_ir::codec::write::Encoder;
 use cadmpeg_ir::codec::{Codec, Confidence, DecodeOptions};
 
-use crate::test_support::assembly_test::{f3d_without_brep, f3z_archive, XREF_ROLE};
-use crate::test_support::native_test::{add_empty_f3d_native, f3d_native};
-use crate::test_support::smbh_curves_test::synthetic_geometry_with_helix_curve_smbh;
-use crate::test_support::smbh_geometry_test::{
+use crate::test_support::assembly_fixture::{f3d_without_brep, f3z_archive, XREF_ROLE};
+use crate::test_support::native_fixture::{add_empty_f3d_native, f3d_native};
+use crate::test_support::smbh_curves_fixture::synthetic_geometry_with_helix_curve_smbh;
+use crate::test_support::smbh_geometry_fixture::{
     synthetic_geometry_smbh, synthetic_geometry_with_history_smbh,
 };
-use crate::test_support::smbh_pcurves_test::{
+use crate::test_support::smbh_pcurves_fixture::{
     synthetic_geometry_with_rational_pcurve_smbh, with_plane_pcurve_offset_vertices,
 };
-use crate::test_support::smbh_surfaces_test::{
+use crate::test_support::smbh_surfaces_fixture::{
     synthetic_compound_loft_smbh, synthetic_cyl_spl_sur_smbh, synthetic_profile_first_sweep_smbh,
 };
-use crate::test_support::zip_test::{
+use crate::test_support::zip_fixture::{
     f3d_with_configuration, f3d_with_smbh, f3d_with_smbh_and_manifest_version,
     f3d_with_smbh_and_protein,
 };
@@ -99,9 +101,26 @@ fn decode(bytes: Vec<u8>) -> EditableDecodeResult {
     )
 }
 
+#[test]
+fn fusion_documents_and_archives_leave_legacy_design_arenas_empty() {
+    use crate::test_support::assembly_fixture::{f3d_without_brep, f3z_archive, XREF_ROLE};
+    let child =
+        crate::test_support::zip_fixture::f3d_with_smbh_and_protein_with_generated_sketch_dimension(
+            &crate::test_support::smbh_geometry_fixture::synthetic_geometry_with_history_smbh(),
+        );
+    let root = f3d_without_brep("root", "root.f3d", &[("child.f3d", XREF_ROLE)]);
+    let archive = f3z_archive("root.f3d", &[("root.f3d", &root), ("child.f3d", &child)]);
+    for (case, source) in [child, archive].into_iter().enumerate() {
+        let decoded = decode(source);
+        assert!(
+            !decoded.ir().design.features.is_empty(),
+            "case {case} has no design features"
+        );
+    }
+}
+
 fn assert_valid(result: &EditableDecodeResult) {
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 
@@ -238,11 +257,14 @@ fn design_pipeline_correlates_protein_properties_history_sketches_and_configurat
         f3d_with_configuration(&synthetic_geometry_smbh(), name, &payload),
         root_record(*b"256", ROOT_RECORD, "1", "wide"),
     ));
-    assert_eq!(configured.ir().model.configurations.len(), 1);
-    assert!(configured.ir().model.configurations[0].active);
+    let native = f3d_native(configured.ir());
+    assert!(native
+        .design_configurations
+        .iter()
+        .any(|table| table.active_row().is_some_and(|row| row.row_id == "wide")));
     assert_eq!(
-        configured.ir().model.configurations[0].properties["property:Part Number"],
-        "W-1"
+        configuration_wire::property_cell(configured.ir(), name, "wide", "Part Number").as_deref(),
+        Some("W-1")
     );
     assert_valid(&configured);
 }
@@ -286,10 +308,8 @@ fn preserved_source_pipeline_applies_semantic_geometry_edits_without_losing_arch
     let mut edited = decoded.ir().clone();
     let moved = edited.geometry.points[0].position().get();
     edited.geometry.points[0].set_position(
-        cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
-            2.5, moved.y, moved.z,
-        ))
-        .expect("a finite position is a point"),
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(2.5, moved.y, moved.z))
+            .expect("a finite position is a point"),
     );
     edited.geometry.faces[0].sense = cadmpeg_ir::topology::Sense::Reversed;
     let mut bytes = Vec::new();
@@ -678,7 +698,7 @@ fn the_patch_path_names_the_preserved_dialect() {
     let mut edited = result.ir().clone();
     let moved = edited.geometry.points[0].position().get();
     edited.geometry.points[0].set_position(
-        cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             moved.x + 1.0,
             moved.y,
             moved.z,

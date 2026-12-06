@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Record-decoder tests for the `e5` family over synthetic byte fixtures.
 
-#![allow(clippy::doc_markdown, clippy::unwrap_used)]
+#![allow(clippy::doc_markdown)]
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 
 use std::io::Cursor;
@@ -473,8 +473,8 @@ fn decode_e5_stream_transfers_circle_carrier() {
         .links
         .iter()
         .any(|link| link.as_str() == "catia:e5:surf#0"));
-    let validation = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 }
 
@@ -532,8 +532,8 @@ fn decode_e5_stream_transfers_standalone_d8_carrier() {
     assert!((point.y - expected).abs() < TEST_TOLERANCE);
     assert!(point.z.abs() < TEST_TOLERANCE);
 
-    let validation = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 }
 
@@ -628,6 +628,7 @@ fn decode_e5_stream_transfers_reference_closed_torus_topology() {
         result.ir().geometry.procedural_curves[0].definition(),
         cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::SurfaceCurve {
             family: cadmpeg_ir::geometry::surface_curves::SurfaceCurveFamily::Parametric { .. },
+            ..
         }
     ));
     assert!(result
@@ -646,8 +647,8 @@ fn decode_e5_stream_transfers_reference_closed_torus_topology() {
         .iter()
         .all(|loss| { loss.code.category() != cadmpeg_ir::report::loss::LossCategory::Topology }));
 
-    let validation = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 }
 

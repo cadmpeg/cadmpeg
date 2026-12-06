@@ -10,7 +10,6 @@ use cadmpeg_core::decode::{u64_from_index, WorkBudget};
 
 use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
@@ -32,6 +31,7 @@ use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, Face, FaceLoops, Loop, LoopBoundary, LoopRing, PcurveUse, Point,
     Region, Sense, Shell, Vertex,
 };
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::OrthonormalFrame3;
 use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_ir::Exactness;
@@ -56,6 +56,7 @@ use crate::math::distance;
 
 const EPS_TORUS_FRAME: f64 = 1.0e-12;
 const EPS_APEX_ALIGNMENT: f64 = 1.0e-12;
+// resource-cap: MAX_PATCH_RECORD_VISITS_PER_RECORD = 4
 const MAX_PATCH_RECORD_VISITS_PER_RECORD: usize = 64;
 
 #[derive(Clone)]
@@ -132,7 +133,6 @@ pub(super) fn append_consolidated_revolutions(
             id: directrix.clone(),
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(payload)),
             source_object: Some(cgm_source("profile-circle", profile.record_id)?),
-            native_ref: None,
         });
         let surface = crate::resource::compose_index_id(
             &cadmpeg_ir::identity_namespace!("catia", "consolidated", "surface-revolution-surface"),
@@ -215,7 +215,6 @@ pub(super) fn append_consolidated_revolutions(
                 cache: Some(cache),
             },
             source_object: None,
-            native_ref: None,
         });
         admission.charge()?;
         ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
@@ -675,7 +674,6 @@ pub(super) fn try_decode_freeform_surfaces(
                     id,
                     geometry: surface.geometry,
                     source_object: Some(surface.source_object),
-                    native_ref: None,
                 });
             }
         }
@@ -773,7 +771,6 @@ pub(super) fn try_decode_freeform_surfaces(
                     "b2-nurbs-curve-frame",
                     format_args!("{:010}", curve.pos)
                 ))),
-                native_ref: None,
             });
             standalone_wires.push((id, parameter_range.endpoints(), curve.pos));
         }
@@ -801,7 +798,6 @@ pub(super) fn try_decode_freeform_surfaces(
                     "a5-nurbs-curve-frame",
                     format_args!("{:010}", curve.pos)
                 ))),
-                native_ref: None,
             });
             standalone_wires.push((id, parameter_range.endpoints(), curve.pos));
         }
@@ -843,7 +839,6 @@ pub(super) fn try_decode_freeform_surfaces(
                     "b2-spatial-circle-frame",
                     format_args!("{:010}", circle.pos)
                 ))),
-                native_ref: None,
             });
             standalone_wires.push((id, parameter_range, circle.pos));
         }
@@ -1145,13 +1140,12 @@ pub(super) fn try_decode_freeform_surfaces(
         }
         Some(Ok(FamilyOutput {
             ir,
-            report: DecodeBody {
-                transfer: cadmpeg_ir::report::decode::DecodeTransfer::full(true),
-                coverage,
-                losses,
-                notes: Vec::new(),
-                transfer_ledger: cadmpeg_ir::report::decode::TransferLedger::default(),
-            },
+            report: {
+let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(cadmpeg_core::decode::DecodeDepth::Design, true));
+body.coverage = coverage;
+body.losses = losses;
+body
+},
             annotations,
             unknowns,
             given_up,
@@ -1265,7 +1259,7 @@ fn attach_standalone_wires(
             annotations,
             &key,
             "consolidated_curve_wire",
-            0,
+            None,
             "standalone_wire_owner",
             Exactness::Inferred,
         )?;
@@ -1322,13 +1316,11 @@ fn attach_standalone_wires(
                 id: end_vertex_id,
                 point: end_vertex_point_id,
                 tolerance: None,
-                native_ref: None,
             },
             Vertex {
                 id: start_vertex_id,
                 point: start_vertex_point_id,
                 tolerance: None,
-                native_ref: None,
             },
         ]);
         let [start_edge_vertex_id, end_edge_vertex_id] = edge_vertex_ids;
@@ -1341,7 +1333,6 @@ fn attach_standalone_wires(
                 end_edge_vertex_id,
             )),
             tolerance: None,
-            native_ref: None,
         });
     }
     admission.charge()?;
@@ -1353,7 +1344,6 @@ fn attach_standalone_wires(
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
     admission.charge()?;
@@ -1455,7 +1445,7 @@ fn standard_carrier_surface_ids(ir: &CadIr) -> HashMap<u32, Option<SurfaceId>> {
         let Some(source) = surface.source_object.as_ref() else {
             continue;
         };
-        if source.format != cadmpeg_ir::codec_id!(crate::dialect::FORMAT) {
+        if source.format != cadmpeg_ir::codec_id!(crate::dialect::registry_ids::FORMAT) {
             continue;
         }
         let Some(tag) = source
@@ -1552,7 +1542,6 @@ fn consolidated_line_profiles(
                     "b2-03-0e-frame",
                     format_args!("{:010}", line.pos),
                 )?),
-                native_ref: None,
             },
             range: line.range.endpoints(),
             pos: line.pos,
@@ -1755,7 +1744,6 @@ fn append_a5_rolling_ball_pools(
                 id,
                 geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
                 source_object: None,
-                native_ref: None,
             });
         }
         let definition = jet.definition().ok_or_else(|| {
@@ -1788,7 +1776,6 @@ fn append_a5_rolling_ball_pools(
                 cache: None,
             },
             source_object: None,
-            native_ref: None,
         });
 
         annotate(
@@ -2042,7 +2029,6 @@ fn attach_closed_two_edge_face(
         id: surface_id.clone(),
         geometry,
         source_object: None,
-        native_ref: None,
     });
     for ((id, curve), edge) in curve_ids
         .into_iter()
@@ -2063,7 +2049,6 @@ fn attach_closed_two_edge_face(
             parameter_range: None,
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
             source_object: None,
-            native_ref: None,
         });
     }
     for key in [
@@ -2106,7 +2091,6 @@ fn attach_closed_two_edge_face(
             id: vertex_ids[index].clone(),
             point: point_ids[index].clone(),
             tolerance: None,
-            native_ref: None,
         });
     }
     for (index, carrier) in [first_carrier, second_carrier].into_iter().enumerate() {
@@ -2138,14 +2122,12 @@ fn attach_closed_two_edge_face(
                 end_vertices[1].clone(),
             )),
             tolerance: None,
-            native_ref: None,
         });
         admission.charge()?;
         ir.geometry.pcurves.push(Pcurve {
             id: pcurve_ids[index].clone(),
             geometry: closed.edges[index].geometry.clone(),
             metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::default(),
-            native_ref: None,
         });
         admission.charge()?;
         ir.geometry.coedges.push(Coedge {
@@ -2164,7 +2146,6 @@ fn attach_closed_two_edge_face(
                 parameter_range: None,
             }],
             use_curve: None,
-            native_ref: None,
         });
     }
     admission.charge()?;
@@ -2172,7 +2153,6 @@ fn attach_closed_two_edge_face(
         id: loop_id.clone(),
         face: face_id.clone(),
         boundary: LoopBoundary::Ring(ring),
-        native_ref: None,
     });
     admission.charge()?;
     ir.geometry.faces.push(Face {
@@ -2188,7 +2168,6 @@ fn attach_closed_two_edge_face(
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     });
     admission.charge()?;
     ir.geometry
@@ -2208,7 +2187,6 @@ fn attach_closed_two_edge_face(
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
     refusal.push_two_edge_binding_inferred(owner_pos, desired_forward.is_some());
@@ -2260,7 +2238,6 @@ pub(super) fn append_freeform_surface_pools(
                 surface.geometry.clone(),
             )),
             source_object: Some(source_object),
-            native_ref: None,
         });
     }
 
@@ -2290,7 +2267,6 @@ pub(super) fn append_freeform_surface_pools(
             id: surface_id.clone(),
             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
             source_object: None,
-            native_ref: None,
         });
 
         let procedural_id = crate::resource::compose_index_id(
@@ -2312,14 +2288,9 @@ pub(super) fn append_freeform_surface_pools(
             ProceduralSurface::new(
                 procedural_id,
                 ProceduralSurfaceDefinition::Offset(
-                    cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::legacy(
+                    cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::neutral(
                         carrier_ids[carrier].clone(),
                         offset.distance,
-                        None,
-                        None,
-                        false,
-                        cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
-                        None,
                     ),
                 ),
                 Some(RecordBounds::from_corners(offset.u_range, offset.v_range)),
@@ -2389,7 +2360,6 @@ pub(super) fn append_freeform_surface_pools(
             id,
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(geometry)),
             source_object: None,
-            native_ref: None,
         });
     }
 
@@ -2809,7 +2779,6 @@ fn append_resolved_consolidated_surface_curves(
                                 record: None,
                             }),
                             source_object: None,
-                            native_ref: None,
                         });
                         let procedural_id = crate::resource::compose_index_id(
                             &cadmpeg_ir::identity_namespace!(
@@ -2833,14 +2802,9 @@ fn append_resolved_consolidated_surface_curves(
                         let _attached = ir.geometry.add_procedural_surface(&procedural_owner_id, ProceduralSurface::new(
                                 procedural_id,
                                 ProceduralSurfaceDefinition::Offset(
-                                    cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::legacy(
+                                    cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::neutral(
                                         support,
                                         *offset,
-                                        None,
-                                        None,
-                                        false,
-                                        cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
-                                        None,
                                     ),
                                 ),
                                 None,
@@ -2965,7 +2929,6 @@ fn append_resolved_consolidated_surface_curves(
                     id: surface_owner_id,
                     geometry: carrier,
                     source_object,
-                    native_ref: None,
                 });
                 let stored_id = id.clone();
                 surface_ids.insert(key, stored_id);
@@ -3395,7 +3358,7 @@ fn append_resolved_consolidated_surface_curves(
         let definition = if exact_side_count == 2 {
             ProceduralCurveDefinition::Intersection {
                 context,
-                discontinuity_flag: false,
+                asm: None,
                 cache: None,
             }
         } else {
@@ -3404,6 +3367,8 @@ fn append_resolved_consolidated_surface_curves(
                     context,
                     tail: None,
                 },
+
+                fit_tolerance: None,
             }
         };
         if let Some(((edge_index, procedure_index, curve_id, _), partner_pcurves)) = attachment {
@@ -3445,7 +3410,6 @@ fn append_resolved_consolidated_surface_curves(
                             )),
                             None,
                         ),
-                        native_ref: None,
                     });
                     ir.geometry.coedges[coedge_index].pcurves.push(
                         cadmpeg_ir::topology::PcurveUse {
@@ -3492,7 +3456,6 @@ fn append_resolved_consolidated_surface_curves(
                 id: curve_owner_id,
                 geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
                 source_object: None,
-                native_ref: None,
             });
             let procedural_id = crate::resource::compose_index_id(
                 &cadmpeg_ir::identity_namespace!("catia", "consolidated", "construction"),
@@ -4012,7 +3975,6 @@ fn append_a8_rolling_ball_pools(
                 cache: None,
             },
             source_object: Some(cgm_source("surface", jet.object_id)?),
-            native_ref: None,
         });
 
         annotate(
@@ -4132,7 +4094,6 @@ mod tests {
                 .expect("valid linear wire curve"),
             )),
             source_object: None,
-            native_ref: None,
         });
         crate::test_support::with_entity_limit(0, |ctx| {
             let mut admission = super::FamilyEntityAdmission::new(ctx);
@@ -4308,7 +4269,6 @@ mod tests {
                 .expect("valid linear NURBS"),
             )),
             source_object: None,
-            native_ref: None,
         });
         assert!(with_admission(|admission| attach_standalone_wires(
             &mut ir,
@@ -4338,8 +4298,7 @@ mod tests {
         );
         ir.finalize();
         cadmpeg_ir::examples::add_document_root(&mut ir);
-        let validation =
-            cadmpeg_ir::validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
+        let validation = cadmpeg_ir::validate_neutral(&ir).expect("validate the neutral model");
         assert!(validation.is_ok(), "{:?}", validation.findings);
     }
 
@@ -4361,7 +4320,6 @@ mod tests {
                 .expect("valid linear NURBS"),
             )),
             source_object: None,
-            native_ref: None,
         });
         let before = ir.clone();
         assert!(!with_admission(|admission| attach_standalone_wires(
@@ -4420,8 +4378,7 @@ mod tests {
         }
         ir.finalize();
         cadmpeg_ir::examples::add_document_root(&mut ir);
-        let validation =
-            cadmpeg_ir::validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
+        let validation = cadmpeg_ir::validate_neutral(&ir).expect("validate the neutral model");
         assert!(validation.is_ok(), "{:?}", validation.findings);
     }
 
@@ -4776,7 +4733,7 @@ mod tests {
             ir.geometry.points.push(Point::new(
                 PointId::mint(format!("catia:test:point#point%23{index}"))
                     .expect("identity grammar"),
-                cadmpeg_ir::features::geometry::FinitePoint3::new(position)
+                cadmpeg_ir::units::FinitePoint3::new(position)
                     .expect("a finite position is a point"),
                 None,
             ));
@@ -4786,7 +4743,6 @@ mod tests {
                 point: PointId::mint(format!("catia:test:point#point%23{index}"))
                     .expect("identity grammar"),
                 tolerance: None,
-                native_ref: None,
             });
         }
         let curve_id =
@@ -4796,7 +4752,6 @@ mod tests {
             id: curve_id.clone(),
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.edges.push(Edge {
             id: EdgeId::mint("catia:test:edge#standard-edge".to_string())
@@ -4813,7 +4768,6 @@ mod tests {
                     .expect("identity grammar"),
             )),
             tolerance: None,
-            native_ref: None,
         });
         let support_ids = [
             SurfaceId::mint("catia:test:surface#support%230".to_string())
@@ -4825,13 +4779,11 @@ mod tests {
             id: support_ids[0].clone(),
             geometry: cylinder,
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.surfaces.push(Surface {
             id: support_ids[1].clone(),
             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
             source_object: None,
-            native_ref: None,
         });
         for (side, support_id) in support_ids.iter().enumerate() {
             let face_id =
@@ -4850,7 +4802,6 @@ mod tests {
                 name: None,
                 color: None,
                 tolerance: None,
-                native_ref: None,
             });
             ir.geometry.loops.push(Loop {
                 id: loop_id.clone(),
@@ -4859,7 +4810,6 @@ mod tests {
                     cadmpeg_ir::topology::LoopRing::new(vec![coedge_id.clone()], Vec::new())
                         .expect("valid loop ring"),
                 ),
-                native_ref: None,
             });
             ir.geometry.coedges.push(Coedge {
                 id: coedge_id.clone(),
@@ -4875,7 +4825,6 @@ mod tests {
                 },
                 pcurves: Vec::new(),
                 use_curve: None,
-                native_ref: None,
             });
         }
         let _attached = ir.geometry.add_procedural_curve(
@@ -4886,16 +4835,15 @@ mod tests {
                 )
                 .expect("identity grammar"),
                 ProceduralCurveDefinition::Intersection {
-                    context: IntcurveSupportContext::try_new(
+                    context: IntcurveSupportContext::without_discontinuities(
                         std::array::from_fn(|side| IntcurveSupportSide {
                             surface: Some(support_ids[side].clone()),
                             pcurve: None,
                         }),
                         [0.0, 1.0],
-                        std::array::from_fn(|_| Vec::new()),
                     )
                     .expect("valid IntcurveSupportContext fixture"),
-                    discontinuity_flag: false,
+                    asm: None,
                     cache: None,
                 },
             ),
@@ -4924,7 +4872,7 @@ mod tests {
         assert_eq!(ir.geometry.coedges[1].pcurves.len(), 0);
         assert_eq!(ir.geometry.curves.len(), 1);
         assert_eq!(ir.geometry.edges[0].curve(), Some(&curve_id));
-        let ProceduralCurveDefinition::SurfaceCurve { family } =
+        let ProceduralCurveDefinition::SurfaceCurve { family, .. } =
             ir.geometry.procedural_curves[0].definition()
         else {
             panic!("one exact support remains a parametric surface curve");
@@ -4979,7 +4927,6 @@ mod tests {
                 crate::assemble::cgm_source("carrier", 0x1234)
                     .expect("build the CGM source object"),
             ),
-            native_ref: None,
         });
 
         let counts = with_admission(|admission| {
@@ -5005,7 +4952,7 @@ mod tests {
         };
         let context = match procedural.definition() {
             ProceduralCurveDefinition::Intersection { context, .. } => context,
-            ProceduralCurveDefinition::SurfaceCurve { family } => family.context(),
+            ProceduralCurveDefinition::SurfaceCurve { family, .. } => family.context(),
             _ => panic!("consolidated surface-curve construction"),
         };
         assert!(context
@@ -5047,7 +4994,6 @@ mod tests {
                 crate::assemble::cgm_source("carrier", 0x1234)
                     .expect("build the CGM source object"),
             ),
-            native_ref: None,
         });
 
         let counts = with_admission(|admission| {
@@ -5073,7 +5019,7 @@ mod tests {
         };
         let context = match procedural.definition() {
             ProceduralCurveDefinition::Intersection { context, .. } => context,
-            ProceduralCurveDefinition::SurfaceCurve { family } => family.context(),
+            ProceduralCurveDefinition::SurfaceCurve { family, .. } => family.context(),
             _ => panic!("consolidated surface-curve construction"),
         };
         assert!(context
@@ -5120,7 +5066,6 @@ mod tests {
                     crate::assemble::cgm_source("carrier", 0x1234)
                         .expect("build the CGM source object"),
                 ),
-                native_ref: None,
             });
         }
 
@@ -5151,7 +5096,7 @@ mod tests {
             ir.geometry.points.push(Point::new(
                 PointId::mint(format!("catia:test:point#point%23{index}"))
                     .expect("identity grammar"),
-                cadmpeg_ir::features::geometry::FinitePoint3::new(position)
+                cadmpeg_ir::units::FinitePoint3::new(position)
                     .expect("a finite position is a point"),
                 None,
             ));
@@ -5161,7 +5106,6 @@ mod tests {
                 point: PointId::mint(format!("catia:test:point#point%23{index}"))
                     .expect("identity grammar"),
                 tolerance: None,
-                native_ref: None,
             });
         }
         let curve_id = CurveId::mint("catia:test:curve#standard-plane-curve".to_string())
@@ -5171,7 +5115,6 @@ mod tests {
             id: curve_id.clone(),
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.edges.push(Edge {
             id: EdgeId::mint("catia:test:edge#standard-plane-edge".to_string())
@@ -5184,7 +5127,6 @@ mod tests {
                     .expect("identity grammar"),
             )),
             tolerance: None,
-            native_ref: None,
         });
         let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
             cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
@@ -5205,7 +5147,6 @@ mod tests {
                 id: support_id.clone(),
                 geometry: plane.clone(),
                 source_object: None,
-                native_ref: None,
             });
         }
         let _attached = ir.geometry.add_procedural_curve(
@@ -5216,16 +5157,15 @@ mod tests {
                 )
                 .expect("identity grammar"),
                 ProceduralCurveDefinition::Intersection {
-                    context: IntcurveSupportContext::try_new(
+                    context: IntcurveSupportContext::without_discontinuities(
                         std::array::from_fn(|side| IntcurveSupportSide {
                             surface: Some(support_ids[side].clone()),
                             pcurve: None,
                         }),
                         [0.0, 1.0],
-                        std::array::from_fn(|_| Vec::new()),
                     )
                     .expect("valid IntcurveSupportContext fixture"),
-                    discontinuity_flag: false,
+                    asm: None,
                     cache: None,
                 },
             ),
@@ -5286,7 +5226,7 @@ mod tests {
             ir.geometry.points.push(Point::new(
                 PointId::mint(format!("catia:test:point#point%23{index}"))
                     .expect("identity grammar"),
-                cadmpeg_ir::features::geometry::FinitePoint3::new(position)
+                cadmpeg_ir::units::FinitePoint3::new(position)
                     .expect("a finite position is a point"),
                 None,
             ));
@@ -5296,7 +5236,6 @@ mod tests {
                 point: PointId::mint(format!("catia:test:point#point%23{index}"))
                     .expect("identity grammar"),
                 tolerance: None,
-                native_ref: None,
             });
         }
         let curve_id = CurveId::mint("catia:test:curve#standard-sphere-curve".to_string())
@@ -5306,7 +5245,6 @@ mod tests {
             id: curve_id.clone(),
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.edges.push(Edge {
             id: EdgeId::mint("catia:test:edge#standard-sphere-edge".to_string())
@@ -5319,7 +5257,6 @@ mod tests {
                     .expect("identity grammar"),
             )),
             tolerance: None,
-            native_ref: None,
         });
         let support_ids = [
             SurfaceId::mint("catia:test:surface#standard-sphere%230".to_string())
@@ -5332,7 +5269,6 @@ mod tests {
                 id: support_id.clone(),
                 geometry: crate::families::b2::records::b2_sphere_geometry(&sphere),
                 source_object: None,
-                native_ref: None,
             });
         }
         let _attached = ir.geometry.add_procedural_curve(
@@ -5343,16 +5279,15 @@ mod tests {
                 )
                 .expect("identity grammar"),
                 ProceduralCurveDefinition::Intersection {
-                    context: IntcurveSupportContext::try_new(
+                    context: IntcurveSupportContext::without_discontinuities(
                         std::array::from_fn(|side| IntcurveSupportSide {
                             surface: Some(support_ids[side].clone()),
                             pcurve: None,
                         }),
                         [0.0, 1.0],
-                        std::array::from_fn(|_| Vec::new()),
                     )
                     .expect("valid IntcurveSupportContext fixture"),
-                    discontinuity_flag: false,
+                    asm: None,
                     cache: None,
                 },
             ),
@@ -5377,7 +5312,7 @@ mod tests {
         assert_eq!(attached.standard_edges, 1);
         let context = match ir.geometry.procedural_curves[0].definition() {
             ProceduralCurveDefinition::Intersection { context, .. } => context,
-            ProceduralCurveDefinition::SurfaceCurve { family } => family.context(),
+            ProceduralCurveDefinition::SurfaceCurve { family, .. } => family.context(),
             _ => panic!("sphere support keeps a surface construction"),
         };
         let [_, end] = context.parameter_range().endpoints();
@@ -5571,7 +5506,6 @@ mod tests {
                 crate::assemble::cgm_source("carrier", 0x1234)
                     .expect("build the CGM source object"),
             ),
-            native_ref: None,
         });
         let indexed = standard_carrier_surface_ids(&ir);
         assert_eq!(indexed.get(&0x1234), Some(&None));

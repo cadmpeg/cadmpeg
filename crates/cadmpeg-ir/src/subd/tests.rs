@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use crate::ids::{BodyId, RegionId, ShellId, SubdId};
 use crate::math::{Point3, Vector3};
@@ -49,7 +48,6 @@ fn subd_round_trip_and_directed_ring_validation() {
             Vec::new(),
         )
         .unwrap(),
-        native_ref: None,
     };
     ir.geometry.push_cage_object(
         surface,
@@ -58,7 +56,7 @@ fn subd_round_trip_and_directed_ring_validation() {
         ShellId::mint("synthetic:subd:shell#0").unwrap(),
     );
     crate::examples::add_document_root(&mut ir);
-    assert!(validate_neutral(&ir, Vec::new())
+    assert!(validate_neutral(&ir)
         .expect("validate the neutral model")
         .is_ok());
     let parsed = CadIr::from_json(&ir.to_canonical_json().unwrap()).unwrap();
@@ -530,7 +528,10 @@ fn edge_admission_preserves_signed_coefficients_and_optional_intervals() {
         assert_eq!(edge.vertices, [1, 0]);
         assert_eq!(edge.sharpness.map(NonNegativeReal::get), [0.0, f64::MAX]);
         assert_eq!(edge.knot_interval.map(PositiveReal::get), interval);
-        assert_eq!(edge.sector_coefficients.map(FiniteReal::get), [-2.0, 3.0]);
+        assert_eq!(
+            edge.sector_coefficients.unwrap().map(FiniteReal::get),
+            [-2.0, 3.0]
+        );
         let wire = json::to_value(&edge).unwrap();
         assert_eq!(json::from_value::<SubdEdge>(wire).unwrap(), edge);
     }
@@ -620,7 +621,7 @@ fn grip_layout_admits_cyclic_arity_before_cage_construction() {
 
 #[test]
 fn subd_carriers_hold_their_admitted_points_axes_and_weights() {
-    use crate::features::geometry::FinitePoint3;
+    use crate::units::FinitePoint3;
     use crate::units::UnitVector3;
 
     let point = Point3::new(-1.0, 2.0, 3.0);
@@ -743,4 +744,12 @@ fn cage_user_knots_follow_edges_and_preserve_extension_presence() {
     .unwrap();
     assert_ne!(cage, inherited);
     assert!(cage.edges().iter().all(|edge| edge.user_knot.is_none()));
+}
+
+#[test]
+fn absent_sector_coefficients_are_omitted_from_wire() {
+    let edge = SubdEdge::new([0, 1], [0.0, 0.0], SubdEdgeTag::Smooth, None, None).unwrap();
+    let wire = json::to_value(&edge).unwrap();
+    assert!(wire.get("sector_coefficients").is_none());
+    assert_eq!(json::from_value::<SubdEdge>(wire).unwrap(), edge);
 }

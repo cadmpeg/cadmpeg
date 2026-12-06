@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+use super::replay_solves::ReplaySolves;
 use super::{
     blend, intersection, offset, parse_carrier, parse_carrier_for_role, sp_curve, spline, subset,
     sweep, Carrier, CurveCarrier, SurfaceCarrier,
@@ -51,6 +52,7 @@ pub(super) type BlendMemo<'a, 'ctx> =
     RefCell<HashMap<(u32, usize), Option<std::rc::Rc<super::blend_fit::BlendGeometry<'a, 'ctx>>>>>;
 
 /// Blends a rolling-ball support may nest within one another.
+// resource-cap: MAX_BLEND_NESTING = 4
 const MAX_BLEND_NESTING: usize = 3;
 
 #[derive(Default)]
@@ -84,6 +86,8 @@ pub(super) struct CarrierIndex {
     /// Spline carriers whose pole and weight lanes do not pair, each a loss
     /// naming its attribute id and the pairing's own refusal.
     pub(super) lane_refusals: Vec<LossNote>,
+    /// The exact spines of the rolling-ball blends built over these carriers.
+    pub(super) solved_spines: super::blend_fit::SolvedSpines,
 }
 
 impl CarrierIndex {
@@ -328,6 +332,7 @@ impl CarrierIndex {
     pub(super) fn refine_intersections(
         &mut self,
         ctx: &DecodeContext<'_>,
+        solves: Option<&ReplaySolves>,
     ) -> Result<(), cadmpeg_core::CodecError> {
         let mut refined_curves = Vec::new();
         let mut traced_curves = Vec::new();
@@ -368,9 +373,12 @@ impl CarrierIndex {
                 let Some(tolerance) = intersection.support_data.fit_tolerance_mm else {
                     continue;
                 };
-                if let Some(refined) =
-                    super::chart_refine::refine(&intersection.carrier.geometry, supports)?
-                {
+                if let Some(refined) = ReplaySolves::refine_chart(
+                    solves,
+                    ctx,
+                    &intersection.carrier.geometry,
+                    supports,
+                )? {
                     // Accept a refinement whose ends and departure lie within
                     // the stored chordal error.
                     let reaches = match &intersection.carrier.geometry {
@@ -403,7 +411,9 @@ impl CarrierIndex {
                 let Some(supports) = self.chart_supports(traced.supports, &blends) else {
                     continue;
                 };
-                if let Some(refined) = super::chart_refine::trace(supports, traced.ends)? {
+                if let Some(refined) =
+                    ReplaySolves::trace_chart(solves, ctx, traced.ends, supports)?
+                {
                     traced_curves.push((
                         traced.attr,
                         traced.offset,
@@ -582,10 +592,14 @@ impl CarrierIndex {
                 sides[slot].push(side);
             }
         }
-        Ok(
-            super::blend_fit::BlendGeometry::new(ctx, spine, sides, blend.signed_radius)
-                .map(std::rc::Rc::new),
+        Ok(super::blend_fit::BlendGeometry::new(
+            ctx,
+            spine,
+            sides,
+            blend.signed_radius,
+            &self.solved_spines,
         )
+        .map(std::rc::Rc::new))
     }
 
     /// The support at `attr` as a blend side of the face with `vertices`: its
@@ -1211,7 +1225,7 @@ mod tests {
         index.insert_intersection(chart(9, arc(10.0), 0.05));
         index.insert_intersection(chart(10, arc(10.2), 0.05));
         index.insert_intersection(chart(11, arc(10.0), 0.05));
-        index.refine_intersections(&ctx).unwrap();
+        index.refine_intersections(&ctx, None).unwrap();
         assert_eq!(degree(&index, 9), 3);
         assert_eq!(index.stored_chordal_error(9), Some(0.05));
         assert_eq!(

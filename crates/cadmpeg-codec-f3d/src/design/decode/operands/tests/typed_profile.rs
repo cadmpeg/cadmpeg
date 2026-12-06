@@ -519,7 +519,7 @@ fn marked_profile_selection_decodes_region_loops_from_the_operand_chain() {
         );
     let mut group = group();
     group.id = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:construction-group#90".into();
-    let selections = crate::test_support::zip_test::with_scan(&archive, |scan| {
+    let selections = crate::test_support::zip_fixture::with_scan(&archive, |scan| {
         super::super::sketch_profiles::decode_profile_curve_selections(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             scan,
@@ -808,15 +808,11 @@ fn typed_profile_status_record_lists_lost_profile_references() {
 
 #[test]
 fn sketchless_notes_require_an_extrude_profile_role_and_native_outcome() {
-    use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-    use cadmpeg_ir::features::extents::{
-        ExtrudeDirection, ExtrudeExtent, ExtrudeSide, ExtrudeStart, LinearTermination,
-    };
-    use cadmpeg_ir::features::operation_settings::BooleanOp;
-    use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
-    use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
-    use cadmpeg_ir::scalar::NonZeroLength;
-    use cadmpeg_ir::sketches::SketchId;
+    use crate::design::extrude_travel::{ExtrudeTravel, TravelSides, TravelStart};
+    use crate::design::extrusions::Extrusion;
+    use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+    use crate::records::feature::extrude::DesignExtrudeOperation;
+    use cadmpeg_ir::design::ids::SketchId;
 
     use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
@@ -829,13 +825,13 @@ fn sketchless_notes_require_an_extrude_profile_role_and_native_outcome() {
         class_tag: DesignClassTag::try_from("264".to_owned()).unwrap(),
         byte_offset: 0,
     };
-    let archive = crate::test_support::zip_test::f3d_with_smbh_and_instance_properties_and_design_with_metastream(
+    let archive = crate::test_support::zip_fixture::f3d_with_smbh_and_instance_properties_and_design_with_metastream(
         &[],
         &[],
         &compact_sketchless_chain("e57eeaa6-ede5-4d34-9f6f-80ee1dad42ca", false),
         &[],
     );
-    crate::test_support::zip_test::with_scan(&archive, |scan| {
+    crate::test_support::zip_fixture::with_scan(&archive, |scan| {
         for kind in [DesignFeatureKind::Extrude, DesignFeatureKind::Revolve] {
             let scope = DesignParameterScope::empty(
                 &format!("{stream}:design-parameter-scope#80"),
@@ -848,39 +844,18 @@ fn sketchless_notes_require_an_extrude_profile_role_and_native_outcome() {
                 } else {
                     PlanarProfileRef::Sketch(SketchId::mint("synthetic:test:sketch#75").unwrap())
                 };
-                let feature = Feature {
-                    product_definition: None,
-                    id: FeatureId::mint("synthetic:test:feature#80").unwrap(),
-                    ordinal: 0,
-                    name: None,
-                    suppressed: None,
-                    dependencies: Default::default(),
-                    source_properties: Default::default(),
-                    source_tag: None,
-                    source_text: None,
-                    source_content: Default::default(),
-                    native_ref: Some(scope.id.clone()),
-                    evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-                        FeatureOperation::Extrude {
-                            profile: ProfileRef::Planar(profile),
-                            direction: ExtrudeDirection::ReversedProfileNormal {},
-                            start: ExtrudeStart::ProfilePlane {},
-                            extent: ExtrudeExtent::OneSided {
-                                side: ExtrudeSide {
-                                    termination: LinearTermination::Blind {
-                                        length: NonZeroLength::new(2.0).unwrap(),
-                                    },
-                                    draft: None,
-                                },
-                            },
-                            op: BooleanOp::Cut,
-                            solid: None,
-                            face_maker: None,
-                            inner_wire_taper: None,
-                            length_along_profile_normal: None,
-                            allow_multi_profile_faces: None,
-                        },
-                    )),
+                let extrusion = Extrusion {
+                    scope: &scope,
+                    feature: crate::ids::neutral_feature_id(&scope),
+                    profile: ProfileRef::Planar(profile),
+                    inferred: false,
+                    travel: ExtrudeTravel {
+                        operation: DesignExtrudeOperation::NewBody,
+                        reversed: None,
+                        start: TravelStart::Unread,
+                        sides: TravelSides::Unread,
+                    },
+                    properties: Default::default(),
                 };
                 for role in [
                     DesignConstructionOperandRole::ExtrudeProfile,
@@ -893,7 +868,7 @@ fn sketchless_notes_require_an_extrude_profile_role_and_native_outcome() {
                             std::slice::from_ref(&scope),
                             std::slice::from_ref(&group),
                             std::slice::from_ref(&header),
-                            std::slice::from_ref(&feature),
+                            std::slice::from_ref(&extrusion),
                         )
                         .unwrap();
                     let expected = usize::from(

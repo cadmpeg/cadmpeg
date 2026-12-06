@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native-namespace tests over synthetic CATPart streams.
 
-#![allow(clippy::doc_markdown, clippy::unwrap_used)]
+#![allow(clippy::doc_markdown)]
 
 use cadmpeg_core::decode::u64_from_index;
 
@@ -378,21 +378,14 @@ fn decode_retains_outer_object_graph_order_and_references() {
         ),
         0
     );
-    assert_eq!(
-        wire::coverage_count(
-            decoded.report(),
-            crate::coverage::TRANSFERRED_CONFIGURATION_COUNT.as_str()
-        ),
-        0
-    );
     assert!(decoded.report().losses.iter().any(|loss| {
         loss.code.category() == cadmpeg_ir::report::loss::LossCategory::DesignIntent
             && loss.severity == cadmpeg_ir::report::Severity::Blocking
             && loss.message.contains("1 design object(s)")
             && loss.message.contains("2 object-graph field record(s)")
     }));
-    let validation = cadmpeg_ir::validate::validate_neutral(decoded.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(validation
         .findings
         .iter()
@@ -491,7 +484,7 @@ fn decode_retains_catalog_schema_names_without_promoting_features() {
     assert_eq!(native.catalogs[0].entries[6].value, "GSMLoft");
     assert_eq!(native.catalogs[0].entries[7].value, "GSMPointBetweenValues");
     assert_eq!(native.catalogs[0].entries[8].value, "GSMPlaneAngle");
-    assert!(decoded.ir().model.features.is_empty());
+    assert!(decoded.ir().design.features.is_empty());
 }
 
 #[test]

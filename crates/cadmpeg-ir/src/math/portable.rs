@@ -45,6 +45,8 @@ pub trait Portable {
     fn portable_exp_m1(self) -> f64;
     /// The natural logarithm.
     fn portable_ln(self) -> f64;
+    /// This value raised to a real exponent.
+    fn portable_powf(self, exponent: f64) -> f64;
     /// The length of the vector `(self, other)`.
     fn portable_hypot(self, other: f64) -> f64;
 }
@@ -116,6 +118,10 @@ impl Portable for f64 {
 
     fn portable_ln(self) -> f64 {
         libm::log(self)
+    }
+
+    fn portable_powf(self, exponent: f64) -> f64 {
+        libm::pow(self, exponent)
     }
 
     fn portable_hypot(self, other: f64) -> f64 {

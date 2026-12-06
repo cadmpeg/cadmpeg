@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 #![allow(
     clippy::cloned_ref_to_slice_refs,
     clippy::default_trait_access,
@@ -19,17 +18,17 @@ use cadmpeg_asm::asm_header;
 use cadmpeg_ir::codec::write::Encoder;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
-use crate::test_support::native_test::{f3d_native, update_f3d_native};
-use crate::test_support::smbh_blends_test::synthetic_full_rolling_ball_smbh;
-use crate::test_support::smbh_curves_test::synthetic_geometry_with_procedural_curve_smbh;
-use crate::test_support::smbh_geometry_test::{
+use crate::test_support::native_fixture::{f3d_native, update_f3d_native};
+use crate::test_support::smbh_blends_fixture::synthetic_full_rolling_ball_smbh;
+use crate::test_support::smbh_curves_fixture::synthetic_geometry_with_procedural_curve_smbh;
+use crate::test_support::smbh_geometry_fixture::{
     synthetic_free_vertex_body_smbh, synthetic_geometry_smbh,
     synthetic_geometry_with_degenerate_curve_smbh, synthetic_geometry_with_face_attribute_smbh,
     synthetic_mixed_face_wire_body_smbh, synthetic_mixed_smbh, synthetic_wire_body_smbh,
 };
-use crate::test_support::smbh_pcurves_test::synthetic_geometry_with_pcurve_smbh;
-use crate::test_support::smbh_surfaces_test::synthetic_exact_spl_sur_smbh;
-use crate::test_support::zip_test::f3d_with_smbh;
+use crate::test_support::smbh_pcurves_fixture::synthetic_geometry_with_pcurve_smbh;
+use crate::test_support::smbh_surfaces_fixture::synthetic_exact_spl_sur_smbh;
+use crate::test_support::zip_fixture::f3d_with_smbh;
 use crate::F3dCodec;
 
 #[test]
@@ -108,8 +107,8 @@ fn decode_builds_valid_topology_and_geometry() {
 
     // The decoded document is internally valid: refs resolve, the loop ring
     // closes, no bounds violations.
-    let report = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let report =
+        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(report.is_ok(), "validation findings: {:?}", report.findings);
 
     // Edges carry no analytic curve (their carriers were null), which is legal.
@@ -162,7 +161,7 @@ fn history_topology_decode_matches_full_brep_graph() {
         full.face_samples.retain(|sample| {
             !matches!(
                 sample.surface,
-                cadmpeg_ir::features::evaluation::HistoricalFaceSurface::Nurbs(_)
+                crate::history_records::HistoricalFaceSurface::Nurbs(_)
             )
         });
         assert_eq!(history, full);
@@ -221,8 +220,8 @@ fn decode_transfers_generated_wire_body_topology() {
         f3d_native(edited.ir()).wire_topologies[0].side,
         cadmpeg_asm::brep::records::WireSide::In
     );
-    let validation = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(
         validation.is_ok(),
         "wire findings: {:?}",
@@ -258,8 +257,8 @@ fn decode_transfers_isolated_vertex_wire_topology() {
         wire.members.free_vertex().cloned(),
         Some(result.ir().geometry.vertices[0].id.clone())
     );
-    let validation = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(
         validation.is_ok(),
         "free-vertex findings: {:?}",
@@ -289,8 +288,8 @@ fn decode_classifies_generated_mixed_face_wire_body_as_general() {
     assert_eq!(result.ir().geometry.shells[0].wire_edges().count(), 1);
     assert_eq!(result.ir().geometry.edges.len(), 4);
     assert_eq!(result.ir().geometry.curves.len(), 1);
-    let validation = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(
         validation.is_ok(),
         "mixed-body findings: {:?}",
@@ -384,7 +383,7 @@ fn generated_degenerate_curve_decodes_regenerates_and_writes_source_less() {
         .curves
         .iter()
         .any(|curve| curve.geometry == expected));
-    let validation = cadmpeg_ir::validate::validate_neutral(round_trip.ir(), Vec::new())
+    let validation = cadmpeg_ir::validate::validate_neutral(round_trip.ir())
         .expect("validate the neutral model");
     assert!(
         validation.is_ok(),
@@ -427,7 +426,7 @@ fn generated_source_less_writes_general_face_wire_body() {
     assert_eq!(round_trip.ir().geometry.faces.len(), 1);
     assert_eq!(round_trip.ir().geometry.shells[0].wire_edges().count(), 1);
     assert_eq!(round_trip.ir().geometry.edges.len(), 4);
-    let validation = cadmpeg_ir::validate::validate_neutral(round_trip.ir(), Vec::new())
+    let validation = cadmpeg_ir::validate::validate_neutral(round_trip.ir())
         .expect("validate the neutral model");
     assert!(
         validation.is_ok(),
@@ -500,7 +499,7 @@ fn generated_source_less_writes_general_face_and_point_wire_body() {
         .wire_topologies
         .iter()
         .any(|wire| wire.members.edges().is_empty() && wire.members.free_vertex().is_some()));
-    let validation = cadmpeg_ir::validate::validate_neutral(round_trip.ir(), Vec::new())
+    let validation = cadmpeg_ir::validate::validate_neutral(round_trip.ir())
         .expect("validate the neutral model");
     assert!(
         validation.is_ok(),
@@ -575,7 +574,7 @@ fn generated_source_less_writes_solid_and_wire_bodies_together() {
     );
     assert_eq!(round_trip.ir().geometry.faces.len(), 6);
     assert_eq!(round_trip.ir().geometry.shells[1].wire_edges().count(), 1);
-    let validation = cadmpeg_ir::validate::validate_neutral(round_trip.ir(), Vec::new())
+    let validation = cadmpeg_ir::validate::validate_neutral(round_trip.ir())
         .expect("validate the neutral model");
     assert!(
         validation.is_ok(),
@@ -642,7 +641,7 @@ fn generated_source_less_writes_wire_body_topology() {
         expected_points
     );
     assert_eq!(round_trip.ir().geometry.curves[0].geometry, expected_curve);
-    let validation = cadmpeg_ir::validate::validate_neutral(round_trip.ir(), Vec::new())
+    let validation = cadmpeg_ir::validate::validate_neutral(round_trip.ir())
         .expect("validate the neutral model");
     assert!(
         validation.is_ok(),
@@ -707,7 +706,7 @@ fn generated_source_less_writes_isolated_vertex_wire() {
         Some(round_trip.ir().geometry.vertices[0].id.clone())
     );
     assert_eq!(wire.side, cadmpeg_asm::brep::records::WireSide::In);
-    let validation = cadmpeg_ir::validate::validate_neutral(round_trip.ir(), Vec::new())
+    let validation = cadmpeg_ir::validate::validate_neutral(round_trip.ir())
         .expect("validate the neutral model");
     assert!(
         validation.is_ok(),
@@ -790,7 +789,7 @@ fn generated_source_less_writes_edge_and_point_wires_on_one_shell() {
     );
     assert_eq!(round_trip.ir().geometry.vertices.len(), 4);
     assert_eq!(round_trip.ir().geometry.points.len(), 4);
-    let validation = cadmpeg_ir::validate::validate_neutral(round_trip.ir(), Vec::new())
+    let validation = cadmpeg_ir::validate::validate_neutral(round_trip.ir())
         .expect("validate the neutral model");
     assert!(
         validation.is_ok(),
@@ -885,7 +884,7 @@ fn generated_source_less_writes_two_independent_wire_bodies() {
             .rows()[0][3],
         25.0
     );
-    let validation = cadmpeg_ir::validate::validate_neutral(round_trip.ir(), Vec::new())
+    let validation = cadmpeg_ir::validate::validate_neutral(round_trip.ir())
         .expect("validate the neutral model");
     assert!(
         validation.is_ok(),
@@ -947,7 +946,7 @@ fn generated_source_less_writes_multi_edge_wire_ring() {
     assert_eq!(round_trip.ir().geometry.shells[0].wire_edges().count(), 2);
     assert_eq!(round_trip.ir().geometry.edges.len(), 2);
     assert_eq!(round_trip.ir().geometry.curves.len(), 2);
-    let validation = cadmpeg_ir::validate::validate_neutral(round_trip.ir(), Vec::new())
+    let validation = cadmpeg_ir::validate::validate_neutral(round_trip.ir())
         .expect("validate the neutral model");
     assert!(
         validation.is_ok(),
@@ -1032,7 +1031,7 @@ fn generated_source_less_writes_multi_region_wire_body() {
         .iter()
         .all(|region| region.body == round_trip.ir().geometry.bodies[0].id));
     assert_eq!(round_trip.ir().geometry.edges.len(), 2);
-    let validation = cadmpeg_ir::validate::validate_neutral(round_trip.ir(), Vec::new())
+    let validation = cadmpeg_ir::validate::validate_neutral(round_trip.ir())
         .expect("validate the neutral model");
     assert!(
         validation.is_ok(),
@@ -1111,7 +1110,7 @@ fn generated_source_less_writes_multi_shell_wire_region() {
         .iter()
         .all(|shell| shell.region == round_trip.ir().geometry.regions[0].id));
     assert_eq!(round_trip.ir().geometry.edges.len(), 2);
-    let validation = cadmpeg_ir::validate::validate_neutral(round_trip.ir(), Vec::new())
+    let validation = cadmpeg_ir::validate::validate_neutral(round_trip.ir())
         .expect("validate the neutral model");
     assert!(
         validation.is_ok(),
@@ -1406,8 +1405,8 @@ fn decode_keeps_face_on_unknown_surface() {
     assert!(note.message.contains("Native kinds: splne=1."));
 
     // The decoded document still validates.
-    let report = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let report =
+        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(report.is_ok(), "findings: {:?}", report.findings);
 }
 

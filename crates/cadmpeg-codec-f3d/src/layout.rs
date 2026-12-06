@@ -377,7 +377,7 @@ pub(crate) mod design_parameter_legacy_287_prefix {
 /// Spec §3.1. Record length 35 B.
 ///
 /// ```text
-/// Offsets are relative to the class-372 parameter header through the expression length. The variable expression is followed by the class-287 expression trailer and remainder.
+/// Offsets are relative to the parameter header through the expression length. The variable expression is followed by a five-byte expression trailer and the class-287 remainder.
 /// ```
 pub(crate) mod design_parameter_compact_null_owner_prefix {
     /// Offset of `zero_run_15` (`bytes[15]`). Spec §3.1.
@@ -894,8 +894,8 @@ pub(crate) mod chamfer_set_equal {
 pub(crate) mod chamfer_set_two_distances {
     /// Record length in bytes. Spec §3.1.
     pub(crate) const LEN: usize = 93;
-    /// Offset of `flag` (`u8`). Spec §3.1.
-    pub(crate) const FLAG: usize = 21;
+    /// Offset of `tangent_chain` (`u8`). Spec §3.1.
+    pub(crate) const TANGENT_CHAIN: usize = 21;
     /// Offset of `distance_reversed` (`u8`). Spec §3.1.
     pub(crate) const DISTANCE_REVERSED: usize = 22;
     /// Offset of `first_distance_owner_reference` (`bytes[11]`). Spec §3.1.
@@ -924,8 +924,8 @@ pub(crate) mod chamfer_set_two_distances {
 pub(crate) mod chamfer_set_distance_angle {
     /// Record length in bytes. Spec §3.1.
     pub(crate) const LEN: usize = 93;
-    /// Offset of `flag` (`u8`). Spec §3.1.
-    pub(crate) const FLAG: usize = 21;
+    /// Offset of `tangent_chain` (`u8`). Spec §3.1.
+    pub(crate) const TANGENT_CHAIN: usize = 21;
     /// Offset of `distance_reversed` (`u8`). Spec §3.1.
     pub(crate) const DISTANCE_REVERSED: usize = 22;
     /// Offset of `angle_owner_reference` (`bytes[11]`). Spec §3.1.
@@ -3196,6 +3196,38 @@ pub(crate) mod compact_sweep_prologue {
     pub(crate) const MARKER: usize = 25;
 }
 
+/// Byte offsets for the `six_lane_sweep_controls` record.
+///
+/// Spec §3.1. Record length 136 B.
+///
+/// ```text
+/// Offsets are relative to the result-operation u32 of the Sweep scope.
+/// ```
+pub(crate) mod six_lane_sweep_controls {
+    /// Offset of `orientation` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const ORIENTATION: usize = 128;
+    /// Offset of `orientation_follow` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const ORIENTATION_FOLLOW: usize = 132;
+    /// Stated value of `orientation_follow` (`u32`). Spec §3.1.
+    pub(crate) const ORIENTATION_FOLLOW_VALUE: u32 = 0x0000_0001;
+}
+
+/// Byte offsets for the `two_lane_sweep_controls` record.
+///
+/// Spec §3.1. Record length 96 B.
+///
+/// ```text
+/// Offsets are relative to the result-operation u32 of the Sweep scope.
+/// ```
+pub(crate) mod two_lane_sweep_controls {
+    /// Offset of `orientation` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const ORIENTATION: usize = 88;
+    /// Offset of `orientation_follow` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const ORIENTATION_FOLLOW: usize = 92;
+    /// Stated value of `orientation_follow` (`u32`). Spec §3.1.
+    pub(crate) const ORIENTATION_FOLLOW_VALUE: u32 = 0x0000_0001;
+}
+
 /// Byte offsets for the `legacy_loft_body_carrier` record.
 ///
 /// Spec §3.1. Record length 87 B.
@@ -5047,6 +5079,8 @@ pub(crate) mod offset_23_extrude_prologue {
 pub(crate) mod current_extrude_operation_fields {
     /// Record length in bytes. Spec §3.1.
     pub(crate) const LEN: usize = 42;
+    /// Offset of `operation` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const OPERATION: usize = 0;
     /// Offset of `direction` (`u32`, little-endian). Spec §3.1.
     pub(crate) const DIRECTION: usize = 4;
     /// Offset of `face_extend` (`u32`, little-endian). Spec §3.1.
@@ -5091,6 +5125,28 @@ pub(crate) mod current_extrude_shape_target_extent_prefix {
     pub(crate) const ZERO_SEPARATOR: usize = 4;
     /// Offset of `first_side_extent` (`u32`, little-endian). Spec §3.1.
     pub(crate) const FIRST_SIDE_EXTENT: usize = 5;
+}
+
+/// Byte offsets for the `sketch_extrude_boolean_scope_frame` record.
+///
+/// Spec §Records of a design with several sketch-driven Extrudes. Record length 371 B.
+///
+/// ```text
+/// Offsets are relative to the scope's primary indexed header. The feature item tail of 78 + 2L bytes starts at offset 371.
+/// ```
+pub(crate) mod sketch_extrude_boolean_scope_frame {
+    /// Offset of `zero_run_9` (`bytes[9]`). Spec §Records of a design with several sketch-driven Extrudes.
+    pub(crate) const ZERO_RUN_9: usize = 11;
+    /// Offset of `flag` (`u8`). Spec §Records of a design with several sketch-driven Extrudes.
+    pub(crate) const FLAG: usize = 20;
+    /// Stated value of `flag` (`u8`). Spec §Records of a design with several sketch-driven Extrudes.
+    pub(crate) const FLAG_VALUE: u8 = 1;
+    /// Offset of `zero_run_6` (`bytes[6]`). Spec §Records of a design with several sketch-driven Extrudes.
+    pub(crate) const ZERO_RUN_6: usize = 21;
+    /// Offset of `prologue_byte` (`u8`). Spec §Records of a design with several sketch-driven Extrudes.
+    pub(crate) const PROLOGUE_BYTE: usize = 27;
+    /// Offset of `operation_fields` (`bytes[42]`). Spec §Records of a design with several sketch-driven Extrudes.
+    pub(crate) const OPERATION_FIELDS: usize = 28;
 }
 
 /// Byte offsets for the `early_distance_extrude_absent_prefix` record.
@@ -6775,6 +6831,20 @@ pub(crate) mod component_insert_grouped_identity_carrier {
     pub(crate) const OCCURRENCE_IDENTITY: usize = 25;
     /// Offset of `first_component_guid` (`bytes[76]`). Spec §3.1.
     pub(crate) const FIRST_COMPONENT_GUID: usize = 38;
+}
+
+/// Byte offsets for the `new_component_group_prefix` record.
+///
+/// Spec §3.1. Record length 36 B.
+///
+/// ```text
+/// The prefix ends after the local occurrence-step reference; the group continues.
+/// ```
+pub(crate) mod new_component_group_prefix {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 36;
+    /// Offset of `step_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const STEP_REFERENCE: usize = 25;
 }
 
 /// Byte offsets for the `canvas_geometry_prefix` record.

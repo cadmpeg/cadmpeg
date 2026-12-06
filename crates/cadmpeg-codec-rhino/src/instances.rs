@@ -33,6 +33,7 @@ const OPENNURBS5_APPLICATION: Uuid = Uuid::from_canonical([
 ]);
 const ANONYMOUS: u32 = 0x4000_8000;
 const MODEL_ATTRIBUTES: u32 = 0x4000_8002;
+// resource-cap: MAX_MEMBERS = 2
 const MAX_MEMBERS: usize = 1 << 20;
 const UNSET_POSITIVE_VALUE: f64 = 1.234_321_012_343_21e308;
 
@@ -1386,7 +1387,7 @@ pub(crate) fn parse_reference(
 /// Converts source-unit translation coefficients to canonical millimeters.
 pub(crate) fn scale_translation(transform: Transform, scale: MillimeterScale) -> Option<Transform> {
     let rows = transform.affine_rows();
-    let translation = cadmpeg_ir::features::geometry::FiniteVector3::from_components(
+    let translation = cadmpeg_ir::units::FiniteVector3::from_components(
         crate::wire::scaled_coordinate(rows[0][3], scale).ok()?,
         crate::wire::scaled_coordinate(rows[1][3], scale).ok()?,
         crate::wire::scaled_coordinate(rows[2][3], scale).ok()?,

@@ -7,10 +7,10 @@ use super::nurbs::NurbsCurve;
 use super::pcurve::PcurveGeometry;
 use super::revision_forms::{RevisionCacheForm, RevisionSurfaceParameterization};
 use super::variable_blends::VariableBlendSupportKind;
-use crate::features::geometry::{FinitePoint3, FiniteVector3};
 use crate::ids::{CurveId, SurfaceId};
 use crate::math::{Point3, Vector3};
 use crate::scalar::{FiniteReal, PositiveI64};
+use crate::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
@@ -515,7 +515,6 @@ pub struct RollingBallThirdSide<V = Vector3> {
     cadmpeg_derive::DeserializeTagged,
     cadmpeg_derive::StructuralOrd,
 )]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum RollingBallRadiusSelector<T = f64> {
     /// The construction states no radius.
@@ -525,6 +524,38 @@ pub enum RollingBallRadiusSelector<T = f64> {
         /// Stored scalar value.
         value: T,
     },
+}
+
+#[cfg(feature = "schema")]
+#[doc(hidden)]
+/// Native optional-radius selector in a rolling-ball construction.
+#[derive(JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+
+pub enum RollingBallRadiusSelectorSchema<T = f64> {
+    /// The construction states no radius.
+    None {},
+    /// Explicit native selector scalar.
+    Value {
+        /// Stored scalar value.
+        value: T,
+    },
+}
+
+#[cfg(feature = "schema")]
+impl<T: JsonSchema> JsonSchema for RollingBallRadiusSelector<T> {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        let scalar = T::schema_name();
+        let scalar = match scalar.as_ref() {
+            "double" => "Real",
+            "PositiveI64" => "PositiveInteger",
+            other => other,
+        };
+        format!("RollingBallRadiusSelector_{scalar}").into()
+    }
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        RollingBallRadiusSelectorSchema::<T>::json_schema(generator)
+    }
 }
 
 /// Complete byte-backed rolling-ball or three-surface blend context.

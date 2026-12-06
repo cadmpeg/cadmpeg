@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![cfg_attr(test, allow(clippy::unwrap_used))]
 //! The `cadmpeg` command-line interface.
 //!
 //! Convert native CAD files between formats, inspect their contents, and
@@ -65,8 +64,8 @@ struct InputArgs {
 
 #[derive(Debug, Clone, Args)]
 struct DecodeArgs {
-    /// Read the container only; do not decode geometry. `convert` then writes
-    /// CADIR only and refuses every other output format.
+    /// Read the container only; do not decode geometry. `convert` writes the
+    /// target from what the document holds.
     #[arg(long)]
     container_only: bool,
     #[command(flatten)]
@@ -122,7 +121,7 @@ enum LimitProfile {
 impl DecodeArgs {
     /// Options for a full decode, or a container-only one on request.
     fn options(&self) -> cadmpeg_ir::DecodeOptions {
-        self.options_at(cadmpeg_core::decode::DecodeDepth::Full)
+        self.options_at(cadmpeg_core::decode::DecodeDepth::Design)
     }
 
     /// Options for a decode at `depth`, or a container-only one on request.

@@ -17,11 +17,11 @@ fn three_repeated_local_owners_expand_each_member_root_once() {
 }
 
 fn check_repeated_owners(placements: usize) {
-    use crate::test_support::assembly_test::{
+    use crate::test_support::assembly_fixture::{
         f3d_without_brep_with_xref_placement, f3z_archive, XREF_ROLE,
     };
-    use crate::test_support::smbh_geometry_test::synthetic_geometry_smbh;
-    use crate::test_support::zip_test::f3d_with_smbh;
+    use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
+    use crate::test_support::zip_fixture::f3d_with_smbh;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     use cadmpeg_ir::ids::OccurrenceId;
     use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
@@ -118,7 +118,7 @@ fn check_repeated_owners(placements: usize) {
             ]),
         );
         children.push(child.id.clone());
-        child.native_ref = Some(table.references[0].id.clone());
+        child.native_ref = cadmpeg_ir::native::native_record_id(table.references[0].id.clone());
         let child_id = child.id.clone();
         ir.model.occurrences.extend([
             Occurrence::new(parent.clone(), group.clone(), Some(transform)),
@@ -129,7 +129,7 @@ fn check_repeated_owners(placements: usize) {
     }
     let mut report =
         cadmpeg_ir::codec::DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
-            cadmpeg_core::decode::DecodeDepth::Full,
+            cadmpeg_core::decode::DecodeDepth::Design,
             false,
         ));
     let mut fidelity = cadmpeg_ir::SourceFidelity::new(Sha256Digest::digest(b""));
@@ -148,6 +148,8 @@ fn check_repeated_owners(placements: usize) {
         operation_protected: std::collections::BTreeSet::new(),
         component_path_tables: Vec::new(),
         instance_scopes: &mut instance_scopes,
+        joints: Vec::new(),
+        linear_tolerances: std::collections::HashMap::new(),
     }
     .merge(&mut ir, &mut report, &mut fidelity, &table)
     .unwrap();
@@ -190,7 +192,7 @@ fn check_repeated_owners(placements: usize) {
         );
     }
     assert_eq!(expanded.occurrences.len(), ir.model.occurrences.len());
-    crate::tree::own_once(&ctx, &mut ir, &instance_scopes).unwrap();
+    crate::tree::own_once(&ctx, &mut ir, &mut Vec::new(), &mut [], &instance_scopes).unwrap();
     assert_eq!(ir.geometry.bodies.len(), 2);
     assert_eq!(ir.geometry.bodies[0], root_body);
     assert!(ir.geometry.bodies[1].transform.is_none());

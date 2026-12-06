@@ -1,45 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{native_stream, single_operand_group};
-use crate::loss::F3dLossCode;
+use super::native_stream;
 use crate::records::entity_header::{DesignFeatureTimeline, SegmentType};
 use crate::records::feature::path_features::pipe::BODY_GUID;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::extrude_selection::DesignOperandRole;
-use cadmpeg_ir::report::loss::LossNote;
 
 const WHOLE_BODY_VERSION: u32 = 1;
 
-pub(super) fn project_reverse_normal(
+/// The members of `group` that the type table does not register as whole-body
+/// records.
+pub(crate) fn unverified_bodies(
     scope: &DesignParameterScope,
-    groups: &[DesignConstructionOperandGroup],
+    group: &DesignConstructionOperandGroup,
     design_types: &[SegmentType],
-    losses: &mut Vec<LossNote>,
-) -> Option<cadmpeg_ir::features::FeatureDefinition> {
-    use cadmpeg_ir::features::selections::BodySelection;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-
-    let operation = scope.reverse_normal_operation()?;
-    let group = single_operand_group(groups, scope, DesignOperandRole::BODIES_A)?;
-    let mut references = scope.reference_members().values().copied();
-    if group.scope_reference_ordinal != 0
-        || references.next() != Some(group.record_index)
-        || group.record_index != operation.body_group.value
-        || !group
-            .members()
-            .iter()
-            .map(|member| member.value)
-            .eq(references)
-    {
-        return None;
-    }
+) -> Vec<u32> {
     let types = native_stream(&scope.id)
         .and_then(|stream| stream.strip_prefix("f3d:"))
         .and_then(crate::ids::decode_identity_key_component)
         .map(|entry| crate::design::decode::meta::stream_types_by_entity(design_types, &entry))
         .unwrap_or_default();
-    let unverified = group
+    group
         .members()
         .iter()
         .map(|member| member.value)
@@ -50,18 +31,7 @@ pub(super) fn project_reverse_normal(
                     !guid.eq_ignore_ascii_case(BODY_GUID) || *version != WHOLE_BODY_VERSION
                 })
         })
-        .collect::<Vec<_>>();
-    if !unverified.is_empty() {
-        losses.push(F3dLossCode::FeatureReverseNormalBodyUnverified.note(format!(
-            "Reverse Normal {} reverses body-group members {unverified:?} as whole bodies; the type table registers no whole-body record type {BODY_GUID} version {WHOLE_BODY_VERSION} for them.",
-            scope.id
-        )));
-    }
-    Some(FeatureDefinition::Operation(
-        FeatureOperation::ReverseShape {
-            source: BodySelection::Native(group.id.clone()),
-        },
-    ))
+        .collect()
 }
 
 /// The link GUID that a scope shares with the other scopes of one linked

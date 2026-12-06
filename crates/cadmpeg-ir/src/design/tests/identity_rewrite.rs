@@ -3,14 +3,32 @@ use crate::design::construction::{
     SourceMode,
 };
 use crate::design::dimension::Dimension;
+use crate::design::ids::{ConfigurationId, ParameterId};
 use crate::design::names::NativeNameValue;
 use crate::design::options::{NativeOption, NativeOptions};
 use crate::design::refs::StateRef;
 use crate::design::selection::OrderedSelection;
-use crate::features::{ConfigurationId, ParameterId};
 use crate::scalar::Length;
 use crate::schema::rewrite::typed::{IdentityMap, RewriteIdentities, TextReplacements};
 use cadmpeg_core::serde_erase::json;
+
+#[test]
+fn native_option_lists_rewrite_nested_parameter_references() {
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let id = ParameterId::mint("test:model:parameter#one").unwrap();
+    let option = NativeOption::List(vec![NativeOption::List(vec![NativeOption::Length(
+        Dimension::Parameter(id),
+    )])]);
+    let mut map = IdentityMap::new(|id: &str| Ok(id.replace("test:model:", "test:placed:")));
+    let rewritten = option.rewrite_identities(&ctx, &mut map).unwrap();
+    map.finish().unwrap();
+    assert_eq!(
+        json::to_value(rewritten).unwrap(),
+        cadmpeg_core::json!({
+            "kind":"list", "value":[{"kind":"list", "value":[{"kind":"length", "value":{"kind":"parameter", "value":"test:placed:parameter#one"}}]}]
+        })
+    );
+}
 
 #[test]
 fn state_references_visit_and_rewrite_each_v11_evaluated_form() {
@@ -103,8 +121,7 @@ fn construction_graph_walks_nested_selections_bindings_and_configuration_keys() 
         }),
         resolved_in: std::collections::BTreeMap::from([(
             ConfigurationId::mint("test:model:configuration#two").unwrap(),
-            crate::features::geometry::FinitePoint3::new(crate::math::Point3::new(1.0, 2.0, 3.0))
-                .unwrap(),
+            crate::units::FinitePoint3::new(crate::math::Point3::new(1.0, 2.0, 3.0)).unwrap(),
         )]),
         solution: None,
         resolved: None,

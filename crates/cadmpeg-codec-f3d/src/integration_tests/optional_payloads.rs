@@ -8,9 +8,16 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::CodecBackend;
 use cadmpeg_ir::{Codec, DecodeOptions};
 
-use crate::test_support::smbh_geometry_test::synthetic_geometry_smbh;
-use crate::test_support::zip_test::f3d_with_configuration;
+use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
+use crate::test_support::zip_fixture::f3d_with_configuration;
 use crate::F3dCodec;
+
+fn assert_same_model_and_design(actual: &cadmpeg_ir::CadIr, expected: &cadmpeg_ir::CadIr) {
+    let actual = cadmpeg_core::serde_erase::json::to_value(actual).unwrap();
+    let expected = cadmpeg_core::serde_erase::json::to_value(expected).unwrap();
+    assert_eq!(actual["model"], expected["model"]);
+    assert_eq!(actual["design"], expected["design"]);
+}
 
 #[test]
 fn damaged_first_optional_frame_keeps_detection_and_required_brep_admission() {
@@ -49,7 +56,7 @@ fn damaged_first_optional_frame_keeps_detection_and_required_brep_admission() {
     );
     let decoded = super::decode(changed);
     assert_eq!(decoded.ir().geometry, baseline.ir().geometry);
-    assert_eq!(decoded.ir().model, baseline.ir().model);
+    assert_same_model_and_design(decoded.ir(), baseline.ir());
     super::assert_valid(&decoded);
     assert!(!decoded.report().losses.is_empty());
     assert!(<F3dCodec as CodecBackend>::validate_native(
@@ -135,7 +142,7 @@ fn unreadable_assets_preserve_the_complete_model_and_exact_archive() {
             damage_entry(&mut changed, name, defect);
             let decoded = super::decode(changed.clone());
             assert_eq!(decoded.ir().geometry, expected.ir().geometry);
-            assert_eq!(decoded.ir().model, expected.ir().model);
+            assert_same_model_and_design(decoded.ir(), expected.ir());
             super::assert_valid(&decoded);
             assert!(<F3dCodec as CodecBackend>::validate_native(
                 &cadmpeg_core::decode::test_support::service_decode_context(),
@@ -272,7 +279,7 @@ fn two_entries_that_name_one_unreadable_span_are_given_up_once() {
 fn an_unreadable_asset_beside_a_stored_frame_root_links_to_the_source_root_definition() {
     let name = "FusionAssetName[Active]/Previews/thumbnail.png";
     let (bulk, meta) = crate::test_support::component_design::nested_local_component_design(&[]);
-    let original = crate::test_support::body_map_test::f3d_with_breps_design_and_assets(
+    let original = crate::test_support::body_map_fixture::f3d_with_breps_design_and_assets(
         &[("BREP.module.smbh", &synthetic_geometry_smbh())],
         &bulk,
         &meta,
@@ -308,7 +315,7 @@ fn an_unreadable_asset_beside_a_stored_frame_root_links_to_the_source_root_defin
     let mut changed = original;
     damage_entry(&mut changed, name, Defect::Crc);
     let decoded = super::decode(changed);
-    assert_eq!(decoded.ir().model, expected.ir().model);
+    assert_same_model_and_design(decoded.ir(), expected.ir());
     let losses = decoded
         .report()
         .losses
@@ -344,7 +351,7 @@ fn a_brep_payload_that_does_not_open_is_given_up_alone() {
     let name = "FusionAssetName[Active]/Breps.BlobParts/BREP.lost.smbh";
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
-    crate::test_support::manifest_test::write_synthetic_manifests(&mut writer, stored);
+    crate::test_support::manifest_fixture::write_synthetic_manifests(&mut writer, stored);
     for entry in [kept, name] {
         writer.start_file(entry, stored).unwrap();
         writer.write_all(&synthetic_geometry_smbh()).unwrap();
@@ -429,7 +436,7 @@ fn optional_asset_past_the_per_expansion_allowance_is_given_up_alone() {
 #[test]
 fn a_required_entry_past_the_per_expansion_allowance_is_given_up_alone() {
     let smbh = synthetic_geometry_smbh();
-    let bytes = crate::test_support::zip_test::f3d_with_deflated_smbh(&smbh);
+    let bytes = crate::test_support::zip_fixture::f3d_with_deflated_smbh(&smbh);
     let arena = DecodeArena::new();
     let mut policy = DecodePolicy::service();
     policy.limits.max_decompressed_bytes_per_expand = u64::try_from(smbh.len() - 1).unwrap();
@@ -470,7 +477,7 @@ fn optional_deflated_preview() -> Vec<u8> {
     use std::io::Write;
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
-    crate::test_support::manifest_test::write_synthetic_manifests(&mut writer, stored);
+    crate::test_support::manifest_fixture::write_synthetic_manifests(&mut writer, stored);
     writer
         .start_file("FusionAssetName[Active]/Breps.BlobParts/Body1.smbh", stored)
         .unwrap();

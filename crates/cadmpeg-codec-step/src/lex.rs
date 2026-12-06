@@ -90,10 +90,6 @@ pub(crate) struct BinaryValue {
 }
 
 impl BinaryValue {
-    pub(crate) fn bit_len(&self) -> usize {
-        self.data.len() * 8 - usize::from(self.unused_bits)
-    }
-
     pub(crate) fn data(&self) -> &[u8] {
         &self.data
     }
@@ -519,11 +515,11 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
                         break;
                     }
                 }
-                let raw = self.normalized(digits, self.at);
-                let value = raw
-                    .parse::<u64>()
-                    .ok()
-                    .ok_or_else(|| Self::unrepresentable(start, "instance name is out of range"))?;
+                let value = match self.plain(digits, self.at) {
+                    Some(text) => text.parse::<u64>().ok(),
+                    None => self.normalized(digits, self.at).parse::<u64>().ok(),
+                }
+                .ok_or_else(|| Self::unrepresentable(start, "instance name is out of range"))?;
                 if value == 0 {
                     return Err(Self::error(start, "instance name must not be zero"));
                 }
@@ -585,19 +581,35 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
                 _ => break,
             }
         }
-        let mut raw = self.normalized(start, self.at);
-        if exponent && raw.ends_with('.') {
-            raw.pop();
-        }
-        let admitted = if dot || exponent {
-            raw.make_ascii_uppercase();
-            let mut index = 0;
-            while index < raw.len() {
-                if raw.as_bytes()[index] == b'D' {
-                    raw.replace_range(index..=index, "E");
-                }
-                index += 1;
+        let rewritten;
+        let raw = match self.plain(start, self.at) {
+            // The binary64 reader takes either exponent letter case.
+            Some(text)
+                if (!exponent || !text.ends_with('.'))
+                    && !text.bytes().any(|byte| matches!(byte, b'D' | b'd')) =>
+            {
+                text
             }
+            _ => {
+                let mut raw = self.normalized(start, self.at);
+                if exponent && raw.ends_with('.') {
+                    raw.pop();
+                }
+                if dot || exponent {
+                    raw.make_ascii_uppercase();
+                    let mut index = 0;
+                    while index < raw.len() {
+                        if raw.as_bytes()[index] == b'D' {
+                            raw.replace_range(index..=index, "E");
+                        }
+                        index += 1;
+                    }
+                }
+                rewritten = raw;
+                rewritten.as_str()
+            }
+        };
+        let admitted = if dot || exponent {
             raw.parse::<f64>()
                 .map_err(|_| Self::error(start, "invalid real"))
                 .and_then(|value| {
@@ -864,7 +876,23 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
         self.input.get(at).copied()
     }
 
+    /// The text of `start..end` when it is ASCII with no control byte, so
+    /// that normalization would return it unchanged.
+    fn plain(&self, start: usize, end: usize) -> Option<&'a str> {
+        let bytes = &self.input[start..end];
+        if !bytes
+            .iter()
+            .all(|byte| byte.is_ascii() && !byte.is_ascii_control())
+        {
+            return None;
+        }
+        std::str::from_utf8(bytes).ok()
+    }
+
     fn normalized(&self, start: usize, end: usize) -> String {
+        if let Some(text) = self.plain(start, end) {
+            return text.to_owned();
+        }
         self.input[start..end]
             .iter()
             .filter(|byte| !byte.is_ascii_control())

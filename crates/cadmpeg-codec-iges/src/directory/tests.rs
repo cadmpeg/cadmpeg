@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-#![allow(clippy::unwrap_used)]
-
 use crate::directory::{Hierarchy, Subordinate, UseFlag};
-use cadmpeg_core::serde_erase::json;
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -102,8 +99,7 @@ fn blank_directory_status_defaults_to_zero_fields() {
         "{:#?}",
         result.report().losses
     );
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 
@@ -212,8 +208,7 @@ fn decode_treats_subordinate_switch_three_as_physically_dependent() {
         native.arenas()["directions"][0].fields().unwrap()["physically_dependent"],
         true
     );
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -224,15 +219,7 @@ fn residual_status_fields_preserve_numeric_wire_values() {
         assert!(parsed.use_flag(global_table).is_none());
         assert!(!parsed.is_physically_dependent());
         assert!(!parsed.is_logically_dependent());
-        assert_eq!(
-            json::to_value(parsed).unwrap(),
-            cadmpeg_core::json!({
-                "blank_status": 99,
-                "subordinate_status": 99,
-                "use_flag": 99,
-                "hierarchy_status": 99,
-            })
-        );
+        assert_eq!(parsed.codes(), [99, 99, 99, 99]);
     }
     let early = status(*b"00000600").unwrap();
     let later = status(*b"00000600").unwrap();
@@ -242,10 +229,7 @@ fn residual_status_fields_preserve_numeric_wire_values() {
         later.use_flag(GlobalTable::V5Later),
         Some(UseFlag::Construction)
     );
-    assert_eq!(
-        json::to_value(early).unwrap(),
-        json::to_value(later).unwrap()
-    );
+    assert_eq!(early.codes(), later.codes());
 }
 
 #[test]
@@ -313,9 +297,7 @@ fn unreadable_directory_metadata_preserves_independent_point_geometry() {
             .losses
             .iter()
             .any(|loss| loss.code == IgesLossCode::DirectoryMetadataUnreadable.kind()));
-        assert!(cadmpeg_ir::validate_neutral(decoded.ir(), Vec::new())
-            .unwrap()
-            .is_ok());
+        assert!(cadmpeg_ir::validate_neutral(decoded.ir()).unwrap().is_ok());
     }
 }
 

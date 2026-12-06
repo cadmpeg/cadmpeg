@@ -80,7 +80,7 @@ fn compact_legacy_placements_keep_owner_key_and_qualified_role() {
                         &DecodeOptions::default(),
                     )
                     .unwrap();
-                let native = crate::test_support::native_test::f3d_native(decoded.ir());
+                let native = crate::test_support::native_fixture::f3d_native(decoded.ir());
                 let reference = &native.xref_references[0];
                 assert!(super::super::placement_source_matches(reference).unwrap());
                 assert_eq!(reference.neutron_role.as_str(), role);
@@ -104,7 +104,11 @@ fn compact_legacy_placements_keep_owner_key_and_qualified_role() {
                     .occurrences
                     .iter()
                     .find(|occurrence| {
-                        occurrence.native_ref.as_deref() == Some(reference.id.as_str())
+                        occurrence
+                            .native_ref
+                            .as_ref()
+                            .map(cadmpeg_ir::ids::Identity::as_str)
+                            == Some(reference.id.as_str())
                     })
                     .unwrap();
                 let expected = if transform.is_some() {

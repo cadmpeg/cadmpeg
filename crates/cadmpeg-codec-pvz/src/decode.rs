@@ -31,6 +31,7 @@ use crate::pvs::Structure;
 /// Source attribute naming the structure member.
 const ATTRIBUTE_STRUCTURE_MEMBER: &str = "structure_member";
 /// Most occurrences one package decodes to.
+// resource-cap: MAX_OCCURRENCES = 4
 pub(crate) const MAX_OCCURRENCES: usize = 100_000;
 
 pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Decoded, CodecError> {
@@ -91,9 +92,10 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
     }
     Ok(Decoded {
         ir,
-        body: DecodeBody {
-            losses,
-            ..DecodeBody::new(DecodeTransfer::at(ctx.depth(), geometry_transferred))
+        body: {
+            let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), geometry_transferred));
+            body.losses = losses;
+            body
         },
         source_fidelity,
     })

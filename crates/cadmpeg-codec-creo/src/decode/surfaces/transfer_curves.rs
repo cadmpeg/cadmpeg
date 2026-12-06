@@ -20,10 +20,10 @@ use super::super::uniqueness::exactly_one;
 use crate::decode::analytic::carriers::placed_carriers;
 use crate::decode::analytic::equations::{CarrierEquation, CylinderEquation, PlaneEquation};
 use crate::decode::analytic::pcurves::{
-    canonicalized_pcurve_endpoints, pcurve_edge_endpoint_evidence, ModelSurfaceIndex,
+    canonicalized_pcurve_endpoints, ModelSurfaceIndex, ModelSurfacePositions, NamedSurfaces,
 };
 use crate::decode::analytic::vertices::{
-    finite_model_point, model_points_agree, solved_topological_vertices,
+    finite_model_point, model_points_agree, solve_topological_vertices, SolvedTopologicalVertices,
 };
 use crate::decode::source_carriers::SourceUnitCarriers;
 
@@ -141,7 +141,10 @@ fn one_cylinder([first, second]: [CylinderEquation; 2]) -> bool {
     ) else {
         return false;
     };
-    let axis_cross = crate::vecmath::cross(first_axis, second_axis);
+    let axis_cross = <[f64; 3]>::from(
+        cadmpeg_ir::math::Vector3::from(first_axis)
+            .cross(cadmpeg_ir::math::Vector3::from(second_axis)),
+    );
     if crate::vecmath::dot(axis_cross, axis_cross) > EPS_SHARED_CYLINDER_AXIS_CROSS_SQUARED {
         return false;
     }
@@ -195,7 +198,9 @@ fn shared_cylinder_generator_line(
         })
         .then_some(())?;
     let displacement: [f64; 3] = std::array::from_fn(|index| points[1][index] - points[0][index]);
-    let off_axis = crate::vecmath::cross(displacement, axis);
+    let off_axis = <[f64; 3]>::from(
+        cadmpeg_ir::math::Vector3::from(displacement).cross(cadmpeg_ir::math::Vector3::from(axis)),
+    );
     (crate::vecmath::dot(off_axis, off_axis).sqrt() <= EPS_SHARED_CYLINDER_AGREEMENT * scale)
         .then_some(())?;
     generator_paths
@@ -214,8 +219,8 @@ fn shared_cylinder_generator_line(
 /// Whether a mapped face path yields `start` and `end` in exactly one order.
 fn path_maps_onto_once(
     path: [[f64; 3]; 2],
-    start: cadmpeg_ir::features::geometry::FinitePoint3,
-    end: cadmpeg_ir::features::geometry::FinitePoint3,
+    start: cadmpeg_ir::units::FinitePoint3,
+    end: cadmpeg_ir::units::FinitePoint3,
 ) -> bool {
     let [Some(first_point), Some(second_point)] = path.map(finite_model_point) else {
         return false;
@@ -331,7 +336,10 @@ enum SharedCarrier {
 
 /// Whether two placed plane equations describe one plane.
 fn one_plane([first, second]: [PlaneEquation; 2]) -> bool {
-    let normal_cross = crate::vecmath::cross(first.normal, second.normal);
+    let normal_cross = <[f64; 3]>::from(
+        cadmpeg_ir::math::Vector3::from(first.normal)
+            .cross(cadmpeg_ir::math::Vector3::from(second.normal)),
+    );
     if crate::vecmath::dot(normal_cross, normal_cross) > EPS_COPLANAR_NORMAL_CROSS_SQUARED {
         return false;
     }
@@ -419,6 +427,15 @@ fn mapped_planar_face_paths(
     Ok(paths)
 }
 
+/// The identities of the curves of `ir`.
+fn model_curve_ids(ir: &CadIr) -> BTreeSet<CurveId> {
+    ir.geometry
+        .curves
+        .iter()
+        .map(|curve| curve.id.clone())
+        .collect()
+}
+
 pub(in super::super) fn transfer_carrier_intersection_curves(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -429,7 +446,11 @@ pub(in super::super) fn transfer_carrier_intersection_curves(
 ) -> Result<BTreeSet<CurveId>, cadmpeg_core::CodecError> {
     let mut transferred = BTreeSet::new();
     let carriers = placed_carriers(ctx, scan, ir, source_carriers)?;
-    let solved_vertices = solved_topological_vertices(
+    let SolvedTopologicalVertices {
+        points: solved_vertices,
+        endpoint_evidence,
+        ..
+    } = solve_topological_vertices(
         ctx,
         scan,
         ir,
@@ -437,7 +458,6 @@ pub(in super::super) fn transfer_carrier_intersection_curves(
         nurbs_endpoint_witnesses,
         source_carriers,
     )?;
-    let endpoint_evidence = pcurve_edge_endpoint_evidence(ctx, scan, ir, source_carriers)?;
     let edge_vertices =
         crate::topology::edge_vertex_pairs(&scan.topology.half_edge_vertex_incidence);
     let mut shared_carrier_lines = std::collections::BTreeMap::new();
@@ -497,6 +517,7 @@ pub(in super::super) fn transfer_carrier_intersection_curves(
             }
         }
     }
+    let mut curve_ids = model_curve_ids(ir);
     for row in crate::identity::uniquely_identified_rows(&scan.curves.topology_rows, |row| row.id) {
         let [Some(first_face), Some(second_face)] = row.faces else {
             continue;
@@ -541,7 +562,7 @@ pub(in super::super) fn transfer_carrier_intersection_curves(
             continue;
         };
         let id = curve_id;
-        if ir.geometry.curves.iter().any(|curve| curve.id == id) {
+        if !curve_ids.insert(id.clone()) {
             continue;
         }
         annotate(
@@ -572,7 +593,6 @@ pub(in super::super) fn transfer_carrier_intersection_curves(
                     })?,
                     instance_path: Vec::new(),
                 }),
-                native_ref: None,
             },
         )?;
         transferred.insert(id);
@@ -666,6 +686,8 @@ pub(in super::super) fn transfer_nurbs_boundary_curves(
         extrusion_plane_section_generator_count: 0,
         shared_extrusion_generator_count: 0,
     };
+    let surface_positions = ModelSurfacePositions::new(&ir.geometry.surfaces);
+    let mut curve_ids = model_curve_ids(ir);
     for row in crate::identity::uniquely_identified_rows(&scan.curves.topology_rows, |row| row.id) {
         let [Some(first_face), Some(second_face)] = row.faces else {
             continue;
@@ -680,14 +702,10 @@ pub(in super::super) fn transfer_nurbs_boundary_curves(
             continue;
         };
         let geometry = |surface_id| {
-            exactly_one(ir.geometry.surfaces.iter().filter(|surface| {
-                crate::identity::matches_numbered_identity(
-                    surface.id.as_str(),
-                    "creo:visibgeom:surface#",
-                    surface_id,
-                )
-            }))
-            .map(|surface| source_carriers.surface_geometry(surface))
+            surface_positions
+                .named("creo:visibgeom:surface#", surface_id)
+                .and_then(NamedSurfaces::unique)
+                .map(|position| source_carriers.surface_geometry(&ir.geometry.surfaces[position]))
         };
         let Some(first_geometry) = geometry(first.id) else {
             continue;
@@ -747,7 +765,7 @@ pub(in super::super) fn transfer_nurbs_boundary_curves(
         };
         let id =
             crate::identity::compose_checked::<CurveId>(&crate::identity::VISIBGEOM_CURVE, row.id)?;
-        if ir.geometry.curves.iter().any(|curve| curve.id == id) {
+        if !curve_ids.insert(id.clone()) {
             continue;
         }
         annotate(
@@ -784,7 +802,6 @@ pub(in super::super) fn transfer_nurbs_boundary_curves(
                     })?,
                     instance_path: Vec::new(),
                 }),
-                native_ref: None,
             },
         )?;
         result
@@ -958,7 +975,6 @@ mod tests {
                     .expect("valid CylinderSurface fixture"),
                 )),
                 source_object: None,
-                native_ref: None,
             }
         }));
         let paths = crate::decode::with_service_context(|ctx| {
@@ -1102,7 +1118,6 @@ mod tests {
                     .expect("valid PlaneSurface fixture"),
                 )),
                 source_object: None,
-                native_ref: None,
             },
             Surface {
                 id: SurfaceId::mint("creo:visibgeom:surface#2".to_string())
@@ -1116,14 +1131,12 @@ mod tests {
                     .expect("valid PlaneSurface fixture"),
                 )),
                 source_object: None,
-                native_ref: None,
             },
             Surface {
                 id: SurfaceId::mint("creo:visibgeom:surface#3".to_string())
                     .expect("identity grammar"),
                 geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
                 source_object: None,
-                native_ref: None,
             },
         ]);
 
@@ -1223,7 +1236,6 @@ mod tests {
                 .expect("valid test surface"),
             )),
             source_object: None,
-            native_ref: None,
         };
         let plane = Surface {
             id: SurfaceId::mint("creo:visibgeom:surface#2".to_string()).expect("identity grammar"),
@@ -1236,7 +1248,6 @@ mod tests {
                 .expect("valid PlaneSurface fixture"),
             )),
             source_object: None,
-            native_ref: None,
         };
         let mut ir = CadIr::empty();
         ir.geometry.surfaces.push(extrusion.clone());

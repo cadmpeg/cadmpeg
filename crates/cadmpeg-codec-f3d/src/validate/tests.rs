@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native-validation unit tests for Fusion Design records.
-#![allow(clippy::unwrap_used)]
 #![allow(
     clippy::cloned_ref_to_slice_refs,
     clippy::default_trait_access,
@@ -21,9 +20,9 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use crate::records::{
     feature::scope::DesignScopePayload, topology::extrude_selection::DesignOperandRole,
 };
-use crate::test_support::native_test::f3d_native_mut;
-use crate::test_support::smbh_geometry_test::synthetic_geometry_smbh;
-use crate::test_support::zip_test::f3d_with_smbh_and_protein;
+use crate::test_support::native_fixture::f3d_native_mut;
+use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
+use crate::test_support::zip_fixture::f3d_with_smbh_and_protein;
 use crate::F3dCodec;
 
 mod act_document_root;
@@ -604,7 +603,7 @@ fn validation_scopes_direct_body_operand_ordinals_by_owning_scope() {
         {
             slot.operation = (!hole_scope).then_some(DesignCombineOperation {
                 form: DesignCombineForm::Standard,
-                operation: cadmpeg_ir::features::operation_settings::BooleanKind::Join,
+                operation: crate::records::feature::combine::BooleanKind::Join,
                 operation_offset: 0,
                 keep_tools: false,
                 keep_tools_offset: 0,
@@ -942,6 +941,7 @@ fn validation_checks_generic_sweep_group_carriers() {
                 values: crate::test_support::reals([0.0; 6]).to_vec(),
                 record_indexes: vec![11, 12, 13, 14, 15, 16],
                 value_offsets: vec![0; 6],
+                orientation: None,
             },
         ));
         scope

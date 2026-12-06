@@ -7,10 +7,12 @@ use cadmpeg_ir::design::construction::{
     kinds, Construction, ConstructionInput, FrameValue, InputReference, InputRole, Relation,
     Subject,
 };
-use cadmpeg_ir::design::container::Container;
+use cadmpeg_ir::design::container::{Container, UnorderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
 use cadmpeg_ir::design::ops::sketch::{
     Contact, DefiningRole, EntityDefinition, EntityRole, Operand, Planar, PlanarCurve, Sketch,
@@ -22,11 +24,9 @@ use cadmpeg_ir::design::selection::{
     Anchor, Members, PickTarget, Picked, Picks, PrincipalEntity, Selection,
 };
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
-use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId, SketchId};
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
 
 use super::roster::segment;
@@ -54,6 +54,7 @@ pub(super) fn constraint_id(sketch: &str, name: &str) -> SketchConstraintId {
 
 pub(super) fn feature(name: &str, operation: FeatureOperation) -> Feature {
     Feature {
+        unstated: None,
         id: feature_id(name),
         name: None,
         suppressed: None,
@@ -475,12 +476,18 @@ fn scoped_sketches() -> (CadIr, Vec<(&'static str, FrameValue)>) {
 /// The model-space position of every decoded sketch point and line end.
 pub(super) fn decoded_points(decoded: &CadIr) -> Vec<[f64; 3]> {
     let mut points = Vec::new();
-    for sketch in &decoded.model.sketches {
-        let (origin, normal, u) = sketch.resolved_placement().expect("a decoded frame");
-        let (origin, normal, u) = (origin.get(), normal.get(), u.get());
-        let v = normal.cross(u);
+    for sketch in &decoded.design.sketches {
+        let SketchPlane::Placed(frame) = &sketch.plane else {
+            continue;
+        };
+        let frame = frame.resolved.as_ref().expect("a decoded frame");
+        let (origin, u, v) = (
+            frame.origin.get(),
+            Vector3::from(frame.x_axis),
+            Vector3::from(frame.y_axis),
+        );
         for entity in decoded
-            .model
+            .design
             .sketch_entities
             .iter()
             .filter(|entity| entity.sketch == sketch.id)
@@ -493,11 +500,17 @@ pub(super) fn decoded_points(decoded: &CadIr) -> Vec<[f64; 3]> {
                     origin.z + p.u * u.z + p.v * v.z,
                 ]
             };
-            match entity.geometry.definition() {
-                cadmpeg_ir::sketches::SketchGeometryDefinition::Point { position } => {
-                    points.push(at(position));
-                }
-                cadmpeg_ir::sketches::SketchGeometryDefinition::Line { start, end } => {
+            let (EntityDefinition::Free(curve)
+            | EntityDefinition::Defined {
+                solved: Some(curve),
+                ..
+            }) = &entity.definition
+            else {
+                continue;
+            };
+            match curve {
+                PlanarCurve::Point(position) => points.push(at(position)),
+                PlanarCurve::Line { start, end } => {
                     points.push(at(start));
                     points.push(at(end));
                 }
@@ -512,15 +525,140 @@ pub(super) fn near(a: [f64; 3], b: [f64; 3]) -> bool {
     (0..3).all(|axis| (a[axis] - b[axis]).abs() <= TOLERANCE)
 }
 
+fn make_unordered(ir: &mut CadIr) {
+    for container in &mut ir.design.containers {
+        if let Container::Ordered { id, members, .. } = container {
+            *container = Container::Unordered {
+                name: None,
+                id: id.clone(),
+                kind: UnorderedKind::Group,
+                members: members.iter().cloned().collect(),
+            };
+        }
+    }
+    for scope in &mut ir.design.scopes {
+        scope.current.clear();
+    }
+}
+
+fn timeline_less_sketches() -> CadIr {
+    let (source, _) = scoped_sketches();
+    let (_, mut ir) = write(&source);
+    make_unordered(&mut ir);
+    let wire = serde_json::to_vec(&ir).expect("CADIR serializes");
+    cadmpeg_core::serde_erase::json::from_slice(&wire).expect("CADIR deserializes")
+}
+
+#[test]
+fn sketches_are_written_beside_an_empty_native_namespace() {
+    let (mut ir, _) = scoped_sketches();
+    make_unordered(&mut ir);
+    crate::test_support::native_fixture::add_empty_f3d_native(&mut ir);
+    let (report, decoded) = write(&ir);
+    for sketch in &ir.design.sketches {
+        assert!(!report.losses.iter().any(|loss| {
+            loss.code.local_code() == "arena.omitted" && loss.message.contains(sketch.id.as_str())
+        }));
+    }
+    assert!(decoded.design.sketch_entities.iter().any(|entity| matches!(
+        &entity.definition,
+        EntityDefinition::Free(PlanarCurve::Circle { radius, .. })
+            if (radius.get() - 20.0).abs() < TOLERANCE
+    )));
+}
+
+#[test]
+fn sketches_without_a_body_are_reported_when_unwritten() {
+    let (mut ir, _) = scoped_sketches();
+    make_unordered(&mut ir);
+    ir.geometry = CadIr::empty().geometry;
+    crate::test_support::native_fixture::add_empty_f3d_native(&mut ir);
+    let sketch = ir.design.sketches[0].id.to_string();
+    let (report, _) = write(&ir);
+    assert!(
+        report.losses.iter().any(|loss| {
+            loss.code.local_code() == "arena.omitted" && loss.message.contains(&sketch)
+        }),
+        "{:#?}",
+        report.losses
+    );
+}
+
+#[test]
+fn unwritten_timeline_less_sketches_are_reported() {
+    let ir = timeline_less_sketches();
+    assert!(!ir.design.sketches.is_empty());
+    let (report, decoded) = write(&ir);
+    for sketch in &ir.design.sketches {
+        let written = decoded
+            .design
+            .sketches
+            .iter()
+            .any(|item| item.id == sketch.id);
+        let charged = report.losses.iter().any(|loss| {
+            loss.code.local_code() == "arena.omitted" && loss.message.contains(sketch.id.as_str())
+        });
+        assert_eq!(charged, !written, "{}: {:#?}", sketch.id, report.losses);
+    }
+    for entity in &ir.design.sketch_entities {
+        let written = decoded
+            .design
+            .sketch_entities
+            .iter()
+            .any(|item| item.id == entity.id);
+        let charged = report.losses.iter().any(|loss| {
+            loss.code.local_code() == "arena.omitted" && loss.message.contains(entity.id.as_str())
+        });
+        assert_eq!(charged, !written, "{}: {:#?}", entity.id, report.losses);
+    }
+    for constraint in &ir.design.sketch_constraints {
+        let written = decoded
+            .design
+            .sketch_constraints
+            .iter()
+            .any(|item| item.id == constraint.id);
+        let charged = report.losses.iter().any(|loss| {
+            loss.code.local_code() == "arena.omitted"
+                && loss.message.contains(constraint.id.as_str())
+        });
+        assert_eq!(charged, !written, "{}: {:#?}", constraint.id, report.losses);
+    }
+}
+
+#[test]
+fn edited_timeline_less_sketch_is_reported_as_omitted() {
+    let mut ir = timeline_less_sketches();
+    let circle = ir.design.sketch_entities.iter_mut().find(|entity| {
+        matches!(&entity.definition, EntityDefinition::Free(PlanarCurve::Circle { radius, .. }) if (radius.get() - 20.0).abs() < TOLERANCE)
+    }).expect("decoded circle");
+    if let EntityDefinition::Free(PlanarCurve::Circle { radius, .. }) = &mut circle.definition {
+        *radius = PositiveLength::new(25.0).expect("a radius");
+    }
+    let entity = circle.id.clone();
+    let sketch = circle.sketch.clone();
+    let (report, decoded) = write(&ir);
+    assert!(!decoded.design.sketches.iter().any(|item| item.id == sketch));
+    for id in [sketch.as_str(), entity.as_str()] {
+        assert!(
+            report
+                .losses
+                .iter()
+                .any(|loss| loss.code.local_code() == "arena.omitted" && loss.message.contains(id)),
+            "{id}: {:#?}",
+            report.losses
+        );
+    }
+}
+
 #[test]
 fn sketches_on_origin_planes_decode_back() {
     let (ir, frames) = scoped_sketches();
     let (_, decoded) = write(&ir);
     assert_eq!(
-        decoded.model.sketches.len(),
+        decoded.design.sketches.len(),
         4,
         "{:#?}",
-        decoded.model.sketches
+        decoded.design.sketches
     );
     let points = decoded_points(&decoded);
     for (name, frame) in &frames {
@@ -547,27 +685,29 @@ fn sketches_on_origin_planes_decode_back() {
         }
     }
     let curves = decoded
-        .model
+        .design
         .sketch_entities
         .iter()
-        .map(|entity| entity.geometry.definition())
+        .filter_map(|entity| match &entity.definition {
+            EntityDefinition::Free(curve)
+            | EntityDefinition::Defined {
+                solved: Some(curve),
+                ..
+            } => Some(curve),
+            EntityDefinition::Defined { .. } => None,
+        })
         .collect::<Vec<_>>();
-    assert!(curves.iter().any(|curve| matches!(
-        curve,
-        cadmpeg_ir::sketches::SketchGeometryDefinition::Circle { radius, .. }
-            if (radius.get() - 20.0).abs() <= TOLERANCE
-    )));
-    assert!(curves.iter().any(|curve| matches!(
-        curve,
-        cadmpeg_ir::sketches::SketchGeometryDefinition::Arc { radius, .. }
-            if (radius.get() - 10.0).abs() <= TOLERANCE
-    )));
+    assert!(curves.iter().any(|curve| matches!(curve, PlanarCurve::Circle { radius, .. } if (radius.get() - 20.0).abs() <= TOLERANCE)));
+    assert!(curves.iter().any(|curve| matches!(curve, PlanarCurve::Arc { radius, .. } if (radius.get() - 10.0).abs() <= TOLERANCE)));
     let top = decoded
-        .model
+        .design
         .sketches
         .iter()
-        .filter_map(cadmpeg_ir::sketches::Sketch::resolved_placement)
-        .filter(|(_, normal, _)| (normal.get().y - 1.0).abs() <= TOLERANCE)
+        .filter_map(|sketch| match &sketch.plane {
+            SketchPlane::Placed(frame) => frame.resolved.as_ref(),
+            SketchPlane::Block => None,
+        })
+        .filter(|frame| (Vector3::from(frame.z_axis).y - 1.0).abs() <= TOLERANCE)
         .count();
     assert_eq!(
         top, 2,
@@ -579,20 +719,7 @@ fn sketches_on_origin_planes_decode_back() {
 fn sketch_items_precede_the_base_feature() {
     let (ir, _) = scoped_sketches();
     let (_, decoded, bytes) = write_bytes(&ir);
-    let mut features = decoded.model.features.iter().collect::<Vec<_>>();
-    features.sort_by_key(|feature| feature.ordinal);
-    let kinds = features
-        .iter()
-        .filter_map(|feature| match feature.evaluation.definition() {
-            cadmpeg_ir::features::FeatureDefinition::Operation(
-                cadmpeg_ir::features::FeatureOperation::Sketch { .. },
-            ) => Some("sketch"),
-            cadmpeg_ir::features::FeatureDefinition::Operation(
-                cadmpeg_ir::features::FeatureOperation::BaseFeature { .. },
-            ) => Some("base"),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
+    let kinds = super::extrude::kinds(&decoded);
     assert_eq!(kinds, ["sketch", "sketch", "sketch", "sketch", "base"]);
     let (_, _, cube) = write_bytes(&scoped_cube());
     let (written, roster) = (
@@ -621,10 +748,10 @@ fn sketch_relations_decode_by_kind() {
     let (ir, _) = scoped_sketches();
     let (report, decoded) = write(&ir);
     let kinds = decoded
-        .model
+        .design
         .sketch_constraints
         .iter()
-        .map(|constraint| format!("{:?}", constraint.definition.kind()))
+        .map(|constraint| format!("{:?}", constraint.relation))
         .collect::<Vec<_>>();
     let count = |prefix: &str| kinds.iter().filter(|kind| kind.starts_with(prefix)).count();
     assert_eq!(count("Horizontal"), 2, "{kinds:?}");
@@ -764,7 +891,7 @@ fn the_id_table_lists_sketches_then_the_base_feature() {
         pairs,
         (300..305).zip(scopes.iter().copied()).collect::<Vec<_>>()
     );
-    let native = crate::test_support::native_test::f3d_native(&decoded);
+    let native = crate::test_support::native_fixture::f3d_native(&decoded);
     assert!(!native.persistent_subentity_tags.is_empty());
     assert!(native
         .persistent_subentity_tags
@@ -795,7 +922,7 @@ fn a_sketch_of_lines_only_is_written_with_its_base_feature() {
     };
     members.insert(0, Member::Feature(id));
     let (report, decoded) = write(&ir);
-    assert_eq!(decoded.model.sketches.len(), 1, "{:#?}", report.losses);
+    assert_eq!(decoded.design.sketches.len(), 1, "{:#?}", report.losses);
     let points = decoded_points(&decoded);
     for at in [world(&front, 0.0, 0.0), world(&front, 3.0, 4.0)] {
         assert!(
@@ -803,11 +930,9 @@ fn a_sketch_of_lines_only_is_written_with_its_base_feature() {
             "{at:?} among {points:?}"
         );
     }
-    assert!(decoded.model.features.iter().any(|feature| matches!(
-        feature.evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::BaseFeature { .. }
-        )
+    assert!(decoded.design.features.iter().any(|feature| matches!(
+        feature.definition.operation,
+        FeatureOperation::Stored { .. }
     )));
 }
 
@@ -975,54 +1100,53 @@ fn oriented(
 /// decoded geometry: a horizontal line has no v extent, a vertical line no
 /// u extent, and a point pair shares its stated coordinate. `None` for
 /// another kind.
-fn orientation_holds(
-    decoded: &CadIr,
-    definition: &cadmpeg_ir::sketches::SketchConstraintDefinitionInput,
-) -> Option<bool> {
-    use cadmpeg_ir::sketches::{
-        SketchConstraintDefinitionInput as Definition, SketchCoordinateAxis,
-        SketchGeometryDefinition as Geometry, SketchLocus,
-    };
-    let geometry = |id: &SketchEntityId| {
-        decoded
-            .model
+fn orientation_holds(decoded: &CadIr, relation: &SketchRelation<Planar>) -> Option<bool> {
+    let curve = |operand: &Operand<Planar>| {
+        let Operand::Entity(id) = operand else {
+            return None;
+        };
+        let entity = decoded
+            .design
             .sketch_entities
             .iter()
-            .find(|entity| entity.id() == id)
-            .map(|entity| entity.geometry.definition().clone())
+            .find(|entity| &entity.id == id)?;
+        match &entity.definition {
+            EntityDefinition::Free(curve)
+            | EntityDefinition::Defined {
+                solved: Some(curve),
+                ..
+            } => Some(curve),
+            EntityDefinition::Defined { .. } => None,
+        }
     };
-    let line = |id: &SketchEntityId| match geometry(id) {
-        Some(Geometry::Line { start, end }) => {
-            let (start, end) = (start.get(), end.get());
-            Some((end.u - start.u, end.v - start.v))
-        }
-        _ => None,
-    };
-    let point = |locus: &SketchLocus| match locus {
-        SketchLocus::Entity(id) => match geometry(id) {
-            Some(Geometry::Point { position }) => Some(position.get()),
-            _ => None,
-        },
-        _ => None,
-    };
-    Some(match definition {
-        Definition::Horizontal { entity } => {
-            line(entity).is_some_and(|(du, dv)| dv.abs() <= TOLERANCE * du.hypot(dv))
-        }
-        Definition::Vertical { entity } => {
-            line(entity).is_some_and(|(du, dv)| du.abs() <= TOLERANCE * du.hypot(dv))
-        }
-        Definition::SameCoordinate { relation } => {
-            match (point(relation.first()), point(relation.second())) {
-                (Some(a), Some(b)) => match relation.axis() {
-                    SketchCoordinateAxis::U => (a.u - b.u).abs() <= TOLERANCE,
-                    SketchCoordinateAxis::V => (a.v - b.v).abs() <= TOLERANCE,
-                },
-                _ => false,
-            }
-        }
+    let (horizontal, a, b) = match relation {
+        SketchRelation::Horizontal { a, b } => (true, a, b),
+        SketchRelation::Vertical { a, b } => (false, a, b),
         _ => return None,
-    })
+    };
+    if let Some(b) = b {
+        let (Some(PlanarCurve::Point(a)), Some(PlanarCurve::Point(b))) = (curve(a), curve(b))
+        else {
+            return Some(false);
+        };
+        let (a, b) = (a.get(), b.get());
+        Some(if horizontal {
+            (a.v - b.v).abs() <= TOLERANCE
+        } else {
+            (a.u - b.u).abs() <= TOLERANCE
+        })
+    } else {
+        let Some(PlanarCurve::Line { start, end }) = curve(a) else {
+            return Some(false);
+        };
+        let (start, end) = (start.get(), end.get());
+        let (du, dv) = (end.u - start.u, end.v - start.v);
+        Some(if horizontal {
+            dv.abs() <= TOLERANCE * du.hypot(dv)
+        } else {
+            du.abs() <= TOLERANCE * du.hypot(dv)
+        })
+    }
 }
 
 #[test]
@@ -1081,14 +1205,14 @@ fn orientation_relations_follow_each_plane_frame() {
         members.insert(at, Member::Feature(id));
     }
     let (report, decoded) = write(&ir);
-    assert_eq!(decoded.model.sketches.len(), 6, "{:#?}", report.losses);
+    assert_eq!(decoded.design.sketches.len(), 6, "{:#?}", report.losses);
     let checked = decoded
-        .model
+        .design
         .sketch_constraints
         .iter()
         .filter_map(|constraint| {
-            orientation_holds(&decoded, constraint.definition.kind())
-                .map(|holds| (holds, constraint.definition.kind()))
+            orientation_holds(&decoded, &constraint.relation)
+                .map(|holds| (holds, &constraint.relation))
         })
         .collect::<Vec<_>>();
     assert_eq!(checked.len(), 20, "{checked:#?}");
@@ -1117,12 +1241,10 @@ fn a_failure_in_the_sketch_records_keeps_the_design() {
     super::super::FAIL_NEXT_SKETCHES.with(|fail| fail.set(true));
     let (ir, _) = scoped_sketches();
     let (report, decoded) = write(&ir);
-    assert!(decoded.model.sketches.is_empty(), "{:#?}", report.losses);
-    assert!(decoded.model.features.iter().any(|feature| matches!(
-        feature.evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::BaseFeature { .. }
-        )
+    assert!(decoded.design.sketches.is_empty(), "{:#?}", report.losses);
+    assert!(decoded.design.features.iter().any(|feature| matches!(
+        feature.definition.operation,
+        FeatureOperation::Stored { .. }
     )));
     assert!(
         !report
@@ -1160,23 +1282,28 @@ fn a_failure_in_the_sketch_records_keeps_the_design() {
 /// The model-space position of the decoded sketch point `id`.
 fn decoded_point(decoded: &CadIr, id: &SketchEntityId) -> Option<[f64; 3]> {
     let entity = decoded
-        .model
+        .design
         .sketch_entities
         .iter()
-        .find(|entity| entity.id() == id)?;
-    let cadmpeg_ir::sketches::SketchGeometryDefinition::Point { position } =
-        entity.geometry.definition()
-    else {
+        .find(|entity| &entity.id == id)?;
+    let EntityDefinition::Free(PlanarCurve::Point(position)) = &entity.definition else {
         return None;
     };
     let sketch = decoded
-        .model
+        .design
         .sketches
         .iter()
         .find(|sketch| sketch.id == entity.sketch)?;
-    let (origin, normal, u) = sketch.resolved_placement()?;
-    let (origin, normal, u, p) = (origin.get(), normal.get(), u.get(), position.get());
-    let v = normal.cross(u);
+    let SketchPlane::Placed(frame) = &sketch.plane else {
+        return None;
+    };
+    let frame = frame.resolved.as_ref()?;
+    let (origin, u, v, p) = (
+        frame.origin.get(),
+        Vector3::from(frame.x_axis),
+        Vector3::from(frame.y_axis),
+        position.get(),
+    );
     Some([
         origin.x + p.u * u.x + p.v * v.x,
         origin.y + p.u * u.y + p.v * v.y,
@@ -1282,12 +1409,12 @@ fn a_tangent_contact_at_the_ends_is_written_as_a_coincidence_or_named() {
     };
     members.insert(0, Member::Feature(id));
     let (report, decoded) = write(&ir);
-    assert_eq!(decoded.model.sketches.len(), 1, "{:#?}", report.losses);
+    assert_eq!(decoded.design.sketches.len(), 1, "{:#?}", report.losses);
     let kinds = decoded
-        .model
+        .design
         .sketch_constraints
         .iter()
-        .map(|constraint| constraint.definition.kind())
+        .map(|constraint| &constraint.relation)
         .collect::<Vec<_>>();
     let tangents = kinds
         .iter()
@@ -1296,15 +1423,12 @@ fn a_tangent_contact_at_the_ends_is_written_as_a_coincidence_or_named() {
     assert_eq!(tangents, 2, "{kinds:#?}");
     let joint = [10.0, 0.0, 0.0];
     let joined = kinds.iter().any(|kind| match kind {
-        cadmpeg_ir::sketches::SketchConstraintDefinitionInput::CoincidentLoci { loci } => {
-            loci.len() == 2
-                && loci.iter().all(|locus| match locus {
-                    cadmpeg_ir::sketches::SketchLocus::Entity(point) => {
-                        decoded_point(&decoded, point).is_some_and(|at| near(at, joint))
-                    }
-                    _ => false,
-                })
-        }
+        SketchRelation::Coincident { a, b } => [a, b].iter().all(|operand| match operand {
+            Operand::Entity(point) => {
+                decoded_point(&decoded, point).is_some_and(|at| near(at, joint))
+            }
+            _ => false,
+        }),
         _ => false,
     });
     assert!(joined, "{kinds:#?}");
@@ -1490,10 +1614,10 @@ fn a_tangent_via_a_shared_endpoint_writes_its_branch_and_branchless_uses_shared_
     assert_eq!(records_of(&types::SKETCH_TANGENCY), 1);
     assert_eq!(records_of(&types::SKETCH_RELATION), shared);
     let decoded_tangents = decoded
-        .model
+        .design
         .sketch_constraints
         .iter()
-        .filter(|constraint| format!("{:?}", constraint.definition.kind()).starts_with("Tangent"))
+        .filter(|constraint| matches!(constraint.relation, SketchRelation::Tangent { .. }))
         .count();
     assert_eq!(decoded_tangents, 2, "{:#?}", report.losses);
 }

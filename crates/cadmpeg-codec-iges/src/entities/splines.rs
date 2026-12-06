@@ -11,7 +11,6 @@ use crate::parameter::ParameterRecord;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::finite_or_refusal;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::{
     nurbs::{KnotVector, NurbsCurve, NurbsSurface, NurbsSurfaceAxis},
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
@@ -20,12 +19,15 @@ use cadmpeg_ir::ids::EdgeId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::{Edge, IncreasingParameterInterval, Point, Vertex};
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
 use std::collections::{BTreeMap, BTreeSet};
 
 const EPS_SPLINE_DEGENERATE: f64 = 1.0e-10;
 
+// resource-cap: MAX_SPLINE_SEGMENTS = 2
 const MAX_SPLINE_SEGMENTS: usize = 100_000;
+// resource-cap: MAX_SPLINE_SURFACE_POLES = 2
 const MAX_SPLINE_SURFACE_POLES: usize = 1_000_000;
 
 fn declared_interval(
@@ -205,13 +207,11 @@ fn add_edge(
             id: start_vertex.clone(),
             point: start_point,
             tolerance: None,
-            native_ref: None,
         },
         Vertex {
             id: end_vertex.clone(),
             point: end_point,
             tolerance: None,
-            native_ref: None,
         },
     ]);
     sequences.record_curve(&curve, entry.sequence);
@@ -228,7 +228,6 @@ fn add_edge(
                 return Ok(None);
             }
         }),
-        native_ref: None,
     });
 
     ctx.charge_entities(1, "iges_geometry_splines")?;
@@ -240,7 +239,6 @@ fn add_edge(
             end_vertex,
         )),
         tolerance: None,
-        native_ref: None,
     });
     Ok(Some(edge))
 }
@@ -1011,7 +1009,6 @@ pub(super) fn project(
             id: crate::ids::surface(&crate::ids::Stem::directory(entry.sequence)),
             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)),
             source_object: Some(source_object(entry)?),
-            native_ref: None,
         });
         if placeholders_truncated {
             super::push_attributed_loss(&mut losses, entry, IgesLossCode::SplineClaimRecovered,

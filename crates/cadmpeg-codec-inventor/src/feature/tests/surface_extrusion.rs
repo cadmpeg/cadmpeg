@@ -13,8 +13,5 @@ fn surface_class_selects_only_the_surface_extrusion_family() {
     assert!(!crate::feature::FeatureFamily::Extrusion
         .class_ids()
         .contains(&class));
-    assert_eq!(
-        crate::feature::native_kind(Some(class)).as_str(),
-        "ExtrudeSurface"
-    );
+    assert_eq!(crate::feature::native_kind(Some(class)), "ExtrudeSurface");
 }

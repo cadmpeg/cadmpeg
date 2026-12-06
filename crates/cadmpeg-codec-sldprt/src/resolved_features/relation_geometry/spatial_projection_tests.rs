@@ -1,41 +1,28 @@
 use super::ownership_tests::relation_lane;
 use super::project_spatial_relation_bindings;
+use crate::design_read::nodes::{Node, Role};
+use crate::design_read::spatial_sketches::SpatialSketch;
 use crate::records::relation_scalars::RelationScalars;
 use crate::records::{FeatureInputOperand, FeatureInputOperandKind};
-use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::selections::DistinctMembers;
-use cadmpeg_ir::features::{
-    Feature, FeatureContent, FeatureDefinition, FeatureId, FeatureOperation,
-};
-use cadmpeg_ir::sketches::{SpatialSketch, SpatialSketchId};
-use std::collections::BTreeMap;
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::SpatialSketchId;
 
 fn project_with_policy() {
     let sketch = SpatialSketch {
         id: SpatialSketchId::mint("synthetic:test:id#spatial-sketch").unwrap(),
         name: None,
         configuration: None,
-        visible: None,
-        profiles: Vec::new(),
         native_ref: Some("lane".into()),
     };
-    let feature = Feature {
-        product_definition: None,
+    let feature = Node {
         id: FeatureId::mint("synthetic:test:id#feature").unwrap(),
-        ordinal: 0,
         name: None,
-        suppressed: Some(false),
-        dependencies: DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: FeatureContent::default(),
-        evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-            FeatureOperation::SpatialSketch {
-                sketch: Some(sketch.id.clone()),
-            },
-        )),
-        native_ref: Some("feature".into()),
+        suppressed: false,
+        native_ref: "feature".into(),
+        role: Role::SpatialSketch(Some(sketch.id.clone())),
+        component: None,
+        references: Vec::new(),
+        repeats: None,
     };
     let mut lane = relation_lane();
     lane.relation_instances[0].scalars =

@@ -5,6 +5,11 @@ use super::{
     compact_radial_circle_index, dimensioned_relation_carrier,
     project_relation_point_dimensioned_circles, radial_dimension_radius, DimensionedCurveNative,
 };
+use crate::design_read::nodes::{Node, Role};
+use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
+use crate::design_read::sketches::{
+    Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition, SketchPlacement,
+};
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::{
     FeatureInputClass, FeatureInputLane, FeatureInputOperand, FeatureInputOperandKind,
@@ -12,14 +17,10 @@ use crate::records::{
     SketchInputEntity, SketchInputKind, SketchInputLink, SketchRelationKind,
 };
 use cadmpeg_core::decode::u64_from_index;
-use cadmpeg_ir::features::parameters::{DesignParameter, DimensionDisplay, ParameterValue};
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation, ParameterId};
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::{
-    Sketch, SketchEntity, SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchId,
-    SketchPlacement,
-};
 use std::collections::{BTreeMap, HashMap};
 
 #[test]
@@ -1314,14 +1315,13 @@ fn transformed_dimensioned_arc_swaps_endpoint_identity_with_minor_geometry() {
         id: SketchId::mint("synthetic:test:id#sketch").unwrap(),
         name: None,
         configuration: None,
-        visible: None,
         placement: SketchPlacement::try_resolved(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        profiles: crate::design_read::sketches::SketchProfiles::default(),
         native_ref: None,
     };
     let transform = super::super::transforms::sketch_frame_marker_transform(&sketch, EPS_FRAME)
@@ -1507,8 +1507,7 @@ fn native_radial_role_propagates_omitted_circle_construction_state() {
 
 #[test]
 fn radial_dimensions_normalize_radius_and_diameter_displays() {
-    let parameter = |display, value| DesignParameter {
-        product_definition: None,
+    let parameter = |display, value| Parameter {
         id: ParameterId::mint("synthetic:test:id#radial").expect("identity grammar"),
         owner: Some(FeatureId::mint("synthetic:test:id#sketch").expect("identity grammar")),
         ordinal: 0,
@@ -1516,7 +1515,7 @@ fn radial_dimensions_normalize_radius_and_diameter_displays() {
         expression: String::new(),
         display,
         value: Some(ParameterValue::Length(Length::new(value).unwrap())),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: None,
@@ -1592,26 +1591,17 @@ fn point_dimension_projects_only_from_one_same_sketch_center_witness() {
             constructed_marker
         }],
     };
-    let feature = Feature {
-        product_definition: None,
+    let feature = Node {
         id: feature_id.clone(),
-        ordinal: 0,
         name: None,
-        suppressed: None,
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch_id.clone())),
-            }),
-        ),
-        native_ref: Some(feature_ref.into()),
+        suppressed: false,
+        native_ref: feature_ref.into(),
+        role: Role::Sketch(Some(sketch_id.clone())),
+        component: None,
+        references: Vec::new(),
+        repeats: None,
     };
-    let parameter = DesignParameter {
-        product_definition: None,
+    let parameter = Parameter {
         id: ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"),
         owner: Some(feature_id),
         ordinal: 0,
@@ -1619,7 +1609,7 @@ fn point_dimension_projects_only_from_one_same_sketch_center_witness() {
         expression: "<MOD-DIAM>4".into(),
         display: Some(DimensionDisplay::Diameter),
         value: Some(ParameterValue::Length(Length::new(4.0).unwrap())),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: Some("scalar".into()),

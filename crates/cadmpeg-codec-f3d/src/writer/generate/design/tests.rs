@@ -19,6 +19,7 @@ use cadmpeg_ir::design::expr::{
 };
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::{ArrangementId, ContainerId, EvaluationId};
+use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue, Tolerance,
@@ -28,7 +29,6 @@ use cadmpeg_ir::design::scope::{DesignScope, OccurrenceDesign};
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::pmi::{FitZone, LimitsAndFits};
 use cadmpeg_ir::report::export::ExportReport;
@@ -37,7 +37,7 @@ use cadmpeg_ir::scalar::NonNegativeReal;
 use cadmpeg_ir::transform::Transform;
 
 use crate::loss::F3dLossCode;
-use crate::test_support::native_test::{add_empty_f3d_native, f3d_native, f3d_native_mut};
+use crate::test_support::native_fixture::{f3d_native, f3d_native_mut};
 use crate::F3dCodec;
 
 const SKETCH: &str = "test:design:feature#sketch";
@@ -85,7 +85,7 @@ fn parameter(
         owner: None,
         position: None,
         name: NonBlankString::new(name.to_owned()),
-        kind: ValueKind::Quantity(Quantity::LENGTH),
+        kind: Some(ValueKind::Quantity(Quantity::LENGTH)),
         unit: None,
         definition,
         value: value.map(|value| ParameterValue::Number(crate::test_support::real(value))),
@@ -105,11 +105,12 @@ fn root() -> ProductDefinitionId {
 
 fn feature(id: &str, family: OperationFamily) -> Feature {
     Feature {
+        unstated: None,
         id: FeatureId::mint(id).expect("identity grammar"),
         name: None,
         suppressed: None,
         definition: FeatureDefinition {
-            operation: FeatureOperation::Unresolved { family },
+            operation: FeatureOperation::unresolved(family),
             assembly: None,
             refine: None,
             fuzzy_tolerance: None,
@@ -134,6 +135,7 @@ fn scoped_cube() -> CadIr {
         feature(EXTRUDE, OperationFamily::Extrude),
     ]);
     ir.design.containers.push(Container::Ordered {
+        name: None,
         id: timeline.clone(),
         kind: OrderedKind::Timeline,
         members: vec![Member::Feature(sketch), Member::Feature(extrude.clone())],
@@ -155,6 +157,7 @@ fn scoped_cube() -> CadIr {
             native_ref: None,
         }],
         unproduced: BTreeSet::default(),
+        unstated: None,
     });
     let mut owned = parameter(
         "d1",
@@ -186,6 +189,7 @@ fn scoped_cube() -> CadIr {
             ParameterDefinition::Expression(Expression::Source {
                 dialect: ExpressionDialect::SolidWorks,
                 tokens: vec![ExpressionToken::Text("5".into())],
+                unplaced: Vec::new(),
             }),
             Some(5.0),
         ),
@@ -272,23 +276,22 @@ fn loss<'a>(report: &'a ExportReport, code: &str) -> Vec<&'a str> {
 /// The decoded parameter named `name`: its expression and its length in
 /// millimetres.
 fn decoded(ir: &CadIr, name: &str) -> Option<(String, f64)> {
-    let parameter = ir
-        .model
-        .parameters
+    let native = f3d_native(ir);
+    let parameter = native
+        .design_parameters
         .iter()
-        .find(|parameter| parameter.name == name)?;
-    let Some(cadmpeg_ir::features::parameters::ParameterValue::Length(length)) = &parameter.value
-    else {
-        return None;
-    };
-    Some((parameter.expression.clone(), length.get()))
+        .find(|parameter| parameter.name() == name)?;
+    Some((
+        parameter.expression().to_owned(),
+        parameter.evaluated_value().get() * 10.0,
+    ))
 }
 
 fn assert_length(ir: &CadIr, name: &str, expression: &str, millimetres: f64) {
     let (text, value) = decoded(ir, name).unwrap_or_else(|| {
         panic!(
             "{name} decodes as a length parameter: {:#?}",
-            ir.model.parameters
+            ir.design.parameters
         )
     });
     assert_eq!(text, expression, "{name}");
@@ -302,9 +305,16 @@ fn user_parameters_are_written_and_decode_by_name_and_value() {
     assert_length(&ir, "Half", "(Width / 2)", 30.0);
     assert_length(&ir, "Wall", "5 mm", 5.0);
     assert!(ir
-        .model
+        .design
         .parameters
         .iter()
+        .filter(|parameter| matches!(
+            parameter
+                .name
+                .as_ref()
+                .map(cadmpeg_core::text::NonBlankString::as_str),
+            Some("Width" | "Half" | "Wall")
+        ))
         .all(|parameter| parameter.owner.is_none()));
     assert_eq!(ir.geometry.bodies.len(), 1);
 }
@@ -343,6 +353,50 @@ fn every_feature_not_written_is_charged_evaluation_missing() {
         &F3dLossCode::WriterParameterOmitted.kind().to_string()
     )
     .is_empty());
+}
+
+/// A rigid group of the timeline is charged by name with the reason the
+/// writer leaves it out.
+#[test]
+fn a_rigid_group_is_charged_evaluation_missing_as_no_joint_written() {
+    const GROUP: &str = "test:design:feature#group";
+    let mut ir = scoped_cube();
+    let path = |name: &str| {
+        OccurrencePath(vec![PathStep {
+            occurrence: StepRef::Occurrence(
+                OccurrenceId::mint(format!("test:model:occurrence#{name}"))
+                    .expect("identity grammar"),
+            ),
+            configuration: None,
+        }])
+    };
+    let mut group = feature(GROUP, OperationFamily::Joint);
+    group.definition.operation =
+        FeatureOperation::RigidGroup(Box::new(cadmpeg_ir::design::ops::assembly::RigidGroup {
+            members: [path("a"), path("b")].into(),
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+        }));
+    ir.design.features.push(group);
+    let Container::Ordered { members, .. } = &mut ir.design.containers[0] else {
+        panic!("the timeline")
+    };
+    members.push(Member::Feature(
+        FeatureId::mint(GROUP).expect("identity grammar"),
+    ));
+    let saved =
+        CadIr::from_json(&ir.to_canonical_json().expect("CADIR JSON")).expect("read CADIR JSON");
+    let (report, _, bytes) = write_bytes(&ir);
+    let (saved_report, _, saved_bytes) = write_bytes(&saved);
+    assert!(bytes == saved_bytes, "direct and CADIR JSON output differ");
+    assert_eq!(report.losses, saved_report.losses);
+    let missing = loss(&report, "export/evaluation.missing");
+    assert!(
+        missing.iter().any(|message| message.contains(GROUP)
+            && message.contains("the writer writes no joint or rigid group")),
+        "{:#?}",
+        report.losses
+    );
 }
 
 #[test]
@@ -397,6 +451,7 @@ fn a_parameter_with_no_cache_and_no_expressible_expression_is_not_written() {
         ParameterDefinition::Expression(Expression::Source {
             dialect: ExpressionDialect::SolidWorks,
             tokens: vec![ExpressionToken::Text("\"D1@Sketch1\" * 2".into())],
+            unplaced: Vec::new(),
         }),
         None,
     ));
@@ -409,10 +464,33 @@ fn a_parameter_with_no_cache_and_no_expressible_expression_is_not_written() {
 }
 
 #[test]
+fn a_source_text_with_an_unplaced_reference_is_written_as_its_value() {
+    let mut ir = scoped_cube();
+    ir.design.parameters.push(parameter(
+        "double",
+        "Double",
+        ParameterDefinition::Expression(Expression::Source {
+            dialect: ExpressionDialect::Fusion,
+            tokens: vec![ExpressionToken::Text("Breadth * 2".into())],
+            unplaced: vec![ParameterRef {
+                target: RefTarget::Parameter(parameter_id("width")),
+                through: None,
+            }],
+        }),
+        Some(120.0),
+    ));
+    let (report, decoded_ir) = write(&ir);
+    assert_length(&decoded_ir, "Double", "120 mm", 120.0);
+    assert!(loss(&report, "export/parameter.flattened")
+        .iter()
+        .any(|message| message.contains(parameter_id("double").as_str())));
+}
+
+#[test]
 fn a_value_with_no_finite_literal_in_its_unit_is_written_in_its_canonical_unit() {
     let mut ir = scoped_cube();
     let mut spin = parameter("spin", "Spin", ParameterDefinition::Unset, Some(1.0e307));
-    spin.kind = ValueKind::Quantity(Quantity::ANGLE);
+    spin.kind = Some(ValueKind::Quantity(Quantity::ANGLE));
     let huge = parameter(
         "huge",
         "Huge",
@@ -445,18 +523,17 @@ fn a_value_with_no_finite_literal_in_its_unit_is_written_in_its_canonical_unit()
     );
     ir.design.parameters.extend([spin, huge, back, twice]);
     let (report, decoded_ir) = write(&ir);
-    let spin = decoded_ir
-        .model
-        .parameters
+    let native = f3d_native(&decoded_ir);
+    let spin = native
+        .design_parameters
         .iter()
-        .find(|parameter| parameter.name == "Spin")
+        .find(|parameter| parameter.name() == "Spin")
         .expect("Spin is written");
-    assert!(spin.expression.ends_with(" rad"), "{}", spin.expression);
-    assert!(decoded_ir
-        .model
-        .parameters
+    assert!(spin.expression().ends_with(" rad"), "{}", spin.expression());
+    assert!(native
+        .design_parameters
         .iter()
-        .all(|parameter| parameter.name != "Huge" && parameter.name != "Back"));
+        .all(|parameter| parameter.name() != "Huge" && parameter.name() != "Back"));
     assert_length(&decoded_ir, "Twice", "5 mm", 5.0);
     assert!(
         loss(&report, "export/parameter.flattened")
@@ -507,35 +584,63 @@ fn a_reference_cycle_is_written_as_a_cached_value_where_it_is_broken() {
 }
 
 #[test]
-fn a_fit_and_a_general_tolerance_are_written_as_no_tolerance() {
+fn unwritten_parameter_tolerances_are_reported() {
+    use cadmpeg_ir::design::parameter::{Deviations, LimitSide};
+    use cadmpeg_ir::scalar::FiniteReal;
     let mut ir = scoped_cube();
-    ir.design.parameters.extend([
-        DesignParameter {
-            tolerance: Some(Tolerance::Fit {
-                fit: LimitsAndFits {
-                    form_variance: "H".into(),
-                    zone: FitZone::Hole,
-                    grade: "7".into(),
-                    source: None,
-                },
-                mate: None,
-                deviations: None,
+    for (id, tolerance) in [
+        (
+            "deviations",
+            Tolerance::Deviations(Deviations {
+                lower: FiniteReal::new(-0.1).unwrap(),
+                upper: FiniteReal::new(0.2).unwrap(),
             }),
-            ..parameter("bore", "Bore", neutral(number(8.0, None)), Some(8.0))
-        },
-        DesignParameter {
-            tolerance: Some(Tolerance::General),
-            ..parameter("depth", "Depth", neutral(number(5.0, None)), Some(5.0))
-        },
-    ]);
+        ),
+        ("basic", Tolerance::Basic),
+        ("limit", Tolerance::SingleLimit(LimitSide::Minimum)),
+    ] {
+        ir.design.parameters.push(DesignParameter {
+            tolerance: Some(tolerance),
+            ..parameter(id, id, neutral(number(8.0, None)), Some(8.0))
+        });
+    }
+    ir.design.parameters.push(DesignParameter {
+        tolerance: Some(Tolerance::Basic),
+        ..parameter("unwritten", "Unwritten", ParameterDefinition::Driven, None)
+    });
+    let (report, _) = write(&ir);
+    let tolerance = loss(
+        &report,
+        &F3dLossCode::WriterParameterToleranceOmitted
+            .kind()
+            .to_string(),
+    )
+    .join(" ");
+    for id in ["deviations", "basic", "limit", "unwritten"] {
+        assert!(tolerance.contains(parameter_id(id).as_str()));
+    }
+}
+
+#[test]
+fn a_fit_is_written_as_no_tolerance() {
+    let mut ir = scoped_cube();
+    ir.design.parameters.extend([DesignParameter {
+        tolerance: Some(Tolerance::Fit {
+            fit: LimitsAndFits {
+                form_variance: cadmpeg_core::text::NonBlankString::new("H").unwrap(),
+                zone: FitZone::Hole,
+                grade: cadmpeg_core::text::NonBlankString::new("7").unwrap(),
+                source: None,
+            },
+            mate: None,
+            deviations: None,
+        }),
+        ..parameter("bore", "Bore", neutral(number(8.0, None)), Some(8.0))
+    }]);
     let (report, _) = write(&ir);
     let dropped_fits = loss(&report, "export/fit.dropped");
     assert_eq!(dropped_fits.len(), 1);
     assert!(dropped_fits[0].contains(parameter_id("bore").as_str()));
-    assert!(!dropped_fits[0].contains(parameter_id("depth").as_str()));
-    let dropped_general = loss(&report, "export/general_tolerance.dropped");
-    assert_eq!(dropped_general.len(), 1);
-    assert!(dropped_general[0].contains(root().as_str()));
     let severities = report
         .losses
         .iter()
@@ -566,7 +671,6 @@ fn a_failure_of_the_design_module_drops_the_design_not_the_body() {
     super::FAIL_NEXT_PLAN.with(|fail| fail.set(1));
     let (report, ir) = write(&scoped_cube());
     assert_eq!(ir.geometry.bodies.len(), 1);
-    assert!(ir.model.parameters.is_empty());
     assert!(loss(&report, "export/evaluation.missing")
         .iter()
         .any(
@@ -577,6 +681,115 @@ fn a_failure_of_the_design_module_drops_the_design_not_the_body() {
         loss.code.to_string() == F3dLossCode::WriterParameterOmitted.kind().to_string()
             && loss.message.contains(parameter_id("width").as_str())
     }));
+}
+
+#[test]
+fn sidecarless_parameter_edit_wins_without_a_timeline() {
+    let (_, mut ir) = write(&scoped_cube());
+    for scope in &mut ir.design.scopes {
+        scope.roots.clear();
+        scope.current.clear();
+    }
+    ir.design.containers.clear();
+    let wire = serde_json::to_vec(&ir).expect("CADIR serializes");
+    let saved: CadIr =
+        cadmpeg_core::serde_erase::json::from_slice(&wire).expect("CADIR deserializes");
+    let mut results = Vec::new();
+    for mut target in [ir, saved] {
+        target.design.parameters.retain(|parameter| {
+            parameter
+                .name
+                .as_ref()
+                .is_none_or(|name| name.as_str() != "Half")
+        });
+        let width = target
+            .design
+            .parameters
+            .iter_mut()
+            .find(|parameter| {
+                parameter
+                    .name
+                    .as_ref()
+                    .is_some_and(|name| name.as_str() == "Width")
+            })
+            .expect("decoded width");
+        width.definition = neutral(number(70.0, Some(UnitSymbol::Mm)));
+        width.value = Some(ParameterValue::Number(crate::test_support::real(70.0)));
+        let (report, decoded_ir, bytes) = write_bytes(&target);
+        assert_length(&decoded_ir, "Width", "70 mm", 70.0);
+        assert_length(&decoded_ir, "Half", "(Width / 2)", 30.0);
+        results.push((bytes, report.losses));
+    }
+    assert!(
+        results[0].0 == results[1].0,
+        "direct and CADIR JSON output differ"
+    );
+    assert_eq!(results[0].1, results[1].1);
+}
+
+#[test]
+fn a_native_record_takes_the_design_comment_and_keeps_its_record() {
+    let (_, mut ir) = write(&scoped_cube());
+    for scope in &mut ir.design.scopes {
+        scope.roots.clear();
+        scope.current.clear();
+    }
+    ir.design.containers.clear();
+    let stored = f3d_native(&ir)
+        .design_parameters
+        .iter()
+        .find(|parameter| parameter.name() == "Width")
+        .expect("stored width")
+        .record_index;
+    let width = ir
+        .design
+        .parameters
+        .iter_mut()
+        .find(|parameter| {
+            parameter
+                .name
+                .as_ref()
+                .is_some_and(|name| name.as_str() == "Width")
+        })
+        .expect("decoded width");
+    let width_id = width.id.clone();
+    width.comment = Some("overall width".into());
+    width.display = Some(cadmpeg_ir::design::parameter::DimensionDisplay::Radius);
+    width.definition = neutral(number(70.0, Some(UnitSymbol::Mm)));
+    width.value = Some(ParameterValue::Number(crate::test_support::real(70.0)));
+    let wire = serde_json::to_vec(&ir).expect("CADIR serializes");
+    let saved: CadIr =
+        cadmpeg_core::serde_erase::json::from_slice(&wire).expect("CADIR deserializes");
+    let mut results = Vec::new();
+    for target in [ir, saved] {
+        let (report, decoded_ir, bytes) = write_bytes(&target);
+        assert_length(&decoded_ir, "Width", "70 mm", 70.0);
+        assert_length(&decoded_ir, "Half", "(Width / 2)", 30.0);
+        let native = f3d_native(&decoded_ir);
+        let width = native
+            .design_parameters
+            .iter()
+            .find(|parameter| parameter.name() == "Width")
+            .expect("written width");
+        assert_eq!(width.record_index, stored);
+        assert_eq!(width.comment(), Some("overall width"));
+        let losses = report
+            .losses
+            .iter()
+            .map(|loss| loss.message.clone())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            losses.contains(width_id.as_str()) && losses.contains("Radius"),
+            "{losses}"
+        );
+        results.push((bytes, report.losses));
+    }
+    assert!(
+        results[0].0 == results[1].0,
+        "direct and CADIR JSON output differ"
+    );
+    assert_eq!(results[0].1, results[1].1);
 }
 
 #[test]
@@ -626,7 +839,7 @@ fn edited_design_parameters_replace_the_native_records() {
     );
     let (report, decoded_ir) = write(&ir);
     assert_length(&decoded_ir, "Width", "70 mm", 70.0);
-    assert_eq!(decoded_ir.model.parameters.len(), 1);
+    assert_eq!(f3d_native(&decoded_ir).design_parameters.len(), 1);
     assert!(
         !report
             .losses
@@ -635,49 +848,6 @@ fn edited_design_parameters_replace_the_native_records() {
         "{:#?}",
         report.losses
     );
-}
-
-#[test]
-fn planned_parameters_with_no_native_design_record_are_written_and_listed() {
-    let mut ir = scoped_cube();
-    add_empty_f3d_native(&mut ir);
-    ir.model
-        .parameters
-        .push(cadmpeg_ir::features::parameters::DesignParameter {
-            product_definition: None,
-            id: parameter_id("legacy"),
-            owner: None,
-            ordinal: 0,
-            name: "Legacy".into(),
-            expression: "1 mm".into(),
-            display: None,
-            value: None,
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-            properties: BTreeMap::new(),
-            pmi: None,
-            native_ref: None,
-        });
-    let (report, decoded_ir) = write(&ir);
-    assert_length(&decoded_ir, "Width", "60 mm", 60.0);
-    let native = f3d_native(&decoded_ir);
-    let listed = native
-        .design_types
-        .iter()
-        .find(|row| row.type_guid.as_str() == super::types::PARAMETER.guid)
-        .expect("parameter type row")
-        .entities
-        .values()
-        .copied()
-        .collect::<BTreeSet<_>>();
-    assert!(!native.design_parameters.is_empty());
-    for parameter in &native.design_parameters {
-        assert!(
-            listed.contains(&u64::from(parameter.record_index)),
-            "{}: {:#?}",
-            parameter.name(),
-            report.losses
-        );
-    }
 }
 
 /// The Design stream of a written archive, and the frame of the one record
@@ -762,27 +932,18 @@ fn u64_at(bytes: &[u8], at: usize) -> u64 {
 fn the_cube_is_one_base_feature_item_of_the_timeline() {
     let (report, ir) = write(&scoped_cube());
     let base_features = ir
-        .model
+        .design
         .features
         .iter()
-        .filter_map(|feature| match feature.evaluation.definition() {
-            cadmpeg_ir::features::FeatureDefinition::Operation(
-                cadmpeg_ir::features::FeatureOperation::BaseFeature { bodies },
-            ) => Some(bodies),
+        .filter_map(|feature| match &feature.definition.operation {
+            FeatureOperation::Stored { bodies, .. } => Some(bodies),
             _ => None,
         })
         .collect::<Vec<_>>();
-    let [bodies] = base_features.as_slice() else {
-        panic!("one Base Feature: {:#?}", ir.model.features);
+    let [Some(bodies)] = base_features.as_slice() else {
+        panic!("one Base Feature: {:#?}", ir.design.features)
     };
-    let resolved = match bodies {
-        cadmpeg_ir::features::selections::BodySelection::Bodies(bodies)
-        | cadmpeg_ir::features::selections::BodySelection::Resolved { bodies, .. } => {
-            bodies.as_slice()
-        }
-        other => panic!("the Base Feature resolves its body: {other:?}"),
-    };
-    assert_eq!(resolved, [ir.geometry.bodies[0].id.clone()]);
+    assert_eq!(bodies.as_slice(), [ir.geometry.bodies[0].id.clone()]);
     let native = f3d_native(&ir);
     let [timeline] = native.design_feature_timelines.as_slice() else {
         panic!("one timeline");
@@ -916,7 +1077,7 @@ fn the_parameter_tails_name_the_parameter_collection() {
     assert_eq!(u32_at(frame, 30), written);
     assert_eq!(
         usize::try_from(written).expect("count"),
-        ir.model.parameters.len()
+        f3d_native(&ir).design_parameters.len()
     );
     assert_eq!(
         frame.len(),
@@ -1065,6 +1226,7 @@ fn place_part_scope(ir: &mut CadIr) -> (ProductDefinitionId, ContainerId) {
         .features
         .push(feature(HOLE, OperationFamily::Hole));
     ir.design.containers.push(Container::Ordered {
+        name: None,
         id: history.clone(),
         kind: OrderedKind::Timeline,
         members: vec![Member::Feature(
@@ -1082,6 +1244,7 @@ fn place_part_scope(ir: &mut CadIr) -> (ProductDefinitionId, ContainerId) {
         occurrences: BTreeMap::new(),
         current: Vec::new(),
         unproduced: BTreeSet::default(),
+        unstated: None,
     });
     let mut depth = parameter(
         "depth",
@@ -1178,7 +1341,6 @@ fn the_root_scopes_configuration_arrangements_and_occurrence_states_are_charged(
     );
     let root = root();
     for value in [
-        format!("{root} active configuration {configuration}"),
         format!("{root} active arrangement {arrangement}"),
         format!("{root} design state of occurrence {occurrence}"),
     ] {
@@ -1188,73 +1350,17 @@ fn the_root_scopes_configuration_arrangements_and_occurrence_states_are_charged(
             report.losses
         );
     }
-}
-
-#[test]
-fn a_dropped_design_charges_every_scope_container_feature_and_parameter() {
-    let mut ir = scoped_cube();
-    let (part, history) = place_part_scope(&mut ir);
-    // A v10 design record: the export wrapper then charges no design arena.
-    ir.model
-        .parameters
-        .push(cadmpeg_ir::features::parameters::DesignParameter {
-            product_definition: None,
-            id: parameter_id("legacy"),
-            owner: None,
-            ordinal: 0,
-            name: "Legacy".into(),
-            expression: "1 mm".into(),
-            display: None,
-            value: None,
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-            properties: BTreeMap::new(),
-            pmi: None,
-            native_ref: None,
-        });
-    super::FAIL_NEXT_PLAN.with(|fail| fail.set(1));
-    let (report, _) = write(&ir);
-    let omitted = loss(
-        &report,
-        &F3dLossCode::WriterDesignRecordOmitted.kind().to_string(),
-    );
-    let timeline = ContainerId::mint("test:design:container#timeline").expect("identity grammar");
     assert!(
-        omitted
+        loss(&report, "export/value.unwritable")
             .iter()
-            .any(|message| message.contains("design scope")
-                && message.contains(root().as_str())
-                && message.contains(part.as_str())),
+            .any(|message| message.contains(configuration.as_str())),
         "{:#?}",
         report.losses
     );
     assert!(
         omitted
             .iter()
-            .any(|message| message.contains("design container")
-                && message.contains(timeline.as_str())
-                && message.contains(history.as_str())),
-        "{:#?}",
-        report.losses
-    );
-    assert!(
-        loss(&report, "export/evaluation.missing")
-            .iter()
-            .any(
-                |message| message.contains("a test failure of the design module")
-                    && message.contains(SKETCH)
-                    && message.contains(HOLE)
-            ),
-        "{:#?}",
-        report.losses
-    );
-    assert!(
-        loss(
-            &report,
-            &F3dLossCode::WriterParameterOmitted.kind().to_string()
-        )
-        .iter()
-        .any(|message| message.contains(parameter_id("width").as_str())
-            && message.contains(parameter_id("depth").as_str())),
+            .all(|message| !message.contains(configuration.as_str())),
         "{:#?}",
         report.losses
     );
@@ -1371,15 +1477,18 @@ fn a_stale_and_a_current_evaluation_are_each_charged_once_by_name() {
 fn an_integer_parameter_is_written_as_a_real_with_a_note() {
     let mut ir = scoped_cube();
     let mut count = parameter("count", "Count", neutral(number(4.0, None)), None);
-    count.kind = ValueKind::Integer;
+    count.kind = Some(ValueKind::Integer);
     count.value = Some(ParameterValue::Integer(4));
     ir.design.parameters.push(count);
     let (report, decoded_ir) = write(&ir);
     assert!(decoded_ir
-        .model
+        .design
         .parameters
         .iter()
-        .any(|parameter| parameter.name == "Count"));
+        .any(|parameter| parameter
+            .name
+            .as_ref()
+            .is_some_and(|name| name.as_str() == "Count")));
     let notes = report
         .losses
         .iter()
@@ -1431,6 +1540,7 @@ fn a_hidden_body_of_a_base_feature_design_is_charged_as_written_visible() {
     }
 }
 
+mod configurations;
 /// A Base Feature design written beside native B-rep records checks a body
 /// visibility against the key its body has before the history stream keys
 /// the bodies from `0`.
@@ -1465,6 +1575,7 @@ fn a_base_feature_design_checks_a_body_visibility_before_it_rekeys_the_bodies() 
             fallback: &super::Fallback::default(),
             dropped: &super::super::reduce::DroppedRecords::default(),
             rebased: None,
+            configuration_source: &super::configurations::Source::default(),
         },
         &mut bytes,
     )

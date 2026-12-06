@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use std::io::Cursor;
 
@@ -316,7 +315,7 @@ fn an_absent_maximum_line_width_decodes_in_salvage_and_strict_modes() {
     let strict = IgesCodec
         .decode(
             &mut Cursor::new(bytes),
-            &strict_options(cadmpeg_core::decode::DecodeDepth::Full),
+            &strict_options(cadmpeg_core::decode::DecodeDepth::Design),
         )
         .unwrap();
     assert_eq!(
@@ -371,7 +370,7 @@ fn an_absent_significance_in_a_legacy_global_substitutes_without_a_floor() {
     let strict = IgesCodec
         .decode(
             &mut Cursor::new(bytes),
-            &strict_options(cadmpeg_core::decode::DecodeDepth::Full),
+            &strict_options(cadmpeg_core::decode::DecodeDepth::Design),
         )
         .unwrap();
     assert_eq!(
@@ -426,7 +425,7 @@ fn a_malformed_generation_date_decodes_in_salvage_and_strict_modes() {
     let strict = IgesCodec
         .decode(
             &mut Cursor::new(bytes),
-            &strict_options(cadmpeg_core::decode::DecodeDepth::Full),
+            &strict_options(cadmpeg_core::decode::DecodeDepth::Design),
         )
         .unwrap();
     assert_eq!(

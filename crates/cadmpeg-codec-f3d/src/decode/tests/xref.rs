@@ -36,13 +36,11 @@ fn placement_table() -> crate::xref::XrefTable {
 
 #[test]
 fn superseded_xref_placements_have_a_distinct_loss_note() {
-    let mut report = cadmpeg_ir::codec::DecodeBody {
-        transfer: cadmpeg_ir::report::decode::DecodeTransfer::full(true),
-        coverage: cadmpeg_ir::report::decode::Coverage::default(),
-        losses: Vec::new(),
-        notes: Vec::new(),
-        transfer_ledger: Default::default(),
-    };
+    let mut report =
+        cadmpeg_ir::codec::DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
+            cadmpeg_core::decode::DecodeDepth::Design,
+            true,
+        ));
     let table = placement_table();
 
     report_xref_placement_overrides(&mut report, &table);
@@ -57,13 +55,11 @@ fn superseded_xref_placements_have_a_distinct_loss_note() {
 
 #[test]
 fn missing_placement_metadata_has_a_distinct_loss_note() {
-    let mut report = cadmpeg_ir::codec::DecodeBody {
-        transfer: cadmpeg_ir::report::decode::DecodeTransfer::full(true),
-        coverage: cadmpeg_ir::report::decode::Coverage::default(),
-        losses: Vec::new(),
-        notes: Vec::new(),
-        transfer_ledger: Default::default(),
-    };
+    let mut report =
+        cadmpeg_ir::codec::DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
+            cadmpeg_core::decode::DecodeDepth::Design,
+            true,
+        ));
     let mut table = placement_table();
     table.placement_metadata_missing = true;
     super::super::report_xref_placement_failures(&mut report, &table);
@@ -89,7 +85,7 @@ fn assembly_property_note_preserves_role_and_data_text() {
 fn an_invalid_component_reference_table_without_redirections_gives_up_its_own_entry() {
     let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
-    crate::test_support::manifest_test::write_synthetic_manifests(&mut zip, stored);
+    crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
     zip.start_file("Properties.dat", stored).unwrap();
     let properties = r#"{"docstruct":{"version":"1.0.0","type":"assembly-design","subtype":"synthetic","attributes":{}}}"#;
     zip.write_all(&u32::try_from(properties.len()).unwrap().to_le_bytes())

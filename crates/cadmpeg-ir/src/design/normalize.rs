@@ -5,9 +5,7 @@
 //! the specification into its canonical form, so no decoder implements a
 //! spelling rule of its own, in design and process records alike: the
 //! positions of §5.3, the selection and construction spellings of §5.8 and
-//! §5.9 (D43 among them), the instance-target `state` of §8, the letter and
-//! grade of a combined `LimitsAndFits`, and a `DimensionModifier::Other` or
-//! `ToleranceZoneForm::Other` whose text is one of its type's own names.
+//! §5.9 (D43 among them), and the instance-target `state` of §8.
 //! Each step rewrites only a spelling the document already states, so
 //! normalizing twice equals normalizing once, and no step states content
 //! the document does not hold. Validation still checks every one-spelling
@@ -30,7 +28,6 @@
 //! one value here (interim; inventory gap 20261119-N1-1).
 
 mod constructions;
-mod pmi;
 mod selections;
 pub(crate) mod states;
 mod walk;
@@ -57,9 +54,6 @@ use crate::schema::ArenaRecord;
 /// Session`); every other refusal gives up one record.
 pub(crate) fn normalize(ir: &mut CadIr, policy: &DecodePolicy) -> Result<Vec<String>, CodecError> {
     if ir.design.is_empty() && ir.process.is_empty() {
-        if !ir.model.pmi.is_empty() {
-            pmi::normalize_model(&mut ir.model);
-        }
         return Ok(Vec::new());
     }
     let arena = DecodeArena::new();
@@ -78,7 +72,6 @@ fn normalize_in(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<Vec<String>, 
         geometry,
         design,
         process,
-        model,
         ..
     } = ir;
     let facts = Facts::new(
@@ -116,10 +109,6 @@ fn normalize_in(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<Vec<String>, 
     records.arena(&mut process.presets)?;
     records.arena(&mut process.parameters)?;
     let given_up = records.given_up;
-    pmi::normalize_design(design);
-    if !model.pmi.is_empty() {
-        pmi::normalize_model(model);
-    }
     Ok(given_up)
 }
 

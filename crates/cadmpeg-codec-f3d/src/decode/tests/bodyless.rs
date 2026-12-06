@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 #![allow(
     clippy::cloned_ref_to_slice_refs,
     clippy::default_trait_access,
@@ -18,16 +17,18 @@ use crate::loss::F3dLossCode;
 /// A report carrying the BREP-less geometry losses that `build_container_report`
 /// states before the design segment is classified.
 fn brep_less_geometry_report() -> cadmpeg_ir::codec::DecodeBody {
-    cadmpeg_ir::codec::DecodeBody {
-        transfer: cadmpeg_ir::report::decode::DecodeTransfer::full(false),
-        coverage: cadmpeg_ir::report::decode::Coverage::default(),
-        losses: vec![
+    {
+        let mut body =
+            cadmpeg_ir::codec::DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
+                cadmpeg_core::decode::DecodeDepth::Design,
+                false,
+            ));
+        body.losses = vec![
             F3dLossCode::GeometryNotTransferred.note("stated before classification"),
             F3dLossCode::TopologyNotTransferred.note("stated before classification"),
             F3dLossCode::MissingGeometryStream.note("stated before classification"),
-        ],
-        notes: Vec::new(),
-        transfer_ledger: cadmpeg_ir::report::decode::TransferLedger::default(),
+        ];
+        body
     }
 }
 
@@ -114,8 +115,8 @@ fn a_text_brep_carrier_is_never_reclassified_as_sketch_only() {
 
 #[test]
 fn empty_model_body_ownership_is_final_without_sketch_wire_ownership() {
-    let wire = crate::test_support::smbh_geometry_test::synthetic_wire_body_smbh();
-    let archive = crate::test_support::zip_test::f3d_with_smbh(&wire);
+    let wire = crate::test_support::smbh_geometry_fixture::synthetic_wire_body_smbh();
+    let archive = crate::test_support::zip_fixture::f3d_with_smbh(&wire);
     let decoded = cadmpeg_ir::codec::Codec::decode(
         &crate::F3dCodec,
         &mut std::io::Cursor::new(archive),
@@ -131,7 +132,6 @@ fn empty_model_body_ownership_is_final_without_sketch_wire_ownership() {
             mesh_projection: super::super::MeshProjection {
                 count: 0,
                 unjoined: 0,
-                tessellations_by_scope: std::collections::HashMap::new(),
             },
         });
         let bodies = path.component_bodies(&decoded.ir().geometry.bodies, false);
@@ -165,18 +165,12 @@ fn component_body_coverage_uses_saved_edge_origin_and_keeps_ordinary_bodies() {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     })
     .collect::<Vec<_>>();
     let path = super::super::FinalizePath::Geometry(super::super::GeometryIndex {
         primary_model_brep_name: "BREP.source.smbh".to_owned(),
         annotation_records: Vec::new(),
-        mesh_projection: super::super::MeshProjection {
-            count: 0,
-            unjoined: 0,
-            tessellations_by_scope: std::collections::HashMap::new(),
-        },
     });
     let required = path.component_bodies(&bodies, true).unwrap();
     let expected = bodies[..3]
@@ -191,7 +185,7 @@ fn component_body_coverage_uses_saved_edge_origin_and_keeps_ordinary_bodies() {
     assert!(loss.message.starts_with("2 saved free-edge bodies"));
     let definition: cadmpeg_ir::products::ProductDefinition =
         json::from_value(cadmpeg_core::json!({
-            "id": "f3d:design:product-definition#1", "kind": "part", "bodies": [], "bom_properties": {}, "storage": {"kind": "embedded"}, "occurrences": [], "instance_bodies": [], "representations": []
+            "id": "f3d:design:product-definition#1", "kind": "part", "bodies": [], "bom_properties": {}, "storage": {"kind": "embedded"}, "occurrences": [], "instance_bodies": []
         }))
         .unwrap();
     ir.model.product_definitions.push(definition);
@@ -490,18 +484,27 @@ fn empty_model_maps_beside_an_undecoded_mesh_container_keep_the_geometry_losses(
 #[test]
 fn a_bodyless_design_reports_its_body_history_tails() {
     let body = cadmpeg_ir::ids::BodyId::mint("f3d:brep/panel.smbh/brep:entity#1").unwrap();
-    let feature = cadmpeg_ir::features::FeatureId::mint("test:model:feature#1").unwrap();
+    let feature = cadmpeg_ir::design::ids::FeatureId::mint("test:model:feature#1").unwrap();
     let mut design = crate::decode::design_intent::DesignNative::default();
-    design.history_body_consumers.tails.unread = vec![(body.clone(), feature.clone())];
-    let bytes = crate::test_support::assembly_test::f3d_without_brep("assembly", "root.f3d", &[]);
+    design.body_history_tails.unread = vec![(body.clone(), feature.clone())];
+    let bytes =
+        crate::test_support::assembly_fixture::f3d_without_brep("assembly", "root.f3d", &[]);
     crate::test_support::with_decode_context(|ctx| {
         let scan =
             crate::container::scan(ctx, cadmpeg_core::decode::View::over_retained(&bytes)).unwrap();
         let mut native = crate::native::F3dNative::default();
         let mut ir = cadmpeg_ir::document::CadIr::empty();
         let mut losses = Vec::new();
-        crate::decode::store_bodyless_design(ctx, &scan, design, &mut native, &mut ir, &mut losses)
-            .unwrap();
+        crate::decode::store_bodyless_design(
+            ctx,
+            &scan,
+            design,
+            &mut native,
+            &crate::design::sketches::Sketches::default(),
+            &mut ir,
+            &mut losses,
+        )
+        .unwrap();
         let loss = losses
             .iter()
             .find(|loss| loss.code == F3dLossCode::FeatureBodyHistoryUnread.kind())
@@ -511,19 +514,19 @@ fn a_bodyless_design_reports_its_body_history_tails() {
     });
 }
 
-/// The bodyless finalization arm appends the body history tails collected for
-/// the design: the retained interval becomes an unprojected body history
-/// feature with its incomplete-history loss.
+/// The bodyless finalization arm reports the body history tails collected for
+/// the design.
 #[test]
-fn bodyless_finalization_retains_the_body_history_tails() {
+fn bodyless_finalization_reports_the_body_history_tails() {
     use crate::decode::{
         DecodeSessionState, DeferredBodylessInputs, DesignState, F3dDecodeSession, FinalizePath,
         ModelBrepOutcome, SessionPath,
     };
     let (tails, body) = crate::history::body_history_tail::tests::one_tail();
     let mut design = crate::decode::design_intent::DesignNative::default();
-    design.history_body_consumers.tails = tails;
-    let bytes = crate::test_support::assembly_test::f3d_without_brep("assembly", "root.f3d", &[]);
+    design.body_history_tails = tails;
+    let bytes =
+        crate::test_support::assembly_fixture::f3d_without_brep("assembly", "root.f3d", &[]);
     crate::test_support::with_decode_context(|ctx| {
         let scan =
             crate::container::scan(ctx, cadmpeg_core::decode::View::over_retained(&bytes)).unwrap();
@@ -560,14 +563,6 @@ fn bodyless_finalization_retains_the_body_history_tails() {
                 DesignState::Projected(Box::new(design)),
             )
             .unwrap();
-        let feature = decoded
-            .ir
-            .model
-            .features
-            .iter()
-            .find(|feature| feature.name.as_deref() == Some("Unprojected body history"))
-            .expect("unprojected body history feature");
-        assert_eq!(feature.evaluation.outputs(), std::slice::from_ref(&body));
         let loss = decoded
             .body
             .losses

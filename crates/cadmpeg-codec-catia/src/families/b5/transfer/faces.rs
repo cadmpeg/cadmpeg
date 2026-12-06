@@ -10,15 +10,16 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{
     BodyId, CoedgeId, EdgeId, FaceId, LoopId, RegionId, ShellId, SurfaceId, VertexId,
 };
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::topology::{
     AnchoredVertexUse, Body, BodyKind, Coedge, Face, FaceLoops, Loop, Region, Sense, Shell,
 };
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use super::super::graph::{controls::B5FramingControl, B5Face, B5Graph, B5Surface};
-use super::super::vecmath::{components, cross};
+use super::super::vecmath::components;
 use super::pcurves::PcurveUses;
-use super::{annotate, dot, OrientedLoop, OrientedLoopMember, OwnershipPlan, TransferPlan};
+use super::{dot, OrientedLoop, OrientedLoopMember, OwnershipPlan, TransferPlan};
 use crate::solve::union_find::UnionFind;
 
 pub(super) fn native_carrier_face_sense(graph: &B5Graph, face: &B5Face) -> Option<Sense> {
@@ -28,7 +29,9 @@ pub(super) fn native_carrier_face_sense(graph: &B5Graph, face: &B5Face) -> Optio
             frame, direction_v, ..
         } => {
             (dot(
-                cross(components(frame.reference()), direction_v.get()),
+                Vector3::from(components(frame.reference()))
+                    .cross(Vector3::from(direction_v.get()))
+                    .into(),
                 components(frame.axis()),
             ) > 0.0)
                 .then_some(())?;
@@ -43,7 +46,9 @@ pub(super) fn native_carrier_face_sense(graph: &B5Graph, face: &B5Face) -> Optio
             ..
         } => {
             let orientation = dot(
-                cross(components(frame.reference()), components(direction_y)),
+                Vector3::from(components(frame.reference()))
+                    .cross(Vector3::from(components(direction_y)))
+                    .into(),
                 components(frame.axis()),
             );
             if orientation == 0.0 {
@@ -366,13 +371,7 @@ pub(super) fn emit_faces(
         )?;
         region_ids.insert(component, id);
     }
-    annotate(
-        annotations,
-        &body_id,
-        "object_stream_b5_03",
-        "single_body",
-        Exactness::Inferred,
-    )?;
+    annotations.exactness(&body_id, Exactness::Inferred);
     annotations.derived(&body_id, "kind")?;
     let mut body_regions = Vec::new();
     for id in region_ids.values() {
@@ -388,7 +387,6 @@ pub(super) fn emit_faces(
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
     for (component_index, component_faces) in &components {
@@ -398,13 +396,7 @@ pub(super) fn emit_faces(
             *component_index,
             ShellId::mint,
         )?;
-        annotate(
-            annotations,
-            &region_id,
-            "object_stream_b5_03",
-            "derived_region",
-            Exactness::Inferred,
-        )?;
+        annotations.exactness(&region_id, Exactness::Inferred);
         for field in ["body", "shells"] {
             annotations.derived(&region_id, field)?;
         }
@@ -416,13 +408,7 @@ pub(super) fn emit_faces(
         ir.geometry
             .regions
             .push(Region::new(region_record_id, region_body_id, region_shells));
-        annotate(
-            annotations,
-            &shell_id,
-            "object_stream_b5_03",
-            "derived_shell",
-            Exactness::Inferred,
-        )?;
+        annotations.exactness(&shell_id, Exactness::Inferred);
         annotations.derived(&shell_id, "region")?;
         let mut shell_faces = Vec::new();
         for face in component_faces {
@@ -453,13 +439,7 @@ pub(super) fn emit_faces(
             ShellId::mint,
         )?;
         let face_loops = b5_face_loops(admission.context(), graph, face)?;
-        annotate(
-            annotations,
-            &face_id,
-            "object_stream_b5_03",
-            "5f_face",
-            Exactness::Inferred,
-        )?;
+        annotations.exactness(&face_id, Exactness::Inferred);
         for field in ["shell", "surface", "loops"] {
             annotations.derived(&face_id, field)?;
         }
@@ -476,7 +456,6 @@ pub(super) fn emit_faces(
             name: None,
             color: None,
             tolerance: None,
-            native_ref: None,
         });
         for loop_id_value in &face.loops {
             let loop_ = &graph.loops[loop_id_value];
@@ -512,13 +491,7 @@ pub(super) fn emit_faces(
                     pcurves: Vec::new(),
                 });
             }
-            annotate(
-                annotations,
-                &loop_id,
-                "object_stream_b5_03",
-                "62_loop",
-                Exactness::ByteExact,
-            )?;
+            annotations.exactness(&loop_id, Exactness::ByteExact);
             for field in ["face", "boundary.coedges", "boundary.vertex_uses"] {
                 annotations.derived(&loop_id, field)?;
             }
@@ -532,19 +505,12 @@ pub(super) fn emit_faces(
                 id: loop_record_id,
                 face: loop_face_id,
                 boundary: cadmpeg_ir::topology::LoopBoundary::Ring(ring),
-                native_ref: None,
             });
             for member in orientation.member_order() {
                 let edge = loop_.members[member].edge;
                 let reversed = orientation.members[member].reversed;
                 let id = coedge_ids_by_member[member].clone();
-                annotate(
-                    annotations,
-                    &id,
-                    "object_stream_b5_03",
-                    "serialized_loop_member",
-                    Exactness::ByteExact,
-                )?;
+                annotations.exactness(&id, Exactness::ByteExact);
                 for field in ["owner_loop", "edge", "radial_next", "sense", "pcurves"] {
                     annotations.derived(&id, field)?;
                 }
@@ -587,7 +553,6 @@ pub(super) fn emit_faces(
                     },
                     pcurves: coedge_pcurves,
                     use_curve: None,
-                    native_ref: None,
                 });
             }
         }

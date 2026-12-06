@@ -12,6 +12,54 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::transform::Transform;
 
 #[test]
+fn repeated_records_are_checked_only_against_the_current_payload() {
+    let payload = ShapePayloadRecord {
+        id: "fcstd:native:shape#synthetic".into(),
+        property: "fcstd:native:property#synthetic".into(),
+        entry: "fcstd:native:entry#synthetic".into(),
+        payload: ShapePayload::Empty,
+    };
+    let mut records = vec![
+        ("same", 1),
+        ("old", 9),
+        ("same", 1),
+        ("same", 1),
+        ("same", 2),
+        ("same", 2),
+    ];
+    let mut losses = Vec::new();
+    super::keep_first_from(&mut records, 2, |record| record.0, &payload, &mut losses);
+    assert_eq!(
+        records,
+        vec![
+            ("same", 1),
+            ("old", 9),
+            ("same", 1),
+            ("same", 2),
+            ("same", 2)
+        ]
+    );
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        crate::loss::FreecadLossCode::TopologyRecordRepeated
+            .note(String::new())
+            .code
+    );
+    let mut first = vec![("same", 1), ("same", 1)];
+    let mut first_losses = Vec::new();
+    super::keep_first_from(
+        &mut first,
+        0,
+        |record| record.0,
+        &payload,
+        &mut first_losses,
+    );
+    assert_eq!(first, vec![("same", 1)]);
+    assert_eq!(first_losses.len(), 1);
+}
+
+#[test]
 fn located_surfaces_copy_only_their_own_construction_and_reuse_placements() {
     let payload = ShapePayloadRecord {
         id: "fcstd:native:shape#synthetic".into(),
@@ -58,7 +106,6 @@ fn located_surfaces_copy_only_their_own_construction_and_reuse_placements() {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
     }
     ir.geometry

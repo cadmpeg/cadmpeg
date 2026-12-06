@@ -21,7 +21,6 @@ fn normalized_appearance_bindings_remain_admissible_when_target_order_differs() 
         base_color: None,
         properties: BTreeMap::new(),
         textures: Vec::new(),
-        native_ref: None,
     });
     ir.model.appearance_bindings = vec![
         AppearanceBinding {
@@ -30,7 +29,6 @@ fn normalized_appearance_bindings_remain_admissible_when_target_order_differs() 
             appearance: appearance.clone(),
             precedence: None,
             source_entity_id: None,
-            object_type: None,
             visible: Some(true),
             channels: BTreeMap::new(),
             native_ref: None,
@@ -41,21 +39,16 @@ fn normalized_appearance_bindings_remain_admissible_when_target_order_differs() 
             appearance,
             precedence: None,
             source_entity_id: None,
-            object_type: None,
             visible: Some(false),
             channels: BTreeMap::new(),
             native_ref: None,
         },
     ];
     let before = ir.model.appearance_bindings.clone();
-    assert!(cadmpeg_ir::validate_neutral(&ir, Vec::new())
-        .unwrap()
-        .is_ok());
+    assert!(cadmpeg_ir::validate_neutral(&ir).unwrap().is_ok());
 
     crate::writer::sort_arenas(&mut ir);
 
-    assert!(cadmpeg_ir::validate_neutral(&ir, Vec::new())
-        .unwrap()
-        .is_ok());
+    assert!(cadmpeg_ir::validate_neutral(&ir).unwrap().is_ok());
     assert_eq!(ir.model.appearance_bindings, before);
 }

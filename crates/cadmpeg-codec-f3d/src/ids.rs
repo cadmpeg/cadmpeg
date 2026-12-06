@@ -39,11 +39,55 @@ pub(crate) fn member_key(id: &str) -> Option<&str> {
     scope.split_once('@').map(|(key, _)| key)
 }
 
+/// The native stream of the record `id`, `f3d:<scope>`: the text up to the
+/// first `:` after the scheme. A scope escapes `:`, and the tail after it may
+/// hold more. `None` for an id with no tail.
+pub(crate) fn record_stream(id: &str) -> Option<&str> {
+    let (scope, _) = id.strip_prefix(SCHEME_PREFIX)?.split_once(':')?;
+    id.get(..SCHEME_PREFIX.len() + scope.len())
+}
+
 /// `id` read from the archive member whose `File` definition has key `key`:
 /// the key, `@`, and the scope `id` has when the member is decoded alone.
 pub(crate) fn qualify(id: &str, key: &str) -> Option<String> {
     id.strip_prefix(SCHEME_PREFIX)
         .map(|local| format!("{SCHEME_PREFIX}{key}@{local}"))
+}
+
+/// The definition key of the archive member that `native` was read from, and
+/// `native` as the member states it alone.
+fn member_scope(native: &str) -> (Option<&str>, std::borrow::Cow<'_, str>) {
+    match member_key(native) {
+        Some(key) => {
+            let alone = &native[SCHEME_PREFIX.len() + key.len() + 1..];
+            (Some(key), format!("{SCHEME_PREFIX}{alone}").into())
+        }
+        None => (None, native.into()),
+    }
+}
+
+/// `namespace` for a record that the record `source` states, and `source` as
+/// its document states it alone. The definition key of the archive member that
+/// holds `source` qualifies the namespace.
+pub(crate) fn derived(
+    source: &str,
+    namespace: cadmpeg_ir::ids::IdentityNamespace,
+) -> (
+    cadmpeg_ir::ids::IdentityNamespace,
+    std::borrow::Cow<'_, str>,
+) {
+    let (key, alone) = member_scope(source);
+    let namespace = key
+        .and_then(|key| {
+            cadmpeg_ir::ids::IdentityNamespace::new(
+                namespace.format(),
+                format!("{key}@{}", namespace.scope()),
+                namespace.kind(),
+            )
+            .ok()
+        })
+        .unwrap_or(namespace);
+    (namespace, alone)
 }
 
 /// The `File` definition of the archive member with definition key `key`,
@@ -179,6 +223,16 @@ pub(crate) fn face_appearance_binding_id(
         &cadmpeg_ir::identity_namespace!("f3d", "appearance", "face"),
         key,
     ))
+}
+
+/// The identity prefix of the document that holds `stream`: the definition
+/// key of the archive member and its `@`, empty for the root document.
+pub(crate) fn document_prefix(stream: &str) -> &str {
+    let local = stream.strip_prefix("f3d:").unwrap_or(stream);
+    let scope = local.split_once(':').map_or(local, |(scope, _)| scope);
+    scope
+        .split_once('@')
+        .map_or("", |(key, _)| &local[..=key.len()])
 }
 
 /// Build a T-spline identity from its source entry key.
@@ -368,17 +422,16 @@ pub(crate) fn neutral_component_insert_occurrence_id(
 pub(crate) fn neutral_assembly_joint_id(
     scope: &crate::records::feature::scope::DesignParameterScope,
 ) -> cadmpeg_ir::products::JointId {
-    let stream = cadmpeg_ir::ids::IdentityKeyTail::percent_encode(
+    let (namespace, stream) = derived(
         native_stream(&scope.id).unwrap_or(DEFAULT_STREAM),
+        cadmpeg_ir::identity_namespace!("f3d", "model", "joint"),
     );
+    let stream = cadmpeg_ir::ids::IdentityKeyTail::percent_encode(&stream);
     let key = cadmpeg_ir::ids::IdentityKey::from(stream.as_str().len())
         .then(cadmpeg_ir::identity_key!(":"))
         .with_tail(&stream)
         .then(scope.record_index);
-    cadmpeg_ir::products::JointId::compose(
-        &cadmpeg_ir::identity_namespace!("f3d", "model", "joint"),
-        key,
-    )
+    cadmpeg_ir::products::JointId::compose(&namespace, key)
 }
 
 /// The joint that ties rigid-group member `member` (2 or more) to the group's
@@ -387,42 +440,39 @@ pub(crate) fn neutral_assembly_group_joint_id(
     scope: &crate::records::feature::scope::DesignParameterScope,
     member: usize,
 ) -> cadmpeg_ir::products::JointId {
-    let stream = cadmpeg_ir::ids::IdentityKeyTail::percent_encode(
+    let (namespace, stream) = derived(
         native_stream(&scope.id).unwrap_or(DEFAULT_STREAM),
+        cadmpeg_ir::identity_namespace!("f3d", "model", "joint"),
     );
+    let stream = cadmpeg_ir::ids::IdentityKeyTail::percent_encode(&stream);
     let key = cadmpeg_ir::ids::IdentityKey::from(stream.as_str().len())
         .then(cadmpeg_ir::identity_key!(":"))
         .with_tail(&stream)
         .then(scope.record_index)
         .then(cadmpeg_ir::identity_key!("m"))
         .then(member);
-    cadmpeg_ir::products::JointId::compose(
-        &cadmpeg_ir::identity_namespace!("f3d", "model", "joint"),
-        key,
-    )
+    cadmpeg_ir::products::JointId::compose(&namespace, key)
 }
 
-pub(crate) fn feature_input_edge_slot(
-    feature: &cadmpeg_ir::features::FeatureId,
-    previous_state_id: i64,
-    edge: &cadmpeg_ir::ids::HistoricalEdgeId,
-) -> Option<i64> {
-    let prefix = feature_input_prefix(feature, previous_state_id);
-    let (_, key) = edge.as_str().split_once('#')?;
-    let slot = key
-        .strip_prefix(prefix.as_str())?
-        .strip_prefix(':')?
-        .parse::<i64>()
+/// The member of the rigid group whose first joint is `group` that the joint
+/// `member` ties to the first member: the inverse of
+/// [`neutral_assembly_group_joint_id`] under any archive qualifier the two
+/// identities share.
+pub(crate) fn assembly_group_member(
+    group: &cadmpeg_ir::products::JointId,
+    member: &cadmpeg_ir::products::JointId,
+) -> Option<usize> {
+    member
+        .as_str()
+        .strip_prefix(group.as_str())?
+        .strip_prefix('m')?
+        .parse()
         .ok()
-        .filter(|slot| *slot >= 0)?;
-    history_input_edge_id(&prefix, slot)
-        .eq(edge)
-        .then_some(slot)
 }
 
 /// The history-input state of `feature_id` relative to `previous_state_id`.
 pub(crate) fn feature_input_topology_id(
-    feature_id: &cadmpeg_ir::features::FeatureId,
+    feature_id: &cadmpeg_ir::design::ids::FeatureId,
     previous_state_id: i64,
 ) -> cadmpeg_ir::ids::FeatureInputTopologyId {
     history_input_state_id(&feature_input_prefix(feature_id, previous_state_id))
@@ -445,7 +495,20 @@ pub(crate) fn configuration_entry_id(
 pub(crate) fn neutral_configuration_id(
     entry_name: &str,
     row_id: &str,
-) -> cadmpeg_ir::features::ConfigurationId {
+) -> cadmpeg_ir::design::ids::ConfigurationId {
+    configuration_id(
+        &cadmpeg_ir::identity_namespace!("f3d", "configuration", "variant"),
+        entry_name,
+        row_id,
+    )
+}
+
+/// The id of [`neutral_configuration_id`] in `namespace`.
+pub(crate) fn configuration_id(
+    namespace: &cadmpeg_ir::ids::IdentityNamespace,
+    entry_name: &str,
+    row_id: &str,
+) -> cadmpeg_ir::design::ids::ConfigurationId {
     let entry_name = cadmpeg_ir::ids::IdentityKeyTail::percent_encode(entry_name);
     let row_id = cadmpeg_ir::ids::IdentityKeyTail::percent_encode(row_id);
     let key = cadmpeg_ir::ids::IdentityKey::from(entry_name.as_str().len())
@@ -454,18 +517,7 @@ pub(crate) fn neutral_configuration_id(
         .then(row_id.as_str().len())
         .then(cadmpeg_ir::identity_key!(":"))
         .with_tail(&row_id);
-    cadmpeg_ir::features::ConfigurationId::compose(
-        &cadmpeg_ir::identity_namespace!("f3d", "configuration", "variant"),
-        key,
-    )
-}
-
-/// The equation container for document parameters in a merged member.
-pub(crate) fn document_parameter_scope_id() -> cadmpeg_ir::features::FeatureId {
-    cadmpeg_ir::features::FeatureId::compose(
-        &cadmpeg_ir::identity_namespace!("f3d", "model", "document-parameters"),
-        cadmpeg_ir::identity_key!("0"),
-    )
+    cadmpeg_ir::design::ids::ConfigurationId::compose(namespace, key)
 }
 
 /// The neutral key of a rule shared by features of one document.
@@ -489,19 +541,10 @@ pub(crate) fn neutral_sheet_metal_rule_id(
     ))
 }
 
-pub(crate) fn body_history_tail_feature_id(
-    body: &cadmpeg_ir::ids::BodyId,
-) -> cadmpeg_ir::features::FeatureId {
-    cadmpeg_ir::features::FeatureId::compose(
-        &cadmpeg_ir::identity_namespace!("f3d", "history-tail", "feature"),
-        cadmpeg_ir::identity_key!("body:").with_tail(
-            &cadmpeg_ir::ids::IdentityKeyTail::percent_encode(body.as_str()),
-        ),
-    )
-}
-
 /// The neutral feature key for a parameter `scope`.
-pub(crate) fn neutral_feature_id(scope: &DesignParameterScope) -> cadmpeg_ir::features::FeatureId {
+pub(crate) fn neutral_feature_id(
+    scope: &DesignParameterScope,
+) -> cadmpeg_ir::design::ids::FeatureId {
     neutral_feature_id_parts(
         native_stream(&scope.id).unwrap_or(DEFAULT_STREAM),
         scope.source_kind_name(),
@@ -517,8 +560,12 @@ pub(crate) fn neutral_feature_id_parts(
     kind: &str,
     feature_ordinal: u32,
     scope_record_index: u32,
-) -> cadmpeg_ir::features::FeatureId {
-    let stream = cadmpeg_ir::ids::IdentityKeyTail::percent_encode(stream);
+) -> cadmpeg_ir::design::ids::FeatureId {
+    let (namespace, stream) = derived(
+        stream,
+        cadmpeg_ir::identity_namespace!("f3d", "model", "feature"),
+    );
+    let stream = cadmpeg_ir::ids::IdentityKeyTail::percent_encode(&stream);
     let kind = cadmpeg_ir::ids::IdentityKeyTail::percent_encode(kind);
     let key = cadmpeg_ir::ids::IdentityKey::from(stream.as_str().len())
         .then(cadmpeg_ir::identity_key!(":"))
@@ -528,10 +575,7 @@ pub(crate) fn neutral_feature_id_parts(
         .with_tail(&kind)
         .then(feature_ordinal)
         .colon(scope_record_index);
-    cadmpeg_ir::features::FeatureId::compose(
-        &cadmpeg_ir::identity_namespace!("f3d", "model", "feature"),
-        key,
-    )
+    cadmpeg_ir::design::ids::FeatureId::compose(&namespace, key)
 }
 
 /// Feature-input-local body key for one complete external `Combine` selector path.
@@ -661,7 +705,7 @@ pub(crate) fn neutral_asset_id(entry_name: &str) -> cadmpeg_ir::assets::AssetId 
 /// The neutral parameter key for a design `parameter`.
 pub(crate) fn neutral_parameter_id(
     parameter: &DesignParameter,
-) -> cadmpeg_ir::features::ParameterId {
+) -> cadmpeg_ir::design::ids::ParameterId {
     neutral_parameter_id_of(&parameter.id, parameter.record_index)
 }
 
@@ -670,7 +714,7 @@ pub(crate) fn neutral_parameter_id(
 pub(crate) fn neutral_parameter_id_of(
     record_id: &str,
     record_index: u32,
-) -> cadmpeg_ir::features::ParameterId {
+) -> cadmpeg_ir::design::ids::ParameterId {
     neutral_parameter_id_parts(
         native_stream(record_id).unwrap_or(DEFAULT_STREAM),
         record_index,
@@ -682,42 +726,50 @@ pub(crate) fn neutral_parameter_id_of(
 pub(crate) fn neutral_parameter_id_parts(
     stream: &str,
     record_index: u32,
-) -> cadmpeg_ir::features::ParameterId {
-    let stream = cadmpeg_ir::ids::IdentityKeyTail::percent_encode(stream);
+) -> cadmpeg_ir::design::ids::ParameterId {
+    let (namespace, stream) = derived(
+        stream,
+        cadmpeg_ir::identity_namespace!("f3d", "model", "parameter"),
+    );
+    let stream = cadmpeg_ir::ids::IdentityKeyTail::percent_encode(&stream);
     let key = cadmpeg_ir::ids::IdentityKey::from(stream.as_str().len())
         .then(cadmpeg_ir::identity_key!(":"))
         .with_tail(&stream)
         .then(record_index);
-    cadmpeg_ir::features::ParameterId::compose(
-        &cadmpeg_ir::identity_namespace!("f3d", "model", "parameter"),
-        key,
-    )
+    cadmpeg_ir::design::ids::ParameterId::compose(&namespace, key)
 }
 
 /// The neutral planar-sketch key for a sketch `placement`.
 pub(crate) fn neutral_sketch_id(
     placement: &DesignSketchPlacement,
-) -> cadmpeg_ir::sketches::SketchId {
-    cadmpeg_ir::sketches::SketchId::compose(
-        &cadmpeg_ir::identity_namespace!("f3d", "model", "sketch"),
-        sketch_placement_key(placement),
-    )
+) -> cadmpeg_ir::design::ids::SketchId {
+    let (namespace, stream) = derived(
+        native_stream(&placement.id).unwrap_or(DEFAULT_STREAM),
+        cadmpeg_ir::identity_namespace!("f3d", "model", "sketch"),
+    );
+    cadmpeg_ir::design::ids::SketchId::compose(&namespace, sketch_placement_key(&stream, placement))
 }
 
 /// The neutral spatial-sketch key for a sketch `placement`.
 pub(crate) fn neutral_spatial_sketch_id(
     placement: &DesignSketchPlacement,
-) -> cadmpeg_ir::sketches::SpatialSketchId {
-    cadmpeg_ir::sketches::SpatialSketchId::compose(
-        &cadmpeg_ir::identity_namespace!("f3d", "model", "spatial-sketch"),
-        sketch_placement_key(placement),
+) -> cadmpeg_ir::design::ids::SpatialSketchId {
+    let (namespace, stream) = derived(
+        native_stream(&placement.id).unwrap_or(DEFAULT_STREAM),
+        cadmpeg_ir::identity_namespace!("f3d", "model", "spatial-sketch"),
+    );
+    cadmpeg_ir::design::ids::SpatialSketchId::compose(
+        &namespace,
+        sketch_placement_key(&stream, placement),
     )
 }
 
 /// The shared body of a sketch or spatial-sketch placement key: the placement's
 /// stream, escaped, joined to its entity suffix by `@`.
-fn sketch_placement_key(placement: &DesignSketchPlacement) -> cadmpeg_ir::ids::IdentityKey {
-    let stream = native_stream(&placement.id).unwrap_or(DEFAULT_STREAM);
+fn sketch_placement_key(
+    stream: &str,
+    placement: &DesignSketchPlacement,
+) -> cadmpeg_ir::ids::IdentityKey {
     cadmpeg_ir::identity_key!("@")
         .then(placement.entity_id.suffix())
         .with_prefix(&cadmpeg_ir::ids::IdentityKeyTail::percent_encode(stream))
@@ -725,56 +777,64 @@ fn sketch_placement_key(placement: &DesignSketchPlacement) -> cadmpeg_ir::ids::I
 
 /// The neutral planar-sketch point-entity key under `sketch`.
 pub(crate) fn neutral_sketch_point_id(
-    sketch: &cadmpeg_ir::sketches::SketchId,
+    sketch: &cadmpeg_ir::design::ids::SketchId,
     persistent_id: u64,
-) -> cadmpeg_ir::sketches::SketchEntityId {
-    cadmpeg_ir::sketches::SketchEntityId::compose(
-        &cadmpeg_ir::identity_namespace!("f3d", "model", "sketch-entity"),
-        sketch_entity_tagged(
-            sketch.as_str(),
-            cadmpeg_ir::identity_key!("p"),
-            persistent_id,
-        ),
+) -> cadmpeg_ir::design::ids::SketchEntityId {
+    let (namespace, sketch) = derived(
+        sketch.as_str(),
+        cadmpeg_ir::identity_namespace!("f3d", "model", "sketch-entity"),
+    );
+    cadmpeg_ir::design::ids::SketchEntityId::compose(
+        &namespace,
+        sketch_entity_tagged(&sketch, cadmpeg_ir::identity_key!("p"), persistent_id),
     )
 }
 
 /// The neutral planar-sketch curve-entity key under `sketch`.
 pub(crate) fn neutral_sketch_curve_id(
-    sketch: &cadmpeg_ir::sketches::SketchId,
+    sketch: &cadmpeg_ir::design::ids::SketchId,
     primary_id: u64,
     secondary_id: u64,
-) -> cadmpeg_ir::sketches::SketchEntityId {
-    cadmpeg_ir::sketches::SketchEntityId::compose(
-        &cadmpeg_ir::identity_namespace!("f3d", "model", "sketch-entity"),
-        sketch_entity_curve(sketch.as_str(), primary_id, secondary_id),
+) -> cadmpeg_ir::design::ids::SketchEntityId {
+    let (namespace, sketch) = derived(
+        sketch.as_str(),
+        cadmpeg_ir::identity_namespace!("f3d", "model", "sketch-entity"),
+    );
+    cadmpeg_ir::design::ids::SketchEntityId::compose(
+        &namespace,
+        sketch_entity_curve(&sketch, primary_id, secondary_id),
     )
 }
 
 /// The neutral planar-sketch text-entity key under `sketch`.
 pub(crate) fn neutral_sketch_text_id(
-    sketch: &cadmpeg_ir::sketches::SketchId,
+    sketch: &cadmpeg_ir::design::ids::SketchId,
     persistent_id: u64,
-) -> cadmpeg_ir::sketches::SketchEntityId {
-    cadmpeg_ir::sketches::SketchEntityId::compose(
-        &cadmpeg_ir::identity_namespace!("f3d", "model", "sketch-entity"),
-        sketch_entity_tagged(
-            sketch.as_str(),
-            cadmpeg_ir::identity_key!("t"),
-            persistent_id,
-        ),
+) -> cadmpeg_ir::design::ids::SketchEntityId {
+    let (namespace, sketch) = derived(
+        sketch.as_str(),
+        cadmpeg_ir::identity_namespace!("f3d", "model", "sketch-entity"),
+    );
+    cadmpeg_ir::design::ids::SketchEntityId::compose(
+        &namespace,
+        sketch_entity_tagged(&sketch, cadmpeg_ir::identity_key!("t"), persistent_id),
     )
 }
 
 /// The source-local neutral key for a planar sketch record that has no
 /// persistent entity identity.
 pub(crate) fn neutral_sketch_record_id(
-    sketch: &cadmpeg_ir::sketches::SketchId,
+    sketch: &cadmpeg_ir::design::ids::SketchId,
     record_index: u32,
-) -> cadmpeg_ir::sketches::SketchEntityId {
-    cadmpeg_ir::sketches::SketchEntityId::compose(
-        &cadmpeg_ir::identity_namespace!("f3d", "model", "sketch-entity"),
+) -> cadmpeg_ir::design::ids::SketchEntityId {
+    let (namespace, sketch) = derived(
+        sketch.as_str(),
+        cadmpeg_ir::identity_namespace!("f3d", "model", "sketch-entity"),
+    );
+    cadmpeg_ir::design::ids::SketchEntityId::compose(
+        &namespace,
         sketch_entity_tagged(
-            sketch.as_str(),
+            &sketch,
             cadmpeg_ir::identity_key!("x"),
             u64::from(record_index),
         ),
@@ -783,41 +843,49 @@ pub(crate) fn neutral_sketch_record_id(
 
 /// The neutral spatial-sketch curve-entity key under `sketch`.
 pub(crate) fn neutral_spatial_sketch_curve_id(
-    sketch: &cadmpeg_ir::sketches::SpatialSketchId,
+    sketch: &cadmpeg_ir::design::ids::SpatialSketchId,
     primary_id: u64,
     secondary_id: u64,
-) -> cadmpeg_ir::sketches::SpatialSketchEntityId {
-    cadmpeg_ir::sketches::SpatialSketchEntityId::compose(
-        &cadmpeg_ir::identity_namespace!("f3d", "model", "spatial-sketch-entity"),
-        sketch_entity_curve(sketch.as_str(), primary_id, secondary_id),
+) -> cadmpeg_ir::design::ids::SpatialSketchEntityId {
+    let (namespace, sketch) = derived(
+        sketch.as_str(),
+        cadmpeg_ir::identity_namespace!("f3d", "model", "spatial-sketch-entity"),
+    );
+    cadmpeg_ir::design::ids::SpatialSketchEntityId::compose(
+        &namespace,
+        sketch_entity_curve(&sketch, primary_id, secondary_id),
     )
 }
 
 /// The neutral spatial-sketch point-entity key under `sketch`.
 pub(crate) fn neutral_spatial_sketch_point_id(
-    sketch: &cadmpeg_ir::sketches::SpatialSketchId,
+    sketch: &cadmpeg_ir::design::ids::SpatialSketchId,
     persistent_id: u64,
-) -> cadmpeg_ir::sketches::SpatialSketchEntityId {
-    cadmpeg_ir::sketches::SpatialSketchEntityId::compose(
-        &cadmpeg_ir::identity_namespace!("f3d", "model", "spatial-sketch-entity"),
-        sketch_entity_tagged(
-            sketch.as_str(),
-            cadmpeg_ir::identity_key!("p"),
-            persistent_id,
-        ),
+) -> cadmpeg_ir::design::ids::SpatialSketchEntityId {
+    let (namespace, sketch) = derived(
+        sketch.as_str(),
+        cadmpeg_ir::identity_namespace!("f3d", "model", "spatial-sketch-entity"),
+    );
+    cadmpeg_ir::design::ids::SpatialSketchEntityId::compose(
+        &namespace,
+        sketch_entity_tagged(&sketch, cadmpeg_ir::identity_key!("p"), persistent_id),
     )
 }
 
 /// The source-local neutral key for a spatial-sketch record that has no
 /// persistent entity identity.
 pub(crate) fn neutral_spatial_sketch_record_id(
-    sketch: &cadmpeg_ir::sketches::SpatialSketchId,
+    sketch: &cadmpeg_ir::design::ids::SpatialSketchId,
     record_index: u32,
-) -> cadmpeg_ir::sketches::SpatialSketchEntityId {
-    cadmpeg_ir::sketches::SpatialSketchEntityId::compose(
-        &cadmpeg_ir::identity_namespace!("f3d", "model", "spatial-sketch-entity"),
+) -> cadmpeg_ir::design::ids::SpatialSketchEntityId {
+    let (namespace, sketch) = derived(
+        sketch.as_str(),
+        cadmpeg_ir::identity_namespace!("f3d", "model", "spatial-sketch-entity"),
+    );
+    cadmpeg_ir::design::ids::SpatialSketchEntityId::compose(
+        &namespace,
         sketch_entity_tagged(
-            sketch.as_str(),
+            &sketch,
             cadmpeg_ir::identity_key!("x"),
             u64::from(record_index),
         ),
@@ -826,16 +894,16 @@ pub(crate) fn neutral_spatial_sketch_record_id(
 
 /// The neutral spatial-sketch surface-entity key under `sketch`.
 pub(crate) fn neutral_spatial_sketch_surface_id(
-    sketch: &cadmpeg_ir::sketches::SpatialSketchId,
+    sketch: &cadmpeg_ir::design::ids::SpatialSketchId,
     persistent_id: u64,
-) -> cadmpeg_ir::sketches::SpatialSketchEntityId {
-    cadmpeg_ir::sketches::SpatialSketchEntityId::compose(
-        &cadmpeg_ir::identity_namespace!("f3d", "model", "spatial-sketch-entity"),
-        sketch_entity_tagged(
-            sketch.as_str(),
-            cadmpeg_ir::identity_key!("s"),
-            persistent_id,
-        ),
+) -> cadmpeg_ir::design::ids::SpatialSketchEntityId {
+    let (namespace, sketch) = derived(
+        sketch.as_str(),
+        cadmpeg_ir::identity_namespace!("f3d", "model", "spatial-sketch-entity"),
+    );
+    cadmpeg_ir::design::ids::SpatialSketchEntityId::compose(
+        &namespace,
+        sketch_entity_tagged(&sketch, cadmpeg_ir::identity_key!("s"), persistent_id),
     )
 }
 
@@ -874,12 +942,14 @@ fn sketch_entity_curve(
 pub(crate) fn neutral_sketch_constraint_id(
     native_ref: &str,
     record_index: u32,
-) -> cadmpeg_ir::sketches::SketchConstraintId {
-    let stream = cadmpeg_ir::ids::IdentityKeyTail::percent_encode(
+) -> cadmpeg_ir::design::ids::SketchConstraintId {
+    let (namespace, stream) = derived(
         native_stream(native_ref).unwrap_or(DEFAULT_STREAM),
+        cadmpeg_ir::identity_namespace!("f3d", "model", "sketch-constraint"),
     );
-    cadmpeg_ir::sketches::SketchConstraintId::compose(
-        &cadmpeg_ir::identity_namespace!("f3d", "model", "sketch-constraint"),
+    let stream = cadmpeg_ir::ids::IdentityKeyTail::percent_encode(&stream);
+    cadmpeg_ir::design::ids::SketchConstraintId::compose(
+        &namespace,
         cadmpeg_ir::identity_key!("@")
             .then(record_index)
             .with_prefix(&stream),
@@ -889,13 +959,17 @@ pub(crate) fn neutral_sketch_constraint_id(
 /// The neutral dimension-constraint key derived from a `parameter` key and a
 /// dimension `form`, with the parameter key tail and form length-prefixed.
 pub(crate) fn neutral_dimension_constraint_id(
-    parameter: &cadmpeg_ir::features::ParameterId,
+    parameter: &cadmpeg_ir::design::ids::ParameterId,
     form: &str,
-) -> cadmpeg_ir::sketches::SketchConstraintId {
+) -> cadmpeg_ir::design::ids::SketchConstraintId {
+    let (namespace, _) = derived(
+        parameter.as_str(),
+        cadmpeg_ir::identity_namespace!("f3d", "model", "sketch-constraint"),
+    );
     let parameter_key = parameter.key();
     let form = cadmpeg_ir::ids::IdentityKeyTail::percent_encode(form);
-    cadmpeg_ir::sketches::SketchConstraintId::compose(
-        &cadmpeg_ir::identity_namespace!("f3d", "model", "sketch-constraint"),
+    cadmpeg_ir::design::ids::SketchConstraintId::compose(
+        &namespace,
         cadmpeg_ir::identity_key!("dimension")
             .colon(parameter_key.as_str().len())
             .colon(parameter_key)
@@ -927,22 +1001,10 @@ pub(crate) fn history_input_prefix(
 /// The [`history_input_prefix`] of `feature`'s key relative to
 /// `previous_state_id`.
 pub(crate) fn feature_input_prefix(
-    feature: &cadmpeg_ir::features::FeatureId,
+    feature: &cadmpeg_ir::design::ids::FeatureId,
     previous_state_id: i64,
 ) -> cadmpeg_ir::ids::IdentityKey {
     history_input_prefix(&feature.key(), previous_state_id)
-}
-
-/// Identity of the result state of `feature`, the history state `state_id`
-/// that its transition produces.
-pub(crate) fn history_result_state_id(
-    feature: &cadmpeg_ir::features::FeatureId,
-    state_id: i64,
-) -> cadmpeg_ir::ids::FeatureResultTopologyId {
-    cadmpeg_ir::ids::FeatureResultTopologyId::compose(
-        &cadmpeg_ir::identity_namespace!("f3d", "history-result", "state"),
-        history_input_prefix(&feature.key(), state_id),
-    )
 }
 
 /// The history-input state key for a `prefix` from [`history_input_prefix`].
@@ -955,28 +1017,6 @@ pub(crate) fn history_input_state_id(
     )
 }
 
-/// The history-input edge key for `slot` under a `prefix`.
-pub(crate) fn history_input_edge_id(
-    prefix: &cadmpeg_ir::ids::IdentityKey,
-    slot: impl Into<cadmpeg_ir::ids::IdentityKey>,
-) -> cadmpeg_ir::ids::HistoricalEdgeId {
-    cadmpeg_ir::ids::HistoricalEdgeId::compose(
-        &cadmpeg_ir::identity_namespace!("f3d", "history-input", "edge"),
-        prefix.clone().colon(slot),
-    )
-}
-
-/// The history-input vertex key for `slot` under a `prefix`.
-pub(crate) fn history_input_vertex_id(
-    prefix: &cadmpeg_ir::ids::IdentityKey,
-    slot: impl Into<cadmpeg_ir::ids::IdentityKey>,
-) -> cadmpeg_ir::ids::HistoricalVertexId {
-    cadmpeg_ir::ids::HistoricalVertexId::compose(
-        &cadmpeg_ir::identity_namespace!("f3d", "history-input", "vertex"),
-        prefix.clone().colon(slot),
-    )
-}
-
 /// The history-input face key for `slot` under a `prefix`.
 pub(crate) fn history_input_face_id(
     prefix: &cadmpeg_ir::ids::IdentityKey,
@@ -984,17 +1024,6 @@ pub(crate) fn history_input_face_id(
 ) -> cadmpeg_ir::ids::HistoricalFaceId {
     cadmpeg_ir::ids::HistoricalFaceId::compose(
         &cadmpeg_ir::identity_namespace!("f3d", "history-input", "face"),
-        prefix.clone().colon(slot),
-    )
-}
-
-/// The history-input body key for `slot` under a `prefix`.
-pub(crate) fn history_input_body_id(
-    prefix: &cadmpeg_ir::ids::IdentityKey,
-    slot: impl Into<cadmpeg_ir::ids::IdentityKey>,
-) -> cadmpeg_ir::ids::HistoricalBodyId {
-    cadmpeg_ir::ids::HistoricalBodyId::compose(
-        &cadmpeg_ir::identity_namespace!("f3d", "history-input", "body"),
         prefix.clone().colon(slot),
     )
 }
@@ -1185,12 +1214,99 @@ mod tests {
         decode_identity_key_component, design_segment, face_appearance_binding_id,
         native_design_feature_timeline_id_in_stream, native_design_type_id, native_scope,
         neutral_assembly_legacy_object_id, neutral_sketch_record_id, neutral_sketch_text_id,
-        same_native_occurrence, SCHEME_PREFIX,
+        record_stream, same_native_occurrence, SCHEME_PREFIX,
     };
     use crate::records::{
         feature::assembly::DesignAssemblyLegacySelection, recipes::ConstructionRecipeKind,
     };
     use cadmpeg_core::serde_erase::json;
+
+    #[test]
+    fn a_record_stream_ends_at_the_first_colon_of_the_id() {
+        let stream = native_scope("FusionAssetName[Active]/Breps.BlobParts/Body1.smbh");
+        assert_eq!(
+            record_stream(&format!(
+                "{stream}:asm-entity-change#0000001716:000000:000001"
+            )),
+            Some(stream.as_str())
+        );
+        assert_eq!(
+            record_stream(&format!("{stream}:sketch-point#30")),
+            Some(stream.as_str())
+        );
+        assert_eq!(record_stream(&stream), None);
+    }
+
+    #[test]
+    fn a_group_member_joint_names_its_member_under_an_archive_qualifier() {
+        let scope = crate::records::feature::scope::DesignParameterScope::empty(
+            "f3d:Design/BulkStream.dat:design-parameter-scope#10",
+            crate::records::feature::scope::DesignFeatureKind::AsBuilt,
+            10,
+        );
+        let group = super::neutral_assembly_joint_id(&scope);
+        let member = super::neutral_assembly_group_joint_id(&scope, 12);
+        assert_eq!(super::assembly_group_member(&group, &member), Some(12));
+        let qualified = |id: &cadmpeg_ir::products::JointId| {
+            cadmpeg_ir::products::JointId::mint(super::qualify(id.as_str(), "member").unwrap())
+                .unwrap()
+        };
+        assert_eq!(
+            super::assembly_group_member(&qualified(&group), &qualified(&member)),
+            Some(12)
+        );
+        assert_eq!(super::assembly_group_member(&group, &group), None);
+        assert_eq!(
+            super::assembly_group_member(&group, &qualified(&member)),
+            None
+        );
+    }
+
+    /// The merge qualifies the neutral ids of an archive member with the key
+    /// of the member, and a record of the merged namespace states the same
+    /// ids.
+    #[test]
+    fn a_record_of_an_archive_member_states_the_ids_that_the_merge_gives() {
+        use crate::records::sketch_placement::DesignSketchPlacement;
+        use cadmpeg_core::json;
+
+        let stream = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
+        let key = "0574d3e0-934b-4a4e-a78b-7f54f53c2287.f3d/xref/b";
+        let ids = |stream: &str| {
+            let scope = crate::records::feature::scope::DesignParameterScope::empty(
+                &format!("{stream}:design-parameter-scope#10"),
+                crate::records::feature::scope::DesignFeatureKind::AsBuilt,
+                10,
+            );
+            let placement: DesignSketchPlacement = json::from_value(json!({
+                "id": format!("{stream}:sketch-placement#0"), "entity_id": "0_35",
+                "byte_offset": 100, "class_tag": "305", "record_index": 5, "frame_length": 201,
+                "transform": [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]],
+                "paired_class_tag": "306", "paired_byte_offset": 301
+            }))
+            .unwrap();
+            let sketch = super::neutral_sketch_id(&placement);
+            [
+                super::neutral_feature_id(&scope).as_str().to_owned(),
+                super::neutral_assembly_joint_id(&scope).as_str().to_owned(),
+                super::neutral_assembly_group_joint_id(&scope, 12)
+                    .as_str()
+                    .to_owned(),
+                super::neutral_parameter_id_parts(stream, 11)
+                    .as_str()
+                    .to_owned(),
+                sketch.as_str().to_owned(),
+                super::neutral_spatial_sketch_id(&placement)
+                    .as_str()
+                    .to_owned(),
+                neutral_sketch_record_id(&sketch, 12).as_str().to_owned(),
+                neutral_sketch_text_id(&sketch, 13).as_str().to_owned(),
+            ]
+        };
+        let merged = ids(stream).map(|id| super::qualify(&id, key).unwrap());
+        assert_eq!(ids(&super::qualify(stream, key).unwrap()), merged);
+    }
 
     #[test]
     fn sheet_metal_rule_ids_preserve_owner_stream_and_record_identity() {
@@ -1285,50 +1401,6 @@ mod tests {
             Some("pin/xref/bolt")
         );
         assert!(!super::is_member_identity(&id));
-    }
-
-    #[test]
-    fn history_keys_preserve_admitted_colons_percent_escapes_and_signed_states() {
-        let feature = cadmpeg_ir::features::FeatureId::mint("f3d:model:feature#a:b%20c").unwrap();
-        let prefix = super::history_input_prefix(&feature.key(), -3);
-        assert_eq!(prefix.as_str(), "7:a:b%20c:-3");
-        assert_eq!(
-            super::history_input_edge_id(&prefix, 9).as_str(),
-            "f3d:history-input:edge#7:a:b%20c:-3:9"
-        );
-    }
-
-    #[test]
-    fn history_input_edge_slots_use_the_feature_and_state_key() {
-        let feature = cadmpeg_ir::features::FeatureId::mint("f3d:model:feature#fillet").unwrap();
-        let edge = super::history_input_edge_id(&super::feature_input_prefix(&feature, 7), 17);
-        assert_eq!(super::feature_input_edge_slot(&feature, 7, &edge), Some(17));
-        assert_eq!(super::feature_input_edge_slot(&feature, 8, &edge), None);
-        let other = cadmpeg_ir::features::FeatureId::mint("f3d:model:feature#other").unwrap();
-        assert_eq!(super::feature_input_edge_slot(&other, 7, &edge), None);
-        let escaped = cadmpeg_ir::features::FeatureId::mint("f3d:model:feature#a:b%20c").unwrap();
-        let edge = super::history_input_edge_id(&super::feature_input_prefix(&escaped, -3), 17);
-        assert_eq!(
-            super::feature_input_edge_slot(&escaped, -3, &edge),
-            Some(17)
-        );
-    }
-
-    #[test]
-    fn history_input_edge_slots_refuse_truncated_or_incompatible_keys() {
-        let feature = cadmpeg_ir::features::FeatureId::mint("f3d:model:feature#fillet").unwrap();
-        for key in [
-            "f3d:history-input:edge#6:fillet:7",
-            "f3d:history-input:edge#6:fillet:7:",
-            "f3d:history-input:edge#6:fillet:7:17:18",
-            "f3d:history-input:edge#6:fillet:7:-1",
-            "f3d:history-input:edge#6:fillet:7:017",
-            "f3d:brep:entity#6:fillet:7:17",
-            "f3d:history-input:edge#17",
-        ] {
-            let edge = cadmpeg_ir::ids::HistoricalEdgeId::mint(key).unwrap();
-            assert_eq!(super::feature_input_edge_slot(&feature, 7, &edge), None);
-        }
     }
 
     #[test]
@@ -1492,7 +1564,7 @@ mod tests {
 
     #[test]
     fn identityless_sketch_geometry_uses_a_disjoint_source_record_namespace() {
-        let sketch = cadmpeg_ir::sketches::SketchId::mint("f3d:model:sketch#example").unwrap();
+        let sketch = cadmpeg_ir::design::ids::SketchId::mint("f3d:model:sketch#example").unwrap();
         let persistent = neutral_sketch_text_id(&sketch, 42);
         let source_record = neutral_sketch_record_id(&sketch, 42);
         assert_ne!(persistent, source_record);

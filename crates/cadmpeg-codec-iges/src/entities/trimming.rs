@@ -19,7 +19,6 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::draft::{CommitSession, ModelDraft};
 use cadmpeg_ir::eval::finite_or_refusal;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsError, NurbsPoles3};
 use cadmpeg_ir::geometry::pcurve::PcurveMetadata;
 use cadmpeg_ir::geometry::pcurve::{
@@ -37,6 +36,7 @@ use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, Face, Loop, PcurveUse, Point, Region, Sense, Shell, Vertex,
 };
 use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::unknown::part::Cause;
 use cadmpeg_ir::CadIr;
 use std::cmp::Ordering;
@@ -45,6 +45,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Endpoint clustering compares every endpoint pair of one boundary. A boundary
 /// with more endpoints than this is not projected and reports a geometry loss.
+// resource-cap: MAX_BOUNDARY_CLUSTER_ENDPOINTS = 4
 pub(super) const MAX_BOUNDARY_CLUSTER_ENDPOINTS: usize = 16_384;
 
 struct BoundarySegment {
@@ -286,7 +287,6 @@ fn create_boundary_vertices(
             tolerance: Some(
                 cadmpeg_ir::scalar::PositiveLength::from_assigned_positive_real(tolerance),
             ),
-            native_ref: None,
         });
         let mut derivation_endpoints = Vec::new();
         for member in &cluster.members {
@@ -647,7 +647,7 @@ fn surface_parameter_bound_intervals(
 }
 
 fn source_curve_control_intervals(
-    ir: &CadIr,
+    index: &ModelIndex<'_>,
     curve_id: &CurveId,
     tables: (
         &BTreeMap<u32, &DirectoryEntry>,
@@ -666,12 +666,7 @@ fn source_curve_control_intervals(
     let active_id = curve_id.clone();
     active.insert(active_id);
     let result = (|| -> Result<Option<Vec<[DeclaredInterval; 3]>>, CodecError> {
-        let Some(curve) = ir
-            .geometry
-            .curves
-            .iter()
-            .find(|curve| curve.id == *curve_id)
-        else {
+        let Some(curve) = index.curves(curve_id.as_str(), cadmpeg_ir::index::StandardIndex) else {
             return Ok(None);
         };
         if let Some(sequence) = native_sequence_from_id(curve_id.as_str(), "iges:model:curve#D") {
@@ -704,7 +699,7 @@ fn source_curve_control_intervals(
                 let mut controls = Vec::new();
                 for child_id in child_ids {
                     let Some(child) = source_curve_control_intervals(
-                        ir, &child_id, tables, precision, factor, active, ctx,
+                        index, &child_id, tables, precision, factor, active, ctx,
                     )?
                     else {
                         return Ok(None);
@@ -720,7 +715,7 @@ fn source_curve_control_intervals(
                 let mut controls = Vec::new();
                 for segment in segments {
                     let Some(child) = source_curve_control_intervals(
-                        ir,
+                        index,
                         &segment.curve,
                         tables,
                         precision,
@@ -846,7 +841,7 @@ fn source_curve_control_polygon_within_bounds(
         return Ok(false);
     };
     let Some(controls) = source_curve_control_intervals(
-        index.ir(),
+        index,
         curve_id,
         tables,
         precision,
@@ -1923,7 +1918,6 @@ pub(super) fn clone_boundary_edge(edge: &Edge) -> Edge {
         carrier,
         ends: edge.ends.clone(),
         tolerance: edge.tolerance,
-        native_ref: None,
     }
 }
 
@@ -2998,7 +2992,6 @@ pub(super) fn project(
                             checked_sewing_tolerance,
                         ),
                     ),
-                    native_ref: None,
                 });
                 if item
                     .pcurves
@@ -3040,7 +3033,6 @@ pub(super) fn project(
                             cadmpeg_ir::units::FiniteVector::new(parameter_range),
                             None,
                         ),
-                        native_ref: None,
                     });
                     pcurve_uses.push(PcurveUse {
                         pcurve: id,
@@ -3064,7 +3056,6 @@ pub(super) fn project(
                     },
                     pcurves: pcurve_uses,
                     use_curve: None,
-                    native_ref: None,
                 });
             }
             if runs_backward {
@@ -3085,7 +3076,6 @@ pub(super) fn project(
                 id: loop_id.clone(),
                 face: face_id.clone(),
                 boundary: cadmpeg_ir::topology::LoopBoundary::Ring(ring),
-                native_ref: None,
             });
             if explicit_outer_sequence == Some(sequence) {
                 explicit_outer_loop = Some(loop_id.clone());
@@ -3175,7 +3165,6 @@ pub(super) fn project(
                         continue;
                     }
                 }),
-                native_ref: None,
             });
             let record_bounds = match support_parameter_bounds
                 .map(RecordBounds::try_new)
@@ -3262,7 +3251,6 @@ pub(super) fn project(
             name: None,
             color: None,
             tolerance: checked_face_tolerance,
-            native_ref: None,
         });
         ctx.charge_entities(1, "iges_geometry_trimming")?;
         let shell = Shell::new(shell_id.clone(), region_id.clone());
@@ -3282,7 +3270,6 @@ pub(super) fn project(
             name: None,
             color: None,
             visible: None,
-            native_ref: None,
             unstated: None,
         });
         candidate.model_mut().finalize();

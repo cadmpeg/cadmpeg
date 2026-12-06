@@ -93,8 +93,14 @@
           "targets": [
             {
               "entity": {
-                "kind": "shape_aspect",
-                "source_id": "#6"
+                "kind": "unresolved",
+                "native": {
+                  "codec": "step",
+                  "value": {
+                    "kind": "text",
+                    "value": "#6"
+                  }
+                }
               }
             }
           ]
@@ -119,8 +125,14 @@
           "targets": [
             {
               "entity": {
-                "kind": "shape_aspect",
-                "source_id": "#6"
+                "kind": "unresolved",
+                "native": {
+                  "codec": "step",
+                  "value": {
+                    "kind": "text",
+                    "value": "#6"
+                  }
+                }
               }
             }
           ]
@@ -147,8 +159,14 @@
           "targets": [
             {
               "entity": {
-                "kind": "shape_aspect",
-                "source_id": "#6"
+                "kind": "unresolved",
+                "native": {
+                  "codec": "step",
+                  "value": {
+                    "kind": "text",
+                    "value": "#6"
+                  }
+                }
               }
             }
           ]
@@ -164,8 +182,14 @@
           "targets": [
             {
               "entity": {
-                "kind": "shape_aspect",
-                "source_id": "#7"
+                "kind": "unresolved",
+                "native": {
+                  "codec": "step",
+                  "value": {
+                    "kind": "text",
+                    "value": "#7"
+                  }
+                }
               }
             }
           ]
@@ -177,8 +201,13 @@
               {
                 "datum": "step:presentation:pmi#7",
                 "modifiers": [
-                  "maximum_material_requirement",
-                  "distance:0.2"
+                  {
+                    "kind": "maximum_material_requirement"
+                  },
+                  {
+                    "distance": 0.2,
+                    "kind": "distance"
+                  }
                 ],
                 "precedence": 1
               }
@@ -192,7 +221,6 @@
         }
       ],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -201,7 +229,6 @@
           "id": "step:product:product#document",
           "instance_bodies": [],
           "occurrences": [],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -209,10 +236,8 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {},
     "process": {
@@ -231,7 +256,7 @@
     "scope": {
       "design": true,
       "model": true,
-      "process": true
+      "process": false
     },
     "source": {
       "attributes": {
@@ -310,6 +335,30 @@
         },
         "message": "the document plane-angle unit did not resolve; angles are unscaled and reported as radians",
         "severity": "error"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "pmi.aspect-unresolved",
+            "kind": "pmi_omitted",
+            "namespace": "step"
+          }
+        },
+        "message": "DATUM #7 identifies no decoded geometric item",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "pmi.aspect-unresolved",
+            "kind": "pmi_omitted",
+            "namespace": "step"
+          }
+        },
+        "message": "DATUM_FEATURE #6 identifies no decoded geometric item",
+        "severity": "warning"
       }
     ],
     "notes": [
@@ -317,7 +366,7 @@
     ],
     "transfer": {
       "geometry_transferred": false,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []

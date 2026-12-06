@@ -23,7 +23,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use crate::detect::{classify, header_attributes, StreamKind};
 use crate::dialect::{dialect_loss, layers, terminator_line, Family, StreamEvidence, TextEvidence};
 use crate::loss::SatLossCode;
-use crate::FORMAT;
+use crate::registry_ids::FORMAT;
 
 /// The part kind of a text stream's bytes from the point where reading
 /// stops to the end of the source.
@@ -537,9 +537,11 @@ fn build_result(
     let Some((mut brep, unprojected)) = payload else {
         return Ok(Decoded {
             ir,
-            body: DecodeBody {
-                losses,
-                ..DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::ContainerOnly {})
+            body: {
+                let mut body =
+                    DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::ContainerOnly {});
+                body.losses = losses;
+                body
             },
             source_fidelity: cadmpeg_ir::SourceFidelity::new(decode_digest),
         });
@@ -646,12 +648,14 @@ fn build_result(
         crate::coverage::UNKNOWN_SURFACE_FACES,
         stats.unknown_surface_faces(),
     );
-    let mut body = DecodeBody {
-        coverage,
-        losses,
-        ..DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::full(
+    let mut body = {
+        let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
+            cadmpeg_core::decode::DecodeDepth::Design,
             geometry_transferred,
-        ))
+        ));
+        body.coverage = coverage;
+        body.losses = losses;
+        body
     };
 
     let mut annotations = AnnotationBuilder::new();
@@ -813,7 +817,7 @@ fn unmapped_support_chart_losses(ir: &CadIr) -> Vec<cadmpeg_ir::report::loss::Lo
     for curve in &ir.geometry.procedural_curves {
         let context = match curve.definition() {
             ProceduralCurveDefinition::Intersection { context, .. } => context,
-            ProceduralCurveDefinition::SurfaceCurve { family } => family.context(),
+            ProceduralCurveDefinition::SurfaceCurve { family, .. } => family.context(),
             ProceduralCurveDefinition::SurfaceOffset(offset) => offset.context(),
             ProceduralCurveDefinition::Deformable(deformable) => deformable.context(),
             ProceduralCurveDefinition::Spring(spring) => spring.support_context(),

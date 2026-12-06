@@ -50,7 +50,6 @@ fn fixture(scale: f64) -> (crate::CadIr, SurfaceId) {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         },
         Curve {
             parameter_range: None,
@@ -66,7 +65,6 @@ fn fixture(scale: f64) -> (crate::CadIr, SurfaceId) {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         },
     ];
     ir.geometry.surfaces.push(Surface {
@@ -76,7 +74,6 @@ fn fixture(scale: f64) -> (crate::CadIr, SurfaceId) {
             cache: None,
         },
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
         construction_id,
@@ -86,7 +83,7 @@ fn fixture(scale: f64) -> (crate::CadIr, SurfaceId) {
                 spine_id,
                 Some(Box::new(SweepSurfaceConstruction {
                     primary_kind: 0,
-                    cache: crate::geometry::legacy_cache::CacheContract::Revision {
+                    cache: Some(crate::geometry::legacy_cache::CacheContract::Revision {
                         form: SweepRevisionForm {
                             revision: crate::scalar::PositiveI64::new(22601)
                                 .expect("positive revision"),
@@ -97,7 +94,7 @@ fn fixture(scale: f64) -> (crate::CadIr, SurfaceId) {
                                 RevisionSurfaceParameterization::default(),
                             ),
                         },
-                    },
+                    }),
                     layout: SweepSurfaceLayout::LawDriven {
                         mode: -2,
                         profile_range: [-scale, 0.0],

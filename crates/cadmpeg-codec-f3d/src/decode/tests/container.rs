@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 #![allow(
     clippy::cloned_ref_to_slice_refs,
     clippy::default_trait_access,
@@ -20,12 +19,12 @@ use cadmpeg_ir::report::loss::LossKind;
 use zip::CompressionMethod;
 
 use crate::loss::F3dLossCode;
-use crate::test_support::assembly_test::{
+use crate::test_support::assembly_fixture::{
     f3d_with_text_brep, f3d_with_text_brep_stream, f3d_without_brep,
     synthetic_ambiguous_multi_brep_f3d,
 };
-use crate::test_support::manifest_test::write_synthetic_manifests;
-use crate::test_support::smbh_header_test::synthetic_smbh;
+use crate::test_support::manifest_fixture::write_synthetic_manifests;
+use crate::test_support::smbh_header_fixture::synthetic_smbh;
 use crate::F3dCodec;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 
@@ -361,7 +360,7 @@ fn docstruct_metadata_distinguishes_absent_and_empty_subtype() {
         zip.write_all(properties.as_bytes()).unwrap();
         let archive = zip.finish().unwrap().into_inner();
         for depth in [
-            cadmpeg_core::decode::DecodeDepth::Full,
+            cadmpeg_core::decode::DecodeDepth::Design,
             cadmpeg_core::decode::DecodeDepth::Container,
         ] {
             let decoded = F3dCodec
@@ -466,10 +465,61 @@ fn malformed_text_brep_returns_an_entry_named_error() {
 }
 
 #[test]
+fn a_zero_pair_body_map_classifies_the_blob_it_names_and_selects_no_body() {
+    use crate::test_support::body_map_fixture::{
+        f3d_with_model_breps_and_zero_pair_carrier, ModelBlob,
+    };
+    let model = synthetic_smbh();
+    let blobs = [ModelBlob {
+        basename: "BREP.model.smbh",
+        smbh: &model,
+        selector: 0,
+    }];
+    let selected = |blobs: &[ModelBlob<'_>], basename: &str, extra: &[(&str, &[u8])]| {
+        let archive = f3d_with_model_breps_and_zero_pair_carrier(blobs, basename, extra);
+        crate::test_support::zip_fixture::with_scan(&archive, |scan| {
+            crate::design::decode::body::design_model_selection(scan)
+                .map(|selection| (selection.blob_names, selection.explicitly_empty))
+                .map_err(|error| error.to_string())
+        })
+    };
+    let model_only = Ok((vec!["BREP.model.smbh".to_string()], false));
+    let unclassified = "do not classify every binary BREP entry exactly once";
+    let other: &[u8] = &[0; 16];
+
+    // The archive holds the named blob: the carrier classifies it.
+    assert_eq!(
+        selected(&blobs, "BREP.other.smbh", &[("BREP.other.smbh", other)]),
+        model_only
+    );
+    // The archive holds no blob of that basename.
+    assert_eq!(selected(&blobs, "BREP.other.smbh", &[]), model_only);
+    // The carrier names the blob a populated map names.
+    assert_eq!(selected(&blobs, "BREP.model.smbh", &[]), model_only);
+    // A blob no carrier names stays unclassified.
+    assert!(
+        selected(&blobs, "BREP.other.smbh", &[("BREP.third.smbh", other)])
+            .unwrap_err()
+            .contains(unclassified)
+    );
+    // A zero-pair carrier names a `.smbh` basename: a `.smb` name is no carrier.
+    assert!(
+        selected(&blobs, "BREP.other.smb", &[("BREP.other.smb", other)])
+            .unwrap_err()
+            .contains(unclassified)
+    );
+    // Zero-pair carriers alone state no map: every archive blob is a model blob.
+    assert_eq!(
+        selected(&[], "BREP.other.smbh", &[("BREP.other.smbh", other)]),
+        Ok((vec!["BREP.other.smbh".to_string()], false))
+    );
+}
+
+#[test]
 fn empty_model_maps_do_not_decode_or_blame_a_sketch_snapshot() {
-    let snapshot = crate::test_support::smbh_geometry_test::synthetic_wire_body_smbh();
-    let archive = crate::test_support::body_map_test::f3d_with_empty_model_maps(&snapshot, &[]);
-    crate::test_support::zip_test::with_scan(&archive, |scan| {
+    let snapshot = crate::test_support::smbh_geometry_fixture::synthetic_wire_body_smbh();
+    let archive = crate::test_support::body_map_fixture::f3d_with_empty_model_maps(&snapshot, &[]);
+    crate::test_support::zip_fixture::with_scan(&archive, |scan| {
         let selection = crate::design::decode::body::design_model_selection(scan).unwrap();
         assert!(selection.explicitly_empty);
         assert!(selection.blob_names.is_empty());
@@ -499,8 +549,8 @@ fn empty_model_maps_do_not_decode_or_blame_a_sketch_snapshot() {
 
 #[test]
 fn model_brep_reports_distinguish_failed_and_successful_empty_decodes() {
-    use crate::test_support::smbh_header_test::smbh_header_prefix;
-    use crate::test_support::tokens_test::{push_u8_string, t_end, t_ident};
+    use crate::test_support::smbh_header_fixture::smbh_header_prefix;
+    use crate::test_support::tokens_fixture::{push_u8_string, t_end, t_ident};
 
     let mut empty = smbh_header_prefix();
     t_ident(&mut empty, "asmheader");
@@ -512,7 +562,7 @@ fn model_brep_reports_distinguish_failed_and_successful_empty_decodes() {
         (b"invalid header".to_vec(), "not a decodable BinaryFile"),
         (empty, "decoded successfully"),
     ] {
-        let archive = crate::test_support::zip_test::f3d_with_smbh(&stream);
+        let archive = crate::test_support::zip_fixture::f3d_with_smbh(&stream);
         let decoded = F3dCodec
             .decode(&mut Cursor::new(archive), &DecodeOptions::default())
             .unwrap();
@@ -536,15 +586,15 @@ fn model_brep_reports_distinguish_failed_and_successful_empty_decodes() {
 /// explicitly empty model-body maps, is an empty design.
 #[test]
 fn a_parameter_only_design_stream_decodes_as_an_empty_design() {
-    let snapshot = crate::test_support::smbh_geometry_test::synthetic_wire_body_smbh();
-    let archive = crate::test_support::body_map_test::f3d_with_empty_model_maps_and_parameters(
+    let snapshot = crate::test_support::smbh_geometry_fixture::synthetic_wire_body_smbh();
+    let archive = crate::test_support::body_map_fixture::f3d_with_empty_model_maps_and_parameters(
         &snapshot,
         &[],
     );
     let decoded = F3dCodec
         .decode(&mut Cursor::new(archive), &DecodeOptions::default())
         .unwrap();
-    let native = crate::test_support::native_test::f3d_native(decoded.ir());
+    let native = crate::test_support::native_fixture::f3d_native(decoded.ir());
     assert_eq!(native.design_parameter_scopes.len(), 1);
     assert_eq!(native.design_parameters.len(), 1);
     assert_eq!(native.design_parameter_owners.len(), 1);
@@ -600,17 +650,19 @@ fn the_file_definition_is_the_root_occurrence_prototype_or_the_one_unplaced_defi
         label: None,
         description: None,
         part_number: None,
+        title: None,
         bom_properties: std::collections::BTreeMap::new(),
-        bodies: Vec::new(),
-        sketches: Vec::new(),
-        native_ref: None,
         generated_from: None,
+        bodies: Vec::new(),
+        native_ref: None,
         storage: cadmpeg_ir::products::Storage::Embedded,
         occurrences: Vec::new(),
         instance_bodies: Vec::new(),
-        representations: Vec::new(),
+        representations: None,
+        default_representation: None,
         units: None,
         general_tolerance: None,
+        unstated: None,
         active: None,
     };
     let occurrence = |id: &str, definition: &str| Occurrence {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::test_support::assembly_test::{
+use crate::test_support::assembly_fixture::{
     f3d_with_redirections_json, f3d_with_reference_table_and_identity_xrefs,
     f3z_archive_with_design_description, redirections_json,
 };
@@ -129,7 +129,7 @@ fn unknown_reference_type_reports_one_table_loss() {
                         depth: if container_only {
                             cadmpeg_core::decode::DecodeDepth::Container
                         } else {
-                            cadmpeg_core::decode::DecodeDepth::Full
+                            cadmpeg_core::decode::DecodeDepth::Design
                         },
                         ..DecodeOptions::default()
                     },
@@ -169,7 +169,7 @@ fn derived_rows_decode_without_table_loss_and_survive_native_reload() {
                         depth: if container_only {
                             cadmpeg_core::decode::DecodeDepth::Container
                         } else {
-                            cadmpeg_core::decode::DecodeDepth::Full
+                            cadmpeg_core::decode::DecodeDepth::Design
                         },
                         ..DecodeOptions::default()
                     },

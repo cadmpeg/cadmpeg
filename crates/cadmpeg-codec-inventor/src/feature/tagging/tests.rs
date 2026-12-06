@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{definition, native_losses, refusal, CLASS_ID};
+use super::{native_losses, refusal, CLASS_ID};
 use crate::feature::{FeatureInventory, PmDcFeature, PmDcFeatureProperty};
 use crate::pmdc::{PmDcListMetadata, PmDcReference, PmDcReferenceList};
 use cadmpeg_core::serde_erase::json;
@@ -110,11 +110,6 @@ fn tagging_body_selection_keeps_native_definition_and_pinned_loss() {
         assert_eq!(notes[0].code.local_code(), code);
         assert_eq!(notes[0].message, "1 Tagging feature(s) remain native: slot 0 body selection requires its input/result revision and topology-naming effect.");
     }
-    assert!(
-        matches!(definition(true), cadmpeg_ir::features::FeatureDefinition::Operation(
-        cadmpeg_ir::features::FeatureOperation::Native {kind: cadmpeg_ir::features::NativeFeatureKind::Other(ref kind), ref parameters}
-    ) if kind == "Tagging" && parameters.is_empty())
-    );
 }
 
 fn changed_feature(version: u8, marker: u16, references: &[u32]) -> PmDcFeature {

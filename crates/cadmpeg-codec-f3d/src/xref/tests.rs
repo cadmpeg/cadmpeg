@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! XREF and BREP-less document tests.
-#![allow(clippy::unwrap_used)]
 #![allow(
     clippy::cloned_ref_to_slice_refs,
     clippy::default_trait_access,
@@ -24,12 +23,12 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use zip::CompressionMethod;
 
 use crate::loss::F3dLossCode;
-use crate::test_support::assembly_test::{
+use crate::test_support::assembly_fixture::{
     f3d_with_redirections_json, f3d_without_brep, redirections_json,
 };
-use crate::test_support::manifest_test::write_synthetic_manifests;
-use crate::test_support::native_test::f3d_native;
-use crate::test_support::streams_test::design_metastream_with_records;
+use crate::test_support::manifest_fixture::write_synthetic_manifests;
+use crate::test_support::native_fixture::f3d_native;
+use crate::test_support::streams_fixture::design_metastream_with_records;
 use crate::test_support::{cross_document_reference, local_reference, lp_utf16};
 use crate::F3dCodec;
 
@@ -162,7 +161,7 @@ fn redirections_property_keys_are_not_collapsed_before_admission() {
         let json = format!(r#"{prefix},"references":[{{"from":"root.f3d","relativePath":"part.f3d","type":"XREF","properties":{properties}}}]}}"#);
         assert_eq!(super::parse(&cadmpeg_core::decode::test_support::service_decode_context(), json.as_bytes()).is_ok(), valid, "{label}");
         let document = f3d_with_redirections_json("assembly-design", json.as_bytes());
-        for depth in [cadmpeg_core::decode::DecodeDepth::Full, cadmpeg_core::decode::DecodeDepth::Container] {
+        for depth in [cadmpeg_core::decode::DecodeDepth::Design, cadmpeg_core::decode::DecodeDepth::Container] {
             let container_only = depth == cadmpeg_core::decode::DecodeDepth::Container;
             let decoded = EditableDecodeResult::from(F3dCodec.decode(
                 &mut Cursor::new(&document),
@@ -1020,7 +1019,9 @@ fn attributed_legacy_external_placements_keep_the_transform_owner_and_source() {
             .model
             .occurrences
             .iter()
-            .find(|occurrence| occurrence.native_ref.as_deref() == Some(reference.id.as_str()))
+            .find(|occurrence| {
+                occurrence.native_ref == cadmpeg_ir::native::native_record_id(&reference.id)
+            })
             .unwrap();
         let expected = if transform.is_some() {
             [
@@ -1700,7 +1701,7 @@ mod document_admission;
 #[test]
 fn identity_insert_carrier_requires_duplicate_targets_and_exact_closure() {
     let role = "aaaabbbb-cccc-dddd-eeee-ffff00001111";
-    let mut body = crate::test_support::component_insert_test::identity_insert_carrier(role, 10);
+    let mut body = crate::test_support::component_insert_fixture::identity_insert_carrier(role, 10);
     let metadata_tail = 251;
     for flag in [0, 1] {
         for token in [1_u64, 2] {
@@ -1879,7 +1880,9 @@ fn a_component_path_carrier_supplies_the_current_root_pose() {
         .model
         .occurrences
         .iter()
-        .find(|occurrence| occurrence.native_ref.as_deref() == Some(reference.id.as_str()))
+        .find(|occurrence| {
+            occurrence.native_ref == cadmpeg_ir::native::native_record_id(&reference.id)
+        })
         .expect("root occurrence");
     assert!((occurrence.transform.unwrap().rows()[0][3] - 120.0).abs() < EPS_PLACEMENT_TRANSLATION);
     assert!(decoded

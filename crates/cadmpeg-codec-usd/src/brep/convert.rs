@@ -11,9 +11,11 @@ use super::{
     AnalyticCurve, AnalyticPcurve, AnalyticSurface, Brep, Catalog, CurveKind, Form,
     NurbsCurveRecord, NurbsSurfaceRecord, PcurveKind, Reference, SurfaceKind,
 };
+use cadmpeg_core::parallelism::{Ordered, Schedule};
 use cadmpeg_ir::math::portable::Portable;
 
 /// The largest angle one rational quadratic arc segment spans.
+// resource-cap: MAX_ARC_SEGMENT = N
 const MAX_ARC_SEGMENT: f64 = std::f64::consts::FRAC_PI_2;
 /// Relative slack of a parameter box over the parameters it holds.
 const BOX_MARGIN: f64 = 1e-6;
@@ -876,6 +878,7 @@ pub(crate) fn segment<const N: usize>(
 }
 
 /// The deepest bisection of a traced curve.
+// resource-cap: MAX_TRACE_DEPTH = N
 const MAX_TRACE_DEPTH: usize = 12;
 /// Spans of a traced curve before bisection.
 const FIRST_SPANS: usize = 4;
@@ -1113,11 +1116,11 @@ fn basis(knots: &[f64], degree: usize, count: usize, t: f64) -> Option<(usize, V
         .rev()
         .find(|index| knots[*index] <= t && knots[*index] < knots[*index + 1])
         .unwrap_or(degree);
-    let zeros = || (0..=degree).map(|_| 0.0).collect::<Vec<f64>>();
-    let mut values = zeros();
+    let order = knots.get(..=degree)?.len();
+    let mut buffer: Vec<f64> = std::iter::repeat_n(0.0, 3 * order).collect();
+    let (values, sides) = buffer.split_at_mut(order);
+    let (left, right) = sides.split_at_mut(order);
     values[0] = 1.0;
-    let mut left = zeros();
-    let mut right = zeros();
     for level in 1..=degree {
         left[level] = t - knots[span + 1 - level];
         right[level] = knots[span + level] - t;
@@ -1134,7 +1137,8 @@ fn basis(knots: &[f64], degree: usize, count: usize, t: f64) -> Option<(usize, V
         }
         values[level] = saved;
     }
-    Some((span, values))
+    buffer.truncate(order);
+    Some((span, buffer))
 }
 
 /// The homogeneous point `(w·x, w·y, w·z, w)` at `(u, v)` of a NURBS
@@ -1243,6 +1247,9 @@ fn on_edge(
     let Some(edge) = helper(&part) else {
         return false;
     };
+    let Some(seeds) = edge.seeds() else {
+        return false;
+    };
     let (Some(low), Some(high)) = (
         pcurve.knots.get(pcurve.order - 1),
         pcurve.knots.get(pcurve.points.len()),
@@ -1259,7 +1266,8 @@ fn on_edge(
         else {
             return false;
         };
-        edge.nearest(point)
+        seeds
+            .nearest(point)
             .and_then(|t| edge.point_at(t))
             .is_some_and(|nearest| {
                 let gap = sub(nearest, point);
@@ -1587,75 +1595,28 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
     }
     let mut pcurves = Vec::new();
     let mut trimmed = true;
-    for (index, oriented) in brep.oriented_edges.iter().enumerate() {
-        let face = brep.faces.iter().position(|face| {
-            face.loops.iter().any(|loop_| {
-                brep.loops
-                    .get(*loop_)
-                    .is_some_and(|record| record.oriented_edges.contains(&index))
-            })
-        });
-        let mapped = face.and_then(|face| {
-            let (carrier, surface_maps) = maps.get(face)?;
-            let curve = match oriented.pcurve {
-                Some((Catalog::Nurbs, pcurve)) => brep.nurbs_pcurves.get(pcurve)?.clone(),
-                Some((Catalog::Analytic, pcurve)) => analytic_pcurve(brep.analytic_pcurves.get(pcurve)?).ok()?.0,
-                None => planar_pcurve(brep, *carrier, oriented, &out, tolerance)?,
-            };
-            let collapsed_edge = out.edges.get(oriented.edge).is_some_and(|edge| {
-                let [start, end] = edge.vertices;
-                start == end
-                    && edge.curve.is_some_and(|(_, curve)| {
-                        out.nurbs_curves
-                            .get(curve)
-                            .is_some_and(|curve| collapsed(curve, out.tolerance))
-                    })
-            });
-            if collapsed_edge {
-                return mapped_pcurve(&curve, surface_maps, tolerance);
+    let mut owners = vec![None; brep.oriented_edges.len()];
+    for (face, record) in brep.faces.iter().enumerate() {
+        let uses = record
+            .loops
+            .iter()
+            .filter_map(|loop_| brep.loops.get(*loop_))
+            .flat_map(|loop_| &loop_.oriented_edges);
+        for oriented in uses {
+            if let Some(owner @ None) = owners.get_mut(*oriented) {
+                *owner = Some(face);
             }
-            let revolved = match carrier {
-                (Catalog::Analytic, index) => brep.analytic_surfaces.get(*index).filter(|surface| {
-                    matches!(
-                        surface.kind,
-                        SurfaceKind::Cylinder | SurfaceKind::Cone | SurfaceKind::Sphere | SurfaceKind::Torus
-                    )
-                }),
-                (Catalog::Nurbs, _) => None,
-            };
-            let plane = matches!(carrier, (Catalog::Analytic, index)
-                if brep.analytic_surfaces.get(*index).is_some_and(|surface| surface.kind == SurfaceKind::Plane));
-            let edge_curve = out.nurbs_curves.get(oriented.edge)?;
-            let range = out.edges.get(oriented.edge)?.range;
-            match revolved {
-                Some(surface) => projected_pcurve(
-                    surface,
-                    &curve,
-                    edge_curve,
-                    range,
-                    oriented.orientation,
-                    surface_maps,
-                    tolerance,
-                ),
-                None if plane => mapped_pcurve(&curve, surface_maps, tolerance),
-                None => {
-                    let guide = mapped_pcurve(&curve, surface_maps, tolerance)?;
-                    let surface = out.nurbs_surfaces.get(face)?;
-                    if on_edge(surface, &guide, edge_curve, range, out.tolerance) {
-                        return Some(guide);
-                    }
-                    projected_nurbs_pcurve(
-                        &out.nurbs_surfaces.get(face)?.clone(),
-                        &guide,
-                        edge_curve,
-                        range,
-                        oriented.orientation,
-                        tolerance,
-                    )
-                    .or(Some(guide))
-                }
-            }
-        });
+        }
+    }
+    let pcurve =
+        |index: usize| oriented_pcurve(brep, &out, &maps, tolerance, index, owners[index]?);
+    let Ordered { serial, parallel } = Schedule::default().ordered(
+        owners.len(),
+        &pcurve,
+        || Some(()),
+        |(), index| pcurve(index),
+    );
+    for mapped in serial.into_iter().chain(parallel) {
         match mapped {
             Some(curve) => pcurves.push(curve),
             None => trimmed = false,
@@ -1676,6 +1637,83 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
         }
     }
     Ok(Converted { brep: out, trimmed })
+}
+
+/// The NURBS pcurve of oriented edge `index` of `brep` on face `face`, in
+/// the converted B-rep `out` whose surfaces carry `maps`.
+fn oriented_pcurve(
+    brep: &Brep,
+    out: &Brep,
+    maps: &[((Catalog, usize), [ParamMap; 2])],
+    tolerance: f64,
+    index: usize,
+    face: usize,
+) -> Option<NurbsCurveRecord<2>> {
+    let oriented = brep.oriented_edges.get(index)?;
+    let (carrier, surface_maps) = maps.get(face)?;
+    let curve = match oriented.pcurve {
+        Some((Catalog::Nurbs, pcurve)) => brep.nurbs_pcurves.get(pcurve)?.clone(),
+        Some((Catalog::Analytic, pcurve)) => {
+            analytic_pcurve(brep.analytic_pcurves.get(pcurve)?).ok()?.0
+        }
+        None => planar_pcurve(brep, *carrier, oriented, out, tolerance)?,
+    };
+    let collapsed_edge = out.edges.get(oriented.edge).is_some_and(|edge| {
+        let [start, end] = edge.vertices;
+        start == end
+            && edge.curve.is_some_and(|(_, curve)| {
+                out.nurbs_curves
+                    .get(curve)
+                    .is_some_and(|curve| collapsed(curve, out.tolerance))
+            })
+    });
+    if collapsed_edge {
+        return mapped_pcurve(&curve, surface_maps, tolerance);
+    }
+    let revolved = match carrier {
+        (Catalog::Analytic, index) => brep.analytic_surfaces.get(*index).filter(|surface| {
+            matches!(
+                surface.kind,
+                SurfaceKind::Cylinder
+                    | SurfaceKind::Cone
+                    | SurfaceKind::Sphere
+                    | SurfaceKind::Torus
+            )
+        }),
+        (Catalog::Nurbs, _) => None,
+    };
+    let plane = matches!(carrier, (Catalog::Analytic, index)
+        if brep.analytic_surfaces.get(*index).is_some_and(|surface| surface.kind == SurfaceKind::Plane));
+    let edge_curve = out.nurbs_curves.get(oriented.edge)?;
+    let range = out.edges.get(oriented.edge)?.range;
+    match revolved {
+        Some(surface) => projected_pcurve(
+            surface,
+            &curve,
+            edge_curve,
+            range,
+            oriented.orientation,
+            surface_maps,
+            tolerance,
+        ),
+        None if plane => mapped_pcurve(&curve, surface_maps, tolerance),
+        None => {
+            let guide = mapped_pcurve(&curve, surface_maps, tolerance)?;
+            let surface = out.nurbs_surfaces.get(face)?;
+            if on_edge(surface, &guide, edge_curve, range, out.tolerance) {
+                return Some(guide);
+            }
+            projected_nurbs_pcurve(
+                surface,
+                &guide,
+                edge_curve,
+                range,
+                oriented.orientation,
+                tolerance,
+            )
+            .or(Some(guide))
+        }
+    }
 }
 
 /// The boundary curve of `surface` along `axis` at the low or high end of
