@@ -114,7 +114,10 @@ fn a_projected_distance_to_an_axis_line_is_doubled() {
         let definition =
             json::to_value(&projected.reads.constraints[0].design.relation).expect("wire");
         assert_eq!(definition["kind"], "distance");
-        assert_eq!(definition["doubled"].as_bool(), flagged.then_some(true));
+        assert_eq!(
+            definition["value"]["doubled"].as_bool(),
+            flagged.then_some(true)
+        );
     }
 }
 
@@ -122,14 +125,17 @@ fn a_projected_distance_to_an_axis_line_is_doubled() {
 fn a_distance_to_an_axis_line_is_twice_the_distance() {
     let plain = distance_definition(&[]);
     assert_eq!(plain["kind"], "distance");
-    assert!(plain.get("doubled").is_none(), "{plain}");
+    assert!(plain["value"].get("doubled").is_none(), "{plain}");
     for axis in [&[7][..], &[3], &[7, 3]] {
         let definition = distance_definition(axis);
         assert_eq!(definition["kind"], "distance", "{definition}");
-        assert_eq!(definition["doubled"], true);
-        assert_eq!(definition["along"], "aligned");
-        assert_eq!(definition["value"]["kind"], "parameter");
-        assert_eq!(definition["value"]["value"], "inventor:test:parameter#1");
+        assert_eq!(definition["value"]["doubled"], true, "{definition}");
+        assert_eq!(definition["value"]["along"]["kind"], "aligned");
+        assert_eq!(definition["value"]["value"]["kind"], "parameter");
+        assert_eq!(
+            definition["value"]["value"]["value"],
+            "inventor:test:parameter#1"
+        );
     }
 }
 
