@@ -277,6 +277,8 @@ pub(crate) enum F3dLossCode {
     DecalPlacementLayoutAssumed,
     /// A Decal placement record stores a normal outside the direction of `U x V` and its opposite.
     DecalPlacementNormalAssumed,
+    /// A Decal placement is read with its image unreflected from the side that the stored normal points away from, or with a set flag byte after `V` as a reversed image axis.
+    DecalPlacementOrientationAssumed,
     DecalImageUnresolved,
     DecalDefinitionUnresolved,
     /// A body-override appearance replaced a different appearance that the body's material assignment names; the override is assumed to take precedence.
@@ -645,6 +647,7 @@ pub(crate) enum F3dLossCode {
     FeatureProfileCoincidentBoundaryAssumed,
     FeatureProfileCrossingRunsAssumed,
     FeatureProfilePartialEntryAssumed,
+    FeatureProfileArcBridgeAssumed,
     /// Extrude profile selections matched a counted member to an edge of
     /// coincident curves by the direction of the curve it names.
     /// Extrude profile selections joined stored loops to faces through the assumed reading of their first entry operand.
@@ -1295,6 +1298,9 @@ impl F3dLossCode {
             Self::ReferenceImageFlagAssumed => "appearance.reference-image-flag-assumed",
             Self::DecalPlacementLayoutAssumed => "appearance.decal-placement-layout-assumed",
             Self::DecalPlacementNormalAssumed => "appearance.decal-placement-normal-assumed",
+            Self::DecalPlacementOrientationAssumed => {
+                "appearance.decal-placement-orientation-assumed"
+            }
             Self::DecalImageUnresolved => "appearance.decal-image-unresolved",
             Self::DecalDefinitionUnresolved => "appearance.decal-definition-unresolved",
             Self::BodyOverridePrecedenceAssumed => "appearance.body-override-precedence-assumed",
@@ -1571,6 +1577,7 @@ impl F3dLossCode {
                 "feature.profile-coincident-boundary-assumed"
             }
             Self::FeatureProfileCrossingRunsAssumed => "feature.profile-crossing-runs-assumed",
+            Self::FeatureProfileArcBridgeAssumed => "feature.profile-arc-bridge-assumed",
             Self::FeatureProfilePartialEntryAssumed => "feature.profile-partial-entry-assumed",
             Self::FeatureProfileRegionIdentitiesStale => "feature.profile-region-identities-stale",
             Self::FeatureProfileMemberReferenceLost => "feature.profile-member-reference-lost",
@@ -2111,6 +2118,7 @@ impl F3dLossCode {
             | Self::FlaggedBaseFeatureBodySelected
             | Self::DecalPlacementLayoutAssumed
             | Self::DecalPlacementNormalAssumed
+            | Self::DecalPlacementOrientationAssumed
             | Self::DecalImageUnresolved
             | Self::DecalDefinitionUnresolved
             | Self::EdgeReferenceLostUnrepaired
@@ -2289,6 +2297,7 @@ impl F3dLossCode {
             | Self::FeatureProfileCoincidentBoundaryAssumed
             | Self::FeatureProfileCrossingRunsAssumed
             | Self::FeatureProfilePartialEntryAssumed
+            | Self::FeatureProfileArcBridgeAssumed
             | Self::FeatureProfileLoopFlagsAssumed
             | Self::FeatureProfileRegionIdentitiesStale
             | Self::FeatureProfileMemberReferenceLost
@@ -2807,6 +2816,7 @@ impl F3dLossCode {
             | Self::FeatureProfileCoincidentBoundaryAssumed
             | Self::FeatureProfileCrossingRunsAssumed
             | Self::FeatureProfilePartialEntryAssumed
+            | Self::FeatureProfileArcBridgeAssumed
             | Self::FeatureProfileLoopFlagsAssumed
             | Self::FeatureProfileRegionIdentitiesStale
             | Self::FeatureProfileMemberReferenceLost
@@ -3002,6 +3012,7 @@ impl F3dLossCode {
             | Self::ReferenceImageFlagAssumed
             | Self::DecalPlacementLayoutAssumed
             | Self::DecalPlacementNormalAssumed
+            | Self::DecalPlacementOrientationAssumed
             | Self::DecalImageUnresolved
             | Self::DecalDefinitionUnresolved
             | Self::EdgeReferenceLostUnrepaired
@@ -3268,6 +3279,7 @@ mod tests {
                 "appearance.reference-image-flag-assumed",
                 "appearance.decal-placement-layout-assumed",
                 "appearance.decal-placement-normal-assumed",
+                "appearance.decal-placement-orientation-assumed",
                 "appearance.decal-image-unresolved",
                 "appearance.decal-definition-unresolved",
                 "appearance.body-override-precedence-assumed",
@@ -3457,6 +3469,7 @@ mod tests {
                 "feature.profile-coincident-boundary-assumed",
                 "feature.profile-crossing-runs-assumed",
                 "feature.profile-partial-entry-assumed",
+                "feature.profile-arc-bridge-assumed",
                 "feature.profile-loop-flags-assumed",
                 "feature.profile-cut-regions-assumed",
                 "feature.profile-region-identities-stale",

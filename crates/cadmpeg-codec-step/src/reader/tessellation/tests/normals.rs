@@ -8,23 +8,35 @@ use cadmpeg_ir::units::FiniteVector3;
 
 #[test]
 fn tessellation_normal_rows_preserve_extreme_finite_directions() {
-    let rows = Value::List(vec![
-        Value::List(vec![
-            Value::Real(FiniteReal::new(f64::MAX).expect("finite fixture")),
-            Value::Real(FiniteReal::ZERO),
-            Value::Real(FiniteReal::ZERO),
-        ]),
-        Value::List(vec![
-            Value::Real(FiniteReal::new(2.0_f64.powi(-800)).expect("finite fixture")),
-            Value::Real(FiniteReal::ZERO),
-            Value::Real(FiniteReal::ZERO),
-        ]),
-        Value::List(vec![
-            Value::Real(FiniteReal::new(f64::from_bits(1)).expect("finite fixture")),
-            Value::Real(FiniteReal::ZERO),
-            Value::Real(FiniteReal::ZERO),
-        ]),
-    ]);
+    let rows = Value::List(
+        vec![
+            Value::List(
+                vec![
+                    Value::Real(FiniteReal::new(f64::MAX).expect("finite fixture")),
+                    Value::Real(FiniteReal::ZERO),
+                    Value::Real(FiniteReal::ZERO),
+                ]
+                .into(),
+            ),
+            Value::List(
+                vec![
+                    Value::Real(FiniteReal::new(2.0_f64.powi(-800)).expect("finite fixture")),
+                    Value::Real(FiniteReal::ZERO),
+                    Value::Real(FiniteReal::ZERO),
+                ]
+                .into(),
+            ),
+            Value::List(
+                vec![
+                    Value::Real(FiniteReal::new(f64::from_bits(1)).expect("finite fixture")),
+                    Value::Real(FiniteReal::ZERO),
+                    Value::Real(FiniteReal::ZERO),
+                ]
+                .into(),
+            ),
+        ]
+        .into(),
+    );
     assert_eq!(
         super::super::normal_rows(Some(&rows)).map(|normals| normals
             .into_iter()
