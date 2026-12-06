@@ -334,6 +334,7 @@ pub(crate) fn project(
             &mut scoped_parameters,
             &places,
         );
+        pattern::type_sketch_counts(sketches, &mut scoped_parameters, &places);
         let features = scopes
             .values()
             .flat_map(|(_, projected)| &projected.features)

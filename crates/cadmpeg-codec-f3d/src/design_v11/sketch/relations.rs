@@ -6,19 +6,25 @@ use cadmpeg_ir::design::construction::ScalarDimension;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ids::SketchEntityId;
+use cadmpeg_ir::design::names::InstanceIndex;
 use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
+use cadmpeg_ir::design::ops::shared::Spacing;
 use cadmpeg_ir::design::ops::sketch::{
-    AngleOperands, DistanceAxis, Operand, Planar, RadialMeasure, SketchRelation, SketchSpace,
+    AngleOperands, DistanceAxis, Operand, Planar, RadialMeasure, SketchPattern, SketchPatternAxis,
+    SketchPatternDirection, SketchPatternInstance, SketchPatternLayout, SketchRelation,
+    SketchSpace,
 };
 use cadmpeg_ir::design::options::{BlankText, NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked, Selection};
-use cadmpeg_ir::design::units::Quantity;
+use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 
 use super::points::{named, Named, Points};
+use crate::design::constraints::scalar_close;
 use crate::design::sketches::{
-    SketchAxis, SketchConstraintDefinition as Kind, SketchDistanceMeasurement, SketchLocus,
-    SketchNativeOperand,
+    SketchAxis, SketchCircularPattern, SketchConstraintDefinition as Kind,
+    SketchDistanceMeasurement, SketchLocus, SketchNativeOperand,
+    SketchPatternDirection as Direction, SketchPatternDistance, SketchRectangularPattern,
 };
 use crate::design_v11::selections;
 
@@ -321,6 +327,199 @@ pub(super) fn geometric(kind: &Kind, points: &Points<'_>) -> Option<SketchRelati
             about: entity(axis),
         },
         _ => return None,
+    })
+}
+
+/// How the design binds the parameter of a pattern that has `value`: the
+/// parameter where its record stores `value`, negated where its record
+/// stores the opposite value, and none where the scope has no design
+/// parameter of its id and kind.
+pub(super) type Bind<'b> = dyn Fn(&ParameterId, ValueKind, f64) -> Option<bool> + 'b;
+
+/// The pattern that states `kind`, and whether it binds no design parameter
+/// for a parameter that the source names; a pattern states the value it
+/// evaluates where it binds none.
+pub(super) fn pattern(
+    kind: &Kind,
+    points: &Points<'_>,
+    bind: &Bind<'_>,
+) -> Option<(SketchRelation<Planar>, bool)> {
+    let mut unbound = false;
+    let mut dimension = |parameter: Option<&ParameterId>, kind: ValueKind, value: f64| {
+        let parameter = parameter?;
+        let negated = bind(parameter, kind, value);
+        unbound |= negated.is_none();
+        Some((parameter.clone(), negated?))
+    };
+    let pattern = match kind {
+        Kind::CircularPattern { pattern } => circular(pattern, points, &mut dimension)?,
+        Kind::RectangularPattern { pattern } => rectangular(pattern, &mut dimension)?,
+        _ => return None,
+    };
+    Some((SketchRelation::Pattern(Box::new(pattern)), unbound))
+}
+
+/// The bound parameter of a value, and whether it is negated.
+type Dimensioned<'d> =
+    dyn FnMut(Option<&ParameterId>, ValueKind, f64) -> Option<(ParameterId, bool)> + 'd;
+
+/// `value` as a dimension of `T`: its bound parameter, else the value.
+fn quantity<T>(
+    dimension: &mut Dimensioned<'_>,
+    parameter: Option<&ParameterId>,
+    kind: ValueKind,
+    value: f64,
+    of: impl Fn(f64) -> Option<T>,
+) -> Option<Dimension<T>> {
+    Some(match dimension(parameter, kind, value) {
+        Some((parameter, false)) => Dimension::Parameter(parameter),
+        Some((parameter, true)) => Dimension::Negated(parameter),
+        None => Dimension::Literal(of(value)?),
+    })
+}
+
+/// The count of a run of `count` instances, the seed included.
+fn count(
+    dimension: &mut Dimensioned<'_>,
+    parameter: Option<&ParameterId>,
+    count: usize,
+) -> Option<Dimension<u32>> {
+    let count = u32::try_from(count).ok()?;
+    quantity(
+        dimension,
+        parameter,
+        ValueKind::Integer,
+        f64::from(count),
+        |_| Some(count),
+    )
+}
+
+/// A circular pattern turns its seed about its center: over the whole turn
+/// where its angle is one turn and its instances divide it equally, else from
+/// the seed to the last instance through its angle.
+fn circular(
+    pattern: &SketchCircularPattern,
+    points: &Points<'_>,
+    dimension: &mut Dimensioned<'_>,
+) -> Option<SketchPattern<Planar>> {
+    let total = pattern.angle.get();
+    let first = pattern.instances.first()?.angle.get();
+    let runs = pattern.instances.len() + 1;
+    let pitch = |divisor: usize| {
+        scalar_close(first * f64::from(u32::try_from(divisor).ok()?), total).then_some(())
+    };
+    let count = count(dimension, pattern.count_parameter.as_ref(), runs)?;
+    let spacing = if scalar_close(total.abs(), Angle::FULL_TURN.get()) && pitch(runs).is_some() {
+        Spacing::Fit { count: Some(count) }
+    } else {
+        pitch(runs - 1)?;
+        Spacing::Span {
+            count: Some(count),
+            span: Some(quantity(
+                dimension,
+                pattern.angle_parameter.as_ref(),
+                ValueKind::Quantity(Quantity::ANGLE),
+                total,
+                Angle::new,
+            )?),
+        }
+    };
+    Some(SketchPattern {
+        seeds: pattern.seed.clone(),
+        layout: SketchPatternLayout::Circular {
+            center: points.entity(&pattern.center),
+            spacing,
+            sides: None,
+        },
+        instances: pattern
+            .instances
+            .iter()
+            .zip(1..)
+            .map(|(instance, index)| SketchPatternInstance {
+                index: InstanceIndex(vec![index]),
+                entities: instance.entities.clone(),
+                suppressed: None,
+            })
+            .collect(),
+    })
+}
+
+/// A rectangular pattern translates its seed along two directions; the
+/// instance at `rows[i][j]` is `i` steps along the first and `j` along the
+/// second. A direction whose spacing is negative runs the other way.
+fn rectangular(
+    pattern: &SketchRectangularPattern,
+    dimension: &mut Dimensioned<'_>,
+) -> Option<SketchPattern<Planar>> {
+    let runs = [pattern.rows.len(), pattern.rows.first()?.len()];
+    let mut directions = Vec::new();
+    for (direction, runs) in pattern.directions.iter().zip(runs) {
+        directions.push(axis(direction, runs, dimension)?);
+    }
+    let mut instances = Vec::new();
+    let mut seeds = None;
+    for (row, i) in pattern.rows.iter().zip(0..) {
+        for (entities, j) in row.iter().zip(0..) {
+            if (i, j) == (0, 0) {
+                seeds = Some(entities.clone());
+            } else {
+                instances.push(SketchPatternInstance {
+                    index: InstanceIndex(vec![i, j]),
+                    entities: entities.clone(),
+                    suppressed: None,
+                });
+            }
+        }
+    }
+    Some(SketchPattern {
+        seeds: seeds?,
+        layout: SketchPatternLayout::Linear { directions },
+        instances,
+    })
+}
+
+fn axis(
+    direction: &Direction,
+    runs: usize,
+    dimension: &mut Dimensioned<'_>,
+) -> Option<SketchPatternAxis<Planar>> {
+    let [u, v] = direction.direction.get();
+    let spacing = direction.spacing.get();
+    let against = if spacing < 0.0 {
+        Angle::HALF_TURN.get()
+    } else {
+        0.0
+    };
+    let count = count(dimension, direction.count_parameter.as_ref(), runs)?;
+    let length = ValueKind::Quantity(Quantity::LENGTH);
+    let spacing = match &direction.distance {
+        Some(SketchPatternDistance::Span { parameter }) => Spacing::Span {
+            count: Some(count),
+            span: Some(quantity(
+                dimension,
+                Some(parameter),
+                length,
+                spacing.abs() * f64::from(u32::try_from(runs.checked_sub(1)?).ok()?),
+                Length::new,
+            )?),
+        },
+        distance => Spacing::Pitch {
+            count: Some(count),
+            pitch: Some(quantity(
+                dimension,
+                distance.as_ref().map(SketchPatternDistance::parameter),
+                length,
+                spacing.abs(),
+                Length::new,
+            )?),
+        },
+    };
+    Some(SketchPatternAxis {
+        direction: Some(SketchPatternDirection::Angle(Dimension::Literal(
+            Angle::new((v.atan2(u) + against).rem_euclid(Angle::FULL_TURN.get()))?,
+        ))),
+        spacing,
+        sides: None,
     })
 }
 

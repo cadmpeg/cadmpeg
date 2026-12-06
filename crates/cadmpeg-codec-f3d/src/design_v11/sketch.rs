@@ -53,6 +53,7 @@ use cadmpeg_ir::units::UnitVector3;
 use self::points::Points;
 use self::relations::{Measure, Value};
 use super::timeline;
+use crate::design::constraints::scalar_close;
 use crate::design::features::Feature as Stored;
 use crate::design::parameters::Parameter;
 use crate::design::sketches;
@@ -698,6 +699,25 @@ fn relation(
     let kind = &constraint.definition;
     if let Some(relation) = relations::geometric(kind, points) {
         return (relation, false);
+    }
+    let bind = |parameter: &ParameterId, of: ValueKind, value: f64| {
+        scope
+            .parameters
+            .iter()
+            .any(|candidate| &candidate.id == parameter && candidate.kind == Some(of.clone()))
+            .then_some(())?;
+        let ValueKind::Quantity(quantity) = of else {
+            return Some(false);
+        };
+        let stored = scope.records.stored_value(parameter, quantity)?.get();
+        if scalar_close(stored, value) {
+            Some(false)
+        } else {
+            scalar_close(stored, -value).then_some(true)
+        }
+    };
+    if let Some(pattern) = relations::pattern(kind, points, &bind) {
+        return pattern;
     }
     let measure = relations::measure(kind, |parameter| {
         scope
