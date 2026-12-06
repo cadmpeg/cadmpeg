@@ -2268,6 +2268,18 @@ fn decode_sketch_relation_or_give_up(
     .map(|_| ())
 }
 
+/// The final byte of a shared-grammar relation record whose mask and return
+/// count agree with `state` and `return_count`.
+pub(crate) fn plain_relation_final_byte(
+    record: &[u8],
+    state: u64,
+    return_count: usize,
+) -> Option<u8> {
+    let parsed = parse_classed_sketch_relation(record, SketchRelationClass::Plain).ok()??;
+    (parsed.state == state && parsed.return_members.len() == return_count)
+        .then_some(parsed.final_byte)
+}
+
 #[cfg(test)]
 pub(crate) fn decode_sketch_relation_record(
     out: &mut Vec<SketchRelation>,
@@ -6207,8 +6219,8 @@ fn parse_relation_class_members(
 /// The payload is `u8 1`, a u32 count and that many `(reference, u32 relation
 /// ordinal)` pairs, the property-block presence byte and its block, the
 /// class-defined members, the `ParentNode` reference naming the owning sketch,
-/// a u64 constraint mask, a u32 count and that many bare references, and one
-/// zero byte. At relation base-class version 0 the leading byte is zero, the
+/// a u64 constraint mask, a u32 count and that many bare references, and a
+/// final u8 that is `0` or `1`. At relation base-class version 0 the leading byte is zero, the
 /// pair list is absent, and the mask is a u32. Both reference runs hold the
 /// same members; only the second is in semantic order.
 fn parse_classed_sketch_relation(

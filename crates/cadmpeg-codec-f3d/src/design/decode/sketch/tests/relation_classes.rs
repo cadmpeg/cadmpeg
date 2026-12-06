@@ -182,17 +182,28 @@ fn a_relation_with_final_byte_one_is_admitted_and_counted() {
 }
 
 #[test]
-fn a_stream_with_a_final_byte_one_relation_names_the_assumption_once() {
-    use crate::design::decode::sketch::OFFSET_RELATION_TYPE_GUID;
+fn a_stream_with_final_byte_one_relations_names_the_assumption_once() {
+    use crate::design::decode::sketch::{OFFSET_RELATION_TYPE_GUID, TANGENT_RELATION_TYPE_GUID};
     use crate::records::decal::DesignRecordHeader;
     use std::io::{Cursor, Write};
 
     const STREAM: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
+    // An offset relation read through its record header and a tangency
+    // relation read through its primary frame, each ending in `1`.
     let mut bulk = relation_record(&[(300, 0), (301, 0)], &[], 201, 0x20_0000_0000, &[300, 301]);
     *bulk.last_mut().unwrap() = 1;
+    let tangent_at = bulk.len();
+    let mut tangent = relation_record(&[(300, 1), (301, 1)], &[1, 0, 1], 201, 0x100, &[300, 301]);
+    tangent[4..7].copy_from_slice(b"257");
+    tangent[7..11].copy_from_slice(&8u32.to_le_bytes());
+    *tangent.last_mut().unwrap() = 1;
+    bulk.extend_from_slice(&tangent);
     let meta = crate::test_support::streams_fixture::design_metastream_with_records(
-        &[(OFFSET_RELATION_TYPE_GUID, "", 0, "MSketch", &[7])],
-        &[(7, 0)],
+        &[
+            (OFFSET_RELATION_TYPE_GUID, "", 0, "MSketch", &[7]),
+            (TANGENT_RELATION_TYPE_GUID, "", 0, "MSketch", &[8]),
+        ],
+        &[(7, 0), (8, u64::try_from(tangent_at).unwrap())],
     );
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
@@ -222,16 +233,57 @@ fn a_stream_with_a_final_byte_one_relation_names_the_assumption_once() {
             &mut given_up,
         )
         .unwrap();
-        assert_eq!(relations.len(), 1);
+        let mut indices = relations
+            .iter()
+            .map(|relation| relation.record_index)
+            .collect::<Vec<_>>();
+        indices.sort_unstable();
+        assert_eq!(indices, [7, 8]);
         assert!(given_up.is_empty());
+        let [loss] = losses.as_slice() else {
+            panic!("one loss note for the stream");
+        };
         assert_eq!(
-            losses
-                .iter()
-                .map(|loss| loss.code.clone())
-                .collect::<Vec<_>>(),
-            [crate::loss::F3dLossCode::SketchRelationFinalByteAssumed.kind()]
+            loss.code,
+            crate::loss::F3dLossCode::SketchRelationFinalByteAssumed.kind()
+        );
+        assert!(
+            loss.message.starts_with("2 sketch relation(s)"),
+            "{}",
+            loss.message
         );
     });
+}
+
+#[test]
+fn a_given_up_relation_is_not_counted_for_its_final_byte() {
+    use crate::design::decode::sketch::{decode_sketch_relation_or_give_up, RELATION_TYPE_GUID};
+    use crate::records::decal::DesignRecordHeader;
+
+    let mut payload = relation_record(&[(300, 0)], &[], 201, 1, &[300]);
+    *payload.last_mut().unwrap() = 1;
+    payload.push(5);
+    let header = DesignRecordHeader {
+        id: "f3d:BulkStream.dat:design-record-header#7".to_owned(),
+        record_index: 7,
+        class_tag: "298".to_owned().try_into().unwrap(),
+        byte_offset: 0,
+    };
+    let mut records = Vec::new();
+    let mut given_up = Vec::new();
+    let mut final_ones = 0;
+    decode_sketch_relation_or_give_up(
+        &mut records,
+        "BulkStream.dat",
+        &header,
+        &payload,
+        (RELATION_TYPE_GUID, 1),
+        (&mut final_ones, &mut given_up),
+    )
+    .unwrap();
+    assert!(records.is_empty());
+    assert_eq!(given_up.len(), 1);
+    assert_eq!(final_ones, 0);
 }
 
 fn tested_parse_classed_sketch_relation(
