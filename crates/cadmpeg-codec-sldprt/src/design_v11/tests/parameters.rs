@@ -40,6 +40,8 @@ fn parameter_named<'a>(
         .unwrap()
 }
 
+mod thin_revolve;
+
 #[test]
 fn native_operation_keeps_properties_and_binds_dimensions() {
     use cadmpeg_ir::design::options::{BlankText, NativeOption};

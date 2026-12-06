@@ -86,6 +86,16 @@ pub(crate) fn read(
             inferred: revolution.inferred,
         };
         selected.scope(revolution.scope, selection);
+        if let Some(PlanarProfileRef::HistoricalFaces {
+            state_id,
+            slots,
+            native,
+        }) = profile
+        {
+            if let [group] = native.as_slice() {
+                selected.faces(sources, group, *state_id, slots, revolution.inferred);
+            }
+        }
     }
     let mut groups = HashMap::<_, Vec<_>>::new();
     for group in sources.groups {
