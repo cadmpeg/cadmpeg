@@ -12,6 +12,7 @@ pub(in crate::families::freeform) mod surface_fit;
 mod transfer;
 mod trim_curves;
 mod trimmed_face;
+mod wire_body;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -20,13 +21,13 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationStorage;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::{self, admission::EvaluationAdmission};
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::AnnotationBuilder;
 
 use crate::families::b2::records::{b2_edge_nodes_from_records, b2_parameter_points_from_records};
@@ -545,6 +546,8 @@ pub(super) fn append(
         }
     }
     let selected_face_count = sheets.selected_face_count;
+    let selected_wire_count = sheets.selected_wire_count;
+    let wires = sheets.wires;
     let mut patches = sheets.patches;
     let sheet_members = sheets.members;
     let recovered = patches
@@ -563,7 +566,8 @@ pub(super) fn append(
             continue;
         };
         if sheets.selection.as_ref().is_some_and(|selected| {
-            selected.source == key.0
+            !selected.all_hidden
+                && selected.source == key.0
                 && !sheet_members.contains_key(&key)
                 && !selected.legacy_bodies.contains(&legacy.body)
         }) {
@@ -597,14 +601,26 @@ pub(super) fn append(
             }
         }
     }
-    let outcome = transfer::append(
+    let hidden_source = sheets
+        .selection
+        .as_ref()
+        .filter(|selected| selected.all_hidden)
+        .map(|selected| selected.source);
+    let outcome = transfer::append_with_wires(
         ir,
         annotations,
-        patches,
+        transfer::TransferInput {
+            patches,
+            wires,
+            body_roots: &sheets.roots,
+            containers: &sheets.containers,
+            selected_face_count,
+            selected_wire_count,
+            unresolved_selected_groups: sheets.unresolved_selected_groups,
+            hidden_source,
+        },
         refusal,
         admission,
-        &sheets.roots,
-        (selected_face_count, sheets.unresolved_selected_groups),
     )?;
     Ok(OwnedPatchOutcome {
         loss: outcome.loss,

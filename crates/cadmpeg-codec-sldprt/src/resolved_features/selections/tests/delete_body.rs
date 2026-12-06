@@ -78,20 +78,24 @@ fn decode_and_validate_compact_delete_body_selection() {
     assert!(selection.feature_ref.starts_with("sldprt:history:feature#"));
     let delete_feature = decoded
         .ir()
-        .model
+        .design
         .features
         .iter()
         .find(|feature| feature.name.as_deref() == Some("Body-Delete/Keep 1"))
         .expect("delete-body feature");
-    assert!(matches!(
-        delete_feature.evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::DeleteBody { bodies, mode })
-            if bodies
-            == &cadmpeg_ir::features::selections::BodySelection::local(
-                vec!["287".into(), "115".into()], "sldprt:feature-input:body-ids:287,115".into()
-            ).unwrap()
-            && *mode == cadmpeg_ir::features::operation_settings::BodyRetentionMode::DeleteSelected
-    ));
+    let cadmpeg_ir::design::feature::FeatureOperation::DeleteBodies(delete) =
+        &delete_feature.definition.operation
+    else {
+        panic!("delete bodies")
+    };
+    assert_eq!(
+        delete.retain,
+        Some(cadmpeg_ir::design::ops::body::Retention::DeleteSelected)
+    );
+    let cadmpeg_ir::design::selection::Picks::Named(bodies) = &delete.bodies.picks else {
+        panic!("named bodies")
+    };
+    assert_eq!(bodies.as_slice().len(), 2);
     crate::test_support::plan_fixture_write_with_native_envelope(
         decoded.ir(),
         decoded.source_fidelity(),

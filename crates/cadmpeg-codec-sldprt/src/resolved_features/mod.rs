@@ -91,7 +91,7 @@ pub(crate) mod drafts;
 
 mod endpoints;
 
-mod helix;
+pub(crate) mod helix;
 
 pub(crate) mod hole_profile;
 pub(crate) mod holes;
@@ -99,6 +99,8 @@ pub(crate) mod holes;
 pub(crate) mod hops;
 
 pub(crate) mod lane_cache;
+
+pub(crate) mod lofts;
 
 pub(crate) mod markers;
 
@@ -113,7 +115,6 @@ pub(crate) mod parameter_classes;
 pub(crate) mod parameters;
 
 pub(crate) mod patterns;
-pub(crate) mod profile_data;
 pub(crate) mod profiles;
 
 pub(crate) mod projections;
@@ -164,3 +165,5 @@ pub(crate) mod typed_relations;
 pub(crate) mod validate;
 
 pub(crate) mod write_prepare;
+
+pub(crate) mod walked_profiles;

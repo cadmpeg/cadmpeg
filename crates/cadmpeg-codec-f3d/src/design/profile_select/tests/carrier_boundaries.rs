@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse, SketchGeometry};
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 const EPS_TRANSITION_PROFILE: f64 = 1.0e-6;
 
 #[test]

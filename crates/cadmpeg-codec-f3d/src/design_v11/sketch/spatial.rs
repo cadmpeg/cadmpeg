@@ -7,7 +7,9 @@ use std::f64::consts::TAU;
 use cadmpeg_ir::design::construction::ScalarDimension;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SpatialSketchConstraintId;
+use cadmpeg_ir::design::ids::SpatialSketchEntityId;
 use cadmpeg_ir::design::ops::sketch::{
     BoundedCurve, DistanceAxis, EntityDefinition, EntityForm, Operand, SketchConstraint,
     SketchEntity, SketchRelation, SketchSolve, Spatial, SpatialCurve, SpatialSketch,
@@ -15,14 +17,13 @@ use cadmpeg_ir::design::ops::sketch::{
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
-use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve};
 use cadmpeg_ir::geometry::InlineCurve;
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, Length, PositiveLength};
-use cadmpeg_ir::sketches::SpatialSketchEntityId;
 use cadmpeg_ir::topology::IncreasingParameterInterval;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
 
 use super::relations::{native_operands, qualified, stored_options, Value};
@@ -73,7 +74,7 @@ pub(super) fn restate(
             native: None,
             native_options: scope.incidence.point_options(entity.native_ref.as_deref()),
             source_settings: NativeOptions::new(),
-            native_ref: entity.native_ref.clone(),
+            native_ref: entity.native_ref.clone().and_then(native_record_id),
         });
     }
     let states = unique(
@@ -128,7 +129,7 @@ pub(super) fn restate(
             active: None,
             native_options: options(kind),
             source_settings: NativeOptions::new(),
-            native_ref: constraint.native_ref.clone(),
+            native_ref: constraint.native_ref.clone().and_then(native_record_id),
         });
     }
     out.spatial.push(SpatialSketch {
@@ -141,7 +142,7 @@ pub(super) fn restate(
         },
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
-        native_ref: record.native_ref.clone(),
+        native_ref: record.native_ref.clone().and_then(native_record_id),
     });
 }
 
@@ -203,7 +204,7 @@ fn curve(geometry: &Geometry) -> Result<SpatialCurve, &'static str> {
 fn measure<'k>(
     kind: &'k Kind,
     records: &Records<'_>,
-) -> Option<(&'k cadmpeg_ir::features::ParameterId, Quantity)> {
+) -> Option<(&'k cadmpeg_ir::design::ids::ParameterId, Quantity)> {
     let parameter = kind.parameter()?;
     let quantity = match kind {
         Kind::Native { .. } => records.stored_quantity(parameter)?,

@@ -7,7 +7,6 @@
 
 use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_usize};
 
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::nurbs::KnotVector;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsError};
@@ -16,6 +15,7 @@ use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveReal;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{FinitePoint2, FiniteVector, OrthonormalFrame3, UnitVector3};
 
 const EPS_NURBS_COARSE_GEOMETRY: f64 = 1.0e-6;
@@ -198,6 +198,18 @@ impl LaneRefusals {
                 "Withheld a derived spherical pcurve at source offset {source_offset}: its midpoint leaves the edge circle plane"
             )),
         );
+    }
+
+    pub(crate) fn remove_pcurve_circle_plane_mismatch(&mut self, source_offset: usize) {
+        let needle = format!("at source offset {source_offset}:");
+        let kind = crate::loss::CatiaLossCode::GeometryPcurveCirclePlaneMismatch.kind();
+        if let Some(pos) = self
+            .notes
+            .iter()
+            .position(|note| note.code == kind && note.message.contains(&needle))
+        {
+            self.notes.remove(pos);
+        }
     }
 
     pub(crate) fn push_body_selection(&mut self, resolved: bool, excluded: usize) {
@@ -2209,5 +2221,16 @@ mod tests {
         let point = circular_helix_point(&helix, std::f64::consts::PI).expect("finite helix point");
         assert!((point.x + 1.0).abs() < DOMAIN_ROUNDING);
         assert!((point.z - 0.5).abs() < DOMAIN_ROUNDING);
+    }
+
+    #[test]
+    fn remove_pcurve_circle_plane_mismatch_clears_matching_offset_only() {
+        let mut refusal = LaneRefusals::new();
+        refusal.push_pcurve_circle_plane_mismatch(100);
+        refusal.push_pcurve_circle_plane_mismatch(200);
+        refusal.remove_pcurve_circle_plane_mismatch(100);
+        let notes = refusal.take_notes();
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0].message.contains("at source offset 200:"));
     }
 }

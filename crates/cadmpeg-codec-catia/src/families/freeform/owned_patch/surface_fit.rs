@@ -146,7 +146,7 @@ pub(in crate::families::freeform) fn rolling(
         |u, v| {
             eval::rolling_ball_jet_point(definition, u, v)
                 .ok()
-                .map(cadmpeg_ir::features::geometry::FinitePoint3::get)
+                .map(cadmpeg_ir::units::FinitePoint3::get)
         },
     )
 }

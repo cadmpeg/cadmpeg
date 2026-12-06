@@ -20,6 +20,8 @@ use cadmpeg_ir::design::construction::{
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
     AngleOperands, Contact, DefiningRole, DistanceAxis, EntityDefinition, EntityForm, EntityRole,
     Operand, Planar, PlanarCurve, RadialMeasure, Sketch, SketchConstraint, SketchEntity,
@@ -29,12 +31,11 @@ use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::ids::IdentityNamespace;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Vector3};
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::units::{FinitePoint2, UnitVector2, UnitVector3};
 
 use super::names::Names;
@@ -74,9 +75,9 @@ pub(super) struct Owners<'a> {
     /// The section each feature owns whose role in its operation is not read.
     held: BTreeMap<FeatureId, &'a SketchId>,
     outside: Vec<&'a Section>,
-    /// The owner of each section that no row holds, by the feature the arena
-    /// copy gives the section.
-    copied: BTreeMap<FeatureId, FeatureId>,
+    /// The owner of each section that no row holds, by the sketch feature
+    /// identity its parameters state.
+    unlisted: BTreeMap<FeatureId, FeatureId>,
 }
 
 impl<'a> Owners<'a> {
@@ -91,7 +92,7 @@ impl<'a> Owners<'a> {
             listed: BTreeMap::new(),
             held: BTreeMap::new(),
             outside: Vec::new(),
-            copied: BTreeMap::new(),
+            unlisted: BTreeMap::new(),
         };
         for record in timeline {
             if let Some(section) = profile(&record.operation, sections) {
@@ -119,7 +120,7 @@ impl<'a> Owners<'a> {
                 owners.sketches.insert(&section.id, holder.clone());
                 continue;
             }
-            let copy = sketch_feature_id(&section.id)
+            let unlisted = sketch_feature_id(&section.id)
                 .ok_or_else(|| CodecError::malformed("Creo section identity is malformed"))?;
             let consumers = owners
                 .profiles
@@ -148,10 +149,10 @@ impl<'a> Owners<'a> {
                 }
                 (None, None) => {
                     owners.outside.push(section);
-                    copy.clone()
+                    unlisted.clone()
                 }
             };
-            owners.copied.insert(copy, owner.clone());
+            owners.unlisted.insert(unlisted, owner.clone());
             owners.sketches.insert(&section.id, owner);
         }
         Ok(owners)
@@ -177,9 +178,9 @@ impl<'a> Owners<'a> {
         self.held.get(feature).copied()
     }
 
-    /// The feature of the design that has what the copy's `feature` has.
+    /// The feature of the design that owns the parameters of `feature`.
     pub(super) fn stated<'b>(&'b self, feature: &'b FeatureId) -> &'b FeatureId {
-        self.copied.get(feature).unwrap_or(feature)
+        self.unlisted.get(feature).unwrap_or(feature)
     }
 
     /// The sections no feature of the timeline owns, each with its sketch
@@ -211,8 +212,8 @@ fn profile<'a>(operation: &Operation, sections: &'a [Section]) -> Option<&'a Sec
 
 /// The features a section's definition record joins it to.
 struct Join {
-    /// The feature whose row holds the definition, or the one the copy gives
-    /// the section.
+    /// The feature whose row holds the definition, or the sketch feature of a
+    /// section no row holds.
     row: FeatureId,
     /// The feature the definition names.
     definition: Option<FeatureId>,
@@ -272,9 +273,11 @@ pub(super) fn project(
             Anchor::Current
         };
         ctx.charge_entities(1, "project Creo v11 sketch")?;
-        ir.design
-            .sketches
-            .push(project_sketch(section, owner, at, options));
+        let mut sketch = project_sketch(section, owner, at, options);
+        if let Some(record) = listed {
+            sketch.source_settings = options::source_settings(record)?;
+        }
+        ir.design.sketches.push(sketch);
         let mut points = Points::new(section)?;
         let first = ir.design.sketch_entities.len();
         for curve in &section.curves {
@@ -293,7 +296,7 @@ pub(super) fn project(
                 active: stated.active.map(Dimension::Literal),
                 native_options: BTreeMap::new(),
                 source_settings: BTreeMap::new(),
-                native_ref: section.native_ref.clone(),
+                native_ref: section.native_ref.clone().and_then(native_record_id),
             });
         }
         ctx.charge_entities(
@@ -377,7 +380,7 @@ fn project_sketch(
         },
         native_options,
         source_settings: BTreeMap::new(),
-        native_ref: section.native_ref.clone(),
+        native_ref: section.native_ref.clone().and_then(native_record_id),
     }
 }
 
@@ -470,7 +473,7 @@ fn project_entity(
         native: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
-        native_ref: record(section, curve.stored.native_ref.as_ref()),
+        native_ref: record(section, curve.stored.native_ref.as_ref()).and_then(native_record_id),
     })
 }
 
@@ -621,7 +624,7 @@ impl Points {
                 native: None,
                 native_options: BTreeMap::new(),
                 source_settings: BTreeMap::new(),
-                native_ref: self.native_ref.clone(),
+                native_ref: self.native_ref.clone().and_then(native_record_id),
             },
         );
     }

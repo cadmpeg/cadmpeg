@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::feature::tests::copies::stitch as project;
+use crate::feature::maps::BodyForm;
+use crate::feature::operation::Operation;
 use crate::feature::tests::{
-    raw_parameter, reference_list, test_feature, test_label, test_projection_index, test_property,
+    raw_parameter, reference_list, test_feature, test_projection_index, test_property,
 };
 use crate::feature::PmDcFeatureProperty;
 use crate::test_support::test_fixtures::parse;
-use cadmpeg_ir::features::selections::{BodySelection, NativeSelections};
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation, SewBodySelection};
 
 fn boolean(ordinal: u32, value: bool) -> PmDcFeatureProperty {
     test_property(
@@ -71,45 +70,36 @@ fn stitch_projects_operand_wrappers_and_the_result_wrapper() {
     for members in [&[3, 4][..], &[3][..]] {
         let properties = properties(members);
         let source = test_feature(0, 6, &SLOTS);
-        let label = test_label(0, 2, CLASS_ID, &[]);
         let parameters = parameters(0.25);
         let index = test_projection_index(&properties, &parameters, &[], &[], &[], &[], &[], &[]);
         parse(&[], |ctx, _| {
-            let (feature, result) = project(ctx, &source, &label, &index)
+            let result = project(ctx, &source, &index)
                 .expect("supported Stitch Surface")
                 .expect("project Stitch Surface");
             let ids = members
                 .iter()
                 .map(|member| properties[usize::try_from(member - 1).expect("ordinal")].id())
                 .collect::<Vec<_>>();
-            let expected = match ids.as_slice() {
-                [one] => BodySelection::Native(one.clone()),
-                _ => BodySelection::NativeSet(
-                    NativeSelections::try_from(ids.clone()).expect("distinct operands"),
-                ),
+            let operation = index.operations.borrow();
+            let Operation::Stitch { bodies, gap } =
+                operation.get(&source.id()).expect("stitch operation")
+            else {
+                panic!("stitch")
             };
-            assert_eq!(
-                feature.evaluation.definition(),
-                &FeatureDefinition::Operation(FeatureOperation::SewBodies {
-                    bodies: SewBodySelection::try_from(expected).expect("sew operands"),
-                    gap_tolerance: PositiveLength::new(2.5),
-                })
-            );
-            assert_eq!(feature.source_tag.as_deref(), Some(TAG));
-            assert_eq!(
-                feature
-                    .source_properties
-                    .iter()
-                    .map(|(name, value)| (name.as_str(), value.as_str()))
-                    .collect::<Vec<_>>(),
-                [
-                    ("property_3_boolean", "true"),
-                    ("property_5_boolean", "false")
-                ]
-            );
+            match (&bodies.form, ids.as_slice()) {
+                (BodyForm::One(actual), [expected]) => assert_eq!(actual, expected),
+                (BodyForm::Set { names }, expected) => assert_eq!(names, expected),
+                _ => panic!("stitch operands"),
+            }
+            assert_eq!(*gap, PositiveLength::new(2.5));
+            for (property, value) in [(4, true), (5, false)] {
+                assert!(
+                    matches!(properties[property].kind, PmDcFeaturePropertyKind::Boolean { value: actual, .. } if actual == value)
+                );
+            }
             assert_eq!(
                 result
-                    .bodies()
+                    .bodies
                     .iter()
                     .map(cadmpeg_core::text::NonBlankString::as_str)
                     .collect::<Vec<_>>(),
@@ -121,13 +111,12 @@ fn stitch_projects_operand_wrappers_and_the_result_wrapper() {
 
 #[test]
 fn stitch_refuses_other_slot_forms() {
-    let label = test_label(0, 2, CLASS_ID, &[]);
     parse(&[], |ctx, _| {
         let run = |properties: &[PmDcFeatureProperty], source: &PmDcFeature, centimetres: f64| {
             let parameters = parameters(centimetres);
             let index =
                 test_projection_index(properties, &parameters, &[], &[], &[], &[], &[], &[]);
-            project(ctx, source, &label, &index).is_none()
+            project(ctx, source, &index).is_none()
         };
         let good = properties(&[3, 4]);
         let source = test_feature(0, 6, &SLOTS);
@@ -179,15 +168,11 @@ fn stitch_operation_is_rederived_from_the_slots() {
     )
     .expect("stitch slots");
     assert_eq!(wrapper.id(), properties[1].id());
-    let FeatureOperation::SewBodies {
-        bodies,
-        gap_tolerance,
-    } = read.arena().expect("admitted operation")
-    else {
-        panic!("sew operation");
+    let Operation::Stitch { bodies, gap } = read else {
+        panic!("stitch operation")
     };
-    assert_eq!(gap_tolerance, PositiveLength::new(2.5));
-    assert!(matches!(&*bodies, BodySelection::NativeSet(names) if names.len() == 2));
+    assert_eq!(gap, PositiveLength::new(2.5));
+    assert!(matches!(bodies.form, BodyForm::Set { names } if names.len() == 2));
 }
 
 #[test]

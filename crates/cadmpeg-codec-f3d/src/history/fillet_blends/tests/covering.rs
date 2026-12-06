@@ -2,11 +2,9 @@
 //! Blends whose supports share several edges along the blend axis.
 
 use super::{
-    bind_unbound, bind_unbound_fillet, blends, earlier, faces, fillet, group, history_between,
-    input, line, native, one_mm, output, partial, proven, scope, slots, three_mm, transition, x, y,
-    z, SCOPE_ID,
+    bind_unbound, blends, faces, history_between, input, line, native, output, proven, slots,
+    transition, x, y, z, SCOPE_ID,
 };
-use crate::history::fillet_blends::tests::bind_fillet_groups;
 use crate::history::fillet_blends::{
     consumption_conflicts, transition_blends, Blend, Found, SharedEdge,
 };
@@ -16,8 +14,6 @@ use crate::history_records::{
     AsmHistoricalSurfaceAxis, AsmHistoricalSurfaceRadius, AsmHistoricalTopology,
 };
 use crate::loss::F3dLossCode;
-use cadmpeg_ir::features::selections::EdgeSelection;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureId, FeatureOperation};
 use cadmpeg_ir::math::Point3;
 use std::collections::HashSet;
 
@@ -395,67 +391,6 @@ fn a_torus_blend_whose_supports_share_several_edges_along_its_spine_states_nothi
     );
 }
 
-#[test]
-fn a_covering_blend_edge_binds_with_a_note_that_names_the_shared_edges() {
-    let bind = |edges: EdgeSelection, deleted: &[i64]| {
-        let mut definition = fillet(edges, three_mm());
-        let mut notes = Vec::new();
-        bind_fillet_groups(
-            &mut definition,
-            &FeatureId::mint("f3d:test:feature#42").expect("identity grammar"),
-            &scope(42),
-            &[group(42, &[7])],
-            1,
-            (
-                &transition(&[20], deleted),
-                &two_along([0.0, 4.0], [2.0, 4.0]),
-                &spanned_output(),
-            ),
-            &mut notes,
-        );
-        let FeatureDefinition::Operation(FeatureOperation::Fillet { groups }) = definition else {
-            panic!("expected a fillet");
-        };
-        (slots(&groups[0].edges), notes)
-    };
-    let (bound, notes) = bind(native(), &[17, 18, 19]);
-    assert_eq!(bound, ["17"]);
-    assert_eq!(notes.len(), 1);
-    assert_eq!(
-        notes[0].code,
-        F3dLossCode::HistoricalFilletEdgeCovering.kind()
-    );
-    assert_eq!(
-        notes[0].message,
-        "Fillet group 0 of feature f3d:test:feature#42: the edge at slot 17 of history state 1 is inferred from the blend geometry, because the blend's supports share 2 edges along its axis. The reading assumes the following about the rounded edge. It is the one shared edge whose span between its end points covers the blend's axial extent within 1e-6 mm at each end. Its interior sample point lies more than 1e-6 mm beyond the radius from the axis line. The transition deletes it. The reading also assumes that the blend consumes the other shared edges that the transition deletes. Shared edges in slot order: slot 17 (deleted, covers the extent, selected), slot 18 (deleted)."
-    );
-    let (_, notes) = bind(native(), &[17, 19]);
-    assert!(
-        notes[0]
-            .message
-            .ends_with("Shared edges in slot order: slot 17 (deleted, covers the extent, selected), slot 18 (kept)."),
-        "{}",
-        notes[0].message
-    );
-    let (bound, notes) = bind(partial(&[17]), &[17, 18, 19]);
-    assert_eq!(bound, ["17"]);
-    assert_eq!(
-        notes
-            .iter()
-            .map(|note| note.code.clone())
-            .collect::<Vec<_>>(),
-        [F3dLossCode::HistoricalFilletEdgeCovering.kind()],
-        "a stated slot keeps the note, because the consumed edges stay assumed"
-    );
-    let (bound, notes) = bind(earlier(&[17, 18]), &[17, 18, 19]);
-    assert_eq!(
-        bound,
-        ["17", "18"],
-        "a complete selection of every deleted shared edge disagrees and stays"
-    );
-    assert!(notes.is_empty(), "{notes:?}");
-}
-
 /// A covering blend of `edge` that consumes the deleted edge `consumed`.
 fn consuming(edge: i64, consumed: i64) -> Blend {
     Blend {
@@ -559,46 +494,4 @@ fn an_unbound_fillet_takes_a_covering_history_only_when_no_other_history_binds()
         bind_unbound(&mut [covering("f3d:covering"), covering("f3d:other-covering")]);
     assert_eq!(edges, native());
     assert!(bindings.inferred_scope_histories.is_empty());
-}
-
-#[test]
-fn a_covering_transition_that_binds_no_group_does_not_resolve_its_history() {
-    let mut input = two_along([0.0, 4.0], [2.0, 4.0]);
-    input.curve_axes.sort_by_key(|axis| axis.curve);
-    input.edge_samples.sort_by_key(|sample| sample.edge);
-    // The covering blend's radius matches no group, so neither history
-    // binds a group, and both keep the stated partial selection.
-    let (edges, bindings) = bind_unbound_fillet(
-        fillet(partial(&[17]), one_mm()),
-        &mut [
-            history_between("f3d:covering", input, spanned_output()),
-            history_between("f3d:unresolved", super::input(z()), super::input(z())),
-        ],
-    );
-    assert_eq!(edges, partial(&[17]));
-    assert!(bindings.inferred_scope_histories.is_empty());
-    assert!(bindings.notes.is_empty(), "{:?}", bindings.notes);
-}
-
-#[test]
-fn a_history_whose_blends_bind_no_group_does_not_resolve() {
-    let mut input = two_along([0.0, 4.0], [2.0, 4.0]);
-    input.curve_axes.sort_by_key(|axis| axis.curve);
-    input.edge_samples.sort_by_key(|sample| sample.edge);
-    // The covering history rebinds the partial selection; the unresolved
-    // history binds no group, so its unchanged partial selection does not
-    // make it a resolving history.
-    let (edges, bindings) = bind_unbound_fillet(
-        fillet(partial(&[17]), three_mm()),
-        &mut [
-            history_between("f3d:covering", input, spanned_output()),
-            history_between("f3d:unresolved", super::input(z()), super::input(z())),
-        ],
-    );
-    assert_eq!(slots(&edges), ["17"]);
-    assert!(matches!(edges, EdgeSelection::Historical { .. }));
-    assert_eq!(
-        bindings.inferred_scope_histories,
-        [(SCOPE_ID.to_owned(), "f3d:covering".to_owned())]
-    );
 }

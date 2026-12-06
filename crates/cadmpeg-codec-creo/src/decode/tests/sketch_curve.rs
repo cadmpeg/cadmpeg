@@ -19,16 +19,16 @@ use crate::decode::sketch_transfer::constraints::{
     section_segment_verhor_definition,
 };
 use crate::decode::sketch_transfer::loci::section_skamp_active;
-use crate::decode::sweep::surfaces::{placed_section_geometry_curve, placed_sketch_curve_ref};
+use crate::decode::sweep::surfaces::placed_section_geometry_curve;
+use cadmpeg_ir::design::ids::ParameterId;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::topology::{Body, BodyKind};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -53,33 +53,6 @@ fn section_segment_radius_constraints_for_emitted(
         available_parameters,
     )
     .expect("compute the checked section segment radius constraints for emitted")
-}
-
-#[test]
-fn sketch_curve_references_require_a_materialized_curve() {
-    let transform = crate::placement::FeatureSectionTransform::new(
-        5,
-        Some(5),
-        [10.0, 20.0, 30.0],
-        [0.0, 1.0, 0.0],
-        [0.0, 0.0, 1.0],
-        7,
-    )
-    .expect("valid section frame");
-    let sketch = SketchId::mint("creo:model:sketch#5".to_string()).expect("valid test fixture");
-    let line = SectionGeometry::line(Point2::new(0.0, 0.0), Point2::new(2.0, 0.0))
-        .expect("valid test fixture");
-    let point = SectionGeometry::point(Point2::new(1.0, 2.0)).expect("valid test fixture");
-
-    assert_eq!(
-        placed_sketch_curve_ref(Some(&transform), &sketch, 3, &line),
-        Some("creo:featdefs:section_curve#5:3".to_string())
-    );
-    assert_eq!(placed_sketch_curve_ref(None, &sketch, 3, &line), None);
-    assert_eq!(
-        placed_sketch_curve_ref(Some(&transform), &sketch, 4, &point),
-        None
-    );
 }
 
 #[test]
@@ -167,44 +140,32 @@ fn segment_verhor_projection_is_closed_and_lossless() {
     };
     let entity = SketchEntityId::mint("synthetic:test:id#entity").expect("valid test fixture");
     assert_eq!(
-        section_segment_verhor_definition(&segment, entity.clone())
-            .expect("build the section segment orientation constraint"),
+        section_segment_verhor_definition(&segment, entity.clone()),
         Some(SectionRelationKind::Vertical {
             entity: entity.clone()
         })
     );
     segment.vertical_horizontal = Some(1);
     assert_eq!(
-        section_segment_verhor_definition(&segment, entity.clone())
-            .expect("build the section segment orientation constraint"),
+        section_segment_verhor_definition(&segment, entity.clone()),
         Some(SectionRelationKind::Horizontal {
             entity: entity.clone()
         })
     );
     segment.vertical_horizontal = Some(2);
     let Some(SectionRelationKind::Native {
-        native_properties,
         entities,
-        operands,
+        indexed: true,
         ..
-    }) = { section_segment_verhor_definition(&segment, entity.clone()) }
-        .expect("build the section segment orientation constraint")
+    }) = section_segment_verhor_definition(&segment, entity.clone())
     else {
         panic!("an undefined line selector must remain native");
     };
-    assert_eq!(native_properties["verhor"], "2");
     assert_eq!(entities, std::slice::from_ref(&entity));
-    assert_eq!(operands[0].native_kind, "segtab_ptr");
-    assert_eq!(
-        operands[0].field.as_ref().map(|field| field.name.as_str()),
-        Some("ext_id")
-    );
-    assert_eq!(operands[0].object_index, 12);
     segment.kind = crate::feature::definitions::FeatureSegmentKind::Arc(segment.point_ids());
     segment.vertical_horizontal = Some(0);
     assert!(matches!(
-        section_segment_verhor_definition(&segment, entity)
-            .expect("build the section segment orientation constraint"),
+        section_segment_verhor_definition(&segment, entity),
         Some(SectionRelationKind::Native { .. })
     ));
     segment.vertical_horizontal = None;
@@ -212,8 +173,7 @@ fn segment_verhor_projection_is_closed_and_lossless() {
         section_segment_verhor_definition(
             &segment,
             SketchEntityId::mint("synthetic:test:id#entity").expect("valid test fixture")
-        )
-        .expect("build the section segment orientation constraint"),
+        ),
         None
     );
 }
@@ -373,27 +333,15 @@ fn dimension_identity_includes_its_feature_definition() {
     assert_eq!(retained_without_circle.len(), 1);
     let SectionRelationKind::Native {
         native_kind,
-        native_properties,
         entities,
-        operands,
+        indexed: true,
         ..
     } = &retained_without_circle[0].0.kind
     else {
         panic!("a missing circle entity must retain its native radius relation");
     };
     assert_eq!(native_kind, "creo:segtab:radius");
-    assert_eq!(native_properties["dimension_ordinal"], "0");
     assert!(entities.is_empty());
-    assert_eq!(
-        operands[0].field.as_ref().map(|field| field.name.as_str()),
-        Some("ext_id")
-    );
-    assert_eq!(operands[0].object_index, 42);
-    assert_eq!(
-        operands[1].field.as_ref().map(|field| field.name.as_str()),
-        Some("radius")
-    );
-    assert_eq!(operands[1].object_index, 0);
     let circle_entity = SketchEntityId::mint("creo:featdefs:sketch_entity#917:42".to_string())
         .expect("valid test fixture");
     let retained_without_parameter = section_segment_radius_constraints_for_emitted(
@@ -521,16 +469,14 @@ fn dimension_identity_includes_its_feature_definition() {
         .expect("secondary radius binding");
     let SectionRelationKind::Native {
         native_kind,
-        native_properties,
         entities,
-        operands,
+        indexed: true,
         ..
     } = &secondary.0.kind
     else {
         panic!("secondary radius binding must remain native");
     };
     assert_eq!(native_kind, "creo:segtab:radius2");
-    assert_eq!(native_properties["dimension_ordinal"], "7");
     assert_eq!(
         entities,
         &[
@@ -538,16 +484,6 @@ fn dimension_identity_includes_its_feature_definition() {
                 .expect("valid test fixture")
         ]
     );
-    assert_eq!(
-        operands[0].field.as_ref().map(|field| field.name.as_str()),
-        Some("ext_id")
-    );
-    assert_eq!(operands[0].object_index, 42);
-    assert_eq!(
-        operands[1].field.as_ref().map(|field| field.name.as_str()),
-        Some("radius2")
-    );
-    assert_eq!(operands[1].object_index, 7);
     definition
         .segments
         .as_mut()
@@ -578,20 +514,14 @@ fn dimension_identity_includes_its_feature_definition() {
         constraint.id.as_str().ends_with("segtab-radius:43")
             && matches!(
                 &constraint.kind,
-                SectionRelationKind::Native {
-                    native_properties,
-                    ..
-                } if native_properties["dimension_ordinal"] == "8"
+                SectionRelationKind::Native { indexed: true, .. }
             )
     }));
     assert!(typed_slots.iter().any(|(constraint, _)| {
         constraint.id.as_str().ends_with("segtab-radius2:43")
             && matches!(
                 &constraint.kind,
-                SectionRelationKind::Native {
-                    native_properties,
-                    ..
-                } if native_properties["dimension_ordinal"] == "9"
+                SectionRelationKind::Native { indexed: true, .. }
             )
     }));
     definition

@@ -31,6 +31,7 @@ fn a_restated_expression_names_the_fields_of_its_design_parameter() {
     let derived = [
         "definition",
         "kind",
+        "native_options",
         "native_ref",
         "position",
         "unit",
@@ -65,6 +66,7 @@ fn a_part_with_geometry_restates_the_marks_of_its_design_records() {
     let derived = [
         "definition",
         "kind",
+        "native_options",
         "native_ref",
         "position",
         "unit",

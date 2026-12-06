@@ -8,7 +8,7 @@ use cadmpeg_core::CodecError;
 use serde_json::Value;
 
 use super::history::History;
-use super::operation::{Made, Operation};
+use super::operation::Operation;
 use super::refusal::{Cause, Control, Reading, Refusal};
 use super::{features, id, rows, text, topology, Mapping, Report, Session};
 use crate::error::Error;
@@ -540,7 +540,7 @@ pub(super) fn boolean(
 ) -> Reading<Operation> {
     let BooleanInputs {
         operation,
-        keep,
+        keep: _,
         target,
         tools,
     } = boolean_inputs(feature, ordinal, inputs, None)?;
@@ -553,37 +553,23 @@ pub(super) fn boolean(
             ),
         ));
     }
-    let made = |selected: Vec<BooleanBody<'_>>| -> Mapping<Vec<Made>> {
-        let mut references = Vec::new();
-        for body in selected {
-            let local = id("body", body.native);
-            let owners: Vec<_> = history
-                .results
-                .iter()
-                .filter(|result| result.bodies.contains(&local))
-                .collect();
-            let [owner] = owners.as_slice() else {
-                return Err(
-                    "a Boolean body cannot be tied uniquely to an earlier feature result".into(),
-                );
-            };
-            if owner.feature != body.producer {
-                return Err(
-                    "the Boolean body producer disagrees with its stored rollback transition"
-                        .into(),
-                );
-            }
-            references.push(Made {
-                feature: owner.feature.clone(),
-                body: local,
-            });
+    for body in target.into_iter().chain(tools) {
+        let local = id("body", body.native);
+        let owners: Vec<_> = history
+            .results
+            .iter()
+            .filter(|result| result.bodies.contains(&local))
+            .collect();
+        let [owner] = owners.as_slice() else {
+            return Err(
+                "a Boolean body cannot be tied uniquely to an earlier feature result".into(),
+            );
+        };
+        if owner.feature != body.producer {
+            return Err(
+                "the Boolean body producer disagrees with its stored rollback transition".into(),
+            );
         }
-        Ok(references)
-    };
-    Ok(Operation::Cut {
-        target: made(target)?,
-        tools: made(tools)?,
-        keep,
-        record: feature.to_string(),
-    })
+    }
+    Ok(Operation::Cut)
 }

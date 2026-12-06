@@ -1363,6 +1363,10 @@ pub(crate) fn decode_dimension_annotation_frames(
     let geometry = dimension_geometry_indices(points, curves);
     let entities = sketch_entity_indices(entities);
     let no_indices = HashSet::new();
+    let stored_records: HashSet<_> = headers
+        .iter()
+        .filter_map(|header| Some((native_stream(&header.id)?, header.record_index)))
+        .collect();
     let mut out = Vec::new();
     let mut decoded_offsets = HashSet::new();
     for (companion_ordinal, companion) in companions.iter().enumerate() {
@@ -1427,7 +1431,16 @@ pub(crate) fn decode_dimension_annotation_frames(
         }
         for parameter in document_parameters.iter().filter(|parameter| {
             native_stream(&parameter.id) == Some(stream)
-                && parameter.kind() == DesignParameterKind::User
+                && (parameter.kind() == DesignParameterKind::User
+                    || parameter
+                        .owner_record_index()
+                        .is_some_and(|owner_record_index| {
+                            !stored_records.contains(&(stream, owner_record_index))
+                                && !owners.iter().any(|owner| {
+                                    native_stream(owner.id()) == Some(stream)
+                                        && owner.record_index() == owner_record_index
+                                })
+                        }))
         }) {
             if let Some(interval) = bounds.after_record(stream, parameter.byte_offset()) {
                 intervals.push((interval.0, interval.1, None));
