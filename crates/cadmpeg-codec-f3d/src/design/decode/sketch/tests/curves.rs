@@ -584,27 +584,40 @@ fn a_planar_tail_with_a_nonzero_pad_or_no_reference_run_has_no_marker() {
 }
 
 #[test]
-fn the_third_of_three_pad_bytes_of_a_fixed_line_keeps_its_marker() {
-    for references in [2, 3] {
-        let mut bytes = planar_tail(133, references, 1);
-        let third_pad = 133 + 96 + 11 * references + 2;
-        bytes[third_pad] = 1;
-        let tail = crate::design::decode::sketch::planar_curve_tail(&bytes, 133)
-            .expect("a fixed line tail");
-        assert_eq!(tail.marker, 1);
-        assert_eq!(tail.construction, Some(false));
-        bytes[third_pad] = 2;
+fn the_third_pad_byte_of_a_fixed_line_keeps_its_marker() {
+    let third_pad = 133 + 96 + 22 + 2;
+    let mut bytes = planar_tail(133, 2, 1);
+    bytes[third_pad] = 1;
+    let tail =
+        crate::design::decode::sketch::planar_curve_tail(&bytes, 133).expect("a fixed line tail");
+    assert_eq!(tail.marker, 1);
+    assert_eq!(tail.construction, Some(false));
+    for (at, value) in [(third_pad, 2), (third_pad - 1, 1), (third_pad - 2, 1)] {
+        let mut refused = planar_tail(133, 2, 1);
+        refused[at] = value;
         assert_eq!(
-            crate::design::decode::sketch::planar_curve_tail(&bytes, 133),
+            crate::design::decode::sketch::planar_curve_tail(&refused, 133),
             None
         );
     }
-    let mut single = planar_tail(133, 1, 1);
-    single[133 + 96 + 11 + 2] = 1;
-    assert_eq!(
-        crate::design::decode::sketch::planar_curve_tail(&single, 133),
-        None
-    );
+    for references in [1, 3] {
+        let mut other = planar_tail(133, references, 1);
+        other[133 + 96 + 11 * references + 2] = 1;
+        assert_eq!(
+            crate::design::decode::sketch::planar_curve_tail(&other, 133),
+            None
+        );
+    }
+}
+
+#[test]
+fn a_fixed_line_reads_the_two_opaque_byte_form() {
+    let mut bytes = lane_tail(&[7, 8], 1);
+    bytes[133 + 96 + 22 + 2] = 1;
+    let tail = crate::design::decode::sketch::planar_curve_tail(&bytes, 133)
+        .expect("a fixed short line tail");
+    assert!(tail.short);
+    assert_eq!(tail.construction, Some(true));
 }
 
 #[test]

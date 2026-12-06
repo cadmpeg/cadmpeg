@@ -5162,7 +5162,7 @@ const PLANAR_ANALYTIC_PAYLOAD_LEN: usize = 96;
 /// Bytes of the planar tail that the reference run, pad, and marker occupy.
 const PLANAR_TAIL_WINDOW_LEN: usize = 80;
 
-/// Fields of the planar analytic tail after its reference run and zero pad.
+/// Fields of the planar analytic tail after its reference run and pad.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PlanarCurveTail {
     pub(crate) marker: u8,
@@ -5172,7 +5172,8 @@ pub(crate) struct PlanarCurveTail {
 }
 
 /// Read the planar analytic tail that follows the payload at
-/// `geometry_offset`: `N` (1 to 3) marked references, `P` zero pad bytes,
+/// `geometry_offset`: `N` (1 to 3) marked references, `P` pad bytes (zero,
+/// except the third after two references, which is `0` or `1`),
 /// three or two opaque bytes, the marker, the u32 lane, and the construction
 /// flag. The two-byte form has a u32 lane of `0` or `1` and a flag byte of
 /// `1`. `None` for a tail of another shape.
@@ -5193,8 +5194,8 @@ pub(crate) fn planar_curve_tail(payload: &[u8], geometry_offset: usize) -> Optio
     }
     let pad = if references == 1 { 5 } else { 3 };
     let pad_bytes = tail.get(cursor..cursor + pad)?;
-    // The third of three pad bytes is `1` in a fixed line.
-    let (zeros, fixed) = if pad == 3 {
+    // The third pad byte after two references is `1` in a fixed line.
+    let (zeros, fixed) = if references == 2 {
         (&pad_bytes[..2], pad_bytes[2])
     } else {
         (pad_bytes, 0)
