@@ -2498,6 +2498,7 @@ fn build_ir(
     // geometry and constraints must use the same complete lane set.
     lanes.extend(supplemental_config_lanes);
     let all_lanes = lanes;
+    crate::resolved_features::split_body::enrich(ctx, &mut histories, &all_lanes, &mut pmi_losses)?;
     let sketch_lanes = all_lanes.as_slice();
     let lane_cache =
         crate::resolved_features::lane_cache::LaneScanCache::new(&histories, sketch_lanes);

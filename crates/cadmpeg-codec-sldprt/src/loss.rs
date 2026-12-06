@@ -198,6 +198,12 @@ pub(crate) enum SldprtLossCode {
     SketchDimensionRepeated,
     /// Feature retains its native kind without a complete neutral operation.
     FeatureNativeKindRetained,
+    SplitBodyOperandsUnread,
+    SplitBodyHeadUnread,
+    SplitBodyHeadInferred,
+    SplitBodyDocumentsInferred,
+    /// A source property is kept over a different decoded split-body value.
+    SplitBodySourceValueKept,
     /// Native feature-input operation object does not bind uniquely to a feature.
     FeatureInputObjectUnbound,
     /// A solid-body transmit remains in its native feature-input or stock-body section.
@@ -721,6 +727,11 @@ impl SldprtLossCode {
             Self::SketchDimensionClassUnknown => "sketch.dimension-class-unknown",
             Self::SketchDimensionRepeated => "sketch.dimension-repeated",
             Self::FeatureNativeKindRetained => "feature.native-kind-retained",
+            Self::SplitBodyOperandsUnread => "feature.split-body-operands-unread",
+            Self::SplitBodyHeadUnread => "feature.split-body-head-unread",
+            Self::SplitBodyHeadInferred => "feature.split-body-head-inferred",
+            Self::SplitBodyDocumentsInferred => "feature.split-body-documents-inferred",
+            Self::SplitBodySourceValueKept => "feature.split-body-source-value-kept",
             Self::FeatureInputObjectUnbound => "feature.input-object-unbound",
             Self::FeatureInputSolidBodyRetained => "feature.input-solid-body-retained",
             Self::FeatureInputArchiveWalkStopped => "feature.input-archive-walk-stopped",
@@ -1020,6 +1031,11 @@ impl SldprtLossCode {
             | Self::SketchDimensionClassUnknown
             | Self::SketchRelationMultiplyProjected
             | Self::FeatureNativeKindRetained
+            | Self::SplitBodyOperandsUnread
+            | Self::SplitBodyHeadUnread
+            | Self::SplitBodyHeadInferred
+            | Self::SplitBodyDocumentsInferred
+            | Self::SplitBodySourceValueKept
             | Self::FeatureInputSolidBodyRetained
             | Self::FeatureInputObjectUnbound
             | Self::FeatureInputArchiveWalkStopped
@@ -1373,6 +1389,11 @@ impl SldprtLossCode {
             | Self::SketchDimensionRepeated
             | Self::SketchRelationMultiplyProjected
             | Self::FeatureNativeKindRetained
+            | Self::SplitBodyOperandsUnread
+            | Self::SplitBodyHeadUnread
+            | Self::SplitBodyHeadInferred
+            | Self::SplitBodyDocumentsInferred
+            | Self::SplitBodySourceValueKept
             | Self::FeatureInputSolidBodyRetained
             | Self::FeatureInputObjectUnbound
             | Self::FeatureInputArchiveWalkStopped
@@ -1637,6 +1658,11 @@ mod tests {
                 "sketch.dimension-class-unknown",
                 "sketch.dimension-repeated",
                 "feature.native-kind-retained",
+                "feature.split-body-operands-unread",
+                "feature.split-body-head-unread",
+                "feature.split-body-head-inferred",
+                "feature.split-body-documents-inferred",
+                "feature.split-body-source-value-kept",
                 "feature.input-object-unbound",
                 "feature.input-solid-body-retained",
                 "feature.input-archive-walk-stopped",

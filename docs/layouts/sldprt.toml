@@ -16670,3 +16670,65 @@ type = "bytes[14]"
 source = "spec"
 anchor = "which end with fourteen zero bytes after the version"
 value = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+[[record]]
+name = "split_body_single_input_head"
+kind = "byte"
+section = "2.3"
+anchor = "The `moSplitBody_c` single-input head"
+size = 66
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/split_body.rs"
+
+[[record.field]]
+name = "prefix"
+offset = 0
+type = "bytes[12]"
+source = "spec"
+anchor = "The `moSplitBody_c` single-input head"
+value = [0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0]
+
+[[record.field]]
+name = "input_object"
+offset = 12
+type = "u16"
+source = "spec"
+anchor = "The `moSplitBody_c` single-input head"
+
+[[record.field]]
+name = "middle"
+offset = 14
+type = "bytes[10]"
+source = "spec"
+anchor = "The `moSplitBody_c` single-input head"
+value = [0, 0, 0, 0, 0, 0, 1, 0, 0, 0]
+
+[[record.field]]
+name = "m_value"
+offset = 24
+type = "u32"
+source = "spec"
+anchor = "The `moSplitBody_c` single-input head"
+
+[[record.field]]
+name = "suffix"
+offset = 28
+type = "bytes[16]"
+source = "spec"
+anchor = "The `moSplitBody_c` single-input head"
+value = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0]
+
+[[record.field]]
+name = "state"
+offset = 44
+type = "bytes[18]"
+source = "spec"
+anchor = "The `moSplitBody_c` single-input head"
+
+[[record.field]]
+name = "end_word"
+offset = 62
+type = "u32"
+source = "spec"
+anchor = "The `moSplitBody_c` single-input head"
+value = 1
