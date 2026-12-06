@@ -40,6 +40,7 @@ use crate::records::feature::sheet_metal::{
     DesignHemOperation, DesignHemParameterOwners, DesignSheetMetalHeightDatum,
 };
 use crate::records::identity::Located;
+use crate::records::sheet_metal_settings::DesignSheetMetalSettings;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 
 /// The rules that the settings records name.
@@ -64,17 +65,20 @@ pub(super) fn rules(
         };
         if let Entry::Vacant(entry) = rules.entry(id.clone()) {
             ctx.charge_entities(1, "project F3D sheet-metal rule")?;
+            let thickness = rule_thickness(settings);
+            let retained = if settings.rule_thickness.is_some() && thickness.is_none() {
+                "its thickness, which no length represents, and its bend radius, allowance and relief"
+            } else {
+                "its bend radius, allowance and relief"
+            };
             losses.push(F3dLossCode::SheetMetalRuleControlsNative.note(format!(
-                "Sheet-metal rule {id} retains its bend radius, allowance and relief in the source record (DR-93)."
+                "Sheet-metal rule {id} retains {retained} in the source record (DR-93)."
             )));
             entry.insert(SheetMetalRule {
                 id,
                 scope: definition.clone(),
                 name: None,
-                thickness: settings
-                    .rule_thickness
-                    .and_then(|value| PositiveLength::new(value.get() * MM_PER_CM))
-                    .map(Dimension::Literal),
+                thickness: thickness.map(Dimension::Literal),
                 bend: BendSpec {
                     radius: None,
                     radius_side: None,
@@ -88,6 +92,13 @@ pub(super) fn rules(
         }
     }
     Ok(rules.into_values().collect())
+}
+
+/// The rule thickness that `settings` states, as a length.
+fn rule_thickness(settings: &DesignSheetMetalSettings) -> Option<PositiveLength> {
+    settings
+        .rule_thickness
+        .and_then(|value| positive(value.get()))
 }
 
 fn sheet_metal(kind: SheetMetalKind, native_options: NativeOptions) -> FeatureOperation {
@@ -136,7 +147,9 @@ fn wall_thickness(
     let ruled = source
         .read
         .settings(source.scope, settings)
-        .is_some_and(|settings| settings.rule_thickness.is_some());
+        .is_some_and(|settings| {
+            rule_thickness(settings).is_some() && source.read.rule(source.scope, settings).is_some()
+        });
     if ruled {
         return None;
     }
@@ -151,7 +164,7 @@ fn wall_thickness(
     if thickness.is_some() {
         source.assume(
             F3dLossCode::SheetThicknessUnruled,
-            "the thickness is the copy that the scope stores, because its sheet-metal rule states no readable thickness",
+            "the thickness is the copy that the scope stores, because no resolved sheet-metal rule states a readable thickness",
         );
     } else {
         source.unstated("the thickness");

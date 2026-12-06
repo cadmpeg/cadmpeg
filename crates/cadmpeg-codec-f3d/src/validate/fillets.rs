@@ -317,6 +317,16 @@ pub(super) fn revolve_face_group_role_admitted(role: DesignOperandRole) -> bool 
     )
 }
 
+/// Whether a Revolve profile group holds a face operand of this recipe kind:
+/// the profile is a bounded face of the preceding state.
+pub(super) fn revolve_profile_face_admitted(
+    role: DesignOperandRole,
+    kind: records::recipes::ConstructionRecipeKind,
+) -> bool {
+    role == DesignOperandRole::PROFILE
+        && kind == records::recipes::ConstructionRecipeKind::BoundedFace
+}
+
 pub(super) fn revolve_axis_recipe_kind_admitted(
     kind: records::recipes::ConstructionRecipeKind,
 ) -> bool {

@@ -2789,6 +2789,48 @@ Unstated regions:
 
 - `8..68` (60 B): Fixed carrier bytes before the component marker.
 
+## `component_face_shell_operation_prefix`
+
+Spec §2 · layout: byte offsets · size: 122 B
+
+Offsets begin at the `moCompFace_c` body. The component-path entries follow the marker tail.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/selections.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `class_token` | `u16` | little | spec | class token at `+0` |
+| 2 | 4 | `record_version` | `u32` | little | spec | u32 `2` at `+2` |
+| 6 | 2 | `flags` | `bytes[2]` | little | spec | `40 00` flags at `+6..+7` |
+| 104 | 16 | `component_marker` | `bytes[16]` | little | spec | has its component-path marker at `+104` |
+| 120 | 2 | `marker_tail` | `u16` | little | spec | zero marker tail at `+120..+121` |
+
+Unstated regions:
+
+- `8..104` (96 B): Fixed carrier bytes before the component marker.
+
+## `component_face_shell_extended_operation_prefix`
+
+Spec §2 · layout: byte offsets · size: 126 B
+
+Offsets begin at the `moCompFace_c` body. The component-path entries follow the marker tail.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/selections.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `class_token` | `u16` | little | spec | class token at `+0` |
+| 2 | 4 | `record_version` | `u32` | little | spec | u32 `2` at `+2` |
+| 6 | 2 | `flags` | `bytes[2]` | little | spec | `40 00` flags at `+6..+7` |
+| 108 | 16 | `component_marker` | `bytes[16]` | little | spec | in the extended form, at `+108` |
+| 124 | 2 | `marker_tail` | `u16` | little | spec | zero marker tail at `+124..+125` |
+
+Unstated regions:
+
+- `8..108` (100 B): Fixed carrier bytes before the component marker.
+
 ## `temporary_axis_reference_nine_scalar`
 
 Spec §2 · layout: byte offsets · size: 311 B
@@ -2914,6 +2956,10 @@ Parsed by:
 | 8 | 24 | `point` | `f64[3]` | little | spec | a point on the axis in metres at tail offset `+8` |
 | 32 | 24 | `direction` | `f64[3]` | little | spec | the unit axis direction at tail offset `+32` |
 | 56 | 1 | `zero` | `bytes[1]` | little | spec | one zero byte at tail offset `+56` · value `[0]` |
+
+Cross-checked against code:
+
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/axes.rs` — The three-handle addressed prefix also applies to moCompRefAxis_c references.
 
 ## `axis_tail_version_15000_prefix`
 
