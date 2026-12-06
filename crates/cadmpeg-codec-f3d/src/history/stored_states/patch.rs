@@ -650,12 +650,12 @@ dirty_arenas!(
     procedural_curves
 );
 
-/// The candidates of one entity arena, from the kept rows of a graph and of
-/// the last graph: a kept row is one where it reuses no kept row or where
-/// `forced` names it; a kept row of the last graph is one where no other
-/// kept row reuses it.
-fn candidates(kept: &Kept, last: usize, forced: &[bool]) -> Candidates {
-    let mut matched = vec![false; last];
+/// The candidates of one entity arena, from the kept rows of a graph and
+/// `last`, the kept rows of the last graph: a kept row is one where it
+/// reuses no kept row or where `forced` names it; a kept row of the last
+/// graph is one where no other kept row reuses it.
+fn candidates<T>(kept: &Kept, last: &[T], forced: &[bool]) -> Candidates {
+    let mut matched = vec![false; last.len()];
     let mut here = Vec::new();
     for (at, &reused) in kept.reused.iter().enumerate() {
         if reused == NONE || forced.get(at).copied().unwrap_or(false) {
@@ -1067,19 +1067,19 @@ impl Patch {
             }
         }
         DirtyArenas {
-            bodies: candidates(&kept.bodies, last(&self.arenas.bodies), &[]),
-            regions: candidates(&kept.regions, last(&self.arenas.regions), &[]),
-            shells: candidates(&kept.shells, last(&self.arenas.shells), &[]),
-            faces: candidates(&kept.faces, last(&self.arenas.faces), &[]),
-            loops: candidates(&kept.loops, last(&self.arenas.loops), &[]),
-            coedges: candidates(&kept.coedges, last(&self.arenas.coedges), &on_subsets.1),
-            edges: candidates(&kept.edges, last(&self.arenas.edges), &on_subsets.0),
-            vertices: candidates(&kept.vertices, last(&self.arenas.vertices), &[]),
-            points: candidates(&kept.points, last(&self.arenas.points), &[]),
-            surfaces: candidates(&kept.surfaces, last(&self.arenas.surfaces), &owners.0),
-            curves: candidates(&kept.curves, last(&self.arenas.curves), &owners.1),
+            bodies: candidates(&kept.bodies, &self.outputs.bodies, &[]),
+            regions: candidates(&kept.regions, &self.outputs.regions, &[]),
+            shells: candidates(&kept.shells, &self.outputs.shells, &[]),
+            faces: candidates(&kept.faces, &self.outputs.faces, &[]),
+            loops: candidates(&kept.loops, &self.outputs.loops, &[]),
+            coedges: candidates(&kept.coedges, &self.outputs.coedges, &on_subsets.1),
+            edges: candidates(&kept.edges, &self.outputs.edges, &on_subsets.0),
+            vertices: candidates(&kept.vertices, &self.outputs.vertices, &[]),
+            points: candidates(&kept.points, &self.outputs.points, &[]),
+            surfaces: candidates(&kept.surfaces, &self.outputs.surfaces, &owners.0),
+            curves: candidates(&kept.curves, &self.outputs.curves, &owners.1),
             subds: Candidates::default(),
-            pcurves: candidates(&kept.pcurves, last(&self.arenas.pcurves), &[]),
+            pcurves: candidates(&kept.pcurves, &self.outputs.pcurves, &[]),
             procedural_surfaces: all(kept.procedural_surfaces.rows.len(), self.procedurals.0),
             procedural_curves: all(kept.procedural_curves.rows.len(), self.procedurals.1),
         }
@@ -1105,11 +1105,6 @@ fn changed<T>(arena: &Arena<T>, matches: &Matches, kept: &Kept) -> Vec<(usize, u
         }
     }
     keys
-}
-
-/// The number of kept rows of an arena of the last graph.
-fn last<T>(arena: &Arena<T>) -> usize {
-    arena.kept.iter().filter(|at| **at != NONE).count()
 }
 
 /// Marks in `forced` the kept row whose key is `key`.
