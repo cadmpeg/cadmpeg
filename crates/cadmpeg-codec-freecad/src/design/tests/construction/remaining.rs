@@ -55,7 +55,7 @@ fn rejects_ambiguous_single_source_design_operands() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap();
         assert!(matches!(
             feature.definition.operation,
@@ -138,7 +138,7 @@ So 1001000 +2 0 *
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap()
             .definition
             .operation

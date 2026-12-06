@@ -70,7 +70,7 @@ fn joint_feature<'ir>(
         .design
         .features
         .iter()
-        .find(|feature| feature.name.as_deref() == Some(name))
+        .find(|feature| crate::test_support::of_object(feature, name))
         .unwrap_or_else(|| panic!("{:?}", ir.design.features));
     let FeatureOperation::Joint(joint) = &feature.definition.operation else {
         panic!("{:?}", feature.definition.operation);
@@ -604,7 +604,7 @@ fn joint_values_follow_what_the_joint_type_uses() {
         .design
         .features
         .iter()
-        .all(|feature| feature.name.as_deref() != Some("Loose")));
+        .all(|feature| !crate::test_support::of_object(feature, "Loose")));
     let unresolved = crate::loss::FreecadLossCode::FeatureJointUnresolved.note("");
     assert!(
         decoded

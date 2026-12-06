@@ -168,9 +168,6 @@ macro_rules! define_model_index {
                 procedural_curves: ProceduralCurve, geometry;
                 tessellations: Tessellation, model;
                 appearances: Appearance, model;
-                features: crate::features::Feature, model;
-                parameters: crate::features::parameters::DesignParameter, model;
-                sketch_entities: crate::sketches::SketchEntity, model;
             ]
         }
     };
@@ -557,22 +554,11 @@ mod tests {
         );
         ir.native.0.insert(crate::codec_id!("test"), namespace);
         let model_id = "test:fixture:model#0";
-        ir.model
-            .parameters
-            .push(crate::features::parameters::DesignParameter {
-                product_definition: None,
-                id: crate::features::ParameterId::mint(model_id).expect("identity grammar"),
-                owner: None,
-                ordinal: 0,
-                name: "p1".into(),
-                expression: "1".into(),
-                display: None,
-                value: None,
-                dependencies: crate::features::selections::DistinctMembers::default(),
-                properties: std::collections::BTreeMap::new(),
-                pmi: None,
-                native_ref: None,
-            });
+        ir.geometry.points.push(crate::topology::Point::new(
+            crate::ids::PointId::mint(model_id).unwrap(),
+            crate::units::FinitePoint3::ZERO,
+            None,
+        ));
 
         let full = ModelIndex::build(&ir);
         let model_only = ModelIndex::new_model_only(&ir);
@@ -601,7 +587,7 @@ mod tests {
         let mut ir = CadIr::empty();
         ir.geometry.points.push(crate::topology::Point::new(
             crate::ids::PointId::mint(model_id).unwrap(),
-            crate::features::geometry::FinitePoint3::ZERO,
+            crate::units::FinitePoint3::ZERO,
             None,
         ));
         let mut namespace = NativeNamespace::default();
@@ -640,49 +626,6 @@ mod tests {
             index.neutral_kind(model_id),
             Some(crate::schema::EntityKind::Point)
         );
-    }
-
-    #[test]
-    fn typed_lookup_indexes_are_lazy_and_preserve_last_duplicate() {
-        let mut ir = CadIr::empty();
-        let parameter_id =
-            crate::features::ParameterId::mint("test:test:parameter#0").expect("identity grammar");
-        for (ordinal, expression) in [(0, "first"), (1, "last")] {
-            ir.model
-                .parameters
-                .push(crate::features::parameters::DesignParameter {
-                    product_definition: None,
-                    id: parameter_id.clone(),
-                    owner: None,
-                    ordinal,
-                    name: format!("p{ordinal}"),
-                    expression: expression.into(),
-                    display: None,
-                    value: None,
-                    dependencies: crate::features::selections::DistinctMembers::default(),
-                    properties: std::collections::BTreeMap::new(),
-                    pmi: None,
-                    native_ref: None,
-                });
-        }
-
-        let index = ModelIndex::new_model_only(&ir);
-        let parameters = std::sync::OnceLock::new();
-        assert!(parameters.get().is_none());
-        assert!(index.bodies.get().is_none());
-        assert_eq!(
-            super::lookup_identity(
-                &ir.model.parameters,
-                &parameters,
-                parameter_id.as_str(),
-                &crate::index::StandardIndex
-            )
-            .unwrap()
-            .map(|parameter| parameter.expression.as_str()),
-            Some("last")
-        );
-        assert!(parameters.get().is_some());
-        assert!(index.bodies.get().is_none());
     }
 
     #[test]
@@ -764,9 +707,8 @@ mod tests {
         let mut ir = CadIr::empty();
         let id = crate::ids::PointId::mint("test:model:point#duplicate").unwrap();
         for position in [
-            crate::features::geometry::FinitePoint3::ZERO,
-            crate::features::geometry::FinitePoint3::new(crate::math::Point3::new(1.0, 0.0, 0.0))
-                .unwrap(),
+            crate::units::FinitePoint3::ZERO,
+            crate::units::FinitePoint3::new(crate::math::Point3::new(1.0, 0.0, 0.0)).unwrap(),
         ] {
             ir.geometry
                 .points

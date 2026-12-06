@@ -98,17 +98,6 @@ const COVERAGE: ArenaDispositions = {
         procedural_surfaces: Omitted,
         procedural_curves: Omitted,
         assets: Written,
-        features: Omitted,
-        feature_input_topologies: Omitted,
-        feature_result_topologies: Omitted,
-        configurations: Omitted,
-        parameters: Omitted,
-        sketches: Omitted,
-        sketch_entities: Omitted,
-        sketch_constraints: Omitted,
-        spatial_sketches: Omitted,
-        spatial_sketch_entities: Omitted,
-        spatial_sketch_constraints: Omitted,
         product_definitions: Written,
         occurrences: Written,
         drawings: Omitted,
@@ -232,23 +221,23 @@ pub(crate) fn plan(
         ));
     }
     let members = writer.package.take().unwrap_or_default();
-    let body = ExportBody {
-        bytes: text.into_bytes(),
-        synthesis_cause: None,
-        census: cadmpeg_ir::report::export::EntityCensus {
-            basis: cadmpeg_ir::report::export::CensusBasis::IrArenas,
-            counts: written.census(),
-        },
-        write_path: WritePath::Synthesized {
-            consumption: Consumption::NotConsumed,
-        },
-        coverage: ArenaCoverage::Declared(COVERAGE),
+    let body = {
         // A USD layer holds no native record of any format.
-        native: NativeDispositions::dropped("which the USD writer does not write"),
-        losses,
-        notes: vec![format!("USDA {version} text layer, {}", units_note(metres))],
-        written_row: None,
-        annotations: None,
+        let mut body = ExportBody::new(
+            text.into_bytes(),
+            cadmpeg_ir::report::export::EntityCensus {
+                basis: cadmpeg_ir::report::export::CensusBasis::IrArenas,
+                counts: written.census(),
+            },
+            WritePath::Synthesized {
+                consumption: Consumption::NotConsumed,
+            },
+            ArenaCoverage::Declared(COVERAGE),
+            NativeDispositions::dropped("which the USD writer does not write"),
+        );
+        body.losses = losses;
+        body.notes = vec![format!("USDA {version} text layer, {}", units_note(metres))];
+        body
     };
     Ok((body, members))
 }
@@ -1577,8 +1566,9 @@ impl<'ir> Writer<'ir> {
     )> {
         let query = cadmpeg_ir::index::StandardIndex;
         let mut out = Vec::new();
+        let lists = self.index.child_lists();
         for region in self.ordered(
-            self.index.ir().geometry.stated_body_regions(&body.id),
+            lists.stated_body_regions(&body.id).iter().copied(),
             |region| region.id.as_str(),
         ) {
             for shell in self.ordered(
@@ -1588,7 +1578,7 @@ impl<'ir> Writer<'ir> {
                 |shell| shell.id.as_str(),
             ) {
                 for face in self.ordered(
-                    self.index.ir().geometry.stated_shell_faces(&shell.id),
+                    lists.stated_shell_faces(&shell.id).iter().copied(),
                     |face| face.id.as_str(),
                 ) {
                     let surface = self.index.surfaces(face.surface.as_str(), query);
@@ -1956,7 +1946,11 @@ impl<'ir> Writer<'ir> {
         let index = &self.index;
         let mut edges = Vec::new();
         for region in self.ordered(
-            index.ir().geometry.stated_body_regions(&body.id),
+            index
+                .child_lists()
+                .stated_body_regions(&body.id)
+                .iter()
+                .copied(),
             |region| region.id.as_str(),
         ) {
             for shell in self.ordered(

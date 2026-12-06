@@ -8,9 +8,9 @@ use super::{
 use crate::design::constraints::project_sketch_constraints;
 use crate::design::dimensions::exact_atomic_constraint;
 use crate::design::dimensions::point_lies_on_sketch_geometry;
-use crate::design::feature_project::{SpatialProfileSearch, SPATIAL_PROFILE_SEARCH_WORK};
 use crate::design::geometry::point_on_sketch_entity;
 use crate::design::geometry::sketch_entity_endpoints;
+use crate::design::sketch_project::{SpatialProfileSearch, SPATIAL_PROFILE_SEARCH_WORK};
 use crate::design::sketches::SketchEntity;
 use crate::design::sketches::SketchGeometry;
 use crate::design::sketches::{SketchAxis, SketchConstraintDefinition};
@@ -23,9 +23,9 @@ use crate::records::sketch_placement::{DesignSketchPlacement, DesignSketchVisibi
 use crate::records::sketch_relations::{
     SketchConstraintKind, SketchRelation, SketchRelationMember, SketchRelationReturnMember,
 };
+use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::sketches::SketchEntityId;
 
 const EPS_POINT_PROJECTION: f64 = 1.0e-6;
 

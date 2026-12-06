@@ -4,12 +4,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::drawings::{EdgeClass, View, ViewDerivation};
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::pmi::PmiTarget;
 use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::references::InstanceTarget;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::extent::Bounds;

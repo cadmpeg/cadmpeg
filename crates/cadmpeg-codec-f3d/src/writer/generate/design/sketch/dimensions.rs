@@ -4,15 +4,15 @@
 //! measurement of each on the written geometry, and the parameter each owns.
 
 use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::ids::ParameterId;
+use cadmpeg_ir::design::ids::SketchConstraintId;
 use cadmpeg_ir::design::ops::sketch::{
     AngleOperands, AngleSector, DistanceAxis, Operand, Planar, RadialMeasure, SketchConstraint,
     SketchRelation,
 };
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
-use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::sketches::SketchConstraintId;
 
 use super::{orientation, CurveGeometry, Entity, Frame, PlannedCurve, RelationKind};
 use crate::writer::generate::design::expression;

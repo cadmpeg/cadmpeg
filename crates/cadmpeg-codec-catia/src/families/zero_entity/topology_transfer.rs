@@ -6,7 +6,6 @@ use cadmpeg_core::decode::{u64_from_index, WorkBudget};
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
 use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, RegionId, ShellId,
@@ -18,6 +17,7 @@ use cadmpeg_ir::topology::{
     AnchoredVertexUse, Body, BodyKind, Coedge, Edge, Face, Loop, PcurveUse, Point, Region, Sense,
     Shell, Vertex,
 };
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::assemble::annotate;
@@ -1116,11 +1116,11 @@ mod tests {
     use super::super::records::ZeroEntitySupportRun;
     use super::{transfer_closed_face_topology, ZeroEntityClosedTopology};
     use cadmpeg_ir::document::CadIr;
-    use cadmpeg_ir::features::geometry::FinitePoint3;
     use cadmpeg_ir::ids::CurveId;
     use cadmpeg_ir::ids::SurfaceId;
     use cadmpeg_ir::math::Point3;
     use cadmpeg_ir::topology::BodyKind;
+    use cadmpeg_ir::units::FinitePoint3;
     use cadmpeg_ir::AnnotationBuilder;
 
     fn support(ordinal: u32, start: Point3, end: Point3) -> ZeroEntitySupportOccurrence {

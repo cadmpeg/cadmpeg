@@ -50,7 +50,7 @@ fn fixture_with_flags(
     Vec<SketchCurveIdentity>,
     DesignParameterScope,
 ) {
-    let sketch_id = cadmpeg_ir::sketches::SketchId::mint("synthetic:test:sketch#42").unwrap();
+    let sketch_id = cadmpeg_ir::design::ids::SketchId::mint("synthetic:test:sketch#42").unwrap();
     let mut entities = Vec::new();
     let mut curves = Vec::new();
     for (index, geometry) in geometry.into_iter().enumerate() {
@@ -375,7 +375,6 @@ fn bind_cut(both: bool, surviving: u32) -> (ProfileRef, Vec<LossNote>, Vec<Sketc
             "Extrude",
             usize::try_from(draft.paired_byte_offset - draft.feature_ordinal_offset).unwrap(),
             false,
-            false,
         )
         .unwrap();
     draft.previous_history_state_id_offset =
@@ -427,7 +426,6 @@ fn bind_cut(both: bool, surviving: u32) -> (ProfileRef, Vec<LossNote>, Vec<Sketc
                 members: &[],
                 sketches: std::slice::from_ref(&sketch),
                 curve_resolution: &SketchCurveSelectionResolution {
-                    scopes: std::slice::from_ref(&scope),
                     groups: &[],
                     operands: &[],
                     profile_curves: &[],

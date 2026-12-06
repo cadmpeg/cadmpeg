@@ -2,9 +2,9 @@
 //! Length, angle, vector, and parameter-literal parse/format helpers.
 
 use crate::design_read::parameters::{DimensionDisplay, ParameterValue};
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, InteriorAngle, Length, PositiveAngle, PositiveLength};
+use cadmpeg_ir::units::FinitePoint3;
 
 const EPS_LITERALS_VALID_PLANE_FRAME_E9: f64 = 1.0e-9;
 const EPS_LITERALS_PARSE_LENGTH_MM_E6: f64 = 1.0e-6;
@@ -286,20 +286,17 @@ pub(crate) fn format_parameter_value(value: &ParameterValue) -> String {
 #[cfg(test)]
 mod direction_tests {
     use super::{parse_vector3, valid_direction};
-    fn parse_valid_direction(
-        value: &str,
-    ) -> Option<cadmpeg_ir::features::geometry::FeatureDirection3> {
+    fn parse_valid_direction(value: &str) -> Option<cadmpeg_ir::units::NonzeroVector3> {
         parse_vector3(value)
             .filter(|value| valid_direction(*value))
-            .and_then(cadmpeg_ir::features::geometry::FeatureDirection3::new)
+            .and_then(cadmpeg_ir::units::NonzeroVector3::new)
     }
     use cadmpeg_ir::math::Vector3;
 
     #[test]
     fn parsed_direction_retains_codec_threshold_and_components() {
         assert_eq!(
-            parse_valid_direction("2,0,-3")
-                .map(cadmpeg_ir::features::geometry::FeatureDirection3::get),
+            parse_valid_direction("2,0,-3").map(cadmpeg_ir::units::NonzeroVector3::get),
             Some(Vector3::new(2.0, 0.0, -3.0))
         );
         assert!(parse_valid_direction("0,0,0").is_none());

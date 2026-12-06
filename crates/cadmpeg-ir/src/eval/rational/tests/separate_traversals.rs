@@ -6,8 +6,8 @@
 use super::super::{Homogeneous, SumTerms};
 use crate::eval::admission::EvaluationRefusal;
 use crate::eval::decode;
-use crate::features::geometry::FinitePoint3;
 use crate::math::sum::{product_sum, ProductSum};
+use crate::units::FinitePoint3;
 
 pub(super) fn sum(
     scratch: &decode::Scratch<'_, '_>,

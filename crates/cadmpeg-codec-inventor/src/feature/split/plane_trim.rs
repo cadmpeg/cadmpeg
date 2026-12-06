@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Work-plane body-trim operands.
 
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
 
 use crate::{
     feature::{

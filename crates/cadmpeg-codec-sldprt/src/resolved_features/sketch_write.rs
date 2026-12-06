@@ -4,8 +4,8 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
-use cadmpeg_ir::sketches::{OrderedMajorRadius, SketchId};
 use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::{design::ids::SketchId, geometry::analytic::OrderedMajorRadius};
 use std::collections::BTreeMap;
 use std::io::Write;
 
@@ -295,8 +295,8 @@ struct CurvePatch {
     start_attr: u32,
     end_attr: u32,
     geometry: PatchCurve,
-    origin: cadmpeg_ir::features::geometry::FinitePoint3,
-    u_axis: cadmpeg_ir::features::geometry::FiniteVector3,
+    origin: cadmpeg_ir::units::FinitePoint3,
+    u_axis: cadmpeg_ir::units::FiniteVector3,
     v_axis: Vector3,
 }
 
@@ -354,7 +354,7 @@ fn patch_direct_curve_body(
             ));
         }
     };
-    let center = cadmpeg_ir::features::geometry::FinitePoint3::new(lift_point(
+    let center = cadmpeg_ir::units::FinitePoint3::new(lift_point(
         center_2d.get(),
         request.origin.get(),
         request.u_axis.get(),
@@ -560,7 +560,7 @@ fn patch_direct_ellipse(
                 "EllipseCurve.axis/major_direction must form an orthonormal frame",
             )
         })?;
-    let center_3d = cadmpeg_ir::features::geometry::FinitePoint3::new(center_3d)
+    let center_3d = cadmpeg_ir::units::FinitePoint3::new(center_3d)
         .ok_or_else(|| cadmpeg_core::CodecError::malformed("EllipseCurve.center must be finite"))?;
     let curve = CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(
         cadmpeg_ir::geometry::analytic::EllipseCurve::new(center_3d, frame, radii),

@@ -64,7 +64,7 @@ mod tests {
     const RECORD: &str = "test:native:record#1";
 
     fn unresolved(ir: &CadIr) -> Vec<String> {
-        let report = crate::validate::validate_neutral(ir, Vec::new()).unwrap();
+        let report = crate::validate::validate_neutral(ir).unwrap();
         report
             .findings
             .into_iter()

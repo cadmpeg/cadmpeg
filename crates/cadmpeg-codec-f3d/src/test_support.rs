@@ -15,7 +15,6 @@
 pub(crate) mod align;
 pub(crate) mod position;
 pub(crate) mod scene;
-pub(crate) mod shell_slots;
 pub(crate) mod treatments;
 
 use std::io::Write;

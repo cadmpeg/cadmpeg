@@ -7,7 +7,6 @@ pub(crate) mod placed;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_ir::features::{Feature, FeatureDefinition};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
@@ -62,7 +61,29 @@ pub(crate) struct LocalComponentProjection {
     /// level, in their order among their siblings.
     pub(crate) placements: Vec<(OccurrenceId, Option<OccurrenceId>)>,
     pub(crate) losses: Vec<LossNote>,
-    pub(crate) component_definitions_by_record: BTreeMap<(String, u64), ProductDefinitionId>,
+}
+
+pub(crate) fn root_occurrence_id(
+    components: &BTreeMap<String, StreamComponents>,
+    stream: &str,
+    root: &ComponentDefinition,
+) -> OccurrenceId {
+    let repeated = components
+        .values()
+        .filter_map(|components| {
+            components
+                .root_component
+                .and_then(|record| components.roots.get(&record))
+        })
+        .filter(|other| other.context_uuid == root.context_uuid)
+        .take(2)
+        .count()
+        > 1;
+    if repeated {
+        crate::ids::stream_root_occurrence_id(stream, &root.context_uuid)
+    } else {
+        crate::ids::neutral_root_occurrence_id(&root.context_uuid)
+    }
 }
 
 /// Project local component definitions and their placed occurrences.
@@ -320,7 +341,6 @@ struct Projector<'a> {
     native_by_guid: BTreeMap<(String, String), Option<&'a DesignComponentOccurrence>>,
     guid_stream_counts: BTreeMap<String, usize>,
     definitions: BTreeMap<String, ProductDefinition>,
-    component_definitions_by_record: BTreeMap<(String, u64), ProductDefinitionId>,
     occurrences: BTreeMap<String, (Occurrence, Option<&'a DesignComponentOccurrence>)>,
     /// The occurrence each nested occurrence sits in, by its key.
     parents: BTreeMap<String, OccurrenceId>,
@@ -435,6 +455,9 @@ struct PathPoseOutcome {
     /// Occurrences placed from the closing matrix of an unmarked object
     /// prelude that no component-path carrier of a complete stream names.
     object_prelude_placements: usize,
+    /// Kept occurrences whose object-prelude carrier has the one-byte ordinal
+    /// prefix value `1`.
+    ordinal_prefix_one_placements: usize,
     /// Design streams that store at least one component-path record.
     path_streams: BTreeSet<String>,
     /// Occurrences that an assembly operation or a derived-instance
@@ -580,7 +603,6 @@ impl<'a> Projector<'a> {
             native_by_guid,
             guid_stream_counts,
             definitions: BTreeMap::new(),
-            component_definitions_by_record: BTreeMap::new(),
             occurrences: BTreeMap::new(),
             parents: BTreeMap::new(),
             unplaced: BTreeMap::new(),
@@ -604,27 +626,6 @@ impl<'a> Projector<'a> {
             crate::ids::stream_component_occurrence_id(stream, key)
         } else {
             crate::ids::neutral_component_occurrence_id(key)
-        }
-    }
-
-    fn root_occurrence_id(&self, stream: &str, root: &ComponentDefinition) -> OccurrenceId {
-        let repeated = self
-            .sources
-            .components
-            .values()
-            .filter_map(|components| {
-                components
-                    .root_component
-                    .and_then(|record| components.roots.get(&record))
-            })
-            .filter(|other| other.context_uuid == root.context_uuid)
-            .take(2)
-            .count()
-            > 1;
-        if repeated {
-            crate::ids::stream_root_occurrence_id(stream, &root.context_uuid)
-        } else {
-            crate::ids::neutral_root_occurrence_id(&root.context_uuid)
         }
     }
 
@@ -684,11 +685,8 @@ impl<'a> Projector<'a> {
             ))
             .copied()
             .flatten();
-        let definition = match carrier.and_then(|carrier| {
-            self.carrier_definition(carrier)
-                .map(|(stream, root)| (stream, carrier.component_record_index, root))
-        }) {
-            Some((stream, record, root)) => self.naming_space_definition(stream, record, root),
+        let definition = match carrier.and_then(|carrier| self.carrier_definition(carrier)) {
+            Some((stream, root)) => self.naming_space_definition(stream, root),
             None => match component {
                 ComponentIdentity::CarrierGuid(guid) => self.guid_definition(guid),
                 ComponentIdentity::Record(record) => {
@@ -878,7 +876,7 @@ impl<'a> Projector<'a> {
             let Some(root) = components.roots.get(&root_record) else {
                 continue;
             };
-            let root_occurrence = self.root_occurrence_id(stream, root);
+            let root_occurrence = root_occurrence_id(self.sources.components, stream, root);
             let mut contained = false;
             for (key, (_, carrier)) in &self.occurrences {
                 if carrier.is_some_and(|carrier| {
@@ -892,7 +890,7 @@ impl<'a> Projector<'a> {
             if !contained {
                 continue;
             }
-            let definition = self.naming_space_definition(stream, root_record, root);
+            let definition = self.naming_space_definition(stream, root);
             let key = root_occurrence.as_str().to_owned();
             self.occurrences.insert(
                 key,
@@ -1022,7 +1020,7 @@ impl<'a> Projector<'a> {
                     .as_str(),
                 );
             }
-            let root_id = self.root_occurrence_id(stream, root);
+            let root_id = root_occurrence_id(self.sources.components, stream, root);
             let mut stack = Vec::new();
             if self.occurrences.contains_key(root_id.as_str()) {
                 stack.push((root_id, root.root_entity, 1_u64));
@@ -1079,11 +1077,7 @@ impl<'a> Projector<'a> {
                                 },
                                 Ok,
                             )?;
-                        let definition = self.naming_space_definition(
-                            stream,
-                            carrier.component_record_index,
-                            target,
-                        );
+                        let definition = self.naming_space_definition(stream, target);
                         let mut occurrence =
                             Occurrence::new(id.clone(), definition, Some(transform));
                         occurrence.native_ref = native_record_id(carrier.id.clone());
@@ -1568,6 +1562,14 @@ impl<'a> Projector<'a> {
                     && carrier.is_some_and(|carrier| unnamed(key, carrier))
             })
             .count();
+        self.path_poses.ordinal_prefix_one_placements = self
+            .occurrences
+            .iter()
+            .filter(|(key, (_, carrier))| {
+                !rejected.contains(key.as_str())
+                    && carrier.is_some_and(DesignComponentOccurrence::has_keyed_ordinal_prefix_one)
+            })
+            .count();
         for key in rejected {
             if let Some((_, carrier)) = self.occurrences.remove(&key) {
                 if let Some(carrier) = carrier {
@@ -1586,45 +1588,13 @@ impl<'a> Projector<'a> {
             if components.roots.len() == 1 {
                 continue;
             }
-            for (&record, root) in &components.roots {
-                self.naming_space_definition(stream, record, root);
+            for root in components.roots.values() {
+                self.naming_space_definition(stream, root);
             }
         }
     }
 
     fn finish(mut self) -> Result<LocalComponentProjection, cadmpeg_core::CodecError> {
-        let mut component_definitions_by_record = self.component_definitions_by_record;
-        let mut ambiguous_component_records = BTreeSet::new();
-        for carrier in self.sources.occurrences {
-            let Some(stream) = crate::ids::native_stream(&carrier.id) else {
-                continue;
-            };
-            let mut named = self
-                .occurrences
-                .values()
-                .filter(|(_, source)| source.is_some_and(|source| source.id == carrier.id));
-            let (Some((occurrence, _)), None) = (named.next(), named.next()) else {
-                continue;
-            };
-            let definition = &occurrence.prototype;
-            if !self.definitions.contains_key(definition.as_str()) {
-                continue;
-            }
-            let key = (stream.to_owned(), carrier.component_record_index);
-            if ambiguous_component_records.contains(&key) {
-                continue;
-            }
-            match component_definitions_by_record.get(&key) {
-                Some(existing) if existing != definition => {
-                    component_definitions_by_record.remove(&key);
-                    ambiguous_component_records.insert(key);
-                }
-                Some(_) => {}
-                None => {
-                    component_definitions_by_record.insert(key, definition.clone());
-                }
-            }
-        }
         let fallback_bodies = self
             .sources
             .body_bindings
@@ -1819,6 +1789,12 @@ impl<'a> Projector<'a> {
                 self.path_poses.object_prelude_placements
             )));
         }
+        if self.path_poses.ordinal_prefix_one_placements != 0 {
+            losses.push(F3dLossCode::LocalOccurrenceOrdinalPrefixOneAssumed.note(format!(
+                "{} local occurrence(s) come from an object-prelude carrier whose one-byte ordinal prefix is 1; the carrier is placed by the rules of the zero prefix, and the meaning of the value 1 is not known",
+                self.path_poses.ordinal_prefix_one_placements
+            )));
+        }
         if self.path_poses.unresolved != 0 {
             losses.push(F3dLossCode::LocalOccurrencePathPoseUnresolved.note(format!(
                 "{} component-path carrier(s) name no unique expanded local occurrence; they are not applied",
@@ -1872,7 +1848,6 @@ impl<'a> Projector<'a> {
             occurrences,
             placements,
             losses,
-            component_definitions_by_record,
         })
     }
 
@@ -1880,7 +1855,6 @@ impl<'a> Projector<'a> {
     fn naming_space_definition(
         &mut self,
         stream: &str,
-        component_record_index: u64,
         root: &ComponentDefinition,
     ) -> ProductDefinitionId {
         let id = crate::ids::neutral_component_id(&root.context_uuid);
@@ -1890,8 +1864,6 @@ impl<'a> Projector<'a> {
             definition.source_name.clone_from(&root.name);
             self.definitions.insert(id.as_str().to_owned(), definition);
         }
-        self.component_definitions_by_record
-            .insert((stream.to_owned(), component_record_index), id.clone());
         id
     }
 
@@ -2089,124 +2061,6 @@ fn component_definition(id: ProductDefinitionId, bodies: Vec<BodyId>) -> Product
     let mut definition = ProductDefinition::new(id, Storage::Embedded);
     definition.bodies = bodies;
     definition
-}
-
-pub(crate) fn project_copy_paste_transfer_features(
-    features: &mut [Feature],
-    scopes: &[DesignParameterScope],
-    occurrences: &[DesignComponentOccurrence],
-    projected: &[Occurrence],
-    definitions: &[ProductDefinition],
-    component_definitions_by_record: &BTreeMap<(String, u64), ProductDefinitionId>,
-) {
-    use crate::records::feature::occurrence_transfer::DesignOccurrenceTransferMode;
-    use cadmpeg_ir::features::tree::ComponentTransferMode;
-    use cadmpeg_ir::features::FeatureOperation;
-    for scope in scopes {
-        let Some(stream) = crate::ids::native_stream(&scope.id) else {
-            continue;
-        };
-        let Some(feature) = features
-            .iter_mut()
-            .find(|feature| feature.native_ref.as_deref() == Some(scope.id.as_str()))
-        else {
-            continue;
-        };
-        if !matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Native { .. })
-        ) {
-            continue;
-        }
-        let Some(intent) = scope.occurrence_transfer_intent.as_ref() else {
-            continue;
-        };
-        let carriers = occurrences
-            .iter()
-            .filter(|occurrence| crate::ids::native_stream(&occurrence.id) == Some(stream));
-        let occurrence = intent.occurrence_record_index.and_then(|record_index| {
-            let mut named = carriers
-                .clone()
-                .filter(|carrier| carrier.record_index == record_index);
-            let (Some(carrier), None) = (named.next(), named.next()) else {
-                return None;
-            };
-            let mut output = projected.iter().filter(|candidate| {
-                candidate
-                    .native_ref
-                    .as_ref()
-                    .map(cadmpeg_ir::ids::Identity::as_str)
-                    == Some(carrier.id.as_str())
-            });
-            let (Some(candidate), None) = (output.next(), output.next()) else {
-                return None;
-            };
-            Some(candidate.id.clone())
-        });
-        let component = intent.component_record_index.and_then(|record_index| {
-            component_definition_for_record(
-                stream,
-                record_index,
-                definitions,
-                component_definitions_by_record,
-            )
-        });
-        let source_owner = intent
-            .source_owner_component_record_index
-            .and_then(|record_index| {
-                component_definition_for_record(
-                    stream,
-                    u64::from(record_index),
-                    definitions,
-                    component_definitions_by_record,
-                )
-            });
-        let target_owner = intent
-            .target_owner_component_record_index
-            .and_then(|record_index| {
-                component_definition_for_record(
-                    stream,
-                    u64::from(record_index),
-                    definitions,
-                    component_definitions_by_record,
-                )
-            });
-        let source_transform = match intent.mode {
-            DesignOccurrenceTransferMode::Copy => intent.source_transform.and_then(neutral_affine),
-            DesignOccurrenceTransferMode::Reparent => None,
-        };
-        let target_transform = intent.target_transform.and_then(neutral_affine);
-        feature
-            .evaluation
-            .set_definition(FeatureDefinition::Operation(
-                FeatureOperation::component_transfer(
-                    match intent.mode {
-                        DesignOccurrenceTransferMode::Copy => ComponentTransferMode::Copy,
-                        DesignOccurrenceTransferMode::Reparent => ComponentTransferMode::Reparent,
-                    },
-                    occurrence.clone(),
-                    component.clone(),
-                    source_owner.clone(),
-                    target_owner.clone(),
-                    source_transform,
-                    target_transform,
-                ),
-            ));
-    }
-}
-
-fn component_definition_for_record(
-    stream: &str,
-    component_record_index: u64,
-    definitions: &[ProductDefinition],
-    component_definitions_by_record: &BTreeMap<(String, u64), ProductDefinitionId>,
-) -> Option<ProductDefinitionId> {
-    let definition =
-        component_definitions_by_record.get(&(stream.to_owned(), component_record_index))?;
-    definitions
-        .iter()
-        .any(|candidate| candidate.id.as_str() == definition.as_str())
-        .then(|| definition.clone())
 }
 
 /// The occurrence of every top-level `Component Insert`.
@@ -2463,7 +2317,6 @@ mod tests {
 
     use std::collections::{BTreeMap, BTreeSet};
 
-    use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
     use cadmpeg_ir::ids::BodyId;
     use cadmpeg_ir::products::{Occurrence, ProductDefinition};
 
@@ -4010,54 +3863,27 @@ mod tests {
             crate::ids::neutral_component_record_id(STREAM, 305)
         );
 
-        let mut feature = Feature {
-            product_definition: None,
-            id: FeatureId::mint("f3d:model:feature#derived").expect("identity grammar"),
-            ordinal: 1,
-            name: None,
-            suppressed: None,
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-            source_properties: std::collections::BTreeMap::default(),
-            source_tag: None,
-            source_text: None,
-            source_content: cadmpeg_ir::features::FeatureContent::default(),
-            evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-                FeatureDefinition::Operation(FeatureOperation::Native {
-                    kind: "DerivedInstance".into(),
-                    parameters: std::collections::BTreeMap::new(),
-                }),
-            ),
-            native_ref: None,
-        };
-        feature.native_ref = Some(scope.id.clone());
-        super::placed::tests::project_features(
-            std::slice::from_mut(&mut feature),
-            std::slice::from_ref(&scope),
+        let mut held = [scope.clone()];
+        let losses = super::placed::tests::placed(
+            &mut held,
             &super::paths::LocalOccurrencePaths::default(),
             &occurrences,
         );
+        assert!(losses.is_empty());
+        let inserted = held[0].placed_occurrences.as_ref().unwrap().clone();
+        assert!(inserted.complete());
         assert_eq!(
-            *feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::InsertComponent {
-                occurrence: crate::ids::neutral_component_occurrence_id(
-                    &crate::records::mesh::DesignOccurrenceKey::try_from(OCCURRENCE.to_owned())
-                        .unwrap()
-                ),
-            })
+            inserted.occurrences.as_slice(),
+            std::slice::from_ref(&occurrences[0].id)
         );
-        let inserted = feature.evaluation.definition().clone();
-        feature
-            .evaluation
-            .set_definition(FeatureDefinition::Operation(FeatureOperation::Native {
-                kind: "DerivedInstance".into(),
-                parameters: BTreeMap::new(),
-            }));
         let (_, operation_occurrences) =
             project_without_naming_spaces(std::slice::from_ref(&scope), &[]);
         assert_eq!(operation_occurrences.len(), 1);
-        let losses = super::placed::tests::project(
-            std::slice::from_mut(&mut feature),
-            std::slice::from_ref(&scope),
+        let mut held = [scope.clone()];
+        let timeline = std::collections::HashSet::from([scope.id.clone()]);
+        let losses = super::placed::read(
+            &mut held,
+            &timeline,
             &super::placed::Sources {
                 references: &[],
                 paths: &super::paths::LocalOccurrencePaths::new(
@@ -4072,7 +3898,7 @@ mod tests {
             },
         );
         assert!(losses.is_empty());
-        assert_eq!(*feature.evaluation.definition(), inserted);
+        assert_eq!(held[0].placed_occurrences.as_ref(), Some(&inserted));
     }
 
     fn derived_construction(
@@ -4244,28 +4070,11 @@ mod tests {
             projected.push(occurrence);
             let mut inserts = super::ComponentInserts::decide(&scopes, &timelines, &references);
             inserts.bind_external_paths(&references, &projected);
-            let mut feature = Feature {
-                product_definition: None,
-                id: FeatureId::mint("f3d:model:feature#external").unwrap(),
-                ordinal: 0,
-                name: None,
-                suppressed: None,
-                dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-                source_properties: BTreeMap::new(),
-                source_tag: None,
-                source_text: None,
-                source_content: cadmpeg_ir::features::FeatureContent::default(),
-                evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-                    FeatureDefinition::Operation(FeatureOperation::Native {
-                        kind: "ComponentInsert".into(),
-                        parameters: BTreeMap::new(),
-                    }),
-                ),
-                native_ref: Some(scope.id.clone()),
-            };
-            let losses = super::placed::tests::project(
-                std::slice::from_mut(&mut feature),
-                &scopes,
+            let mut held = [scope.clone()];
+            let timeline = std::collections::HashSet::from([scope.id.clone()]);
+            let losses = super::placed::read(
+                &mut held,
+                &timeline,
                 &super::placed::Sources {
                     references: &table.references,
                     paths: &super::paths::LocalOccurrencePaths::default(),
@@ -4273,19 +4082,19 @@ mod tests {
                     occurrences: &projected,
                 },
             );
+            let placed = held[0].placed_occurrences.as_ref().unwrap();
             if count == 1 {
                 assert_eq!(inserts.occurrence(&scope.id), Some(&projected[0].id));
                 assert!(losses.is_empty());
-                assert!(
-                    matches!(feature.evaluation.definition(), FeatureDefinition::Operation(FeatureOperation::InsertComponent { occurrence }) if occurrence == &projected[0].id)
+                assert!(placed.complete());
+                assert_eq!(
+                    placed.occurrences.as_slice(),
+                    std::slice::from_ref(&projected[0].id)
                 );
             } else {
                 assert!(inserts.occurrence(&scope.id).is_none());
-                assert!(matches!(
-                    feature.evaluation.definition(),
-                    FeatureDefinition::Operation(FeatureOperation::InsertComponents { components })
-                        if components.occurrences().is_empty()
-                ));
+                assert!(placed.occurrences.is_empty());
+                assert!(!placed.complete());
                 assert_eq!(
                     losses.iter().map(|loss| &loss.code).collect::<Vec<_>>(),
                     [
@@ -4398,37 +4207,18 @@ mod tests {
             &[],
         );
         let (_, occurrences) = inserts.unresolved_occurrences().unwrap();
-        let mut feature = Feature {
-            product_definition: None,
-            id: FeatureId::mint("f3d:model:feature#insert").expect("identity grammar"),
-            ordinal: 1,
-            name: None,
-            suppressed: None,
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-            source_properties: std::collections::BTreeMap::default(),
-            source_tag: None,
-            source_text: None,
-            source_content: cadmpeg_ir::features::FeatureContent::default(),
-            evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-                FeatureDefinition::Operation(FeatureOperation::Native {
-                    kind: "ComponentInsert".into(),
-                    parameters: std::collections::BTreeMap::new(),
-                }),
-            ),
-            native_ref: Some(scope.id.clone()),
-        };
-        let losses = super::placed::tests::project_features(
-            std::slice::from_mut(&mut feature),
-            scopes,
+        let mut held = [scope.clone()];
+        let losses = super::placed::tests::placed(
+            &mut held,
             &super::paths::LocalOccurrencePaths::default(),
             &occurrences,
         );
         assert!(losses.is_empty());
+        let placed = held[0].placed_occurrences.as_ref().unwrap();
+        assert!(placed.complete());
         assert_eq!(
-            *feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::InsertComponent {
-                occurrence: crate::ids::neutral_component_insert_occurrence_id(&scope),
-            })
+            placed.occurrences,
+            [crate::ids::neutral_component_insert_occurrence_id(&scope)]
         );
     }
 }
