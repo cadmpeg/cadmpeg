@@ -15,7 +15,6 @@ use cadmpeg_ir::codec::Codec;
 use cadmpeg_ir::design::ops::sketch::{
     EntityDefinition, EntityForm, PlanarCurve, RadialMeasure, SketchRelation,
 };
-use cadmpeg_ir::unknown::part::Cause;
 use serde_json::Value;
 
 pub(super) fn read(bytes: &[u8]) -> Result<(Model, Report), cadmpeg_core::CodecError> {
@@ -308,7 +307,7 @@ fn wrong_magic_schema_and_manifest_identity_are_refused() {
 }
 
 #[test]
-fn consistency_flag_reports_mixed_snapshots_and_preserves_legacy_v1() {
+fn consistency_flag_refuses_mixed_snapshots_and_preserves_legacy_v1() {
     // The checked-in v1 fixtures predate the optional consistency/provenance fields.
     let legacy = fixture("revolve");
     let (original, _) = read(&legacy).unwrap();
@@ -325,24 +324,11 @@ fn consistency_flag_reports_mixed_snapshots_and_preserves_legacy_v1() {
         if path == "manifest.json" {
             value["consistent"] = json!(false);
         }
-        if path.ends_with("features.json") {
-            value["features"] = Value::Null;
-        }
     });
-    let (model, report) = read(&inconsistent).unwrap();
-    assert!(model.ir.design.features.is_empty());
-    assert_eq!(
-        model.ir.geometry.bodies.len(),
-        original.ir.geometry.bodies.len()
-    );
-    assert!(report.losses().iter().any(|loss| loss.states(
-        "onshape/history.not-supported",
-        Charge::GivenUp(Cause::Unreadable)
-    )));
-    assert!(report
-        .losses()
-        .iter()
-        .any(|loss| loss.states("onshape/record.malformed", Charge::Note)));
+    assert!(read(&inconsistent)
+        .unwrap_err()
+        .to_string()
+        .contains(crate::reader::INCONSISTENT));
     for flag in [Value::Null, json!("false"), json!(0)] {
         let malformed = changed(&legacy, |path, value| {
             if path == "manifest.json" {
