@@ -133,7 +133,7 @@ fn note(ir: &mut CadIr, name: &str, placement: &Value) {
 }
 
 fn write(ir: &CadIr, schema: StepSchema) -> (String, ExportReport) {
-    let validation = cadmpeg_ir::validate_neutral(ir, Vec::new()).expect("checks");
+    let validation = cadmpeg_ir::validate_neutral(ir).expect("checks");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
     let mut output = Vec::new();
     let options = StepWriteOptions::default();
@@ -146,7 +146,7 @@ fn read(text: &str) -> CadIr {
         .decode(&mut Cursor::new(text), &DecodeOptions::default())
         .expect("decode");
     let losses = result.report().losses.clone();
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), losses.clone()).expect("checks");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("checks");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
     let drawing = losses.iter().filter(|loss| {
         loss.code == StepLossCode::DrawingFactUnstated.kind()

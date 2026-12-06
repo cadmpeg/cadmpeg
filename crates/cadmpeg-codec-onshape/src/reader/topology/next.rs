@@ -5,7 +5,7 @@
 use serde_json::Value;
 
 use super::super::selection::{Picked, Profile as Selected};
-use super::super::sketch::{self, SolvedSketch};
+use super::super::sketch::{self, SolvedEntity, SolvedGeometry, SolvedSketch};
 use super::super::{features, rows, text, Mapping};
 use super::{cross, sub, unit, vector, State};
 
@@ -287,36 +287,48 @@ impl Outline {
         Ok(self.outer.contains(point) && !self.holes.iter().any(|hole| hole.contains(point)))
     }
 
-    /// Whether the closed convex profile lies on the face's material.
-    fn covers(&self, profile: &Ring) -> Mapping<bool> {
-        let tolerance = self.outer.tolerance().max(profile.tolerance());
-        let mut convex = true;
+    /// Whether a profile lies on the face's material, given the least and greatest value of
+    /// `point . normal - offset` over the profile. `None` when the outer boundary is not convex.
+    fn convex_cover(
+        &self,
+        tolerance: f64,
+        extent: impl Fn(Point, f64) -> [f64; 2],
+    ) -> Option<bool> {
         let mut covered = true;
         for (start, end) in self.outer.edges() {
             let normal = [start[1] - end[1], end[0] - start[0]];
             let offset = dot2(start, normal);
-            let side = |point: &Point| dot2(*point, normal) - offset;
             let (low, high) = self
                 .outer
                 .0
                 .iter()
-                .map(side)
+                .map(|point| dot2(*point, normal) - offset)
                 .fold((0.0_f64, 0.0_f64), |(l, h), v| (l.min(v), h.max(v)));
             let limit = tolerance * normal[0].hypot(normal[1]);
+            let [least, most] = extent(normal, offset);
             if low >= -limit && high > limit {
-                covered &= profile.0.iter().all(|point| side(point) >= -limit);
+                covered &= least >= -limit;
             } else if high <= limit && low < -limit {
-                covered &= profile.0.iter().all(|point| side(point) <= limit);
+                covered &= most <= limit;
             } else {
-                convex = false;
+                return None;
             }
         }
-        if convex {
-            if !covered {
-                return Ok(false);
+        Some(covered)
+    }
+
+    /// Whether the closed convex profile lies on the face's material.
+    fn covers(&self, profile: &Ring) -> Mapping<bool> {
+        let tolerance = self.outer.tolerance().max(profile.tolerance());
+        let extent = |normal: Point, offset: f64| ring_extent(profile, normal, offset);
+        match self.convex_cover(tolerance, extent) {
+            Some(false) => return Ok(false),
+            Some(true) => {}
+            None => {
+                if self.outer.touches(profile) || !self.outer.contains(profile.first()?) {
+                    return Ok(false);
+                }
             }
-        } else if self.outer.touches(profile) || !self.outer.contains(profile.first()?) {
-            return Ok(false);
         }
         for hole in &self.holes {
             if hole.touches(profile)
@@ -327,6 +339,102 @@ impl Outline {
             }
         }
         Ok(true)
+    }
+
+    /// Closed-region overlap with a disk. A touch counts as overlap.
+    fn overlaps_disk(&self, center: Point, radius: f64) -> bool {
+        let tolerance = self.outer.tolerance().max(disk_tolerance(center, radius));
+        let reaches = |ring: &Ring| {
+            ring.edges()
+                .any(|edge| distance_to(center, edge) <= radius + tolerance)
+        };
+        reaches(&self.outer)
+            || self.holes.iter().any(reaches)
+            || self.outer.contains(center) && !self.holes.iter().any(|hole| hole.contains(center))
+    }
+
+    /// Whether the closed disk lies on the face's material.
+    fn covers_disk(&self, center: Point, radius: f64) -> bool {
+        let tolerance = self.outer.tolerance().max(disk_tolerance(center, radius));
+        let extent = |normal: Point, offset: f64| {
+            let side = dot2(center, normal) - offset;
+            let spread = radius * normal[0].hypot(normal[1]);
+            [side - spread, side + spread]
+        };
+        let clear = |ring: &Ring| {
+            ring.edges()
+                .all(|edge| distance_to(center, edge) > radius + tolerance)
+        };
+        match self.convex_cover(tolerance, extent) {
+            Some(false) => return false,
+            Some(true) => {}
+            None => {
+                if !clear(&self.outer) || !self.outer.contains(center) {
+                    return false;
+                }
+            }
+        }
+        self.holes
+            .iter()
+            .all(|hole| clear(hole) && !hole.contains(center))
+    }
+}
+
+/// Least and greatest value of `point . normal - offset` over the corners of a ring.
+fn ring_extent(ring: &Ring, normal: Point, offset: f64) -> [f64; 2] {
+    ring.0
+        .iter()
+        .map(|point| dot2(*point, normal) - offset)
+        .fold([f64::INFINITY, f64::NEG_INFINITY], |[l, h], v| {
+            [l.min(v), h.max(v)]
+        })
+}
+
+fn disk_tolerance([x, y]: Point, radius: f64) -> f64 {
+    ROUNDOFF_FACTOR * f64::EPSILON * [x.abs(), y.abs(), radius].into_iter().fold(1.0, f64::max)
+}
+
+/// The footprint of a profile in its sketch frame.
+#[derive(Debug)]
+enum Shape {
+    /// A closed line boundary.
+    Polygon(Ring),
+    /// One full circle and the disk it bounds.
+    Disk { center: Point, radius: f64 },
+}
+
+impl Shape {
+    /// Lower and upper bound of each coordinate: `[min x, max x, min y, max y]`.
+    fn bounds(&self) -> [f64; 4] {
+        match self {
+            Self::Polygon(ring) => bounds(&ring.0),
+            Self::Disk {
+                center: [x, y],
+                radius,
+            } => [x - radius, x + radius, y - radius, y + radius],
+        }
+    }
+
+    /// Corner count, for the work budget.
+    fn size(&self) -> usize {
+        match self {
+            Self::Polygon(ring) => ring.0.len(),
+            Self::Disk { .. } => 4,
+        }
+    }
+
+    fn overlaps(&self, outline: &Outline) -> Mapping<bool> {
+        match self {
+            Self::Polygon(ring) => outline.overlaps(ring),
+            Self::Disk { center, radius } => Ok(outline.overlaps_disk(*center, *radius)),
+        }
+    }
+
+    fn covered_by(&self, outline: &Outline) -> Mapping<bool> {
+        match self {
+            Self::Polygon(ring) => outline.covers(ring),
+            Self::Disk { center, radius } => Ok(outline.covers_disk(*center, *radius)),
+        }
     }
 }
 
@@ -347,6 +455,18 @@ impl Affine {
             .fold([f64::INFINITY, f64::NEG_INFINITY], |[l, h], v| {
                 [l.min(v), h.max(v)]
             })
+    }
+
+    /// The least and greatest value over a profile shape.
+    fn range_over(self, shape: &Shape) -> [f64; 2] {
+        match shape {
+            Shape::Polygon(ring) => self.range(ring),
+            Shape::Disk { center, radius } => {
+                let middle = self.constant + dot2(self.axis, *center);
+                let spread = radius * self.axis[0].hypot(self.axis[1]);
+                [middle - spread, middle + spread]
+            }
+        }
     }
 
     fn minus(self, other: Self) -> Self {
@@ -386,11 +506,57 @@ impl Frame {
 
 struct Profile {
     frame: Frame,
-    ring: Ring,
+    shape: Shape,
     /// The profile corners and their stored ends in world coordinates, in chain order.
     corners: Vec<[f64; 3]>,
     ends: Vec<[f64; 3]>,
     normal: [f64; 3],
+}
+
+/// One source curve of a profile and its used parameter interval; `None` is the whole range.
+type SourceCurve<'a> = (&'a SolvedEntity, Option<[f64; 2]>);
+
+/// The source curves of the profile with the interval of each: the whole parameter range for
+/// a whole-sketch profile, the trimmed interval of each boundary use for one hole-free region.
+fn source_curves<'a>(
+    profile: &'a Selected,
+    sketches: &'a [SolvedSketch],
+) -> Mapping<(&'a SolvedSketch, Vec<SourceCurve<'a>>)> {
+    let (id, region) = match profile {
+        Selected::Sketch(id) => (id, None),
+        Selected::Regions { sketch, regions } => match regions.as_slice() {
+            [region] if region.holes.is_empty() => (sketch, Some(region)),
+            _ => return Err("needs one closed source sketch boundary".into()),
+        },
+        Selected::Entities(_) => return Err("needs one closed source sketch boundary".into()),
+    };
+    let sketch = sketch::find(sketches, id.as_str()).ok_or("source sketch is missing")?;
+    let curves = match region {
+        None => sketch
+            .entities
+            .iter()
+            .filter(|entity| !entity.construction)
+            .map(|entity| (entity, None))
+            .collect(),
+        Some(region) => region
+            .outer
+            .iter()
+            .map(|usage| {
+                sketch
+                    .entities
+                    .iter()
+                    .find(|entity| entity.id == usage.entity)
+                    .map(|entity| (entity, Some(usage.interval)))
+                    .ok_or_else(|| "a source region curve is missing".to_owned())
+            })
+            .collect::<Mapping<Vec<_>>>()?,
+    };
+    Ok((sketch, curves))
+}
+
+/// The point of a stored line at parameter `t`, where the stored ends are 0 and 1.
+fn along_line((a, b): Segment, t: f64) -> Point {
+    [a[0] * (1.0 - t) + b[0] * t, a[1] * (1.0 - t) + b[1] * t]
 }
 
 fn read_profile(
@@ -399,10 +565,7 @@ fn read_profile(
     sketches: &[SolvedSketch],
     work: &mut usize,
 ) -> Mapping<Profile> {
-    let Selected::Sketch(sketch) = profile else {
-        return Err("needs one closed source sketch boundary".into());
-    };
-    let sketch = sketch::find(sketches, sketch.as_str()).ok_or("source sketch is missing")?;
+    let (sketch, curves) = source_curves(profile, sketches)?;
     let frame = sketch.frame;
     let origin = frame.origin;
     let normal = unit(frame.normal)?;
@@ -410,11 +573,40 @@ fn read_profile(
     let y = cross(normal, x);
     let reversed = features::enabled(feature, "oppositeDirection")?;
     let travel = normal.map(|v| if reversed { -v } else { v });
-    let mut segments = Vec::new();
-    for entity in &sketch.entities {
-        if entity.construction {
-            continue;
+    let frame = Frame {
+        origin,
+        x,
+        y,
+        travel,
+    };
+    if let [(entity, interval)] = curves.as_slice() {
+        if let SolvedGeometry::Circle { center, radius } = &entity.geometry {
+            if interval.is_some_and(|interval| {
+                interval.map(f64::to_bits) != [0.0_f64.to_bits(), std::f64::consts::TAU.to_bits()]
+            }) {
+                return Err("needs a full source circle".into());
+            }
+            if !(radius.is_finite()
+                && *radius > 0.0
+                && center.u.is_finite()
+                && center.v.is_finite())
+            {
+                return Err("needs a finite source circle".into());
+            }
+            return Ok(Profile {
+                frame,
+                shape: Shape::Disk {
+                    center: [center.u, center.v],
+                    radius: *radius,
+                },
+                corners: Vec::new(),
+                ends: Vec::new(),
+                normal,
+            });
         }
+    }
+    let mut segments = Vec::new();
+    for (entity, interval) in curves {
         if entity.geometry.kind() != "line" {
             return Err("needs stored straight source edges".into());
         }
@@ -422,7 +614,11 @@ fn read_profile(
             let p = entity.geometry.at(key)?;
             Ok([p.u, p.v])
         };
-        segments.push((local("start")?, local("end")?));
+        let stored = (local("start")?, local("end")?);
+        segments.push(match interval {
+            Some([from, to]) => (along_line(stored, from), along_line(stored, to)),
+            None => stored,
+        });
     }
     charge(work, profile_cost(segments.len()))?;
     let order = chain(&segments)?;
@@ -440,13 +636,8 @@ fn read_profile(
         ends.push(lift(b));
     }
     Ok(Profile {
-        frame: Frame {
-            origin,
-            x,
-            y,
-            travel,
-        },
-        ring,
+        frame,
+        shape: Shape::Polygon(ring),
         corners,
         ends,
         normal,
@@ -551,7 +742,7 @@ fn read_face(
         .and_then(|cost| cost.checked_mul(3))
         .and_then(|cost| {
             count
-                .checked_mul(profile.ring.0.len())
+                .checked_mul(profile.shape.size())
                 .and_then(|n| n.checked_mul(4))
                 .and_then(|n| cost.checked_add(n))
         })
@@ -644,7 +835,7 @@ fn read_face(
     Ok(Face {
         id: id.to_owned(),
         time,
-        parallel_side: signed.range(&profile.ring),
+        parallel_side: signed.range_over(&profile.shape),
         outline,
         bounds,
     })
@@ -658,8 +849,10 @@ pub(super) fn prove(
 ) -> Mapping<Picked> {
     let mut work = WORK_LIMIT;
     let profile = read_profile(feature, profile, sketches, &mut work)?;
-    convex(&profile.corners, &profile.ends, profile.normal)?;
-    let reach = bounds(&profile.ring.0);
+    if matches!(profile.shape, Shape::Polygon(_)) {
+        convex(&profile.corners, &profile.ends, profile.normal)?;
+    }
+    let reach = profile.shape.bounds();
     let tolerance =
         ROUNDOFF_FACTOR * f64::EPSILON * reach.iter().map(|v| v.abs()).fold(1.0_f64, f64::max);
     let mut faces = Vec::new();
@@ -677,7 +870,7 @@ pub(super) fn prove(
             continue;
         }
         if let Some(outline) = &face.outline {
-            if !outline.overlaps(&profile.ring)? {
+            if !profile.shape.overlaps(outline)? {
                 continue;
             }
         }
@@ -688,20 +881,20 @@ pub(super) fn prove(
         faces
             .len()
             .checked_mul(faces.len())
-            .and_then(|n| n.checked_mul(profile.ring.0.len()))
+            .and_then(|n| n.checked_mul(profile.shape.size()))
             .and_then(|n| n.checked_mul(2)),
     )?;
     for candidate in &faces {
         let (Some(time), Some(outline)) = (candidate.time, &candidate.outline) else {
             continue;
         };
-        if time.range(&profile.ring)[0] <= tolerance || !outline.covers(&profile.ring)? {
+        if time.range_over(&profile.shape)[0] <= tolerance || !profile.shape.covered_by(outline)? {
             continue;
         }
         let blocks = |other: &Face| match other.time {
             Some(other_time) => {
-                other_time.range(&profile.ring)[1] > tolerance
-                    && other_time.minus(time).range(&profile.ring)[0] < -tolerance
+                other_time.range_over(&profile.shape)[1] > tolerance
+                    && other_time.minus(time).range_over(&profile.shape)[0] < -tolerance
             }
             None => other.parallel_side[0] < -tolerance && other.parallel_side[1] > tolerance,
         };
@@ -715,8 +908,6 @@ pub(super) fn prove(
         }
         if first {
             return Ok(Picked {
-                state: state.input.id.clone(),
-                native: "Onshape UP_TO_NEXT".to_owned(),
                 ids: vec![candidate.id.clone()],
             });
         }

@@ -8,12 +8,13 @@
 //! it, named by its local id.
 
 use cadmpeg_core::text::NonBlankString;
+use cadmpeg_ir::design::construction::{ConstructionInput, InputReference};
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::selection::{
     Anchor, Continuity, MemberOrder, Members, NativeOwner, OrderedSelection, PickTarget, Picked,
     Picks, Propagation, RuleTerm, Selection, SelectionRule, Witness,
 };
-use cadmpeg_ir::features::geometry::FinitePoint3;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::Context;
@@ -45,6 +46,34 @@ pub(super) fn selection<O: MemberOrder>(picks: Vec<Picked>) -> Mapping<Selection
         ),
         native: None,
     })
+}
+
+pub(in crate::reader::design) fn support(
+    source: &Source<'_>,
+    key: &str,
+) -> Mapping<Vec<ConstructionInput>> {
+    let producers = source
+        .dependencies
+        .get(key)
+        .into_iter()
+        .flat_map(|owners| owners.values())
+        .collect::<std::collections::BTreeSet<_>>();
+    producers
+        .into_iter()
+        .map(|native| {
+            let feature =
+                cadmpeg_ir::design::ids::FeatureId::mint(crate::reader::id("feature", native))
+                    .map_err(|_| "invalid support feature")?;
+            Ok(ConstructionInput {
+                role: None,
+                reference: Some(InputReference::Picks(selection(vec![pick(
+                    PickTarget::Feature(feature),
+                )])?)),
+                value: None,
+                reversed: None,
+            })
+        })
+        .collect()
 }
 
 /// A `Native` pick named by the Onshape id `id`.
@@ -86,10 +115,15 @@ pub(super) fn ids<'a>(source: &Source<'a>, key: &'static str) -> Reading<Vec<&'a
     Ok(ids)
 }
 
-pub(super) fn edge_picks(ids: &[&str], state: Option<&InputState>) -> Mapping<Vec<Picked>> {
+pub(super) fn edge_picks(
+    source: &Source<'_>,
+    key: &str,
+    ids: &[&str],
+    state: Option<&InputState>,
+) -> Mapping<Vec<Picked>> {
     ids.iter()
         .map(|id| {
-            let mut picked = native(id, None)?;
+            let mut picked = native(id, source.producer(key, id).map(NativeOwner::Feature))?;
             picked.witness = state
                 .and_then(|state| state.samples.iter().find(|sample| sample.edge == *id))
                 .map(witness);
@@ -157,7 +191,19 @@ pub(super) fn selected<O: MemberOrder>(
             format!("{key} has no selected ids"),
         ));
     }
-    Ok(named_ids(ids)?)
+    Ok(owned_ids(source, key, ids)?)
+}
+
+pub(super) fn owned_ids<O: MemberOrder>(
+    source: &Source<'_>,
+    key: &str,
+    ids: Vec<&str>,
+) -> Mapping<Selection<O>> {
+    selection(
+        ids.into_iter()
+            .map(|id| native(id, source.producer(key, id).map(NativeOwner::Feature)))
+            .collect::<Mapping<_>>()?,
+    )
 }
 
 pub(in crate::reader::design) fn named_ids<O: MemberOrder>(
@@ -176,7 +222,7 @@ pub(super) fn bodies<O: MemberOrder>(values: &[BooleanBody<'_>]) -> Mapping<Sele
         values
             .iter()
             .map(|body| {
-                let feature = cadmpeg_ir::features::FeatureId::mint(&body.producer)
+                let feature = cadmpeg_ir::design::ids::FeatureId::mint(&body.producer)
                     .map_err(|_| "a selected body has an invalid producer identity")?;
                 native(body.native, Some(NativeOwner::Feature(feature)))
             })

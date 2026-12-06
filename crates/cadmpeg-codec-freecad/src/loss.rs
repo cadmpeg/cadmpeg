@@ -74,6 +74,8 @@ pub(crate) enum FreecadLossCode {
     FeatureOperandNotTransferred,
     /// A native operation value cannot be stated in the design layer.
     FeatureNativeValueOmitted,
+    /// The design has no state that identifies a feature's stored output bodies.
+    FeatureOutputNotStated,
     /// A revolution has no complete admitted angular construction.
     FeatureRevolutionNotTransferred,
     /// A removal feature starts from an empty body.
@@ -120,6 +122,10 @@ pub(crate) enum FreecadLossCode {
     /// An expression references a property that is no parameter; the
     /// reference stays the source's text.
     ParameterDependencyDropped,
+    /// A composite-pattern stage parameter has no design owner.
+    ParameterStageNotTransferred,
+    /// A bound enumeration configuration table is not stated as configurations.
+    ParameterConfigurationTableNotTransferred,
     /// Sketch geometry record retains a native kind without solved geometry.
     SketchNativeGeometry,
     /// A sketch B-spline has no admitted finite neutral representation.
@@ -231,6 +237,7 @@ impl FreecadLossCode {
             Self::FeatureNativeKindRetained => "feature.native-kind-retained",
             Self::FeatureOperandNotTransferred => "feature.operand-not-transferred",
             Self::FeatureNativeValueOmitted => "feature.native-value-omitted",
+            Self::FeatureOutputNotStated => "feature.output-not-stated",
             Self::FeatureRevolutionNotTransferred => "feature.revolution-not-transferred",
             Self::FeatureJointFlagUnread => "feature.joint-flag-unread",
             Self::ParameterExpressionEmpty => "parameter.expression-empty",
@@ -238,6 +245,10 @@ impl FreecadLossCode {
             Self::ParameterIntegerAssumed => "parameter.integer-assumed",
             Self::ParameterValueNonFinite => "parameter.value-non-finite",
             Self::ParameterDependencyDropped => "parameter.dependency-dropped",
+            Self::ParameterStageNotTransferred => "parameter.stage-not-transferred",
+            Self::ParameterConfigurationTableNotTransferred => {
+                "parameter.configuration-table-not-transferred"
+            }
             Self::FeatureRemovalWithoutBase => "feature.removal-without-base",
             Self::SketchNativeGeometry => "sketch.native-geometry",
             Self::SketchNurbsNative => "sketch.nurbs-native",
@@ -316,6 +327,8 @@ impl FreecadLossCode {
             | Self::ParameterIntegerAssumed
             | Self::ParameterValueNonFinite
             | Self::ParameterDependencyDropped
+            | Self::ParameterStageNotTransferred
+            | Self::ParameterConfigurationTableNotTransferred
             | Self::FeatureLinkPlacementUnresolved
             | Self::FeatureJointUnresolved
             | Self::FeatureJointDistanceUnresolved
@@ -324,6 +337,7 @@ impl FreecadLossCode {
             | Self::FeatureJointFlagUnread
             | Self::FeatureOperandNotTransferred
             | Self::FeatureNativeValueOmitted
+            | Self::FeatureOutputNotStated
             | Self::AssemblyPlacementAliasNoncanonical
             | Self::PersistencePayloadUnresolved
             | Self::PersistenceSideEntryUnresolved
@@ -387,7 +401,8 @@ impl FreecadLossCode {
             | Self::FeatureJointValueUnbound
             | Self::FeatureJointFlagUnread
             | Self::FeatureOperandNotTransferred
-            | Self::FeatureNativeValueOmitted => LossTaxonomy::FeatureHistoryRetained,
+            | Self::FeatureNativeValueOmitted
+            | Self::FeatureOutputNotStated => LossTaxonomy::FeatureHistoryRetained,
             Self::SketchExternalCacheUnresolved
             | Self::SketchExternalReferenceUnresolved
             | Self::SketchNativeGeometry
@@ -399,6 +414,8 @@ impl FreecadLossCode {
             | Self::ParameterIntegerAssumed
             | Self::ParameterValueNonFinite
             | Self::ParameterDependencyDropped
+            | Self::ParameterStageNotTransferred
+            | Self::ParameterConfigurationTableNotTransferred
             | Self::ElementMapMetadataUnresolved
             | Self::ElementMapStringReferenceDangling
             | Self::PcurveNotTransferred
@@ -499,6 +516,7 @@ mod tests {
                 "feature.native-kind-retained",
                 "feature.operand-not-transferred",
                 "feature.native-value-omitted",
+                "feature.output-not-stated",
                 "feature.revolution-not-transferred",
                 "feature.removal-without-base",
                 "feature.primitive-placement-unresolved",
@@ -514,6 +532,8 @@ mod tests {
                 "parameter.integer-assumed",
                 "parameter.value-non-finite",
                 "parameter.dependency-dropped",
+                "parameter.stage-not-transferred",
+                "parameter.configuration-table-not-transferred",
                 "sketch.native-geometry",
                 "sketch.nurbs-native",
                 "sketch.native-constraint",

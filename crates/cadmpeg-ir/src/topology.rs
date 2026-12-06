@@ -8,8 +8,6 @@
 //! order carries no meaning (a shell's faces, a body's regions) is derived
 //! from those parent pointers and is not stored.
 
-use crate::features::geometry::FinitePoint3;
-use crate::features::selections::NonEmptyMembers;
 use crate::geometry::SurfaceGeometry;
 use crate::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, IdentityKey, IdentityNamespace, LoopId, PcurveId,
@@ -17,8 +15,10 @@ use crate::ids::{
 };
 use crate::index::identities::FastBuildHasher;
 use crate::math::Point3;
+use crate::members::NonEmptyMembers;
 use crate::scalar::{Fraction, UnitBinary32};
 use crate::transform::Transform;
+use crate::units::FinitePoint3;
 use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
@@ -2261,7 +2261,7 @@ mod tests {
         Loop, LoopBoundary, LoopBoundaryRole, LoopId, LoopRing, Region, RegionId, RegionUnstated,
         ShellId, Unstated,
     };
-    use crate::features::selections::NonEmptyMembers;
+    use crate::members::NonEmptyMembers;
 
     #[test]
     fn incremental_loop_ring_keeps_order_and_rejects_duplicates() {
@@ -2806,9 +2806,9 @@ mod tests {
     #[test]
     fn a_point_position_must_be_finite() {
         use super::{Point, PointWire};
-        use crate::features::geometry::FinitePoint3;
         use crate::ids::PointId;
         use crate::math::Point3;
+        use crate::units::FinitePoint3;
 
         let id = PointId::mint("t:model:point#0").expect("identity grammar");
         for coordinates in [
@@ -2876,9 +2876,9 @@ mod tests {
     #[test]
     fn a_point_hands_back_and_takes_its_admitted_position() {
         use super::Point;
-        use crate::features::geometry::FinitePoint3;
         use crate::ids::PointId;
         use crate::math::Point3;
+        use crate::units::FinitePoint3;
 
         let raw = Point3::new(-0.0, f64::MAX, 5.0e-324);
         let mut point = Point::new(

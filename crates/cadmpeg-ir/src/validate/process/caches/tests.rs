@@ -5,13 +5,13 @@ use std::collections::BTreeMap;
 use crate::design::construction::FrameAxis;
 use crate::design::evaluation::EvaluationStatus;
 use crate::document::CadIr;
-use crate::features::geometry::FinitePoint3;
 use crate::math::Point3;
 use crate::process::cycle::{Cycle, CycleKind, ProbeTarget};
 use crate::process::toolpath::{Motion, ToolpathContent};
 use crate::report::Severity;
 use crate::scalar::{Length, PositiveLength};
 use crate::transform::Transform;
+use crate::units::FinitePoint3;
 use crate::validate::process::fixture::{document, process_findings};
 
 /// The tolerance in force in these tests, exact in binary64.

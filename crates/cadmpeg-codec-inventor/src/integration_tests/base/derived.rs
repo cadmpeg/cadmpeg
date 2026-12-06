@@ -5,7 +5,7 @@ use crate::test_support::base_envelope::{decoded, derived, derived_at_version};
 use crate::test_support::test_fixtures::{content, push_u16, push_u32};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::codec::Codec;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::report::Severity;
 
 #[test]
@@ -33,33 +33,83 @@ fn derived_identity_and_reflection_retain_exact_native_source_and_stored_result(
                 .note("tagging retention")
                 .code));
         let tagging = ir
-            .model
+            .design
             .features
             .iter()
-            .find(|f| f.native_ref.as_deref() == Some("inventor:pmdc:feature#dc-6"))
+            .find(|f| {
+                f.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str)
+                    == Some("inventor:pmdc:feature#dc-6")
+            })
             .expect("native tagging");
         assert!(matches!(
-            tagging.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Native { .. })
+            &tagging.definition.operation,
+            FeatureOperation::Native { .. }
         ));
         let feature = ir
-            .model
+            .design
             .features
             .iter()
-            .find(|f| f.source_properties.contains_key("derived_source"))
+            .find(|f| {
+                f.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str)
+                    == Some("inventor:pmdc:feature#dc-1")
+            })
             .expect("projected derived body");
-        assert!(matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::StoredGeometry {})
-        ));
+        let FeatureOperation::Stored { native_options, .. } = &feature.definition.operation else {
+            panic!("derived body is stored")
+        };
+        for key in [
+            "inventor:base_result_body_link",
+            "inventor:base_derived_source",
+            "inventor:base_derived_transform",
+        ] {
+            assert!(native_options.contains_key(key), "missing {key}");
+        }
+        let namespace = ir.native.namespace("inventor").expect("namespace");
+        let features: Vec<crate::feature::PmDcFeature> = namespace
+            .arena_as("pm_dc_features")
+            .expect("native features");
+        let properties: Vec<crate::feature::PmDcFeatureProperty> = namespace
+            .arena_as("pm_dc_feature_properties")
+            .expect("native properties");
+        let source_feature = features
+            .iter()
+            .find(|record| record.id() == "inventor:pmdc:feature#dc-1")
+            .expect("derived feature record");
+        let source = properties
+            .iter()
+            .find(|record| {
+                record.identity.record_ordinal
+                    == source_feature.properties.references()[2]
+                        .record_ordinal()
+                        .expect("source reference")
+            })
+            .expect("source property");
+        let crate::feature::PmDcFeaturePropertyKind::Derived {
+            definition: crate::feature::derived::Property::Source { component },
+        } = &source.kind
+        else {
+            panic!("derived source")
+        };
+        let component = properties
+            .iter()
+            .find(|record| Some(record.identity.record_ordinal) == component.record_ordinal())
+            .expect("component property");
+        assert_eq!(component.id(), "inventor:pmdc:feature-property#dc-9");
+        let encoded_options =
+            cadmpeg_core::serde_erase::json::to_value(native_options).expect("options");
         assert_eq!(
-            feature.source_properties["derived_source"],
-            "inventor:pmdc:feature-property#dc-9"
+            encoded_options["inventor:base_derived_source"]["value"]["value"],
+            component.id()
         );
-        assert_eq!(
-            feature.source_properties["derived_transform"],
-            "inventor:pmdc:transform#dc-12"
-        );
+        let crate::feature::PmDcFeaturePropertyKind::Derived {
+            definition: crate::feature::derived::Property::Component { references, .. },
+        } = &component.kind
+        else {
+            panic!("derived component")
+        };
+        assert!(references
+            .iter()
+            .any(|reference| reference.record_ordinal() == Some(12)));
         let transforms: Vec<serde_json::Value> = ir
             .native
             .namespace("inventor")
@@ -67,15 +117,15 @@ fn derived_identity_and_reflection_retain_exact_native_source_and_stored_result(
             .arena_as("pm_dc_transforms")
             .expect("transforms");
         assert_eq!(
+            encoded_options["inventor:base_derived_transform"]["value"]["value"],
+            transforms[0]["id"]
+        );
+        assert_eq!(
             transforms[0]["matrix"][0][0],
             if mirror { -1.0 } else { 1.0 }
         );
-        let neutral = cadmpeg_ir::validate::validate_neutral_with_source_fidelity(
-            &ir,
-            &fidelity,
-            report.losses,
-        )
-        .expect("neutral validation");
+        let neutral = cadmpeg_ir::validate::validate_neutral_with_source_fidelity(&ir, &fidelity)
+            .expect("neutral validation");
         assert!(
             !neutral
                 .findings
@@ -116,15 +166,18 @@ fn derived_refuses_each_changed_operand_and_pins_native_source_loss() {
         }
         let (ir, report, _) = decoded(&design, &base).into_parts();
         let feature = ir
-            .model
+            .design
             .features
             .iter()
-            .find(|f| f.native_ref.as_deref() == Some("inventor:pmdc:feature#dc-1"))
+            .find(|f| {
+                f.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str)
+                    == Some("inventor:pmdc:feature#dc-1")
+            })
             .expect("derived feature");
         assert!(
             matches!(
-                feature.evaluation.definition(),
-                FeatureDefinition::Operation(FeatureOperation::Native { .. })
+                &feature.definition.operation,
+                FeatureOperation::Native { .. }
             ),
             "mutation {change}"
         );
@@ -160,14 +213,17 @@ fn derived_keeps_translated_source_placement_without_changing_stored_result_geom
             assert_eq!(transforms[0]["matrix"][row][3], expected);
         }
         let feature = ir
-            .model
+            .design
             .features
             .iter()
-            .find(|f| f.source_properties.contains_key("derived_source"))
+            .find(|f| {
+                f.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str)
+                    == Some("inventor:pmdc:feature#dc-1")
+            })
             .expect("derived stored body");
         assert!(matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::StoredGeometry {})
+            &feature.definition.operation,
+            FeatureOperation::Stored { .. }
         ));
         let ordinary = decoded(&derived_at_version(false, version).0, &base)
             .into_parts()
@@ -202,14 +258,17 @@ fn unsupported_derived_forms_keep_native_features_and_valid_native_links() {
         }
         let (ir, report, _) = decoded(&design, &base).into_parts();
         let feature = ir
-            .model
+            .design
             .features
             .iter()
-            .find(|f| f.native_ref.as_deref() == Some("inventor:pmdc:feature#dc-1"))
+            .find(|f| {
+                f.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str)
+                    == Some("inventor:pmdc:feature#dc-1")
+            })
             .expect("native derived feature");
         assert!(matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Native { .. })
+            &feature.definition.operation,
+            FeatureOperation::Native { .. }
         ));
         assert!(report.losses.iter().any(|loss| loss.code
             == InventorLossCode::FeatureDerivedSourceNative
@@ -236,16 +295,21 @@ fn derived_without_a_current_body_key_stays_native_with_source_loss() {
             .copy_from_slice(&99_u32.to_le_bytes());
         let (ir, report, _) = decoded(&design, &base).into_parts();
         let feature = ir
-            .model
+            .design
             .features
             .iter()
-            .find(|feature| feature.native_ref.as_deref() == Some("inventor:pmdc:feature#dc-1"))
+            .find(|feature| {
+                feature
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+                    == Some("inventor:pmdc:feature#dc-1")
+            })
             .expect("derived feature");
         assert!(matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Native { .. })
+            &feature.definition.operation,
+            FeatureOperation::Native { .. }
         ));
-        assert!(!feature.source_properties.contains_key("derived_source"));
         let result_losses: Vec<_> = report
             .losses
             .iter()
@@ -309,15 +373,18 @@ fn derived_version_23_refuses_suffix_polarity_missing_suffix_and_extra_stamps() 
         }
         let (ir, report, _) = decoded(&design, &base).into_parts();
         let feature = ir
-            .model
+            .design
             .features
             .iter()
-            .find(|f| f.native_ref.as_deref() == Some("inventor:pmdc:feature#dc-1"))
+            .find(|f| {
+                f.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str)
+                    == Some("inventor:pmdc:feature#dc-1")
+            })
             .expect("derived feature");
         assert!(
             matches!(
-                feature.evaluation.definition(),
-                FeatureDefinition::Operation(FeatureOperation::Native { .. })
+                &feature.definition.operation,
+                FeatureOperation::Native { .. }
             ),
             "mutation {change}"
         );
@@ -352,15 +419,18 @@ fn derived_version_25_refuses_one_or_three_source_stamps() {
         }
         let (ir, _, _) = decoded(&design, &base).into_parts();
         let feature = ir
-            .model
+            .design
             .features
             .iter()
-            .find(|f| f.native_ref.as_deref() == Some("inventor:pmdc:feature#dc-1"))
+            .find(|f| {
+                f.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str)
+                    == Some("inventor:pmdc:feature#dc-1")
+            })
             .expect("derived feature");
         assert!(
             matches!(
-                feature.evaluation.definition(),
-                FeatureDefinition::Operation(FeatureOperation::Native { .. })
+                &feature.definition.operation,
+                FeatureOperation::Native { .. }
             ),
             "mutation {change}"
         );

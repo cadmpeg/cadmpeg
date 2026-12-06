@@ -8,8 +8,8 @@ use crate::classification::{classify, FeatureClass};
 use crate::records::FeatureInputLane;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::decode::View;
-use cadmpeg_ir::features::geometry::FiniteVector3;
 use cadmpeg_ir::scalar::{FiniteReal, Length};
+use cadmpeg_ir::units::FiniteVector3;
 use cadmpeg_ir::units::UnitVector3;
 use std::collections::BTreeMap;
 
@@ -401,12 +401,9 @@ mod tests {
     };
 
     use cadmpeg_core::decode::u64_from_index;
-    use cadmpeg_ir::features::direct_edit::FaceMotion;
-    use cadmpeg_ir::features::geometry::FiniteVector3;
-    use cadmpeg_ir::features::selections::FaceSelection;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
     use cadmpeg_ir::math::Vector3;
-    use cadmpeg_ir::scalar::{FiniteReal, Length};
+    use cadmpeg_ir::scalar::FiniteReal;
+    use cadmpeg_ir::units::FiniteVector3;
     use std::collections::BTreeMap;
 
     fn enrich_history_move_face_translations_test(
@@ -554,9 +551,11 @@ mod tests {
                 feature_ref: Some("move-face".into()),
                 ordinal: 0,
                 offset: 128,
-                object_id: 8,
+                object_id: Some(8),
                 name: "d1-name".into(),
-                value: cadmpeg_ir::scalar::FiniteReal::new(0.005).expect("finite test scalar"),
+                value: Some(
+                    cadmpeg_ir::scalar::FiniteReal::new(0.005).expect("finite test scalar"),
+                ),
                 role: FeatureInputScalarRole::Driving,
                 operands: Vec::new(),
                 archive_class: None,
@@ -584,18 +583,8 @@ mod tests {
             true,
         );
         assert_eq!(histories[0].features[0].parameters["D1"], "5mm");
-        let projected = crate::history::project::project_features(
-            &histories,
-            &crate::resolved_features::datums::Datums::default(),
-        )
-        .unwrap();
-        assert!(matches!(
-            projected[0].evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::MoveFace {
-                faces: FaceSelection::Unresolved,
-                motion: FaceMotion::Translate { direction, distance },
-            }) if *direction == Vector3::new(0.0, -1.0, 0.0) && *distance == Length::new(5.0).unwrap()
-        ));
+        assert_eq!(histories[0].features[0].properties["Mode"], "Translate");
+        assert_eq!(histories[0].features[0].properties["Direction"], "0,-1,0");
 
         for lane in [
             line_reference_lane(&[Vector3::new(0.0, -1.0, 0.0)], 0),
@@ -606,16 +595,9 @@ mod tests {
         ] {
             let mut histories = vec![move_face_history()];
             enrich_history_move_face_translations_test(&mut histories, &[lane]);
-            assert!(matches!(
-                crate::history::project::project_features(
-                    &histories,
-                    &crate::resolved_features::datums::Datums::default()
-                )
-                .unwrap()[0]
-                    .evaluation
-                    .definition(),
-                FeatureDefinition::Operation(FeatureOperation::Native { .. })
-            ));
+            assert!(!histories[0].features[0]
+                .properties
+                .contains_key("Direction"));
         }
 
         let mut histories = vec![move_face_history()];
@@ -626,16 +608,9 @@ mod tests {
                 line_reference_lane(&[Vector3::new(0.0, -1.0, 0.0)], 0),
             ],
         );
-        assert!(matches!(
-            crate::history::project::project_features(
-                &histories,
-                &crate::resolved_features::datums::Datums::default()
-            )
-            .unwrap()[0]
-                .evaluation
-                .definition(),
-            FeatureDefinition::Operation(FeatureOperation::Native { .. })
-        ));
+        assert!(!histories[0].features[0]
+            .properties
+            .contains_key("Direction"));
     }
 
     #[test]

@@ -572,6 +572,46 @@ fn every_state_writes_as_a_partition_that_reads_back_to_its_nodes() {
 }
 
 #[test]
+fn a_state_writes_the_same_bytes_after_earlier_states_wrote_its_images() {
+    // P10 holds a different image at each of the marks D, C and B; A is the
+    // empty initial mark.
+    const D: Mark = Mark {
+        xmt: 99,
+        preceding: 100,
+        identifier: 12,
+    };
+    let partition_bytes = partition(&[TestNode::point(10, 1, 5)]);
+    let stream = DeltasStream::new(D)
+        .delta(&[], &[], &[TestNode::point(10, 1, 4)])
+        .marks(&[C])
+        .delta(&[], &[], &[TestNode::point(10, 1, 3)])
+        .marks(&[B])
+        .delta(&[], &[(10, POINT)], &[])
+        .marks(&[A])
+        .terminator()
+        .finish();
+    with_decode_context(|_ctx| {
+        let records = DeltasRecords::read(&stream).unwrap();
+        let line = MainLine::read(&records).unwrap();
+        let partition = PrimaryRecords::read(&partition_bytes).unwrap().unwrap();
+        let mut walked = line.replay(&partition).unwrap();
+        let mut values = Vec::new();
+        let mut steps = 0;
+        while walked.step().unwrap().is_some() {
+            steps += 1;
+            let written = walked.transmit().unwrap();
+            let mut fresh = line.replay(&partition).unwrap();
+            for _ in 0..steps {
+                fresh.step().unwrap();
+            }
+            assert_eq!(written, fresh.transmit().unwrap());
+            values.extend(written_images(&written).iter().map(|image| image.3));
+        }
+        assert_eq!(values, [4.0, 3.0]);
+    });
+}
+
+#[test]
 fn a_restored_hvec_image_writes_the_rows_a_partition_stores() {
     let rows = vec![[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]];
     let stream = DeltasStream::new(C)
@@ -741,5 +781,29 @@ fn a_refused_step_ends_the_states_with_its_error() {
                 })),
             ]
         );
+    });
+}
+
+#[test]
+fn a_written_state_frames_the_transmit_of_the_state() {
+    let partition_bytes = partition(&current());
+    with_decode_context(|_ctx| {
+        let stream = solidworks();
+        let records = DeltasRecords::read(&stream).unwrap();
+        let line = MainLine::read(&records).unwrap();
+        let partition = PrimaryRecords::read(&partition_bytes).unwrap().unwrap();
+        let mut replay = line.replay(&partition).unwrap();
+        loop {
+            let written = replay.write().unwrap();
+            let framed = written.records().unwrap();
+            assert!(framed.is_terminated());
+            let mut nodes: Vec<Image> = framed.nodes().map(|node| image(&node)).collect();
+            nodes.sort_by_key(|image| image.0);
+            assert_eq!(nodes, images(&replay));
+            assert_eq!(framed.source(), replay.transmit().unwrap());
+            if replay.step().unwrap().is_none() {
+                break;
+            }
+        }
     });
 }

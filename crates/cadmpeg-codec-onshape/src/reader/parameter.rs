@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The quantities of a Part Studio, as its feature records store them.
 
-use cadmpeg_ir::features::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use serde_json::Value;
 
 use super::expression::{self, Definition, Dimension};
@@ -52,8 +52,6 @@ impl Row {
 pub(super) struct Parameter {
     pub(super) id: ParameterId,
     pub(super) owner: Option<FeatureId>,
-    /// Its position among the quantities of its owner.
-    pub(super) ordinal: usize,
     pub(super) name: String,
     pub(super) dimension: Dimension,
     /// Its evaluated value.

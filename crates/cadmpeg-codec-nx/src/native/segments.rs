@@ -219,6 +219,36 @@ pub(crate) struct SegmentBodyBinding {
     pub(crate) source_offset: u64,
 }
 
+/// Bindings named by a stored operation body-write or either segment-use link.
+pub(crate) fn written_bindings(
+    namespace: &cadmpeg_ir::native::NativeNamespace,
+    bindings: &[SegmentBodyBinding],
+) -> Result<std::collections::BTreeSet<String>, cadmpeg_ir::native::NativeConvertError> {
+    let writes = namespace
+        .arena_as::<super::features::FeatureOperationBodyWrite>("feature_operation_body_writes")?;
+    let images = namespace.arena_as::<super::features::FeatureOperationBodyImageSegmentUse>(
+        "feature_operation_body_image_segment_uses",
+    )?;
+    let identities = namespace
+        .arena_as::<super::features::FeatureOperationBodyIdentitySegmentUse>(
+            "feature_operation_body_identity_segment_uses",
+        )?;
+    let written = writes
+        .iter()
+        .map(|write| u32::from(write.frame.body_identity()))
+        .collect::<std::collections::BTreeSet<_>>();
+    Ok(bindings
+        .iter()
+        .filter(|binding| {
+            written.contains(&binding.body_object_index)
+                || written.contains(&binding.body_alias_object_index)
+        })
+        .map(|binding| binding.id.clone())
+        .chain(images.into_iter().map(|use_| use_.segment_body_binding))
+        .chain(identities.into_iter().map(|use_| use_.segment_body_binding))
+        .collect())
+}
+
 /// Return the one segment body binding named by an object index.
 ///
 /// A primary-body or operand relation is valid only when the index matches

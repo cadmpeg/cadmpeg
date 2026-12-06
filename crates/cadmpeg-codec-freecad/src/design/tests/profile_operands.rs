@@ -6,7 +6,7 @@ use crate::native::{
     LinkTarget, LinkTargetWire, ObjectRecord, PropertyBody, PropertyFamily, PropertyRecord,
     RetainedXml,
 };
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::Cursor;
@@ -14,7 +14,7 @@ use std::io::Cursor;
 fn sections(
     owner: &str,
     properties: &[&PropertyRecord],
-    sketch_ids: &HashMap<&str, cadmpeg_ir::sketches::SketchId>,
+    sketch_ids: &HashMap<&str, cadmpeg_ir::design::ids::SketchId>,
     dependencies: &HashMap<(&str, &str), FeatureId>,
 ) -> Vec<ReadProfile> {
     Links {
@@ -127,28 +127,23 @@ fn profile_features_require_emitted_wire_outputs_and_preceding_dependencies() {
             .or_insert_with(Vec::new)
             .push(property);
     }
-    let feature_ids = ir
-        .model
-        .features
+    let feature_ids = objects
         .iter()
-        .filter_map(|feature| {
-            feature
-                .native_ref
-                .as_deref()
-                .map(|native| (native, feature.id.clone()))
+        .filter(|object| super::super::is_design_object(&object.type_name))
+        .map(|object| {
+            (
+                object.id().as_str(),
+                super::super::feature_id(object).unwrap(),
+            )
         })
         .collect::<HashMap<_, _>>();
-    let ordinals = ir
-        .model
-        .features
-        .iter()
-        .filter_map(|feature| {
-            feature
-                .native_ref
-                .as_deref()
-                .map(|native| (native, feature.ordinal))
-        })
-        .collect::<HashMap<_, _>>();
+    let (ordinals, _) = super::super::feature_ordinals(
+        &objects,
+        &properties_by_owner,
+        &HashMap::new(),
+        &HashSet::new(),
+    )
+    .unwrap();
     let empty_cycles = BTreeSet::new();
     let empty_attachments = HashSet::new();
     let dependencies = preceding_profile_feature_dependencies(
@@ -260,7 +255,7 @@ fn profile_features_require_emitted_wire_outputs_and_preceding_dependencies() {
 
 #[test]
 fn external_section_links_do_not_alias_local_sketches_or_features() {
-    let sketch = cadmpeg_ir::sketches::SketchId::mint("fcstd:model:sketch#Section")
+    let sketch = cadmpeg_ir::design::ids::SketchId::mint("fcstd:model:sketch#Section")
         .expect("valid sketch identity");
     let feature =
         FeatureId::mint("fcstd:design:feature#SectionResult").expect("valid feature identity");
@@ -336,21 +331,23 @@ fn a_malformed_non_sketch_profile_frame_gives_up_the_frame_and_keeps_the_pocket(
     assert_eq!(given_up, 1, "{:?}", result.report().losses);
     let pocket = result
         .ir()
-        .model
+        .design
         .features
         .iter()
-        .find(|feature| feature.name.as_deref() == Some("Pocket"))
+        .find(|feature| crate::test_support::of_object(feature, "Pocket"))
         .expect("pocket feature");
-    // A Pocket cuts against the profile normal.
-    let cadmpeg_ir::features::FeatureDefinition::Operation(
-        cadmpeg_ir::features::FeatureOperation::Extrude { direction, .. },
-    ) = pocket.evaluation.definition()
+    let cadmpeg_ir::design::feature::FeatureOperation::Extrude(extrude) =
+        &pocket.definition.operation
     else {
-        panic!("{:?}", pocket.evaluation.definition())
+        panic!("expected pocket extrusion")
     };
     assert_eq!(
-        *direction,
-        cadmpeg_ir::features::extents::ExtrudeDirection::ReversedProfileNormal {}
+        extrude.direction,
+        Some(
+            cadmpeg_ir::design::ops::swept::ExtrudeDirection::ProfileNormal {
+                reversed: Some(cadmpeg_ir::design::dimension::Dimension::Literal(true)),
+            }
+        )
     );
     crate::test_support::test_archive::assert_valid_document(result.ir());
 }

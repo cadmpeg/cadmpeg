@@ -8,15 +8,15 @@ mod extrude;
 mod hole;
 mod pattern;
 mod picks;
-mod revolve;
+pub(super) mod revolve;
 mod sizes;
 mod surface;
 mod swept;
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::units::ValueKind;
-use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::swept::{makes_body, Context};
@@ -30,12 +30,12 @@ pub(super) struct Out {
     datums: datum::Losses,
     extrudes: extrude::Losses,
     revolves: revolve::Losses,
-    /// The circular patterns whose angle is read as the angle between
-    /// neighbours.
-    pattern_pitches: Vec<FeatureId>,
     /// The sweeps of a generated circle that join the bodies, though no
     /// record states that they merge.
     sweep_merges: Vec<FeatureId>,
+    sweep_options: Vec<FeatureId>,
+    /// Records whose lane disagrees with a history attribute.
+    pub(super) configuration_conflicts: std::collections::HashSet<String>,
     /// The kind of each parameter that an operand binds.
     pub(super) bound: Vec<(ParameterId, ValueKind)>,
     /// The operands that a feature's record states and the operation does
@@ -52,13 +52,10 @@ impl Out {
         let mut notes = self.datums.notes();
         notes.extend(self.extrudes.notes());
         notes.extend(self.revolves.notes());
-        if !self.pattern_pitches.is_empty() {
-            let features = self.pattern_pitches.iter();
-            notes.push(SldprtLossCode::DesignPatternAngleAssumed.note(format!(
-                "{} circular patterns read an angle that is no full turn as the angle between \
-                 neighbours: {}",
-                self.pattern_pitches.len(),
-                listed(features.map(|feature| feature.as_str().to_owned()))
+        if !self.sweep_options.is_empty() {
+            notes.push(SldprtLossCode::FeatureSweepOptionsRetained.note(format!(
+                "Sweep guide curves, orientation, twist, thin-wall and cap settings remain in native records: {}",
+                listed(self.sweep_options.iter().map(|feature| feature.as_str().to_owned()))
             )));
         }
         if !self.sweep_merges.is_empty() {
@@ -108,6 +105,7 @@ pub(super) struct Reader<'a> {
     feature: &'a Feature,
     record: &'a records::Feature,
     context: &'a Context<'a>,
+    geometry_hole_profiles: &'a std::collections::HashMap<String, &'a records::Feature>,
     /// Whether an earlier unsuppressed member makes or changes a body.
     body: bool,
     out: &'a mut Out,
@@ -123,6 +121,15 @@ impl Reader<'_> {
         }
     }
 
+    fn configuration_conflict(&mut self) {
+        if !self.context.compare_keywords {
+            return;
+        }
+        self.out
+            .configuration_conflicts
+            .insert(self.record.id.clone());
+    }
+
     /// State that the operation's field at `path` holds what no record of the
     /// feature stores.
     fn inferred(&mut self, path: &'static str) {
@@ -134,10 +141,44 @@ impl Reader<'_> {
 /// reads, and mark the feature where an operand stays unread.
 pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
     let mut out = Out::default();
+    let claimed = context
+        .read
+        .objects
+        .hole_profiles
+        .values()
+        .map(|profile| profile.id.as_str())
+        .collect::<std::collections::HashSet<_>>();
+    let geometry_hole_profiles = context
+        .read
+        .histories
+        .iter()
+        .flat_map(|history| {
+            crate::resolved_features::holes::serialized_hole_profiles(
+                history,
+                context.read.lanes,
+                &|profile| {
+                    matches!(
+                        hole::hole_profile(context, profile),
+                        Some(hole::ProfileEvidence::Geometry(_))
+                    )
+                },
+            )
+        })
+        .filter(|(_, profile)| !claimed.contains(profile.id.as_str()))
+        .map(|(hole, profile)| (hole.id.clone(), profile))
+        .collect();
     let mut body = false;
     for feature in features {
         let before = body;
         body |= makes_body(feature);
+        if matches!(
+            &feature.definition.operation,
+            FeatureOperation::Native { .. }
+        ) {
+            if let Some(record) = context.read.record(feature) {
+                native_parents(context, feature, record);
+            }
+        }
         let FeatureOperation::Unresolved { family, .. } = feature.definition.operation else {
             continue;
         };
@@ -152,6 +193,7 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
                 feature,
                 record,
                 context,
+                geometry_hole_profiles: &geometry_hole_profiles,
                 body: before,
                 out: &mut out,
             },
@@ -174,9 +216,26 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
             if out.unread.len() > unread {
                 feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
             }
+        } else {
+            native_parents(context, feature, record);
         }
     }
     out
+}
+
+/// Preserve the ordering of features named in an untyped operation's native paths.
+fn native_parents(context: &Context<'_>, feature: &Feature, record: &records::Feature) {
+    for face in context.read.faces(record) {
+        for native in face.producers.iter().map(String::as_str).chain(face.owner) {
+            if let Some(parent) = context
+                .features
+                .get(native)
+                .filter(|parent| *parent != &feature.id)
+            {
+                context.name(parent, &feature.id);
+            }
+        }
+    }
 }
 
 /// The operation of `family` that the record states; `None` for a sketch,

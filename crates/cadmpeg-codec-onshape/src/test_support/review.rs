@@ -48,17 +48,12 @@ pub(crate) fn decode(bytes: &[u8]) -> DecodeResult {
         .unwrap()
 }
 pub(crate) fn wire(result: &DecodeResult) -> Value {
-    let mut wire = cadmpeg_test_support::wire::in_memory_json(result.ir());
-    wire["model"]["features"]
-        .as_array_mut()
-        .unwrap()
-        .sort_by_key(|f| f["ordinal"].as_u64());
-    wire
+    json::to_value(result.ir()).expect("serialize decoded CADIR")
 }
+
 pub(crate) fn validate(result: DecodeResult) {
-    let (ir, report, fidelity) = result.into_parts();
-    let validation =
-        cadmpeg_ir::validate_neutral_with_source_fidelity(&ir, &fidelity, report.losses).unwrap();
+    let (ir, _report, fidelity) = result.into_parts();
+    let validation = cadmpeg_ir::validate_neutral_with_source_fidelity(&ir, &fidelity).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
 }
 pub(crate) fn parameter<'a>(feature: &'a mut Value, name: &str) -> &'a mut Value {
