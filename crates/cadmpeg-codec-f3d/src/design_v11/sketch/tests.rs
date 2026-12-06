@@ -594,6 +594,64 @@ fn in_scope(keys: &[&str]) -> Vec<cadmpeg_ir::design::parameter::DesignParameter
 }
 
 #[test]
+fn a_repeated_diameter_measures_its_first_circle_and_equals_its_circles() {
+    let mut model = model();
+    model.entities.push(drawn(
+        "twin",
+        SketchGeometry::circle(Point2::new(45.0, 10.0), Length::new(5.0).unwrap()),
+    ));
+    model.constraints.push(related(
+        "repeated",
+        SketchConstraintDefinition::RepeatedDiameter {
+            entities: vec![eid("circle"), eid("twin")],
+            parameter: bind("width"),
+        },
+    ));
+    let parameters = in_scope(&["width"]);
+    let parameters = parameters.iter().collect::<Vec<_>>();
+    let mut features = [unresolved_sketch(OWNER)];
+    let mut out = super::Sketches::default();
+    let mut losses = Vec::new();
+    super::project(
+        &scope(&model, &BTreeSet::new(), &parameters),
+        &mut features,
+        &mut out,
+        &mut losses,
+    )
+    .expect("the session admits the evaluation");
+    let relation = |id: &str| {
+        &out.constraints
+            .iter()
+            .find(|candidate| candidate.id.as_str() == id)
+            .unwrap()
+            .relation
+    };
+    assert_eq!(
+        relation(&constraint("repeated")),
+        &SketchRelation::Radial {
+            of: eid("circle"),
+            measure: RadialMeasure::Diameter,
+            value: Dimension::Parameter(bind("width")),
+        }
+    );
+    assert_eq!(
+        relation(&format!("{}/equal", constraint("repeated"))),
+        &SketchRelation::Equal {
+            members: vec![Operand::Entity(eid("circle")), Operand::Entity(eid("twin"))],
+        }
+    );
+    for code in [
+        F3dLossCode::DesignSketchRelationNative,
+        F3dLossCode::DesignSketchDimensionUnbound,
+    ] {
+        assert!(
+            !names(&losses, code, &constraint("repeated")),
+            "{losses:#?}"
+        );
+    }
+}
+
+#[test]
 fn a_native_dimension_binds_its_parameter_and_a_reference_dimension_binds_a_driven_one() {
     let mut model = model();
     model.constraints.push(related(
