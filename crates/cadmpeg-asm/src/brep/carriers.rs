@@ -23,13 +23,16 @@ use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 
 use crate::nurbs::proc_curve::{DecodedProceduralCurve, HelixDefinition};
 use crate::nurbs::proc_surface::DecodedProceduralSurface;
-use crate::nurbs::toks::SubtypeTable;
+use crate::nurbs::toks::{ReferenceReach, SubtypeTable};
 use crate::sab::Token;
 
 /// The subtype table of one stream and the carriers decoded from the
 /// records of its record tables.
 pub struct StreamCarriers<'t> {
     table: &'t SubtypeTable,
+    /// The reaches of the definitions of `table` that the decoded tables
+    /// reference.
+    reach: RefCell<ReferenceReach>,
     tables: Cell<u64>,
     procedural_surfaces: Decoded<DecodedProceduralSurface>,
     surface_caches: Decoded<NurbsSurface>,
@@ -45,6 +48,7 @@ impl<'t> StreamCarriers<'t> {
     pub fn new(table: &'t SubtypeTable) -> Self {
         Self {
             table,
+            reach: RefCell::new(ReferenceReach::new(table)),
             tables: Cell::new(0),
             procedural_surfaces: Decoded::default(),
             surface_caches: Decoded::default(),
@@ -59,6 +63,12 @@ impl<'t> StreamCarriers<'t> {
     #[must_use]
     pub fn table(&self) -> &'t SubtypeTable {
         self.table
+    }
+
+    /// The reaches of the definitions of the subtype table that the decoded
+    /// tables reference.
+    pub(super) fn reach(&self) -> std::cell::RefMut<'_, ReferenceReach> {
+        self.reach.borrow_mut()
     }
 
     /// Drop the carriers that the last decoded record table did not decode

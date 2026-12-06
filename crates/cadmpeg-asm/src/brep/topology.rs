@@ -312,7 +312,8 @@ pub(super) fn walk_reachable_topology(
         ..
     } = &mut *reach;
     // Walk each kept face's loops and coedge rings, collecting supporting graph.
-    let face_indices = kept_faces.iter().copied().collect::<Vec<_>>();
+    let mut face_indices = kept_faces.iter().copied().collect::<Vec<_>>();
+    face_indices.sort_unstable();
     for face_idx in face_indices {
         let Some(face) = by_index.get(&face_idx) else {
             continue;

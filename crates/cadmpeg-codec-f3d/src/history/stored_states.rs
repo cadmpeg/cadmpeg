@@ -27,6 +27,7 @@ use crate::brep::Brep;
 use crate::decode::geometry_admission::{self, Note};
 use crate::history_records::{AsmDeltaState, AsmEntityChangeKind};
 
+mod table;
 #[cfg(test)]
 mod tests;
 
@@ -184,6 +185,7 @@ impl StateReader {
             archive: &archive,
             tolerances: &self.tolerances,
             budget: &self.work,
+            table: std::cell::RefCell::default(),
             #[cfg(test)]
             shadow: std::cell::Cell::new(None),
         };
@@ -202,6 +204,7 @@ impl StateReader {
                 }
                 if let Some(later) = undone.replace(index) {
                     ambiguous.undo(&states[later]);
+                    decoder.table.borrow_mut().undo(&states[later]);
                 }
                 let state_id = states[index].state_id;
                 if head.is_none() {
@@ -295,6 +298,8 @@ struct StateDecoder<'a> {
     archive: &'a super::HistoricalRecordArchive,
     tolerances: &'a Tolerances,
     budget: &'a WorkBudget,
+    /// The record table of the last state the walk decoded.
+    table: std::cell::RefCell<table::RecordTable>,
     /// How [`StateDecoder::check_state`] decodes a table, while it runs.
     #[cfg(test)]
     shadow: std::cell::Cell<Option<Decode>>,
@@ -444,13 +449,29 @@ impl StateDecoder<'_> {
         if charged && !self.budget.charge_by(versions.len()) {
             return Ok(Err("the state work bound is reached".to_owned()));
         }
-        let Some(table) = super::history_bodies::materialize_hashed_table(versions, self.archive)
-        else {
+        let mut patched = self.table.borrow_mut();
+        let table = patched.records(versions, self.archive);
+        #[cfg(test)]
+        let fresh = super::history_bodies::materialize_hashed_table(versions, self.archive);
+        #[cfg(test)]
+        assert_eq!(
+            table.map(|table| table.iter().map(table::Identity::of).collect::<Vec<_>>()),
+            fresh
+                .as_ref()
+                .map(|fresh| fresh.iter().map(table::Identity::of).collect()),
+            "a patched record table differs from the table of its revisions"
+        );
+        #[cfg(test)]
+        let table = match self.shadow.get() {
+            Some(Decode::Model) => fresh.as_deref(),
+            _ => table,
+        };
+        let Some(table) = table else {
             return Ok(Err("its record table is incomplete".to_owned()));
         };
         let decoded = decode(
             ctx,
-            &table,
+            table,
             self.blob.bytes,
             self.header,
             &self.carriers,
