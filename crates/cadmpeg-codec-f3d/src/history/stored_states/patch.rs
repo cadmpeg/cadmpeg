@@ -651,24 +651,25 @@ dirty_arenas!(
 );
 
 /// The candidates of one entity arena, from the kept rows of a graph and
-/// `last`, the kept rows of the last graph: a kept row is one where it
-/// reuses no kept row or where `forced` names it; a kept row of the last
-/// graph is one where no other kept row reuses it.
-fn candidates<T>(kept: &Kept, last: &[T], forced: &[bool]) -> Candidates {
-    let mut matched = vec![false; last.len()];
+/// those of `arena`, the last graph: a kept row is one where it reuses no
+/// kept row or where `forced` names it; a kept row of the last graph is one
+/// where no other kept row reuses it.
+fn candidates<T>(arena: &Arena<T>, matches: &Matches, kept: &Kept, forced: &[bool]) -> Candidates {
+    let mut matched = vec![false; arena.kept.len()];
     let mut here = Vec::new();
-    for (at, &reused) in kept.reused.iter().enumerate() {
+    for (at, (&row, &reused)) in kept.rows.iter().zip(&kept.reused).enumerate() {
         if reused == NONE || forced.get(at).copied().unwrap_or(false) {
             here.push(at);
         } else {
-            matched[reused] = true;
+            matched[matches.equal[row]] = true;
         }
     }
-    let there = matched
+    let there = arena
+        .kept
         .iter()
-        .enumerate()
-        .filter(|(_, matched)| !**matched)
-        .map(|(at, _)| at)
+        .zip(matched)
+        .filter(|(at, matched)| **at != NONE && !matched)
+        .map(|(at, _)| *at)
         .collect();
     Candidates { here, there }
 }
@@ -700,6 +701,7 @@ macro_rules! patch {
 
         /// The kept rows of each entity, procedural and unknown arena of
         /// the last graph, qualified, and the charges of its native rows.
+        /// It holds no rows where qualification keeps each id.
         #[derive(Default)]
         #[cfg_attr(test, derive(Clone))]
         struct Outputs {
@@ -770,8 +772,9 @@ macro_rules! patch {
 
         impl Outputs {
             /// The kept rows of `asm`, qualified, with the charges of its
-            /// native rows made, and the qualified rows and charges that the
-            /// next graph may reuse.
+            /// native rows made, and the charges and the qualified rows that
+            /// the next graph may reuse. Where qualification keeps each id,
+            /// the next graph takes its kept rows from its own graph.
             fn next(
                 &mut self,
                 ctx: &DecodeContext<'_>,
@@ -783,6 +786,19 @@ macro_rules! patch {
                 $(let $procedural = qualified(ctx, qualify, &asm.$procedural, &kept.$procedural, &mut self.$procedural)?;)*
                 let unknowns = qualified(ctx, qualify, &asm.unknowns, &kept.unknowns, &mut self.unknowns)?;
                 $(let $native = charge_native(ctx, qualify, stringify!($native), &asm.$native, &kept.$native, &mut self.$native)?;)*
+                if qualify.map.is_none() {
+                    let graph = AsmBrep {
+                        $($entity,)*
+                        $($procedural,)*
+                        unknowns,
+                        ..AsmBrep::default()
+                    };
+                    let next = Outputs {
+                        $($native,)*
+                        ..Outputs::default()
+                    };
+                    return Ok((graph, next));
+                }
                 let graph = AsmBrep {
                     $($entity: $entity.clone(),)*
                     $($procedural: $procedural.clone(),)*
@@ -1067,19 +1083,44 @@ impl Patch {
             }
         }
         DirtyArenas {
-            bodies: candidates(&kept.bodies, &self.outputs.bodies, &[]),
-            regions: candidates(&kept.regions, &self.outputs.regions, &[]),
-            shells: candidates(&kept.shells, &self.outputs.shells, &[]),
-            faces: candidates(&kept.faces, &self.outputs.faces, &[]),
-            loops: candidates(&kept.loops, &self.outputs.loops, &[]),
-            coedges: candidates(&kept.coedges, &self.outputs.coedges, &on_subsets.1),
-            edges: candidates(&kept.edges, &self.outputs.edges, &on_subsets.0),
-            vertices: candidates(&kept.vertices, &self.outputs.vertices, &[]),
-            points: candidates(&kept.points, &self.outputs.points, &[]),
-            surfaces: candidates(&kept.surfaces, &self.outputs.surfaces, &owners.0),
-            curves: candidates(&kept.curves, &self.outputs.curves, &owners.1),
+            bodies: candidates(&self.arenas.bodies, &matches.bodies, &kept.bodies, &[]),
+            regions: candidates(&self.arenas.regions, &matches.regions, &kept.regions, &[]),
+            shells: candidates(&self.arenas.shells, &matches.shells, &kept.shells, &[]),
+            faces: candidates(&self.arenas.faces, &matches.faces, &kept.faces, &[]),
+            loops: candidates(&self.arenas.loops, &matches.loops, &kept.loops, &[]),
+            coedges: candidates(
+                &self.arenas.coedges,
+                &matches.coedges,
+                &kept.coedges,
+                &on_subsets.1,
+            ),
+            edges: candidates(
+                &self.arenas.edges,
+                &matches.edges,
+                &kept.edges,
+                &on_subsets.0,
+            ),
+            vertices: candidates(
+                &self.arenas.vertices,
+                &matches.vertices,
+                &kept.vertices,
+                &[],
+            ),
+            points: candidates(&self.arenas.points, &matches.points, &kept.points, &[]),
+            surfaces: candidates(
+                &self.arenas.surfaces,
+                &matches.surfaces,
+                &kept.surfaces,
+                &owners.0,
+            ),
+            curves: candidates(
+                &self.arenas.curves,
+                &matches.curves,
+                &kept.curves,
+                &owners.1,
+            ),
             subds: Candidates::default(),
-            pcurves: candidates(&kept.pcurves, &self.outputs.pcurves, &[]),
+            pcurves: candidates(&self.arenas.pcurves, &matches.pcurves, &kept.pcurves, &[]),
             procedural_surfaces: all(kept.procedural_surfaces.rows.len(), self.procedurals.0),
             procedural_curves: all(kept.procedural_curves.rows.len(), self.procedurals.1),
         }
