@@ -6169,8 +6169,8 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                     {
                         Some(selected) => Some(selected),
                         None => {
-                            let (selected, assumed) = profile_work.assuming(|| {
-                                region_members::resolve(
+                            let (resolved, assumed) = profile_work.assuming(|| {
+                                let selected = region_members::resolve(
                                     stream,
                                     &profile,
                                     source,
@@ -6178,12 +6178,26 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                                     resolution.sketch_entities,
                                     scoped,
                                     false,
-                                )
+                                )?;
+                                let resolved = if selected.is_none() {
+                                    region_members::resolve_later_curve_boundary(
+                                        stream,
+                                        &profile,
+                                        source,
+                                        resolution.curve_identities,
+                                        resolution.sketch_entities,
+                                        scoped,
+                                    )?
+                                } else {
+                                    selected
+                                };
+                                profile_work.finish_selection();
+                                Ok::<_, CodecError>(resolved)
                             });
                             if assumed {
                                 inferred.insert(group.id.clone());
                             }
-                            selected?
+                            resolved?
                         }
                     }
                 } else {
