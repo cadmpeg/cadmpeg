@@ -3428,6 +3428,7 @@ fn project_revolve(
     let revolve::Operands {
         axis,
         angle,
+        symmetric,
         op,
         unresolved_control,
     } = revolve::indexed_operands(source, index).ok()?;
@@ -3455,6 +3456,7 @@ fn project_revolve(
         origin: axis.origin,
         direction: axis.direction,
         angle,
+        symmetric,
         op,
         unread_control: unresolved_control,
     };

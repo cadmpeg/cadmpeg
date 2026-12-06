@@ -126,6 +126,7 @@ pub(crate) struct Axis {
 pub(crate) struct Operands {
     pub(crate) axis: Axis,
     pub(crate) angle: PositiveAngle,
+    pub(crate) symmetric: bool,
     pub(crate) op: BodyBoolean,
     pub(crate) unresolved_control: bool,
 }
@@ -252,7 +253,7 @@ pub(crate) fn operands<'a>(
     }
     let control =
         enumeration(5, PmDcFeatureEnumFamily::Auxiliary, 3).ok_or(NativeReason::Slot(5))?;
-    if !matches!(control, 0 | 1) {
+    if !matches!(control, 0..=2) {
         return Err(NativeReason::Direction(control));
     }
     for (slot, expected) in [(10, true), (12, false)] {
@@ -329,6 +330,9 @@ pub(crate) fn operands<'a>(
     };
     let extent_value =
         enumeration(3, PmDcFeatureEnumFamily::Extent, extent_type).ok_or(NativeReason::Slot(3))?;
+    if control == 2 && extent_value != 1 {
+        return Err(NativeReason::Direction(control));
+    }
     let travel = match extent_value {
         REVOLVE_EXTENT_FULL => std::f64::consts::TAU,
         1 if control == 1
@@ -348,6 +352,7 @@ pub(crate) fn operands<'a>(
     Ok(Operands {
         axis,
         angle,
+        symmetric: control == 2,
         op,
         unresolved_control,
     })

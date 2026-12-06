@@ -265,6 +265,7 @@ fn revolve_keeps_axis_angles_and_output() {
         direction: direction(0.0, -4.0, 0.0),
         angle: cadmpeg_ir::scalar::PositiveAngle::new(1.2).expect("angle"),
         op: operation::BodyBoolean::NewBody,
+        symmetric: false,
         unread_control: false,
     });
     let FeatureOperation::Revolve(value) = result else {
@@ -1847,5 +1848,30 @@ fn spotface_form_is_retained_when_the_hole_record_states_it() {
         Some(&NativeOption::Text(Dimension::Literal(
             cadmpeg_core::nonblank_literal!("spotface")
         )))
+    );
+}
+
+#[test]
+fn symmetric_revolve_uses_the_stored_total_angle() {
+    let result = admit(&operation::Operation::Revolve {
+        profile: native_profile(PROFILE_NAME),
+        origin: point(0.0, 0.0, 0.0),
+        direction: direction(1.0, 0.0, 0.0),
+        angle: cadmpeg_ir::scalar::PositiveAngle::new(1.2).expect("angle"),
+        symmetric: true,
+        op: operation::BodyBoolean::NewBody,
+        unread_control: false,
+    });
+    let FeatureOperation::Revolve(value) = result else {
+        panic!("revolve");
+    };
+    assert_eq!(
+        value.span,
+        Some(Span::Symmetric {
+            amount: Some(Dimension::Literal(
+                cadmpeg_ir::scalar::Angle::new(1.2).expect("angle")
+            )),
+            measure: Some(SymmetricMeasure::Total),
+        })
     );
 }

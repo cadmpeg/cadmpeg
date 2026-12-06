@@ -742,7 +742,13 @@ fn a_fixed_angle_of_one_full_turn_needs_no_direction() {
             "control {control}"
         );
     }
-    assert!(with_control(2, std::f64::consts::TAU).is_none());
+    let (feature, _) = with_control(2, std::f64::consts::TAU)
+        .expect("candidate")
+        .expect("symmetric turn");
+    assert!(
+        matches!(feature, Operation::Revolve { symmetric: true, angle, .. }
+        if angle.get() == std::f64::consts::TAU)
+    );
     assert!(with_control(3, std::f64::consts::TAU).is_none());
 }
 
@@ -943,34 +949,44 @@ fn slot16_requires_a_boolean_record() {
 }
 
 #[test]
-fn fixed_angle_direction_selects_forward_reverse_or_native() {
+fn fixed_angle_direction_selects_forward_reverse_symmetric_or_native() {
     for control in [0, 1, 2, 3] {
-        let candidate = generated_revolve_with(1, |_, properties, _, _| {
-            let record = properties
-                .iter_mut()
-                .find(|p| p.identity.record_ordinal == 9)
-                .expect("control");
-            *record = test_property(
-                9,
-                PmDcFeaturePropertyKind::Enumeration {
-                    family: PmDcFeatureEnumFamily::Auxiliary,
-                    type_value: 3,
-                    value: control,
-                },
-            );
-        });
-        if control >= 2 {
+        let mut losses = Vec::new();
+        let candidate = generated_revolve_with_losses(
+            1,
+            |_, properties, _, _| {
+                let record = properties
+                    .iter_mut()
+                    .find(|p| p.identity.record_ordinal == 9)
+                    .expect("control");
+                *record = test_property(
+                    9,
+                    PmDcFeaturePropertyKind::Enumeration {
+                        family: PmDcFeatureEnumFamily::Auxiliary,
+                        type_value: 3,
+                        value: control,
+                    },
+                );
+            },
+            &mut losses,
+        );
+        if control >= 3 {
             assert!(candidate.is_none());
             continue;
         }
+        assert!(losses.is_empty());
         let (operation, _) = candidate.expect("candidate").expect("revolve");
         let Operation::Revolve {
-            direction, angle, ..
+            direction,
+            angle,
+            symmetric,
+            ..
         } = operation
         else {
             panic!("revolve")
         };
         assert_eq!(angle.get(), 1.25);
+        assert_eq!(symmetric, control == 2);
         let sign = if control == 1 { -1.0 } else { 1.0 };
         assert_eq!(direction.get(), Vector3::new(0.0, sign, 0.0));
     }
