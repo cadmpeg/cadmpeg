@@ -80,8 +80,11 @@ declares. Checked leaf property edits and side-entry replacements update the
 native graph in place. `FcstdDocumentBuilder` builds a schema-4 document from
 typed objects, properties, and side entries by assembling an archive and
 decoding it, so the document holds retained entries the writer patches. A
-document that holds no retained `Document.xml` is refused with
-`UnsupportedTarget`.
+retained `Document.xml` is patched and keeps the band it declares. A document
+with no FCStd native graph, or whose graph retains no archive entry while the
+model holds a body, is constructed as `fcstd:schema-4` from neutral topology.
+A document whose FCStd graph retains no archive entry and whose model holds no
+body is refused with `UnsupportedTarget`.
 
 ## Data model
 

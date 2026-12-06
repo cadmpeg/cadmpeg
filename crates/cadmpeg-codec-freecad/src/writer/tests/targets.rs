@@ -853,8 +853,9 @@ fn a_geometry_document_is_patched_and_its_edits_reported_unverified() {
     }
 }
 
-/// A `Container` document retains no archive entry, so this writer, which has
-/// no synthesis path, holds no source bytes to write.
+/// A `Container` document retains no archive entry and its model holds no
+/// body, so the writer has neither source bytes to patch nor topology to
+/// construct from.
 #[test]
 fn a_container_document_is_an_unsupported_target() {
     let decoded = decode_at(DecodeDepth::Container);
