@@ -1787,3 +1787,95 @@ fn a_scope_with_no_reference_records_still_reports_an_unstated_operation() {
     };
     assert!(loss.message.contains(feature_id.as_str()));
 }
+
+#[test]
+fn body_split_tool_names_nested_sketch_curves() {
+    use crate::records::identity::DesignSecondaryIdentity;
+    use crate::records::sketch_geometry::SketchCurveIdentity;
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+    use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, SketchEntity};
+    use cadmpeg_ir::units::FinitePoint2;
+
+    let mut document = Document::new([split_scope(false)]).groups([
+        group(0, 100, &[101, 102], DesignOperandRole::ROLE_0X21),
+        group(2, 110, &[111], DesignOperandRole::BODIES_A),
+    ]);
+    let sketch = SketchId::mint("synthetic:test:sketch#tool").unwrap();
+    let mut expected = Vec::new();
+    for (ordinal, record, identity) in [(0, 101, 200), (1, 102, 300)] {
+        let native = format!("{STREAM}:sketch-curve#{record}");
+        let id = SketchEntityId::mint(format!("synthetic:test:sketch-entity#{record}")).unwrap();
+        expected.push(PickTarget::SketchEntity(id.clone()));
+        document.sketches.entities.push(SketchEntity {
+            id,
+            sketch: sketch.clone(),
+            definition: EntityDefinition::Free(PlanarCurve::Line {
+                start: FinitePoint2::new(cadmpeg_ir::math::Point2::new(0.0, 0.0)).unwrap(),
+                end: FinitePoint2::new(cadmpeg_ir::math::Point2::new(1.0, 0.0)).unwrap(),
+            }),
+            roles: Vec::new(),
+            construction: None,
+            centerline: None,
+            native: None,
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+            native_ref: cadmpeg_ir::native::native_record_id(&native),
+        });
+        document
+            .records
+            .sketch_curve_identities
+            .push(SketchCurveIdentity {
+                id: native,
+                record_index: record,
+                owner_reference: Some(500),
+                geometry_group: None,
+                class_tag: "372".to_owned().try_into().unwrap(),
+                byte_offset: 0,
+                geometry_offset: 0,
+                entity_genesis: None,
+                primary_id: std::num::NonZeroU64::new(identity).unwrap(),
+                secondary_id: identity + 1,
+                geometry: None,
+                planar_z_noise: None,
+                tail_marker: None,
+                construction: None,
+            });
+        let mut operand = entity(record, 500, None).into_draft();
+        operand.group_member_ordinal = ordinal;
+        operand.primary_identity_offset = 29;
+        operand.secondary = Some(DesignSecondaryIdentity {
+            identity: Located {
+                value: identity,
+                offset: 37,
+            },
+            curve_identity: Some(Located {
+                value: identity + 1,
+                offset: 21,
+            }),
+        });
+        operand.next_byte_offset = 45;
+        document
+            .records
+            .design_entity_selection_operands
+            .push(DesignEntitySelectionOperand::try_new(operand).unwrap());
+    }
+    let stated = document.stated();
+    let FeatureOperation::Split(split) = stated.operation else {
+        panic!("split")
+    };
+    let SplitMode::ByTools {
+        tools: SplitTool::Geometry { tools, extend },
+        ..
+    } = split.mode
+    else {
+        panic!("split geometry")
+    };
+    assert_eq!(
+        picks(&tools)
+            .iter()
+            .map(|pick| pick.target.clone())
+            .collect::<Vec<_>>(),
+        expected
+    );
+    assert_eq!(extend, Some(ToolExtension::Off));
+}

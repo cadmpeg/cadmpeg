@@ -2,7 +2,7 @@
 
 # Upgrading from CADIR 10 to CADIR 11
 
-cadmpeg reads and writes CADIR version 11 (`"ir_version": "11"`). Releases through `0.6.12` wrote version 10. See [`cadir-v11.md`](cadir-v11.md) for the full wire contract and [`cad-ir.md`](cad-ir.md) for the document overview.
+CADIR version 11 used `"11"` for `ir_version`. Releases through `0.6.12` wrote version 10. See [`cadir-v11.md`](cadir-v11.md) for the full wire contract and [`cad-ir.md`](cad-ir.md) for the document overview.
 
 ## Stored files
 

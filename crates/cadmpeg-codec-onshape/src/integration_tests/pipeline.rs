@@ -51,7 +51,7 @@ fn public_pipeline_retains_member_bytes_and_nested_identity() {
     let result = codec()
         .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
         .unwrap();
-    assert_eq!(result.ir().ir_version(), "11");
+    assert_eq!(result.ir().ir_version(), "12");
     assert_eq!(result.report().format(), "onshape");
     assert_eq!(result.ir().model.assets.len(), 5);
     assert!(result

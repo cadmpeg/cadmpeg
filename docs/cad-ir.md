@@ -2,9 +2,9 @@
 
 # cadmpeg IR (`.cadir.json`)
 
-`CadIr` is the versioned product representation shared across decoders, validators, diffing, measurement, and encoders. The wire version is `"11"` and moves independently of the crate version ([version policy](cadir-v11.md#36-version-policy)).
+`CadIr` is the versioned product representation shared across decoders, validators, diffing, measurement, and encoders. The wire version is `"12"` and moves independently of the crate version ([version policy](cadir-v11.md#36-version-policy)).
 
-- [CADIR v11 specification](cadir-v11.md) defines the wire contract.
+- [CADIR v12 specification](cadir-v12.md) defines the wire contract with the types and rules of [CADIR v11](cadir-v11.md).
 - [Annex A](cadir-v11-annex-a.md) and [Annex B](cadir-v11-annex-b.md) define record and sidecar schemas.
 - [Upgrading from CADIR 10](upgrading-to-cadir-11.md) summarizes breaking changes for saved documents and callers.
 

@@ -2,7 +2,7 @@
 
 Format-neutral CAD document model (`CadIr`), codec traits, validation, structural diffing, canonical JSON serialization, and source-fidelity/loss reporting for cadmpeg.
 
-Wire schema details live in [CADIR version 11][ir-spec].
+Wire schema details live in [CADIR version 12][ir-spec].
 
 ## Install
 
@@ -27,7 +27,7 @@ assert!(report.is_ok());
 assert_eq!(ir.ir_version(), cadmpeg_ir::IR_VERSION);
 ```
 
-- **JSON I/O:** `CadIr::to_canonical_json` writes deterministic versioned JSON; `CadIr::read` parses `ir_version: "11"` documents, applies defined repairs, and returns a loss report.
+- **JSON I/O:** `CadIr::to_canonical_json` writes deterministic versioned JSON; `CadIr::read` parses `ir_version: "12"` documents, applies defined repairs, and returns a loss report.
 - **Structural diff:** `diff` compares units, tolerances, up axis, scope, source metadata, and arena records matched by ID.
 
 ## Codec interface and fidelity
@@ -55,7 +55,8 @@ fn accepts(codec: &dyn Codec, ctx: &DecodeContext<'_>, prefix: View<'_>) -> Resu
 ## Documentation
 
 - [API documentation][docs]
-- [CADIR version 11 overview][ir-spec]
+- [CADIR version 12 overview][ir-spec]
+- [CADIR v12 specification][v12-spec]
 - [CADIR v11 specification][v11-spec]
 - [Architecture][architecture]
 - [Clean-room and legal policy][legal]
@@ -69,3 +70,4 @@ Requires Rust 1.88 or later. Licensed under Apache-2.0.
 [legal]: https://github.com/cadmpeg/cadmpeg/blob/main/LEGAL.md
 [repo]: https://github.com/cadmpeg/cadmpeg
 [v11-spec]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/cadir-v11.md
+[v12-spec]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/cadir-v12.md
