@@ -946,6 +946,8 @@ mod sp_curve_tests;
 mod tests {
     use super::{blend, CarrierIndex};
 
+    const EPS_SAME_POINT: f64 = 1.0e-6;
+
     #[test]
     fn an_excluded_curve_resolves_no_bounded_wrapper() {
         use crate::test_support::parasolid::{bounded_curve_wrapper, line_carrier};
@@ -1384,7 +1386,7 @@ mod tests {
         let far = [Point3::new(-1.0, -58.0, 0.0), Point3::new(-1.1, -59.0, 0.0)];
         let on_face = foot(&near).expect("ball over the near face");
         assert!(
-            on_face.distance(Point3::new(0.3, 1.0, 1.0 + 0.91_f64.sqrt())) < 1.0e-6,
+            on_face.distance(Point3::new(0.3, 1.0, 1.0 + 0.91_f64.sqrt())) < EPS_SAME_POINT,
             "{on_face:?}"
         );
         let mut both = near.to_vec();

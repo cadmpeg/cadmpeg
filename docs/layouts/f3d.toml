@@ -1476,9 +1476,23 @@ source = "spec"
 anchor = "The compact owned expression trailer is five bytes"
 
 [[record.field]]
-name = "zero_run_3"
+name = "third_flag"
 offset = 2
-type = "bytes[3]"
+type = "u8"
+source = "spec"
+anchor = "The compact owned expression trailer is five bytes"
+
+[[record.field]]
+name = "fourth_flag"
+offset = 3
+type = "u8"
+source = "spec"
+anchor = "The compact owned expression trailer is five bytes"
+
+[[record.field]]
+name = "zero"
+offset = 4
+type = "u8"
 source = "spec"
 anchor = "The compact owned expression trailer is five bytes"
 
@@ -2301,11 +2315,11 @@ source = "spec"
 anchor = "Every byte that the form does not name is zero"
 
 [[record.field]]
-name = "flag"
+name = "tangent_chain"
 offset = 21
 type = "u8"
 source = "spec"
-anchor = "`+21: u8 flag`"
+anchor = "`+21: u8 tangent chain`"
 
 [[record.field]]
 name = "distance_reversed"
@@ -2423,11 +2437,11 @@ source = "spec"
 anchor = "Every byte that the form does not name is zero"
 
 [[record.field]]
-name = "flag"
+name = "tangent_chain"
 offset = 21
 type = "u8"
 source = "spec"
-anchor = "`+21: u8 flag`"
+anchor = "`+21: u8 tangent chain`"
 
 [[record.field]]
 name = "distance_reversed"
@@ -47415,9 +47429,9 @@ note = "Offsets are relative to the ordinal prefix after the attribute run or ob
 name = "ordinal_prefix"
 offset = 0
 type = "u8"
-value = 0
+note = "Zero, or one after an object prelude with property names and a persistent key."
 source = "spec"
-anchor = "A version-two attributed local occurrence also permits a one-byte zero ordinal prefix"
+anchor = "After an object prelude with property names and a persistent key, this one-byte prefix also takes value `1`"
 
 [[record.field]]
 name = "occurrence_ordinal"
@@ -58115,3 +58129,67 @@ offset = 95
 type = "bytes[2]"
 source = "spec"
 anchor = "The CutPaste wide world locator"
+
+[[record]]
+name = "coil_matrix_boolean_section"
+kind = "byte"
+section = "3.1"
+anchor = "The matrix forms store the section position"
+size = 239
+note = "Offsets are relative to the primary indexed scope header."
+
+[[record.gap]]
+offset = 0
+size = 220
+note = "The scope prologue and matrix precede the section fields."
+
+[[record.field]]
+name = "section_placement"
+offset = 220
+type = "u32"
+source = "spec"
+anchor = "The matrix forms store the section position"
+
+[[record.gap]]
+offset = 224
+size = 11
+note = "The section fields have eleven intervening bytes."
+
+[[record.field]]
+name = "section_shape"
+offset = 235
+type = "u32"
+source = "spec"
+anchor = "The section-shape word is 15 bytes after the position word"
+
+[[record]]
+name = "coil_matrix_new_body_section"
+kind = "byte"
+section = "3.1"
+anchor = "The matrix forms store the section position"
+size = 235
+note = "Offsets are relative to the primary indexed scope header."
+
+[[record.gap]]
+offset = 0
+size = 216
+note = "The scope prologue and matrix precede the section fields."
+
+[[record.field]]
+name = "section_placement"
+offset = 216
+type = "u32"
+source = "spec"
+anchor = "The matrix forms store the section position"
+
+[[record.gap]]
+offset = 220
+size = 11
+note = "The section fields have eleven intervening bytes."
+
+[[record.field]]
+name = "section_shape"
+offset = 231
+type = "u32"
+source = "spec"
+anchor = "The section-shape word is 15 bytes after the position word"
