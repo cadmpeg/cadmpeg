@@ -6,10 +6,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::parameter::ParameterDefinition;
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::document::Design;
-use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::scalar::FiniteReal;
 
 use super::{DestinationParameters, Destinations};

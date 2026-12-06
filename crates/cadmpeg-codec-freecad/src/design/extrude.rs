@@ -216,7 +216,7 @@ fn part_extrusion(
         }
         2 => (
             profile_normal
-                .or(raw_direction.map(cadmpeg_ir::features::geometry::FiniteVector3::get))
+                .or(raw_direction.map(cadmpeg_ir::units::FiniteVector3::get))
                 .and_then(UnitVector3::normalized),
             ReadDirectionSource::ProfileNormal,
         ),

@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use crate::design::construction::{kinds, Construction, FrameValue};
 use crate::design::container::Container;
 use crate::document::CadIr;
-use crate::features::geometry::FinitePoint3;
 use crate::math::{Point3, Vector3};
+use crate::units::FinitePoint3;
 use crate::units::UnitVector3;
 use crate::validate::design::fixture::{design_findings, document};
 
