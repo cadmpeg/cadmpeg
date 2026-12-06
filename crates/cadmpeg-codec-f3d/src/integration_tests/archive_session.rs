@@ -185,7 +185,7 @@ fn archive_session_limits_match_direct_traversal_refusal_details() {
                 ResourceDimension::RecursionDepth => {
                     options.policy.limits.max_recursion_depth = ceiling;
                 }
-                ResourceDimension::InputBytes => unreachable!(),
+                _ => unreachable!(),
             }
             assert_equal(
                 &traversal_decode(&bytes, &options),

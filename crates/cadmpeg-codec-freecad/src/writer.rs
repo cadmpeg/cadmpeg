@@ -173,7 +173,7 @@ fn write_seekable(
         })?;
     }
     let mut losses = edit_dropped(
-        EntityKind::Feature,
+        EntityKind::DesignFeature,
         "FCStd",
         "holds these records of the retained Document.xml as the source stores them, without \
          their edits",

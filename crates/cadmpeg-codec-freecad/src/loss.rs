@@ -126,6 +126,10 @@ pub(crate) enum FreecadLossCode {
     /// An expression references a property that is no parameter; the
     /// reference stays the source's text.
     ParameterDependencyDropped,
+    /// A composite-pattern stage parameter has no design owner.
+    ParameterStageNotTransferred,
+    /// A bound enumeration configuration table is not stated as configurations.
+    ParameterConfigurationTableNotTransferred,
     /// Sketch geometry record retains a native kind without solved geometry.
     SketchNativeGeometry,
     /// A sketch B-spline has no admitted finite neutral representation.
@@ -162,6 +166,8 @@ pub(crate) enum FreecadLossCode {
     TopologyLocationIdentityBounded,
     /// Non-boundary edge geometry transfers with its face incidence retained natively.
     TopologyNonBoundaryIncidenceRetained,
+    /// Additional shell wire incidence retains its native ownership.
+    TopologyWireOwnershipRetained,
     /// A face with no boundary wire on a plane, cylinder, or cone is stated partial.
     TopologyFaceBoundaryUnstated,
     /// A shape listed twice at one location restates its topology records, and the later ones are not stated.
@@ -247,6 +253,10 @@ impl FreecadLossCode {
             Self::ParameterIntegerAssumed => "parameter.integer-assumed",
             Self::ParameterValueNonFinite => "parameter.value-non-finite",
             Self::ParameterDependencyDropped => "parameter.dependency-dropped",
+            Self::ParameterStageNotTransferred => "parameter.stage-not-transferred",
+            Self::ParameterConfigurationTableNotTransferred => {
+                "parameter.configuration-table-not-transferred"
+            }
             Self::FeatureRemovalWithoutBase => "feature.removal-without-base",
             Self::SketchNativeGeometry => "sketch.native-geometry",
             Self::SketchNurbsNative => "sketch.nurbs-native",
@@ -268,6 +278,7 @@ impl FreecadLossCode {
             Self::PcurveNotTransferred => "pcurve.not-transferred",
             Self::PcurveLocationAmbiguous => "pcurve.location-ambiguous",
             Self::TopologyLocationIdentityBounded => "topology.location-identity-bounded",
+            Self::TopologyWireOwnershipRetained => "topology.wire-ownership-retained",
             Self::TopologyNonBoundaryIncidenceRetained => {
                 "topology.non-boundary-incidence-retained"
             }
@@ -327,6 +338,8 @@ impl FreecadLossCode {
             | Self::ParameterIntegerAssumed
             | Self::ParameterValueNonFinite
             | Self::ParameterDependencyDropped
+            | Self::ParameterStageNotTransferred
+            | Self::ParameterConfigurationTableNotTransferred
             | Self::FeatureLinkPlacementUnresolved
             | Self::FeatureJointUnresolved
             | Self::FeatureJointDistanceUnresolved
@@ -349,6 +362,7 @@ impl FreecadLossCode {
             | Self::ElementMapMetadataUnresolved
             | Self::ElementMapStringReferenceDangling
             | Self::PcurveNotTransferred
+            | Self::TopologyWireOwnershipRetained
             | Self::TopologyNonBoundaryIncidenceRetained
             | Self::TopologyFaceBoundaryUnstated
             | Self::TopologyRecordRepeated
@@ -413,11 +427,14 @@ impl FreecadLossCode {
             | Self::ParameterIntegerAssumed
             | Self::ParameterValueNonFinite
             | Self::ParameterDependencyDropped
+            | Self::ParameterStageNotTransferred
+            | Self::ParameterConfigurationTableNotTransferred
             | Self::ElementMapMetadataUnresolved
             | Self::ElementMapStringReferenceDangling
             | Self::PcurveNotTransferred
             | Self::PcurveLocationAmbiguous
             | Self::TopologyLocationIdentityBounded
+            | Self::TopologyWireOwnershipRetained
             | Self::TopologyNonBoundaryIncidenceRetained
             | Self::TopologyRecordRepeated => LossTaxonomy::RecordNotTyped,
             Self::TopologyFaceBoundaryUnstated => LossTaxonomy::TopologyNotTransferred,
@@ -531,6 +548,8 @@ mod tests {
                 "parameter.integer-assumed",
                 "parameter.value-non-finite",
                 "parameter.dependency-dropped",
+                "parameter.stage-not-transferred",
+                "parameter.configuration-table-not-transferred",
                 "sketch.native-geometry",
                 "sketch.nurbs-native",
                 "sketch.native-constraint",
@@ -548,6 +567,7 @@ mod tests {
                 "pcurve.location-ambiguous",
                 "topology.location-identity-bounded",
                 "topology.non-boundary-incidence-retained",
+                "topology.wire-ownership-retained",
                 "topology.face-boundary-unstated",
                 "topology.record-repeated",
                 "metadata.program-version-noncanonical",

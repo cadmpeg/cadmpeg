@@ -1,16 +1,14 @@
 # cadmpeg-codec-freecad
 
-`cadmpeg-codec-freecad` decodes FreeCAD `.FCStd` archives into `CadIr` and
-encodes supported `CadIr` documents back to `.FCStd`.
+Reads and writes FreeCAD `.FCStd` archives through [`cadmpeg-ir`][ir].
+
+An `.FCStd` file is a ZIP archive whose `Document.xml` stores an application object and property graph, accompanied by text and binary B-rep side entries, GUI state, meshes, drawings, and extension data.
 
 <!-- generated: capability fcstd -->
 
 Support: L5 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#freecad-fcstd)).
 
 <!-- /generated: capability fcstd -->
-
-Deterministic retained writes, checked edits, and source-less typed application
-graphs are extras above the schema-4/file-1 envelope.
 
 ## Install
 
@@ -21,9 +19,10 @@ cargo add cadmpeg-codec-freecad cadmpeg-ir
 ## Decode
 
 ```rust,no_run
+use std::fs::File;
+
 use cadmpeg_codec_freecad::FcstdCodec;
 use cadmpeg_ir::{Codec, DecodeOptions};
-use std::fs::File;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut input = File::open("part.FCStd")?;
@@ -37,28 +36,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-The result holds the decoded `CadIr` and a `DecodeReport`. Read
-`report.losses` before trusting geometry. Set
-`DecodeOptions::depth` to `DecodeDepth::Container` for archive metadata
-without shape decoding.
-`FcstdCodec::inspect` returns ZIP entry structure and document version facts.
-Semantic decode accepts `SchemaVersion=2`, `3`, and `4`. Schema 2 uses the
-`Features`/`FeatureData` object envelope. Schemas 3 and 4 use the
-`Objects`/`ObjectData` envelope. An absent `FileVersion` has value zero.
+Inspect `result.report().losses` before consuming geometry. Set `DecodeOptions::depth` to `DecodeDepth::Container` for archive metadata without shape decoding. `FcstdCodec::inspect` returns ZIP entries and document version metadata.
+
+Semantic decode accepts `SchemaVersion` 2 (`Features`/`FeatureData`), 3, and 4 (`Objects`/`ObjectData`). An absent `FileVersion` defaults to `0`.
+
+## Format and transfer
+
+The primary envelope is `SchemaVersion=4`, `FileVersion=1`. Transferred content includes text and binary Open CASCADE B-rep side entries, connected topology, sketches, constraints, core PartDesign operations, product links, TechDraw sheets, PMI annotations, meshes, point clouds, embedded assets, and inert extension data. Schema 2 and schema 3 documents decode as preservation inputs.
 
 ## Encode
 
 ```rust,no_run
+use std::fs::File;
+
 use cadmpeg_codec_freecad::FcstdCodec;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::{Codec, DecodeOptions};
-use std::fs::File;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut input = File::open("part.FCStd")?;
     let result = FcstdCodec.decode(&mut input, &DecodeOptions::default())?;
 
-    // Edit supported fields on the FCStd native document graph in result.ir().
+    // Modify supported fields in the FCStd native graph on result.ir().
 
     let mut output = File::create("part-edited.FCStd")?;
     FcstdCodec
@@ -68,50 +67,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-Writing uses the FCStd native document graph on `CadIr`
-(`ir.native["fcstd"]`). `Encoder::plan` reads two things from `fidelity`: the
-uncarried codec digest, which tells whether the document holds edits since
-decode, and the untyped retained records, which the patched file holds and
-`export:source.carried` and `export:source.unchecked` name. It returns
-`NotConsumed`. The writer patches the retained
-`Document.xml` and repacks the retained side entries; it preserves unedited XML
-records and named side entries and writes the band the retained `Document.xml`
-declares. Checked leaf property edits and side-entry replacements update the
-native graph in place. `FcstdDocumentBuilder` builds a schema-4 document from
-typed objects, properties, and side entries by assembling an archive and
-decoding it, so the document holds retained entries the writer patches. A
-retained `Document.xml` is patched and keeps the band it declares. A document
-with no FCStd native graph, or whose graph retains no archive entry while the
-model holds a body, is constructed as `fcstd:schema-4` from neutral topology.
-A document whose FCStd graph retains no archive entry and whose model holds no
-body is refused with `UnsupportedTarget`.
+Writing operates on the `fcstd` native document graph (`ir.native["fcstd"]`) and patches the retained `Document.xml` in place while repacking retained side entries deterministically with `Document.xml` first. Unedited XML records and named side entries remain intact; checked leaf property edits and side-entry replacements update in place.
 
-## Data model
+`Encoder::plan` reads the codec digest and untyped retained records from `SourceFidelity` when supplied (reporting `NotConsumed`, and naming carried records with `export:source.carried` / `export:source.unchecked`). Writing preserves the schema declared by the retained `Document.xml` (including schemas 2 and 3). A document with no FCStd native graph, or whose graph retains no archive entry while the model holds a body, is constructed as `fcstd:schema-4` from neutral topology. A document whose graph retains no archive entry and whose model holds no body fails with `UnsupportedTarget`.
 
-An `.FCStd` archive is a ZIP package whose `Document.xml` carries an
-application object and property graph. Exact-shape payloads travel as text or
-binary side entries. The decoder frames those entries and builds topology from
-bodies through vertices. Coverage for the primary envelope lives in the
-[format-support profile][support].
+Optional FreeCAD interop checks run through `tools/validate_fcstd_interop.py`.
 
 ## Documentation
 
 - [API documentation][docs]
-- [Format support][support]
-- [Format notes][spec]
+- [Format support profile][support]
+- [Format specification][spec]
+- [Coverage contract][coverage]
+- [Open items][open-items]
 - [Clean-room and legal policy][legal]
 - [Repository][repo]
-- FreeCAD interop check: `tools/validate_fcstd_interop.py`
 
 Requires Rust 1.88 or later. Licensed under Apache-2.0.
 
-FreeCAD and other product names are trademarks of their respective owners.
-cadmpeg uses them only to identify the file formats this codec targets and is
-not affiliated with, endorsed by, or sponsored by any CAD vendor. See the
-[clean-room and legal policy][legal].
+FreeCAD and other product names are trademarks of their respective owners. cadmpeg uses them solely to identify target file formats and is unaffiliated with any CAD vendor. See the [clean-room and legal policy][legal].
 
+[coverage]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/freecad_fcstd-coverage.md
 [docs]: https://docs.rs/cadmpeg-codec-freecad
+[ir]: https://docs.rs/cadmpeg-ir
 [legal]: https://github.com/cadmpeg/cadmpeg/blob/main/LEGAL.md
+[open-items]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/freecad_fcstd-open-items.md
 [repo]: https://github.com/cadmpeg/cadmpeg
 [spec]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/freecad_fcstd.md
 [support]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#freecad-fcstd

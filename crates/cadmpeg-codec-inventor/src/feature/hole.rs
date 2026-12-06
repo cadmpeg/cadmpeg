@@ -3,15 +3,15 @@
 
 use std::collections::HashSet;
 
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::units::FinitePoint3;
 
 use super::operation::operands::HoleEnd;
 use super::{
     references, slot_property, target_plane, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureLabel,
     PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, ProjectionIndex, EXTENT_DISTANCE,
-    EXTENT_THROUGH_ALL, EXTENT_THROUGH_NEXT, EXTENT_TO,
+    EXTENT_THROUGH_ALL, EXTENT_TO, EXTENT_TO_NEXT,
 };
 use crate::sketch::{PmDcSketchEntityKind, PmDcTransform};
 
@@ -27,7 +27,9 @@ pub(super) fn termination(
         EXTENT_DISTANCE => Some(HoleEnd::Blind(
             cadmpeg_ir::scalar::PositiveLength::try_from(depth).ok()?,
         )),
-        EXTENT_THROUGH_NEXT => Some(HoleEnd::ThroughNext),
+        // Hole extent 4 shares the extrusion code but keeps the through-next
+        // meaning: no stored hole settles a first-face end.
+        EXTENT_TO_NEXT => Some(HoleEnd::ThroughNext),
         EXTENT_THROUGH_ALL => Some(HoleEnd::ThroughAll),
         EXTENT_TO => {
             let PmDcFeaturePropertyKind::TerminationFlag { value: flag } =

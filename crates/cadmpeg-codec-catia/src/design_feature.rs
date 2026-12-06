@@ -2,8 +2,8 @@
 //! Transfer of exact CATIA reference history nodes.
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::FeatureId;
-use cadmpeg_ir::sketches::SketchId;
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::SketchId;
 
 use crate::operation::{Operation, PrincipalPlane, Record as OperationRecord};
 use crate::sketch::record::{ConstraintRecord, SketchRecord};

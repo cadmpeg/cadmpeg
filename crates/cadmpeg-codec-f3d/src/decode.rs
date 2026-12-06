@@ -87,7 +87,7 @@ fn join_text_brep_names(scan: &ContainerScan<'_>) -> String {
 
 fn container_only_dimension_parameters(
     native: &F3dNative,
-) -> std::collections::HashSet<cadmpeg_ir::features::ParameterId> {
+) -> std::collections::HashSet<cadmpeg_ir::design::ids::ParameterId> {
     let container_only = crate::design::dimensions::container_only_dimension_companions(
         &native.design_dimension_locus_pairs,
         &native.design_dimension_null_locus_pairs,
@@ -2206,7 +2206,7 @@ impl<'a> F3dDecodeSession<'a> {
             &self.ir.model.product_definitions,
             &self.ir.model.occurrences,
         );
-        crate::design::decode::hidden_occurrences::apply_hidden_occurrences(
+        let native_visibility = crate::design::decode::hidden_occurrences::apply_hidden_occurrences(
             &mut self.ir.model.occurrences,
             &parents,
             &prereqs.design_component_occurrences,
@@ -2214,7 +2214,13 @@ impl<'a> F3dDecodeSession<'a> {
                 .xref_table()
                 .map_or(&[], |table| table.references.as_slice()),
             &prereqs.design_hidden_occurrences,
+            &local_components,
         );
+        if native_visibility != 0 {
+            self.report.losses.push(F3dLossCode::OccurrenceVisibilityNative.note(format!(
+                "{native_visibility} hidden occurrence path(s) retain unbound carriers in native records; admitted occurrence visibility is projected."
+            )));
+        }
         self.report.losses.extend(local.losses);
         let mut component_inserts = crate::design::components::ComponentInserts::decide(
             &prereqs.design_parameter_scopes,
@@ -2637,6 +2643,7 @@ pub(crate) fn decode_scanned(
                 ctx,
                 &mut decoded.ir,
                 &mut decoded.joints,
+                &mut decoded.records.design_parameter_scopes,
                 &std::collections::BTreeMap::new(),
             )?;
             decoded.body.losses.extend(owned);
@@ -3344,7 +3351,7 @@ fn project_mesh_bodies(
             Some(normals) => {
                 let mut converted = Vec::new();
                 for normal in normals {
-                    converted.push(cadmpeg_ir::features::geometry::FiniteVector3::from(normal));
+                    converted.push(cadmpeg_ir::units::FiniteVector3::from(normal));
                 }
                 Some(converted)
             }

@@ -6,7 +6,7 @@ use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue
 use crate::records::{Feature, FeatureHistory};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -299,6 +299,12 @@ pub(crate) fn native_parameter_is_length(
     name: &str,
     expression: Option<&str>,
 ) -> bool {
+    if super::classify::is_thin_revolve(feature)
+        && matches!(name, "D3" | "D4")
+        && expression.is_none_or(|value| parse_angle_rad(value).is_none())
+    {
+        return true;
+    }
     let cosmetic_thread = classify(feature) == Some(FeatureClass::CosmeticThread);
     match name {
         "D1" => {

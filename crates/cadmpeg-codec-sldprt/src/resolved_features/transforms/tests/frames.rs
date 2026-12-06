@@ -36,10 +36,10 @@ use crate::resolved_features::transforms::Axes;
 use crate::resolved_features::transforms::MarkerTransform;
 use crate::resolved_features::transforms::ProfileAxis;
 use crate::resolved_features::transforms::Sign;
-use cadmpeg_ir::features::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::AnnotationBuilder;
 use std::collections::{BTreeMap, HashMap};
 
@@ -58,9 +58,9 @@ fn circle_dimension_driver_supplies_the_center_operand() {
         feature_ref: Some("feature".into()),
         ordinal: 0,
         offset,
-        object_id: 1,
+        object_id: Some(1),
         name: "dimension-name".into(),
-        value: cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite test scalar"),
+        value: Some(cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite test scalar")),
         role: FeatureInputScalarRole::Native,
         operands,
         archive_class: None,
@@ -374,9 +374,9 @@ fn display_scalar_name_resolves_one_unclaimed_owner_parameter() {
         feature_ref: Some("native-feature".into()),
         ordinal: 0,
         offset: 10,
-        object_id: 1,
+        object_id: Some(1),
         name: "name".into(),
-        value: cadmpeg_ir::scalar::FiniteReal::new(0.012).expect("finite test scalar"),
+        value: Some(cadmpeg_ir::scalar::FiniteReal::new(0.012).expect("finite test scalar")),
         role: FeatureInputScalarRole::Display,
         operands: Vec::new(),
         archive_class: None,
@@ -562,7 +562,7 @@ fn display_scalar_name_resolves_one_unclaimed_owner_parameter() {
     driving_scalar.id = "driving-by-name".into();
     driving_scalar.ordinal = 1;
     driving_scalar.offset = 20;
-    driving_scalar.object_id = 2;
+    driving_scalar.object_id = Some(2);
     driving_scalar.name = "driving-name".into();
     driving_scalar.role = FeatureInputScalarRole::Driving;
     let driving_relation = FeatureInputRelationInstance {
@@ -1584,9 +1584,9 @@ fn direct_marker_votes_do_not_build_unused_fallback_matches() {
 
 #[test]
 fn front_rectangle_coordinates_and_blind_travel_match_model_axes() {
+    use crate::classification::PrincipalPlane;
     use crate::resolved_features::compact_reference_planes::principal_sketch_frame;
     use cadmpeg_core::convert::f64_from_i64;
-    use cadmpeg_ir::features::PrincipalPlane;
 
     const QUANTUM: f64 = 1.0;
     const TOLERANCE: f64 = 1.0e-12;

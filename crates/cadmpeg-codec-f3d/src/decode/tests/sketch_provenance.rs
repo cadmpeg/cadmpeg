@@ -3,9 +3,9 @@
 
 use std::collections::BTreeMap;
 
+use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::sketches::SketchEntityId;
 use cadmpeg_ir::units::FinitePoint2;
 use cadmpeg_ir::CadIr;
 

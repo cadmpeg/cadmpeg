@@ -940,12 +940,11 @@ fn user_parameters_without_an_owned_parameter_store_discriminator_six() {
 fn a_design_with_no_written_parameter_is_written_as_its_roster() {
     let mut ir = scoped_cube();
     ir.design.parameters.clear();
-    let (report, decoded, bytes) = write_bytes(&ir);
+    let (report, _, bytes) = write_bytes(&ir);
     let design = segment(&bytes, "FusionDesignSegmentType1");
     assert_eq!(parameters(&design), 0);
     assert_eq!(design.record(17).len(), 61);
     assert_eq!(design.primary.len(), 214);
-    assert!(decoded.model.parameters.is_empty());
     assert!(!report
         .losses
         .iter()

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The sketch geometry a feature selects.
 
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::regions::TrimmedUse;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 /// Curves or points of one sketch.
 #[derive(Debug, Clone, PartialEq, Eq)]
