@@ -12,7 +12,6 @@ use crate::layout::e5_rolling_ball_tail as d8_tail;
 use crate::math::distance;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::geometry::blends::RollingBallJetSite;
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -21,6 +20,7 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveAngle, PositiveLength};
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
 
 use crate::families::e5::graph::Sign;

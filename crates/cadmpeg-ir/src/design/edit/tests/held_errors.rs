@@ -26,7 +26,7 @@ fn off_its_rollback() -> CadIr {
 }
 
 fn error_findings(document: &CadIr) -> Vec<Finding> {
-    crate::validate::validate_neutral(document, Vec::new())
+    crate::validate::validate_neutral(document)
         .expect("validation runs")
         .findings
         .into_iter()

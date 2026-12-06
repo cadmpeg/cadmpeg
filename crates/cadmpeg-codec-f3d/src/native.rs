@@ -45,8 +45,9 @@ use crate::records::{
     },
     entity_header::{DesignEntityHeader, DesignFeatureTimeline, SegmentType},
     feature::{
-        assembly_features::DesignComponentOccurrence, scope::DesignParameterScope,
-        surface_ops::DesignSurfaceTrimOperation, work_geometry::DesignEdgeTreatmentVertexOperand,
+        assembly_features::DesignComponentOccurrence, new_component::DesignNewComponent,
+        scope::DesignParameterScope, surface_ops::DesignSurfaceTrimOperation,
+        work_geometry::DesignEdgeTreatmentVertexOperand,
     },
     mesh::DesignMeshFeature,
     parameters::{DesignParameter, DesignParameterCompanion, DesignParameterOwner},
@@ -214,6 +215,7 @@ pub(crate) const F3D_ARENA_NAMES: &[&str] = &[
     "design_loft_legacy_body_carriers",
     "design_material_assignments",
     "design_mesh_features",
+    "design_new_components",
     "design_parameter_companions",
     "design_parameter_owners",
     "design_parameter_scopes",
@@ -1128,6 +1130,16 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         counts_toward_emptiness: true,
     },
     F3dFamilyRow {
+        arena: "design_new_components",
+        exactness: (),
+        phase: Phase::ArenaOnly,
+        emit: |ctx, model, row, namespace| {
+            namespace.set_arena(ctx, row.arena, &model.design_new_components)
+        },
+        len: |model| model.design_new_components.len(),
+        counts_toward_emptiness: true,
+    },
+    F3dFamilyRow {
         arena: "design_fillet_radius_groups",
         exactness: (),
         phase: Phase::ArenaOnly,
@@ -1767,6 +1779,9 @@ pub(crate) struct F3dNative {
     /// Counted Design scope lists in authored feature order.
     #[serde(default)]
     pub(crate) design_feature_timelines: Vec<DesignFeatureTimeline>,
+    /// New-component groups joined to their occurrence steps.
+    #[serde(default)]
+    pub(crate) design_new_components: Vec<DesignNewComponent>,
     /// Counted construction-operand groups owned by feature parameter scopes.
     #[serde(default)]
     pub(crate) design_construction_operand_groups: Vec<DesignConstructionOperandGroup>,
@@ -2332,6 +2347,7 @@ impl F3dNative {
             design_face_operands: read_arena!("design_face_operands"),
             design_face_source_groups: read_arena!("design_face_source_groups"),
             design_feature_timelines: read_arena!("design_feature_timelines"),
+            design_new_components: read_arena!("design_new_components"),
             design_construction_operand_groups: read_arena!("design_construction_operand_groups"),
             design_construction_operand_identities: read_arena!(
                 "design_construction_operand_identities"

@@ -5,8 +5,8 @@ use cadmpeg_core::serde_erase::json;
 
 use super::InstanceTarget;
 use crate::attributes::AttributeTarget;
+use crate::design::ids::{ConfigurationId, FeatureId};
 use crate::design::refs::{Evaluated, Member, Position, StateRef};
-use crate::features::{ConfigurationId, FeatureId};
 use crate::ids::FaceId;
 
 fn face() -> FaceId {

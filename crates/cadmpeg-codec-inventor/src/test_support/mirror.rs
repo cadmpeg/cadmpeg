@@ -13,7 +13,7 @@ use crate::feature::{
 use crate::record_identity::{Located, RecordTypeId};
 use crate::sketch::PmDcTransform;
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::scalar::FiniteReal;
 
 pub(crate) fn pattern(

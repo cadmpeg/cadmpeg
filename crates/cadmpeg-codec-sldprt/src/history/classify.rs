@@ -423,8 +423,8 @@ pub(crate) fn principal_plane_in_history(
     feature: &Feature,
     features_by_source: &HashMap<FeatureSource, &Feature>,
     history_features: &[Feature],
-) -> Option<cadmpeg_ir::features::PrincipalPlane> {
-    use cadmpeg_ir::features::PrincipalPlane;
+) -> Option<crate::classification::PrincipalPlane> {
+    use crate::classification::PrincipalPlane;
 
     if let Some(plane) = principal_plane_with_siblings(feature, history_features) {
         return Some(plane);
@@ -547,15 +547,15 @@ mod tests {
         }
         assert_eq!(
             principal_plane_in_history(&records[1], &HashMap::new(), &records),
-            Some(cadmpeg_ir::features::PrincipalPlane::Front)
+            Some(crate::classification::PrincipalPlane::Front)
         );
         assert_eq!(
             principal_plane_in_history(&records[2], &HashMap::new(), &records),
-            Some(cadmpeg_ir::features::PrincipalPlane::Top)
+            Some(crate::classification::PrincipalPlane::Top)
         );
         assert_eq!(
             principal_plane_in_history(&records[3], &HashMap::new(), &records),
-            Some(cadmpeg_ir::features::PrincipalPlane::Right)
+            Some(crate::classification::PrincipalPlane::Right)
         );
     }
 }

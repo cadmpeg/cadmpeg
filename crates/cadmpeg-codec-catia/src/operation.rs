@@ -5,7 +5,7 @@
 //! this record.
 
 use cadmpeg_ir::design::ids::ContainerId;
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
 
 use crate::sketch::record::SketchRecord;
 
