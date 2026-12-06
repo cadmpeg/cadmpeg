@@ -29,7 +29,7 @@ use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::ids::{BodyId, Identity, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_parasolid::deltas::replay::{Delta, MainLine, Replay, Written};
+use cadmpeg_parasolid::deltas::replay::{Delta, MainLine, Replay, TransmitError, Written};
 use cadmpeg_parasolid::records::deltas::{EventContent, Metadata};
 use cadmpeg_parasolid::records::PrimaryRecords;
 
@@ -547,10 +547,20 @@ impl Reader<'_, '_> {
                 return Ok(());
             }
         };
-        let changed = end.held.has_bodies() == replay.state().is_empty();
         let scout = match line.replay(primary) {
             Ok(scout) if self.workers > 1 => scout,
-            _ => return self.replay_from(end, line, replay, changed, joined, &read, None, output),
+            _ => {
+                return self.replay_from(
+                    end,
+                    line,
+                    replay,
+                    joined,
+                    &mut |_, replay, mark, prefix| {
+                        write_and_read(self.ctx, &read, replay, mark, prefix)
+                    },
+                    output,
+                )
+            }
         };
         let queue = Queue::default();
         let prefix = joined.prefix.clone();
@@ -565,7 +575,7 @@ impl Reader<'_, '_> {
                 deltas: line.deltas(),
                 next: 0,
                 pending: joined.states.keys().copied().collect(),
-                changed,
+                changed: starts_changed(end, &replay),
                 capacity: self.workers * STATES_PER_WORKER,
                 issued: BTreeSet::new(),
             };
@@ -573,27 +583,26 @@ impl Reader<'_, '_> {
                 end,
                 line,
                 replay,
-                changed,
                 joined,
-                &read,
-                Some(&mut ahead),
+                &mut |index, replay, mark, prefix| match ahead.take(self.ctx, index) {
+                    Some(state) => Ok(state),
+                    None => write_and_read(self.ctx, &read, replay, mark, prefix),
+                },
                 output,
             )
         })
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn replay_from(
         &self,
         end: &End<'_>,
         line: &MainLine<'_>,
         mut replay: Replay<'_, '_>,
-        mut changed: bool,
         joined: &mut Joined,
-        read: &impl Fn(&DecodeContext<'_>, &PrimaryRecords<'_>, u32, &Prefix) -> ReadResult,
-        mut ahead: Option<&mut Ahead<'_, '_, '_>>,
+        state_after: &mut StateAfter<'_>,
         output: &mut Output<'_>,
     ) -> Result<(), CodecError> {
+        let mut changed = starts_changed(end, &replay);
         let mut depth = u64::from(matches!(end.base, StateBase::Evaluation(_)));
         let mut chain = None;
         let mut generated = None;
@@ -612,29 +621,14 @@ impl Reader<'_, '_> {
             };
             let id = evaluation_id(end.configuration, &feature);
             let (content, annotations) = if changed {
-                let state = match ahead
-                    .as_deref_mut()
-                    .and_then(|ahead| ahead.take(self.ctx, index))
-                {
-                    Some(state) => state,
-                    None => {
-                        let written = replay.write();
-                        match written
-                            .as_ref()
-                            .map_err(|error| *error)
-                            .and_then(Written::records)
-                        {
-                            Ok(transmit) => read(self.ctx, &transmit, mark, &joined.prefix),
-                            Err(error) => {
-                                joined.unread.feature(
-                                    &format!(
-                                        "the replay writes no transmit of their state ({error})"
-                                    ),
-                                    &feature,
-                                );
-                                continue;
-                            }
-                        }
+                let state = match state_after(index, &replay, mark, &joined.prefix) {
+                    Ok(state) => state,
+                    Err(error) => {
+                        joined.unread.feature(
+                            &format!("the replay writes no transmit of their state ({error})"),
+                            &feature,
+                        );
+                        continue;
                     }
                 };
                 let state = match state? {
@@ -821,6 +815,29 @@ fn read_state(
     }))
 }
 
+/// The read of the state after the delta at an index, given the main replay at
+/// that state, or the error of writing it.
+type StateAfter<'s> = dyn for<'a, 'r> FnMut(usize, &Replay<'a, 'r>, u32, &Prefix) -> Result<ReadResult, TransmitError>
+    + 's;
+
+/// Whether the replay starts from a state that holds bodies when the stored end
+/// state does not, or the reverse.
+fn starts_changed(end: &End<'_>, replay: &Replay<'_, '_>) -> bool {
+    end.held.has_bodies() == replay.state().is_empty()
+}
+
+/// Write the replayed state and read it on `ctx`.
+fn write_and_read(
+    ctx: &DecodeContext<'_>,
+    read: &impl Fn(&DecodeContext<'_>, &PrimaryRecords<'_>, u32, &Prefix) -> ReadResult,
+    replay: &Replay<'_, '_>,
+    mark: u32,
+    prefix: &Prefix,
+) -> Result<ReadResult, TransmitError> {
+    let written = replay.write()?;
+    Ok(read(ctx, &written.records()?, mark, prefix))
+}
+
 /// States a second replay writes ahead of the replay loop for worker
 /// threads to read. The second replay predicts the states the loop reads by
 /// assuming that each read succeeds; the loop reads any other state itself.
@@ -847,6 +864,7 @@ struct Ahead<'q, 'a, 'r> {
 const STATES_PER_WORKER: usize = 2;
 /// Threads that read states at once. Each holds the decode of a whole
 /// state, so more threads add memory faster than they save time.
+// resource-cap: MAX_STATE_WORKERS = N
 const MAX_STATE_WORKERS: usize = 8;
 
 impl Ahead<'_, '_, '_> {
