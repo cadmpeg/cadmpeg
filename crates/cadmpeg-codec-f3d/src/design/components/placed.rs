@@ -62,7 +62,6 @@ pub(crate) fn read(
             DesignScopePayload::CopyPaste(None) => scope
                 .occurrence_transfer
                 .as_ref()
-                .filter(|_| scope.occurrence_transfer_intent.is_none())
                 .and_then(|transfer| transferred(scope, transfer, sources)),
             DesignScopePayload::RPattern(Some(stored))
             | DesignScopePayload::RectangularPattern(Some(stored)) => {

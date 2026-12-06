@@ -17,7 +17,7 @@ use crate::feature::definitions::FeatureRelationTable;
 use crate::feature::segment_rows::SegmentRow;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::sketches::SketchId;
+use cadmpeg_ir::design::ids::SketchId;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(in super::super) fn resolved_profile_chains(
@@ -779,7 +779,7 @@ mod tests {
     fn single_trim_profile_resolves_one_entity_use() {
         let definition = single_trim_profile();
         let sketch =
-            cadmpeg_ir::sketches::SketchId::mint("creo:model:sketch#917").expect("sketch ID");
+            cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#917").expect("sketch ID");
         let emitted = std::collections::BTreeSet::from([42]);
         let profiles = crate::decode::with_service_context(|ctx| {
             resolved_profile_chains(ctx, &definition, &sketch, &emitted)
@@ -819,7 +819,7 @@ mod tests {
             offset: 0,
         });
         let sketch =
-            cadmpeg_ir::sketches::SketchId::mint("creo:model:sketch#917").expect("sketch ID");
+            cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#917").expect("sketch ID");
         let emitted = std::collections::BTreeSet::from([10, 11]);
         let profiles = crate::decode::with_service_context(|ctx| {
             resolved_profile_chains(ctx, &definition, &sketch, &emitted)
@@ -1018,7 +1018,7 @@ mod tests {
 
     #[test]
     fn a_type35_target_is_a_curve_entity_and_not_a_line() {
-        let sketch = cadmpeg_ir::sketches::SketchId::mint("creo:model:sketch#917".to_string())
+        let sketch = cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#917".to_string())
             .expect("valid test fixture");
         for (definition, target) in [(definition(101, true), 101), (definition(201, false), 201)] {
             let item = crate::feature::definitions::FeatureSkampItem {

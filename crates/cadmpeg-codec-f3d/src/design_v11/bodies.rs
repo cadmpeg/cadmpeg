@@ -16,10 +16,10 @@ use cadmpeg_ir::design::options::{
 };
 use cadmpeg_ir::design::selection::SetSelection;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::{FiniteReal, Length, NonZeroReal, PositiveLength};
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::FinitePoint3;
 
 use super::body::{construction, Source, MM_PER_CM};
 use crate::design::feature_project::move_owners::move_parameter_owners;

@@ -750,7 +750,7 @@ pub(crate) enum DesignHemParameterOwners {
 #[serde(try_from = "DesignHemOperationWire", into = "DesignHemOperationWire")]
 pub(crate) struct DesignHemOperation {
     /// Placement of the bend against the selected edge.
-    pub(crate) bend_position: cadmpeg_ir::features::sheet_metal_forms::SheetMetalHemBendPosition,
+    pub(crate) bend_position: SheetMetalHemBendPosition,
     /// Native Flip flag; false is forward, true is reverse.
     pub(crate) flipped: bool,
     /// Selection-wrapper record for the hem edge.
@@ -784,7 +784,7 @@ cadmpeg_core::named_optional_field!(deserialize_gap_form, DesignHemGapForm, "gap
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DesignHemOperationWire {
-    bend_position: cadmpeg_ir::features::sheet_metal_forms::SheetMetalHemBendPosition,
+    bend_position: SheetMetalHemBendPosition,
     flipped: bool,
     /// Selection-wrapper record for the hem edge.
     edge_wrapper_record_index: u32,
@@ -826,9 +826,7 @@ impl TryFrom<DesignHemOperationWire> for DesignHemOperation {
     type Error = String;
 
     fn try_from(wire: DesignHemOperationWire) -> Result<Self, Self::Error> {
-        if wire.bend_position
-            != cadmpeg_ir::features::sheet_metal_forms::SheetMetalHemBendPosition::Adjacent
-        {
+        if wire.bend_position != SheetMetalHemBendPosition::Adjacent {
             return Err("unsupported native Hem bend position".into());
         }
         if Some(wire.edge_operand_record_index) != wire.edge_group_record_index.checked_add(3) {
@@ -874,6 +872,17 @@ impl From<DesignHemOperation> for DesignHemOperationWire {
             gap_form: record.gap_form,
         }
     }
+}
+
+/// Placement of a sheet-metal hem bend against its selected edge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeName)]
+#[serde(rename_all = "snake_case")]
+#[serde(deny_unknown_fields)]
+pub(crate) enum SheetMetalHemBendPosition {
+    /// The bend starts at the selected edge.
+    Adjacent,
+    /// The bend is tangent to the source sheet face.
+    Tangent,
 }
 
 #[cfg(test)]

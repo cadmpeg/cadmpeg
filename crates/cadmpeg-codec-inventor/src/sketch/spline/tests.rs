@@ -180,7 +180,7 @@ fn closed_spline_geometry_projects_without_fit_points_as_endpoints() {
     assert_eq!(nurbs.control_points()[2].get(), Point2::new(20., 20.));
     let entity = crate::sketch::read::ReadEntity {
         id: super::super::entity_id(&raw).expect("synthetic spline fixture"),
-        sketch: cadmpeg_ir::sketches::SketchId::mint("inventor:design:sketch#segment-2")
+        sketch: cadmpeg_ir::design::ids::SketchId::mint("inventor:design:sketch#segment-2")
             .expect("sketch"),
         curve,
         construction: false,
@@ -201,8 +201,8 @@ fn closed_spline_geometry_projects_without_fit_points_as_endpoints() {
 fn spline_point_relation_retains_ordered_native_operands() {
     use super::super::{parse_constraint, project_constraint, SketchConstraintTag};
     use crate::record_identity::{Located, RecordTypeId};
+    use cadmpeg_ir::design::ids::SketchId;
     use cadmpeg_ir::design::ops::sketch::{Operand, SketchRelation};
-    use cadmpeg_ir::sketches::SketchId;
     use std::collections::HashMap;
     let mut bytes = content_at(10, 29, &[]);
     for value in [u32::MAX, 0, 0x3000_0006, 0, 0x3000_0006, 0, 16, 8, 4] {
@@ -229,7 +229,7 @@ fn spline_point_relation_retains_ordered_native_operands() {
     let sketch =
         SketchId::mint("inventor:design:sketch#segment-2").expect("synthetic spline fixture");
     let entity = |n| {
-        cadmpeg_ir::sketches::SketchEntityId::mint(format!(
+        cadmpeg_ir::design::ids::SketchEntityId::mint(format!(
             "inventor:design:sketch-entity#segment-{n}"
         ))
         .expect("synthetic spline fixture")

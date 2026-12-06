@@ -2,10 +2,10 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::options::{BooleanOp, SymmetricMeasure, Thickness, WallSide};
 use cadmpeg_ir::scalar::{Length, PositiveLength};
-use cadmpeg_ir::sketches::SketchEntityId;
 use serde_json::Value;
 
 use super::history::History;

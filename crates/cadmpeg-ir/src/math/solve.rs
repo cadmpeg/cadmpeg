@@ -2,8 +2,8 @@
 //! Scaled geometric least-squares solves.
 
 use super::Vector3;
-use crate::features::geometry::FiniteVector3;
 use crate::scalar::FiniteReal;
+use crate::units::FiniteVector3;
 
 /// Scalar least-squares step along a finite nonzero tangent. Exact products
 /// retain the quotient when either squared norms or projections overflow or underflow.

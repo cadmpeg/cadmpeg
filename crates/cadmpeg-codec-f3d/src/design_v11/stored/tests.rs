@@ -118,14 +118,36 @@ fn a_base_feature_with_no_body_contributes_none() {
 }
 
 #[test]
-fn a_base_feature_whose_bodies_are_not_current_is_unresolved() {
+fn a_base_feature_whose_bodies_are_not_current_retains_their_suffixes_and_loss() {
     for (keys, pairs) in [
         (&[][..], &[(7, "a")][..]),
         (&["a"][..], &[][..]),
         (&["a", "b"][..], &[(7, "a"), (7, "b")][..]),
     ] {
-        assert!(unresolved(&bound(base(&[7], &[]), keys, pairs).stated()));
+        let stated = bound(base(&[7], &[]), keys, pairs).stated();
+        assert!(stated.lost("the bodies of the base feature"));
+        let FeatureOperation::Native { native_options, .. } = stated.operation else {
+            panic!("expected native base feature")
+        };
+        assert_eq!(
+            native_options.get(&cadmpeg_ir::codec_name!("f3d:body_entity_suffixes")),
+            Some(&NativeOption::List(vec![NativeOption::Integer(
+                Dimension::Literal(7)
+            )]))
+        );
     }
+    let stated = base(&[u64::MAX], &[]).stated();
+    let FeatureOperation::Native { native_options, .. } = stated.operation else {
+        panic!("expected native base feature")
+    };
+    assert_eq!(
+        native_options.get(&cadmpeg_ir::codec_name!("f3d:body_entity_suffixes")),
+        Some(&NativeOption::List(vec![NativeOption::Text(
+            Dimension::Literal(
+                cadmpeg_core::text::NonBlankString::new(u64::MAX.to_string()).unwrap()
+            )
+        )]))
+    );
 }
 
 #[test]

@@ -11,7 +11,6 @@ use cadmpeg_ir::design::ops::sketch::SketchPlane;
 use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
 use cadmpeg_ir::design::parameter::{ParameterOwner, ParameterValue};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::extents::ExtrudeDirection as DecodedDirection;
 use cadmpeg_ir::scalar::Length;
 
 use super::super::sketch::{frame, sketch_id};
@@ -47,8 +46,9 @@ fn reverse(ir: &mut CadIr) {
     });
 }
 
-/// The decoded extrude's direction and one-sided blind length.
-fn travel(decoded: &CadIr) -> (DecodedDirection, f64) {
+/// The one-sided blind length of the decoded extrude, which travels against
+/// the profile normal.
+fn travel(decoded: &CadIr) -> f64 {
     let FeatureOperation::Extrude(extrude) = &decoded_extrude(decoded).definition.operation else {
         unreachable!()
     };
@@ -58,10 +58,7 @@ fn travel(decoded: &CadIr) -> (DecodedDirection, f64) {
             reversed: Some(Dimension::Literal(true))
         })
     ));
-    (
-        DecodedDirection::ReversedProfileNormal {},
-        super::decoded_depth(decoded),
-    )
+    super::decoded_depth(decoded)
 }
 
 /// The expression and length in mm of the decoded extrude's owned length
@@ -98,8 +95,7 @@ fn a_prism_against_its_sketch_normal_is_a_reversed_extrude() {
         "{:#?}",
         report.losses
     );
-    let (direction, length) = travel(&decoded);
-    assert_eq!(direction, DecodedDirection::ReversedProfileNormal {});
+    let length = travel(&decoded);
     assert!((length - SIDE).abs() <= TOLERANCE, "{length}");
     let (expression, along) = owned_length(&decoded);
     assert_eq!(expression, "-D1");
@@ -149,8 +145,7 @@ fn a_literal_depth_against_the_normal_is_a_negative_distance() {
         "{:#?}",
         report.losses
     );
-    let (direction, length) = travel(&decoded);
-    assert_eq!(direction, DecodedDirection::ReversedProfileNormal {});
+    let length = travel(&decoded);
     assert!((length - SIDE).abs() <= TOLERANCE, "{length}");
     let (expression, along) = owned_length(&decoded);
     assert_eq!(expression, "-10 mm");
@@ -251,8 +246,7 @@ fn a_slot_against_its_sketch_normal_is_a_reversed_extrude_with_the_residual_note
         "{:#?}",
         report.losses
     );
-    let (direction, length) = travel(&decoded);
-    assert_eq!(direction, DecodedDirection::ReversedProfileNormal {});
+    let length = travel(&decoded);
     assert!((length - SIDE).abs() <= TOLERANCE, "{length}");
     assert_eq!(owned_length(&decoded).0, "-D1");
     let residual = loss(&report, "export/record.residual-unavailable").join("\n");
@@ -297,8 +291,7 @@ fn a_square_with_a_hole_against_its_sketch_normal_is_a_reversed_extrude_with_the
         "{:#?}",
         report.losses
     );
-    let (direction, length) = travel(&decoded);
-    assert_eq!(direction, DecodedDirection::ReversedProfileNormal {});
+    let length = travel(&decoded);
     assert!((length - SIDE).abs() <= TOLERANCE, "{length}");
     let residual = loss(&report, "export/record.residual-unavailable").join("\n");
     assert!(

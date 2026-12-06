@@ -1070,10 +1070,8 @@ fn nx_sphere_projection_requires_one_complete_spherical_body() {
             Some((
                 body.clone(),
                 Sphere {
-                    center: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
-                        1., 2., 3.
-                    ))
-                    .expect("literal sphere center is finite"),
+                    center: cadmpeg_ir::units::FinitePoint3::new(Point3::new(1., 2., 3.))
+                        .expect("literal sphere center is finite"),
                     radius: cadmpeg_ir::scalar::PositiveLength::new(f64::EPSILON)
                         .expect("the sphere radius is positive")
                 }
@@ -1084,10 +1082,8 @@ fn nx_sphere_projection_requires_one_complete_spherical_body() {
             Some((
                 body.clone(),
                 Sphere {
-                    center: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
-                        1., 2., 3.
-                    ))
-                    .expect("literal sphere center is finite"),
+                    center: cadmpeg_ir::units::FinitePoint3::new(Point3::new(1., 2., 3.))
+                        .expect("literal sphere center is finite"),
                     radius: cadmpeg_ir::scalar::PositiveLength::new(f64::EPSILON)
                         .expect("the sphere radius is positive")
                 }

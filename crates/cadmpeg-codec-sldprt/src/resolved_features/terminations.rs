@@ -345,6 +345,9 @@ fn end_specs(
             let Some(name) = names_by_id.get(scalar.name.as_str()) else {
                 continue;
             };
+            let Some(scalar_value) = scalar.value else {
+                continue;
+            };
             let mut owners = Vec::new();
             for feature in histories.iter().flat_map(|history| &history.features) {
                 if !is_extrusion_end_spec_owner(feature) || feature.parameters.len() != 1 {
@@ -354,7 +357,7 @@ fn end_specs(
                     continue;
                 };
                 if crate::history::literals::parse_dimension_length_mm(value).is_some_and(|value| {
-                    (value.get() - scalar.value.get() * 1000.0).abs()
+                    (value.get() - scalar_value.get() * 1000.0).abs()
                         <= EPS_TERMINATIONS_ENRICH_HISTORY_EXTRUSION_TERMINATIONS_E9
                 }) {
                     owners.push(feature);
@@ -457,7 +460,9 @@ fn end_specs(
                                 == usize::try_from(scalar.offset).ok()
                         })
                         .min_by_key(|(scalar, _)| scalar.offset)
-                        .map(|(scalar, _)| scalar.value.get())
+                        .and_then(|(scalar, _)| {
+                            scalar.value.map(cadmpeg_ir::scalar::FiniteReal::get)
+                        })
                 };
                 let candidate = (|| -> Result<Option<Termination>, cadmpeg_core::CodecError> {
                     if compact_extrusion_blind_at(&lane.native_payload, offset) {
