@@ -40,6 +40,7 @@ use crate::options::{StepSchema, StepWriteOptions};
 use crate::writer::{refs, string, Emitter, Ref};
 
 mod closed_surfaces;
+mod drawing;
 mod edge_split;
 mod implicit_outer;
 mod instances;
@@ -818,7 +819,9 @@ impl<'a> Builder<'a> {
         self.emit_tessellations(context);
         self.emit_presentation(context);
         self.emit_appearance_visibility();
-        self.emit_pmi(context);
+        let drawings = drawing::Plan::of(self.ir, self.schema);
+        let placements = self.emit_pmi(context, &drawings);
+        self.emit_drawings(drawings, &placements, context);
         self.emit_layers();
         self.emit_layer_visibility();
     }
@@ -4600,7 +4603,7 @@ impl<'a> Builder<'a> {
                 uv.u,
                 uv.v,
             ))
-            .map(|point| point.map(cadmpeg_ir::features::geometry::FinitePoint3::get))
+            .map(|point| point.map(cadmpeg_ir::units::FinitePoint3::get))
         };
         let (Some(at_first), Some(at_second)) = (lift(first)?, lift(second)?) else {
             return Ok(None);
@@ -4669,6 +4672,9 @@ impl<'a> Builder<'a> {
                     ProceduralSurfaceDefinition::ParallelOffset(payload) => {
                         self.surface_chart(payload.support().as_str())
                     }
+                    ProceduralSurfaceDefinition::Offset(payload) => {
+                        self.surface_chart(payload.support().as_str())
+                    }
                     // The emitted trim maps its support ranges; its own local
                     // chart remains unchanged.
                     ProceduralSurfaceDefinition::Subset(_) => None,
@@ -4684,6 +4690,9 @@ impl<'a> Builder<'a> {
                 // written support.
                 let reversed_normal = match &definition {
                     ProceduralSurfaceDefinition::ParallelOffset(payload) => {
+                        self.surface_normal_reversed(payload.support().as_str())
+                    }
+                    ProceduralSurfaceDefinition::Offset(payload) => {
                         self.surface_normal_reversed(payload.support().as_str())
                     }
                     ProceduralSurfaceDefinition::Replica { source, .. } => {
@@ -4773,11 +4782,6 @@ impl<'a> Builder<'a> {
         solved: Option<&'a SolvedSurfaceGeometry>,
         definition: &ProceduralSurfaceDefinition,
     ) -> Option<Ref> {
-        let logical = |value: Option<bool>| match value {
-            Some(true) => ".T.",
-            Some(false) => ".F.",
-            None => ".U.",
-        };
         match definition {
             ProceduralSurfaceDefinition::LinearSweep(definition_payload) => {
                 let direction = definition_payload.direction();
@@ -4791,6 +4795,19 @@ impl<'a> Builder<'a> {
                     "SURFACE_OF_LINEAR_EXTRUSION",
                     &format!("'',{directrix},{vector}"),
                 ))
+            }
+            ProceduralSurfaceDefinition::Extrusion(payload)
+                if payload.parameter_interval().is_none()
+                    && payload.native_position().is_none()
+                    && payload.revision_form().is_none() =>
+            {
+                let sweep = cadmpeg_ir::geometry::surface_payloads::LinearSweepSurfaceConstruction::try_new(
+                    payload.directrix().clone(), payload.direction().get(),
+                ).ok()?;
+                self.emit_procedural_surface(
+                    solved,
+                    &ProceduralSurfaceDefinition::LinearSweep(sweep),
+                )
             }
             ProceduralSurfaceDefinition::AxisRevolution(definition_payload) => {
                 let directrix = self.emit_curve(definition_payload.directrix().as_str())?;
@@ -4808,42 +4825,33 @@ impl<'a> Builder<'a> {
                         .emit("SURFACE_OF_REVOLUTION", &format!("'',{directrix},{axis}")),
                 )
             }
-            ProceduralSurfaceDefinition::ParallelOffset(definition_payload) => {
-                let support = definition_payload.support();
-                let distance = definition_payload.distance();
-                let self_intersect = definition_payload.self_intersect();
-                {
-                    let support_id = support.as_str();
-                    let support = self.emit_surface(support_id)?;
-                    // The record offsets along the written support's normal.
-                    let distance = if self.surface_normal_reversed(support_id) {
-                        -distance.get()
-                    } else {
-                        distance.get()
-                    };
-                    Some(self.emitter.emit(
-                        "OFFSET_SURFACE",
-                        &format!(
-                            "'',{support},{},{}",
-                            Emitter::real(distance),
-                            logical(*self_intersect)
-                        ),
-                    ))
-                }
+            ProceduralSurfaceDefinition::ParallelOffset(payload) => self.emit_offset_surface(
+                payload.support().as_str(),
+                payload.distance().get(),
+                *payload.self_intersect(),
+            ),
+            ProceduralSurfaceDefinition::Offset(payload)
+                if payload.asm().is_none() && payload.linear_support_extension() != Some(true) =>
+            {
+                self.emit_offset_surface(payload.support().as_str(), payload.distance().get(), None)
             }
             ProceduralSurfaceDefinition::Subset(payload) => {
                 let support = payload.support();
                 let parameter_ranges = payload.parameter_ranges().map(
                     cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints,
                 );
-                let u_sense = payload.u_sense().as_ref()?;
-                let v_sense = payload.v_sense().as_ref()?;
+                let u_sense = payload
+                    .u_sense()
+                    .unwrap_or(parameter_ranges[0][1] >= parameter_ranges[0][0]);
+                let v_sense = payload
+                    .v_sense()
+                    .unwrap_or(parameter_ranges[1][1] >= parameter_ranges[1][0]);
                 let support = self.emit_surface(support.as_str())?;
                 let chart = self.surface_chart(payload.support().as_str());
                 Some(self.emit_rectangular_trim(
                     support,
                     parameter_ranges,
-                    [*u_sense, *v_sense],
+                    [u_sense, v_sense],
                     chart,
                 ))
             }
@@ -4880,6 +4888,30 @@ impl<'a> Builder<'a> {
             }
             _ => None,
         }
+    }
+
+    fn emit_offset_surface(
+        &mut self,
+        support_id: &str,
+        distance: f64,
+        self_intersect: Option<bool>,
+    ) -> Option<Ref> {
+        let support = self.emit_surface(support_id)?;
+        // STEP measures the distance along the written support normal.
+        let distance = if self.surface_normal_reversed(support_id) {
+            -distance
+        } else {
+            distance
+        };
+        let logical = match self_intersect {
+            Some(true) => ".T.",
+            Some(false) => ".F.",
+            None => ".U.",
+        };
+        Some(self.emitter.emit(
+            "OFFSET_SURFACE",
+            &format!("'',{support},{},{logical}", Emitter::real(distance)),
+        ))
     }
 
     fn emit_rectangular_trim(
@@ -5769,25 +5801,6 @@ impl<'a> Builder<'a> {
                 StepLossCode::ParametricDesignRecordsOmitted,
                 format!(
                     "{design_record_count} parametric/design record(s) were not represented in STEP: {details}"
-                ),
-            );
-        }
-        let presentation_arenas = [("drawing", self.ir.model.drawings.len())];
-        let presentation_record_count = presentation_arenas
-            .iter()
-            .map(|(_, count)| count)
-            .sum::<usize>();
-        if presentation_record_count > 0 {
-            let details = presentation_arenas
-                .iter()
-                .filter(|(_, count)| *count > 0)
-                .map(|(kind, count)| format!("{kind}={count}"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            self.loss(
-                StepLossCode::DrawingPresentationRecordsOmitted,
-                format!(
-                    "{presentation_record_count} drawing/presentation record(s) were not represented in STEP: {details}"
                 ),
             );
         }

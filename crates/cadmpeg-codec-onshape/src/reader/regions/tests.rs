@@ -179,7 +179,7 @@ fn frame_sketches() -> Vec<super::super::sketch::SolvedSketch> {
 
 fn stored_frame_sketches(clockwise: bool) -> Vec<super::super::sketch::SolvedSketch> {
     use super::super::sketch::{SketchFrame, SolvedEntity, SolvedSketch};
-    use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
     let corners = if clockwise {
         [[-4.0, -1.0], [-4.0, 1.0], [-2.0, 1.0], [-2.0, -1.0]]
     } else {
@@ -243,7 +243,7 @@ fn unrelated_semicircle_does_not_enclose_the_rectangle_hole_witness() {
 #[test]
 fn long_escaped_ids_exhaust_bytes_before_boundary_expansion() {
     let mut sketches = frame_sketches();
-    sketches[0].entities[0].id = cadmpeg_ir::sketches::SketchEntityId::mint(format!(
+    sketches[0].entities[0].id = cadmpeg_ir::design::ids::SketchEntityId::mint(format!(
         "synthetic:model:sketch-entity#{}",
         "quoted\"".repeat(512)
     ))
@@ -451,7 +451,7 @@ fn line_contact_far_past_an_endpoint_is_separate() {
 
 fn tangent_sketches(sketch: &str) -> Vec<super::super::sketch::SolvedSketch> {
     use super::super::sketch::{Relation, SketchFrame, SolvedRelation, SolvedSketch};
-    use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId, SketchId};
+    use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
     let entity = |id: &str| SketchEntityId::mint(id).unwrap();
     vec![SolvedSketch {
         id: SketchId::mint(sketch).unwrap(),
@@ -590,4 +590,47 @@ fn a_shifted_biquadratic_keeps_its_four_roots() {
         assert!((root - (expected - shift)).abs() < 1e-9, "{roots:?}");
     }
     assert_eq!(roots.len(), 4);
+}
+
+/// Residual bound of a normalized conic equation `|n|^2 - 1` at an
+/// intersection point; the carriers are exact closed forms.
+const EPS_CONIC_RESIDUAL: f64 = 1e-12;
+
+#[test]
+fn rotated_ellipse_carriers_have_all_four_closed_form_intersections() {
+    for scale in [1.0, 10.0, 1000.0] {
+        let ellipse = |angle: f64| {
+            edge(
+                "ellipse",
+                json!({"kind":"ellipse","center":{"u":0.0,"v":0.0},
+                "major_radius":3.0 * scale,"minor_radius":scale,"major_angle":angle}),
+            )
+        };
+        let a = ellipse(0.0);
+        let b = ellipse(0.4);
+        let points = intersections(&a, &b).unwrap();
+        assert_eq!(points.len(), 4, "{points:?}");
+        for point in points {
+            for conic in [a.conic().unwrap().unwrap(), b.conic().unwrap().unwrap()] {
+                let normalized = conic.normalize(point);
+                assert!((dot(normalized, normalized) - 1.0).abs() < EPS_CONIC_RESIDUAL);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_stored_tangent_claim_cannot_hide_a_normal_gap_behind_line_length() {
+    let circle = edge(
+        "circle",
+        json!({"kind":"circle","center":{"u":0.0,"v":0.0},"radius":1.0}),
+    );
+    let mut line = edge(
+        "line",
+        json!({"kind":"line","start":{"u":-1e12,"v":10.0},"end":{"u":1e12,"v":10.0}}),
+    );
+    line.tangent_peers.insert(circle.id.clone());
+    assert!(intersections(&line, &circle)
+        .unwrap_err()
+        .contains("contradicts"));
 }

@@ -62,6 +62,7 @@ fn emit_support(
     let source = StreamHandle::new(cadmpeg_ir::stream_name!("offset-fixture"));
     let mut sink = BrepSink {
         ctx: &ctx,
+        solves: None,
         out: &mut out,
     };
     let surface = ensure_surface_support(
@@ -108,6 +109,22 @@ fn point(ir: &cadmpeg_ir::CadIr, surface: &SurfaceId, u: f64, v: f64) -> cadmpeg
     )
     .unwrap()
     .get()
+}
+
+#[test]
+fn valid_zero_offsets_keep_the_support_parameterization() {
+    for distance in [0.0, -0.0] {
+        let mut plane = prefix(b'+');
+        plane.extend([F::V([0.0; 3]), F::V([0.0, 0.0, 1.0]), F::V([1.0, 0.0, 0.0])]);
+        let mut fields = offset(20, distance);
+        fields[7] = F::C(b'V');
+        let (ir, surface) = emit_support(&[(60, 3, fields), (50, 20, plane)], None);
+        assert_eq!(ir.geometry.procedural_surfaces.len(), 1);
+        assert_eq!(
+            point(&ir, &surface, 0.25, 0.75),
+            cadmpeg_ir::math::Point3::new(0.25, 0.75, 0.0)
+        );
+    }
 }
 
 #[test]
@@ -300,3 +317,5 @@ fn offset_support_alias_keeps_a_resolved_sweep_with_chart_boundaries() {
     face.loops = vec![(6, vec![7])];
     assert!(sweep_face_can_alias(&ctx, &face, &tables, &carriers, &HashSet::from([8])).unwrap());
 }
+
+mod zero_offset_tests;

@@ -1,52 +1,68 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
-use cadmpeg_ir::features::evaluation::FeatureInputTopology;
-use cadmpeg_ir::features::selections::EdgeSelection;
-use cadmpeg_ir::features::Feature;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+use crate::feature::node::Node;
+use crate::feature::operation::{
+    operands::{Bend, ChamferSize, EdgeRead, FilletSet, InputEdge},
+    Operation, Operations,
+};
+use cadmpeg_ir::scalar::PositiveLength;
 
 mod ambiguity;
 
-/// Join the edges of features whose records are built from their operations.
+#[derive(Clone)]
+pub(crate) struct Feature {
+    node: Node,
+    operation: Operation,
+}
+
+fn operations(features: &[Feature]) -> Operations {
+    features
+        .iter()
+        .map(|feature| (feature.node.record.clone(), feature.operation.clone()))
+        .collect()
+}
+
+/// Join native edge records and return the historical edge groups read.
 fn project(
     ctx: &DecodeContext<'_>,
     features: &mut [Feature],
     inventory: &crate::feature::FeatureInventory,
-) -> Result<Vec<FeatureInputTopology>, CodecError> {
-    let mut operations = crate::test_support::records::records(features);
-    crate::feature::tests::copies::join_inputs(features, &mut operations, |nodes, operations| {
-        super::project(ctx, nodes, operations, inventory)
-    })
+) -> Result<Vec<Vec<InputEdge>>, CodecError> {
+    let mut operations = operations(features);
+    let nodes = features
+        .iter()
+        .map(|feature| feature.node.clone())
+        .collect::<Vec<_>>();
+    super::project(ctx, &nodes, &mut operations, inventory)?;
+    let mut groups = Vec::new();
+    for feature in features {
+        feature.operation = operations.remove(&feature.node.record).expect("operation");
+        for edge in feature.operation.edges() {
+            if let EdgeRead::Historical { edges, .. } = edge {
+                groups.push(edges.clone());
+            }
+        }
+    }
+    Ok(groups)
 }
 
 fn native_losses(features: &[Feature]) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    super::native_losses(&crate::test_support::records::records(features))
+    super::native_losses(&operations(features))
 }
-
 fn ambiguous_owner_losses(
     inventory: &crate::feature::FeatureInventory,
     features: &[Feature],
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    super::ambiguous_owner_losses(inventory, &crate::test_support::records::records(features))
+    super::ambiguous_owner_losses(inventory, &operations(features))
 }
-
 fn generator_losses(
     inventory: &crate::feature::FeatureInventory,
     features: &[Feature],
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    super::generator_losses(inventory, &crate::test_support::records::records(features))
+    super::generator_losses(inventory, &operations(features))
 }
-
-fn selections(feature: &Feature) -> Vec<&EdgeSelection> {
-    match feature.evaluation.definition() {
-        FeatureDefinition::Operation(FeatureOperation::Fillet { groups }) => {
-            groups.iter().map(|g| &g.edges).collect()
-        }
-        FeatureDefinition::Operation(FeatureOperation::Chamfer { groups, .. }) => {
-            groups.iter().map(|g| &g.edges).collect()
-        }
-        _ => Vec::new(),
-    }
+fn selections(feature: &Feature) -> Vec<&EdgeRead> {
+    feature.operation.edges()
 }
 
 fn parse(payload: View<'_>, version: u8) -> Result<Option<StoredSelector>, CodecError> {
@@ -59,10 +75,6 @@ fn parse(payload: View<'_>, version: u8) -> Result<Option<StoredSelector>, Codec
     super::parse(&ctx, payload, version)
 }
 use cadmpeg_asm::sab::Token;
-use cadmpeg_ir::features::edge_treatments::{ChamferGroup, ChamferSpec, FilletGroup, RadiusSpec};
-use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::selections::NonEmptyMembers;
-use cadmpeg_ir::scalar::PositiveLength;
 
 fn selector_bytes(generators: &[u32], secondary: &[u32], version: u8) -> Vec<u8> {
     selector_bytes_with_form(generators, secondary, version, 5)
@@ -373,10 +385,7 @@ fn each_generator_form_joins_one_stored_edge_with_signed_geometry() {
                 .expect("project selected revision");
             assert_eq!(states.len(), 1);
             assert_eq!(
-                states[0].edge_geometry[0]
-                    .tangent
-                    .expect("signed tangent")
-                    .as_raw(),
+                states[0][0].sample.tangent.as_raw(),
                 &cadmpeg_ir::math::Vector3::new(-1.0, 0.0, 0.0)
             );
         }
@@ -489,7 +498,7 @@ fn mismatched_keys_owners_schemas_and_non_line_revisions_stay_native() {
 }
 
 pub(crate) fn fixture(
-    ctx: &DecodeContext<'_>,
+    _ctx: &DecodeContext<'_>,
     chamfer: bool,
 ) -> (crate::feature::FeatureInventory, Feature) {
     let (original_source, mut properties) = if chamfer {
@@ -528,47 +537,33 @@ pub(crate) fn fixture(
         &slots,
     );
     let label = crate::feature::fillet::tests::label(chamfer);
-    let mut feature = crate::feature::tests::copies::native_feature(
-        ctx,
-        &source.identity,
-        Some(&label),
-        source.id(),
-    )
-    .expect("feature");
+    let node = Node::feature(&source.identity, source.id(), 0, Some(&label)).expect("node");
     let native = properties[if chamfer { 0 } else { 3 }].id();
     let distance = PositiveLength::new(2.0).expect("distance");
     let operation = if chamfer {
-        FeatureOperation::Chamfer {
-            groups: NonEmptyMembers::one(ChamferGroup {
-                edges: EdgeSelection::Native(native),
-                spec: ChamferSpec::Distance { distance },
-            }),
-            flip_direction: true,
+        Operation::Chamfer {
+            edges: EdgeRead::Native(native),
+            size: ChamferSize::Distance(distance),
+            flip: true,
         }
     } else {
-        FeatureOperation::Fillet {
-            groups: NonEmptyMembers::one(FilletGroup {
-                edges: EdgeSelection::Native(native),
-                radius: RadiusSpec::Constant { radius: distance },
-                tangency_weight: None,
-            }),
+        Operation::Fillet {
+            sets: vec![FilletSet {
+                edges: EdgeRead::Native(native),
+                radius: distance,
+            }],
         }
     };
-    feature.evaluation =
-        FeatureEvaluation::from_definition(FeatureDefinition::Operation(operation));
+    let feature = Feature { node, operation };
     let item = properties[if chamfer { 1 } else { 6 }]
         .identity
         .record_ordinal;
     let sample = EdgeGeometry {
-        start: cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
-            0.0, 0.0, 0.0,
-        ))
-        .expect("point"),
-        end: cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
-            2.0, 0.0, 0.0,
-        ))
-        .expect("point"),
-        interior: cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        start: cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0))
+            .expect("point"),
+        end: cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(2.0, 0.0, 0.0))
+            .expect("point"),
+        interior: cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             1.0, 0.0, 0.0,
         ))
         .expect("point"),
@@ -592,6 +587,7 @@ pub(crate) fn fixture(
         SelectedEdge {
             owners: 1,
             generators: 1,
+            secondary: 0,
             owner: 1,
             item,
             geometry: sample,
@@ -661,7 +657,7 @@ fn historical_projection_is_atomic_and_pins_each_unresolved_selection_loss() {
             }
             if change == 0 {
                 assert!(
-                    matches!(selections(&feature)[0],EdgeSelection::Historical {edges,..} if edges.len()==1)
+                    matches!(selections(&feature)[0],EdgeRead::Historical {edges,..} if edges.len()==1)
                 );
             }
         }
@@ -920,53 +916,44 @@ fn selector_list_counts_are_bounded_before_allocation() {
     ));
 }
 
-fn attachment_features(ctx: &DecodeContext<'_>) -> [Feature; 3] {
-    use cadmpeg_ir::features::profiles::PlanarProfileRef;
-    use cadmpeg_ir::features::sheet_metal_forms::SheetMetalCornerEffect;
+fn attachment_features(_ctx: &DecodeContext<'_>) -> [Feature; 3] {
     let fixture = crate::test_support::sheet_metal::Fixture::new();
     let values = fixture.values();
-    let make = |source: &crate::feature::PmDcFeature, operation| {
-        let mut feature =
-            crate::feature::tests::copies::native_feature(ctx, &source.identity, None, source.id())
-                .expect("feature");
-        feature.evaluation =
-            FeatureEvaluation::from_definition(FeatureDefinition::Operation(operation));
-        feature
+    let make = |source: &crate::feature::PmDcFeature, operation| Feature {
+        node: Node::feature(&source.identity, source.id(), 0, None).expect("node"),
+        operation,
     };
-    let attachment = |source: &crate::feature::PmDcFeature| {
-        EdgeSelection::historical(
-            state_id(source).expect("state"),
-            vec![edge_id("fixture", 9).expect("edge")],
-            "inventor:pmdc:feature-property#fixture-10".to_owned(),
-        )
-        .expect("attachment")
+    let attachment = || EdgeRead::Historical {
+        edges: vec![InputEdge {
+            id: edge_id("fixture", 9).expect("edge"),
+            selector: 9,
+            sample: crate::test_support::records::sample(),
+        }],
+        native: "inventor:pmdc:feature-property#fixture-10".to_owned(),
     };
     let plate = make(
         &fixture.plate,
-        FeatureOperation::SheetMetalAttachedPlate {
-            profile: PlanarProfileRef::Sketch(
-                cadmpeg_ir::sketches::SketchId::mint("test:design:sketch#plate").expect("sketch"),
-            ),
+        Operation::AttachedPlate {
+            profile: crate::feature::maps::ProfileRead::Native("plate".into()),
             thickness: values.thickness,
-            side: values.side.arena(),
-            attachment: attachment(&fixture.plate),
+            side: values.side,
+            attachment: attachment(),
         },
     );
     let bend = make(
         &fixture.bend,
-        FeatureOperation::SheetMetalBend {
-            plate: plate.id.clone(),
-            attachment: attachment(&fixture.bend),
+        Operation::Bend(Box::new(Bend {
+            plate: plate.node.id.clone(),
+            attachment: attachment(),
             inside_radius: values.inside_radius,
-            relief: values.relief.arena(),
-            transition: crate::feature::operation::operands::transition_arena(values.transition),
-        },
+            relief: values.relief,
+            transition: values.transition,
+        })),
     );
     let corner = make(
         &crate::test_support::sheet_metal::feature(102, &[]),
-        FeatureOperation::SheetMetalCorner {
-            bend: bend.id.clone(),
-            effect: SheetMetalCornerEffect::Unchanged,
+        Operation::Corner {
+            bend: bend.node.id.clone(),
         },
     );
     [plate, bend, corner]
@@ -1050,6 +1037,7 @@ fn every_member_of_a_historical_group_must_join_a_distinct_revision() {
             let second = SelectedEdge {
                 owners: if change == 2 { 2 } else { 1 },
                 generators: 1,
+                secondary: 0,
                 owner: if change == 2 { 1 } else { 2 },
                 item: first.item,
                 geometry: first.geometry.clone(),
@@ -1076,9 +1064,9 @@ fn every_member_of_a_historical_group_must_join_a_distinct_revision() {
                 project(&ctx, std::slice::from_mut(&mut feature), &inventory).expect("projection");
             assert_eq!(states.len(), usize::from(change == 0));
             if change == 0 {
-                assert_eq!(states[0].edges.len(), 2);
+                assert_eq!(states[0].len(), 2);
                 assert!(
-                    matches!(selections(&feature)[0],EdgeSelection::Historical {edges,..} if edges.len()==2)
+                    matches!(selections(&feature)[0],EdgeRead::Historical {edges,..} if edges.len()==2)
                 );
             } else {
                 assert_eq!(native_losses(std::slice::from_ref(&feature)).len(), 1);
@@ -1129,5 +1117,55 @@ fn historical_projection_checks_the_fillet_class_control_tuple() {
         let states = project(&ctx, std::slice::from_mut(&mut feature), &inventory)
             .expect("historical projection");
         assert_eq!(states.len(), 1);
+    }
+}
+
+#[test]
+fn secondary_names_charge_an_assumption_only_for_selected_operands() {
+    let ctx = crate::native::test_ctx();
+    for chamfer in [false, true] {
+        for secondary in [0, 1, 2] {
+            let (mut inventory, mut feature) = fixture(&ctx, chamfer);
+            let token = inventory.features[0]
+                .identity
+                .segment_token
+                .as_str()
+                .to_owned();
+            inventory
+                .edge_inputs
+                .historical
+                .get_mut(&(token, 9))
+                .expect("revision")
+                .secondary = secondary;
+            assert!(super::secondary_losses(
+                &inventory,
+                &operations(std::slice::from_ref(&feature))
+            )
+            .is_empty());
+            project(&ctx, std::slice::from_mut(&mut feature), &inventory).expect("projection");
+            let losses =
+                super::secondary_losses(&inventory, &operations(std::slice::from_ref(&feature)));
+            assert_eq!(losses.len(), usize::from(secondary > 0));
+            if let Some(loss) = losses.first() {
+                assert_eq!(
+                    loss.code.local_code(),
+                    "feature.edge-selector-secondary-assumed"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn secondary_names_survive_the_matching_pair_join() {
+    let ctx = crate::native::test_ctx();
+    for schema in [38, 40, 42, 43, 44] {
+        let bytes = selector_bytes(&[31, 37], &[3, 5], 29);
+        let selector = parse(View::over_retained(&bytes), 29)
+            .expect("framed")
+            .expect("selector");
+        let edges = selected(&ctx, &records(schema, &[31, 37]), &[selector], schema).expect("join");
+        assert_eq!(edges[&9].secondary, 2);
+        assert_eq!(edges[&9].item, 7);
     }
 }

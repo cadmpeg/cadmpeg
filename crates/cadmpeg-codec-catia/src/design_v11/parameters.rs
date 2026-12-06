@@ -16,10 +16,11 @@ use cadmpeg_ir::design::edit::{evaluate, Value as Evaluated};
 use cadmpeg_ir::design::expr::{
     self, Expression, ExpressionDialect, ExpressionToken, Neutral, Node, UnaryOp,
 };
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
-use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
 use cadmpeg_ir::CadIr;
@@ -85,7 +86,7 @@ pub(super) fn project(
             comment: None,
             native_options: BTreeMap::default(),
             source_settings: BTreeMap::default(),
-            native_ref: parameter.native_ref.clone(),
+            native_ref: parameter.native_ref.clone().and_then(native_record_id),
         });
     }
     if !dropped.is_empty() {
@@ -478,21 +479,18 @@ fn agrees(
         }
         Some(match (kind, stored) {
             (ValueKind::Quantity(quantity), Some(ParameterValue::Number(value))) => {
-                Evaluated::Number {
-                    value: value.get(),
-                    quantity,
-                }
+                Evaluated::Number { value, quantity }
             }
             (ValueKind::Quantity(quantity), _) => Evaluated::Number {
-                value: 1.0,
+                value: FiniteReal::new(1.0)?,
                 quantity,
             },
             (ValueKind::Integer, Some(ParameterValue::Integer(value))) => Evaluated::Number {
-                value: f64::from(i32::try_from(value).ok()?),
+                value: FiniteReal::new(f64::from(i32::try_from(value).ok()?))?,
                 quantity: Quantity::REAL,
             },
             (ValueKind::Integer, _) => Evaluated::Number {
-                value: 1.0,
+                value: FiniteReal::new(1.0)?,
                 quantity: Quantity::REAL,
             },
             _ => return None,
@@ -516,7 +514,8 @@ fn agrees(
     }
     match value(parameter.value.as_ref(), kind) {
         Some(ParameterValue::Number(stored)) if complete => {
-            (result - stored.get()).abs() <= STORED_VALUE_AGREEMENT * stored.get().abs().max(1.0)
+            (result.get() - stored.get()).abs()
+                <= STORED_VALUE_AGREEMENT * stored.get().abs().max(1.0)
         }
         _ => true,
     }

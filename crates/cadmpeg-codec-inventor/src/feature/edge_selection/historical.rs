@@ -8,7 +8,7 @@ use cadmpeg_core::{
     decode::{unique_index, DecodeContext, View},
     CodecError,
 };
-use cadmpeg_ir::ids::{FeatureInputTopologyId, HistoricalEdgeId};
+use cadmpeg_ir::ids::HistoricalEdgeId;
 
 use super::{geometry::EdgeGeometry, PmDcFeaturePropertyKind};
 use crate::feature::node::Node;
@@ -135,6 +135,7 @@ pub(in crate::feature) struct SelectedEdge {
     pub(in crate::feature) owners: usize,
     /// Length of the generator array of the selector.
     pub(in crate::feature) generators: usize,
+    pub(in crate::feature) secondary: usize,
     pub(in crate::feature) item: u32,
     pub(in crate::feature) geometry: EdgeGeometry,
     /// Entity indexes of the two faces that use the owner, when the edge has
@@ -143,7 +144,7 @@ pub(in crate::feature) struct SelectedEdge {
 }
 
 pub(crate) const fn supported_schema(schema: u32) -> bool {
-    matches!(schema, 38 | 40 | 42 | 43 | 44)
+    matches!(schema, 38 | 40 | 41 | 42 | 43 | 44)
 }
 
 pub(in crate::feature) fn selected(
@@ -219,6 +220,7 @@ pub(in crate::feature) fn selected(
                 owner,
                 owners: owners.len(),
                 generators: selector.generators.len(),
+                secondary: selector.secondary.len(),
                 item,
                 geometry,
                 faces: if owners.len() == 1 {
@@ -256,15 +258,6 @@ fn controls<'a>(
             crate::feature::chamfer::explicit_selection_controls(source, property)
         }
     }
-}
-
-pub(in crate::feature) fn state_id(
-    source: &crate::feature::PmDcFeature,
-) -> Result<FeatureInputTopologyId, CodecError> {
-    Ok(FeatureInputTopologyId::compose(
-        &cadmpeg_ir::identity_namespace!("inventor", "design", "feature-input"),
-        source.identity.key()?,
-    ))
 }
 
 pub(in crate::feature) fn edge_id(
@@ -399,7 +392,6 @@ pub(crate) fn project(
         }) {
             continue;
         }
-        let state = state_id(source)?;
         let mut owners = HashSet::new();
         let mut revision_sources = HashMap::new();
         for operand in operation.edges_mut() {
@@ -451,7 +443,6 @@ pub(crate) fn project(
                 });
             }
             *operand = EdgeRead::Historical {
-                state: state.clone(),
                 edges,
                 native: std::mem::take(native),
             };
@@ -459,7 +450,6 @@ pub(crate) fn project(
         if owners.is_empty() {
             continue;
         }
-        operation.definition()?;
         ctx.charge_entities(
             1 + cadmpeg_core::decode::u64_from_index(owners.len()),
             "project Inventor historical treatment edges",
@@ -529,6 +519,34 @@ pub(super) fn generator_losses(
         Vec::new()
     } else {
         vec![crate::loss::InventorLossCode::FeatureEdgeSelectorGeneratorsAssumed.note(format!("{count} feature(s) select an input edge through a selector with three or four generators; the selection assumes that the extra generators do not change the matched edge."))]
+    }
+}
+
+pub(super) fn secondary_losses(
+    inventory: &crate::feature::FeatureInventory,
+    operations: &Operations,
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    let secondary = inventory
+        .edge_inputs
+        .historical
+        .iter()
+        .filter(|(_, edge)| edge.secondary > 0)
+        .filter_map(|((token, source), _)| edge_id(token, *source).ok())
+        .collect::<HashSet<_>>();
+    let count = operations
+        .values()
+        .filter(|operation| {
+            operation
+                .edges()
+                .into_iter()
+                .flat_map(EdgeRead::input_edges)
+                .any(|edge| secondary.contains(&edge.id))
+        })
+        .count();
+    if count == 0 {
+        Vec::new()
+    } else {
+        vec![crate::loss::InventorLossCode::FeatureEdgeSelectorSecondaryAssumed.note(format!("{count} feature(s) select an input edge through a selector with secondary names; the selection assumes that these names do not change the source-index and key join to the matched edge."))]
     }
 }
 

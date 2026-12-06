@@ -351,6 +351,8 @@ pub(crate) struct BevelSet<'a> {
     pub(crate) bevel: Bevel<'a>,
     pub(crate) chain: Option<bool>,
     pub(crate) reversed: Option<bool>,
+    /// Whether one size is the size of an edge group and of face groups.
+    pub(crate) shared: bool,
 }
 
 impl<'a> BevelSet<'a> {
@@ -360,6 +362,7 @@ impl<'a> BevelSet<'a> {
             bevel,
             chain: None,
             reversed: None,
+            shared: false,
         }
     }
 }
@@ -430,18 +433,21 @@ fn listed<'a>(stored: &[DesignChamferSet], groups: &[&'a Group]) -> Vec<BevelSet
             bevel,
             chain: equal.then_some(set.tangent_chain),
             reversed: Some(set.distance_reversed),
+            shared: false,
         };
+        let faces = groups.iter().filter(|group| {
+            stored.len() == 1
+                && group.role() == DesignOperandRole::ROLE_0X10
+                && group.record_index != set.group_record_index
+        });
+        let first = sets.len();
         sets.push(named);
-        if let [_] = stored {
-            for group in groups.iter().filter(|group| {
-                group.role() == DesignOperandRole::ROLE_0X10
-                    && group.record_index != set.group_record_index
-            }) {
-                sets.push(BevelSet {
-                    group: Some(group),
-                    ..named
-                });
-            }
+        sets.extend(faces.map(|group| BevelSet {
+            group: Some(group),
+            ..named
+        }));
+        if sets.len() - first > 1 {
+            sets[first..].iter_mut().for_each(|set| set.shared = true);
         }
     }
     for group in groups.iter().filter(|group| {
@@ -478,7 +484,10 @@ fn paired<'a>(bevels: &[Bevel<'a>], groups: &[&'a Group]) -> Vec<BevelSet<'a>> {
             None if matched => bevels[index],
             None => Bevel::Unread,
         };
-        sets.push(BevelSet::new(Some(group), bevel));
+        sets.push(BevelSet {
+            shared: shared.is_some() && groups.len() > 1,
+            ..BevelSet::new(Some(group), bevel)
+        });
     }
     sets
 }

@@ -4,6 +4,8 @@
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::ScalarDimension;
 use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::ids::ParameterId;
+use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::sketch::{
     AngleOperands, DistanceAxis, Operand, Planar, RadialMeasure, SketchRelation, SketchSpace,
@@ -11,9 +13,7 @@ use cadmpeg_ir::design::ops::sketch::{
 use cadmpeg_ir::design::options::{BlankText, NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked, Selection};
 use cadmpeg_ir::design::units::Quantity;
-use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
-use cadmpeg_ir::sketches::SketchEntityId;
 
 use super::points::{named, Named, Points};
 use crate::design::sketches::{

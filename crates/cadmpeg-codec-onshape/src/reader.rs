@@ -3,7 +3,6 @@
 
 use crate::archive;
 use cadmpeg_core::serde_erase::json;
-mod arenas;
 mod assembly;
 mod derived;
 mod design;
@@ -11,6 +10,7 @@ pub(super) mod expression;
 mod features;
 mod history;
 mod intersection;
+mod operation;
 mod parameter;
 mod parameter_usage;
 mod planes;
@@ -23,7 +23,7 @@ mod sweep;
 mod thin;
 pub(super) mod topology;
 
-use cadmpeg_core::json;
+use operation::Operation;
 use serde_json::Value;
 
 use crate::error::Error;
@@ -95,17 +95,6 @@ pub(super) fn id(kind: &str, native: &str) -> String {
         "onshape:model:{kind}#{}",
         cadmpeg_ir::ids::IdentityKey::encode_key_text(native)
     )
-}
-
-fn definition(kind: &str, value: Value) -> Value {
-    let operation = serde_json::Map::from_iter([
-        ("kind".into(), Value::String(kind.into())),
-        ("value".into(), value),
-    ]);
-    Value::Object(serde_json::Map::from_iter([
-        ("kind".into(), Value::String("operation".into())),
-        ("value".into(), Value::Object(operation)),
-    ]))
 }
 
 fn mapping_loss_code(
@@ -461,7 +450,8 @@ pub(super) fn read(
     bundle.admit_topology(ctx, report)?;
     let manifest = bundle.json("manifest.json")?;
     let elements = rows(manifest, "elements").map_err(Error::Decode)?;
-    let mut model = if studio_root(manifest, elements)?.is_some() {
+    let studio = studio_root(manifest, elements)?;
+    let mut model = if studio.is_some() {
         let mut session = Session {
             ctx,
             bundle: &bundle,
@@ -477,6 +467,23 @@ pub(super) fn read(
         .notes
         .extend(bundle.retain_assets(ctx, &mut model.ir)?);
     report.commit_parts(ctx, &mut model.ir, &mut model.source_fidelity)?;
+    let element = studio.or_else(|| assembly::root_element(manifest, elements));
+    let document = root_document(manifest, element);
+    if let Some(root) = model.ir.state_root_definition(
+        ctx,
+        cadmpeg_ir::ids::ProductDefinitionId::compose(
+            &cadmpeg_ir::identity_namespace!("onshape", "model", "product"),
+            cadmpeg_ir::identity_key!("root"),
+        ),
+        document.clone(),
+    )? {
+        if let cadmpeg_ir::products::Storage::File {
+            document: stated, ..
+        } = &mut root.storage
+        {
+            *stated = document;
+        }
+    }
     Ok(model)
 }
 
@@ -489,6 +496,28 @@ struct Session<'s, 'a> {
     /// The read of each referenced studio by its member folder. A studio that several
     /// derived features name is read once.
     studios: std::collections::BTreeMap<String, Result<std::rc::Rc<Model>, String>>,
+}
+
+/// The identities the bundle records about its own document: its id, the
+/// version it captures (its microversion where it captures a workspace), and
+/// the root element.
+fn root_document(
+    manifest: &Value,
+    element: Option<&str>,
+) -> cadmpeg_ir::products::ExternalDocument {
+    use cadmpeg_core::text::NonBlankString;
+    let field = |pointer: &str| manifest.pointer(pointer).and_then(Value::as_str);
+    let version = if field("/document/workspace_or_version") == Some("v") {
+        field("/document/wvid")
+    } else {
+        field("/document/microversion")
+    };
+    cadmpeg_ir::products::ExternalDocument {
+        document_id: field("/document/id").and_then(NonBlankString::new),
+        version: version.and_then(NonBlankString::new),
+        object: element.and_then(NonBlankString::new),
+        ..Default::default()
+    }
 }
 
 /// The Part Studio element a manifest selects, or `None` when the manifest does not
@@ -727,7 +756,6 @@ fn studio_in(
     let mut sources = design::Sources::default();
     let mut seen = std::collections::BTreeMap::<&str, &Value>::new();
     let mut history = history::History::default();
-    let mut copies = arenas::Copies::default();
     let mut assumed_sides = std::collections::BTreeSet::new();
     for (ordinal, feature) in features.iter().enumerate() {
         let mut thin_design = None;
@@ -806,18 +834,18 @@ fn studio_in(
         let mut result = None;
         let mut plane = None;
         let mut reference = None;
-        let mut dependencies = Vec::new();
+        let mut dependencies = std::collections::BTreeMap::new();
         let mapped = if let Err(reason) = &suppressed {
             Err(reason.clone().into())
         } else if suppressed == Ok(true) && derived::is_derived(feature) {
             derived::reference(feature)
-                .map(|_| definition("stored_geometry", json!({})))
+                .map(|_| Operation::StoredGeometry)
                 .map_err(refusal::Refusal::from)
         } else if derived::is_derived(feature) {
             match derived::map(session, feature, ordinal, &inputs, folder, depth, report) {
                 Ok(captured) => {
                     reference = Some(captured);
-                    Ok(definition("stored_geometry", json!({})))
+                    Ok(Operation::StoredGeometry)
                 }
                 Err(derived::Failure::Fatal(error)) => return Err(error),
                 Err(derived::Failure::Local(reason)) => Err(reason.into()),
@@ -836,11 +864,10 @@ fn studio_in(
                 report,
                 &usage,
             )
-            .and_then(|definition| {
-                json::from_value::<cadmpeg_ir::features::FeatureDefinition>(definition.clone())
-                    .map_err(|e| format!("the resolved construction is not supported yet ({e})"))?;
-                dependencies =
-                    features::dependencies(feature, &definition, ordinal, &inputs, &history)?;
+            .and_then(|operation| {
+                dependencies = features::validate_dependencies(
+                    feature, &operation, ordinal, &inputs, &history,
+                )?;
                 if features::value(feature, "bodyType") == Some("THIN")
                     && feature.get("featureType").and_then(Value::as_str) == Some("extrude")
                 {
@@ -854,18 +881,15 @@ fn studio_in(
                         );
                     }
                     thin_design = Some(Box::new(thin));
-                    return Ok(self::definition(
-                        "native",
-                        json!({"kind":"Onshape thin extrusion", "parameters":{}}),
-                    ));
+                    return Ok(Operation::Native);
                 }
-                Ok(definition)
+                Ok(operation)
             })
         };
         if mapped.is_ok() {
             plane = staged.commit(&mut history, &inputs);
         }
-        let mut read = match (&mapped, thin_design.take()) {
+        let read = match (&mapped, thin_design.take()) {
             (Err(_), _) => design::Read::Refused,
             (Ok(_), Some(thin)) => design::Read::Thin(thin),
             (Ok(_), None) => match (plane, feature.get("featureType").and_then(Value::as_str)) {
@@ -874,8 +898,8 @@ fn studio_in(
                 (None, _) => design::Read::Stated,
             },
         };
-        let mut definition = match mapped {
-            Ok(definition) => definition,
+        match mapped {
+            Ok(_) => {}
             Err(refusal::Refusal { reason, cause }) => {
                 let mut tail = report.notes.split_off(note_start);
                 tail.retain(|note| !OnshapeLossCode::SketchPlaneAssumed.matches(note));
@@ -893,12 +917,8 @@ fn studio_in(
                         .pop()
                         .map(|note| design::Legacy { note, cause });
                 }
-                definition(
-                    "native",
-                    json!({"kind": format!("Onshape {}: {reason}", feature.get("featureType").and_then(Value::as_str).unwrap_or("feature")), "parameters": {}}),
-                )
             }
-        };
+        }
         if matches!(read, design::Read::Refused) && suppressed != Ok(true) {
             if bindings.is_empty()
                 && feature.get("featureType").and_then(Value::as_str) == Some("assignVariable")
@@ -917,6 +937,7 @@ fn studio_in(
         let mut source =
             design::Source::read(feature_id.clone(), name, feature, ordinal, usage, &history);
         source.legacy = legacy;
+        source.dependencies = dependencies;
         if suppressed.is_ok() && !features::is_custom(feature) {
             if let Err(reason) = source.prepare_quantities(&history) {
                 report.push_coded(name, OnshapeLossCode::RecordMalformed, reason);
@@ -935,112 +956,35 @@ fn studio_in(
                 report.push_coded(name, OnshapeLossCode::RecordMalformed, reason);
             }
         }
-        let mut source_properties = features::source_properties(feature, &definition)
-            .unwrap_or_else(|reason| {
-                report.push_coded(
-                    name,
-                    OnshapeLossCode::RecordMalformed,
-                    format!("{reason}; source properties are not retained"),
-                );
-                json!({})
-            });
-        if definition.pointer("/value/kind").and_then(Value::as_str) == Some("extrude")
-            && definition
-                .pointer("/value/value/extent/kind")
-                .and_then(Value::as_str)
-                == Some("symmetric")
-        {
-            if let Some(properties) = source_properties.as_object_mut() {
-                properties.insert("symmetric_distance_parameter".into(), json!("total"));
-            }
+        if let Some(bodies) = reference {
+            result = Some(bodies);
         }
-        let captured = (|| -> Mapping<_> {
-            let properties = source_properties
-                .as_object_mut()
-                .ok_or("the feature source properties are not supported yet")?;
-            if let Some(reference) = reference {
-                properties.insert("design_reference".into(), json!(reference.payload));
-                result = Some(reference.bodies);
-            }
-            // Historical bodies can be consumed by a later Boolean and absent from final STEP.
-            // Keep their proven rollback identities and names apart from the final geometry.
-            if has_derived
-                && creators.contains(&ordinal)
-                && matches!(read, design::Read::Stated)
-                && matches!(
-                    feature.get("featureType").and_then(Value::as_str),
-                    Some("extrude" | "revolve")
-                )
-            {
-                if let (Ok(before), Ok(after)) = (inputs.parts(ordinal), inputs.parts(ordinal + 1))
-                {
-                    let made: Vec<_> = after
-                        .iter()
-                        .filter(|(key, _)| !before.contains_key(*key))
-                        .collect();
-                    if let [(native, Some(name))] = made.as_slice() {
-                        result = Some(vec![id("body", native)]);
-                        properties.insert(
-                            "historical_bodies".into(),
-                            json!(serde_json::to_string(
-                                &json!([{"id": id("body", native), "name": name}])
-                            )
-                            .map_err(|error| error.to_string())?),
-                        );
+        // Historical bodies can be consumed by a later Boolean and absent from final STEP.
+        // Keep their proven rollback identities; names without a current body are lost.
+        if has_derived
+            && creators.contains(&ordinal)
+            && matches!(read, design::Read::Stated)
+            && matches!(
+                feature.get("featureType").and_then(Value::as_str),
+                Some("extrude" | "revolve")
+            )
+        {
+            if let (Ok(before), Ok(after)) = (inputs.parts(ordinal), inputs.parts(ordinal + 1)) {
+                let made: Vec<_> = after
+                    .iter()
+                    .filter(|(key, _)| !before.contains_key(*key))
+                    .collect();
+                if let [(native, Some(part_name))] = made.as_slice() {
+                    let body = id("body", native);
+                    if single_body.is_none()
+                        && !part_bodies.contains_key(&ordinal)
+                        && !inputs
+                            .parts(features.len())
+                            .is_ok_and(|final_parts| final_parts.contains_key(*native))
+                    {
+                        report.push_coded(name, OnshapeLossCode::HistoricalPartName, format!("intermediate body {body} has name {part_name:?}, but no current body is matched to it"));
                     }
-                }
-            }
-            result
-                .as_deref()
-                .map(|bodies| arenas::result(native, bodies))
-                .transpose()
-        })();
-        let result_copy = captured.unwrap_or_else(|reason| {
-            dependencies.clear();
-            plane = None;
-            result = None;
-            read = design::Read::Refused;
-            source_properties = json!({});
-            definition = self::definition(
-                "native",
-                json!({"kind": format!("Onshape feature: {reason}"), "parameters": {}}),
-            );
-            loss(
-                report,
-                name,
-                &reason,
-                model.source_step.is_some(),
-                OnshapeLossCode::HistoryNotSupported,
-            );
-            None
-        });
-        if has_derived {
-            // Generated body references require direct producer dependencies, even
-            // when the timeline's preceding feature already depends on that producer.
-            for role in feature
-                .get("parameters")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(|parameter| {
-                    match parameter.get("parameterId").and_then(Value::as_str) {
-                        Some("targets") => Some("target"),
-                        Some("tools") => Some("tools"),
-                        _ => None,
-                    }
-                })
-            {
-                if let Some(bodies) = definition
-                    .pointer(&format!("/value/value/operands/{role}/value/bodies"))
-                    .and_then(Value::as_array)
-                {
-                    for body in bodies {
-                        if let Some(producer) = body.get("feature").and_then(Value::as_str) {
-                            if !dependencies.iter().any(|id| id == producer) {
-                                dependencies.push(producer.to_owned());
-                            }
-                        }
-                    }
+                    result = Some(vec![body.clone()]);
                 }
             }
         }
@@ -1057,53 +1001,20 @@ fn studio_in(
             })
             .cloned()
             .collect();
-        let outputs = match read {
-            design::Read::Stated | design::Read::Thin(_) => source.outputs.as_slice(),
-            _ => &[],
-        };
-        let mut row = json!({"id": feature_id, "ordinal": ordinal, "name": name, "dependencies": dependencies, "source_properties": source_properties, "source_content": [], "outputs": outputs, "definition": definition});
         // A source with neither key does not state suppression (§5.10).
         if let (Ok(suppressed), true) = (suppressed, suppression_stated(feature)) {
-            row["suppressed"] = json!(suppressed);
             source.suppressed = Some(suppressed);
         }
-        match arenas::copy(row) {
-            Err(reason) => {
-                let mut tail = report.notes.split_off(note_start);
-                tail.retain(|note| {
-                    !OnshapeLossCode::SketchPlaneAssumed.matches(note)
-                        && !OnshapeLossCode::ThinNotSupported.matches(note)
-                });
-                report.notes.extend(tail);
-                report.give_up_as(
-                    &format!("{history_path}#/features/{ordinal}"),
-                    name,
-                    (Cause::Undecoded, OnshapeLossCode::HistoryNotSupported),
-                    format!("{reason}; omitted the feature"),
-                );
-            }
-            Ok(copy) => {
-                copies.features.push(copy);
-                copies.results.extend(result_copy);
-                history
-                    .results
-                    .extend(result.map(|bodies| history::ResultBodies {
-                        feature: feature_id.clone(),
-                        bodies,
-                    }));
-                history.features.insert(feature_id, plane);
-                source.read = read;
-                sources.features.push(source);
-            }
-        }
+        history
+            .results
+            .extend(result.map(|bodies| history::ResultBodies {
+                feature: feature_id.clone(),
+                bodies,
+            }));
+        history.features.insert(feature_id, plane);
+        source.read = read;
+        sources.features.push(source);
     }
-    arenas::fill(
-        copies,
-        &history,
-        &inputs.sketches.borrow(),
-        &mut model.ir.model,
-    )
-    .map_err(Error::Decode)?;
     project_design(
         ctx,
         &mut model.ir,
@@ -1159,17 +1070,12 @@ fn project_design(
         } else {
             Some("the design layer is not stated")
         };
-        match reason {
-            Some(reason) => report.push_coded(
+        if let Some(reason) = reason {
+            report.push_coded(
                 &source.name,
                 OnshapeLossCode::ThinNotSupported,
-                format!("{reason}; thin construction retains its native model operation"),
-            ),
-            None => report.push_coded(
-                &source.name,
-                OnshapeLossCode::ThinModelNotSupported,
-                "model construction retains the native thin operation; design construction carries the proved wall operands",
-            ),
+                format!("{reason}; thin construction is not fully stated in design"),
+            );
         }
     }
     Ok(())
@@ -1288,9 +1194,6 @@ fn annotate(
     use cadmpeg_ir::Exactness;
     let mut annotations =
         AnnotationBuilder::resume(std::mem::take(&mut model.source_fidelity.annotations));
-    for state in &history.states {
-        annotations.exactness(&state.id, Exactness::Derived);
-    }
     for entity in &model.ir.design.sketch_entities {
         if !matches!(
             entity.definition,

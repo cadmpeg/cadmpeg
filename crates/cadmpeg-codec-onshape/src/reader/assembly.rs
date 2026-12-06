@@ -41,6 +41,21 @@ fn split_rows<'v>(row: &'v Value, field: &str) -> Rows<'v> {
 const MATE_NOTES_PER_LEVEL: usize = 16;
 const MATE_NOTE_LIMIT: usize = 256;
 
+/// The root element of an assembly bundle: `root_element`, or the first
+/// assembly element where the manifest names none.
+pub(super) fn root_element<'v>(manifest: &'v Value, elements: &'v [Value]) -> Option<&'v str> {
+    match manifest.get("root_element") {
+        None | Some(Value::Null) => elements
+            .iter()
+            .find(|element| element.get("type").and_then(Value::as_str) == Some("ASSEMBLY"))
+            .and_then(|element| element.get("id"))
+            .and_then(Value::as_str),
+        Some(Value::String(eid)) => Some(eid.as_str()),
+        Some(Value::Object(root)) => root.get("id").and_then(Value::as_str),
+        Some(_) => None,
+    }
+}
+
 pub(super) fn read<'a>(
     ctx: &DecodeContext<'a>,
     root: View<'a>,
@@ -60,16 +75,7 @@ pub(super) fn read<'a>(
             declared.entry(eid).or_insert(position);
         }
     }
-    let root_id = match manifest.get("root_element") {
-        None | Some(Value::Null) => elements
-            .iter()
-            .find(|element| element.get("type").and_then(Value::as_str) == Some("ASSEMBLY"))
-            .and_then(|element| element.get("id"))
-            .and_then(Value::as_str),
-        Some(Value::String(eid)) => Some(eid.as_str()),
-        Some(Value::Object(root)) => root.get("id").and_then(Value::as_str),
-        Some(_) => None,
-    };
+    let root_id = root_element(manifest, elements);
     let mut session = Session {
         ctx,
         bundle,
@@ -386,7 +392,9 @@ pub(super) fn read<'a>(
             "Onshape assembly",
             &mut model.ir,
             &mut report.notes,
-            |ir, _| crate::reader::design::assembly::project(ctx, ir, &root, &mates, &grounded),
+            |ir, notes| {
+                crate::reader::design::assembly::project(ctx, ir, &root, &mates, &grounded, notes)
+            },
         )?;
     }
     Ok(model)
@@ -1008,15 +1016,26 @@ impl Structure<'_, '_> {
                     index::description(instance)
                 ),
             );
-            if !local_document {
-                product.storage = Storage::External(
-                    ExternalDocument::document_id(instance["documentId"].as_str().unwrap_or(""))
-                        .with_object(eid),
-                );
+            product.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+            if !local_document || !pinned {
+                product.storage = Storage::External(self.external(instance));
             }
         }
         self.insert_product(product);
         Ok(pid)
+    }
+
+    /// The document, microversion and element that an instance of a target
+    /// outside the pinned bundle names.
+    fn external(&self, instance: &Value) -> ExternalDocument {
+        let (document, element) = self.index.studio_key(instance);
+        ExternalDocument {
+            version: self
+                .index
+                .microversion(instance)
+                .and_then(cadmpeg_core::text::NonBlankString::new),
+            ..ExternalDocument::document_id(document).with_object(element)
+        }
     }
 
     fn unresolved(
@@ -1025,18 +1044,19 @@ impl Structure<'_, '_> {
         path: &[String],
     ) -> Result<ProductDefinitionId, Error> {
         let pid = product_id(&format!("unresolved:{}", key(path)))?;
-        let document = instance
-            .get("documentId")
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        let element = instance
-            .get("elementId")
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        self.insert_product(ProductDefinition::new(
-            pid.clone(),
-            Storage::External(ExternalDocument::document_id(document).with_object(element)),
-        ));
+        let local = self.index.local_document(instance)
+            && self
+                .index
+                .microversion(instance)
+                .is_none_or(|version| version == self.microversion);
+        let storage = if local {
+            Storage::Embedded
+        } else {
+            Storage::External(self.external(instance))
+        };
+        let mut product = ProductDefinition::new(pid.clone(), storage);
+        product.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+        self.insert_product(product);
         self.report.push_coded(
             &key(path),
             OnshapeLossCode::AssemblyReferenceUnresolved,

@@ -64,7 +64,7 @@ fn decode_set(occurrence: &str) -> CadIr {
 }
 
 fn messages(ir: &CadIr, fragment: &str) -> Vec<(Severity, Option<String>)> {
-    crate::validate::validate_neutral(ir, Vec::new())
+    crate::validate::validate_neutral(ir)
         .unwrap()
         .findings
         .into_iter()
@@ -122,6 +122,7 @@ fn with_design_and_topology(feature: &str, region: &str) -> CadIr {
         unstated: None,
     });
     ir.design.containers.push(Container::Ordered {
+        name: None,
         id: timeline.try_into().unwrap(),
         kind: OrderedKind::Timeline,
         members: vec![Member::Feature(feature.try_into().unwrap())],

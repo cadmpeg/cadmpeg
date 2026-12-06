@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{group, recipe_edge_operand, resolved_edge_treatment_group};
+use super::{group, recipe_edge_operand, treatment_edges, GroupEdges};
 
 #[test]
 fn standard_recipe_group_keeps_proven_members_and_unresolved_recipe_identity() {
@@ -36,31 +36,24 @@ fn standard_recipe_group_keeps_proven_members_and_unresolved_recipe_identity() {
     second.recipe_state_id = Some(7);
     second.recipe_structure = first.recipe_structure.clone();
     second.terminal_reference_edge_slots = vec![vec![18], vec![19]];
-    let feature_id = cadmpeg_ir::features::FeatureId::mint("f3d:model:feature#fillet").unwrap();
-    let selected = resolved_edge_treatment_group(
+    let selected = treatment_edges(
         &selection_group,
         std::slice::from_ref(&selection_group),
         &[first, second.clone()],
         &[],
         Some(7),
-        &feature_id,
         None,
     )
     .unwrap();
-    let cadmpeg_ir::features::selections::EdgeSelection::HistoricalPartial {
-        edges,
+    let GroupEdges::State {
+        state_id: 7,
+        slots,
         unresolved,
         ..
     } = selected
     else {
         panic!("partial historical selection");
     };
-    assert_eq!(
-        edges.as_slice(),
-        &[crate::ids::history_input_edge_id(
-            &crate::ids::feature_input_prefix(&feature_id, 7),
-            17
-        )]
-    );
-    assert_eq!(unresolved.as_slice(), &[second.id]);
+    assert_eq!(slots.as_slice(), &[17]);
+    assert_eq!(unresolved, [second.id.as_str()]);
 }

@@ -85,7 +85,15 @@ fn resolve_with_bridge(
         resolution.ctx,
     )?
     else {
-        return Ok(None);
+        return Ok(crate::design::geometry::member_loop_union::resolve_rings(
+            sketch,
+            entities,
+            &rings,
+            resolution.linear_tolerance,
+            resolution.profile_work,
+            resolution.ctx,
+        )?
+        .and_then(|regions| PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).ok()));
     };
     let crossing_runs_assumed = selected.crossing_runs_assumed();
     if !allow_assumptions
@@ -119,7 +127,7 @@ fn unnamed_curves(
     curves: &[SketchCurveIdentity],
     sketch: &Sketch,
     entities: &[SketchEntity],
-) -> std::collections::HashSet<cadmpeg_ir::sketches::SketchEntityId> {
+) -> std::collections::HashSet<cadmpeg_ir::design::ids::SketchEntityId> {
     let marked = curves
         .iter()
         .filter(|curve| curve.tail_marker == Some(1))
@@ -272,7 +280,7 @@ pub(super) fn resolve_stale(
 
 fn assign_region(
     index: usize,
-    owned: &[Vec<cadmpeg_ir::sketches::SketchEntityId>],
+    owned: &[Vec<cadmpeg_ir::design::ids::SketchEntityId>],
     regions: &[crate::design::profiles::SketchProfileRegion],
     assignments: &mut [Option<usize>],
     visited: &mut [bool],

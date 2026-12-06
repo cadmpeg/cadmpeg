@@ -11,7 +11,7 @@ const EPS_PMI_NUMERIC: f64 = 1.0e-12;
 use std::fmt::Write as _;
 use std::io::Cursor;
 
-use cadmpeg_core::{nonblank_literal, text::NonBlankString};
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use crate::export::write_step;
@@ -33,6 +33,7 @@ mod dimension_entities;
 mod presentations;
 mod shared_walks;
 mod source_text;
+mod words;
 
 #[test]
 pub(crate) fn decode_transfers_ap242_semantic_pmi() {
@@ -109,7 +110,9 @@ pub(crate) fn decode_transfers_ap242_semantic_pmi() {
         PmiDefinition::DatumSystem { references }
             if references.as_slice().len() == 1
                 && references.as_slice()[0].precedence.get() == 1
-                && references.as_slice()[0].modifiers == ["maximum_material_requirement", "distance:0.2"]
+                && references.as_slice()[0].modifiers == [cadmpeg_ir::pmi::modifiers::DatumModifier::MaximumMaterialRequirement, cadmpeg_ir::pmi::modifiers::DatumModifier::Distance {
+                        distance: cadmpeg_ir::scalar::Length::new(0.2).expect("finite")
+                    }]
     ));
     assert!(matches!(
         tolerance.definition,
@@ -120,8 +123,7 @@ pub(crate) fn decode_transfers_ap242_semantic_pmi() {
             ..
         } if magnitude.get().value.get() == 0.05 && magnitude.get().quantity == PmiQuantity::Length
     ));
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
     let semantic = dimension.id.clone();
     result.ir_mut().model.pmi.push(cadmpeg_ir::PmiAnnotation {
@@ -174,7 +176,9 @@ pub(crate) fn decode_transfers_ap242_semantic_pmi() {
         PmiDefinition::DatumSystem { references }
             if references.as_slice().len() == 1
                 && references.as_slice()[0].modifiers
-                    == ["maximum_material_requirement", "distance:0.2"]
+                    == [cadmpeg_ir::pmi::modifiers::DatumModifier::MaximumMaterialRequirement, cadmpeg_ir::pmi::modifiers::DatumModifier::Distance {
+                        distance: cadmpeg_ir::scalar::Length::new(0.2).expect("finite")
+                    }]
     )));
     assert!(roundtrip.ir().model.pmi.iter().any(|annotation| matches!(
         &annotation.definition,
@@ -512,7 +516,10 @@ fn complex_geometric_tolerance_reads_its_inherited_magnitude() {
         defined_unit,
         &Some(cadmpeg_ir::PmiValue::new(0.05, PmiQuantity::Length).expect("finite value"))
     );
-    assert_eq!(defined_area_unit.as_deref(), Some("circular"));
+    assert_eq!(
+        defined_area_unit,
+        &Some(cadmpeg_ir::pmi::modifiers::DefinedAreaUnit::Circular)
+    );
     assert!(defined_area_second_unit.is_none());
     let mut output = Vec::new();
     write_step(
@@ -643,7 +650,10 @@ fn geometric_tolerance_kind_uses_exact_leaf_and_retains_abstract_base_opaque() {
         assert_eq!(kind, &GeometricToleranceKind::Flatness);
         assert_eq!(magnitude.get().quantity, PmiQuantity::Length);
         assert_eq!(magnitude.get().value.get(), 0.05);
-        assert_eq!(modifiers, &["free_state"]);
+        assert_eq!(
+            modifiers,
+            &[cadmpeg_ir::pmi::modifiers::ToleranceModifier::FreeState]
+        );
         assert_eq!(
             result
                 .ir()
@@ -1018,8 +1028,8 @@ fn complex_geometric_tolerance_links_its_inherited_datum_system() {
     assert_eq!(
         modifiers,
         &[
-            "maximum_material_requirement".to_string(),
-            "free_state".to_string()
+            cadmpeg_ir::pmi::modifiers::ToleranceModifier::MaximumMaterialRequirement,
+            cadmpeg_ir::pmi::modifiers::ToleranceModifier::FreeState
         ]
     );
     assert!(result
@@ -1028,8 +1038,7 @@ fn complex_geometric_tolerance_links_its_inherited_datum_system() {
         .pmi
         .iter()
         .any(|annotation| matches!(annotation.definition, PmiDefinition::DatumSystem { .. })));
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 
     let mut output = Vec::new();
@@ -1063,7 +1072,7 @@ fn complex_geometric_tolerance_links_its_inherited_datum_system() {
             datum_system: Some(_),
             modifiers,
             ..
-        } if modifiers == &["maximum_material_requirement", "free_state"]
+        } if modifiers == &[cadmpeg_ir::pmi::modifiers::ToleranceModifier::MaximumMaterialRequirement, cadmpeg_ir::pmi::modifiers::ToleranceModifier::FreeState]
     ));
 }
 
@@ -1087,8 +1096,7 @@ pub(crate) fn decode_transfers_ap242_presentation_pmi() {
     assert_eq!(transform.rows()[0][3], 10.0);
     assert_eq!(transform.rows()[1][3], 20.0);
     assert_eq!(transform.rows()[2][3], 30.0);
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 
     let mut output = Vec::new();
@@ -1327,7 +1335,9 @@ pub(crate) fn ap242_dimension_kinds_emit_concrete_schema_entities() {
     let mut unsupported = template;
     unsupported.id = PmiId::mint("test:pmi:tolerance#other").expect("identity grammar");
     unsupported.definition = PmiDefinition::GeometricTolerance {
-        tolerance: GeometricToleranceKind::Other(nonblank_literal!("vendor_tolerance")),
+        tolerance: GeometricToleranceKind::Native(
+            crate::pmi_words::native("vendor_tolerance").expect("a name"),
+        ),
         magnitude: cadmpeg_ir::pmi::PmiMagnitude::new(
             cadmpeg_ir::PmiValue::new(0.1, cadmpeg_ir::PmiQuantity::Length).expect("finite value"),
         ),
@@ -1427,11 +1437,10 @@ pub(crate) fn common_datum_compartment_round_trips_as_one_precedence() {
         DatumReference {
             datum: datum_b.id,
             precedence: std::num::NonZeroU32::MIN,
-            modifiers: vec!["least_material_requirement".into()],
+            modifiers: vec![cadmpeg_ir::pmi::modifiers::DatumModifier::LeastMaterialRequirement],
         },
     ];
-    let validation =
-        cadmpeg_ir::validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(&ir).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 
     let mut output = Vec::new();
@@ -1723,10 +1732,7 @@ fn dimension_representations_merge_numeric_values_and_modifiers_in_either_order(
         assert!(result.ir().model.pmi.iter().any(|annotation| matches!(
             &annotation.definition,
             PmiDefinition::Dimension(dimension) if dimension.modifiers
-                == [cadmpeg_ir::pmi::DimensionModifier::Other(
-                    cadmpeg_core::nonblank_literal!("theoretical")
-                )]
-                .into()
+                == [cadmpeg_ir::pmi::DimensionModifier::TheoreticallyExact].into()
         )));
     }
 }

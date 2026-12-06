@@ -2,7 +2,7 @@
 use super::*;
 use crate::test_support::test_fixtures::{content_at, parse as with_view};
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::sketches::{SketchEntity, SketchGeometryDefinition};
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 
 fn word(bytes: &mut Vec<u8>, value: u32) {
     bytes.extend_from_slice(&value.to_le_bytes());
@@ -172,23 +172,26 @@ fn closed_spline_geometry_projects_without_fit_points_as_endpoints() {
         cadmpeg_ir::identity_key!("segment"),
         7,
     );
-    let geometry = super::super::project_geometry(&raw, &std::collections::HashMap::new())
+    let curve = super::super::read_geometry(&raw, &std::collections::HashMap::new())
         .expect("spline geometry");
-    let SketchGeometryDefinition::Nurbs { curve } = geometry.definition() else {
-        panic!("nurbs");
+    let Some(PlanarCurve::Nurbs(nurbs)) = &curve.planar else {
+        panic!("nurbs")
     };
-    assert_eq!(curve.control_points()[2].get(), Point2::new(20., 20.));
-    let entity = SketchEntity::new(
-        super::super::entity_id(&raw).expect("synthetic spline fixture"),
-        cadmpeg_ir::sketches::SketchId::mint("inventor:design:sketch#segment-2")
-            .expect("synthetic spline fixture"),
-        geometry,
-    );
-    let profiles = super::super::build_profiles(&[&crate::sketch::read::entity_read(&entity)]);
+    assert_eq!(nurbs.control_points()[2].get(), Point2::new(20., 20.));
+    let entity = crate::sketch::read::ReadEntity {
+        id: super::super::entity_id(&raw).expect("synthetic spline fixture"),
+        sketch: cadmpeg_ir::design::ids::SketchId::mint("inventor:design:sketch#segment-2")
+            .expect("sketch"),
+        curve,
+        construction: false,
+        native_ref: Some(raw.id()),
+        endpoint_refs: Vec::new(),
+    };
+    let profiles = super::super::build_profiles(&[&entity]);
     assert_eq!(
         profiles,
-        vec![vec![cadmpeg_ir::sketches::SketchEntityUse {
-            entity: entity.id().clone(),
+        vec![vec![crate::sketch::read::CurveUse {
+            entity: entity.id,
             reversed: false
         }]]
     );
@@ -198,7 +201,8 @@ fn closed_spline_geometry_projects_without_fit_points_as_endpoints() {
 fn spline_point_relation_retains_ordered_native_operands() {
     use super::super::{parse_constraint, project_constraint, SketchConstraintTag};
     use crate::record_identity::{Located, RecordTypeId};
-    use cadmpeg_ir::sketches::{SketchConstraintDefinitionInput, SketchGeometry, SketchId};
+    use cadmpeg_ir::design::ids::SketchId;
+    use cadmpeg_ir::design::ops::sketch::{Operand, SketchRelation};
     use std::collections::HashMap;
     let mut bytes = content_at(10, 29, &[]);
     for value in [u32::MAX, 0, 0x3000_0006, 0, 0x3000_0006, 0, 16, 8, 4] {
@@ -225,26 +229,29 @@ fn spline_point_relation_retains_ordered_native_operands() {
     let sketch =
         SketchId::mint("inventor:design:sketch#segment-2").expect("synthetic spline fixture");
     let entity = |n| {
-        cadmpeg_ir::sketches::SketchEntityId::mint(format!(
+        cadmpeg_ir::design::ids::SketchEntityId::mint(format!(
             "inventor:design:sketch-entity#segment-{n}"
         ))
         .expect("synthetic spline fixture")
     };
-    let spline = SketchEntity::new(
-        entity(7),
-        sketch.clone(),
-        SketchGeometry::native(cadmpeg_core::nonblank_literal!("spline")),
-    );
-    let point = SketchEntity::new(
-        entity(3),
+    let spline_read = crate::sketch::read::ReadEntity {
+        id: entity(7),
+        sketch: sketch.clone(),
+        curve: crate::sketch::read::ReadCurve::native(cadmpeg_core::nonblank_literal!("spline")),
+        construction: false,
+        native_ref: Some("inventor:pmdc:sketch-entity#segment-7".to_owned()),
+        endpoint_refs: Vec::new(),
+    };
+    let point_read = crate::sketch::read::ReadEntity {
+        id: entity(3),
         sketch,
-        SketchGeometry::try_from(SketchGeometryDefinition::Point {
-            position: Point2::new(0., 0.),
-        })
-        .expect("synthetic spline fixture"),
-    );
-    let spline_read = crate::sketch::read::entity_read(&spline);
-    let point_read = crate::sketch::read::entity_read(&point);
+        curve: crate::sketch::read::ReadCurve::geometric(PlanarCurve::Point(
+            cadmpeg_ir::units::FinitePoint2::new(Point2::new(0., 0.)).unwrap(),
+        )),
+        construction: false,
+        native_ref: Some("inventor:pmdc:sketch-entity#segment-3".to_owned()),
+        endpoint_refs: Vec::new(),
+    };
     let entities = HashMap::from([
         (("segment", 7), &spline_read),
         (("segment", 3), &point_read),
@@ -259,20 +266,22 @@ fn spline_point_relation_retains_ordered_native_operands() {
         )
         .expect("resolved relation operands")
         .expect("relation projection");
-        let copy =
-            crate::sketch::read::arena_constraint(&projected.relation).expect("arena constraint");
-        let SketchConstraintDefinitionInput::Native {
-            entities,
-            operands,
-            native_kind,
-            ..
-        } = copy.definition.kind()
-        else {
-            panic!("native relation");
+        let read = crate::sketch::read::design_constraint(
+            &projected.relation,
+            &[spline_read.clone(), point_read.clone()],
+            &std::collections::BTreeMap::new(),
+        );
+        let SketchRelation::Native { kind, operands, .. } = &read.design.relation else {
+            panic!("native relation")
         };
-        assert_eq!(native_kind.as_str(), "spline_point");
-        assert_eq!(entities, &vec![spline.id().clone(), point.id().clone()]);
-        assert_eq!(operands.len(), 2);
+        assert_eq!(kind.as_str(), "inventor:spline_point");
+        assert_eq!(
+            operands,
+            &[
+                Operand::Entity(spline_read.id.clone()),
+                Operand::Entity(point_read.id.clone())
+            ]
+        );
         let missing = HashMap::from([(("segment", 7), &spline_read)]);
         assert!(project_constraint(
             ctx,

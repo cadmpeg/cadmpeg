@@ -7,13 +7,13 @@ use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 
 use super::admission::{EvaluationAdmission, EvaluationDepthGuard, EvaluationRefusal};
 use super::{CurveDerivative, EvaluationFailure};
-use crate::features::geometry::{FinitePoint3, FiniteVector3};
 use crate::geometry::nurbs::NurbsCurve;
 use crate::geometry::pcurve::PcurveGeometry;
 use crate::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 use crate::math::{Point2, Point3};
 use crate::scalar::FiniteReal;
 use crate::units::FinitePoint2;
+use crate::units::{FinitePoint3, FiniteVector3};
 
 /// Inline spline support through degree 15; larger windows use heap storage.
 pub(super) const INLINE_SUPPORT: usize = 16;
@@ -337,8 +337,13 @@ pub fn pcurve_uv<'ctx, 'arena: 'ctx>(
     let result = FiniteReal::new(parameter)
         .ok_or(EvaluationFailure::NoValue)
         .and_then(|parameter| {
-            let evaluated = super::pcurve_uv_differential(&scratch, geometry, parameter)
-                .ok_or(EvaluationFailure::NoValue)?;
+            let evaluated = super::pcurve_uv_differential(
+                &scratch,
+                geometry,
+                parameter,
+                super::PcurveOrder::Point,
+            )
+            .ok_or(EvaluationFailure::NoValue)?;
             if let Some(refusal) = evaluated.refusal {
                 return Err(refusal.into());
             }

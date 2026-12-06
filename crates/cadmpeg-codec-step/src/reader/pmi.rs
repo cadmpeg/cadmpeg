@@ -15,9 +15,10 @@ use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::{Deviations, FitDeviations, Tolerance};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{PmiId, ProductDefinitionId};
+use cadmpeg_ir::pmi::modifiers::{DatumModifier, ToleranceModifier};
 use cadmpeg_ir::pmi::{
-    DatumReference, DimensionModifier, FitStandard, FitZone, GeometricToleranceKind, LimitsAndFits,
-    Movable, PmiDefinition, PmiDimension, PmiDimensionKind, PmiQuantity, PmiTarget, PmiValue,
+    DatumReference, DimensionModifier, FitZone, GeometricToleranceKind, LimitsAndFits, Movable,
+    PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiQuantity, PmiTarget, PmiValue,
 };
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
@@ -27,6 +28,7 @@ use cadmpeg_ir::unknown::part::Cause;
 use crate::ids;
 use crate::loss::StepLossCode;
 use crate::parse::{Exchange, RawRecord, Value};
+use crate::pmi_words;
 
 use super::decode_text;
 use super::geometry::GeometryData;
@@ -45,6 +47,7 @@ use annotations::{AnnotationDraft, Annotations};
 use aspects::{unresolved, Aspects};
 use dimensions::Sides;
 pub(super) use frames::place_on_drawings;
+pub(super) use presentations::settle_strokes;
 pub(super) use presentations::{drawn_item, is_callout_name, occurrence_item, Outcome};
 
 struct MeasureContext<'a> {
@@ -130,7 +133,7 @@ pub(super) fn decode(
     }
 
     for id in exchange.matching_entity_ids(is_datum_target_name) {
-        let Some(record) = exchange.records().get(&id) else {
+        let Some(record) = exchange.records().get(id) else {
             continue;
         };
         let parameters = parameters.entry(id).or_default();
@@ -274,7 +277,7 @@ pub(super) fn decode(
     }
     .read();
     for id in exchange.matching_entity_ids(is_dimension_name) {
-        let Some(record) = exchange.records().get(&id) else {
+        let Some(record) = exchange.records().get(id) else {
             continue;
         };
         let Some((dimension_name, mut kind)) = dimension_descriptor(record) else {
@@ -347,14 +350,17 @@ pub(super) fn decode(
                 )
             };
         let Some(entity_kind) =
-            NonBlankString::new(dimension_name.to_ascii_lowercase()).map(PmiDimensionKind::Other)
+            pmi_words::native(&dimension_name.to_ascii_lowercase()).map(PmiDimensionKind::Native)
         else {
             continue;
         };
-        // An entity name that is itself a typed kind cannot be `Other`: normalize
-        // would spell it as that kind and keep a nominal the kind refuses.
-        let replaceable =
-            !matches!(kind, PmiDimensionKind::Other(_)) && !entity_kind.other_names_a_typed_kind();
+        // The entity of an angular kind is that kind's own name.
+        let replaceable = !matches!(
+            kind,
+            PmiDimensionKind::AngularSize
+                | PmiDimensionKind::AngularLocation
+                | PmiDimensionKind::Native(_)
+        );
         let attempts = [
             (&kind, limits, false, false, false),
             (&entity_kind, limits, true, false, false),
@@ -481,12 +487,14 @@ pub(super) fn decode(
     // The dimensions that a PLUS_MINUS_TOLERANCE tolerances. ISO 10303-47
     // states `plus_minus_tolerance` UR1: one tolerance for each dimension.
     let mut toleranced = BTreeSet::new();
+    let mut stated = BTreeSet::new();
     for (id, record) in exchange.entities("PLUS_MINUS_TOLERANCE") {
         let refs = collect_pmi_references(record.parameters(), ctx)?;
         let dimension_id = refs
             .iter()
             .copied()
             .find(|reference| annotations.get(*reference).is_some());
+        stated.extend(dimension_id);
         let dimension = dimension_id.and_then(|reference| annotations.get(reference));
         let additional = || {
             let dimension = dimension_id.unwrap_or_default();
@@ -509,13 +517,13 @@ pub(super) fn decode(
         let limits = refs.iter().find_map(|reference| {
             exchange
                 .records()
-                .get(reference)
+                .get(*reference)
                 .filter(|candidate| candidate.simple_name() == Some("TOLERANCE_VALUE"))
         });
         let fit = refs
             .iter()
             .find_map(|reference| {
-                let record = exchange.records().get(reference)?;
+                let record = exchange.records().get(*reference)?;
                 (record.simple_name() == Some("LIMITS_AND_FITS")).then(
                     || -> Result<_, CodecError> {
                         let mut text = |index: usize, role: &str| {
@@ -641,16 +649,36 @@ pub(super) fn decode(
         }
     }
 
+    let mut theoretical = BTreeMap::<u64, &str>::new();
+    for (&id, values) in &characteristic_values {
+        let mut notes = values.modifiers.iter();
+        if let Some(note) = notes.find(|note| pmi_words::is_theoretical(note)) {
+            theoretical.insert(id, note);
+        }
+        if values.limited {
+            stated.insert(id);
+        }
+    }
     for (&id, statements) in &statements {
-        let index = annotations.get(id);
-        let definition = index.map(|index| &mut ir.model.pmi[index.get()].definition);
-        if let Some(PmiDefinition::Dimension(dimension)) = definition {
-            statements.apply_qualifiers(id, dimension, &mut losses);
+        if let Some(index) = annotations.get(id) {
+            statements.apply_qualifiers(id, &mut ir.model.pmi[index.get()], &mut losses);
+        }
+        if let Some(qualifier) = statements.theoretical() {
+            theoretical.entry(id).or_insert(qualifier);
+        }
+        if statements.states_limit() {
+            stated.insert(id);
+        }
+    }
+    for (id, text) in theoretical {
+        if let Some(index) = annotations.get(id) {
+            let annotation = &mut ir.model.pmi[index.get()];
+            state_theoretical(annotation, text, stated.contains(&id));
         }
     }
 
     for id in exchange.matching_entity_ids(|name| tolerance_kind(Some(name)).is_some()) {
-        let Some(record) = exchange.records().get(&id) else {
+        let Some(record) = exchange.records().get(id) else {
             continue;
         };
         let Some(tolerance) = record
@@ -713,7 +741,7 @@ pub(super) fn decode(
                 .parameters
                 .first()
                 .and_then(ValueExt::enumeration)
-                .map(str::to_ascii_lowercase);
+                .and_then(pmi_words::area_unit);
             let second = partial
                 .parameters
                 .get(1)
@@ -785,7 +813,7 @@ pub(super) fn decode(
         typed.extend(refs.iter().copied().filter(|reference| {
             exchange
                 .records()
-                .get(reference)
+                .get(*reference)
                 .is_some_and(is_measure_record)
         }));
         for value in record
@@ -797,7 +825,7 @@ pub(super) fn decode(
                 let reference = reference?;
                 if exchange
                     .records()
-                    .get(&reference)
+                    .get(reference)
                     .is_some_and(is_measure_record)
                 {
                     typed.insert(reference);
@@ -969,22 +997,8 @@ fn step_fit(
         form_variance: NonBlankString::new(letters.to_ascii_uppercase())?,
         zone,
         grade: NonBlankString::new(grade)?,
-        source: fit_standard(source),
+        source: pmi_words::fit_standard(source),
     })
-}
-
-fn fit_standard(source: &str) -> Option<FitStandard> {
-    let compact = source
-        .chars()
-        .filter(char::is_ascii_alphanumeric)
-        .collect::<String>()
-        .to_ascii_lowercase();
-    match compact.as_str() {
-        "" => None,
-        "iso286" => Some(FitStandard::Iso286),
-        "ansib41" => Some(FitStandard::AnsiB41),
-        _ => NonBlankString::new(source.trim()).map(FitStandard::Native),
-    }
 }
 
 /// A dimension admitted from its characteristic values, with the native
@@ -1010,8 +1024,7 @@ fn deviation(nominal: f64, limit: f64) -> Option<cadmpeg_ir::scalar::FiniteReal>
 ///
 /// Limits about a nominal are its deviations, displayed as limits
 /// (`step:tolerance_display`); limits with no nominal state no deviations and
-/// stay native. The `theoretical` note on a stated nominal is a basic
-/// dimension.
+/// stay native. [`state_theoretical`] states the `theoretical` note.
 fn admit_dimension(
     kind: &PmiDimensionKind,
     nominal: Option<PmiValue>,
@@ -1057,14 +1070,11 @@ fn admit_dimension(
             }
         }
     }
-    let mut modifiers = std::collections::BTreeSet::new();
-    for note in notes {
-        if note.eq_ignore_ascii_case("theoretical") && tolerance.is_none() && nominal.is_some() {
-            tolerance = Some(Tolerance::Basic);
-        } else {
-            modifiers.extend(modifier(note));
-        }
-    }
+    let modifiers = notes
+        .iter()
+        .filter(|note| !pmi_words::is_theoretical(note))
+        .filter_map(|note| pmi_words::dimension_modifier(note))
+        .collect();
     let mut dimension = PmiDimension::new(kind.clone());
     dimension.nominal = nominal.map(Dimension::Literal);
     dimension.tolerance = tolerance;
@@ -1076,10 +1086,25 @@ fn admit_dimension(
     })
 }
 
-/// The modifier that a dimensional note or qualifier states.
-fn modifier(text: &str) -> Option<DimensionModifier> {
-    DimensionModifier::named(text)
-        .or_else(|| NonBlankString::new(text).map(DimensionModifier::Other))
+/// States the `theoretical` note or qualifier `text` on a dimension that holds
+/// its other tolerances. A dimension whose source states none is basic. Where
+/// the source states one that the dimension does not hold, the text stays native.
+fn state_theoretical(annotation: &mut PmiAnnotation, text: &str, stated: bool) {
+    let PmiDefinition::Dimension(dimension) = &mut annotation.definition else {
+        return;
+    };
+    match dimension.tolerance {
+        Some(Tolerance::Basic) => {}
+        Some(_) => {
+            dimension
+                .modifiers
+                .insert(DimensionModifier::TheoreticallyExact);
+        }
+        None if stated => dimension
+            .modifiers
+            .extend(pmi_words::native(text).map(DimensionModifier::Native)),
+        None => dimension.tolerance = Some(Tolerance::Basic),
+    }
 }
 
 fn measure_option(value: PmiValue) -> NativeOption {
@@ -1113,7 +1138,7 @@ fn mark_characteristic_representations(
         for parameter in record_values(record) {
             for representation_id in references(parameter, ctx) {
                 let representation_id = representation_id?;
-                let Some(representation) = exchange.records().get(&representation_id) else {
+                let Some(representation) = exchange.records().get(representation_id) else {
                     continue;
                 };
                 if !representation
@@ -1129,7 +1154,7 @@ fn mark_characteristic_representations(
                         let reference = reference?;
                         if exchange
                             .records()
-                            .get(&reference)
+                            .get(reference)
                             .is_some_and(is_measure_record)
                         {
                             typed.insert(reference);
@@ -1255,7 +1280,7 @@ fn tolerance_targets(
             product: product.clone(),
         })]);
     }
-    let named = aspects.exchange.records().get(&target);
+    let named = aspects.exchange.records().get(target);
     let is = |matches: fn(&str) -> bool| {
         named.is_some_and(|record| record.partials.iter().any(|partial| matches(&partial.name)))
     };
@@ -1379,7 +1404,7 @@ fn datum_references_for_compartment(
     let Some(compartment_id) = value.reference() else {
         return Ok(Ok(Vec::new()));
     };
-    let Some(compartment) = exchange.records().get(&compartment_id) else {
+    let Some(compartment) = exchange.records().get(compartment_id) else {
         return Ok(Ok(Vec::new()));
     };
     if compartment.partial("DATUM_REFERENCE_COMPARTMENT").is_none()
@@ -1394,8 +1419,8 @@ fn datum_references_for_compartment(
         .into_iter()
         .flatten()
     {
-        if let Some(text) = modifier_text(modifier, exchange, typed, measurements, ctx)? {
-            compartment_modifiers.push(text);
+        if let Some(modifier) = datum_modifier(modifier, exchange, typed, measurements, ctx)? {
+            compartment_modifiers.push(modifier);
         }
     }
     let base = datum_base(compartment);
@@ -1406,7 +1431,7 @@ fn datum_references_for_compartment(
         };
         let members = members.list().unwrap_or_default();
         for element_id in members.iter().filter_map(ValueExt::reference) {
-            let Some(element) = exchange.records().get(&element_id) else {
+            let Some(element) = exchange.records().get(element_id) else {
                 continue;
             };
             if element.partial("DATUM_REFERENCE_ELEMENT").is_none() {
@@ -1427,8 +1452,10 @@ fn datum_references_for_compartment(
                 .into_iter()
                 .flatten()
             {
-                if let Some(text) = modifier_text(modifier, exchange, typed, measurements, ctx)? {
-                    modifiers.push(text);
+                if let Some(modifier) =
+                    datum_modifier(modifier, exchange, typed, measurements, ctx)?
+                {
+                    modifiers.push(modifier);
                 }
             }
             typed.extend([element_id, datum]);
@@ -1507,51 +1534,52 @@ fn visit_datum_ids(
     Ok(())
 }
 
-fn modifier_text(
+fn datum_modifier(
     value: &Value,
     exchange: &Exchange,
     typed: &mut HashSet<u64>,
     measurements: &mut MeasureContext<'_>,
     ctx: &DecodeContext<'_>,
-) -> Result<Option<String>, CodecError> {
+) -> Result<Option<DatumModifier>, CodecError> {
     let _nested = ctx.enter_nested("step_pmi_datum_modifier_walk")?;
     match value {
-        Value::Enumeration(value) => {
-            let mut text = value.to_owned();
-            text.make_ascii_lowercase();
-            Ok(Some(text))
-        }
-        Value::Typed(_, value) => modifier_text(value, exchange, typed, measurements, ctx),
+        Value::Enumeration(word) => Ok(pmi_words::datum_modifier(word)),
+        Value::Typed(_, value) => datum_modifier(value, exchange, typed, measurements, ctx),
         Value::Reference(id) => {
-            let Some(record) = exchange.records().get(id) else {
-                return Ok(None);
-            };
-            let Some(parameters) = record
-                .partials
-                .iter()
-                .find(|partial| partial.name == "DATUM_REFERENCE_MODIFIER_WITH_VALUE")
+            let record = exchange.records().get(*id);
+            let Some(partial) =
+                record.and_then(|record| record.partial("DATUM_REFERENCE_MODIFIER_WITH_VALUE"))
             else {
+                measurements.losses.push(StepLossCode::PmiDatumModifierUnread.note(format!(
+                    "a datum reference names the modifier #{id}, which is no DATUM_REFERENCE_MODIFIER_WITH_VALUE"
+                )));
                 return Ok(None);
             };
-            let parameters = parameters.parameters.as_slice();
-            typed.insert(*id);
-            let Some(kind) = parameters.first().and_then(ValueExt::enumeration) else {
-                return Ok(None);
+            let word = partial.parameters.first().and_then(ValueExt::enumeration);
+            let measure_id = partial.parameters.get(1).and_then(ValueExt::reference);
+            let value = match measure_id {
+                Some(id) => measure(&Value::Reference(id), exchange, measurements, ctx)?,
+                None => None,
             };
-            let Some(measure_id) = parameters.get(1).and_then(ValueExt::reference) else {
-                return Ok(None);
-            };
-            let Some(value) = measure(&Value::Reference(measure_id), exchange, measurements, ctx)?
-            else {
-                return Ok(None);
-            };
-            let value = value.value.get();
-            typed.insert(measure_id);
-            let mut text = format!("{kind}:{value}");
-            text.make_ascii_lowercase();
-            Ok(Some(text))
+            let modifier = word.and_then(|word| pmi_words::valued_datum_modifier(word, value));
+            if matches!(modifier, None | Some(DatumModifier::Native(_))) {
+                measurements.losses.push(StepLossCode::PmiDatumModifierUnread.note(format!(
+                    "DATUM_REFERENCE_MODIFIER_WITH_VALUE #{id} has no value that its modifier takes, or a modifier of no AP242 name"
+                )));
+            } else {
+                typed.insert(*id);
+                typed.extend(measure_id);
+            }
+            Ok(modifier)
         }
-        _ => Ok(None),
+        _ => {
+            measurements
+                .losses
+                .push(StepLossCode::PmiDatumModifierUnread.note(
+                    "a modifier of a datum reference is no enumerator and no DATUM_REFERENCE_MODIFIER_WITH_VALUE",
+                ));
+            Ok(None)
+        }
     }
 }
 
@@ -1592,7 +1620,7 @@ fn hidden_presentation_annotation_ids(
             let target = target?;
             if exchange
                 .records()
-                .get(&target)
+                .get(target)
                 .is_some_and(is_supported_invisibility_target)
             {
                 hidden.insert(target);
@@ -1887,7 +1915,7 @@ fn tolerance_modifiers(
     record: &RawRecord,
     exchange: &Exchange,
     ctx: &DecodeContext<'_>,
-) -> Result<Vec<String>, CodecError> {
+) -> Result<Vec<ToleranceModifier>, CodecError> {
     let mut modifiers = Vec::new();
     if let Some(partial) = record
         .partials
@@ -1899,11 +1927,11 @@ fn tolerance_modifiers(
         }
     }
     if tolerance_target(record)
-        .and_then(|target| exchange.records().get(&target))
+        .and_then(|target| exchange.records().get(target))
         .is_some_and(|target| target.partial("ALL_AROUND_SHAPE_ASPECT").is_some())
-        && !modifiers.iter().any(|modifier| modifier == "all_around")
+        && !modifiers.contains(&ToleranceModifier::AllAround)
     {
-        modifiers.push("all_around".into());
+        modifiers.push(ToleranceModifier::AllAround);
     }
     Ok(modifiers)
 }
@@ -1917,16 +1945,16 @@ fn tolerance_target(record: &RawRecord) -> Option<u64> {
 
 fn modifier_values(
     value: &Value,
-    output: &mut Vec<String>,
+    output: &mut Vec<ToleranceModifier>,
     ctx: &DecodeContext<'_>,
 ) -> Result<(), CodecError> {
     let _nested = ctx.enter_nested("step_pmi_modifier_walk")?;
     match value {
-        Value::Enumeration(value) => {
-            let mut text = value.to_owned();
-            text.make_ascii_lowercase();
-            output.push(text);
+        // AP242 has no such enumerator; writers state the scope of the aspect by it.
+        Value::Enumeration(word) if word.eq_ignore_ascii_case("all_around") => {
+            output.push(ToleranceModifier::AllAround);
         }
+        Value::Enumeration(word) => output.extend(pmi_words::tolerance_modifier(word)),
         Value::List(values) => {
             for value in values {
                 modifier_values(value, output, ctx)?;
@@ -1941,6 +1969,8 @@ fn modifier_values(
 struct CharacteristicValues {
     nominal: Option<PmiValue>,
     limits: Option<(PmiValue, PmiValue)>,
+    /// The source states a limit, which `limits` may not hold.
+    limited: bool,
     modifiers: Vec<String>,
 }
 
@@ -1957,7 +1987,7 @@ fn characteristic_values(
     for (id, record) in exchange.entities("DIMENSIONAL_CHARACTERISTIC_REPRESENTATION") {
         let mut measurements = measure_context(geometry, id, losses);
         let Some(characteristic) = first_matching(record_values(record), ctx, |id| {
-            exchange.records().get(&id).is_some_and(|record| {
+            exchange.records().get(id).is_some_and(|record| {
                 record
                     .partials
                     .iter()
@@ -1968,7 +1998,7 @@ fn characteristic_values(
             continue;
         };
         let representation = first_matching(record_values(record), ctx, |id| {
-            exchange.records().get(&id).is_some_and(|record| {
+            exchange.records().get(id).is_some_and(|record| {
                 record
                     .partials
                     .iter()
@@ -1976,7 +2006,7 @@ fn characteristic_values(
             })
         })?;
         let representation_items = representation
-            .and_then(|id| exchange.records().get(&id))
+            .and_then(|id| exchange.records().get(id))
             .and_then(|record| {
                 record
                     .partials
@@ -1992,8 +2022,13 @@ fn characteristic_values(
         let mut lower_limits = Vec::new();
         let mut upper_limits = Vec::new();
         let mut others = Vec::new();
-        for (name, value) in values {
+        let mut limited = false;
+        for NamedMeasure { name, value } in values {
             let role = name.as_deref().map(str::to_ascii_lowercase);
+            limited |= matches!(role.as_deref(), Some("lower limit" | "upper limit"));
+            let Some(value) = value else {
+                continue;
+            };
             match role.as_deref() {
                 Some("nominal value") => nominals.push(value),
                 Some("lower limit") => lower_limits.push(value),
@@ -2045,14 +2080,16 @@ fn characteristic_values(
             )
         })?;
         let modifiers: Vec<String> = modifiers.into_iter().collect();
-        if nominal.is_some() || limits.is_some() || !modifiers.is_empty() {
+        if nominal.is_some() || limited || !modifiers.is_empty() {
             let previous = result
                 .entry(characteristic)
                 .or_insert_with(|| CharacteristicValues {
                     nominal: None,
                     limits: None,
+                    limited: false,
                     modifiers: Vec::new(),
                 });
+            previous.limited |= limited;
             if !conflicting_nominals.contains(&characteristic) {
                 match (previous.nominal, nominal) {
                     (Some(old), Some(new)) if old != new => {
@@ -2103,7 +2140,7 @@ fn dimension_modifiers(
     if !visited.insert(id) {
         return Ok(());
     }
-    let Some(record) = exchange.records().get(&id) else {
+    let Some(record) = exchange.records().get(id) else {
         return Ok(());
     };
     if let Some(partial) = record
@@ -2212,12 +2249,18 @@ impl MeasureParameters<'_> {
     }
 }
 
+/// A measure item. `value` is absent where the item does not read.
+struct NamedMeasure {
+    name: Option<String>,
+    value: Option<PmiValue>,
+}
+
 fn characteristic_measure_values(
     parameters: &MeasureParameters<'_>,
     exchange: &Exchange,
     measurements: &mut MeasureContext<'_>,
     ctx: &DecodeContext<'_>,
-) -> Result<Vec<(Option<String>, PmiValue)>, CodecError> {
+) -> Result<Vec<NamedMeasure>, CodecError> {
     let mut measure_ids = BTreeSet::new();
     let mut visited = BTreeSet::new();
     parameters.visit(|parameter| {
@@ -2225,19 +2268,20 @@ fn characteristic_measure_values(
     })?;
     let mut values = Vec::new();
     for id in measure_ids {
-        if let Some(value) = measure(&Value::Reference(id), exchange, measurements, ctx)? {
-            let name = exchange
-                .records()
-                .get(&id)
-                .and_then(|record| measure_item_name(id, record, exchange, measurements.losses));
-
-            values.push((name, value));
-        }
+        let value = measure(&Value::Reference(id), exchange, measurements, ctx)?;
+        let name = exchange
+            .records()
+            .get(id)
+            .and_then(|record| measure_item_name(id, record, exchange, measurements.losses));
+        values.push(NamedMeasure { name, value });
     }
-    if values.is_empty() {
+    if values.iter().all(|item| item.value.is_none()) {
         parameters.visit(|parameter| {
             if let Some(value) = measure(parameter, exchange, measurements, ctx)? {
-                values.push((None, value));
+                values.push(NamedMeasure {
+                    name: None,
+                    value: Some(value),
+                });
             }
             Ok(())
         })?;
@@ -2260,7 +2304,7 @@ fn collect_measure_ids(
             if !visited.insert(*id) {
                 return Ok(());
             }
-            if let Some(record) = exchange.records().get(id) {
+            if let Some(record) = exchange.records().get(*id) {
                 if is_measure_record(record) {
                     measure_ids.insert(*id);
                 } else {
@@ -2389,7 +2433,7 @@ fn measure_inner(
             if active.contains(id) {
                 return Ok(None);
             }
-            let Some(record) = exchange.records().get(id) else {
+            let Some(record) = exchange.records().get(*id) else {
                 return Ok(None);
             };
             active.insert(*id);
@@ -2427,7 +2471,7 @@ fn measure_inner(
                 .flat_map(|partial| &partial.parameters)
                 .filter_map(Value::reference)
                 .find(|unit| {
-                    exchange.records().get(unit).is_some_and(|record| {
+                    exchange.records().get(*unit).is_some_and(|record| {
                         record.partials.iter().any(|partial| {
                             matches!(partial.name.as_str(), "LENGTH_UNIT" | "PLANE_ANGLE_UNIT")
                         })

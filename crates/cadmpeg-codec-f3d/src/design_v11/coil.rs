@@ -4,6 +4,7 @@
 use cadmpeg_ir::design::construction::{kinds, Construction};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ops::shared::RadialDimension;
 use cadmpeg_ir::design::ops::swept::{
     Apex, HelicalSection, HelicalSweep, Helix, HelixLaw, HelixShape, HelixStart, HelixTaper,
@@ -13,10 +14,10 @@ use cadmpeg_ir::design::options::{BodyForm, Hand, NativeOptions, SolidOutput, Ta
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
-use cadmpeg_ir::features::ParameterId;
 
 use super::body::{construction, input, output, Source};
 use crate::design::datum::Frame;
+use crate::loss::F3dLossCode;
 use crate::records::feature::coil::{
     DesignCoilExtent, DesignCoilScope, DesignCoilSection, DesignCoilSectionPlacement,
 };
@@ -92,6 +93,12 @@ pub(super) fn coil(stored: &DesignCoilScope, source: &mut Source<'_>) -> Feature
         "the diameter",
         source,
     );
+    if source.scope.coil_has_short_compact_prologue() {
+        source.assume(
+            F3dLossCode::CoilShortControlsAssumed,
+            "the short form is read through the compact discriminator lanes although its control bytes are not read (DR-800)",
+        );
+    }
     let hand = source
         .scope
         .coil_clockwise()
@@ -220,7 +227,19 @@ fn result(source: &mut Source<'_>) -> SolidOutput {
     let group = groups.next().filter(|_| groups.next().is_none());
     let targets = match operation {
         DesignExtrudeOperation::NewBody => Targets::unread(Anchor::Input),
-        _ => Targets::Selected(source.members(group, "the target bodies")),
+        _ => {
+            if let Some(group) = group.filter(|group| group.members().len() != 1) {
+                source.assume(
+                    F3dLossCode::CoilTargetMembersAssumed,
+                    format_args!(
+                        "group {} of {} members is read as the target bodies",
+                        group.record_index,
+                        group.members().len()
+                    ),
+                );
+            }
+            Targets::Selected(source.members(group, "the target bodies"))
+        }
     };
     output(operation, Some(BodyForm::Solid), targets)
 }

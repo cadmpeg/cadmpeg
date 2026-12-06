@@ -10,12 +10,13 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::dressup::{Decal, DecalPlacement};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, Fraction, Length, PositiveLength};
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::body::{construction, Source, MM_PER_CM};
+use crate::loss::F3dLossCode;
 use crate::records::decal::DesignDecalPlacement;
 
 /// A canvas states its image, its frame and its opacity as options.
@@ -141,6 +142,18 @@ fn place(
     source: &mut Source<'_>,
 ) -> Option<DecalPlacement> {
     let [u, v, normal] = [stored.u_axis, stored.v_axis, stored.normal].map(Vector3::from);
+    if !stored.has_stated_layout() {
+        source.assume(
+            F3dLossCode::DecalPlacementLayoutAssumed,
+            "the frame is read at the one position that closes the placement record (DR-484)",
+        );
+    }
+    if !stored.normal_is_parallel_to_axes() {
+        source.assume(
+            F3dLossCode::DecalPlacementNormalAssumed,
+            "the stored normal is not parallel to the product of the stored axes, and the axes are read as stored (DR-484)",
+        );
+    }
     let product = u.cross(v);
     let against = product.dot(normal) < 0.0;
     let z = if against {

@@ -23,10 +23,11 @@ use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::ContainerId;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::refs::Member;
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::IdentityKeyTail;
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::operation::{self, Family};
@@ -67,6 +68,18 @@ pub(super) fn project(
             streams.entry(stream).or_default().push(timeline);
         }
     }
+    let mut scopes_of = HashMap::<&str, Vec<&DesignParameterScope>>::new();
+    for scope in scopes {
+        if let Some(stream) = native_stream(&scope.id) {
+            scopes_of.entry(stream).or_default().push(scope);
+        }
+    }
+    let mut stored_of = HashMap::<&str, Vec<&Stored<'_>>>::new();
+    for feature in stored {
+        if let Some(stream) = native_stream(&feature.scope.id) {
+            stored_of.entry(stream).or_default().push(feature);
+        }
+    }
     let mut documents = BTreeMap::<String, Projected>::new();
     for (stream, mut records) in streams {
         records.sort_by_key(|timeline| timeline.source_ordinal);
@@ -75,7 +88,11 @@ pub(super) fn project(
             .iter()
             .flat_map(|timeline| timeline.frame().items().iter().map(|item| item.value))
             .collect::<Vec<_>>();
-        let order = StreamOrder::new(stream, stored, scopes, &run);
+        let order = StreamOrder::new(
+            stored_of.get(stream).map_or(&[], Vec::as_slice),
+            scopes_of.get(stream).map_or(&[], Vec::as_slice),
+            &run,
+        );
         for timeline in records {
             let items = timeline.frame().items();
             if items.is_empty() {
@@ -118,6 +135,7 @@ pub(super) fn project(
             let id = container_id(timeline.id());
             let rollback = rollback(&id, &members, &rolled_back, losses);
             projected.containers.push(Container::Ordered {
+                name: None,
                 id,
                 kind: OrderedKind::Timeline,
                 members,
@@ -207,29 +225,19 @@ struct StreamOrder<'a> {
 }
 
 impl<'a> StreamOrder<'a> {
-    /// The order of `stream`, whose timeline items are `run`.
-    fn new(
-        stream: &str,
-        stored: &'a [Stored<'a>],
-        scopes: &'a [DesignParameterScope],
-        run: &[u64],
-    ) -> Self {
-        let scopes = scopes
-            .iter()
-            .filter(|scope| native_stream(&scope.id) == Some(stream))
-            .collect::<Vec<_>>();
+    /// The order of a stream that holds `stored` and `scopes` and whose
+    /// timeline items are `run`.
+    fn new(stored: &[&'a Stored<'a>], scopes: &[&'a DesignParameterScope], run: &[u64]) -> Self {
         let by_record = scopes
             .iter()
             .map(|scope| (scope.record_index, *scope))
             .collect::<HashMap<_, _>>();
         // A stream whose items state no order places no feature either.
-        let records = timeline_item_ordinals(&scopes, &by_record, run).unwrap_or_default();
+        let records = timeline_item_ordinals(scopes, &by_record, run).unwrap_or_default();
+        let records = beside_thread_companions(records, stored);
         let mut placed = HashMap::<u64, Vec<&Stored<'_>>>::new();
         let mut features = HashMap::new();
-        for feature in stored
-            .iter()
-            .filter(|feature| native_stream(&feature.scope.id) == Some(stream))
-        {
+        for feature in stored.iter().copied() {
             features.insert(u64::from(feature.scope.record_index), feature);
             placed.entry(feature.ordinal).or_default().push(feature);
         }
@@ -238,8 +246,8 @@ impl<'a> StreamOrder<'a> {
         }
         Self {
             scopes: scopes
-                .into_iter()
-                .map(|scope| (u64::from(scope.record_index), scope))
+                .iter()
+                .map(|scope| (u64::from(scope.record_index), *scope))
                 .collect(),
             features,
             records,
@@ -289,6 +297,33 @@ impl<'a> StreamOrder<'a> {
     }
 }
 
+/// The positions of `records` among the features of `stored`: the thread
+/// companion of a Hole takes a position of its own after the Hole and is no
+/// item.
+fn beside_thread_companions(
+    records: HashMap<u64, u64>,
+    stored: &[&Stored<'_>],
+) -> HashMap<u64, u64> {
+    let companions = stored
+        .iter()
+        .filter(|feature| !records.contains_key(&u64::from(feature.scope.record_index)))
+        .filter(|feature| {
+            feature
+                .scope
+                .thread_construction()
+                .is_some_and(|thread| thread.form.hole_reference().is_some())
+        })
+        .map(|feature| feature.ordinal)
+        .collect::<HashSet<_>>();
+    let mut records = records.into_iter().collect::<Vec<_>>();
+    records.sort_unstable_by_key(|(_, position)| *position);
+    records
+        .into_iter()
+        .map(|(record, _)| record)
+        .zip((0..).filter(|position| !companions.contains(position)))
+        .collect()
+}
+
 fn resolved_item(stored: &Stored<'_>) -> Feature {
     Feature {
         unstated: None,
@@ -299,7 +334,7 @@ fn resolved_item(stored: &Stored<'_>) -> Feature {
         placement: None,
         component: None,
         driven_by: None,
-        native_ref: Some(stored.scope.id.clone()),
+        native_ref: native_record_id(stored.scope.id.clone()),
     }
 }
 
@@ -332,7 +367,7 @@ fn unprojected_item(
         placement: None,
         component: None,
         driven_by: None,
-        native_ref: Some(timeline.id().clone()),
+        native_ref: native_record_id(timeline.id().clone()),
     }
 }
 

@@ -15,6 +15,7 @@ fn a_scope_that_loses_a_root_keeps_its_other_roots() {
     use crate::validate::design::fixture::id;
 
     let group = |key: &str| Container::Unordered {
+        name: None,
         id: id("container", key),
         kind: UnorderedKind::Group,
         members: BTreeSet::new(),
@@ -84,7 +85,7 @@ fn a_scope_that_loses_a_root_keeps_its_other_roots() {
 
 /// The Error findings of `ir`.
 fn error_messages(ir: &CadIr) -> Vec<String> {
-    crate::validate::validate_neutral(ir, Vec::new())
+    crate::validate::validate_neutral(ir)
         .expect("validation runs")
         .findings
         .into_iter()

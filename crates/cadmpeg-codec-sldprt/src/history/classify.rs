@@ -7,10 +7,9 @@ use crate::classification::{
 };
 use crate::records::{Feature, FeatureContent};
 use cadmpeg_ir::design::options::BooleanOp;
-use cadmpeg_ir::features::operation_settings::BooleanOp as DecodedOp;
 use std::collections::HashMap;
 
-use crate::history::literals::{parse_boolean_op, parse_dimension_length_mm};
+use crate::history::literals::parse_dimension_length_mm;
 use crate::records::FeatureSource;
 
 pub(super) fn is_custom_property(feature: &Feature) -> bool {
@@ -85,7 +84,7 @@ pub(crate) fn feature_tree_node_role(
 }
 
 /// Keywords operation-family token of the equations container.
-pub(super) const EQUATION_DRIVEN_TOKEN: &str = "EquationDriven";
+const EQUATION_DRIVEN_TOKEN: &str = "EquationDriven";
 
 /// The equations container identified by its Keywords operation-family token.
 ///
@@ -102,10 +101,10 @@ fn reserved_feature_tree_node_role(
     feature: &Feature,
     history_features: &[Feature],
 ) -> Option<TreeNodeRole> {
-    let layout = feature_manager_layout(history_features)?;
     if !classless_builtin_node(feature) {
         return None;
     }
+    let layout = feature_manager_layout(history_features)?;
     let source = feature.source_id?.value();
     match (layout, feature.xml_tag.as_str(), source) {
         (FeatureManagerLayout::Current, tag, Some(1)) if tag.eq_ignore_ascii_case("Feature") => {
@@ -383,19 +382,6 @@ pub(crate) fn is_legacy_history_extrusion(feature: &Feature) -> bool {
         && source_depth(feature).is_some()
 }
 
-/// A classless Keywords `Extrusion` element whose Boolean operation no
-/// `Operation` property, Keywords type token, or class establishes. Its join
-/// is a default that a complete inline operation trailer replaces.
-pub(crate) fn has_default_extrusion_operation(feature: &Feature) -> bool {
-    is_legacy_history_extrusion(feature)
-        && feature
-            .properties
-            .get("Operation")
-            .and_then(|value| parse_boolean_op(value))
-            .is_none()
-        && extrude_feature_op(feature).is_none()
-}
-
 /// Whether the classless Keywords `Extrusion` element `feature` joins because
 /// one of `candidates` is an earlier sketch.
 pub(crate) fn joins_by_default<'a>(
@@ -437,8 +423,8 @@ pub(crate) fn principal_plane_in_history(
     feature: &Feature,
     features_by_source: &HashMap<FeatureSource, &Feature>,
     history_features: &[Feature],
-) -> Option<cadmpeg_ir::features::PrincipalPlane> {
-    use cadmpeg_ir::features::PrincipalPlane;
+) -> Option<crate::classification::PrincipalPlane> {
+    use crate::classification::PrincipalPlane;
 
     if let Some(plane) = principal_plane_with_siblings(feature, history_features) {
         return Some(plane);
@@ -535,24 +521,7 @@ pub(crate) fn matches_alnum_ascii(value: &str, expected: &[u8]) -> bool {
         .eq(expected.iter().copied())
 }
 
-pub(super) fn loft_op(kind: &str) -> Option<DecodedOp> {
-    if ["bossloft", "boundaryboss"]
-        .iter()
-        .any(|name| kind.eq_ignore_ascii_case(name))
-    {
-        Some(DecodedOp::Join)
-    } else if ["cutloft", "boundarycut"]
-        .iter()
-        .any(|name| kind.eq_ignore_ascii_case(name))
-    {
-        Some(DecodedOp::Cut)
-    } else {
-        None
-    }
-}
-
-pub(super) fn indexed_name(name: &str, prefix: &str) -> bool {
-    name.strip_prefix(prefix).is_some_and(|suffix| {
-        !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_digit())
-    })
+pub(crate) fn is_thin_revolve(feature: &Feature) -> bool {
+    matches_alnum_ascii(&feature.kind, b"revolvethin")
+        || matches_alnum_ascii(&feature.kind, b"cutrevolvethin")
 }

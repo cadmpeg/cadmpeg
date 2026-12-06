@@ -14,12 +14,12 @@ pub(crate) mod truncation;
 pub(crate) mod sheet_metal;
 
 pub(crate) mod mirror;
+pub(crate) mod rectangular_pattern;
 
 pub(crate) mod surface_extrusion;
 
 pub(crate) mod sketch_curves;
 pub(crate) mod sketch_relations;
-pub(crate) mod sketches;
 pub(crate) mod split;
 pub(crate) mod thicken;
 

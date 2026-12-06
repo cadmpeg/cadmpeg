@@ -1,23 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A revolution or groove as its properties store it.
-//!
-//! [`ReadRevolve::arena`] is the feature-arena copy. The design statement
-//! matches this record.
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::extents::AngularTermination;
-use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
-use cadmpeg_ir::features::profiles::PathRef;
-use cadmpeg_ir::features::revolve::{
-    PartialRevolveConstruction, RevolutionAxis, RevolutionFuseOrder, RevolveConstruction,
-    RevolveExtent,
-};
-use cadmpeg_ir::features::selections::FaceSelection;
-use cadmpeg_ir::features::sweeps::FaceMaker;
-use cadmpeg_ir::features::FeatureOperation;
 use cadmpeg_ir::scalar::PositiveAngle;
 use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
 
 use super::operand::{
     allow_multi, face_maker_class, Links, ReadBoolean, ReadMultiFace, ReadProfile,
@@ -93,54 +81,6 @@ pub(crate) struct ReadRevolve {
     pub(super) boolean: ReadBoolean,
 }
 
-impl ReadRevolve {
-    /// The feature-arena copy.
-    pub(super) fn arena(&self) -> FeatureOperation {
-        let axis = RevolutionAxis {
-            origin: self.origin,
-            direction: FeatureDirection3::from(self.direction),
-            reference: self
-                .reference
-                .as_ref()
-                .map(|id| PathRef::Native(id.clone())),
-        };
-        let extent = arena_extent(&self.extent);
-        let face_maker = self
-            .face_maker
-            .as_ref()
-            .and_then(|class| FaceMaker::new(class.clone()));
-        let fuse_order = self.fuse_order.map(|order| match order {
-            ReadFuseOrder::BaseFirst => RevolutionFuseOrder::BaseFirst,
-            ReadFuseOrder::FeatureFirst => RevolutionFuseOrder::FeatureFirst,
-        });
-        let solid = Some(self.solid);
-        let allow_multi_profile_faces = self.allow_multi.arena();
-        let construction = match &self.profile {
-            Some(profile) => RevolveConstruction::Resolved {
-                profile: profile.planar(),
-                axis,
-                extent,
-                solid,
-                face_maker,
-                fuse_order,
-                allow_multi_profile_faces,
-            },
-            None => RevolveConstruction::Unresolved(PartialRevolveConstruction::Profile {
-                axis: Some(axis),
-                extent: Some(extent),
-                solid,
-                face_maker,
-                fuse_order,
-                allow_multi_profile_faces,
-            }),
-        };
-        FeatureOperation::Revolve {
-            construction,
-            op: self.boolean.arena(),
-        }
-    }
-}
-
 pub(super) fn read(
     ctx: &DecodeContext<'_>,
     kind: &str,
@@ -166,7 +106,7 @@ pub(super) fn read(
         FinitePoint3::ZERO
     };
     let axis = required!(super::vector_property(ctx, properties, "Axis")?);
-    let mut direction = required!(UnitVector3::normalized(*required!(FeatureDirection3::new(
+    let mut direction = required!(UnitVector3::normalized(*required!(NonzeroVector3::new(
         axis.get()
     ))));
     let read_angle = |name: &str| -> Result<Option<PositiveAngle>, CodecError> {
@@ -287,29 +227,4 @@ pub(super) fn read(
         allow_multi,
         boolean,
     }))
-}
-
-fn arena_extent(extent: &ReadRevolveExtent) -> RevolveExtent {
-    let termination = |angular: &ReadAngular| match angular {
-        ReadAngular::Angle(angle) => AngularTermination::Angle { angle: *angle },
-        ReadAngular::ThroughAll => AngularTermination::ThroughAll {},
-        ReadAngular::ToFirst => AngularTermination::ToFirst {},
-        ReadAngular::ToLast => AngularTermination::ToLast {},
-        ReadAngular::ToFace(property) => AngularTermination::ToFace {
-            face: FaceSelection::Native(property.clone()),
-            offset: None,
-        },
-    };
-    match extent {
-        ReadRevolveExtent::OneSided(angular) => RevolveExtent::OneSided {
-            termination: termination(angular),
-        },
-        ReadRevolveExtent::TwoSided { first, second } => RevolveExtent::TwoSided {
-            first: termination(first),
-            second: termination(second),
-        },
-        ReadRevolveExtent::Symmetric(angular) => RevolveExtent::Symmetric {
-            termination: termination(angular),
-        },
-    }
 }

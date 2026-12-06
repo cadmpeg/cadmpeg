@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The features of the timelines of a design, read from its parameter scopes.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::{SketchId, SpatialSketchId};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::sketches::{SketchId, SpatialSketchId};
 
 use crate::design::feature_project::paste_copy;
 use crate::design::feature_project::scope_order::authored_scope_ordinals_for_stream;
+use crate::design::feature_project::scope_order::ScopeOrder;
 use crate::design::sketch_names::exact_scope_placement;
 use crate::design::{design_feature_family, DesignFeatureFamily};
 use crate::ids::{native_stream, neutral_feature_id, neutral_sketch_id, neutral_spatial_sketch_id};
@@ -19,9 +20,6 @@ use crate::records::sketch_placement::DesignSketchPlacement;
 
 #[cfg(test)]
 mod tests;
-
-/// The authored position of each scope, by its stream and record index.
-pub(crate) type Ordinals<'a> = HashMap<(&'a str, u32), u64>;
 
 /// One feature of a timeline.
 #[derive(Debug, Clone)]
@@ -41,25 +39,28 @@ pub(crate) struct Feature<'a> {
 pub(crate) fn ordinals<'a>(
     scopes: &'a [DesignParameterScope],
     timelines: &[DesignFeatureTimeline],
-) -> Ordinals<'a> {
+) -> ScopeOrder<'a> {
     let mut streams = HashMap::<&str, Vec<&DesignParameterScope>>::new();
     for scope in scopes {
         if let Some(stream) = native_stream(&scope.id) {
             streams.entry(stream).or_default().push(scope);
         }
     }
-    streams
-        .into_values()
-        .filter_map(|scopes| authored_scope_ordinals_for_stream(&scopes, timelines).ok())
-        .flatten()
-        .collect()
+    let mut order = ScopeOrder::default();
+    for stream in streams.into_values() {
+        if let Ok(found) = authored_scope_ordinals_for_stream(&stream, timelines) {
+            order.positions.extend(found.positions);
+            order.datum_envelopes.extend(found.datum_envelopes);
+        }
+    }
+    order
 }
 
 /// The feature of each scope that `ordinals` positions, in the order of
 /// `scopes`.
 pub(crate) fn read<'a>(
     scopes: &'a [DesignParameterScope],
-    ordinals: &Ordinals<'_>,
+    ordinals: &ScopeOrder<'_>,
     placements: &[DesignSketchPlacement],
     losses: &mut Vec<LossNote>,
 ) -> Vec<Feature<'a>> {
@@ -67,7 +68,7 @@ pub(crate) fn read<'a>(
         .iter()
         .filter_map(|scope| {
             let stream = native_stream(&scope.id)?;
-            let ordinal = *ordinals.get(&(stream, scope.record_index))?;
+            let ordinal = *ordinals.positions.get(&(stream, scope.record_index))?;
             let placement = (scope.kind() == DesignFeatureKind::Sketch)
                 .then(|| exact_scope_placement(scope, placements))
                 .flatten();
@@ -87,6 +88,25 @@ pub(crate) fn read<'a>(
                 }),
             })
         })
+        .collect()
+}
+
+/// The ids of the scopes that are features of a timeline.
+pub(crate) fn scope_ids(
+    scopes: &[DesignParameterScope],
+    timelines: &[DesignFeatureTimeline],
+) -> HashSet<String> {
+    let ordinals = ordinals(scopes, timelines);
+    scopes
+        .iter()
+        .filter(|scope| {
+            native_stream(&scope.id).is_some_and(|stream| {
+                ordinals
+                    .positions
+                    .contains_key(&(stream, scope.record_index))
+            })
+        })
+        .map(|scope| scope.id.clone())
         .collect()
 }
 
@@ -113,7 +133,8 @@ fn name(scope: &DesignParameterScope, losses: &mut Vec<LossNote>) -> String {
     name
 }
 
-fn suppressed(scope: &DesignParameterScope, losses: &mut Vec<LossNote>) -> bool {
+/// Whether the feature of `scope` is suppressed.
+pub(crate) fn suppressed(scope: &DesignParameterScope, losses: &mut Vec<LossNote>) -> bool {
     if let Some(flags) = scope.tail_flags {
         losses.extend(flags.assumption_notes(&format!("scope {}", scope.id)));
     }

@@ -4,7 +4,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
-use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
@@ -22,6 +21,7 @@ use super::super::{decode_text, named_parameter, representation, RecordExt, Valu
 use super::{is_datum_target_name, measure, measure_context, shape_aspect_parameter, Annotations};
 use crate::loss::StepLossCode;
 use crate::parse::{Exchange, Value};
+use crate::pmi_words;
 
 const EPS_DATUM_TARGET_LENGTH: f64 = 1.0e-3;
 const EPS_DATUM_TARGET_DIRECTION: f64 = 1.0e-6;
@@ -65,26 +65,22 @@ impl Parameters {
     /// The form that `description` names, with the sizes it has.
     pub(super) fn form(&mut self, description: &str) -> Option<DatumTargetForm> {
         let mut size = |name: &str| self.lengths.remove(name);
-        let name = description.trim().to_ascii_lowercase();
-        Some(match name.as_str() {
-            "point" => DatumTargetForm::Point,
-            "line" => DatumTargetForm::Line {
-                length: size("target length"),
-            },
-            "rectangle" => DatumTargetForm::Rectangle {
-                length: size("target length"),
-                width: size("target width"),
-            },
-            "circle" => DatumTargetForm::Circle {
-                diameter: size("target diameter"),
-            },
-            "circular curve" => DatumTargetForm::CircularCurve {
-                diameter: size("target diameter"),
-            },
-            "area" => DatumTargetForm::Area,
-            "curve" => DatumTargetForm::Curve,
-            _ => DatumTargetForm::Other(NonBlankString::new(description)?),
-        })
+        let mut form = pmi_words::target_form(description)?;
+        match &mut form {
+            DatumTargetForm::Line { length } => *length = size("target length"),
+            DatumTargetForm::Rectangle { length, width } => {
+                *length = size("target length");
+                *width = size("target width");
+            }
+            DatumTargetForm::Circle { diameter } | DatumTargetForm::CircularCurve { diameter } => {
+                *diameter = size("target diameter");
+            }
+            DatumTargetForm::Point
+            | DatumTargetForm::Area
+            | DatumTargetForm::Curve
+            | DatumTargetForm::Native(_) => {}
+        }
+        Some(form)
     }
 
     /// Charges each size that the form of target `id` does not have.
@@ -116,23 +112,20 @@ pub(super) fn parameters(
     .filter_map(|(id, link)| {
         let property = link.parameter(0)?.reference()?;
         let used = link.parameter(1)?.reference()?;
-        let record = exchange.records().get(&property)?;
+        let record = exchange.records().get(property)?;
         let target = named_parameter(record, "PROPERTY_DEFINITION", 2)?.reference()?;
-        let mut partials = exchange.records().get(&target)?.partials.iter();
+        let mut partials = exchange.records().get(target)?.partials.iter();
         let represents = partials.any(|partial| is_datum_target_name(&partial.name));
         let parametric = exchange
             .records()
-            .get(&used)?
+            .get(used)?
             .partial("SHAPE_REPRESENTATION_WITH_PARAMETERS")
             .is_some();
         (represents && parametric).then_some((id, property, target, used))
     })
     .collect::<BTreeSet<_>>();
     for (link, property, target, used) in links {
-        let items = exchange
-            .records()
-            .get(&used)
-            .and_then(representation::items);
+        let items = exchange.records().get(used).and_then(representation::items);
         let mut complete = true;
         for item in items.into_iter().flatten() {
             let parameters = all.entry(target).or_default();
@@ -174,7 +167,7 @@ fn parameter(
     losses: &mut Vec<LossNote>,
     ctx: &DecodeContext<'_>,
 ) -> Result<Result<Settled, String>, CodecError> {
-    let Some(record) = exchange.records().get(&item) else {
+    let Some(record) = exchange.records().get(item) else {
         return Ok(Err("is no record".into()));
     };
     let name = named_parameter(record, "REPRESENTATION_ITEM", 0)
@@ -260,7 +253,7 @@ pub(super) fn state_coordinates(
         let PmiDefinition::DatumTarget { form, basis, .. } = &annotation.definition else {
             continue;
         };
-        let shape = exchange.records().get(&id);
+        let shape = exchange.records().get(id);
         let shape = shape.and_then(|record| shape_aspect_parameter(record, 2));
         let owner = shape
             .and_then(ValueExt::reference)

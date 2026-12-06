@@ -13,6 +13,8 @@ use crate::design::container::Container;
 use crate::design::dimension::Dimension;
 use crate::design::evaluation::EvaluationStatus;
 use crate::design::feature::{FeatureOperation, OperationFamily};
+use crate::design::ids::{FeatureId, ParameterId};
+use crate::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use crate::design::names::{InstanceIndex, NameKind, TopoName};
 use crate::design::ops::assembly::{
     AssemblyContext, ComponentInstance, ComponentPattern, ContextEffect, MirrorComponents,
@@ -57,13 +59,11 @@ use crate::design::selection::{
 };
 use crate::design::units::ValueKind;
 use crate::document::CadIr;
-use crate::features::{FeatureId, ParameterId};
 use crate::ids::OccurrenceId;
 use crate::math::Point2;
 use crate::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
 use crate::report::Severity;
 use crate::scalar::{Angle, Fraction, Length, NonZeroReal, PositiveLength};
-use crate::sketches::{SketchConstraintId, SketchEntityId, SketchId};
 use crate::transform::Transform;
 use crate::units::{FinitePoint2, UnitVector3};
 
@@ -112,7 +112,7 @@ fn unread<O: MemberOrder>() -> Selection<O> {
 fn entity(kind: NameKind, index: u32) -> Picked {
     pick(PickTarget::Entity(TopoName::Generated {
         kind,
-        feature: feature("extrude"),
+        feature: feature("base"),
         role: None,
         generator: None,
         index: Some(index),
@@ -1634,6 +1634,7 @@ mod own_sketches;
 mod partly_read;
 mod pattern_coordinates;
 mod run_ranges;
+mod sketch_curves;
 mod sketch_names;
 mod spine_limits;
 mod split_tools;

@@ -2,15 +2,14 @@
 //! The sketch record, typed where it is read.
 //!
 //! A curve, a frame, and a relation are stated here from the segment record.
-//! The arena fill is copied from that statement. Deleting the fill removes
-//! the arena record and leaves the design record unchanged.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
 
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::sketch::{
     DistanceAxis, Operand, Planar, PlanarCurve, RadialMeasure,
@@ -20,19 +19,13 @@ use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::regions::ArrangedEntity;
 use cadmpeg_ir::design::selection::{Anchor, Members, OrderedSelection, PickTarget, Picked, Picks};
 use cadmpeg_ir::design::units::Quantity;
-use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
-use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
-use cadmpeg_ir::sketches::{
-    NativeOperandField, Sketch, SketchConstraint, SketchConstraintDefinition,
-    SketchConstraintDefinitionInput, SketchConstraintId, SketchCoordinateAxis, SketchEntity,
-    SketchEntityId, SketchEntityUse, SketchId, SketchLocus, SketchNativeOperand, SketchPlacement,
-};
-use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
+use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
 use crate::design::PmDcUnitDimension;
 use crate::loss::InventorLossCode;
@@ -41,14 +34,12 @@ use crate::loss::InventorLossCode;
 ///
 /// `planar` is the typed curve. A record that stays native has `native_kind`
 /// and no planar curve. `ends` are the start and end of a bounded curve, in
-/// sketch millimetres. `ellipse_angle` is the stored major-axis angle; the
-/// arena ellipse copies it, and the planar curve carries the axis direction.
+/// sketch millimetres.
 #[derive(Clone)]
 pub(crate) struct ReadCurve {
     pub(crate) planar: Option<PlanarCurve>,
     pub(crate) native_kind: Option<cadmpeg_core::text::NonBlankString>,
     pub(crate) ends: Option<[[f64; 2]; 2]>,
-    pub(crate) ellipse_angle: Option<Angle>,
 }
 
 impl ReadCurve {
@@ -58,17 +49,6 @@ impl ReadCurve {
             planar: Some(planar),
             native_kind: None,
             ends,
-            ellipse_angle: None,
-        }
-    }
-
-    pub(crate) fn ellipse(planar: PlanarCurve, angle: Angle) -> Self {
-        let ends = planar_ends(&planar);
-        Self {
-            planar: Some(planar),
-            native_kind: None,
-            ends,
-            ellipse_angle: Some(angle),
         }
     }
 
@@ -77,7 +57,6 @@ impl ReadCurve {
             planar: None,
             native_kind: Some(kind),
             ends: None,
-            ellipse_angle: None,
         }
     }
 }
@@ -99,8 +78,14 @@ impl ReadEntity {
     }
 }
 
-/// The stored placement of a sketch: a nonzero normal and a nonzero u axis
-/// that is perpendicular to it.
+/// One curve of a closed loop, with the direction that the loop runs it in.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct CurveUse {
+    pub(crate) entity: SketchEntityId,
+    pub(crate) reversed: bool,
+}
+
+/// The stored placement of a sketch: a nonzero normal and a nonzero u axis.
 #[derive(Clone, Copy)]
 pub(crate) struct SketchAxes {
     pub(crate) origin: FinitePoint3,
@@ -110,13 +95,11 @@ pub(crate) struct SketchAxes {
 
 impl SketchAxes {
     pub(crate) fn new(origin: Point3, normal: Vector3, u_axis: Vector3) -> Option<Self> {
-        let (origin, normal, u_axis) = SketchPlacement::try_resolved(origin, normal, u_axis)
-            .ok()?
-            .resolved()?;
+        let axis = |vector: Vector3| FiniteVector3::new(vector).filter(|_| vector.norm() > 0.0);
         Some(Self {
-            origin,
-            normal,
-            u_axis,
+            origin: FinitePoint3::new(origin)?,
+            normal: axis(normal)?,
+            u_axis: axis(u_axis)?,
         })
     }
 }
@@ -144,7 +127,7 @@ pub(crate) struct ReadSketch {
     pub(crate) frame: Option<FrameValue>,
     pub(crate) axes: SketchAxes,
     /// The loops that the curves of the sketch close, in record order.
-    pub(crate) profiles: Vec<Vec<SketchEntityUse>>,
+    pub(crate) profiles: Vec<Vec<CurveUse>>,
     pub(crate) native_ref: Option<String>,
 }
 
@@ -158,6 +141,7 @@ pub(crate) struct ReadConstraint {
 /// The curves, sketches, and constraints read from one inventory.
 pub(crate) struct SketchReads {
     pub(crate) sketches: Vec<ReadSketch>,
+    pub(crate) partial_sketches: Vec<ReadSketch>,
     pub(crate) entities: Vec<ReadEntity>,
     pub(crate) constraints: Vec<ReadConstraint>,
 }
@@ -165,6 +149,7 @@ pub(crate) struct SketchReads {
 impl SketchReads {
     pub(crate) const EMPTY: Self = Self {
         sketches: Vec::new(),
+        partial_sketches: Vec::new(),
         entities: Vec::new(),
         constraints: Vec::new(),
     };
@@ -209,8 +194,14 @@ pub(crate) struct NativeOperand {
     pub(crate) record: Option<String>,
 }
 
-/// The relation decided from one constraint record. The arena kind and the
-/// design relation are both read from this value.
+/// The sketch coordinate that two entities share.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CoordinateAxis {
+    U,
+    V,
+}
+
+/// The relation decided from one constraint record.
 #[derive(Clone)]
 pub(crate) enum RelationDecision {
     Coincident([SketchEntityId; 2]),
@@ -247,7 +238,7 @@ pub(crate) enum RelationDecision {
     SameCoordinate {
         first: SketchEntityId,
         second: SketchEntityId,
-        axis: SketchCoordinateAxis,
+        axis: CoordinateAxis,
     },
     Collinear([SketchEntityId; 2]),
     EqualDistance {
@@ -273,8 +264,8 @@ pub(crate) enum RelationDecision {
     },
 }
 
-/// A constraint whose arena fill is known and whose design relation is stated
-/// once the sketch's entities are closed.
+/// A constraint whose design relation is stated once the sketch's entities are
+/// closed.
 pub(crate) struct PendingConstraint {
     pub(crate) decision: RelationDecision,
     pub(crate) orientation: Option<u32>,
@@ -289,172 +280,6 @@ pub(crate) fn quantity(dimension: PmDcUnitDimension) -> Quantity {
         PmDcUnitDimension::Angle => Quantity::ANGLE,
         PmDcUnitDimension::Dimensionless => Quantity::REAL,
     }
-}
-
-/// Whether the sketch admits the values of `curve`.
-pub(crate) fn admits(curve: &ReadCurve) -> bool {
-    arena_geometry(curve).is_some()
-}
-
-/// The arena geometry copied from `curve`.
-pub(crate) fn arena_geometry(curve: &ReadCurve) -> Option<cadmpeg_ir::sketches::SketchGeometry> {
-    use cadmpeg_ir::sketches::SketchGeometry;
-    use cadmpeg_ir::sketches::SketchGeometryDefinition as Definition;
-    let Some(planar) = &curve.planar else {
-        return Some(SketchGeometry::native(curve.native_kind.clone()?));
-    };
-    let point = |value: FinitePoint2| value.get();
-    let length = |value: PositiveLength| Length::new(value.get());
-    Some(match planar {
-        PlanarCurve::Point(position) => SketchGeometry::try_from(Definition::Point {
-            position: point(*position),
-        })
-        .ok()?,
-        PlanarCurve::Line { start, end } => SketchGeometry::try_from(Definition::Line {
-            start: point(*start),
-            end: point(*end),
-        })
-        .ok()?,
-        PlanarCurve::Circle { center, radius } => SketchGeometry::try_from(Definition::Circle {
-            center: point(*center),
-            radius: length(*radius)?,
-        })
-        .ok()?,
-        PlanarCurve::Arc {
-            center,
-            radius,
-            start,
-            end,
-        } => SketchGeometry::try_from(Definition::Arc {
-            center: point(*center),
-            radius: length(*radius)?,
-            start_angle: *start,
-            end_angle: *end,
-        })
-        .ok()?,
-        PlanarCurve::Ellipse {
-            center,
-            radii,
-            range,
-            ..
-        } => SketchGeometry::try_from(Definition::Ellipse {
-            center: point(*center),
-            major_angle: curve.ellipse_angle?,
-            radii: cadmpeg_ir::sketches::EllipseRadii {
-                major_radius: length(radii[0])?,
-                minor_radius: length(radii[1])?,
-            },
-            bounds: *range,
-        })
-        .ok()?,
-        PlanarCurve::Nurbs(nurbs) => SketchGeometry::nurbs(nurbs.clone()),
-        PlanarCurve::InfiniteLine { .. }
-        | PlanarCurve::Parabola { .. }
-        | PlanarCurve::Hyperbola { .. }
-        | PlanarCurve::Spatial(_) => return None,
-    })
-}
-
-/// The record read of an arena entity a test already built.
-#[cfg(test)]
-pub(crate) fn entity_read(entity: &SketchEntity) -> ReadEntity {
-    use cadmpeg_ir::sketches::SketchGeometryDefinition as Definition;
-    let curve = match entity.geometry.definition() {
-        Definition::Point { position } => ReadCurve::geometric(PlanarCurve::Point(*position)),
-        Definition::Line { start, end } => ReadCurve::geometric(PlanarCurve::Line {
-            start: *start,
-            end: *end,
-        }),
-        Definition::Circle { center, radius } => ReadCurve::geometric(PlanarCurve::Circle {
-            center: *center,
-            radius: *radius,
-        }),
-        Definition::Arc {
-            center,
-            radius,
-            start_angle,
-            end_angle,
-        } => ReadCurve::geometric(PlanarCurve::Arc {
-            center: *center,
-            radius: *radius,
-            start: *start_angle,
-            end: *end_angle,
-        }),
-        Definition::Ellipse { .. } => ReadCurve::native(cadmpeg_core::nonblank_literal!("ellipse")),
-        Definition::Nurbs { curve } => ReadCurve::geometric(PlanarCurve::Nurbs(curve.clone())),
-        Definition::Native { native_kind } => ReadCurve::native(native_kind.clone()),
-        _ => panic!("test entity has no planar curve"),
-    };
-    ReadEntity {
-        id: entity.id().clone(),
-        sketch: entity.sketch.clone(),
-        curve,
-        construction: entity.construction,
-        native_ref: entity.native_ref.clone(),
-        endpoint_refs: entity.endpoint_refs.clone(),
-    }
-}
-
-/// The record read of an arena sketch a test already built.
-#[cfg(test)]
-pub(crate) fn sketch_read(sketch: &Sketch) -> ReadSketch {
-    let (origin, normal, u_axis) = sketch.resolved_placement().expect("placed sketch");
-    ReadSketch {
-        id: sketch.id.clone(),
-        owner: FeatureId::mint("inventor:design:feature#sketch-owner").expect("feature id"),
-        name: sketch.name.clone(),
-        frame: frame_value(origin, normal, u_axis),
-        axes: SketchAxes {
-            origin,
-            normal,
-            u_axis,
-        },
-        profiles: sketch.profiles.iter().cloned().collect(),
-        native_ref: sketch.native_ref.clone(),
-    }
-}
-
-/// The arena entity copied from `read`.
-pub(crate) fn arena_entity(read: &ReadEntity) -> Option<SketchEntity> {
-    Some(
-        SketchEntity::new(
-            read.id.clone(),
-            read.sketch.clone(),
-            arena_geometry(&read.curve)?,
-        )
-        .with_construction(read.construction)
-        .with_native_ref(read.native_ref.clone())
-        .with_endpoint_refs(read.endpoint_refs.clone()),
-    )
-}
-
-/// The arena sketch copied from `read`, with the loops `added` after its own.
-pub(crate) fn arena_sketch(
-    read: &ReadSketch,
-    added: &[Vec<SketchEntityUse>],
-) -> Result<Sketch, CodecError> {
-    let SketchAxes {
-        origin,
-        normal,
-        u_axis,
-    } = read.axes;
-    Ok(Sketch {
-        id: read.id.clone(),
-        name: read.name.clone(),
-        configuration: None,
-        visible: None,
-        placement: SketchPlacement::try_resolved(origin.get(), normal.get(), u_axis.get())
-            .map_err(CodecError::malformed)?,
-        profiles: read
-            .profiles
-            .iter()
-            .chain(added)
-            .cloned()
-            .collect::<Vec<_>>()
-            .try_into()
-            .map_err(CodecError::malformed)?,
-        native_ref: read.native_ref.clone(),
-    })
 }
 
 /// The frame of the stored origin and unit axes. `None` when either axis
@@ -540,25 +365,6 @@ pub(crate) fn planar_ends(curve: &PlanarCurve) -> Option<[[f64; 2]; 2]> {
     }
 }
 
-/// The arena constraint copied from `decision`.
-pub(crate) fn arena_constraint(read: &PendingConstraint) -> Option<SketchConstraint> {
-    Some(SketchConstraint {
-        id: read.id.clone(),
-        sketch: read.sketch.clone(),
-        definition: SketchConstraintDefinition::try_from(kind_of(&read.decision)?).ok()?,
-        name: None,
-        driving: None,
-        active: None,
-        virtual_space: None,
-        visible: None,
-        orientation: read.orientation,
-        label_distance: None,
-        label_position: None,
-        metadata: None,
-        native_ref: Some(read.native_ref.clone()),
-    })
-}
-
 /// The design constraint read from `pending`, using `entities` for a native
 /// operand's record. `kinds` are the quantities of the parameters read with it.
 pub(crate) fn design_constraint(
@@ -583,7 +389,7 @@ pub(crate) fn design_constraint(
             active: None,
             native_options,
             source_settings: BTreeMap::new(),
-            native_ref: Some(pending.native_ref.clone()),
+            native_ref: native_record_id(pending.native_ref.clone()),
         },
         loss: constraint_loss(&pending.decision, &pending.id, kinds),
     }
@@ -635,11 +441,11 @@ fn design_relation(
             second,
             axis,
         } => match axis {
-            SketchCoordinateAxis::U => SketchRelation::Vertical {
+            CoordinateAxis::U => SketchRelation::Vertical {
                 a: entity(first),
                 b: Some(entity(second)),
             },
-            SketchCoordinateAxis::V => SketchRelation::Horizontal {
+            CoordinateAxis::V => SketchRelation::Horizontal {
                 a: entity(first),
                 b: Some(entity(second)),
             },
@@ -898,151 +704,6 @@ fn scalar_parameter(
         Some(ScalarDimension::Ratio(Dimension::Parameter(id.clone())))
     } else {
         None
-    }
-}
-
-fn kind_of(decision: &RelationDecision) -> Option<SketchConstraintDefinitionInput> {
-    let locus = |id: &SketchEntityId| SketchLocus::Entity(id.clone());
-    Some(match decision {
-        RelationDecision::Coincident(members) => SketchConstraintDefinitionInput::Coincident {
-            entities: members.to_vec(),
-        },
-        RelationDecision::Parallel([first, second]) => SketchConstraintDefinitionInput::Parallel {
-            first: first.clone(),
-            second: second.clone(),
-        },
-        RelationDecision::Perpendicular([first, second]) => {
-            SketchConstraintDefinitionInput::Perpendicular {
-                first: first.clone(),
-                second: second.clone(),
-            }
-        }
-        RelationDecision::Tangent([first, second]) => SketchConstraintDefinitionInput::Tangent {
-            first: first.clone(),
-            second: second.clone(),
-        },
-        RelationDecision::Horizontal(entity) => SketchConstraintDefinitionInput::Horizontal {
-            entity: entity.clone(),
-        },
-        RelationDecision::Vertical(entity) => SketchConstraintDefinitionInput::Vertical {
-            entity: entity.clone(),
-        },
-        RelationDecision::HorizontalDistance {
-            first,
-            second,
-            parameter,
-        } => SketchConstraintDefinitionInput::HorizontalDistance {
-            first: locus(first),
-            second: locus(second),
-            parameter: parameter.clone(),
-        },
-        RelationDecision::VerticalDistance {
-            first,
-            second,
-            parameter,
-        } => SketchConstraintDefinitionInput::VerticalDistance {
-            first: locus(first),
-            second: locus(second),
-            parameter: parameter.clone(),
-        },
-        RelationDecision::Radius { entity, parameter } => SketchConstraintDefinitionInput::Radius {
-            entity: entity.clone(),
-            parameter: parameter.clone(),
-        },
-        RelationDecision::Diameter { entity, parameter } => {
-            SketchConstraintDefinitionInput::Diameter {
-                entity: entity.clone(),
-                parameter: parameter.clone(),
-            }
-        }
-        RelationDecision::Equal([first, second]) => SketchConstraintDefinitionInput::Equal {
-            first: first.clone(),
-            second: second.clone(),
-        },
-        RelationDecision::Distance {
-            first,
-            second,
-            parameter,
-        } => SketchConstraintDefinitionInput::DistanceLoci {
-            first: locus(first),
-            second: locus(second),
-            parameter: parameter.clone(),
-        },
-        RelationDecision::Fixed(entity) => SketchConstraintDefinitionInput::Fixed {
-            entity: entity.clone(),
-        },
-        RelationDecision::SameCoordinate {
-            first,
-            second,
-            axis,
-        } => SketchConstraintDefinitionInput::SameCoordinate {
-            relation: cadmpeg_ir::sketches::SketchSameCoordinate::try_new(
-                locus(first),
-                locus(second),
-                *axis,
-            )
-            .ok()?,
-        },
-        RelationDecision::Collinear([first, second]) => {
-            SketchConstraintDefinitionInput::Collinear {
-                first: first.clone(),
-                second: second.clone(),
-            }
-        }
-        RelationDecision::EqualDistance { first, second } => {
-            SketchConstraintDefinitionInput::EqualDistance {
-                first: cadmpeg_ir::sketches::SketchDistancePair {
-                    first: locus(&first[0]),
-                    second: locus(&first[1]),
-                },
-                second: cadmpeg_ir::sketches::SketchDistancePair {
-                    first: locus(&second[0]),
-                    second: locus(&second[1]),
-                },
-            }
-        }
-        RelationDecision::Symmetric {
-            first,
-            second,
-            axis,
-        } => SketchConstraintDefinitionInput::Symmetric {
-            first: locus(first),
-            second: locus(second),
-            axis: axis.clone(),
-        },
-        RelationDecision::Midpoint { point, of } => SketchConstraintDefinitionInput::Midpoint {
-            point: locus(point),
-            entity: of.clone(),
-        },
-        RelationDecision::Native {
-            native_kind,
-            native_state,
-            native_flags,
-            entities,
-            parameter,
-            operands,
-        } => SketchConstraintDefinitionInput::Native {
-            native_kind: native_kind.clone(),
-            native_state: *native_state,
-            native_flags: *native_flags,
-            native_properties: BTreeMap::new(),
-            entities: entities.clone(),
-            parameter: parameter.clone(),
-            operands: operands.iter().map(arena_operand).collect(),
-        },
-    })
-}
-
-/// The arena operand copied from the record operand.
-pub(super) fn arena_operand(operand: &NativeOperand) -> SketchNativeOperand {
-    SketchNativeOperand {
-        native_kind: operand.kind.clone(),
-        field: Some(NativeOperandField {
-            name: operand.field.clone(),
-            role: None,
-        }),
-        object_index: Some(operand.index),
-        native_ref: operand.record.clone(),
     }
 }
 

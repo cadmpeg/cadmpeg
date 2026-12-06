@@ -1423,12 +1423,14 @@ fn cosmetic_thread_component_edge_wrapper_at(payload: &[u8], body: usize) -> boo
         && View::u32_le_at(payload, body + component_edge::COMPONENT_COUNT_COPY) == Some(count)
 }
 
+#[cfg(test)]
 #[derive(Debug, PartialEq)]
 pub(super) struct CylinderMarkerReference(
     pub usize,
     pub Option<Vec<FeatureInputComponentPathEntry>>,
 );
 
+#[cfg(test)]
 pub(super) fn cosmetic_thread_cylinder_marker_reference(
     ctx: &DecodeContext<'_>,
     feature: &crate::records::Feature,
@@ -1479,7 +1481,7 @@ fn cosmetic_thread_diameter_child_tail(
     let diameter_id = feature.source_value().and_then(|id| id.checked_sub(1))?;
     let mut diameter = None;
     for scalar in &lane.scalars {
-        if scalar.object_id != diameter_id {
+        if scalar.object_id != Some(diameter_id) {
             continue;
         }
         let mut name_value = None;

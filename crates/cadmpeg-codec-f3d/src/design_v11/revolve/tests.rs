@@ -4,13 +4,14 @@ use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::options::{BodyForm, Boolean};
-use cadmpeg_ir::features::geometry::FinitePoint3;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::*;
 use crate::design_v11::body::tests::{
     datum, entity, group, names, picks, reference, scope, work_plane, Document, Stated,
 };
+use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 use crate::records::feature::swept_selection::DesignSweptSelection;
 
@@ -123,7 +124,7 @@ fn a_second_angle_is_the_start_and_a_symmetric_one_is_each_side() {
         revolve(&each).span,
         Some(Span::Symmetric {
             amount: Some(Dimension::Literal(Angle::new(1.2).unwrap())),
-            measure: None
+            measure: Some(SymmetricMeasure::PerSide)
         })
     );
 }
@@ -169,6 +170,7 @@ fn a_work_plane_target_is_a_plane() {
         .groups([group(2, 120, &[121], DesignOperandRole::ROLE_0X5)])
         .entities([entity(121, 39, None)])
         .stated();
+    assert!(stated.noted(F3dLossCode::FeatureRevolvePlaneWorkPlaneAssumed));
     assert!(stated.complete());
     let Some(Span::Between { end, .. }) = &revolve(&stated).span else {
         panic!("expected two limits")

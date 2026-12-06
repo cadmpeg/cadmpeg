@@ -51,8 +51,8 @@ use super::sketch_lists::{
 };
 use super::sketch_projection::is_profile_stream_sketch;
 use super::stream_readings::{
-    is_revolve_profile, marker_reading, EntityIndex, MarkerReading, SolidEdges,
-    UnboundMarkerReading,
+    addition, is_revolve_profile, marker_reading, note_dropped_reading, EntityIndex, MarkerReading,
+    SolidEdges, UnboundMarkerReading, UnboundReason,
 };
 use super::transforms::{
     component_sketch_marker_transform, record_component_marker_coordinates,
@@ -68,7 +68,7 @@ use crate::design_read::nodes::{Node, Profile, Role};
 use crate::design_read::relations::SketchConstraint;
 use crate::design_read::sketches::{
     EllipseRadii, Sketch, SketchEntity, SketchEntityUse, SketchGeometry, SketchGeometryDefinition,
-    SketchPlacement,
+    SketchGeometryKind, SketchPlacement,
 };
 use crate::records::{
     FeatureInputLane, FeatureInputRelationFamily, SketchInputEntity, SketchInputKind,
@@ -76,9 +76,9 @@ use crate::records::{
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FinitePoint2;
 use cadmpeg_ir::AnnotationBuilder;
@@ -120,19 +120,21 @@ impl NodePositions {
     }
 }
 
-/// The sketch profile bodies of each lane whose archive walk read the whole
-/// stream (§2.3), by lane id.
+/// The profile bodies and proved feature inputs of each lane (§2.3).
 #[derive(Debug, Clone, Default)]
-pub(crate) struct ExactProfiles(HashMap<String, Vec<crate::carchive::SketchProfile>>);
+pub(crate) struct ExactProfiles {
+    bodies: HashMap<String, Vec<crate::carchive::SketchProfile>>,
+    pub(crate) inputs: HashMap<String, Vec<(String, String)>>,
+}
 
 impl ExactProfiles {
     /// Keep the profile bodies of the lane `lane`.
     pub(crate) fn insert(&mut self, lane: &str, profiles: Vec<crate::carchive::SketchProfile>) {
-        self.0.insert(lane.to_owned(), profiles);
+        self.bodies.insert(lane.to_owned(), profiles);
     }
 
     fn of(&self, lane: &str) -> Option<&[crate::carchive::SketchProfile]> {
-        self.0.get(lane).map(Vec::as_slice)
+        self.bodies.get(lane).map(Vec::as_slice)
     }
 }
 
@@ -258,10 +260,11 @@ fn compact_linear_dimensions(
         else {
             continue;
         };
+        let Some(value) = scalar.value else { continue };
         dimensions
             .entry(relation.feature_ref.as_str())
             .or_default()
-            .push(scalar.value.get() * native_to_ir);
+            .push(value.get() * native_to_ir);
     }
     dimensions
 }
@@ -329,8 +332,12 @@ pub(crate) fn bind_sketch_profiles(
             if sketch.native_ref.as_deref() != Some(lane.id.as_str()) {
                 continue;
             }
-            if let Some(source) = annotations.provenance.get(sketch.id.as_str()) {
-                lane_sketches.push((source.offset, position));
+            if let Some(offset) = annotations
+                .provenance
+                .get(sketch.id.as_str())
+                .and_then(|source| source.offset)
+            {
+                lane_sketches.push((offset, position));
             }
         }
         lane_sketches.sort_unstable();
@@ -1522,6 +1529,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
 
     let native_features = crate::records::HistoryFeatures::new(histories);
     let mut marker_owners = HashSet::new();
+    let mut dropped_readings = Vec::new();
     for owner in lanes
         .iter()
         .flat_map(|lane| &lane.sketch_entities)
@@ -1827,6 +1835,9 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                 // A later pass over configuration states meets the marker
                 // sketch the first pass read, and takes it in place of a
                 // stream circle only where the first pass did.
+                if stream_reading.is_some() && read.profiles.is_empty() {
+                    continue;
+                }
                 let stream = stream_reading
                     .as_ref()
                     .and_then(|stream| sketches.iter().find(|sketch| sketch.id == *stream));
@@ -1899,6 +1910,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
             let mut listed_entities = HashMap::new();
             let mut outside_profile = HashSet::new();
             let mut unread_admitted = Vec::new();
+            let projection_notes = losses.len();
             let project_coordinates = |[u, v]: [f64; 2]| {
                 let point = transform.apply(quantize(
                     Point2::new(u * NATIVE_TO_IR, v * NATIVE_TO_IR),
@@ -3040,12 +3052,22 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                 continue;
             };
             sketch.profiles = profiles;
-            if projected.is_empty() || (bound_sketch.is_some() && sketch.profiles.is_empty()) {
+            if projected.is_empty()
+                || (bound_sketch.is_some()
+                    && stream_reading.is_none()
+                    && sketch.profiles.is_empty())
+            {
                 continue;
             }
             let mut unbound = None;
             if let Some(stream) = &stream_reading {
-                if let Some(stream_sketch) = sketches.iter().find(|bound| bound.id == *stream) {
+                let feature = nodes[feature_index].id.clone();
+                let planar = finalizes_planar(projected.iter().chain(&held), |marker| {
+                    listed_elsewhere.iter().any(|(listed, _)| listed == marker)
+                });
+                let reason = if let Some(stream_sketch) =
+                    sketches.iter().find(|bound| bound.id == *stream)
+                {
                     let entities = EntityIndex::new(
                         projected.iter().chain(
                             sketch_entities
@@ -3053,29 +3075,107 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                                 .filter(|entity| entity.sketch == *stream),
                         ),
                     );
-                    let planar = finalizes_planar(projected.iter().chain(&held), |marker| {
-                        listed_elsewhere.iter().any(|(listed, _)| listed == marker)
-                    });
                     let revolve_profile = is_revolve_profile(nodes, &nodes[feature_index], stream);
-                    match marker_reading(
-                        &sketch,
-                        stream_sketch,
-                        &entities,
-                        planar,
-                        revolve_profile,
-                        solid,
-                    ) {
-                        MarkerReading::Binds(placement) => sketch.placement = placement,
-                        MarkerReading::Unbound(reason) => {
-                            unbound = Some(UnboundMarkerReading {
-                                marker: sketch_id.clone(),
-                                stream: stream.clone(),
-                                feature: nodes[feature_index].id.clone(),
-                                reason,
-                            });
+                    let reading = if sketch.profiles.is_empty() {
+                        MarkerReading::Stays
+                    } else {
+                        marker_reading(
+                            &sketch,
+                            stream_sketch,
+                            &entities,
+                            planar,
+                            revolve_profile,
+                            solid,
+                        )
+                    };
+                    match reading {
+                        MarkerReading::Binds(placement) => {
+                            sketch.placement = placement;
+                            None
                         }
-                        MarkerReading::Stays => continue,
+                        MarkerReading::Unbound(reason) => Some(reason),
+                        MarkerReading::Stays => {
+                            let Some(added) = addition(
+                                ctx,
+                                &sketch,
+                                projected.iter().chain(&held),
+                                stream_sketch,
+                                &entities,
+                            )?
+                            else {
+                                forget_projection_notes(losses, projection_notes, &sketch_id);
+                                continue;
+                            };
+                            Some(UnboundReason::StreamBinding(added))
+                        }
                     }
+                } else if sketch.profiles.is_empty() {
+                    Some(UnboundReason::StreamUnread)
+                } else {
+                    None
+                };
+                if let Some(reason) = reason {
+                    if !planar {
+                        forget_projection_notes(losses, projection_notes, &sketch_id);
+                        let geometry = projected
+                            .iter()
+                            .chain(&held)
+                            .map(|entity| {
+                                final_definition(entity, |marker| {
+                                    listed_elsewhere
+                                        .iter()
+                                        .find(|(listed, _)| listed == marker)
+                                        .map(|(_, read)| &read.record.geometry)
+                                })
+                                .clone()
+                            })
+                            .collect::<Vec<_>>();
+                        let key = (
+                            feature.clone(),
+                            stream.clone(),
+                            sketch.configuration.clone(),
+                            sketch.placement,
+                            geometry,
+                            reason,
+                        );
+                        if !dropped_readings.contains(&key) {
+                            note_dropped_reading(&sketch_id, stream, &feature, reason, losses);
+                            dropped_readings.push(key);
+                        }
+                        continue;
+                    }
+                    let drawn = projected
+                        .iter()
+                        .chain(&held)
+                        .map(|entity| {
+                            final_definition(entity, |marker| {
+                                listed_elsewhere
+                                    .iter()
+                                    .find(|(listed, _)| listed == marker)
+                                    .map(|(_, read)| &read.record.geometry)
+                            })
+                        })
+                        .collect::<Vec<_>>();
+                    if repeated_marker_reading(
+                        sketches,
+                        sketch_entities,
+                        held_geometry,
+                        &sketch,
+                        &drawn,
+                        native_feature.ordinal,
+                    )
+                    .is_some()
+                    {
+                        forget_projection_notes(losses, projection_notes, &sketch_id);
+                        continue;
+                    }
+                    unbound = Some(UnboundMarkerReading {
+                        marker: sketch_id.clone(),
+                        stream: stream.clone(),
+                        feature,
+                        reason,
+                    });
+                    sketch.name = None;
                 }
             } else if let Some(bound_sketch) = &bound_sketch {
                 sketch_entities.retain(|entity| entity.sketch != *bound_sketch);
@@ -3131,6 +3231,96 @@ fn marker_sketch_id(lane_key: &str, ordinal: u32) -> Option<SketchId> {
         "sldprt:model:sketch#{MARKER_SKETCH_KIND}:{lane_key}:{ordinal}"
     ))
     .ok()
+}
+
+/// The feature ordinal of the marker sketch `id`, read from any lane.
+fn marker_sketch_ordinal(id: &SketchId) -> Option<u32> {
+    let prefix = format!("sldprt:model:sketch#{MARKER_SKETCH_KIND}:");
+    id.as_str()
+        .strip_prefix(prefix.as_str())?
+        .rsplit_once(':')?
+        .1
+        .parse()
+        .ok()
+}
+
+/// The unbound marker sketch of feature `ordinal` read from another lane
+/// that repeats `sketch`, whose entities have the geometry `drawn`: it has
+/// the same placement, and its entities, held arc handles among them, have
+/// the geometry of `drawn`, one for one. Both sides are compared with the
+/// geometry the finalize pass gives a placeholder from its marker's
+/// `sgSketch` record (`final_definition`).
+fn repeated_marker_reading<'s>(
+    sketches: &'s [Sketch],
+    sketch_entities: &[SketchEntity],
+    held: &HeldMarkerGeometry,
+    sketch: &Sketch,
+    drawn: &[&SketchGeometryKind],
+    ordinal: u32,
+) -> Option<&'s Sketch> {
+    sketches
+        .iter()
+        .filter(|other| {
+            other.id != sketch.id
+                && other.configuration == sketch.configuration
+                && other.placement == sketch.placement
+                && marker_sketch_ordinal(&other.id) == Some(ordinal)
+        })
+        .find(|other| {
+            let mut unmatched = sketch_entities
+                .iter()
+                .chain(&held.handles)
+                .filter(|entity| entity.sketch == other.id)
+                .map(|entity| {
+                    final_definition(entity, |marker| {
+                        held.listed
+                            .get(&(other.id.clone(), marker.to_owned()))
+                            .map(|read| &read.record.geometry)
+                    })
+                })
+                .collect::<Vec<_>>();
+            unmatched.len() == drawn.len()
+                && drawn.iter().all(|definition| {
+                    unmatched
+                        .iter()
+                        .position(|candidate| candidate == definition)
+                        .map(|index| unmatched.swap_remove(index))
+                        .is_some()
+                })
+        })
+}
+
+/// The geometry of `entity` once [`finalize_unread_marker_entities`] runs:
+/// for a placeholder, the `sgSketch` record geometry that `listed` holds for
+/// its marker, where it holds one; otherwise its own.
+fn final_definition<'a>(
+    entity: &'a SketchEntity,
+    listed: impl Fn(&str) -> Option<&'a SketchGeometry>,
+) -> &'a SketchGeometryKind {
+    let placeholder = matches!(
+        entity.geometry.definition(),
+        SketchGeometryDefinition::Native { native_kind }
+            if native_kind.as_str().starts_with(MARKER_GEOMETRY_PLACEHOLDER)
+    );
+    placeholder
+        .then(|| entity.native_ref.as_deref().and_then(&listed))
+        .flatten()
+        .map_or_else(|| entity.geometry.definition(), SketchGeometry::definition)
+}
+
+/// Removes the losses charged from index `from` on that name `sketch`, a
+/// marker sketch that does not join the model.
+fn forget_projection_notes(
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    from: usize,
+    sketch: &SketchId,
+) {
+    let charged = losses.split_off(from.min(losses.len()));
+    losses.extend(
+        charged
+            .into_iter()
+            .filter(|loss| !loss.message.contains(sketch.as_str())),
+    );
 }
 
 /// The closed profiles of a marker sketch's `projected` entities. A curve in
@@ -3329,6 +3519,7 @@ pub(crate) fn project_sketch_block_profiles(
                     let Role::Instance {
                         block: Some((block_source_number, block)),
                         placement: Some(transform),
+                        ..
                     } = &nodes[instance_index].role
                     else {
                         instances_complete = false;
@@ -4201,6 +4392,7 @@ mod detached_legacy_sketch_tests {
         MarkerSketchEntities, SketchBlockInstancePlacement, SketchBlockProfileInput, SortedOffsets,
         TerminalRelationCarriers,
     };
+    use crate::design_read::nodes::{Node, Role};
     use crate::design_read::sketches::Sketch;
     use crate::design_read::sketches::SketchEntity;
     use crate::design_read::sketches::SketchEntityUse;
@@ -4217,14 +4409,12 @@ mod detached_legacy_sketch_tests {
         Feature, FeatureHistory, FeatureInputClass, FeatureInputRelationFamily,
         FeatureInputRelationInstance,
     };
-    use cadmpeg_ir::features::FeatureDefinition;
-    use cadmpeg_ir::features::FeatureOperation;
+    use cadmpeg_ir::design::ids::SketchEntityId;
+    use cadmpeg_ir::design::ids::SketchId;
     use cadmpeg_ir::math::Point2;
     use cadmpeg_ir::math::Point3;
     use cadmpeg_ir::math::Vector3;
     use cadmpeg_ir::scalar::Length;
-    use cadmpeg_ir::sketches::SketchEntityId;
-    use cadmpeg_ir::sketches::SketchId;
     use cadmpeg_ir::transform::Transform;
     use std::collections::BTreeMap;
     use std::collections::HashMap;
@@ -4247,6 +4437,19 @@ mod detached_legacy_sketch_tests {
             properties: BTreeMap::new(),
             text: None,
             content: Vec::new(),
+        }
+    }
+
+    fn sketch_node(id: &str, name: &str, native: &str) -> Node {
+        Node {
+            id: cadmpeg_ir::design::ids::FeatureId::mint(id).expect("identity grammar"),
+            name: Some(name.into()),
+            suppressed: false,
+            native_ref: native.into(),
+            role: Role::Sketch(None),
+            component: None,
+            references: Vec::new(),
+            repeats: None,
         }
     }
 
@@ -4299,23 +4502,16 @@ mod detached_legacy_sketch_tests {
             references: Vec::new(),
             sketch_entities: Vec::new(),
         };
-        let feature = cadmpeg_ir::features::Feature {
-            product_definition: None,
-            id: cadmpeg_ir::features::FeatureId::mint("synthetic:test:id#profile-feature").unwrap(),
-            ordinal: 0,
+        let feature = Node {
+            id: cadmpeg_ir::design::ids::FeatureId::mint("synthetic:test:id#profile-feature")
+                .unwrap(),
             name: None,
-            suppressed: None,
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-            source_properties: BTreeMap::new(),
-            source_tag: None,
-            source_text: None,
-            source_content: cadmpeg_ir::features::FeatureContent::default(),
-            native_ref: Some("feature".into()),
-            evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-                FeatureDefinition::Operation(FeatureOperation::Sketch {
-                    sketch: cadmpeg_ir::features::SketchFeatureBinding::Unresolved,
-                }),
-            ),
+            suppressed: false,
+            native_ref: "feature".into(),
+            role: Role::Sketch(None),
+            component: None,
+            references: Vec::new(),
+            repeats: None,
         };
         let sketch = sketch();
         let mut builder = cadmpeg_ir::AnnotationBuilder::new();
@@ -4324,25 +4520,20 @@ mod detached_legacy_sketch_tests {
         builder.note(&sketch.id, &stream, 1, Some("profile"));
         let annotations = builder.build();
         let mut admitted = [feature.clone()];
-        crate::test_support::design_read::on_nodes(&mut admitted, |read_nodes| {
-            super::bind_sketch_profiles(
-                read_nodes,
-                super::SketchArenas {
-                    sketches: &mut vec![sketch.clone()],
-                    sketch_entities: &mut Vec::new(),
-                    sketch_constraints: &mut Vec::new(),
-                    annotations: &mut annotations.clone(),
-                },
-                &[],
-                std::slice::from_ref(&history),
-                std::slice::from_ref(&lane),
-                &super::ExactProfiles::default(),
-            );
-        });
-        assert!(matches!(admitted[0].evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(id)),
-            }) if id == &sketch.id));
+        super::bind_sketch_profiles(
+            &mut admitted,
+            super::SketchArenas {
+                sketches: &mut vec![sketch.clone()],
+                sketch_entities: &mut Vec::new(),
+                sketch_constraints: &mut Vec::new(),
+                annotations: &mut annotations.clone(),
+            },
+            &[],
+            std::slice::from_ref(&history),
+            std::slice::from_ref(&lane),
+            &super::ExactProfiles::default(),
+        );
+        assert!(matches!(&admitted[0].role, Role::Sketch(Some(id)) if id == &sketch.id));
     }
 
     #[test]
@@ -4382,30 +4573,20 @@ mod detached_legacy_sketch_tests {
             references: Vec::new(),
             sketch_entities: Vec::new(),
         };
-        let neutral = natives
-            .each_ref()
-            .map(|native| cadmpeg_ir::features::Feature {
-                product_definition: None,
-                id: cadmpeg_ir::features::FeatureId::mint(format!(
-                    "synthetic:test:id#{}",
-                    native.id
-                ))
-                .unwrap(),
-                ordinal: 0,
-                name: None,
-                suppressed: None,
-                dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-                source_properties: BTreeMap::new(),
-                source_tag: None,
-                source_text: None,
-                source_content: cadmpeg_ir::features::FeatureContent::default(),
-                native_ref: Some(native.id.clone()),
-                evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-                    FeatureDefinition::Operation(FeatureOperation::Sketch {
-                        sketch: cadmpeg_ir::features::SketchFeatureBinding::Unresolved,
-                    }),
-                ),
-            });
+        let neutral = natives.each_ref().map(|native| Node {
+            id: cadmpeg_ir::design::ids::FeatureId::mint(format!(
+                "synthetic:test:id#{}",
+                native.id
+            ))
+            .unwrap(),
+            name: None,
+            suppressed: false,
+            native_ref: native.id.clone(),
+            role: Role::Sketch(None),
+            component: None,
+            references: Vec::new(),
+            repeats: None,
+        });
         let sketch = sketch();
         let mut builder = cadmpeg_ir::AnnotationBuilder::new();
         let stream =
@@ -4414,40 +4595,28 @@ mod detached_legacy_sketch_tests {
         let annotations = builder.build();
         for _ in 0..32 {
             let mut admitted = neutral.clone();
-            crate::test_support::design_read::on_nodes(&mut admitted, |read_nodes| {
-                super::bind_sketch_profiles(
-                    read_nodes,
-                    super::SketchArenas {
-                        sketches: &mut vec![sketch.clone()],
-                        sketch_entities: &mut Vec::new(),
-                        sketch_constraints: &mut Vec::new(),
-                        annotations: &mut annotations.clone(),
-                    },
-                    &[],
-                    std::slice::from_ref(&history),
-                    std::slice::from_ref(&lane),
-                    &super::ExactProfiles::default(),
-                );
-            });
-            assert!(matches!(
-                admitted[0].evaluation.definition(),
-                FeatureDefinition::Operation(FeatureOperation::Sketch {
-                    sketch: cadmpeg_ir::features::SketchFeatureBinding::Unresolved,
-                })
-            ));
-            assert!(matches!(
-                admitted[1].evaluation.definition(),
-                FeatureDefinition::Operation(FeatureOperation::Sketch {
-                    sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(id)),
-                }) if id == &sketch.id
-            ));
+            super::bind_sketch_profiles(
+                &mut admitted,
+                super::SketchArenas {
+                    sketches: &mut vec![sketch.clone()],
+                    sketch_entities: &mut Vec::new(),
+                    sketch_constraints: &mut Vec::new(),
+                    annotations: &mut annotations.clone(),
+                },
+                &[],
+                std::slice::from_ref(&history),
+                std::slice::from_ref(&lane),
+                &super::ExactProfiles::default(),
+            );
+            assert!(matches!(&admitted[0].role, Role::Sketch(None)));
+            assert!(matches!(&admitted[1].role, Role::Sketch(Some(id)) if id == &sketch.id));
         }
     }
 
     pub(super) fn compact_profile_projection_fixture() -> (
         FeatureHistory,
         FeatureInputLane,
-        cadmpeg_ir::features::Feature,
+        crate::design_read::nodes::Node,
     ) {
         use crate::layout::constructed_reference_plane_matrix_frame;
         let history = FeatureHistory {
@@ -4517,23 +4686,16 @@ mod detached_legacy_sketch_tests {
                 })
                 .collect(),
         };
-        let feature = cadmpeg_ir::features::Feature {
-            product_definition: None,
-            id: cadmpeg_ir::features::FeatureId::mint("synthetic:test:id#profile-feature").unwrap(),
-            ordinal: 0,
+        let feature = crate::design_read::nodes::Node {
+            id: cadmpeg_ir::design::ids::FeatureId::mint("synthetic:test:id#profile-feature")
+                .unwrap(),
             name: None,
-            suppressed: None,
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-            source_properties: BTreeMap::new(),
-            source_tag: None,
-            source_text: None,
-            source_content: cadmpeg_ir::features::FeatureContent::default(),
-            native_ref: Some("feature".into()),
-            evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-                FeatureDefinition::Operation(FeatureOperation::Sketch {
-                    sketch: cadmpeg_ir::features::SketchFeatureBinding::Unresolved,
-                }),
-            ),
+            suppressed: false,
+            native_ref: "feature".into(),
+            role: crate::design_read::nodes::Role::Sketch(None),
+            component: None,
+            references: Vec::new(),
+            repeats: None,
         };
         (history, lane, feature)
     }
@@ -4552,27 +4714,24 @@ mod detached_legacy_sketch_tests {
         let mut entities = Vec::new();
         let mut losses = Vec::new();
         let mut admitted = [feature.clone()];
-        crate::test_support::design_read::on_nodes(&mut admitted, |read_nodes| {
-            super::project_compact_sketch_profiles(
-                &service,
-                read_nodes,
-                &mut sketches,
-                &mut entities,
-                std::slice::from_ref(&history),
-                std::slice::from_ref(&lane),
-                &mut losses,
-            )
-        })
+        super::project_compact_sketch_profiles(
+            &service,
+            &mut admitted,
+            &mut sketches,
+            &mut entities,
+            std::slice::from_ref(&history),
+            std::slice::from_ref(&lane),
+            &mut losses,
+        )
         .unwrap();
         assert_eq!(sketches.len(), 1);
         assert_eq!(sketches[0].profiles.len(), 1);
         assert_eq!(sketches[0].profiles[0].len(), 4);
         assert_eq!(entities.len(), 4);
         assert!(losses.is_empty());
-        assert!(matches!(admitted[0].evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(id)),
-            }) if id == &sketches[0].id));
+        assert!(
+            matches!(&admitted[0].role, crate::design_read::nodes::Role::Sketch(Some(id)) if id == &sketches[0].id)
+        );
     }
 
     #[test]
@@ -4595,24 +4754,21 @@ mod detached_legacy_sketch_tests {
             let mut entities = Vec::new();
             let mut losses = Vec::new();
             let mut admitted = [feature.clone()];
-            crate::test_support::design_read::on_nodes(&mut admitted, |read_nodes| {
-                super::project_compact_sketch_profiles(
-                    &service,
-                    read_nodes,
-                    &mut sketches,
-                    &mut entities,
-                    std::slice::from_ref(&history),
-                    std::slice::from_ref(&lane),
-                    &mut losses,
-                )
-            })
+            super::project_compact_sketch_profiles(
+                &service,
+                &mut admitted,
+                &mut sketches,
+                &mut entities,
+                std::slice::from_ref(&history),
+                std::slice::from_ref(&lane),
+                &mut losses,
+            )
             .unwrap();
             assert_eq!(sketches.len(), 1);
             assert_eq!(entities.len(), 4);
-            assert!(matches!(admitted[0].evaluation.definition(),
-                FeatureDefinition::Operation(FeatureOperation::Sketch {
-                    sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(id)),
-                }) if id == &sketches[0].id));
+            assert!(
+                matches!(&admitted[0].role, crate::design_read::nodes::Role::Sketch(Some(id)) if id == &sketches[0].id)
+            );
         }
     }
 
@@ -4802,12 +4958,14 @@ mod detached_legacy_sketch_tests {
                     feature_ref: None,
                     ordinal: u32::try_from(ordinal).unwrap(),
                     offset: ordinal,
-                    object_id: 0,
+                    object_id: Some(0),
                     name: "name".into(),
-                    value: cadmpeg_ir::scalar::FiniteReal::new(
-                        f64::from(u32::try_from(ordinal).unwrap()) + 0.5,
-                    )
-                    .unwrap(),
+                    value: Some(
+                        cadmpeg_ir::scalar::FiniteReal::new(
+                            f64::from(u32::try_from(ordinal).unwrap()) + 0.5,
+                        )
+                        .unwrap(),
+                    ),
                     role: crate::records::FeatureInputScalarRole::Driving,
                     operands: Vec::new(),
                     archive_class: None,
@@ -4868,7 +5026,7 @@ mod detached_legacy_sketch_tests {
                     })
                     .filter_map(|relation| relation.parameter_scalar_ref())
                     .filter_map(|scalar| lane.scalars.iter().find(|record| record.id == scalar))
-                    .map(|scalar| scalar.value.get() * NATIVE_TO_IR)
+                    .filter_map(|scalar| scalar.value.map(|value| value.get() * NATIVE_TO_IR))
                     .collect::<Vec<_>>();
                 assert_eq!(
                     indexed.get(feature_id).map_or(&[][..], Vec::as_slice),
@@ -4961,27 +5119,7 @@ mod detached_legacy_sketch_tests {
             sketch_entities: Vec::new(),
         };
         let expected_sketch = SketchId::mint("sldprt:model:sketch#markers:1:30").unwrap();
-        let mut neutral_feature = cadmpeg_ir::features::Feature {
-            product_definition: None,
-            id: cadmpeg_ir::features::FeatureId::mint("synthetic:test:id#neutral")
-                .expect("identity grammar"),
-            ordinal: 30,
-            name: None,
-            suppressed: None,
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-            source_properties: std::collections::BTreeMap::default(),
-            source_tag: None,
-            source_text: None,
-            source_content: cadmpeg_ir::features::FeatureContent::default(),
-            evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-                FeatureDefinition::Operation(FeatureOperation::Sketch {
-                    sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(None),
-                }),
-            ),
-            native_ref: None,
-        };
-        neutral_feature.name = Some("empty".into());
-        neutral_feature.native_ref = Some("feature".into());
+        let neutral_feature = sketch_node("synthetic:test:id#neutral", "empty", "feature");
         let mut features = vec![neutral_feature];
         let mut sketches = Vec::new();
         let mut sketch_entities = Vec::new();
@@ -4993,23 +5131,21 @@ mod detached_legacy_sketch_tests {
             &cadmpeg_core::decode::DecodePolicy::service(),
         )
         .expect("profile fixture fits service policy");
-        crate::test_support::design_read::on_nodes(&mut features, |read_nodes| {
-            project_marker_backed_sketches(
-                &ctx,
-                read_nodes,
-                &mut sketches,
-                MarkerSketchEntities {
-                    projected: &mut sketch_entities,
-                    held: &mut HeldMarkerGeometry::default(),
-                },
-                crate::resolved_features::profiles::MarkerSources {
-                    histories: &[history],
-                    lanes: &[lane],
-                    solid: &crate::resolved_features::stream_readings::SolidEdges::default(),
-                },
-                &mut Vec::new(),
-            )
-        })
+        project_marker_backed_sketches(
+            &ctx,
+            &mut features,
+            &mut sketches,
+            MarkerSketchEntities {
+                projected: &mut sketch_entities,
+                held: &mut HeldMarkerGeometry::default(),
+            },
+            crate::resolved_features::profiles::MarkerSources {
+                histories: &[history],
+                lanes: &[lane],
+                solid: &crate::resolved_features::stream_readings::SolidEdges::default(),
+            },
+            &mut Vec::new(),
+        )
         .expect("marker profile projection fits service policy");
 
         assert_eq!(sketches.len(), 1);
@@ -5021,11 +5157,8 @@ mod detached_legacy_sketch_tests {
         assert_eq!(sketches[0].placement, SketchPlacement::Unresolved {});
         assert!(sketch_entities.is_empty());
         assert!(matches!(
-            features[0].evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch)),
-                ..
-            }) if sketch == &expected_sketch
+            &features[0].role,
+            Role::Sketch(Some(sketch)) if sketch == &expected_sketch
         ));
     }
 
@@ -5070,27 +5203,7 @@ mod detached_legacy_sketch_tests {
             references: Vec::new(),
             sketch_entities: vec![unbound],
         };
-        let mut neutral_feature = cadmpeg_ir::features::Feature {
-            product_definition: None,
-            id: cadmpeg_ir::features::FeatureId::mint("synthetic:test:id#neutral")
-                .expect("identity grammar"),
-            ordinal: 30,
-            name: None,
-            suppressed: None,
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-            source_properties: std::collections::BTreeMap::default(),
-            source_tag: None,
-            source_text: None,
-            source_content: cadmpeg_ir::features::FeatureContent::default(),
-            evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-                FeatureDefinition::Operation(FeatureOperation::Sketch {
-                    sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(None),
-                }),
-            ),
-            native_ref: None,
-        };
-        neutral_feature.name = Some("empty".into());
-        neutral_feature.native_ref = Some("feature".into());
+        let neutral_feature = sketch_node("synthetic:test:id#neutral", "empty", "feature");
         let mut features = vec![neutral_feature];
         let mut sketches = Vec::new();
         let mut sketch_entities = Vec::new();
@@ -5102,34 +5215,25 @@ mod detached_legacy_sketch_tests {
             &cadmpeg_core::decode::DecodePolicy::service(),
         )
         .expect("profile fixture fits service policy");
-        crate::test_support::design_read::on_nodes(&mut features, |read_nodes| {
-            project_marker_backed_sketches(
-                &ctx,
-                read_nodes,
-                &mut sketches,
-                MarkerSketchEntities {
-                    projected: &mut sketch_entities,
-                    held: &mut HeldMarkerGeometry::default(),
-                },
-                crate::resolved_features::profiles::MarkerSources {
-                    histories: &[history],
-                    lanes: &[lane],
-                    solid: &crate::resolved_features::stream_readings::SolidEdges::default(),
-                },
-                &mut Vec::new(),
-            )
-        })
+        project_marker_backed_sketches(
+            &ctx,
+            &mut features,
+            &mut sketches,
+            MarkerSketchEntities {
+                projected: &mut sketch_entities,
+                held: &mut HeldMarkerGeometry::default(),
+            },
+            crate::resolved_features::profiles::MarkerSources {
+                histories: &[history],
+                lanes: &[lane],
+                solid: &crate::resolved_features::stream_readings::SolidEdges::default(),
+            },
+            &mut Vec::new(),
+        )
         .expect("marker profile projection fits service policy");
 
         assert!(sketches.is_empty());
-        assert!(matches!(
-            features[0].evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Unresolved
-                    | cadmpeg_ir::features::SketchFeatureBinding::Planar(None),
-                ..
-            })
-        ));
+        assert!(matches!(&features[0].role, Role::Sketch(None)));
     }
 
     #[test]
@@ -5176,25 +5280,7 @@ mod detached_legacy_sketch_tests {
             references: Vec::new(),
             sketch_entities: vec![point],
         };
-        let neutral_feature = cadmpeg_ir::features::Feature {
-            product_definition: None,
-            id: cadmpeg_ir::features::FeatureId::mint("synthetic:test:id#neutral")
-                .expect("identity grammar"),
-            ordinal: 30,
-            name: Some("point".into()),
-            suppressed: None,
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-            source_properties: std::collections::BTreeMap::default(),
-            source_tag: None,
-            source_text: None,
-            source_content: cadmpeg_ir::features::FeatureContent::default(),
-            evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-                FeatureDefinition::Operation(FeatureOperation::Sketch {
-                    sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(None),
-                }),
-            ),
-            native_ref: Some("feature".into()),
-        };
+        let neutral_feature = sketch_node("synthetic:test:id#neutral", "point", "feature");
         let arena = cadmpeg_core::decode::DecodeArena::new();
         let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
             &[],
@@ -5206,23 +5292,21 @@ mod detached_legacy_sketch_tests {
             let mut features = vec![neutral_feature.clone()];
             let mut sketches = Vec::new();
             let mut sketch_entities = Vec::new();
-            crate::test_support::design_read::on_nodes(&mut features, |read_nodes| {
-                project_marker_backed_sketches(
-                    &ctx,
-                    read_nodes,
-                    &mut sketches,
-                    MarkerSketchEntities {
-                        projected: &mut sketch_entities,
-                        held: &mut HeldMarkerGeometry::default(),
-                    },
-                    crate::resolved_features::profiles::MarkerSources {
-                        histories: std::slice::from_ref(&history),
-                        lanes: std::slice::from_ref(&lane),
-                        solid: &crate::resolved_features::stream_readings::SolidEdges::default(),
-                    },
-                    &mut Vec::new(),
-                )
-            })
+            project_marker_backed_sketches(
+                &ctx,
+                &mut features,
+                &mut sketches,
+                MarkerSketchEntities {
+                    projected: &mut sketch_entities,
+                    held: &mut HeldMarkerGeometry::default(),
+                },
+                crate::resolved_features::profiles::MarkerSources {
+                    histories: std::slice::from_ref(&history),
+                    lanes: std::slice::from_ref(&lane),
+                    solid: &crate::resolved_features::stream_readings::SolidEdges::default(),
+                },
+                &mut Vec::new(),
+            )
             .expect("marker profile projection fits service policy");
 
             assert_eq!(sketches.len(), 1);
@@ -5390,7 +5474,7 @@ mod detached_legacy_sketch_tests {
         use super::super::transforms::feature_sketch_marker_transform;
         use super::SupportFrame;
         use super::{project_detached_legacy_config_sketches, PlaneBinding, PlaneBindings};
-        use cadmpeg_ir::features::PrincipalPlane;
+        use crate::classification::PrincipalPlane;
 
         let histories = [FeatureHistory {
             id: "history".into(),
@@ -5405,25 +5489,11 @@ mod detached_legacy_sketch_tests {
             (PlaneBinding::Principal(PrincipalPlane::Top), 1000.0),
             (PlaneBinding::Stored, -1000.0),
         ] {
-            let mut features = [cadmpeg_ir::features::Feature {
-                product_definition: None,
-                id: cadmpeg_ir::features::FeatureId::mint("synthetic:test:id#legacy-profile")
-                    .unwrap(),
-                ordinal: 30,
-                name: Some("profile".into()),
-                suppressed: Some(false),
-                dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-                source_properties: BTreeMap::new(),
-                source_tag: None,
-                source_text: None,
-                source_content: cadmpeg_ir::features::FeatureContent::default(),
-                evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-                    FeatureDefinition::Operation(FeatureOperation::Sketch {
-                        sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(None),
-                    }),
-                ),
-                native_ref: Some("feature".into()),
-            }];
+            let mut features = [sketch_node(
+                "synthetic:test:id#legacy-profile",
+                "profile",
+                "feature",
+            )];
             let frames = HashMap::from([(
                 "feature".to_owned(),
                 SupportFrame {
@@ -5433,17 +5503,15 @@ mod detached_legacy_sketch_tests {
             )]);
             let mut sketches = Vec::new();
             let mut entities = Vec::new();
-            crate::test_support::design_read::on_nodes(&mut features, |read_nodes| {
-                project_detached_legacy_config_sketches(
-                    read_nodes,
-                    &mut sketches,
-                    &mut entities,
-                    &crate::records::HistoryFeatures::new(&histories),
-                    &lanes,
-                    &frames,
-                    &mut PlaneBindings::default(),
-                );
-            });
+            project_detached_legacy_config_sketches(
+                &mut features,
+                &mut sketches,
+                &mut entities,
+                &crate::records::HistoryFeatures::new(&histories),
+                &lanes,
+                &frames,
+                &mut PlaneBindings::default(),
+            );
             let [sketch] = sketches.as_slice() else {
                 panic!("one legacy sketch: {sketches:?}");
             };
@@ -5458,12 +5526,8 @@ mod detached_legacy_sketch_tests {
             assert!(!points.contains(&Point2::new(8000.0, -v)), "{points:?}");
             let stored = crate::resolved_features::grid::quantize(Point2::new(8.0, 1.0), 1.0);
             assert_eq!(
-                feature_sketch_marker_transform(
-                    sketch,
-                    1.0,
-                    &crate::test_support::design_read::nodes(&features)
-                )
-                .and_then(|transform| transform.apply(stored)),
+                feature_sketch_marker_transform(sketch, 1.0, &features)
+                    .and_then(|transform| transform.apply(stored)),
                 Some((8, if v > 0.0 { 1 } else { -1 }))
             );
         }
@@ -5486,34 +5550,30 @@ mod detached_legacy_sketch_tests {
             &cadmpeg_core::decode::DecodePolicy::service(),
         )
         .unwrap();
-        crate::test_support::design_read::on_nodes(&mut [], |read_nodes| {
-            project_marker_backed_sketches(
-                &service,
-                read_nodes,
-                &mut Vec::new(),
-                MarkerSketchEntities {
-                    projected: &mut Vec::new(),
-                    held: &mut HeldMarkerGeometry::default(),
-                },
-                crate::resolved_features::profiles::MarkerSources {
-                    histories: &[history],
-                    lanes: &[],
-                    solid: &crate::resolved_features::stream_readings::SolidEdges::default(),
-                },
-                &mut Vec::new(),
-            )
-        })
+        project_marker_backed_sketches(
+            &service,
+            &mut [],
+            &mut Vec::new(),
+            MarkerSketchEntities {
+                projected: &mut Vec::new(),
+                held: &mut HeldMarkerGeometry::default(),
+            },
+            crate::resolved_features::profiles::MarkerSources {
+                histories: &[history],
+                lanes: &[],
+                solid: &crate::resolved_features::stream_readings::SolidEdges::default(),
+            },
+            &mut Vec::new(),
+        )
         .unwrap();
     }
 
     #[test]
     fn repeated_block_placements_keep_their_own_endpoints() {
-        use crate::design_v11::tests::{
-            restated::charge, sketch_and_extrude, state_zero::project_profile,
-        };
+        use crate::design_v11::tests::state_zero::{project_extrude, read_fixture};
         use cadmpeg_ir::design::ops::sketch::{DefiningRole, EntityDefinition, PlanarCurve};
 
-        let (mut ir, _) = sketch_and_extrude();
+        let (mut ir, mut read) = read_fixture(10.0);
         let mut source = sketch();
         let source_id = source.id.clone();
         let line = |key: &str, start, end, refs: [&str; 2]| {
@@ -5524,7 +5584,10 @@ mod detached_legacy_sketch_tests {
                     .try_into()
                     .unwrap(),
             )
-            .with_endpoint_refs(refs.map(str::to_owned).into())
+            .with_endpoint_refs(
+                refs.map(|key| format!("synthetic:test:record#{key}"))
+                    .into(),
+            )
         };
         let first = line(
             "first",
@@ -5572,7 +5635,7 @@ mod detached_legacy_sketch_tests {
             },
         ];
         let assembled = assemble_sketch_block_profile(&SketchBlockProfileInput {
-            sketch_id: &ir.model.sketches[0].id,
+            sketch_id: &read.sketches[0].id,
             native_profile: &feature(),
             native_ref: "lane",
             configuration: None,
@@ -5586,14 +5649,12 @@ mod detached_legacy_sketch_tests {
             .entities
             .iter()
             .all(|entity| entity.native_ref.is_none()));
-        let mut read = crate::test_support::design_read::read_of(&ir);
         read.sketches[0].profiles = assembled.sketch.profiles;
         read.sketch_entities = assembled.entities;
         read.sketch_constraints.clear();
-        crate::arenas::sketches::fill(&mut ir.model, &read);
-        project_profile(&mut ir, &std::collections::HashSet::new());
+        project_extrude(&mut ir, &read, &std::collections::HashSet::new());
         assert_eq!(ir.design.sketch_entities.len(), 12);
-        for (instance, u) in ir.model.sketch_entities.chunks_exact(3).zip([5.0, 15.0]) {
+        for (instance, u) in read.sketch_entities.chunks_exact(3).zip([5.0, 15.0]) {
             let (first, second) = (instance[0].id(), instance[1].id());
             let point = ir
                 .design
@@ -5614,11 +5675,6 @@ mod detached_legacy_sketch_tests {
                 .roles
                 .iter()
                 .any(|role| &role.of == second && role.role == DefiningRole::Start));
-            for curve in instance {
-                assert!(!charge(&ir, "sketch_entities", curve.id().as_str())
-                    .iter()
-                    .any(|field| field == "endpoint_refs"));
-            }
         }
     }
 

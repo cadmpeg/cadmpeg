@@ -510,10 +510,6 @@ fn om_numeric_expression_retains_formula_without_literal_value() {
     assert_eq!(expressions[0].name.as_str(), "p9");
     assert_eq!(expressions[0].expression, "p2 * 2 + p7_radius");
     assert_eq!(expressions[0].constant_value(), None);
-    assert_eq!(
-        super::expression_parameter_names(expressions[0].expression).collect::<Vec<_>>(),
-        vec!["p2", "p7_radius"]
-    );
 }
 
 #[test]
@@ -575,18 +571,22 @@ fn decode_retains_typed_nx_numeric_expression() {
     );
     let parameter = result
         .ir()
-        .model
+        .design
         .parameters
         .iter()
-        .find(|parameter| parameter.name == expressions[0].name.as_str())
-        .expect("required invariant");
+        .find(|parameter| {
+            parameter
+                .name
+                .as_ref()
+                .is_some_and(|name| name.as_str() == expressions[0].name.as_str())
+        })
+        .expect("design parameter");
     assert_eq!(
-        parameter.properties.get("declaration"),
-        Some(&declarations[0].id)
-    );
-    assert_eq!(
-        parameter.properties.get("declaration_object_id"),
-        Some(&"258".to_string())
+        parameter
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
+        Some(expressions[0].id.as_str())
     );
     let om_records = result
         .source_fidelity()
@@ -692,30 +692,28 @@ fn decode_retains_typed_nx_numeric_expression() {
     assert_eq!(handles[0].records, vec![object_records[1].id.clone()]);
     assert_eq!(handles[0].occurrence_count, 1);
     assert!(handles[0].external_records.is_empty());
-    assert_eq!(result.ir().model.features.len(), 1);
-    assert!(matches!(
-        result.ir().model.features[0].evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::TreeNode {
-                role: cadmpeg_ir::features::tree::FeatureTreeNodeRole::Equations,
-                ..
-            }
-        )
-    ));
-    assert_eq!(result.ir().model.features[0].suppressed, None);
-    assert_eq!(result.ir().model.parameters.len(), 1);
-    assert_eq!(result.ir().model.parameters[0].expression, "120");
-    let parameter = &result.ir().model.parameters[0];
-    assert_eq!(parameter.name, expressions[0].name.as_str());
-    assert!(matches!(
-        parameter.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Angle(
-            value
-        )) if value.get() == 120_f64.to_radians()
-    ));
-    assert_eq!(parameter.native_ref.as_ref(), Some(&expressions[0].id));
-    let validation = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model");
+    assert!(result.ir().design.features.is_empty());
+    assert_eq!(result.ir().design.parameters.len(), 1);
+    let parameter = &result.ir().design.parameters[0];
+    assert_eq!(
+        parameter
+            .name
+            .as_ref()
+            .map(cadmpeg_core::text::NonBlankString::as_str),
+        Some(expressions[0].name.as_str())
+    );
+    assert!(
+        matches!(parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if value.get() == 120_f64.to_radians())
+    );
+    assert_eq!(
+        parameter
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
+        Some(expressions[0].id.as_str())
+    );
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 }
 
@@ -923,28 +921,29 @@ fn decode_retains_nx_arrangement_configurations() {
     assert!(configurations[0].is_default);
     assert_eq!(configurations[1].name, "Exploded");
     assert!(!configurations[1].is_default);
-    assert_eq!(result.ir().model.configurations.len(), 2);
-    assert_eq!(result.ir().model.configurations[0].ordinal, 0);
-    assert_eq!(result.ir().model.configurations[0].source_index, Some(0));
+    let arrangements = &result.ir().design.arrangements;
+    assert_eq!(arrangements.len(), 2);
     assert_eq!(
-        result.ir().model.configurations[0].name.as_deref(),
+        arrangements[0]
+            .name
+            .as_ref()
+            .map(cadmpeg_core::text::NonBlankString::as_str),
         Some("Model")
     );
-    assert!(result.ir().model.configurations[0].active);
-    assert!(result.ir().model.configurations[0].bodies.is_none());
-    assert_eq!(result.ir().geometry.bodies.len(), 1);
-    for configuration in &result.ir().model.configurations {
-        assert!(configuration.parameter_values.is_empty());
-        assert!(configuration.parameter_overrides.is_empty());
-        assert!(configuration.feature_states.is_empty());
-    }
-    assert_eq!(result.ir().model.configurations[1].ordinal, 1);
     assert_eq!(
-        result.ir().model.configurations[1].name.as_deref(),
+        arrangements[1]
+            .name
+            .as_ref()
+            .map(cadmpeg_core::text::NonBlankString::as_str),
         Some("Exploded")
     );
-    assert!(!result.ir().model.configurations[1].active);
-    assert!(result.ir().model.configurations[1].bodies.is_none());
+    assert_eq!(result.ir().geometry.bodies.len(), 1);
+    assert!(result.ir().design.scopes[0]
+        .active_arrangements
+        .contains(&arrangements[0].id));
+    assert!(!result.ir().design.scopes[0]
+        .active_arrangements
+        .contains(&arrangements[1].id));
     let uses = result
         .ir()
         .native
@@ -955,10 +954,6 @@ fn decode_retains_nx_arrangement_configurations() {
     assert_eq!(uses.len(), 1);
     assert_eq!(uses[0].configuration, configurations[0].id);
     assert_eq!(uses[0].name, "Model");
-    assert_eq!(
-        result.ir().model.configurations[0].properties["active_attribute_use"],
-        uses[0].id
-    );
     let attributes = result
         .ir()
         .native
@@ -972,8 +967,8 @@ fn decode_retains_nx_arrangement_configurations() {
     let mut duplicate = attributes.clone();
     duplicate.push(attributes[0].clone());
     assert!(super::configuration_attribute_uses(&configurations, &duplicate).is_empty());
-    let validation = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 }
 
@@ -994,10 +989,10 @@ fn nx_neutral_active_configuration_requires_the_exact_attribute_join() {
         assert!(native[0].is_default);
         assert!(result
             .ir()
-            .model
-            .configurations
+            .design
+            .scopes
             .iter()
-            .all(|configuration| !configuration.active && configuration.bodies.is_none()));
+            .all(|scope| scope.active_arrangements.is_empty()));
     }
 }
 mod material_and_external_records;

@@ -3,17 +3,16 @@
 
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
-use cadmpeg_ir::features::extents::AngularTermination;
-use cadmpeg_ir::features::operation_settings::BooleanOp;
-use cadmpeg_ir::features::revolve::{RevolutionAxis, RevolveExtent};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::native::bytes::NativeBytes;
-use cadmpeg_ir::scalar::Angle;
-use cadmpeg_ir::sketches::SketchEntityId;
+use cadmpeg_ir::scalar::{Angle, PositiveAngle};
+use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
 use serde::{Deserialize, Serialize};
 
 use super::maps::{ProfileRead, RegionRead};
+use super::operation::BodyBoolean;
 use super::{
     PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty, PmDcFeaturePropertyKind,
     PmDcFeatureReferenceFamily, AUXILIARY_ENUM_TYPE, BOOLEAN_TYPE, BOUNDARY_PATCH_TYPE,
@@ -118,10 +117,16 @@ pub(super) fn parse_dimension(
     })
 }
 
+/// The axis of a revolve in model space.
+pub(crate) struct Axis {
+    pub(crate) origin: FinitePoint3,
+    pub(crate) direction: NonzeroVector3,
+}
+
 pub(crate) struct Operands {
-    pub(crate) axis: RevolutionAxis,
-    pub(crate) extent: RevolveExtent,
-    pub(crate) op: BooleanOp,
+    pub(crate) axis: Axis,
+    pub(crate) angle: PositiveAngle,
+    pub(crate) op: BodyBoolean,
     pub(crate) unresolved_control: bool,
 }
 
@@ -236,10 +241,10 @@ pub(crate) fn operands<'a>(
     let op = match enumeration(0, PmDcFeatureEnumFamily::PartOperation, 5)
         .ok_or(NativeReason::Operation)?
     {
-        1 => BooleanOp::NewBody,
-        2 => BooleanOp::Cut,
-        3 => BooleanOp::Join,
-        4 => BooleanOp::Intersect,
+        1 => BodyBoolean::NewBody,
+        2 => BodyBoolean::Cut,
+        3 => BodyBoolean::Join,
+        4 => BodyBoolean::Intersect,
         _ => return Err(NativeReason::Operation),
     };
     if enumeration(9, PmDcFeatureEnumFamily::Auxiliary, 4).ok_or(NativeReason::Slot(9))? != 0 {
@@ -308,15 +313,14 @@ pub(crate) fn operands<'a>(
     let direction_vector =
         cadmpeg_ir::units::UnitVector3::normalized(Vector3::new(span[0], span[1], span[2]))
             .ok_or(NativeReason::Axis)?;
-    let axis = RevolutionAxis {
-        origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
+    let axis = Axis {
+        origin: FinitePoint3::new(Point3::new(
             origin[0] * 10.0,
             origin[1] * 10.0,
             origin[2] * 10.0,
         ))
         .ok_or(NativeReason::Axis)?,
-        direction: cadmpeg_ir::features::geometry::FeatureDirection3::from(direction_vector),
-        reference: None,
+        direction: NonzeroVector3::from(direction_vector),
     };
     let extent_type = if source.save_version_major >= EXTENT_TYPE_12_FIRST_MAJOR {
         12
@@ -336,12 +340,10 @@ pub(crate) fn operands<'a>(
         1 => return Err(NativeReason::Direction(control)),
         other => return Err(NativeReason::Extent(other)),
     };
-    let angle = cadmpeg_ir::scalar::PositiveAngle::new(travel).ok_or(NativeReason::Angle)?;
+    let angle = PositiveAngle::new(travel).ok_or(NativeReason::Angle)?;
     Ok(Operands {
         axis,
-        extent: RevolveExtent::OneSided {
-            termination: AngularTermination::Angle { angle },
-        },
+        angle,
         op,
         unresolved_control,
     })
@@ -369,7 +371,7 @@ pub(crate) struct SketchAxis {
 impl SketchAxis {
     /// The axis in the sketch plane, or `None` when the axis does not lie in
     /// that plane or the sketch is unplaced.
-    pub(crate) fn in_sketch(sketch: &ReadSketch, axis: &RevolutionAxis) -> Option<Self> {
+    pub(crate) fn in_sketch(sketch: &ReadSketch, axis: &Axis) -> Option<Self> {
         let axes = &sketch.axes;
         let (frame_origin, normal, u) = (axes.origin.get(), axes.normal.get(), axes.u_axis.get());
         let normal = unit([normal.x, normal.y, normal.z])?;
@@ -467,8 +469,8 @@ fn unit(vector: [f64; 3]) -> Option<[f64; 3]> {
 /// circles about an axis in the sketch plane.
 pub(crate) fn profile_crosses_axis<'a>(
     profile: &ProfileRead,
-    axis: &RevolutionAxis,
-    sketch: impl Fn(&cadmpeg_ir::sketches::SketchId) -> Option<&'a ReadSketch>,
+    axis: &Axis,
+    sketch: impl Fn(&cadmpeg_ir::design::ids::SketchId) -> Option<&'a ReadSketch>,
     entity: impl Fn(&SketchEntityId) -> Option<&'a ReadEntity>,
 ) -> Option<bool> {
     let ProfileRead::Regions {

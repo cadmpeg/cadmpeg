@@ -244,7 +244,7 @@ pub(in crate::design) struct ParsedDesignParameter {
 #[derive(Clone, Copy, Default)]
 struct TrailerFlagNotes {
     /// Whether the expression trailer sets a flag the decoder does not
-    /// interpret: the compact opaque flag, or a flag byte of a nine-byte or
+    /// interpret: a compact opaque, third, or fourth flag, or a flag byte of a nine-byte or
     /// ten-byte trailer that `DiscriminatedTrailer.uninterpreted` names.
     uninterpreted: bool,
     /// Whether the driven flag of a nine-byte or ten-byte trailer is set.
@@ -558,15 +558,21 @@ fn wide_expression_trailer_flags(bytes: &[u8]) -> Option<WideTrailerFlags> {
 }
 
 fn compact_owned_trailer_flags(trailer: &[u8]) -> Option<(bool, bool)> {
-    if trailer.len() != compact_trailer::LEN
-        || trailer.get(compact_trailer::ZERO_RUN_3..) != Some(&[0; 3][..])
-    {
+    if trailer.len() != compact_trailer::LEN || trailer.get(compact_trailer::ZERO) != Some(&0) {
         return None;
     }
+    trailer_flag(trailer, compact_trailer::THIRD_FLAG)?;
+    trailer_flag(trailer, compact_trailer::FOURTH_FLAG)?;
     Some((
         trailer_flag(trailer, compact_trailer::DRIVEN)?,
         trailer_flag(trailer, compact_trailer::OPAQUE_FLAG)?,
     ))
+}
+
+fn compact_owned_trailer_sets_a_later_flag(trailer: &[u8]) -> bool {
+    [compact_trailer::THIRD_FLAG, compact_trailer::FOURTH_FLAG]
+        .iter()
+        .any(|&at| trailer.get(at) == Some(&1))
 }
 
 /// Parse the discriminated or ordinary compact owned form. `shift` counts the
@@ -652,9 +658,6 @@ fn parse_header_form(
         None => parameter_text!(payload, source_kind_at, 1..=256),
     };
     let compact_flag = compact_flags.is_some_and(|(_, opaque)| opaque);
-    if compact_flag && source_kind != "Side1Offset" {
-        return None;
-    }
     let (document_flag, text) = match (wide_flags, flagged) {
         (Some(wide), _) => (wide.document, wide.text),
         (None, Some(flagged)) => (flagged.document, flagged.text),
@@ -742,7 +745,10 @@ fn parse_header_form(
             offset: FrameRelative(i128::from(u64_from_index(source_kind_end + 4))),
         }),
         trailer_flags: TrailerFlagNotes {
-            uninterpreted: compact_flag || flagged.is_some_and(|flagged| flagged.uninterpreted),
+            uninterpreted: compact_flag
+                || (compact_flags.is_some()
+                    && compact_owned_trailer_sets_a_later_flag(expression_trailer))
+                || flagged.is_some_and(|flagged| flagged.uninterpreted),
             assumed_driven: flagged.is_some_and(|flagged| flagged.record.driven),
         },
         compact_null_owner: false,

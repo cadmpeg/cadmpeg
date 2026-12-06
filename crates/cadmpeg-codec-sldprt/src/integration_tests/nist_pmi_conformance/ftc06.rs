@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 
 use cadmpeg_ir::design::parameter::{Deviations, Tolerance as DimensionTolerance};
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+use cadmpeg_ir::pmi::modifiers::ToleranceModifier;
 use cadmpeg_ir::pmi::{PmiDefinition, PmiDimensionKind as DimensionKind, PmiTarget};
 
 use super::{datum_names, MM_PER_INCH, VALUE_TOLERANCE};
@@ -36,10 +37,7 @@ fn named_position<'a>(ir: &'a cadmpeg_ir::CadIr, name: &str) -> &'a cadmpeg_ir::
             .unwrap_or_default(),
         vec![String::from("A"), String::from("B"), String::from("C")]
     );
-    assert_eq!(
-        modifiers.iter().map(String::as_str).collect::<Vec<_>>(),
-        vec!["maximum_material_requirement"]
-    );
+    assert_eq!(modifiers, &[ToleranceModifier::MaximumMaterialRequirement]);
     annotation
 }
 

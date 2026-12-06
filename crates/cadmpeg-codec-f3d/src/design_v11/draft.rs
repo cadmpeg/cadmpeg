@@ -14,6 +14,7 @@ use cadmpeg_ir::scalar::SlopeAngle;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::body::{construction, expanded, input, Source};
+use crate::loss::F3dLossCode;
 use crate::records::feature::direct_face::{
     DesignDraftOperation, DesignDraftParting, DesignDraftTwoSided,
 };
@@ -67,9 +68,26 @@ pub(super) fn draft(
     if angle.is_none() {
         source.unstated("the angle");
     }
+    if parting.is_some() {
+        source.assume(
+            F3dLossCode::DraftPartingControlsPartial,
+            "the anchor controls are read as a pull direction, a parting tool and drafted faces, and the other controls are not interpreted",
+        );
+    } else if matches!(anchor, Anchor::Parting { .. }) {
+        source.assume(
+            F3dLossCode::DraftPartingControlsPartial,
+            "of the two anchor groups, the one that selects a plane is read as the pull direction and the other as the parting tool",
+        );
+    }
     let (pull, neutral, parting) = match anchor {
         Anchor::Neutral(group) => {
             let neutral = plane(group, "the neutral plane", source);
+            if group.is_some() && (neutral.resolved.is_none() || stored.is_none()) {
+                source.assume(
+                    F3dLossCode::DraftNeutralAnchorAssumed,
+                    "the one anchor group is read as the neutral plane, and its plane or the operation frame is not read",
+                );
+            }
             let mut pull = direction(&neutral);
             turn(&mut pull, flipped);
             (pull, Some(neutral), None)

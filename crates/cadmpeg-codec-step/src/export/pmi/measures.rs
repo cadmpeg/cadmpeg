@@ -1,186 +1,47 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Measures and the enumerated modifiers of tolerances and datum references.
 
+use cadmpeg_ir::pmi::modifiers::{DatumModifier, DefinedAreaUnit, ToleranceModifier};
 use cadmpeg_ir::pmi::{PmiQuantity, PmiValue};
 
 use crate::export::Builder;
+use crate::pmi_words;
 use crate::writer::{refs, string, Emitter, Ref};
 
-const SIMPLE: &[&str] = &[
-    "free_state",
-    "basic",
-    "translation",
-    "least_material_requirement",
-    "maximum_material_requirement",
-    "point",
-    "line",
-    "plane",
-    "orientation",
-    "any_cross_section",
-    "any_longitudinal_section",
-    "contacting_feature",
-    "distance_variable",
-    "degree_of_freedom_constraint_x",
-    "degree_of_freedom_constraint_y",
-    "degree_of_freedom_constraint_z",
-    "degree_of_freedom_constraint_u",
-    "degree_of_freedom_constraint_v",
-    "degree_of_freedom_constraint_w",
-    "minor_diameter",
-    "major_diameter",
-    "pitch_diameter",
-];
-
-const WITH_VALUE: &[&str] = &[
-    "circular_or_cylindrical",
-    "spherical",
-    "distance",
-    "projected",
-];
-
-const TOLERANCE_MODIFIERS: &[&str] = &[
-    "any_cross_section",
-    "associated_least_square_feature",
-    "associated_maximum_inscribed_feature",
-    "associated_minimum_inscribed_feature",
-    "associated_minmax_feature",
-    "associated_tangent_feature",
-    "circle_a",
-    "common_zone",
-    "continuous_features",
-    "derived_feature",
-    "each_element",
-    "each_radial_element",
-    "free_state",
-    "individually",
-    "least_material_requirement",
-    "line_element",
-    "major_diameter",
-    "maximum_material_requirement",
-    "minor_diameter",
-    "not_convex",
-    "offset_zone",
-    "peak_height",
-    "pitch_diameter",
-    "reciprocity_requirement",
-    "reference_least_square_feature_with_external_material_constraint",
-    "reference_least_square_feature_with_internal_material_constraint",
-    "reference_least_square_feature_without_constraint",
-    "reference_maximum_inscribed_feature",
-    "reference_minimax_feature_with_external_material_constraint",
-    "reference_minimax_feature_with_internal_material_constraint",
-    "reference_minimax_feature_without_constraint",
-    "reference_minimum_circumscribed_feature",
-    "separate_requirement",
-    "separate_zones",
-    "standard_deviation",
-    "statistical_tolerance",
-    "stock",
-    "tangent_plane",
-    "total_range_deviations",
-    "united_feature",
-    "unspecified_angular_tolerance_zone_offset",
-    "unspecified_linear_tolerance_zone_offset",
-    "valley_depth",
-    "variable_angle",
-];
-
-/// A modifier of a datum reference that STEP has a name for.
-pub(super) enum DatumModifier {
-    Simple(String),
-    WithValue { kind: String, value: PmiValue },
-}
-
-impl DatumModifier {
-    /// The modifiers, where STEP has a name for each.
-    pub(super) fn all(source: &[String]) -> Option<Vec<Self>> {
-        source.iter().map(|text| Self::named(text)).collect()
-    }
-
-    fn named(text: &str) -> Option<Self> {
-        let text = text.to_ascii_lowercase();
-        let Some((kind, value)) = text.split_once(':') else {
-            return SIMPLE
-                .contains(&text.as_str())
-                .then_some(Self::Simple(text));
-        };
-        let value = PmiValue::new(value.parse::<f64>().ok()?, PmiQuantity::Length)?;
-        // ISO 10303-47 `datum_reference_modifier_with_value` WR1.
-        let stated = WITH_VALUE.contains(&kind) && value.value.get() > 0.0;
-        stated.then(|| Self::WithValue {
-            kind: kind.to_owned(),
-            value,
-        })
-    }
-}
-
-/// The enumerators of `modifiers`, where STEP has a name for each.
-/// `all_around` is the kind of the toleranced aspect.
-pub(super) fn tolerance_modifiers(modifiers: &[String]) -> Option<Vec<String>> {
+/// The enumerators of `modifiers`, where STEP has one for each.
+/// `AllAround` is the kind of the toleranced aspect.
+pub(super) fn tolerance_modifiers(modifiers: &[ToleranceModifier]) -> Option<Vec<String>> {
     modifiers
         .iter()
-        .filter(|modifier| !is_all_around(modifier))
+        .filter(|modifier| !matches!(modifier, ToleranceModifier::AllAround))
         .map(|modifier| {
-            let modifier = modifier.to_ascii_lowercase();
-            TOLERANCE_MODIFIERS
-                .contains(&modifier.as_str())
-                .then(|| format!(".{}.", modifier.to_ascii_uppercase()))
+            let word = pmi_words::tolerance_enumerator(modifier)?;
+            Some(format!(".{word}."))
         })
         .collect()
 }
 
-pub(super) fn is_all_around(modifier: &str) -> bool {
-    modifier.eq_ignore_ascii_case("all_around")
+/// Whether STEP can state `modifier`.
+pub(super) fn states_datum_modifier(modifier: &DatumModifier) -> bool {
+    pmi_words::datum_enumerator(modifier).is_some() || pmi_words::datum_value(modifier).is_some()
 }
 
-/// The unit area of a tolerance.
-#[derive(Clone, Copy)]
-pub(super) enum AreaUnit {
-    Circular,
-    Square,
-    Rectangular,
-    Cylindrical,
-    Spherical,
-}
-
-impl AreaUnit {
-    pub(super) fn named(unit: &str) -> Option<Self> {
-        Some(match unit.to_ascii_uppercase().as_str() {
-            "CIRCULAR" => Self::Circular,
-            "SQUARE" => Self::Square,
-            "RECTANGULAR" => Self::Rectangular,
-            "CYLINDRICAL" => Self::Cylindrical,
-            "SPHERICAL" => Self::Spherical,
-            _ => return None,
-        })
-    }
-
-    pub(super) fn enumerator(self) -> &'static str {
-        match self {
-            Self::Circular => ".CIRCULAR.",
-            Self::Square => ".SQUARE.",
-            Self::Rectangular => ".RECTANGULAR.",
-            Self::Cylindrical => ".CYLINDRICAL.",
-            Self::Spherical => ".SPHERICAL.",
+/// Whether ISO 10303-47 `geometric_tolerance_with_defined_area_unit` WR1 to
+/// WR4 admit the sizes of `unit`.
+pub(super) fn admits(unit: &DefinedAreaUnit, size: PmiValue, second: Option<PmiValue>) -> bool {
+    let second = second.map(|second| second.quantity);
+    match unit {
+        DefinedAreaUnit::Circular | DefinedAreaUnit::Square => second.is_none(),
+        DefinedAreaUnit::Rectangular => {
+            size.quantity == PmiQuantity::Length && second == Some(PmiQuantity::Length)
         }
-    }
-
-    /// Whether ISO 10303-47 `geometric_tolerance_with_defined_area_unit` WR1
-    /// to WR4 admit the sizes.
-    pub(super) fn admits(self, size: PmiValue, second: Option<PmiValue>) -> bool {
-        let second = second.map(|second| second.quantity);
-        match self {
-            Self::Circular | Self::Square => second.is_none(),
-            Self::Rectangular => {
-                size.quantity == PmiQuantity::Length && second == Some(PmiQuantity::Length)
-            }
-            Self::Cylindrical => {
-                size.quantity == PmiQuantity::Length && second == Some(PmiQuantity::Angle)
-            }
-            Self::Spherical => {
-                size.quantity == PmiQuantity::Angle && second == Some(PmiQuantity::Angle)
-            }
+        DefinedAreaUnit::Cylindrical => {
+            size.quantity == PmiQuantity::Length && second == Some(PmiQuantity::Angle)
         }
+        DefinedAreaUnit::Spherical => {
+            size.quantity == PmiQuantity::Angle && second == Some(PmiQuantity::Angle)
+        }
+        DefinedAreaUnit::Native(_) => false,
     }
 }
 
@@ -190,19 +51,17 @@ impl Builder<'_> {
         if modifiers.is_empty() {
             return "$".to_owned();
         }
-        let modifiers = modifiers.iter().map(|modifier| match modifier {
-            DatumModifier::Simple(modifier) => format!(
-                "SIMPLE_DATUM_REFERENCE_MODIFIER(.{}.)",
-                modifier.to_ascii_uppercase()
-            ),
-            DatumModifier::WithValue { kind, value } => {
-                let measure = self.emit_pmi_measure(*value);
-                let modifier = self.emitter.emit(
-                    "DATUM_REFERENCE_MODIFIER_WITH_VALUE",
-                    &format!(".{}.,{measure}", kind.to_ascii_uppercase()),
-                );
-                modifier.to_string()
+        let modifiers = modifiers.iter().filter_map(|modifier| {
+            if let Some(word) = pmi_words::datum_enumerator(modifier) {
+                return Some(format!("SIMPLE_DATUM_REFERENCE_MODIFIER(.{word}.)"));
             }
+            let (word, value) = pmi_words::datum_value(modifier)?;
+            let measure = self.emit_pmi_measure(value);
+            let modifier = self.emitter.emit(
+                "DATUM_REFERENCE_MODIFIER_WITH_VALUE",
+                &format!(".{word}.,{measure}"),
+            );
+            Some(modifier.to_string())
         });
         format!("({})", modifiers.collect::<Vec<_>>().join(","))
     }

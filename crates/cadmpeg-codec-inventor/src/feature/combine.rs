@@ -80,14 +80,12 @@ pub(super) fn stated<'a>(
     else {
         return None;
     };
-    let operation = super::operation::Operation::Combine {
+    Some(super::operation::Operation::Combine {
         target,
         tools,
         op,
         keep_tools,
-    };
-    operation.arena()?;
-    Some(operation)
+    })
 }
 
 pub(super) fn project(

@@ -3,35 +3,74 @@
 //!
 //! The readers read the operations once more from the lane of each
 //! configuration, the active one's included. The geometry of a datum is the
-//! value of its construction in that configuration. A feature whose lane
-//! states it otherwise than the active configuration's is named in a loss.
+//! value of its construction in that configuration. An extrude or a revolve
+//! whose lane chooses another end, operation, or identified profile than the
+//! active configuration's has a definition of its own there. A combine or a
+//! sweep whose object both lanes hold states its own selected inputs. Any
+//! other feature whose lane states it otherwise is named in a loss, and so is
+//! one that is stated otherwise than by the active configuration's lane, or
+//! whose lane holds an alternative that is not read.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use cadmpeg_ir::design::configuration::{DesignConfiguration, FeatureStateOverride};
 use cadmpeg_ir::design::construction::{Construction, ConstructionKind};
-use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
+use cadmpeg_ir::design::ids::{SketchId, SpatialSketchId};
 use cadmpeg_ir::design::ops::datum::DatumElement;
-use cadmpeg_ir::features::{ConfigurationId, FeatureId};
+use cadmpeg_ir::design::ops::shared::{Limit, Span};
+use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::sketches::{SketchId, SpatialSketchId};
+use cadmpeg_ir::scalar::PositiveAngle;
 
+use super::super::ops::revolve::full_turn;
+use super::super::read::objects::Objects;
+use super::alternatives::{self, Held};
 use super::Configurations;
-use crate::design_read::nodes::Node;
+use crate::design_read::nodes::{Node, Profile, Role};
 use crate::design_read::DesignRead;
 use crate::loss::{NamedCount, SldprtLossCode};
 
+/// What the lane of a configuration states.
+pub(in crate::design_v11) struct Stated {
+    pub(in crate::design_v11) configuration: ConfigurationId,
+    pub(in crate::design_v11) features: Vec<Feature>,
+    /// The records whose feature-input objects the lane holds.
+    pub(in crate::design_v11) held: HashSet<String>,
+    /// The records that the lane holds with an alternative that is not read.
+    pub(in crate::design_v11) unread: HashSet<String>,
+}
+
+impl Stated {
+    fn holds_unread(&self, feature: &Feature) -> bool {
+        let record = feature
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str);
+        record.is_some_and(|record| self.unread.contains(record))
+    }
+}
+
 /// States in the datums of `features` what `stated`, the features as each
-/// configuration's lane states them, hold, and returns the note of the
-/// features whose own definition is not stated.
+/// configuration's lane states them, hold, and in `configurations` the
+/// definitions that they hold of features. Returns the note of the features
+/// whose own definition is not stated. `current` holds the features as the
+/// active lane states them and the solid settles them.
 pub(in crate::design_v11) fn project(
-    configurations: &Configurations,
+    configurations: &mut Configurations,
     features: &mut [Feature],
-    stated: &[(ConfigurationId, Vec<Feature>)],
+    stated: &[Stated],
+    current: &[Feature],
+    objects: &Objects<'_>,
     read: &DesignRead,
+    parameters: &[DesignParameter],
 ) -> Option<LossNote> {
-    let of = |id: &ConfigurationId| stated.iter().find(|(stated, _)| stated == id);
+    let of = |id: &ConfigurationId| stated.iter().find(|stated| stated.configuration == *id);
     let active = configurations.active.as_ref();
-    let base = active.and_then(of).map(|(_, features)| features);
+    let base_lane = active.and_then(of);
+    let base = base_lane;
     let nodes = active.and_then(|id| read.configuration_nodes.get(id));
     let bound = nodes
         .unwrap_or(&read.nodes)
@@ -39,7 +78,13 @@ pub(in crate::design_v11) fn project(
         .map(|node| (&node.id, sketches(node)))
         .collect::<HashMap<_, _>>();
     let mut unstated = NamedCount::default();
-    for record in &configurations.records {
+    for (own, feature) in current.iter().zip(&*features) {
+        let unread = base.is_some_and(|base| base.holds_unread(feature));
+        if let (Some(active), true) = (active, unread || !same(own, feature)) {
+            unstated.push(&format!("{} in {}", own.id.as_str(), active.as_str()));
+        }
+    }
+    for record in &mut configurations.records {
         if active == Some(&record.id) {
             continue;
         }
@@ -49,13 +94,65 @@ pub(in crate::design_v11) fn project(
                 unstated.push(&format!("{} in {}", feature.as_str(), record.id.as_str()));
             }
         };
-        let own = of(&record.id).map_or(&[][..], |(_, features)| features);
-        for (at, own) in own.iter().enumerate() {
+        let lane = of(&record.id);
+        for (at, own) in lane
+            .map_or(&[][..], |lane| &lane.features)
+            .iter()
+            .enumerate()
+        {
             let feature = &mut features[at];
-            if !resolve_in(&record.id, feature, own)
-                && !same(own, base.map_or(&*feature, |base| &base[at]))
-            {
-                differs(&own.id);
+            if lane.is_some_and(|lane| lane.holds_unread(feature)) {
+                differs(&feature.id);
+            }
+            if resolve_in(&record.id, feature, own) {
+                continue;
+            }
+            let base = base.map_or(&*feature, |base| &base.features[at]);
+            if same(own, base) {
+                continue;
+            }
+            let held = Held::of(objects, feature);
+            let (base, own) = (&base.definition, &own.definition);
+            let inputs_held = feature
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                .is_some_and(|record| {
+                    lane.is_some_and(|lane| lane.held.contains(record))
+                        && base_lane.is_some_and(|lane| lane.held.contains(record))
+                });
+            let mut restated = alternatives::restate(base, own, held);
+            if inputs_held {
+                restate_selected_inputs(&mut restated, own);
+            }
+            let partial = || partial(own, record, parameters);
+            if !alternatives::same(&restated, own, partial) {
+                differs(&feature.id);
+            }
+            let mut definition = alternatives::restate(&feature.definition, own, held);
+            if inputs_held {
+                restate_selected_inputs(&mut definition, own);
+            }
+            let active_nodes = nodes.unwrap_or(&read.nodes);
+            if let Some(own_nodes) = read.configuration_nodes.get(&record.id) {
+                restate_profile(
+                    &mut definition,
+                    own,
+                    feature
+                        .native_ref
+                        .as_ref()
+                        .map(cadmpeg_ir::ids::Identity::as_str),
+                    active_nodes,
+                    own_nodes,
+                );
+            }
+            if definition != feature.definition {
+                let state = FeatureStateOverride {
+                    suppressed: None,
+                    definition: Some(definition),
+                };
+                let features = &mut record.overrides.features;
+                features.insert(feature.id.clone(), state);
             }
         }
         let own = read.configuration_nodes.get(&record.id);
@@ -68,12 +165,105 @@ pub(in crate::design_v11) fn project(
     }
     (!unstated.is_empty()).then(|| {
         SldprtLossCode::DesignConfigurationDefinitionUnstated.note(format!(
-            "{} features of a configuration that is not active state no definition of their own \
-             where its lane states another than the active configuration's: no reading separates \
-             a structural difference from a dimension's or a selection's: {unstated}",
+            "{} features do not state all that the lane of a configuration states of them: an \
+             extrude or a revolve states its own kind of end, operation, and identified profile, \
+             a combine states its selections and operation, and a sweep states its section \
+             and path; no reading separates a structural difference of another feature from a \
+             selection's: {unstated}",
             unstated.count()
         ))
     })
+}
+
+/// The selected inputs that a configuration's own object states.
+fn restate_selected_inputs(definition: &mut FeatureDefinition, own: &FeatureDefinition) {
+    match (&mut definition.operation, &own.operation) {
+        (FeatureOperation::Combine(base), FeatureOperation::Combine(own)) => {
+            base.target.clone_from(&own.target);
+            base.tools.clone_from(&own.tools);
+            base.op.clone_from(&own.op);
+        }
+        (FeatureOperation::Sweep(base), FeatureOperation::Sweep(own)) => {
+            base.section.clone_from(&own.section);
+            base.path.clone_from(&own.path);
+        }
+        _ => {}
+    }
+}
+
+/// Restate a configuration's profile when both lanes identify different sources.
+fn restate_profile(
+    definition: &mut FeatureDefinition,
+    own: &FeatureDefinition,
+    record: Option<&str>,
+    active_nodes: &[Node],
+    own_nodes: &[Node],
+) {
+    use cadmpeg_ir::design::selection::Picks;
+    let profile = |nodes: &[Node]| {
+        let node = nodes
+            .iter()
+            .find(|node| Some(node.native_ref.as_str()) == record)?;
+        match &node.role {
+            Role::Extrude(profile) | Role::Revolve(profile)
+                if !matches!(profile, Profile::Unread) =>
+            {
+                Some(profile.clone())
+            }
+            _ => None,
+        }
+    };
+    let (Some(active), Some(alternate)) = (profile(active_nodes), profile(own_nodes)) else {
+        return;
+    };
+    if active == alternate {
+        return;
+    }
+    let (base, own) = match (&mut definition.operation, &own.operation) {
+        (FeatureOperation::Extrude(base), FeatureOperation::Extrude(own)) => {
+            (&mut base.profile, &own.profile)
+        }
+        (FeatureOperation::Revolve(base), FeatureOperation::Revolve(own)) => {
+            (&mut base.profile, &own.profile)
+        }
+        _ => return,
+    };
+    if matches!(own.picks, Picks::Named(_)) {
+        base.clone_from(own);
+    }
+}
+
+/// Whether `own` is a revolve whose turn is not known to be full in
+/// `configuration`.
+fn partial(
+    own: &FeatureDefinition,
+    configuration: &DesignConfiguration,
+    parameters: &[DesignParameter],
+) -> bool {
+    let FeatureOperation::Revolve(revolve) = &own.operation else {
+        return false;
+    };
+    let Some(Span::Between { end, .. }) = &revolve.span else {
+        return true;
+    };
+    let angle = match &**end {
+        Limit::Amount(Dimension::Literal(angle)) => Some(angle.get()),
+        Limit::Amount(Dimension::Parameter(id)) => {
+            let value = match configuration.overrides.parameters.get(id) {
+                Some(own) => own.value.as_ref(),
+                None => parameters
+                    .iter()
+                    .find(|parameter| parameter.id == *id)
+                    .and_then(|parameter| parameter.value.as_ref()),
+            };
+            match value {
+                Some(ParameterValue::Number(angle)) => Some(angle.get()),
+                _ => None,
+            }
+        }
+        _ => None,
+    };
+    !full_turn(angle.and_then(PositiveAngle::new))
 }
 
 /// The planar and the spatial sketch that `node` owns.
@@ -104,7 +294,8 @@ fn same(a: &Feature, b: &Feature) -> bool {
 }
 
 /// States in the datum of `base` the geometry that the datum of `own` has in
-/// `configuration`; `false` where the two follow other references.
+/// `configuration`; `false` where the two follow other references, or none:
+/// the value of a fixed element is its definition (§5.9).
 fn resolve_in(configuration: &ConfigurationId, base: &mut Feature, own: &Feature) -> bool {
     let (FeatureOperation::Datum(base), FeatureOperation::Datum(own)) =
         (&mut base.definition.operation, &own.definition.operation)
@@ -136,6 +327,9 @@ where
     let Some(resolved) = &own.resolved else {
         return false;
     };
+    if base.inputs.is_empty() && base.after.is_empty() {
+        return false;
+    }
     let mut plain = base.clone();
     plain.resolved = Some(resolved.clone());
     plain.resolved_in = BTreeMap::new();

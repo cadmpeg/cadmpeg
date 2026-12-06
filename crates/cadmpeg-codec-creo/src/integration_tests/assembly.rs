@@ -73,10 +73,15 @@ fn component_rows_place_external_children_under_the_root() {
             let Storage::External(document) = &prototype.storage else {
                 panic!("external prototype: {:?}", prototype.storage);
             };
-            assert!(document.object.is_none());
+            assert!(document.path.is_none());
             (
                 ordinal,
-                document.path.as_ref().expect("path").as_str().to_owned(),
+                document
+                    .object
+                    .as_ref()
+                    .expect("model name")
+                    .as_str()
+                    .to_owned(),
                 occurrence.transform.unwrap().affine_rows(),
                 occurrence.id.as_str().to_owned(),
             )
@@ -87,7 +92,7 @@ fn component_rows_place_external_children_under_the_root() {
         [
             (
                 0,
-                "SUBASM.asm".to_owned(),
+                "SUBASM".to_owned(),
                 [
                     [1.0, 0.0, 0.0, 0.0],
                     [0.0, 1.0, 0.0, 0.0],
@@ -97,7 +102,7 @@ fn component_rows_place_external_children_under_the_root() {
             ),
             (
                 1,
-                "BRACKET.prt".to_owned(),
+                "BRACKET".to_owned(),
                 [
                     [1.0, 0.0, 0.0, 340.0],
                     [0.0, 0.0, -1.0, 408.0],
@@ -107,7 +112,7 @@ fn component_rows_place_external_children_under_the_root() {
             ),
             (
                 2,
-                "BRACKET.prt".to_owned(),
+                "BRACKET".to_owned(),
                 [
                     [0.0, -1.0, 0.0, -355.0],
                     [1.0, 0.0, 0.0, 2.5],
@@ -129,8 +134,7 @@ fn component_rows_place_external_children_under_the_root() {
         1
     );
     assert!(loss_messages(&result, CreoLossCode::AssemblyMemberTableIncomplete).is_empty());
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 
@@ -402,8 +406,9 @@ fn a_family_instance_row_has_an_unresolved_prototype() {
                 .iter()
                 .any(|definition| {
                     definition.id == occurrence.prototype
-                        && definition.storage
-                            == Storage::External(cadmpeg_ir::products::ExternalDocument::default())
+                        && matches!(&definition.storage, Storage::External(document)
+                            if document.object.as_ref().is_some_and(|name| name.as_str() == "BRACKET"))
+                        && definition.unstated == Some(cadmpeg_ir::topology::Unstated::Members)
                 })
         })
         .count();

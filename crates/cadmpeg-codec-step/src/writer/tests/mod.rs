@@ -6,6 +6,7 @@ mod approximations;
 mod cages;
 mod collapsed_edges;
 mod cones;
+mod drawings;
 mod helix;
 mod layers;
 mod orientation;
@@ -19,4 +20,5 @@ mod surface_sets;
 mod targets;
 mod unwritable;
 
+mod offsets;
 mod ownership;

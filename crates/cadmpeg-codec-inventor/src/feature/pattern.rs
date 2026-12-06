@@ -19,10 +19,9 @@ use crate::pmdc::{content_header, state_content_header, Cursor};
 use crate::record_identity::{Located, RecordPayload, RecordTypeId};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::geometry::FeatureDirection3;
-use cadmpeg_ir::features::patterns::{LinearPatternDirection, PatternKind, PatternTransform};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_ir::units::NonzeroVector3;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 
@@ -222,28 +221,13 @@ impl Operands {
         let Some(Operand::Suppression { pairs }) = self.get_for(source, reference) else {
             return Ok(());
         };
-        let count = |number| {
-            let ordinal = slot(source, number)?.record_ordinal()?;
-            let mut records = properties.iter().filter(|record| {
-                record.identity.segment_token == source.identity.segment_token
-                    && record.identity.record_ordinal == ordinal
-            });
-            let record = records.next()?;
-            if records.next().is_some() {
-                return None;
+        let count = |number| match unique_property(source, number, properties)?.kind {
+            PmDcFeaturePropertyKind::RdxVariable { model_value, .. } if model_value > 0 => {
+                Some(model_value)
             }
-            match record.kind {
-                PmDcFeaturePropertyKind::RdxVariable { model_value, .. } if model_value > 0 => {
-                    Some(model_value)
-                }
-                _ => None,
-            }
+            _ => None,
         };
-        let base = if source.save_version_major >= 21 {
-            18
-        } else {
-            12
-        };
+        let base = direction_base(source.save_version_major);
         let first = count(base).ok_or_else(|| {
             CodecError::malformed("Inventor pattern first instance count is unresolved or zero")
         })?;
@@ -594,7 +578,7 @@ fn direction(
     slot_number: usize,
     index: &ProjectionIndex<'_>,
     operands: &Operands,
-) -> Option<FeatureDirection3> {
+) -> Option<NonzeroVector3> {
     let token = source.identity.segment_token.as_str();
     let reference = slot(source, slot_number)?;
     if !operands.resolves(token, reference) {
@@ -616,7 +600,7 @@ fn direction(
             record.direction[1].get(),
             record.direction[2].get(),
         ))
-        .map(FeatureDirection3::from);
+        .map(NonzeroVector3::from);
     }
     let Operand::Line {
         state,
@@ -697,16 +681,12 @@ fn axis(
     axis: usize,
     index: &ProjectionIndex<'_>,
     operands: &Operands,
-) -> Option<LinearPatternDirection> {
-    let base = if source.save_version_major >= 21 {
-        18
-    } else {
-        12
-    };
+) -> Option<super::operation::LinearAxis> {
+    let base = direction_base(source.save_version_major);
     let count = count_at(source, base + axis, index)?;
     let spacing = PositiveLength::try_from(length_reference(
         source.identity.segment_token.as_str(),
-        slot(source, base + 2 + axis)?.index(),
+        slot(source, spacing_slot(source, axis))?.index(),
         index,
     )?)
     .ok()?;
@@ -717,7 +697,7 @@ fn axis(
     {
         return None;
     }
-    Some(LinearPatternDirection {
+    Some(super::operation::LinearAxis {
         direction,
         spacing,
         count,
@@ -744,24 +724,73 @@ fn fixed_header(source: &PmDcPatternFeature) -> bool {
                 .all(|number| slot(source, number).is_some_and(|reference| reference.index() == 0)))
 }
 
+/// Largest slot-2 computation-mode value that the projection reads.
+const COMPUTATION_MODE_MAX: u32 = 2;
+
+/// Slot of the computation-mode integer variable.
+const COMPUTATION_MODE_SLOT: usize = 2;
+
+/// The computation-mode value of a slot-2 integer variable whose nominal and
+/// model words agree.
+fn computation_mode(record: &PmDcFeatureProperty) -> Option<u32> {
+    match record.kind {
+        PmDcFeaturePropertyKind::RdxVariable {
+            nominal_value,
+            model_value,
+            ..
+        } if nominal_value == model_value => Some(model_value),
+        _ => None,
+    }
+}
+
+/// First direction slot of the count, spacing, direction, and control groups.
+fn direction_base(version: u8) -> usize {
+    if version >= 21 {
+        18
+    } else {
+        12
+    }
+}
+
+/// Spacing-parameter slot of direction `axis`.
+fn spacing_slot(source: &PmDcPatternFeature, axis: usize) -> usize {
+    direction_base(source.save_version_major) + 2 + axis
+}
+
+/// Spacing-parameter slots of the first and second directions.
+pub(crate) fn spacing_slots(source: &PmDcPatternFeature) -> [usize; 2] {
+    [spacing_slot(source, 0), spacing_slot(source, 1)]
+}
+
+/// The one property record that slot `number` of `source` references.
+fn unique_property<'a>(
+    source: &PmDcPatternFeature,
+    number: usize,
+    properties: &'a [PmDcFeatureProperty],
+) -> Option<&'a PmDcFeatureProperty> {
+    let ordinal = slot(source, number)?.record_ordinal()?;
+    let mut records = properties.iter().filter(|record| {
+        record.identity.segment_token == source.identity.segment_token
+            && record.identity.record_ordinal == ordinal
+    });
+    let record = records.next()?;
+    records.next().is_none().then_some(record)
+}
+
 fn fixed_properties<'a>(property: impl Fn(usize) -> Option<&'a PmDcFeatureProperty>) -> bool {
     matches!(
         property(11).map(|record| &record.kind),
         Some(PmDcFeaturePropertyKind::Boolean { value: false, .. })
-    ) && matches!(
-        property(2).map(|record| &record.kind),
-        Some(PmDcFeaturePropertyKind::RdxVariable {
-            nominal_value: 0,
-            model_value: 0,
-            ..
-        })
-    ) && matches!(
-        property(5).map(|record| &record.kind),
-        Some(PmDcFeaturePropertyKind::References {
-            family: super::PmDcFeatureReferenceFamily::FeatureDimensions,
-            ..
-        })
-    )
+    ) && property(COMPUTATION_MODE_SLOT)
+        .and_then(computation_mode)
+        .is_some_and(|mode| mode <= COMPUTATION_MODE_MAX)
+        && matches!(
+            property(5).map(|record| &record.kind),
+            Some(PmDcFeaturePropertyKind::References {
+                family: super::PmDcFeatureReferenceFamily::FeatureDimensions,
+                ..
+            })
+        )
 }
 
 fn construction<'a>(
@@ -799,11 +828,7 @@ fn construction<'a>(
         return None;
     }
     let first = axis(source, 0, index, operands)?;
-    let base = if source.save_version_major >= 21 {
-        18
-    } else {
-        12
-    };
+    let base = direction_base(source.save_version_major);
     let second = if slot(source, base + 1)?.index() == 0 {
         if [3, 5, 7, 9, 11, 13].into_iter().any(|offset| {
             slot(source, base + offset).is_none_or(|reference| reference.index() != 0)
@@ -838,13 +863,16 @@ fn construction<'a>(
 }
 
 struct LinearConstruction<'a> {
-    first: LinearPatternDirection,
-    second: Option<LinearPatternDirection>,
+    first: super::operation::LinearAxis,
+    second: Option<super::operation::LinearAxis>,
     suppressed: &'a [[u32; 2]],
 }
 
 impl LinearConstruction<'_> {
-    fn pattern(self, ctx: &DecodeContext<'_>) -> Result<Option<PatternKind>, CodecError> {
+    fn pattern(
+        self,
+        ctx: &DecodeContext<'_>,
+    ) -> Result<Option<super::operation::PatternLaw>, CodecError> {
         let mut omitted_instances = ctx.alloc_filled(
             self.suppressed.len(),
             [0; 2],
@@ -857,15 +885,14 @@ impl LinearConstruction<'_> {
             };
             *position = [first, second];
         }
-        Ok(PatternKind::new(PatternTransform::Linear {
+        Ok(Some(super::operation::PatternLaw::Linear {
             direction: Some(self.first.direction),
             spacing: self.first.spacing,
             count: self.first.count,
             second: self.second,
-            omitted_instances,
+            omitted: omitted_instances,
             symmetric: false,
-        })
-        .ok())
+        }))
     }
 }
 
@@ -935,8 +962,6 @@ fn body_seed(
         }
         wrappers.push(wrapper.id());
     }
-    cadmpeg_ir::features::selections::BodySelection::local(wrappers.clone(), collection.id())
-        .ok()?;
     Some(super::maps::BodyOperand::local(collection.id(), wrappers))
 }
 
@@ -989,23 +1014,34 @@ pub(super) fn project(
         Ok(result) => result,
         Err(error) => return Some(Err(error)),
     };
-    let pattern = match construction.pattern(ctx) {
-        Ok(Some(pattern)) => pattern,
+    let law = match construction.pattern(ctx) {
+        Ok(Some(law)) => law,
         Ok(None) => return None,
         Err(error) => return Some(Err(error)),
     };
     if let Err(error) = charge_history_feature(ctx) {
         return Some(Err(error));
     }
-    let operation = super::operation::Operation::pattern(seeds, &pattern)?;
-    operation.arena()?;
-    index.note_operation(&source.id(), operation);
+    index.note_operation(
+        &source.id(),
+        super::operation::Operation::Pattern { seeds, law },
+    );
     Some(Ok(result))
+}
+
+/// The slot-2 computation-mode value of a pattern, when its slot resolves to
+/// one integer variable with equal nominal and model words.
+fn stated_computation_mode(
+    source: &PmDcPatternFeature,
+    properties: &[PmDcFeatureProperty],
+) -> Option<u32> {
+    computation_mode(unique_property(source, COMPUTATION_MODE_SLOT, properties)?)
 }
 
 pub(crate) fn native_losses<'a>(
     sources: impl Iterator<Item = &'a PmDcPatternFeature>,
     nodes: super::node::Nodes<'_>,
+    properties: &[PmDcFeatureProperty],
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     use super::operation::{Operation, PatternLaw};
     let projected = nodes
@@ -1027,13 +1063,43 @@ pub(crate) fn native_losses<'a>(
                 && !projected.contains(source.id().as_str())
         })
         .map(|source| {
+            let reason = match stated_computation_mode(source, properties) {
+                Some(mode) if mode > COMPUTATION_MODE_MAX => {
+                    format!("computation mode {mode} has no construction rule")
+                }
+                _ => "construction operands are unresolved".to_owned(),
+            };
             crate::loss::InventorLossCode::FeatureRectangularPatternOperandsNative.note(format!(
-                "Rectangular pattern {} retains unresolved construction operands.",
+                "Rectangular pattern {} stays native: {reason}.",
                 source.id()
             ))
         })
         .collect()
 }
 
+/// The assumption note for the Adjust or Optimized option of a stated
+/// rectangular pattern. The neutral linear pattern is the Identical
+/// construction.
+pub(crate) fn computation_assumed_loss(
+    source: &PmDcPatternFeature,
+    properties: &[PmDcFeatureProperty],
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    if source.family != PmDcPatternFamily::Rectangular {
+        return None;
+    }
+    let mode = stated_computation_mode(source, properties)?;
+    let assumption = match mode {
+        1 => "the Adjust option (computation mode 1); each instance's extents are assumed to equal the seed's",
+        2 => "the Optimized option (computation mode 2); every instance is assumed to fit, with none dropped",
+        _ => return None,
+    };
+    Some(
+        crate::loss::InventorLossCode::FeatureRectangularPatternComputationAssumed.note(format!(
+            "Rectangular pattern {} uses {assumption}; its instances are read as translated copies of the seeds.",
+            source.id()
+        )),
+    )
+}
+
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -3,17 +3,16 @@
 
 use std::collections::HashSet;
 
-use cadmpeg_ir::features::extents::{ExtrudeExtent, ExtrudeStart, LinearTermination};
-use cadmpeg_ir::features::operation_settings::BooleanOp;
 use cadmpeg_ir::units::UnitVector3;
 
-use super::operation::{Extent, ExtrudeOrigin, Operation, PlaneSource, PlaneTarget, Termination};
+use super::operation::{
+    BodyBoolean, Extent, ExtrudeOrigin, Operation, PlaneSource, PlaneTarget, Side, Termination,
+};
 use super::{
     boolean, enum16, extent_target_plane, extent_target_point, extrusion_side, references,
     resolve_direction, resolve_property, ExtrusionSideSlots, PmDcFeature, PmDcFeatureEnumFamily,
     PmDcFeatureLabel, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, ProjectionIndex,
-    EXTENT_DISTANCE, EXTENT_FROM_TO, EXTENT_SYMMETRIC_DISTANCE, EXTENT_THROUGH_ALL,
-    EXTENT_THROUGH_NEXT,
+    EXTENT_DISTANCE, EXTENT_FROM_TO, EXTENT_SYMMETRIC_DISTANCE, EXTENT_THROUGH_ALL, EXTENT_TO_NEXT,
 };
 use cadmpeg_ir::math::Vector3;
 
@@ -127,10 +126,10 @@ pub(super) enum Output {
 }
 
 pub(super) struct Operands {
-    pub(super) op: BooleanOp,
+    pub(super) op: BodyBoolean,
     pub(super) direction: UnitVector3,
-    pub(super) start: ExtrudeStart,
-    pub(super) extent: ExtrudeExtent,
+    pub(super) origin: ExtrudeOrigin,
+    pub(super) extent: Extent,
 }
 
 /// Part-operation value of a surface feature. It creates a new surface body.
@@ -148,7 +147,7 @@ pub(super) fn work_point_plane(
     label: &PmDcFeatureLabel,
     index: &ProjectionIndex<'_>,
     direction: &UnitVector3,
-) -> Option<LinearTermination> {
+) -> Option<Termination> {
     let point = extent_target_point(source, index, ExtrusionSideSlots::FIRST)?;
     let direction_record = resolve_direction(source, 2, index)?;
     if direction_record.entity_flags != 0
@@ -165,9 +164,11 @@ pub(super) fn work_point_plane(
         .sketches
         .get(&(token, participant.record_ordinal()?))?
         .as_ref()?;
-    let (profile_origin, normal, u_axis) =
-        crate::sketch::project_placement(sketch, &index.transforms, &index.directions)?
-            .resolved()?;
+    let crate::sketch::read::SketchAxes {
+        origin: profile_origin,
+        normal,
+        u_axis,
+    } = crate::sketch::project_placement(sketch, &index.transforms, &index.directions)?;
     let normal = normal.get();
     let travel = *direction.as_raw();
     let profile_origin = profile_origin.get();
@@ -180,16 +181,12 @@ pub(super) fn work_point_plane(
     } else {
         normal
     };
-    let plane = cadmpeg_ir::features::geometry::FeatureSupportPlaneFrame::new(
-        point.origin,
-        oriented_normal,
-        u_axis.get(),
-    )?;
-    Some(LinearTermination::ToPlane {
+    let plane = super::operation::PlaneFrame::new(point.origin, oriented_normal, u_axis.get())?;
+    Some(Termination::ToPlane(PlaneTarget {
         plane,
         native: cadmpeg_core::text::NonBlankString::new(point.native)?,
-        source: Some(cadmpeg_ir::features::extents::PlaneTargetSource::WorkPoint),
-    })
+        source: PlaneSource::WorkPoint,
+    }))
 }
 
 /// The wrapper records that new-body solid extrusions store in their result
@@ -285,10 +282,10 @@ pub(super) fn indexed_operands(
 ) -> Option<Operands> {
     let operation = enum16(source, 0, PmDcFeatureEnumFamily::PartOperation, index)?;
     let op = match (output, operation) {
-        (Output::Solid, 1) | (Output::Surface, SURFACE_OPERATION) => BooleanOp::NewBody,
-        (Output::Solid, 2) => BooleanOp::Cut,
-        (Output::Solid, 3) => BooleanOp::Join,
-        (Output::Solid, 4) => BooleanOp::Intersect,
+        (Output::Solid, 1) | (Output::Surface, SURFACE_OPERATION) => BodyBoolean::NewBody,
+        (Output::Solid, 2) => BodyBoolean::Cut,
+        (Output::Solid, 3) => BodyBoolean::Join,
+        (Output::Solid, 4) => BodyBoolean::Intersect,
         _ => return None,
     };
     let direction_record = resolve_direction(source, 2, index)?;
@@ -315,32 +312,25 @@ pub(super) fn indexed_operands(
         label,
         &direction,
     )?;
-    let start = if extent_value == EXTENT_FROM_TO {
-        let (plane, native, source) = extent_target_plane(source, index, 8, 10, 17)?;
-        ExtrudeStart::FromPlane {
-            plane,
-            native,
-            source: Some(source),
-        }
+    let origin = if extent_value == EXTENT_FROM_TO {
+        ExtrudeOrigin::Plane(extent_target_plane(source, index, 8, 10, 17)?)
     } else {
-        ExtrudeStart::ProfilePlane {}
+        ExtrudeOrigin::ProfilePlane
     };
     let extent = match (extent_value, symmetric, second_extent) {
-        (EXTENT_SYMMETRIC_DISTANCE | EXTENT_THROUGH_ALL, true, false) => {
-            ExtrudeExtent::Symmetric { side: first }
-        }
+        (EXTENT_SYMMETRIC_DISTANCE | EXTENT_THROUGH_ALL, true, false) => Extent::Symmetric(first),
         (EXTENT_SYMMETRIC_DISTANCE, false, _) | (_, true, true) => return None,
         (_, true, false) => return None,
         (_, false, true) => {
             let second_value = enum16(source, 29, PmDcFeatureEnumFamily::Extent, index)?;
             if !matches!(
                 second_value,
-                EXTENT_DISTANCE | EXTENT_THROUGH_NEXT | EXTENT_THROUGH_ALL
+                EXTENT_DISTANCE | EXTENT_TO_NEXT | EXTENT_THROUGH_ALL
             ) || extent_value == EXTENT_FROM_TO
             {
                 return None;
             }
-            ExtrudeExtent::TwoSided {
+            Extent::Two {
                 first,
                 second: extrusion_side(
                     source,
@@ -352,9 +342,9 @@ pub(super) fn indexed_operands(
                 )?,
             }
         }
-        (_, false, false) => ExtrudeExtent::OneSided { side: first },
+        (_, false, false) => Extent::One(first),
     };
-    if output == Output::Surface && !surface_extent(&start, &extent) {
+    if output == Output::Surface && !surface_extent(&origin, &extent) {
         return None;
     }
     // The solid body of slot 14 bounds a through-all extent; no other extent
@@ -367,12 +357,10 @@ pub(super) fn indexed_operands(
             .is_some_and(|slot| slot.index() != 0)
         && !matches!(
             &extent,
-            ExtrudeExtent::OneSided {
-                side: cadmpeg_ir::features::extents::ExtrudeSide {
-                    termination: LinearTermination::ThroughAll {},
-                    ..
-                },
-            }
+            Extent::One(Side {
+                termination: Termination::ThroughAll,
+                ..
+            })
         )
     {
         return None;
@@ -380,28 +368,25 @@ pub(super) fn indexed_operands(
     Some(Operands {
         op,
         direction,
-        start,
+        origin,
         extent,
     })
 }
 
 /// The surface extrusion extents that the format model defines: one side from
 /// the profile plane, through all or to a plane face.
-fn surface_extent(start: &ExtrudeStart, extent: &ExtrudeExtent) -> bool {
-    use cadmpeg_ir::features::extents::PlaneTargetSource;
-    matches!(start, ExtrudeStart::ProfilePlane {})
+fn surface_extent(origin: &ExtrudeOrigin, extent: &Extent) -> bool {
+    matches!(origin, ExtrudeOrigin::ProfilePlane)
         && matches!(
             extent,
-            ExtrudeExtent::OneSided {
-                side: cadmpeg_ir::features::extents::ExtrudeSide {
-                    termination: LinearTermination::ThroughAll {}
-                        | LinearTermination::ToPlane {
-                            source: Some(PlaneTargetSource::FaceSurface),
-                            ..
-                        },
-                    ..
-                },
-            }
+            Extent::One(Side {
+                termination: Termination::ThroughAll
+                    | Termination::ToPlane(PlaneTarget {
+                        source: PlaneSource::FaceSurface,
+                        ..
+                    }),
+                ..
+            })
         )
 }
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Values of operations that remain native in the design layer.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -13,15 +13,25 @@ use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::parameters::Entries;
+use super::typed::{listed, named};
 use crate::classification::{classify, FeatureClass};
 use crate::loss::SldprtLossCode;
 use crate::records::FeatureHistory;
+
+/// Sketch block instances by native record id: those the design states, and
+/// those whose insertion, angle and scale are all stated.
+pub(super) struct BlockInstances<'a> {
+    pub(super) stated: HashSet<&'a str>,
+    pub(super) complete: HashSet<&'a str>,
+}
 
 pub(super) fn project(
     features: &mut [Feature],
     parameters: &[DesignParameter],
     histories: &[FeatureHistory],
+    parameter_histories: &[FeatureHistory],
     entries: &Entries<'_>,
+    instances: &BlockInstances<'_>,
     losses: &mut Vec<LossNote>,
 ) {
     let mut records = BTreeMap::new();
@@ -35,16 +45,44 @@ pub(super) fn project(
         .iter()
         .map(|parameter| (&parameter.id, parameter))
         .collect::<BTreeMap<_, _>>();
+    let mut parameter_records = BTreeMap::new();
+    for record in parameter_histories
+        .iter()
+        .flat_map(|history| &history.features)
+        .filter(|record| crate::history::classify::is_thin_revolve(record))
+    {
+        parameter_records
+            .entry(record.id.as_str())
+            .and_modify(|entry| *entry = None)
+            .or_insert(Some(record));
+    }
+    let mut retained = Vec::new();
     for feature in features {
         let FeatureOperation::Native { native_options, .. } = &mut feature.definition.operation
         else {
             continue;
         };
-        let record = feature.native_ref.as_deref().and_then(|id| records.get(id));
+        let record = feature
+            .native_ref
+            .as_ref()
+            .and_then(|id| records.get(id.as_str()));
         let Some(Some(record)) = record else {
             continue;
         };
-        for name in record.parameters.keys() {
+        if crate::history::classify::is_thin_revolve(record) {
+            losses.push(SldprtLossCode::FeatureThinRevolveRetained.note(format!(
+                "feature {}: unitless D3 and D4 displays use millimetres and their length \
+                 scalars use metres; the thin revolve keeps its native operation because wall \
+                 placement and end controls are unread \
+                 (sldprt-open-items.md EV-70).",
+                feature.id
+            )));
+        }
+        let values = parameter_records
+            .get(record.id.as_str())
+            .and_then(|record| *record)
+            .unwrap_or(record);
+        for name in values.parameters.keys() {
             let option = entries
                 .owned(&feature.id, name.as_str())
                 .and_then(|id| parameters.get(id).copied())
@@ -60,13 +98,27 @@ pub(super) fn project(
                 ))),
             }
         }
-        if matches!(
-            classify(record),
-            Some(FeatureClass::SketchBlockDefinition | FeatureClass::SketchBlockInstance)
-        ) {
+        let missing = match classify(record) {
+            Some(FeatureClass::SketchBlockDefinition) => Some("the block definition operands"),
+            Some(FeatureClass::SketchBlockInstance)
+                if instances.complete.contains(record.id.as_str()) =>
+            {
+                None
+            }
+            Some(FeatureClass::SketchBlockInstance)
+                if instances.stated.contains(record.id.as_str()) =>
+            {
+                Some("the full instance placement")
+            }
+            Some(FeatureClass::SketchBlockInstance) => {
+                Some("the block definition reference or instance placement")
+            }
+            _ => None,
+        };
+        if let Some(missing) = missing {
             losses.push(SldprtLossCode::DesignNativeValueOmitted.note(format!(
-                "feature {}: the native design operation does not state its operands.",
-                feature.id
+                "feature {}: the native design operation does not state {missing}.",
+                feature.id,
             )));
         }
         for (name, value) in &record.properties {
@@ -92,6 +144,19 @@ pub(super) fn project(
                 )));
             }
         }
+        let base_body = record.input_class.as_deref() == Some(super::operation::BASE_BODY_CLASS);
+        let holds_values = !native_options.is_empty() || !record.content.is_empty();
+        if base_body || (classify(record).is_none() && holds_values) {
+            retained.push(named(&feature.id, feature.name.as_deref()));
+        }
+    }
+    if !retained.is_empty() {
+        losses.push(SldprtLossCode::FeatureNativeKindRetained.note(format!(
+            "{} features keep their native kind, and the design states no operation, stored body \
+             or text of them: {}",
+            retained.len(),
+            listed(retained.into_iter())
+        )));
     }
 }
 

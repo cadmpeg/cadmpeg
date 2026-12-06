@@ -6,12 +6,11 @@ use std::collections::{HashMap, HashSet};
 use cadmpeg_core::decode::{unique_index, DecodeContext};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
-use cadmpeg_ir::features::patterns::{PatternKind, PatternTransform};
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
 
-use super::operation::{Operation, Seed};
+use super::operation::{Operation, PatternLaw, Seed};
 use super::result::FeatureResult;
 use super::{
     history_feature_id, ClassId, PmDcFeatureLabel, PmDcFeatureProperty, PmDcFeaturePropertyKind,
@@ -116,8 +115,6 @@ pub(crate) struct MirrorIndex<'a> {
     properties: HashMap<(&'a str, u32), Option<&'a PmDcFeatureProperty>>,
     transforms: HashMap<(&'a str, u32), Option<&'a PmDcTransform>>,
     planes: HashMap<(&'a str, u32), Option<&'a PmDcWorkPlane>>,
-    /// Plane-reference records by the plane record that they own.
-    plane_references: HashMap<(&'a str, u32), Option<&'a PmDcFeatureProperty>>,
     generated_nodes: Option<(&'a [super::PmDcFeature], &'a [PmDcFeatureLabel])>,
 }
 
@@ -175,48 +172,7 @@ impl<'a> MirrorIndex<'a> {
                     r,
                 )
             })),
-            plane_references: unique_index(properties.iter().filter_map(|r| {
-                let PmDcFeaturePropertyKind::Mirror {
-                    definition: Property::PlaneReference { owner, .. },
-                } = &r.kind
-                else {
-                    return None;
-                };
-                Some((
-                    (r.identity.segment_token.as_str(), owner.record_ordinal()?),
-                    r,
-                ))
-            })),
         }
-    }
-
-    /// Record ordinal of the work plane that supplied the plane record
-    /// `plane`, when a plane-reference record owned by `plane` targets a work
-    /// plane that gives the same plane.
-    pub(crate) fn supplying_plane(&self, token: &str, plane: u32) -> Option<u32> {
-        let record = self
-            .plane_references
-            .get(&(token, plane))?
-            .as_ref()
-            .copied()?;
-        let PmDcFeaturePropertyKind::Mirror {
-            definition: Property::PlaneReference { owner, target, .. },
-        } = &record.kind
-        else {
-            return None;
-        };
-        if !plane_reference::reference_form(*owner, *target) || owner.record_ordinal()? != plane {
-            return None;
-        }
-        let supplier = self
-            .planes
-            .get(&(token, target.record_ordinal()?))?
-            .as_ref()?;
-        let snapshot = self.planes.get(&(token, plane))?.as_ref()?;
-        (supplier.identity.type_id
-            == crate::record_identity::RecordTypeId::from_bytes(super::WORK_PLANE_TYPE)
-            && plane_reference::same_plane(supplier, snapshot))
-        .then_some(supplier.identity.record_ordinal)
     }
 
     pub(crate) fn with_generated_nodes(
@@ -244,9 +200,7 @@ impl<'a> MirrorIndex<'a> {
             }
             wrappers.push(wrapper.id());
         }
-        let operand = super::maps::BodyOperand::local(collection.id(), wrappers);
-        operand.arena()?;
-        Some(operand)
+        Some(super::maps::BodyOperand::local(collection.id(), wrappers))
     }
 
     fn property(&self, token: &str, reference: PmDcReference) -> Option<&'a PmDcFeatureProperty> {
@@ -425,15 +379,13 @@ impl<'a> MirrorIndex<'a> {
             return None;
         }
         let unit_normal = cadmpeg_ir::units::UnitVector3::normalized(u.cross(v))?;
-        let normal = FeatureDirection3::from(unit_normal);
+        let normal = NonzeroVector3::from(unit_normal);
         let origin = plane.origin.map(cadmpeg_ir::scalar::FiniteReal::get);
         let origin = FinitePoint3::new(Point3::new(
             origin[0] * 10.0,
             origin[1] * 10.0,
             origin[2] * 10.0,
         ))?;
-        // History drops this reference where the supplying work plane becomes
-        // a dependency of the Mirror (`without_supplied_plane_reference`).
         let mirror_bodies = |source| Operation::MirrorBodies {
             source,
             origin,
@@ -521,14 +473,11 @@ impl<'a> MirrorIndex<'a> {
             }
             seeds
         };
-        let pattern = PatternKind::new(PatternTransform::Mirror {
-            plane_origin: origin,
-            plane_normal: normal,
-        })
-        .ok()?;
-        let operation = Operation::pattern(seeds, &pattern)?;
         Some(ResolvedMirror {
-            operation,
+            operation: Operation::Pattern {
+                seeds,
+                law: PatternLaw::Mirror { origin, normal },
+            },
             result_native,
             bodies,
         })
@@ -575,10 +524,7 @@ impl<'a> MirrorIndex<'a> {
         let resolved = self.resolve_with_refusal(source, label, seed_feature, refused)?;
         let result = FeatureResult::new(&source.identity, resolved.bodies, resolved.result_native)
             .transpose()?;
-        if let Err(error) = resolved
-            .operation
-            .definition()
-            .and_then(|_| super::charge_history_feature(ctx))
+        if let Err(error) = super::charge_history_feature(ctx)
             .and_then(|()| ctx.charge_entities(1, "project Inventor mirror result topology"))
         {
             return Some(Err(error));
@@ -586,27 +532,6 @@ impl<'a> MirrorIndex<'a> {
         note(resolved.operation);
         Some(result)
     }
-}
-
-/// Drop the native plane reference of a Mirror whose slot-12 plane is the
-/// supplying work plane, which the Mirror consumes as a dependency.
-pub(crate) fn without_supplied_plane_reference(operation: &mut Operation) {
-    if let Operation::MirrorBodies { plane, .. } = operation {
-        *plane = None;
-    }
-}
-
-/// Record ordinal of the work plane that supplied the slot-12 plane of a
-/// projected Mirror.
-pub(crate) fn supplying_plane(
-    index: &MirrorIndex<'_>,
-    token: &str,
-    source: &PmDcPatternFeature,
-) -> Option<u32> {
-    if !is_mirror_record(source) {
-        return None;
-    }
-    index.supplying_plane(token, source.property_slots.get(12)?.record_ordinal()?)
 }
 
 pub(crate) fn seed_feature_id(

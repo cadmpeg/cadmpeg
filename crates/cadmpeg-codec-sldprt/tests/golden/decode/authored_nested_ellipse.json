@@ -91,8 +91,15 @@
             }
           },
           "id": "sldprt:model:sketch-entity#348:0:0:0",
-          "native_options": {},
-          "native_ref": "0:sldprt:brep:edge#40",
+          "native_options": {
+            "sldprt:profile_edge": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "0:sldprt:brep:edge#40"
+              }
+            }
+          },
           "roles": [],
           "sketch": "sldprt:model:sketch#348:0:0",
           "source_settings": {}
@@ -598,7 +605,6 @@
         "outer_version": "0x00000004",
         "parasolid_description": "partition body",
         "parasolid_schema": "SCH_SW_33103_11000",
-        "sldprt_configuration_snapshot_synthesized": "sldprt:model:configuration#768:0",
         "sw_configuration_0_most_recent": "YES",
         "sw_configuration_name": "Default"
       },
@@ -875,11 +881,6 @@
           "offset": 315,
           "stream": "Contents/Config-0-ResolvedFeatures",
           "tag": "feature_input_profile"
-        },
-        "sldprt:model:sketch-entity#348:0:0:0": {
-          "offset": 0,
-          "stream": "Contents/Config-0-ResolvedFeatures",
-          "tag": "feature_input_profile_edge"
         }
       }
     },
