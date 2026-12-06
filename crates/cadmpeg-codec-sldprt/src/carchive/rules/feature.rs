@@ -244,8 +244,8 @@ fn long_head_zeros(reader: &Reader<'_>, class: &str) -> Res<Option<usize>> {
     Ok(if count == 1 { found } else { None })
 }
 
-/// `block`: the feature-object block; returns the children.
-pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V> {
+/// The counted inputs of a feature-object block.
+pub(crate) fn block_inputs(reader: &mut Reader<'_>, class: &str) -> Res<(u16, Vec<Ptr>)> {
     reader.expect_zeros(4, &format!("{class} head zeros"))?;
     let _w4 = reader.u16()?;
     let count = reader.u16()?;
@@ -265,6 +265,35 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
             reader.ptr(None)?;
         }
     }
+    if let Some((_, at)) = reader
+        .open
+        .last()
+        .filter(|(class, _)| matches!(class.as_ref(), "moRevolution_c" | "moRevCut_c"))
+    {
+        let mut profiles = kids
+            .iter()
+            .filter(|kid| kid.class() == Some("moProfileFeature_c"));
+        if let (Some(kid), None) = (profiles.next(), profiles.next()) {
+            let profile = match kid {
+                Ptr::Ref { index, .. } => reader
+                    .positions
+                    .get(index)
+                    .and_then(|at| reader.names.get(at))
+                    .cloned(),
+                Ptr::Obj { value, .. } => value.get("name").as_str().map(str::to_owned),
+                Ptr::Null => None,
+            };
+            if let (Some(owner), Some(profile)) = (reader.names.get(at), profile) {
+                reader.profile_inputs.push((owner.clone(), profile));
+            }
+        }
+    }
+    Ok((count, kids))
+}
+
+/// The feature-object block and its children.
+pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V> {
+    let (count, mut kids) = block_inputs(reader, class)?;
     while count != 0
         && isclass(
             reader,

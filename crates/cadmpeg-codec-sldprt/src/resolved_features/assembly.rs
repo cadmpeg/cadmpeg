@@ -183,11 +183,15 @@ fn type_scalars_from_archive(
     else {
         return Ok((Vec::new(), configuration, Vec::new(), Vec::new()));
     };
-    let Some(mut walk) = crate::carchive::walk_configuration(ctx, &map, resolved, Some(version))?
+    let Some(mut walk) =
+        crate::carchive::walk_configuration(ctx, &map, resolved, Some(version), &lane.names)?
     else {
         return Ok((Vec::new(), configuration, Vec::new(), Vec::new()));
     };
     let allowances = std::mem::take(&mut walk.sheet_allowances);
+    exact
+        .inputs
+        .insert(lane.id.clone(), std::mem::take(&mut walk.profile_inputs));
     let marks = std::mem::take(&mut walk.marks);
     let patterns = std::mem::take(&mut walk.pattern_seeds);
     if walk.status == crate::carchive::Status::End {

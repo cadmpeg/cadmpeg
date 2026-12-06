@@ -8,6 +8,8 @@ use super::*;
 use crate::brep::blend_fit::BlendGeometry;
 use cadmpeg_ir::geometry::SurfaceGeometry;
 
+mod repeated_solves;
+
 fn plane() -> SolvedSurfaceGeometry {
     SolvedSurfaceGeometry::Plane(
         PlaneSurface::try_new(

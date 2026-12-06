@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bare length displays that no stored record values, near zero included.
 
+use super::pmi_bounds::{kind_and_number, parameters_with_records};
 use super::*;
+
+const EPS_VALUE: f64 = 1.0e-9;
 
 /// One bare length display per feature: a boss extrusion depth or a fillet
 /// radius, each at most a few rounding steps from zero at two decimal places.
@@ -86,7 +89,7 @@ fn assert_display_rounded(
             panic!("{feature} has no value: {parameter:#?}");
         };
         assert!(
-            (value.get() - millimetres).abs() <= 1e-9 * millimetres.max(1.0),
+            (value.get() - millimetres).abs() <= EPS_VALUE * millimetres.max(1.0),
             "{feature}: {}",
             value.get()
         );

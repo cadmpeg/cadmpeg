@@ -7,6 +7,9 @@
 //! object is read by its class's rule, so the map counter stays exact and a
 //! class tag inside the stream names one class.
 
+mod profile_inputs;
+use profile_inputs::recover_profile_inputs;
+
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
@@ -42,6 +45,7 @@ pub(crate) struct Walk {
     /// The `moPMarkRecord_c` objects read, each with the named object that
     /// holds it.
     pub(crate) marks: Vec<reader::MarkOwner>,
+    pub(crate) profile_inputs: Vec<(String, String)>,
     /// The seed lists of the feature patterns read, by name.
     pub(crate) pattern_seeds: Vec<PatternSeeds>,
     pub(crate) sheet_allowances: Vec<(String, [u8; 5])>,
@@ -165,6 +169,7 @@ pub(crate) fn walk<'b>(
     known: &BTreeMap<u32, String>,
     resolved: &'b [u8],
     ver: Option<u32>,
+    names: &[crate::records::FeatureInputName],
 ) -> Option<Walk> {
     let counter = View::u32_le_at(resolved, 0)?;
     let known = known
@@ -174,7 +179,7 @@ pub(crate) fn walk<'b>(
     let mut r = reader::Reader::new(ctx, resolved, 6, known, counter, ver);
     #[cfg(test)]
     let mut tops = 0;
-    let status = loop {
+    let mut status = loop {
         if r.p + 1 >= resolved.len() {
             break Status::End;
         }
@@ -195,6 +200,11 @@ pub(crate) fn walk<'b>(
             tag,
         })
     });
+    if matches!(&status, Status::Stop(stop) if !matches!(stop, reader::Stop::Refused(_))) {
+        if let Err(refusal) = recover_profile_inputs(&mut r, names) {
+            status = Status::Stop(refusal);
+        }
+    }
     Some(Walk {
         stop_site,
         stop_at: r.p,
@@ -202,6 +212,7 @@ pub(crate) fn walk<'b>(
         status,
         pattern_seeds: pattern_seeds(&r.pattern_seeds, &r.positions, &r.names),
         sheet_allowances: r.sheet_allowances,
+        profile_inputs: r.profile_inputs,
         parameters: r.parameters,
         marks: r.marks,
         #[cfg(test)]
@@ -220,8 +231,9 @@ pub(crate) fn walk_configuration(
     map: &BTreeMap<u32, String>,
     resolved: &[u8],
     ver: Option<u32>,
+    names: &[crate::records::FeatureInputName],
 ) -> Result<Option<Walk>, cadmpeg_core::CodecError> {
-    let walk = walk(ctx, map, resolved, ver);
+    let walk = walk(ctx, map, resolved, ver, names);
     if let Some(Status::Stop(reader::Stop::Refused(limit))) = walk.as_ref().map(|walk| &walk.status)
     {
         return Err((*limit).into());
