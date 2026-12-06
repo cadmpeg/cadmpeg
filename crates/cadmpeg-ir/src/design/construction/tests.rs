@@ -25,6 +25,7 @@ impl Clone for CountedValue {
     }
 }
 
+impl super::sealed::Sealed for CountedKind {}
 impl ConstructionKind for CountedKind {
     type Value = CountedValue;
 }

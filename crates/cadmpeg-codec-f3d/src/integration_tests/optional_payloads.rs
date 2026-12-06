@@ -12,6 +12,13 @@ use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::test_support::zip_fixture::f3d_with_configuration;
 use crate::F3dCodec;
 
+fn assert_same_model_and_design(actual: &cadmpeg_ir::CadIr, expected: &cadmpeg_ir::CadIr) {
+    let actual = cadmpeg_core::serde_erase::json::to_value(actual).unwrap();
+    let expected = cadmpeg_core::serde_erase::json::to_value(expected).unwrap();
+    assert_eq!(actual["model"], expected["model"]);
+    assert_eq!(actual["design"], expected["design"]);
+}
+
 #[test]
 fn damaged_first_optional_frame_keeps_detection_and_required_brep_admission() {
     use std::io::{Read as _, Write as _};
@@ -49,7 +56,7 @@ fn damaged_first_optional_frame_keeps_detection_and_required_brep_admission() {
     );
     let decoded = super::decode(changed);
     assert_eq!(decoded.ir().geometry, baseline.ir().geometry);
-    assert_eq!(decoded.ir().model, baseline.ir().model);
+    assert_same_model_and_design(decoded.ir(), baseline.ir());
     super::assert_valid(&decoded);
     assert!(!decoded.report().losses.is_empty());
     assert!(<F3dCodec as CodecBackend>::validate_native(
@@ -135,7 +142,7 @@ fn unreadable_assets_preserve_the_complete_model_and_exact_archive() {
             damage_entry(&mut changed, name, defect);
             let decoded = super::decode(changed.clone());
             assert_eq!(decoded.ir().geometry, expected.ir().geometry);
-            assert_eq!(decoded.ir().model, expected.ir().model);
+            assert_same_model_and_design(decoded.ir(), expected.ir());
             super::assert_valid(&decoded);
             assert!(<F3dCodec as CodecBackend>::validate_native(
                 &cadmpeg_core::decode::test_support::service_decode_context(),
@@ -308,7 +315,7 @@ fn an_unreadable_asset_beside_a_stored_frame_root_links_to_the_source_root_defin
     let mut changed = original;
     damage_entry(&mut changed, name, Defect::Crc);
     let decoded = super::decode(changed);
-    assert_eq!(decoded.ir().model, expected.ir().model);
+    assert_same_model_and_design(decoded.ir(), expected.ir());
     let losses = decoded
         .report()
         .losses

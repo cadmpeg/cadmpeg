@@ -13,6 +13,7 @@ use crate::design::configuration::{Arrangement, DesignConfiguration, FeatureStat
 use crate::design::container::{Container, Rollback};
 use crate::design::evaluation::Evaluation;
 use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation};
+use crate::design::ids::{ConfigurationId, FeatureId};
 use crate::design::ops::assembly::{named_occurrences, Namer};
 use crate::design::ops::sketch::{
     Planar, Sketch, SketchConstraint, SketchEntity, Spatial, SpatialSketch,
@@ -21,7 +22,6 @@ use crate::design::parameter::DesignParameter;
 use crate::design::refs::{Evaluated, Member, Position};
 use crate::design::scope::DesignScope;
 use crate::document::CadIr;
-use crate::features::{ConfigurationId, FeatureId};
 use crate::products::{Occurrence, ProductDefinition, Storage};
 
 /// A member of a container, by identity.
@@ -846,6 +846,27 @@ impl CadIr {
     pub fn spanned_definitions(&self, scope: &crate::ids::ProductDefinitionId) -> BTreeSet<&str> {
         let spanned = DesignRecords::new(self).spanned_definitions(scope.as_str());
         Rc::try_unwrap(spanned).unwrap_or_else(|rc| (*rc).clone())
+    }
+
+    /// The span of every design scope, keyed by the scope's definition, from
+    /// one index of the document; each value is what `spanned_definitions`
+    /// returns for that scope.
+    #[must_use]
+    pub fn spanned_definitions_of_scopes(&self) -> BTreeMap<String, BTreeSet<String>> {
+        let records = DesignRecords::new(self);
+        self.design
+            .scopes
+            .iter()
+            .map(|scope| {
+                let definition = scope.definition.as_str();
+                let span = records
+                    .spanned_definitions(definition)
+                    .iter()
+                    .map(|spanned| (*spanned).to_owned())
+                    .collect();
+                (definition.to_owned(), span)
+            })
+            .collect()
     }
 }
 

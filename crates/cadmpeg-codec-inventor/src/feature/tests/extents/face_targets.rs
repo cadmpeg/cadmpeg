@@ -1,55 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Face targets of the arena copy of an extrusion.
-
+//! Face targets named by an extrusion record.
 use super::*;
 
-pub(super) fn native_selected_face_targets(
-    definition: &cadmpeg_ir::features::FeatureDefinition,
-) -> usize {
-    use cadmpeg_ir::features::selections::FaceSelection;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-    let FeatureDefinition::Operation(FeatureOperation::Extrude { extent, .. }) = definition else {
-        return 0;
-    };
-    let is_native = |side: &cadmpeg_ir::features::extents::ExtrudeSide| {
-        usize::from(matches!(
-            side.termination,
-            LinearTermination::ToFace {
-                face: FaceSelection::Native(_),
-                ..
-            }
-        ))
-    };
+fn count(extent: &Extent, test: impl Fn(&Termination) -> bool) -> usize {
+    let one = |side: &Side| usize::from(test(&side.termination));
     match extent {
-        ExtrudeExtent::OneSided { side } | ExtrudeExtent::Symmetric { side } => is_native(side),
-        ExtrudeExtent::TwoSided { first, second } => is_native(first) + is_native(second),
+        Extent::One(side) | Extent::Symmetric(side) => one(side),
+        Extent::Two { first, second } => one(first) + one(second),
     }
 }
 
-pub(super) fn native_face_targets(definition: &cadmpeg_ir::features::FeatureDefinition) -> usize {
-    use cadmpeg_ir::features::extents::{ExtrudeStart, PlaneTargetSource};
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-    let FeatureDefinition::Operation(FeatureOperation::Extrude { start, extent, .. }) = definition
-    else {
+pub(super) fn native_selected_face_targets(operation: &Operation) -> usize {
+    let Operation::Extrude { extent, .. } = operation else {
         return 0;
     };
-    let is_face = |side: &cadmpeg_ir::features::extents::ExtrudeSide| {
-        usize::from(matches!(
-            side.termination,
-            LinearTermination::ToPlane {
-                source: Some(PlaneTargetSource::FaceSurface),
-                ..
-            }
-        ))
+    count(extent, |term| matches!(term, Termination::ToFace { .. }))
+}
+
+pub(super) fn native_face_targets(operation: &Operation) -> usize {
+    let Operation::Extrude { origin, extent, .. } = operation else {
+        return 0;
     };
-    usize::from(matches!(
-        start,
-        ExtrudeStart::FromPlane {
-            source: Some(PlaneTargetSource::FaceSurface),
-            ..
-        }
-    )) + match extent {
-        ExtrudeExtent::OneSided { side } | ExtrudeExtent::Symmetric { side } => is_face(side),
-        ExtrudeExtent::TwoSided { first, second } => is_face(first) + is_face(second),
-    }
+    usize::from(
+        matches!(origin, ExtrudeOrigin::Plane(target) if target.source == PlaneSource::FaceSurface),
+    ) + count(
+        extent,
+        |term| matches!(term, Termination::ToPlane(target) if target.source == PlaneSource::FaceSurface),
+    )
 }

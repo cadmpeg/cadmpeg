@@ -40,7 +40,7 @@ fn sheet_metal_rule_samples() -> Vec<SheetMetalRule> {
             allowance: Some(bend_allowance_samples().remove(0)),
             native_options: native_options(),
             source_settings: native_options(),
-            native_ref: Some("native-ref".to_owned()),
+            native_ref: Some(crate::ids::Identity::new("test:native:rule#1").unwrap()),
         },
         SheetMetalRule {
             id: id("sheet-metal-rule", 1),

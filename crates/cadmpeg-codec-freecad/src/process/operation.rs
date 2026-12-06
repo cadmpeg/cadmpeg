@@ -11,6 +11,7 @@ use cadmpeg_ir::design::ids::{OperationId, ToolpathId};
 use cadmpeg_ir::design::options::Hand;
 use cadmpeg_ir::design::units::{Duration, Quantity};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::process::cycle::CycleKind;
 use cadmpeg_ir::process::limits::{Height, HeightFrom, HeightRole};
 use cadmpeg_ir::process::operation::{
@@ -172,7 +173,7 @@ pub(super) fn read<'a>(
         configuration_states: BTreeMap::new(),
         optional: None,
         unstated: None,
-        native_ref: Some(object.id().clone()),
+        native_ref: native_record_id(object.id().clone()),
     };
     let mut fields = Fields::new(parameters, object);
     common(&mut fields, &mut operation)?;

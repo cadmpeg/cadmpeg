@@ -128,8 +128,7 @@ fn prepared(
     encoder: Box<dyn Encoder>,
     flags: StrictnessFlags,
 ) -> PreparedConversion {
-    let validation =
-        cadmpeg_ir::validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(&ir).expect("validate the neutral model");
     PreparedConversion {
         document: LoadedDocument::neutral(ir, 0),
         validation: Validation::Complete(validation),
@@ -137,6 +136,7 @@ fn prepared(
         selection: TargetSelection::new(format, None),
         assets: crate::loader::companions::Directory::beside(Path::new("input")),
         destination: ResolvedDestination::Stdout,
+        spool: None,
         write_strictness: flags.write(),
         missing_states: cadmpeg_ir::codec::write::MissingStateForm::GeometryTrue,
         limits: cadmpeg_core::decode::ResourceLimits::desktop(),
@@ -263,17 +263,13 @@ fn rhino_omitted_product_structure_is_rejected_by_the_shared_plan_gate() {
     let mut ir = CadIr::empty();
     ir.geometry.points.push(cadmpeg_ir::topology::Point::new(
         cadmpeg_ir::ids::PointId::mint("cadir:model:point#pin").expect("identity grammar"),
-        cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
-            0.0, 0.0, 0.0,
-        ))
-        .expect("finite position"),
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0))
+            .expect("finite position"),
         None,
     ));
     ir.model
         .product_definitions
         .push(cadmpeg_ir::products::ProductDefinition {
-            sketches: Vec::default(),
-
             id: "cadir:model:product#group"
                 .try_into()
                 .expect("valid identity"),
@@ -851,7 +847,7 @@ fn an_error_without_an_entity_refuses_a_step_export_under_reject_errors() {
     };
 
     let (document, _) = checked_design_history();
-    let feature_id = document.ir.model.features[0].id.to_string();
+    let feature_id = document.ir.design.features[0].id.to_string();
     for include_design_error in [false, true] {
         let mut conversion = prepared(
             document.ir.clone(),
@@ -907,7 +903,7 @@ fn a_design_arena_error_refuses_a_freecad_round_trip_under_reject_errors() {
     };
 
     let (document, validation) = checked_design_history();
-    let feature_id = document.ir.model.features[0].id.to_string();
+    let feature_id = document.ir.design.features[0].id.to_string();
     for inject_error in [false, true] {
         let target = super::export_target(TargetSelection::new(Format::Fcstd, None));
         let mut conversion = PreparedConversion {
@@ -917,6 +913,7 @@ fn a_design_arena_error_refuses_a_freecad_round_trip_under_reject_errors() {
             selection: target.selection,
             assets: crate::loader::companions::Directory::beside(Path::new("input")),
             destination: ResolvedDestination::Stdout,
+            spool: None,
             write_strictness: reject_errors(true).write(),
             missing_states: cadmpeg_ir::codec::write::MissingStateForm::GeometryTrue,
             limits: cadmpeg_core::decode::ResourceLimits::desktop(),
@@ -1022,9 +1019,9 @@ fn an_output_extension_that_names_a_dialect_selects_it() {
     let package = Some(Path::new("assembly.usdz"));
     let inferred = TargetSelection::resolve(None, package).expect("format from the extension");
     assert_eq!(inferred.format, Format::Usd);
-    assert_eq!(inferred.request(), TargetRequest::Explicit("usdz"));
+    assert_eq!(inferred.request(), TargetRequest::Explicit("usd:usdz"));
     let format_only = TargetSelection::resolve(Some("usd"), package).expect("format resolves");
-    assert_eq!(format_only.request(), TargetRequest::Explicit("usdz"));
+    assert_eq!(format_only.request(), TargetRequest::Explicit("usd:usdz"));
     let explicit =
         TargetSelection::resolve(Some("usd:usda-1.0"), package).expect("dialect resolves");
     assert_eq!(explicit.request(), TargetRequest::Explicit("usda-1.0"));
@@ -1033,7 +1030,7 @@ fn an_output_extension_that_names_a_dialect_selects_it() {
     assert_eq!(layer.request(), TargetRequest::Unnamed);
     let binary = TargetSelection::resolve(None, Some(Path::new("assembly.usdc")))
         .expect("format from the extension");
-    assert_eq!(binary.request(), TargetRequest::Explicit("usdc"));
+    assert_eq!(binary.request(), TargetRequest::Explicit("usd:usdc-0.8.0"));
 }
 
 /// A decode report that states nothing, for a sidecar.
@@ -1058,12 +1055,17 @@ fn sidecar_keys_of_cadir_write(
     fidelity: Option<&cadmpeg_ir::SourceFidelity>,
 ) -> Vec<String> {
     use cadmpeg_ir::codec::write::CadirEncoder;
-    let plan = CadirEncoder.plan(EncodeInput::new(ir, fidelity)).unwrap();
+    let spool = super::PayloadSpool::beside(path).unwrap();
+    let plan = CadirEncoder
+        .plan(EncodeInput::new(ir, fidelity).with_spool(&spool, None))
+        .unwrap();
+    assert!(plan.spooled().is_some());
     super::emit_export_plan(
         plan,
         Format::Cadir,
         &ResolvedDestination::File(path.to_owned()),
         origin,
+        Some(spool),
     )
     .unwrap();
     let sidecar = cadmpeg_ir::DecodeSidecar::read(
@@ -1141,88 +1143,4 @@ fn the_sidecar_of_a_document_written_after_a_give_up_names_no_removed_record() {
     );
 
     assert_eq!(keys, [kept]);
-}
-
-/// A CADIR write leaves the annotation of a record of an arena the wire
-/// omits out of the sidecar, and keeps that of a written design record that
-/// shares its id with one (§3.2, §3.4).
-#[test]
-fn the_sidecar_keeps_the_annotations_of_a_written_record_that_shares_an_omitted_id() {
-    use cadmpeg_ir::design::feature::{
-        Feature, FeatureDefinition, FeatureOperation, OperationFamily,
-    };
-    use cadmpeg_ir::features::FeatureId;
-
-    const SHARED: &str = "test:writer:feature#shared";
-    const OMITTED: &str = "test:writer:feature#omitted";
-    let legacy = |id: &str| cadmpeg_ir::features::Feature {
-        product_definition: None,
-        id: FeatureId::mint(id).unwrap(),
-        ordinal: 0,
-        name: None,
-        suppressed: None,
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: std::collections::BTreeMap::default(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            cadmpeg_ir::features::FeatureDefinition::Operation(
-                cadmpeg_ir::features::FeatureOperation::StoredGeometry {},
-            ),
-        ),
-        native_ref: None,
-    };
-    let directory = tempfile::tempdir().unwrap();
-    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
-    ir.set_scope(cadmpeg_core::decode::ContentScope::full());
-    let point = ir.geometry.points[0].id.as_str().to_owned();
-    ir.model.features.push(legacy(OMITTED));
-    ir.model.features.push(legacy(SHARED));
-    ir.design.features.push(Feature {
-        unstated: None,
-        id: FeatureId::mint(SHARED).unwrap(),
-        name: None,
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation: FeatureOperation::unresolved(OperationFamily::Extrude),
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        native_ref: None,
-    });
-    ir.finalize();
-    let stream =
-        cadmpeg_ir::annotations::StreamHandle::new(cadmpeg_ir::stream_name!("test:source"));
-    let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
-    for key in [point.as_str(), SHARED, OMITTED] {
-        annotations.note(
-            cadmpeg_ir::ids::Identity::new(key).expect("identity grammar"),
-            &stream,
-            0,
-            None,
-        );
-    }
-    let mut fidelity =
-        cadmpeg_ir::SourceFidelity::new(cadmpeg_ir::hash::digest::Sha256Digest::digest(b"source"));
-    fidelity.annotations = annotations.build();
-    let origin = crate::application::document::LoadOrigin::Restored {
-        report: empty_decode_report().into(),
-        fidelity: Box::new(fidelity.clone()),
-    };
-
-    let keys = sidecar_keys_of_cadir_write(
-        &directory.path().join("written.cadir.json"),
-        &ir,
-        &origin,
-        Some(&fidelity),
-    );
-
-    let mut expected = vec![point, SHARED.to_owned()];
-    expected.sort_unstable();
-    assert_eq!(keys, expected);
 }

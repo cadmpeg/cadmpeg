@@ -19,12 +19,12 @@ use crate::design::selection::{
     StepRef,
 };
 use crate::document::CadIr;
-use crate::features::geometry::FinitePoint3;
 use crate::math::{Point3, Vector3};
 use crate::products::Occurrence;
 use crate::report::Severity;
 use crate::scalar::{Angle, Length, PositiveLength};
 use crate::transform::Transform;
+use crate::units::FinitePoint3;
 use crate::units::UnitVector3;
 use crate::validate::design::fixture::{design_findings, document, id};
 

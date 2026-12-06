@@ -6,7 +6,7 @@ use crate::design::face_resolve::{
     placement_origin, placement_point, placement_vector, sketch_curve_is_spatial,
 };
 use crate::design::feature_project::sweep_loft::closed_spatial_sketch_profiles;
-use crate::design::feature_project::SpatialProfileSearch;
+
 use crate::design::geometry::closed_sketch_profiles;
 use crate::design::sketches::{
     Sketch, SketchEntity, SketchGeometry, SpatialSketch, SpatialSketchConstraint,
@@ -480,7 +480,7 @@ pub(crate) fn project_planar_sketches(
             continue;
         };
         let sketch = crate::ids::neutral_sketch_id(placement);
-        if crate::design::sketches::arena::text_geometry(text).is_none() {
+        if !crate::design::sketches::text_admits(text) {
             continue;
         }
         let geometry = SketchGeometry::Text(Box::new(text.clone()));
@@ -510,7 +510,7 @@ pub(crate) fn close_profiles(
     linear_tolerance: f64,
 ) -> Result<
     Vec<(
-        cadmpeg_ir::sketches::SketchEntityId,
+        cadmpeg_ir::design::ids::SketchEntityId,
         cadmpeg_ir::report::loss::LossNote,
     )>,
     cadmpeg_core::CodecError,
@@ -1165,3 +1165,20 @@ pub(crate) fn project_spatial_sketch_constraints(
 
 #[cfg(test)]
 mod tests;
+
+/// Local work cap for the closed-profile chain search of one spatial sketch.
+///
+/// Each chain step scans every unused open edge, so the search is quadratic
+/// in the sketch's open edges. An exhausted cap leaves the sketch with no
+/// derived profiles.
+pub(crate) const SPATIAL_PROFILE_SEARCH_WORK: usize = 1 << 24;
+
+/// The closed-profile chain search of each spatial sketch.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SpatialProfileSearch {
+    /// Distance within which two chain ends join.
+    pub(crate) linear_tolerance: f64,
+    /// Work cap of one sketch's search; Design decode passes
+    /// [`SPATIAL_PROFILE_SEARCH_WORK`].
+    pub(crate) work: usize,
+}

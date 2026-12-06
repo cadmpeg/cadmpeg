@@ -7,9 +7,9 @@ const EPS_FRAME_ROUNDOFF: f64 = 64.0 * f64::EPSILON;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::json;
+use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId};
 use cadmpeg_ir::design::ops::sketch::EllipseAxes;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId};
 use serde_json::Value;
 
 use super::expression::Dimension;
@@ -591,7 +591,7 @@ pub(super) fn map(
         }
     }
     staged.sketch = Some(sketch);
-    Ok(Operation::Sketch(sketch_id))
+    Ok(Operation::Sketch)
 }
 
 struct StatedConstraint {
@@ -753,7 +753,6 @@ fn dimension_record(
         .map_err(|_| "the sketch dimension id is not an id")?;
     Ok(Parameter {
         id,
-        ordinal: staged.owned(history, &owner),
         owner: Some(owner),
         name: format!(
             "dimension{}",

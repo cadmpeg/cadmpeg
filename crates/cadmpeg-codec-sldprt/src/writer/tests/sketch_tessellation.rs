@@ -28,6 +28,9 @@ use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
 
+const EPS_VALUE: f64 = 1.0e-12;
+const EPS_PARAMETER: f64 = 1.0e-12;
+
 const EPS_SKETCH_ANGLE: f64 = 1.0e-12;
 
 use cadmpeg_ir::codec::write::EncodeInput;
@@ -40,7 +43,7 @@ use crate::SldprtCodec;
 
 #[test]
 fn decode_reads_planar_and_spatial_sketch_space() {
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+    use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
@@ -56,17 +59,33 @@ fn decode_reads_planar_and_spatial_sketch_space() {
         .unwrap();
     let decoded = EditableDecodeResult::from(decoded);
     assert!(matches!(
-        decoded.ir().model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::SpatialSketch { sketch: None })
+        decoded.ir().design.features[0].definition.operation,
+        FeatureOperation::Unresolved {
+            family: OperationFamily::SpatialSketch,
+            ..
+        }
     ));
     assert!(matches!(
-        decoded.ir().model.features[1].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Sketch {
-            sketch: cadmpeg_ir::features::SketchFeatureBinding::Unresolved
-                | cadmpeg_ir::features::SketchFeatureBinding::Planar(None),
+        decoded.ir().design.features[1].definition.operation,
+        FeatureOperation::Unresolved {
+            family: OperationFamily::Sketch,
             ..
-        })
+        }
     ));
+}
+
+fn planar_curves(ir: &cadmpeg_ir::CadIr) -> impl Iterator<Item = &PlanarCurve> {
+    ir.design
+        .sketch_entities
+        .iter()
+        .filter_map(|entity| match &entity.definition {
+            EntityDefinition::Free(curve)
+            | EntityDefinition::Defined {
+                solved: Some(curve),
+                ..
+            } => Some(curve),
+            EntityDefinition::Defined { solved: None, .. } => None,
+        })
 }
 
 /// Edits each planar curve the design states.
@@ -122,8 +141,6 @@ fn first_start(decoded: &EditableDecodeResult) -> Point2 {
 
 #[test]
 fn semantic_writer_applies_line_sketch_edits() {
-    use cadmpeg_ir::sketches::SketchGeometryDefinition;
-
     let decoded = SldprtCodec
         .decode(
             &mut Cursor::new(crate::test_support::container::native_envelope_fixture(
@@ -141,24 +158,19 @@ fn semantic_writer_applies_line_sketch_edits() {
     edit_curves(&mut decoded, |curve| move_ends(curve, from, to));
 
     let regenerated = crate::test_support::write_patched(decoded.ir(), decoded.source_fidelity());
-    let edited = regenerated
-        .ir()
-        .model
-        .sketch_entities
-        .iter()
-        .flat_map(|entity| match entity.geometry.definition() {
-            SketchGeometryDefinition::Line { start, end } => [start.u, end.u],
-            _ => panic!("line sketch entity"),
+    let edited = planar_curves(regenerated.ir())
+        .filter_map(|curve| match curve {
+            PlanarCurve::Line { start, end } => Some([start.get().u, end.get().u]),
+            _ => None,
         })
-        .filter(|value| (*value - 1.0).abs() < 1.0e-12)
+        .flatten()
+        .filter(|value| (*value - 1.0).abs() < EPS_VALUE)
         .count();
     assert_eq!(edited, 2);
 }
 
 #[test]
 fn semantic_writer_applies_compressed_line_sketch_edits() {
-    use cadmpeg_ir::sketches::SketchGeometryDefinition;
-
     use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
     let image = crate::test_support::container::native_envelope_fixture(
         &sldprt_with_compressed_nested_sketch_profile(&triangle_body()),
@@ -202,16 +214,13 @@ fn semantic_writer_applies_compressed_line_sketch_edits() {
     let regenerated = SldprtCodec
         .decode(&mut Cursor::new(written), &DecodeOptions::default())
         .unwrap();
-    let edited = regenerated
-        .ir()
-        .model
-        .sketch_entities
-        .iter()
-        .flat_map(|entity| match entity.geometry.definition() {
-            SketchGeometryDefinition::Line { start, end } => [start.v, end.v],
-            _ => panic!("line sketch entity"),
+    let edited = planar_curves(regenerated.ir())
+        .filter_map(|curve| match curve {
+            PlanarCurve::Line { start, end } => Some([start.get().v, end.get().v]),
+            _ => None,
         })
-        .filter(|value| (*value - 2.0).abs() < 1.0e-12)
+        .flatten()
+        .filter(|value| (*value - 2.0).abs() < EPS_VALUE)
         .count();
     assert_eq!(edited, 2);
 }
@@ -261,8 +270,6 @@ fn conflicting_edits_of_a_shared_sketch_point_are_dropped() {
 
 #[test]
 fn semantic_writer_applies_circle_sketch_edits() {
-    use cadmpeg_ir::sketches::SketchGeometryDefinition;
-
     let decoded = SldprtCodec
         .decode(
             &mut Cursor::new(crate::test_support::container::native_envelope_fixture(
@@ -284,19 +291,16 @@ fn semantic_writer_applies_circle_sketch_edits() {
     });
 
     let regenerated = crate::test_support::write_patched(decoded.ir(), decoded.source_fidelity());
-    assert!(matches!(
-        (regenerated.ir().model.sketch_entities[0].geometry).definition(),
-        SketchGeometryDefinition::Circle {
+    assert!(planar_curves(regenerated.ir()).any(|curve| matches!(curve,
+        PlanarCurve::Circle {
             center,
             radius: actual_radius,
-        } if *center == cadmpeg_ir::math::Point2 { u: 250.0, v: 0.0 } && actual_radius.get() == 750.0
-    ));
+        } if center.get() == cadmpeg_ir::math::Point2 { u: 250.0, v: 0.0 } && actual_radius.get() == 750.0
+    )));
 }
 
 #[test]
 fn semantic_writer_applies_ellipse_sketch_edits() {
-    use cadmpeg_ir::sketches::SketchGeometryDefinition;
-
     let decoded = SldprtCodec
         .decode(
             &mut Cursor::new(crate::test_support::container::native_envelope_fixture(
@@ -328,22 +332,22 @@ fn semantic_writer_applies_ellipse_sketch_edits() {
     });
 
     let regenerated = crate::test_support::write_patched(decoded.ir(), decoded.source_fidelity());
-    assert!(matches!(
-        regenerated.ir().model.sketch_entities[0].geometry.definition(),
-        SketchGeometryDefinition::Ellipse {
+    assert!(planar_curves(regenerated.ir()).any(|curve| matches!(curve,
+        PlanarCurve::Ellipse {
             center,
-            major_angle: angle,
+            major,
             radii,
-            bounds: None,
-        } if *center == cadmpeg_ir::math::Point2 { u: 0.0, v: 125.0 }
-            && ((angle.get() - 0.25).abs() < EPS_SKETCH_ANGLE) && radii.major().get() == 1500.0 && radii.minor().get() == 500.0
-    ));
+            range: None,
+        } if center.get() == cadmpeg_ir::math::Point2 { u: 0.0, v: 125.0 }
+            && (major.get()[0] - 0.25_f64.portable_cos()).abs() < EPS_SKETCH_ANGLE
+            && (major.get()[1] - 0.25_f64.portable_sin()).abs() < EPS_SKETCH_ANGLE
+            && radii[0].get() == 1500.0 && radii[1].get() == 500.0
+    )));
 }
 
 #[test]
 fn semantic_writer_applies_bounded_arc_sketch_edits() {
     use cadmpeg_ir::scalar::Angle;
-    use cadmpeg_ir::sketches::SketchGeometryDefinition;
 
     let decoded = SldprtCodec
         .decode(
@@ -393,22 +397,20 @@ fn semantic_writer_applies_bounded_arc_sketch_edits() {
     });
 
     let regenerated = crate::test_support::write_patched(decoded.ir(), decoded.source_fidelity());
-    assert!(regenerated.ir().model.sketch_entities.iter().any(
-        |entity| matches!(*entity.geometry.definition(),
-            SketchGeometryDefinition::Arc {
+    assert!(planar_curves(regenerated.ir()).any(
+        |curve| matches!(curve,
+            PlanarCurve::Arc {
                 center,
                 radius: actual_radius,
-                start_angle: start,
-                end_angle: end,
-            } if center == cadmpeg_ir::math::Point2 { u: 100.0, v: 0.0 }
+                start,
+                end,
+            } if center.get() == cadmpeg_ir::math::Point2 { u: 100.0, v: 0.0 }
                 && ((start.get() - 0.25).abs() < EPS_SKETCH_ANGLE && (end.get() - 1.25).abs() < EPS_SKETCH_ANGLE) && actual_radius.get() == 800.0
         )));
 }
 
 #[test]
 fn semantic_writer_applies_rational_and_non_rational_sketch_nurbs_edits() {
-    use cadmpeg_ir::sketches::SketchGeometryDefinition;
-
     let decoded = SldprtCodec
         .decode(
             &mut Cursor::new(crate::test_support::container::native_envelope_fixture(
@@ -451,13 +453,9 @@ fn semantic_writer_applies_rational_and_non_rational_sketch_nurbs_edits() {
     });
 
     let regenerated = crate::test_support::write_patched(decoded.ir(), decoded.source_fidelity());
-    let splines = regenerated
-        .ir()
-        .model
-        .sketch_entities
-        .iter()
-        .filter_map(|entity| match entity.geometry.definition() {
-            SketchGeometryDefinition::Nurbs { curve } => {
+    let splines = planar_curves(regenerated.ir())
+        .filter_map(|curve| match curve {
+            PlanarCurve::Nurbs(curve) => {
                 Some((curve.control_points(), curve.pole_rows().weights()))
             }
             _ => None,
@@ -466,7 +464,7 @@ fn semantic_writer_applies_rational_and_non_rational_sketch_nurbs_edits() {
     assert_eq!(splines.len(), 2);
     assert!(splines
         .iter()
-        .all(|(points, _)| (points[1].v - 1250.0).abs() < 1.0e-12));
+        .all(|(points, _)| (points[1].get().v - 1250.0).abs() < EPS_PARAMETER));
     assert!(splines
         .iter()
         .any(|(_, weights)| *weights == Some(vec![1.0, 0.75, 1.0])));
@@ -483,7 +481,7 @@ fn semantic_writer_preserves_opaque_auxiliary_blocks() {
     let mut decoded = EditableDecodeResult::from(decoded);
     let moved = decoded.ir_mut().geometry.points[0].position().get();
     decoded.ir_mut().geometry.points[0].set_position(
-        cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             moved.x,
             moved.y,
             moved.z + 1.0,
@@ -548,7 +546,7 @@ fn semantic_writer_round_trips_all_supported_lanes_together() {
     let mut decoded = EditableDecodeResult::from(decoded);
     let moved = decoded.ir_mut().geometry.points[0].position().get();
     decoded.ir_mut().geometry.points[0].set_position(
-        cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             moved.x,
             moved.y,
             moved.z + 2.0,
@@ -643,7 +641,7 @@ fn semantic_writer_preserves_display_list_geometry() {
     let mut decoded = EditableDecodeResult::from(decoded);
     let moved = decoded.ir_mut().geometry.points[0].position().get();
     decoded.ir_mut().geometry.points[0].set_position(
-        cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             moved.x,
             moved.y,
             moved.z + 1.0,

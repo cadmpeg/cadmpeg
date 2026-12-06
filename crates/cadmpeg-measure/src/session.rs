@@ -9,7 +9,7 @@ use crate::{fast_map, FastMap};
 use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::{
-    DecodeArena, DecodeContext, DecodePolicy, ResourceDimension, ResourceFailure, ResourceLimit,
+    DecodeArena, DecodeContext, DecodePolicy, ResourceDimension, ResourceLimit,
 };
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::strictness::{code_name, Strictness};
@@ -493,6 +493,17 @@ impl<'ir> Measurer<'ir> {
         };
         let mut body_out: Vec<BodyMeasures> =
             body_rows.iter().map(|body| bodies.row(body)).collect();
+        if !body_out.is_empty() {
+            let visibility = crate::visibility::bodies(self.input.ir, selection, ctx)?;
+            for row in &mut body_out {
+                if row.visible != Some(false) {
+                    row.visible = visibility
+                        .get(row.body.as_str())
+                        .copied()
+                        .unwrap_or(row.visible);
+                }
+            }
+        }
         if let Some(space) = space.as_ref().filter(|space| space.placed()) {
             let placement = RowPlacement::Occurrence {
                 occurrence: space.report.occurrence.clone(),
@@ -596,19 +607,15 @@ impl<'ir> Measurer<'ir> {
     fn pass(&self, operation: &'static str) -> Result<PassAllowance, ResourceLimit> {
         let geometry = &self.input.ir.geometry;
         let items = geometry.faces.len() + geometry.edges.len();
-        let allowance = self
-            .options
-            .work
-            .pass_allowance(items)
-            .ok_or_else(|| ResourceLimit {
-                scope: cadmpeg_core::decode::LimitScope::for_dimension(ResourceDimension::Entities),
-                dimension: ResourceDimension::Entities,
-                reason: ResourceFailure::BudgetExceeded,
-                limit: 0,
-                used: cadmpeg_core::decode::u64_from_index(items),
-                additional: 0,
+        let allowance = self.options.work.pass_allowance(items).ok_or_else(|| {
+            ResourceLimit::budget_exceeded(
+                ResourceDimension::Entities,
+                0,
+                cadmpeg_core::decode::u64_from_index(items),
+                0,
                 operation,
-            })?;
+            )
+        })?;
         Ok(PassAllowance::new(allowance))
     }
 

@@ -9,6 +9,7 @@ use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::body::Extract;
 use cadmpeg_ir::design::options::{BlankText, NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::SetSelection;
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::scalar::Length;
 
 use crate::design::binder::{
@@ -202,7 +203,7 @@ pub(super) fn binder(
                 .filter(|_| stored.is_some())
                 .map(|mode| mode == ReadBindMode::Synchronized),
             state: None,
-            native_ref: Some(stating.object.to_owned()),
+            native_ref: native_record_id(stating.object.to_owned()),
         }))
     };
     if !omitted.is_empty() {

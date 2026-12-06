@@ -3780,8 +3780,8 @@ fn trim_line_line_intersection(
         second_end[1] - second_start[1],
         0.0,
     );
-    let first_unit = cadmpeg_ir::features::geometry::FiniteVector3::new(first)?.unit_nonzero()?;
-    let second_unit = cadmpeg_ir::features::geometry::FiniteVector3::new(second)?.unit_nonzero()?;
+    let first_unit = cadmpeg_ir::units::FiniteVector3::new(first)?.unit_nonzero()?;
+    let second_unit = cadmpeg_ir::units::FiniteVector3::new(second)?.unit_nonzero()?;
     if first_unit.cross(second_unit).z.abs() <= TRIM_INTERSECTION_EPS {
         return None;
     }
@@ -6983,10 +6983,25 @@ fn definitions_in_ranges(
                 )
                 .unwrap_or(end);
                 let body = payload[body_start..body_end].to_vec();
+                let owner = parameter_frame_owner(payload, field_offset, body_end);
+                let decoded_values = if kind == FeatureParameterFrameKind::LocalSystem
+                    && owner == FeatureParameterFrameOwner::SectionLocation
+                    && scalar::decode_compact_plane_rotation(&body, &cache)
+                        .and_then(Result::ok)
+                        .is_some_and(|frame| {
+                            frame.get()
+                                == [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0]
+                        }) {
+                    cadmpeg_ir::units::FiniteVector::new([
+                        1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
+                    ])
+                } else {
+                    scalar::decode_feature_local_system_slots(&body, &cache)
+                };
                 parameter_frames.push(FeatureParameterFrame {
                     kind,
-                    owner: parameter_frame_owner(payload, field_offset, body_end),
-                    decoded_values: scalar::decode_feature_local_system_slots(&body, &cache),
+                    owner,
+                    decoded_values,
                     body,
                     offset: field_offset,
                 });
