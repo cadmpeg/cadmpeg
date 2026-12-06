@@ -25,6 +25,7 @@
 //! has no evaluation, which §5.4 reads as not read, and charges a loss of
 //! its configuration.
 
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, LimitScope, ResourceDimension, ResourceLimit};
@@ -509,21 +510,15 @@ macro_rules! topology_arenas {
 
         /// The decoded records of the last stored state that a site's replay
         /// read, with the references of each, so that the next state reads
-        /// the references of only the records that differ from them. Ids are
-        /// numbered once, in the order the graph meets them.
+        /// the references of only the records that differ from them.
         #[derive(Default)]
         struct StateGraph {
-            /// The number of each id the graph has met.
-            numbers: HashMap<String, usize>,
             /// The last state's decoded records, where no two share an id.
             records: Option<Topology>,
-            /// The arena and position in `records` of the record of each
-            /// number.
-            slots: Vec<Option<(EntityKind, usize)>>,
-            /// The numbers that the record of each number references.
-            references: Vec<Vec<usize>>,
-            /// The numbers of the records that reference each number.
-            referrers: Vec<Vec<usize>>,
+            /// The ids each record of the last state references.
+            references: HashMap<String, Vec<String>>,
+            /// The ids of the records of the last state that reference each id.
+            referrers: HashMap<String, Vec<String>>,
         }
 
         /// The records of a stored state that belong to its bodies.
@@ -547,138 +542,93 @@ macro_rules! topology_arenas {
                 geometry: Topology,
                 bodies: &[BodyId],
             ) -> Result<GraphState, CodecError> {
-                // The number of each record, and where each number's first
-                // record is.
-                let mut order = Vec::with_capacity(topology_len(&geometry));
-                let mut slots: Vec<Option<(EntityKind, usize)>> = Vec::new();
+                // Each id's first record, and its ordinal among those.
+                let mut slots = HashMap::<&str, (EntityKind, usize, usize)>::with_capacity(topology_len(&geometry));
                 let mut unique = true;
                 $(for (at, record) in geometry.$field.iter().enumerate() {
-                    let number = self.number(record.identity());
-                    if slots.len() <= number {
-                        slots.resize(number + 1, None);
+                    let ordinal = slots.len();
+                    match slots.entry(record.identity()) {
+                        Entry::Occupied(_) => unique = false,
+                        Entry::Vacant(slot) => {
+                            slot.insert((kind_of(&geometry.$field), at, ordinal));
+                        }
                     }
-                    if slots[number].is_some() {
-                        unique = false;
-                    } else {
-                        slots[number] = Some((kind_of(&geometry.$field), at));
-                    }
-                    order.push(number);
                 })*
-                slots.resize(self.numbers.len(), None);
                 let mut same = vec![false; slots.len()];
                 let previous = self.records.take().filter(|_| unique);
                 if let Some(previous) = &previous {
-                    for number in 0..self.slots.len() {
-                        let Some((kind, at)) = self.slots[number] else {
-                            continue;
-                        };
-                        match slots[number] {
-                            Some((now, here)) if now == kind && same_record(&geometry, here, previous, at, kind) => {
-                                same[number] = true;
+                    $(for record in &previous.$field {
+                        let id = record.identity();
+                        match slots.get(id) {
+                            Some(&(kind, at, ordinal))
+                                if kind == kind_of(&previous.$field)
+                                    && geometry.$field[at] == *record =>
+                            {
+                                same[ordinal] = true;
                             }
-                            _ => self.forget(number),
+                            _ => self.forget(id),
                         }
-                    }
+                    })*
                 } else {
                     self.references.clear();
                     self.referrers.clear();
                 }
-                self.grow();
                 let mut changed = previous.is_some().then(HashSet::new);
-                let mut index = 0;
                 $(for (at, record) in geometry.$field.iter().enumerate() {
-                    let number = order[index];
-                    index += 1;
-                    if !same[number] && slots[number] == Some((kind_of(&geometry.$field), at)) {
+                    let id = record.identity();
+                    let first = slots.get(id).filter(|slot| slot.0 == kind_of(&geometry.$field) && slot.1 == at);
+                    if first.is_some_and(|slot| !same[slot.2]) {
                         let mut targets = Vec::new();
                         record.visit_references(ctx, &mut |target| {
-                            targets.push(self.number(target));
+                            targets.push(target.to_owned());
                             Ok(())
                         })?;
-                        self.grow();
-                        for &target in &targets {
-                            self.referrers[target].push(number);
+                        for target in &targets {
+                            self.referrers.entry(target.clone()).or_default().push(id.to_owned());
                         }
-                        self.references[number] = targets;
+                        self.references.insert(id.to_owned(), targets);
                         if let Some(changed) = &mut changed {
-                            changed.insert(record.identity().to_owned());
+                            changed.insert(id.to_owned());
                         }
                     }
                 })*
-                slots.resize(self.numbers.len(), None);
-                let mut owned = vec![false; slots.len()];
-                let mut pending = bodies
-                    .iter()
-                    .filter_map(|body| self.numbers.get(body.as_str()).copied())
-                    .filter(|&number| slots[number].is_some())
-                    .collect::<Vec<_>>();
-                while let Some(number) = pending.pop() {
-                    if !owned[number] {
-                        owned[number] = true;
-                        pending.extend(&self.referrers[number]);
-                    }
-                }
-                let mut held = vec![false; slots.len()];
-                pending.extend((0..owned.len()).filter(|&number| owned[number]));
-                while let Some(number) = pending.pop() {
-                    if !held[number] {
-                        held[number] = true;
-                        pending.extend(self.references[number].iter().copied().filter(|&target| slots[target].is_some()));
-                    }
-                }
-                let mut records = Topology::default();
-                let mut index = 0;
-                $(
-                    for record in &geometry.$field {
-                        if held[order[index]] {
-                            records.$field.push(record.clone());
-                        }
-                        index += 1;
-                    }
-                    records.$field.sort_by(|a, b| a.identity().cmp(b.identity()));
-                )*
-                self.slots = slots;
+                let held = closure(
+                    bodies.iter().filter_map(|body| slots.get_key_value(body.as_str()).map(|(id, _)| *id)),
+                    |id, found| {
+                        found.extend(self.referrers.get(id).into_iter().flatten().map(String::as_str));
+                    },
+                    |id, found| {
+                        found.extend(
+                            self.references
+                                .get(id)
+                                .into_iter()
+                                .flatten()
+                                .filter_map(|target| slots.get_key_value(target.as_str()).map(|(target, _)| *target)),
+                        );
+                        Ok(())
+                    },
+                )?;
+                let records = held_records(&geometry, &held);
+                drop(held);
+                drop(slots);
                 self.records = unique.then_some(geometry);
                 Ok(GraphState { records, changed })
             }
 
-            /// The number of `id`.
-            fn number(&mut self, id: &str) -> usize {
-                if let Some(&number) = self.numbers.get(id) {
-                    return number;
-                }
-                let number = self.numbers.len();
-                self.numbers.insert(id.to_owned(), number);
-                number
-            }
-
-            /// Gives every number its lists.
-            fn grow(&mut self) {
-                let len = self.numbers.len();
-                self.references.resize_with(len, Vec::new);
-                self.referrers.resize_with(len, Vec::new);
-            }
-
-            /// Drops the references of the record `number`.
-            fn forget(&mut self, number: usize) {
-                let Some(targets) = self.references.get_mut(number).map(std::mem::take) else {
+            /// Drops the references of the record `id`.
+            fn forget(&mut self, id: &str) {
+                let Some(targets) = self.references.remove(id) else {
                     return;
                 };
                 for target in targets {
-                    if let Some(referrers) = self.referrers.get_mut(target) {
-                        referrers.retain(|&referrer| referrer != number);
+                    if let Entry::Occupied(mut referrers) = self.referrers.entry(target) {
+                        referrers.get_mut().retain(|referrer| referrer != id);
+                        if referrers.get().is_empty() {
+                            referrers.remove();
+                        }
                     }
                 }
             }
-        }
-
-        /// Whether the record at `at` of `geometry` equals the record at
-        /// `then` of `previous`, both of the arena `kind`.
-        fn same_record(geometry: &Topology, at: usize, previous: &Topology, then: usize, kind: EntityKind) -> bool {
-            $(if kind == kind_of(&geometry.$field) {
-                return geometry.$field[at] == previous.$field[then];
-            })*
-            false
         }
 
         fn topology_len(topology: &Topology) -> usize {
