@@ -1970,8 +1970,9 @@ counterclockwise interval. An absent `AngleXU` on a circular arc is zero; an ell
 or parabola with no axis angle or direction stays a named native geometry record. An absent
 normal component takes its value in the default normal `(0, 0, 1)`. A normal component that is
 present and is not a finite number, or a normal that differs from `(0, 0, 1)` or `(0, 0, -1)` by
-more than `1e-9` in a component, leaves the carrier as a named native geometry record with loss
-`sketch.native-geometry`. `FirstParameter` and `LastParameter` supply bounds when `StartAngle` and
+more than `1e-9` in a component, uses the sense from the sign of a finite `NormalZ`, else
+`+Z`. Loss `sketch.conic-normal-assumed` names the attribute, the unreadable or off-axis case,
+and the assumed sense. `FirstParameter` and `LastParameter` supply bounds when `StartAngle` and
 `EndAngle` are absent. Missing radii, coordinates, orientation, or bounds leave the carrier as a
 named native geometry record; the decoder does not synthesize zero coordinates or full-curve
 bounds.

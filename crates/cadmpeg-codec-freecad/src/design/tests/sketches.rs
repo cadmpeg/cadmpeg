@@ -19,7 +19,8 @@ fn circular_arc_admits_finite_fields_and_keeps_invalid_native_fallback() {
         ("StartAngle".to_owned(), "0.2".to_owned()),
         ("EndAngle".to_owned(), "1.2".to_owned()),
     ]);
-    let arc = super::super::sketch_geometry("ArcOfCircle", &attributes).expect("finite arc");
+    let arc = super::super::sketch_geometry("ArcOfCircle", &attributes, &mut Vec::new())
+        .expect("finite arc");
     assert!(matches!(arc, SketchCurve::Arc {
         center,
         radius,
@@ -31,7 +32,8 @@ fn circular_arc_admits_finite_fields_and_keeps_invalid_native_fallback() {
         && (end_angle.get() - 1.8).abs() < EPS_PARAMETER_VALUE));
 
     attributes.insert("CenterX".to_owned(), "NaN".to_owned());
-    let native = super::super::sketch_geometry("ArcOfCircle", &attributes).expect("native arc");
+    let native = super::super::sketch_geometry("ArcOfCircle", &attributes, &mut Vec::new())
+        .expect("native arc");
     assert!(matches!(native, SketchCurve::Native { .. }));
 }
 
@@ -61,7 +63,8 @@ fn circular_arc_normal_selects_counterclockwise_frame_and_bounds() {
                         start_angle,
                         end_angle,
                         ..
-                    } = super::super::sketch_geometry(kind, &attributes).expect("finite arc")
+                    } = super::super::sketch_geometry(kind, &attributes, &mut Vec::new())
+                        .expect("finite arc")
                     else {
                         panic!("circular arc")
                     };
@@ -136,7 +139,7 @@ fn negative_z_rotated_circular_arc_matches_freecad_frame() {
             start_angle,
             end_angle,
             ..
-        } = super::super::sketch_geometry("Part::GeomArcOfCircle", &attributes)
+        } = super::super::sketch_geometry("Part::GeomArcOfCircle", &attributes, &mut Vec::new())
             .expect("finite arc")
         else {
             panic!("circular arc")
@@ -202,7 +205,7 @@ fn negative_z_conics_match_freecad_frame() {
         minor_radius,
         bounds: Some([start, end]),
         turned: false,
-    } = super::super::sketch_geometry("Part::GeomArcOfEllipse", &attributes)
+    } = super::super::sketch_geometry("Part::GeomArcOfEllipse", &attributes, &mut Vec::new())
         .expect("finite elliptical arc")
     else {
         panic!("bounded ellipse")
@@ -236,7 +239,8 @@ fn negative_z_conics_match_freecad_frame() {
         major_angle,
         bounds: None,
         ..
-    } = super::super::sketch_geometry("Part::GeomEllipse", &attributes).expect("finite ellipse")
+    } = super::super::sketch_geometry("Part::GeomEllipse", &attributes, &mut Vec::new())
+        .expect("finite ellipse")
     else {
         panic!("full ellipse")
     };
@@ -259,7 +263,7 @@ fn negative_z_conics_match_freecad_frame() {
         major_radius,
         minor_radius,
         bounds: Some([start, end]),
-    } = super::super::sketch_geometry("Part::GeomArcOfHyperbola", &attributes)
+    } = super::super::sketch_geometry("Part::GeomArcOfHyperbola", &attributes, &mut Vec::new())
         .expect("finite hyperbolic arc")
     else {
         panic!("bounded hyperbola")
@@ -291,7 +295,7 @@ fn negative_z_conics_match_freecad_frame() {
         axis_angle,
         focal_length,
         bounds: Some([start, end]),
-    } = super::super::sketch_geometry("Part::GeomArcOfParabola", &attributes)
+    } = super::super::sketch_geometry("Part::GeomArcOfParabola", &attributes, &mut Vec::new())
         .expect("finite parabolic arc")
     else {
         panic!("bounded parabola")
@@ -311,7 +315,7 @@ fn negative_z_conics_match_freecad_frame() {
 }
 
 #[test]
-fn malformed_or_off_axis_conic_normal_keeps_native_geometry() {
+fn malformed_or_off_axis_conic_normal_keeps_geometry_with_loss() {
     for kind in [
         "Part::GeomCircle",
         "Part::GeomArcOfCircle",
@@ -335,7 +339,7 @@ fn malformed_or_off_axis_conic_normal_keeps_native_geometry() {
         axial.insert("NormalZ".to_owned(), "-1".to_owned());
         assert!(
             !matches!(
-                super::super::sketch_geometry(kind, &axial),
+                super::super::sketch_geometry(kind, &axial, &mut Vec::new()),
                 Ok(SketchCurve::Native { .. }) | Err(_)
             ),
             "{kind} with normal -Z"
@@ -352,13 +356,16 @@ fn malformed_or_off_axis_conic_normal_keeps_native_geometry() {
         for normal in normals {
             let mut attributes = base.clone();
             attributes.extend(conic_attributes(normal));
+            let mut losses = Vec::new();
             assert!(
-                matches!(
-                    super::super::sketch_geometry(kind, &attributes),
-                    Ok(SketchCurve::Native { .. })
+                !matches!(
+                    super::super::sketch_geometry(kind, &attributes, &mut losses),
+                    Ok(SketchCurve::Native { .. }) | Err(_)
                 ),
                 "{kind} {normal:?}"
             );
+            assert_eq!(losses.len(), 1);
+            assert_eq!(losses[0].code.local_code(), "sketch.conic-normal-assumed");
         }
     }
 }
@@ -373,7 +380,8 @@ fn negative_z_full_circle_keeps_center_and_radius() {
         ("Radius", "3"),
     ]);
     let SketchCurve::Circle { center, radius } =
-        super::super::sketch_geometry("Part::GeomCircle", &attributes).expect("finite circle")
+        super::super::sketch_geometry("Part::GeomCircle", &attributes, &mut Vec::new())
+            .expect("finite circle")
     else {
         panic!("full circle")
     };
@@ -401,7 +409,7 @@ fn negative_z_conic_maps_only_angle_xu_to_sketch_angle() {
         ]);
         attributes.extend(conic_attributes(fields));
         let SketchCurve::Ellipse { major_angle, .. } =
-            super::super::sketch_geometry("Part::GeomEllipse", &attributes)
+            super::super::sketch_geometry("Part::GeomEllipse", &attributes, &mut Vec::new())
                 .expect("finite ellipse")
         else {
             panic!("full ellipse")
@@ -422,7 +430,7 @@ fn negative_z_conic_maps_only_angle_xu_to_sketch_angle() {
         ]);
         attributes.extend(conic_attributes(fields));
         let SketchCurve::Hyperbola { major_angle, .. } =
-            super::super::sketch_geometry("Part::GeomHyperbola", &attributes)
+            super::super::sketch_geometry("Part::GeomHyperbola", &attributes, &mut Vec::new())
                 .expect("finite hyperbola")
         else {
             panic!("full hyperbola")
@@ -444,7 +452,7 @@ fn negative_z_conic_maps_only_angle_xu_to_sketch_angle() {
         ]);
         attributes.extend(conic_attributes(fields));
         let SketchCurve::Parabola { axis_angle, .. } =
-            super::super::sketch_geometry("Part::GeomParabola", &attributes)
+            super::super::sketch_geometry("Part::GeomParabola", &attributes, &mut Vec::new())
                 .expect("finite parabola")
         else {
             panic!("full parabola")

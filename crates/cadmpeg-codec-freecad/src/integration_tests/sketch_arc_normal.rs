@@ -151,32 +151,66 @@ fn absent_normal_arc_with_parameter_bounds_keeps_right_semicircle() {
 }
 
 #[test]
-fn malformed_or_off_axis_arc_normal_keeps_native_record_with_loss() {
+fn malformed_or_off_axis_arc_normal_keeps_arc_with_assumed_sense() {
     for normal in [
         r#"NormalX="0" NormalY="0" NormalZ="nan""#,
         r#"NormalX="0" NormalY="0" NormalZ="-1x""#,
         r#"NormalX="1" NormalY="0" NormalZ="0""#,
+        r#"NormalX="bad" NormalY="0" NormalZ="-1""#,
         r#"NormalX="0.6" NormalY="0" NormalZ="-0.8""#,
     ] {
         let decoded = decode_profile(&format!(
             r#"<ArcOfCircle CenterX="40" CenterY="10" CenterZ="0" {normal} AngleXU="0" Radius="10" StartAngle="1.5707963267948966" EndAngle="4.7123889803846897"/>"#
         ));
         let design = &decoded.ir().design;
+        let (center, radius, start, end) = design
+            .sketch_entities
+            .iter()
+            .find_map(|entity| match &entity.definition {
+                EntityDefinition::Free(PlanarCurve::Arc {
+                    center,
+                    radius,
+                    start,
+                    end,
+                }) => Some((center, radius, start, end)),
+                _ => None,
+            })
+            .expect("arc with assumed normal");
+        assert!((center.get().u - 40.0).abs() < POINT_TOLERANCE);
+        assert!((center.get().v - 10.0).abs() < POINT_TOLERANCE);
+        assert!((radius.get() - 10.0).abs() < POINT_TOLERANCE);
+        let expected = if normal.contains("-0.8") || normal.contains("NormalZ=\"-1\"") {
+            [-std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2]
+        } else {
+            [
+                std::f64::consts::FRAC_PI_2,
+                3.0 * std::f64::consts::FRAC_PI_2,
+            ]
+        };
         assert!(
-            !design.sketch_entities.iter().any(|entity| matches!(
-                entity.definition,
-                EntityDefinition::Free(PlanarCurve::Arc { .. })
-            )),
+            (start.get() - expected[0]).abs() < POINT_TOLERANCE,
             "{normal}"
         );
         assert!(
-            decoded
-                .report()
-                .losses
-                .iter()
-                .any(|loss| loss.code.local_code() == "sketch.native-geometry"),
+            (end.get() - expected[1]).abs() < POINT_TOLERANCE,
             "{normal}"
         );
+        let losses: Vec<_> = decoded
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code.local_code() == "sketch.conic-normal-assumed")
+            .collect();
+        assert_eq!(losses.len(), 1, "{normal}");
+        assert!(losses[0].message.contains("Normal"));
+        assert!(losses[0]
+            .message
+            .contains(if expected[0] < 0.0 { "-Z" } else { "+Z" }));
+        assert!(!decoded
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code.local_code() == "sketch.native-geometry"));
         assert_valid_document(decoded.ir());
     }
 }

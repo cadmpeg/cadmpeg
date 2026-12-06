@@ -130,6 +130,8 @@ pub(crate) enum FreecadLossCode {
     SketchNativeGeometry,
     /// A sketch B-spline has no admitted finite neutral representation.
     SketchNurbsNative,
+    /// A sketch conic uses an assumed axial normal.
+    SketchConicNormalAssumed,
     /// Sketch constraint retains a native relation kind without neutral semantics.
     SketchNativeConstraint,
     /// A sketch constraint has both index and name expression bindings.
@@ -251,6 +253,7 @@ impl FreecadLossCode {
             }
             Self::FeatureRemovalWithoutBase => "feature.removal-without-base",
             Self::SketchNativeGeometry => "sketch.native-geometry",
+            Self::SketchConicNormalAssumed => "sketch.conic-normal-assumed",
             Self::SketchNurbsNative => "sketch.nurbs-native",
             Self::SketchNativeConstraint => "sketch.native-constraint",
             Self::SketchConstraintBindingConflict => "sketch.constraint-binding-conflict",
@@ -320,6 +323,7 @@ impl FreecadLossCode {
             | Self::DrawingCenterLineNotTransferred
             | Self::DrawingGeometryFormatNotTransferred
             | Self::DrawingDimensionGeometryNotTransferred
+            | Self::SketchConicNormalAssumed
             | Self::SketchExternalCacheUnresolved
             | Self::SketchExternalReferenceUnresolved
             | Self::ParameterExpressionEmpty
@@ -403,7 +407,8 @@ impl FreecadLossCode {
             | Self::FeatureOperandNotTransferred
             | Self::FeatureNativeValueOmitted
             | Self::FeatureOutputNotStated => LossTaxonomy::FeatureHistoryRetained,
-            Self::SketchExternalCacheUnresolved
+            Self::SketchConicNormalAssumed
+            | Self::SketchExternalCacheUnresolved
             | Self::SketchExternalReferenceUnresolved
             | Self::SketchNativeGeometry
             | Self::SketchNurbsNative
@@ -536,6 +541,7 @@ mod tests {
                 "parameter.configuration-table-not-transferred",
                 "sketch.native-geometry",
                 "sketch.nurbs-native",
+                "sketch.conic-normal-assumed",
                 "sketch.native-constraint",
                 "sketch.constraint-binding-conflict",
                 "sketch.external-reference-unresolved",
