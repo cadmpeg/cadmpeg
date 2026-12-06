@@ -27,6 +27,9 @@ use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::topology::{Point as BrepPoint, Vertex};
 use std::collections::BTreeMap;
 
+const EPS_COORD: f64 = 1.0e-9;
+const EPS_SAME_POINT: f64 = 1.0e-6;
+
 /// A sketch feature that binds its sketch, the sketch's entities and the lane
 /// of one point marker stored at `coordinates_m`, whose three anchor markers
 /// fix the marker transform `(u, v) -> (1000 v, 1000 u)` and whose marker
@@ -590,7 +593,7 @@ fn drawn_at(entities: &[SketchEntity], marker: &str) -> Point2 {
 
 fn assert_near(actual: Point2, expected: Point2) {
     assert!(
-        (actual.u - expected.u).abs() < 1.0e-9 && (actual.v - expected.v).abs() < 1.0e-9,
+        (actual.u - expected.u).abs() < EPS_COORD && (actual.v - expected.v).abs() < EPS_COORD,
         "{actual:?} against {expected:?}"
     );
 }
@@ -697,7 +700,7 @@ fn readings_within_the_linear_resolution_place_the_point_together() {
     let losses = readings.project().into_notes().collect::<Vec<_>>();
     let position = drawn_at(&readings.entities, &readings.marker);
     assert!(
-        (position.u - FRAMED.u).hypot(position.v - FRAMED.v) < 1.0e-6,
+        (position.u - FRAMED.u).hypot(position.v - FRAMED.v) < EPS_SAME_POINT,
         "{position:?}"
     );
     assert!(losses.is_empty(), "{losses:?}");

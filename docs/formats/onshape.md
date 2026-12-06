@@ -9,8 +9,9 @@ compression. JSON members carry UTF-8 text. Each member name is unique. A name u
 forward slashes between nonempty components. Components exclude `.`, `..`,
 colons and backslashes. Every member names a file.
 
-The root member `manifest.json` is a JSON object. Its `schema` string is
-`dutchman.onshape-bundle/1`. The integer after `/` selects the bundle schema.
+The root member `manifest.json` is a JSON object. The `schema` strings
+`dutchman.onshape-bundle/1` and `onshape-bundle/1` both select schema version 1.
+The integer after `/` selects the bundle schema.
 A schema selects the manifest and member semantics together.
 
 The optional `consistent` field is Boolean. `true` identifies a pinned
@@ -505,3 +506,29 @@ quantity stores an `expression`; a numeric cache uses `value` and `units`.
 `ANY` can state a scalar, a length, an angle, or a value of another type.
 A `#name` term reads the preceding assignment of that name. Arithmetic
 operators `+`, `-`, `*`, and `/` and parentheses compose quantity expressions.
+
+### Surface feature parameters
+
+`offsetSurface` stores the query list `surfacesAndFaces`, the length `offset`,
+and the Boolean `oppositeDirection`. The operation creates a sheet copy. The
+signed offset follows the oriented face normal; `oppositeDirection` reverses
+its sign.
+
+`extendSurface` stores `entities` and `tangentPropagation`. `endCondition`
+selects the extension bound. `BLIND` uses `extendDistance` and
+`oppositeDirection`. Target bounds use `targetPart`, `targetFace`, or
+`targetVertex`; `hasOffset`, `offset`, and `offsetOppositeDirection` state a
+target offset. `maintainCurvature` selects the continuation control.
+
+`fill` stores an `edges` array. Each item has `entities`, `continuity`, and
+`adjacentFaces`. `addGuides` enables `guideEntities`. `constraintMode` and
+`sampleSize` control the fit. `boundarySurface` stores `uProfilesArray` and
+`vProfilesArray`; each item holds profile entities, an end condition, a
+magnitude, a reference, and a direction. `ruledSurface` stores `edges`,
+`ruledType`, direction and angle controls, `distance`, `referenceFaces`, and
+`vertexOverrides`. Overrides carry a vertex, direction, angle, boundary, and
+distance controls. `cornerType` selects the corner treatment.
+
+Surface extrusion and revolution use `bodyType: SURFACE` and
+`surfaceEntities`. `surfaceOperationType` selects `NEW` or `ADD`;
+`defaultSurfaceScope` and `booleanSurfaceScope` state the merge scope.

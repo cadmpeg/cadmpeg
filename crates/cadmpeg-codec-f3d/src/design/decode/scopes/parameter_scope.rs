@@ -1150,7 +1150,9 @@ pub(crate) fn design_primary_frame_offsets(
 /// index. An envelope is history-bound when it resolves to one ASM state pair
 /// through the history header links. Binding output is not read, so selection
 /// does not depend on whether history binding ran. Exactly one history-bound
-/// envelope is authoritative. Otherwise, with none history-bound, the later
+/// envelope is authoritative. Several envelopes bound to one ASM state pair,
+/// with no primary-indexed envelope, are selected as unbound envelopes.
+/// Otherwise, with none history-bound, the later
 /// envelope is authoritative when the envelopes are equivalent or differ only
 /// in their tail state bytes or Thread companion suppression flags; else the
 /// primary-indexed envelope; else the later envelope when the envelopes differ
@@ -1182,8 +1184,7 @@ pub(crate) fn admit_history_bound_scope_variants(
         if following.is_empty() {
             continue;
         }
-        let mut history_bound = None;
-        let mut multiple_history_bounds = false;
+        let mut bound = Vec::new();
         for index in indices {
             let scope = &scopes[*index];
             let Some(state_id) = scope.history_state_id() else {
@@ -1202,12 +1203,31 @@ pub(crate) fn admit_history_bound_scope_variants(
                 previous_state_id,
             )
             .is_some()
-                && history_bound.replace(*index).is_some()
             {
-                multiple_history_bounds = true;
-                break;
+                bound.push((*index, (state_id, previous_state_id)));
             }
         }
+        // Without a history binding, the envelope that the stream's primary
+        // record index names is the live one when it is unique in the group.
+        let mut primary = indices.iter().copied().filter(|index| {
+            let scope = &scopes[*index];
+            native_stream(&scope.id).is_some_and(|stream| {
+                primary_frames.contains(&(stream.to_owned(), scope.byte_offset()))
+            })
+        });
+        let primary_indexed = match (primary.next(), primary.next()) {
+            (Some(index), None) => Some(index),
+            _ => None,
+        };
+        let one_transition = bound.windows(2).all(|pair| pair[0].1 == pair[1].1);
+        let (history_bound, multiple_history_bounds) = match bound.as_slice() {
+            [] => (None, false),
+            [(index, _)] => (Some(*index), false),
+            // Envelopes bound to the same ASM transition are copies of one
+            // record state, so the binding does not choose between them.
+            _ if one_transition && primary_indexed.is_none() => (None, false),
+            [(index, _), ..] => (Some(*index), true),
+        };
         let mut comparison = EnvelopeComparison::Different;
         if history_bound.is_none() && !multiple_history_bounds {
             comparison = EnvelopeComparison::Equivalent;
@@ -1231,18 +1251,6 @@ pub(crate) fn admit_history_bound_scope_variants(
         });
         let count_overflow =
             || CodecError::Malformed("Design scope envelope count overflows".into());
-        // Without a history binding, the envelope that the stream's primary
-        // record index names is the live one when it is unique in the group.
-        let mut primary = indices.iter().copied().filter(|index| {
-            let scope = &scopes[*index];
-            native_stream(&scope.id).is_some_and(|stream| {
-                primary_frames.contains(&(stream.to_owned(), scope.byte_offset()))
-            })
-        });
-        let primary_indexed = match (primary.next(), primary.next()) {
-            (Some(index), None) => Some(index),
-            _ => None,
-        };
         let keep = match (
             history_bound,
             multiple_history_bounds,
@@ -1793,7 +1801,6 @@ pub(super) const FIXED_TAIL_SECOND_REFERENCE: usize = 30;
 pub(crate) fn parameter_scope_previous_history_offset(
     kind: impl AsRef<str>,
     tail_length: usize,
-    rigid_group: bool,
     second_tail_reference: bool,
 ) -> Option<usize> {
     if kind.as_ref() == "Thread"
@@ -1802,12 +1809,7 @@ pub(crate) fn parameter_scope_previous_history_offset(
     {
         return Some(thread_companion_tail::PREVIOUS_HISTORY_STATE);
     }
-    fixed_tail_previous_history_offset(
-        kind.as_ref(),
-        tail_length,
-        rigid_group,
-        second_tail_reference,
-    )
+    fixed_tail_previous_history_offset(kind.as_ref(), tail_length, second_tail_reference)
 }
 
 pub(crate) fn named_reciprocal_hole_previous_history_offset(
@@ -1846,33 +1848,31 @@ fn unparsed_rigid_group_frame(
     let paired =
         records.first_at_or_after(start.checked_add(ordinary::ZERO_RUN_8)?, record_index)?;
     let stride = ordinary::SECOND_LOCATOR_REFERENCE - ordinary::FIRST_LOCATOR_REFERENCE;
-    let known_tail = [
-        crate::layout::ordinary_rigid_group_tail_76::LEN,
-        crate::layout::ordinary_rigid_group_tail_77::LEN,
-        crate::layout::ordinary_rigid_group_tail_87::LEN,
-        crate::layout::ordinary_rigid_group_tail_88::LEN,
-        crate::layout::assembly_typed_rigid_group_scope::LEN
-            - crate::layout::assembly_typed_rigid_group_scope::SCOPE_TAIL,
-    ]
-    .into_iter()
-    .find_map(|tail_length| {
-        let kind_end = paired.checked_sub(tail_length)?;
-        let kind_at = kind_end.checked_sub(ordinary::SCOPE_TAIL - ordinary::KIND)?;
-        let table = kind_at.checked_sub(ordinary::KIND - ordinary::REFERENCE_COUNT)?;
-        if table < start.checked_add(ordinary::ZERO_RUN_8)? || View::u32_le_at(bytes, table)? != 0 {
-            return None;
-        }
-        let (kind, end) = lp_utf16_bounded(bytes.get(..paired)?, kind_at, 8..=8)?;
-        if kind != "As-built" || end != kind_end {
-            return None;
-        }
-        let guid_at = kind_at.checked_sub(ordinary::KIND - ordinary::JOINT_REFERENCE - stride)?;
-        let guid_end = crate::design::decode::text::fixed_guid_end(bytes, guid_at)?;
-        let padding = ordinary::REFERENCE_COUNT - ordinary::ZERO_RUN_150;
-        (guid_end.checked_add(padding)? == table
-            && bytes.get(guid_end..table)?.iter().all(|byte| *byte == 0))
-        .then_some(tail_length)
-    });
+    let typed_tail = crate::layout::assembly_typed_rigid_group_scope::LEN
+        - crate::layout::assembly_typed_rigid_group_scope::SCOPE_TAIL;
+    let known_tail = crate::design::assembly::OrdinaryRigidGroupTail::lengths()
+        .chain([typed_tail])
+        .find_map(|tail_length| {
+            let kind_end = paired.checked_sub(tail_length)?;
+            let kind_at = kind_end.checked_sub(ordinary::SCOPE_TAIL - ordinary::KIND)?;
+            let table = kind_at.checked_sub(ordinary::KIND - ordinary::REFERENCE_COUNT)?;
+            if table < start.checked_add(ordinary::ZERO_RUN_8)?
+                || View::u32_le_at(bytes, table)? != 0
+            {
+                return None;
+            }
+            let (kind, end) = lp_utf16_bounded(bytes.get(..paired)?, kind_at, 8..=8)?;
+            if kind != "As-built" || end != kind_end {
+                return None;
+            }
+            let guid_at =
+                kind_at.checked_sub(ordinary::KIND - ordinary::JOINT_REFERENCE - stride)?;
+            let guid_end = crate::design::decode::text::fixed_guid_end(bytes, guid_at)?;
+            let padding = ordinary::REFERENCE_COUNT - ordinary::ZERO_RUN_150;
+            (guid_end.checked_add(padding)? == table
+                && bytes.get(guid_end..table)?.iter().all(|byte| *byte == 0))
+            .then_some(tail_length)
+        });
     if let Some(tail_length) = known_tail {
         return Some((tail_length, paired));
     }
@@ -2023,13 +2023,8 @@ pub(crate) fn typed_scope_previous_history_offset(kind: &str, tail_length: usize
 fn fixed_tail_previous_history_offset(
     kind: &str,
     tail_length: usize,
-    rigid_group: bool,
     second_tail_reference: bool,
 ) -> Option<usize> {
-    if rigid_group && kind == "As-built" {
-        return crate::design::assembly::OrdinaryRigidGroupTail::for_length(tail_length)
-            .map(|tail| tail.previous_history);
-    }
     if kind == "Assemble" {
         if let Some((associated, _)) = assemble_extended_tail(tail_length) {
             return associated.checked_mul(11)?.checked_add(41);
@@ -2401,10 +2396,16 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
                     )?
                     .checked_add(label_bytes)
                 }
+                ScopeTailForm::Fixed
+                    if kind == scope::DesignFeatureKind::AsBuilt
+                        && reference_members.is_empty() =>
+                {
+                    crate::design::assembly::OrdinaryRigidGroupTail::read(tail)
+                        .map(|tail| tail.previous_history)
+                }
                 ScopeTailForm::Fixed => fixed_tail_previous_history_offset(
                     kind.as_str(),
                     tail_length,
-                    kind == scope::DesignFeatureKind::AsBuilt && reference_members.is_empty(),
                     tail.get(FIXED_TAIL_SECOND_REFERENCE) == Some(&1),
                 ),
             })
@@ -2559,31 +2560,23 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
                 extent: coil_discriminators
                     .as_ref()
                     .and_then(|fields| fields.extent),
-                section: coil_discriminators
-                    .as_ref()
-                    .map(|fields| match fields.section_offset {
+                section: coil_discriminators.as_ref().and_then(|fields| {
+                    let value = fields.section?;
+                    Some(match fields.section_offset {
                         Some(offset) => crate::records::identity::MaybeRecordedValue::Located(
-                            crate::records::identity::RecordedValue {
-                                value: fields.section,
-                                offset,
-                            },
+                            crate::records::identity::RecordedValue { value, offset },
                         ),
-                        None => {
-                            crate::records::identity::MaybeRecordedValue::Unlocated(fields.section)
-                        }
-                    }),
-                section_placement: coil_discriminators.as_ref().map(|fields| {
-                    match fields.section_placement_offset {
+                        None => crate::records::identity::MaybeRecordedValue::Unlocated(value),
+                    })
+                }),
+                section_placement: coil_discriminators.as_ref().and_then(|fields| {
+                    let value = fields.section_placement?;
+                    Some(match fields.section_placement_offset {
                         Some(offset) => crate::records::identity::MaybeRecordedValue::Located(
-                            crate::records::identity::RecordedValue {
-                                value: fields.section_placement,
-                                offset,
-                            },
+                            crate::records::identity::RecordedValue { value, offset },
                         ),
-                        None => crate::records::identity::MaybeRecordedValue::Unlocated(
-                            fields.section_placement,
-                        ),
-                    }
+                        None => crate::records::identity::MaybeRecordedValue::Unlocated(value),
+                    })
                 }),
                 clockwise: coil_discriminators.as_ref().map(|fields| {
                     match fields.clockwise_offset {
