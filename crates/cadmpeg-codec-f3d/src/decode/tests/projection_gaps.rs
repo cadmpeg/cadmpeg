@@ -86,7 +86,8 @@ fn design_projection_gaps(native: &F3dNative) -> DesignProjectionGaps {
 #[test]
 fn design_projection_gaps_count_native_equal_relations_of_two_ellipses() {
     use crate::design::sketches::{
-        SketchConstraint, SketchConstraintDefinition, SketchEntity, SketchGeometry,
+        NativeOperandField, SketchConstraint, SketchConstraintDefinition, SketchEntity,
+        SketchGeometry, SketchNativeOperand,
     };
     use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
     use cadmpeg_ir::design::ops::sketch::PlanarCurve;
@@ -96,6 +97,7 @@ fn design_projection_gaps_count_native_equal_relations_of_two_ellipses() {
 
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
     let id = |name: &str| SketchEntityId::mint(&format!("synthetic:test:id#{name}")).unwrap();
+    let curve = |name: &str| format!("native:sketch-curve#{name}");
     let ellipse = |name: &str| {
         SketchEntity::new(
             id(name),
@@ -110,38 +112,56 @@ fn design_projection_gaps_count_native_equal_relations_of_two_ellipses() {
                 range: None,
             }),
         )
+        .with_native_ref(Some(curve(name)))
     };
     let mut sketches = Sketches::default();
     sketches.entities.push(ellipse("first"));
     sketches.entities.push(ellipse("second"));
-    sketches.entities.push(SketchEntity::new(
-        id("line"),
-        sketch.clone(),
-        SketchGeometry::Curve(PlanarCurve::Line {
-            start: FinitePoint2::new(Point2::new(0.0, 0.0)).unwrap(),
-            end: FinitePoint2::new(Point2::new(1.0, 0.0)).unwrap(),
+    sketches.entities.push(
+        SketchEntity::new(
+            id("line"),
+            sketch.clone(),
+            SketchGeometry::Curve(PlanarCurve::Line {
+                start: FinitePoint2::new(Point2::new(0.0, 0.0)).unwrap(),
+                end: FinitePoint2::new(Point2::new(1.0, 0.0)).unwrap(),
+            }),
+        )
+        .with_native_ref(Some(curve("line"))),
+    );
+    let operand = |field: &str, name: Option<&str>| SketchNativeOperand {
+        native_kind: cadmpeg_core::text::NonBlankString::new("curve").unwrap(),
+        field: Some(NativeOperandField {
+            name: cadmpeg_core::text::NonBlankString::new(field).unwrap(),
+            role: None,
         }),
-    ));
-    for (index, (kind, members)) in [
-        ("equal", ["first", "second"]),
-        ("equal", ["first", "line"]),
-        ("equal", ["first", "first"]),
-        ("tangent", ["first", "second"]),
-    ]
-    .into_iter()
-    .enumerate()
-    {
+        object_index: Some(7),
+        native_ref: name.map(curve),
+    };
+    let cases: [(&str, &[Option<&str>], Option<&str>); 6] = [
+        ("equal", &[Some("first"), Some("second")], None),
+        ("equal", &[Some("first"), Some("second")], Some("line")),
+        ("equal", &[Some("first"), Some("line")], None),
+        ("equal", &[Some("first"), Some("first")], None),
+        ("equal", &[Some("first"), Some("second"), None], None),
+        ("tangent", &[Some("first"), Some("second")], None),
+    ];
+    for (index, (kind, returned, auxiliary)) in cases.into_iter().enumerate() {
+        let mut operands = returned
+            .iter()
+            .map(|name| operand("member", *name))
+            .collect::<Vec<_>>();
+        operands.extend(auxiliary.map(|name| operand("auxiliary", Some(name))));
+        operands.extend(returned.iter().map(|name| operand("return", *name)));
         sketches.constraints.push(SketchConstraint {
-            id: SketchConstraintId::mint(&format!("synthetic:test:id#constraint-{index}"))
-                .unwrap(),
+            id: SketchConstraintId::mint(&format!("synthetic:test:id#constraint-{index}")).unwrap(),
             sketch: sketch.clone(),
             definition: SketchConstraintDefinition::Native {
                 native_kind: cadmpeg_core::text::NonBlankString::new(kind).unwrap(),
                 native_state: None,
                 native_properties: std::collections::BTreeMap::new(),
-                entities: members.map(id).to_vec(),
+                entities: returned.iter().flatten().map(|name| id(name)).collect(),
                 parameter: None,
-                operands: Vec::new(),
+                operands,
             },
             driving: None,
             native_ref: Some("native:sketch-relation".into()),
@@ -171,14 +191,13 @@ fn design_projection_gaps_count_native_equal_relations_of_two_ellipses() {
         .unwrap(),
     );
     let gaps = super::super::design_projection_gaps(&native, &sketches).unwrap();
-    assert_eq!(gaps.native_sketch_relations, 4);
-    assert_eq!(gaps.native_equal_ellipses, 1);
-    let mut report = cadmpeg_ir::codec::DecodeBody::new(
-        cadmpeg_ir::report::decode::DecodeTransfer::at(
+    assert_eq!(gaps.native_sketch_relations, 6);
+    assert_eq!(gaps.native_equal_ellipses, 2);
+    let mut report =
+        cadmpeg_ir::codec::DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
             cadmpeg_core::decode::DecodeDepth::Design,
             true,
-        ),
-    );
+        ));
     super::super::report_design_projection_gaps(
         &mut report,
         &cadmpeg_core::decode::test_support::service_decode_context(),
@@ -192,7 +211,9 @@ fn design_projection_gaps_count_native_equal_relations_of_two_ellipses() {
         .filter(|loss| loss.code == crate::loss::F3dLossCode::SketchEqualEllipsesNative.kind())
         .collect::<Vec<_>>();
     assert_eq!(named.len(), 1);
-    assert!(named[0].message.starts_with("1 equal relation(s) of two ellipses"));
+    assert!(named[0]
+        .message
+        .starts_with("1 equal relation(s) of two ellipses"));
 }
 
 #[test]

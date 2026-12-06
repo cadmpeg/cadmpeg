@@ -408,7 +408,7 @@ fn design_projection_gaps(
                 )
             )
         })
-        .map(crate::design::sketches::SketchEntity::id)
+        .filter_map(|entity| entity.native_ref.as_deref())
         .collect::<std::collections::HashSet<_>>();
     let mut native_sketch_relations = 0;
     let mut native_equal_ellipses = 0;
@@ -416,7 +416,7 @@ fn design_projection_gaps(
     for constraint in &sketches.constraints {
         let crate::design::sketches::SketchConstraintDefinition::Native {
             native_kind,
-            entities,
+            operands,
             ..
         } = &constraint.definition
         else {
@@ -428,10 +428,19 @@ fn design_projection_gaps(
             .is_some_and(|native_ref| native_sketch_relation_ids.contains(native_ref))
         {
             native_sketch_relations += 1;
-            let members = entities.iter().collect::<std::collections::BTreeSet<_>>();
+            let returned = operands
+                .iter()
+                .filter(|operand| {
+                    operand
+                        .field
+                        .as_ref()
+                        .is_some_and(|field| field.name.as_str() == "return")
+                })
+                .map(|operand| operand.native_ref.as_deref())
+                .collect::<Vec<_>>();
             if native_kind.as_str() == "equal"
-                && members.len() == 2
-                && members.iter().all(|entity| ellipses.contains(entity))
+                && matches!(returned.as_slice(), [Some(first), Some(second)]
+                    if first != second && ellipses.contains(first) && ellipses.contains(second))
             {
                 native_equal_ellipses += 1;
             }
@@ -1142,7 +1151,7 @@ fn report_design_projection_gaps(
         F3dLossCode::SketchEqualEllipsesNative,
         gaps.native_equal_ellipses,
         format_args!(
-            "{} equal relation(s) of two ellipses retain native operands because the neutral equal relation takes only lines and circular entities.",
+            "{} sketch relation(s) with only the equal bit on two elliptical entities retain native operands because the neutral equal relation takes only lines and circular entities.",
             gaps.native_equal_ellipses
         ),
     )?;
