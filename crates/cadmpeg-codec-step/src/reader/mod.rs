@@ -42,6 +42,7 @@ mod header;
 mod index;
 mod ownership;
 mod plant_dimensions;
+mod user_attributes;
 pub(crate) mod pmi;
 pub(crate) mod presentation;
 pub(crate) mod product;
@@ -507,6 +508,12 @@ fn decode_exchange_mode(
         &mut session.ir,
         session.ctx,
     )?;
+    let mut user_attributes = user_attributes::decode(
+        exchange,
+        &product.value.product_definition_ids_by_shape,
+        &mut session.ir,
+        session.ctx,
+    )?;
     if !session.ir.geometry.points.is_empty()
         || !session.ir.geometry.curves.is_empty()
         || !session.ir.geometry.surfaces.is_empty()
@@ -530,6 +537,7 @@ fn decode_exchange_mode(
     session.absorb(&mut geometry);
     session.absorb(&mut pmi);
     session.absorb(&mut validation);
+    session.absorb(&mut user_attributes);
 
     session.charge_pending_ir_entities("step_drawing_decode")?;
     let mut drawing = drawing::decode(

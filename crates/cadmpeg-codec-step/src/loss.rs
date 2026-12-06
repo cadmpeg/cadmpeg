@@ -152,6 +152,13 @@ pub(crate) enum StepLossCode {
     TessellationPlacementAmbiguous,
     /// A geometric validation item states no quantity that a declared measure carries.
     ValidationItemUnsupported,
+    /// A user-defined attribute of a part is not read: its representation has
+    /// no single item, or its item is of a kind or form that the decoder does
+    /// not read.
+    UserAttributeUnread,
+    /// The user-defined attributes read for a product definition differ in
+    /// number from the counts its attribute validation property states.
+    UserAttributeCountDiffers,
     /// The IR document has bodies but no exportable solids.
     NoExportableSolids,
     /// A layer item has no writable STEP carrier.
@@ -535,6 +542,8 @@ impl StepLossCode {
             Self::TessellationPlacementUnresolved => "tessellation.placement-unresolved",
             Self::TessellationPlacementAmbiguous => "tessellation.placement-ambiguous",
             Self::ValidationItemUnsupported => "validation.item-unsupported",
+            Self::UserAttributeUnread => "user-attribute.unread",
+            Self::UserAttributeCountDiffers => "user-attribute.count-differs",
             Self::NoExportableSolids => "export.no-exportable-solids",
             Self::LayerItemWithoutCarrier => "layer.item-without-carrier",
             Self::LayerHierarchyFlattened => "layer.hierarchy-flattened",
@@ -783,7 +792,9 @@ impl StepLossCode {
             | Self::OccurrenceNoWritableProduct
             | Self::OccurrenceMetadataOmitted
             | Self::InstanceDefinitionSplit
-            | Self::ValidationItemUnsupported => LossTaxonomy::MetadataNotTransferred,
+            | Self::ValidationItemUnsupported
+            | Self::UserAttributeUnread
+            | Self::UserAttributeCountDiffers => LossTaxonomy::MetadataNotTransferred,
             Self::AttributeStringInvalid
             | Self::LayerItemWithoutCarrier
             | Self::LayerHierarchyFlattened
@@ -1065,6 +1076,8 @@ mod tests {
                 "tessellation.placement-unresolved",
                 "tessellation.placement-ambiguous",
                 "validation.item-unsupported",
+                "user-attribute.unread",
+                "user-attribute.count-differs",
                 "export.no-exportable-solids",
                 "layer.item-without-carrier",
                 "layer.hierarchy-flattened",

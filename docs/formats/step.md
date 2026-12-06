@@ -2378,6 +2378,31 @@ body placement. A mapped item directly owned by a drawing graph, or contained
 in its geometric or tessellated item sets, is presentation geometry and does
 not infer a product body placement.
 
+A user-defined attribute of a part is a `PROPERTY_DEFINITION` whose name is
+the attribute name, whose definition is a product definition or its
+`PRODUCT_DEFINITION_SHAPE`, and that a `GENERAL_PROPERTY_ASSOCIATION` relates
+to a `GENERAL_PROPERTY` of the same name. A
+`PROPERTY_DEFINITION_REPRESENTATION` links it to a representation with one
+item, which holds the value: the description of a
+`DESCRIPTIVE_REPRESENTATION_ITEM` is text, an `INTEGER_REPRESENTATION_ITEM`
+an integer, a `REAL_REPRESENTATION_ITEM` a real, and a
+`VALUE_REPRESENTATION_ITEM` a `COUNT_MEASURE` integer, a text measure
+(`DESCRIPTIVE_MEASURE`, `LABEL`, `TEXT`) or another numeric measure as a real.
+An `attribute validation property` of the product definition states the
+number of its text, integer and real attributes with
+`INTEGER_REPRESENTATION_ITEM`s named `text user attributes`,
+`integer user attributes` and `real user attributes`.
+
+The decoder reads each such attribute of a product definition whose shape the
+product structure reads as a source attribute of that product definition,
+with the property name and its one value. It reports an attribute that it
+does not read with `user-attribute.unread`: no single linked representation,
+a representation without a single item, a `MEASURE_REPRESENTATION_ITEM`,
+whose unit an attribute value does not carry, an item of another type, or an
+item without a value of its type. It compares the attributes read with the
+counts of the attribute validation property and reports each count that
+differs with `user-attribute.count-differs`.
+
 Product definitions and product-definition formations use the inherited base
 attribute prefix. A direct subtype carries that prefix in its own parameter
 list. A multiple-inheritance complex instance uses the parameters of its

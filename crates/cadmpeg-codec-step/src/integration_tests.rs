@@ -17,6 +17,7 @@ mod schema_module_edition;
 mod spindle_sheets;
 mod tessellated_parts;
 mod tolerance_zones;
+mod user_attributes;
 
 use cadmpeg_test_support::{wire, EditableDecodeResult};
 
