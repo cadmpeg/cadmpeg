@@ -215,6 +215,8 @@ pub(crate) enum SldprtLossCode {
     FeatureBlendMarkReferencesAssumed,
     /// Sweep path geometry keeps its native reference after an unreadable record.
     FeatureSweepPathRetained,
+    /// Sweep controls remain in the native feature record.
+    FeatureSweepOptionsRetained,
     /// Unframed spatial sweep path lines with an identifier trailer use their
     /// primary-point roster.
     FeatureSweepPathRosterAssumed,
@@ -721,6 +723,7 @@ impl SldprtLossCode {
             Self::FeatureBlendEdgeGeneratorUnstated => "feature.blend-edge-generator-unstated",
             Self::FeatureBlendMarkReferencesAssumed => "feature.blend-mark-references-assumed",
             Self::FeatureSweepPathRetained => "feature.sweep-path-retained",
+            Self::FeatureSweepOptionsRetained => "feature.sweep-options-retained",
             Self::FeatureSweepPathRosterAssumed => "feature.sweep-path-roster-assumed",
             Self::FeatureSweepPathHeaderAssumed => "feature.sweep-path-header-assumed",
             Self::FeatureSweepMergeAssumed => "feature.sweep-merge-assumed",
@@ -1016,6 +1019,7 @@ impl SldprtLossCode {
             | Self::FeatureInputArchiveWalkStopped
             | Self::FeatureBlendEdgeGeneratorUnstated
             | Self::FeatureBlendMarkReferencesAssumed
+            | Self::FeatureSweepOptionsRetained
             | Self::FeatureSweepPathRetained
             | Self::FeatureSweepPathRosterAssumed
             | Self::FeatureSweepPathHeaderAssumed
@@ -1366,6 +1370,7 @@ impl SldprtLossCode {
             | Self::FeatureInputArchiveWalkStopped
             | Self::FeatureBlendEdgeGeneratorUnstated
             | Self::FeatureBlendMarkReferencesAssumed
+            | Self::FeatureSweepOptionsRetained
             | Self::FeatureSweepPathRetained
             | Self::FeatureSweepPathRosterAssumed
             | Self::FeatureSweepPathHeaderAssumed
@@ -1630,6 +1635,7 @@ mod tests {
                 "feature.blend-edge-generator-unstated",
                 "feature.blend-mark-references-assumed",
                 "feature.sweep-path-retained",
+                "feature.sweep-options-retained",
                 "feature.sweep-path-roster-assumed",
                 "feature.sweep-path-header-assumed",
                 "feature.sweep-merge-assumed",
