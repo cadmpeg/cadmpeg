@@ -66,6 +66,49 @@ pub(super) fn stated(
     (unresolved(operation), Some(reason.to_owned()), false)
 }
 
+pub(super) fn stated_with_nodes(
+    operation: &Operation,
+    nodes: crate::feature::node::Nodes<'_>,
+    sketches: SketchData<'_>,
+) -> (FeatureOperation, Option<&'static str>, bool) {
+    fn complete(
+        operation: &Operation,
+        nodes: crate::feature::node::Nodes<'_>,
+        sketches: SketchData<'_>,
+    ) -> bool {
+        let dependency = match operation {
+            Operation::Bend(bend) => Some((&bend.plate, true)),
+            Operation::Corner { bend } => Some((bend, false)),
+            _ => None,
+        };
+        if let Some((id, plate)) = dependency {
+            let Some((_, source)) = nodes.stated().find(|(node, _)| &node.id == id) else {
+                return false;
+            };
+            if !matches!(
+                (plate, source),
+                (true, Operation::AttachedPlate { .. }) | (false, Operation::Bend(_))
+            ) {
+                return false;
+            }
+            if !complete(source, nodes, sketches) {
+                return false;
+            }
+        }
+        project(operation, sketches).is_ok()
+    }
+    if matches!(operation, Operation::Bend(_) | Operation::Corner { .. })
+        && !complete(operation, nodes, sketches)
+    {
+        return (
+            unresolved(operation),
+            Some("the attached sheet-metal dependency is unresolved"),
+            false,
+        );
+    }
+    stated(operation, sketches)
+}
+
 fn unresolved(operation: &Operation) -> FeatureOperation {
     match operation.family() {
         Some(family) => {
@@ -114,9 +157,10 @@ fn missing(operation: &Operation) -> Option<&'static str> {
         Operation::MirrorBodies { .. } => {
             Some("the mirror source has no v11 copy or replacement disposition")
         }
-        Operation::AttachedPlate { .. } => {
-            Some("the attached plate has an attachment edge outside the v11 wall contract")
-        }
+        Operation::AttachedPlate {
+            attachment: crate::feature::operation::operands::EdgeRead::Native(_),
+            ..
+        } => Some("the attached plate attachment is unresolved"),
         _ => None,
     }
 }
