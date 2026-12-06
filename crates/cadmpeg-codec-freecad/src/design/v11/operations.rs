@@ -1,0 +1,627 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Typed design operations projected from decoded `FreeCAD` features.
+
+mod combine;
+mod copy;
+mod curve;
+mod datum;
+mod dressup;
+mod extrude;
+mod helical_sweep;
+mod hole;
+mod loft;
+mod pattern;
+mod pipe;
+mod primitive;
+mod revolve;
+mod shape_copy;
+mod surface;
+
+use std::cell::Cell;
+use std::collections::{BTreeMap, BTreeSet};
+
+use cadmpeg_core::text::NonBlankString;
+use cadmpeg_ir::design::construction::{
+    kinds, AxisValue, Construction, ConstructionInput, FrameValue, InputReference,
+};
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::expr::{Expression, Neutral, Node};
+use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::ids::ContainerId;
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::names::{NameKind, NativeName, NativeNameValue};
+use cadmpeg_ir::design::ops::shared::{Limit, Span};
+use cadmpeg_ir::design::ops::sketch::{Sketch, SketchPlane};
+use cadmpeg_ir::design::ops::swept::{
+    Extrude, ExtrudeDirection, ExtrudeDraft, ExtrudeOrigin, HelixTaper, HoleDraft, Revolve,
+};
+use cadmpeg_ir::design::options::{
+    BodyForm, Boolean, BooleanOp, LimitOffset, LoopNesting, NativeOption, NativeOptions,
+    SolidOutput, SymmetricMeasure, Targets,
+};
+use cadmpeg_ir::design::parameter::{
+    DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
+};
+use cadmpeg_ir::design::refs::EntityRef;
+use cadmpeg_ir::design::selection::{
+    Anchor, MemberOrder, Members, NativeOwner, OrderedSelection, PickTarget, Picked, Picks,
+    RuleTerm, Selection, SelectionRule,
+};
+use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::units::UnitVector3;
+
+use super::sketches::{
+    attachment, is_attached, is_outside_current, leading_offset, own_result, pick, Attached,
+};
+use crate::design::datum::ReadElement;
+use crate::design::feature::ReadFeature;
+use crate::design::operand::{
+    ReadBoolean, ReadLink, ReadPath, ReadProfile, ReadSelection, ReadTarget,
+};
+use crate::design::operation::ReadOperation;
+use crate::loss::FreecadLossCode;
+
+const PROFILE_NORMAL_PARALLEL_TOLERANCE: f64 = 1e-9;
+
+fn face_maker_loops(class: &str) -> Option<LoopNesting> {
+    match class {
+        "Part::FaceMakerSimple" => Some(LoopNesting::Independent),
+        "Part::FaceMakerCheese" | "Part::FaceMakerExtrusion" => Some(LoopNesting::OneLevel),
+        "Part::FaceMakerBullseye" => Some(LoopNesting::Alternate),
+        "Part::FaceMakerRing" => Some(LoopNesting::EveryLevel),
+        _ => None,
+    }
+}
+
+/// The targets of a feature: the Body's own for its member, anchored `Input`,
+/// and unread outside a Body.
+fn targets(anchor: &Anchor) -> Option<Targets> {
+    (*anchor != Anchor::Input).then(|| Targets::unread(anchor.clone()))
+}
+
+fn stated_boolean(op: ReadBoolean, anchor: &Anchor) -> Boolean {
+    let apply = |op| Boolean::Apply {
+        op,
+        targets: targets(anchor),
+    };
+    match op {
+        ReadBoolean::NewBody => Boolean::NewBody,
+        ReadBoolean::Join => apply(BooleanOp::Join),
+        ReadBoolean::Cut => apply(BooleanOp::Cut),
+        ReadBoolean::Intersect => apply(BooleanOp::Intersect),
+    }
+}
+
+fn unread<O: MemberOrder>(native: Option<&str>, anchor: &Anchor) -> Selection<O> {
+    Selection {
+        at: anchor.clone(),
+        picks: Picks::Unread,
+        native: native.and_then(|name| vec![name.to_owned()].try_into().ok()),
+    }
+}
+
+/// An object by its name, or the sub-element `part` of it.
+fn name_pick(object: &str, part: Option<&str>) -> Option<Picked> {
+    let name = part.map_or_else(|| object.to_owned(), |part| format!("{object}.{part}"));
+    Some(pick(
+        PickTarget::Native { within: None },
+        Some(NativeName {
+            codec: cadmpeg_ir::codec_id!("fcstd"),
+            value: NativeNameValue::Text(NonBlankString::new(name)?),
+        }),
+    ))
+}
+
+/// The sub-element `name` of the shape of `owner`.
+fn named_pick(owner: NativeOwner, name: &str) -> Option<Picked> {
+    Some(pick(
+        PickTarget::Native {
+            within: Some(owner),
+        },
+        Some(NativeName {
+            codec: cadmpeg_ir::codec_id!("fcstd"),
+            value: NativeNameValue::Text(NonBlankString::new(name.to_owned())?),
+        }),
+    ))
+}
+
+fn picked(
+    target: PickTarget,
+    anchor: &Anchor,
+) -> Selection<cadmpeg_ir::design::selection::Ordered> {
+    Selection {
+        at: anchor.clone(),
+        picks: Picks::Named(Members::new(vec![pick(target, None)]).unwrap_or_default()),
+        native: None,
+    }
+}
+
+fn dimension<T>(
+    feature: &FeatureId,
+    parameters: &[DesignParameter],
+    name: &str,
+    value: T,
+    number: f64,
+) -> Dimension<T> {
+    let parameter = parameters.iter().find(|p| {
+        matches!(&p.owner, Some(ParameterOwner::Feature(owner)) if owner == feature)
+            && p.name.as_ref().is_some_and(|n| n.as_str() == name)
+    });
+    match parameter.and_then(|p| match p.value {
+        Some(ParameterValue::Number(n)) => Some((p, n.get())),
+        Some(ParameterValue::Integer(n)) => i32::try_from(n).ok().map(|n| (p, f64::from(n))),
+        _ => None,
+    }) {
+        Some((p, n)) if n == number => Dimension::Parameter(p.id.clone()),
+        Some((p, n)) if n == -number => Dimension::Negated(p.id.clone()),
+        _ => Dimension::Literal(value),
+    }
+}
+
+fn flag(
+    feature: &FeatureId,
+    parameters: &[DesignParameter],
+    name: &str,
+    value: bool,
+) -> Dimension<bool> {
+    parameters
+        .iter()
+        .find(|p| {
+            matches!(&p.owner, Some(ParameterOwner::Feature(owner)) if owner == feature)
+                && p.name.as_ref().is_some_and(|n| n.as_str() == name)
+                && matches!(p.value, Some(ParameterValue::Boolean(v)) if v == value)
+        })
+        .map_or(Dimension::Literal(value), |p| {
+            Dimension::Parameter(p.id.clone())
+        })
+}
+
+pub(super) struct Context<'a> {
+    pub(super) parameters: &'a [DesignParameter],
+    pub(super) sketches: &'a [Sketch],
+    pub(super) source: &'a super::Source<'a>,
+    /// The objects of the design features, by feature.
+    pub(super) features: &'a BTreeMap<&'a FeatureId, &'a ReadFeature>,
+    pub(super) stated_features: &'a BTreeSet<FeatureId>,
+    /// The features whose own result is in the current state.
+    pub(super) current_features: &'a BTreeSet<FeatureId>,
+    /// The container of each Body.
+    pub(super) bodies: &'a BTreeMap<FeatureId, ContainerId>,
+    pub(super) scope: &'a super::sketches::Scope<'a>,
+    pub(super) targets: &'a super::sketches::Targets,
+}
+
+impl Context<'_> {
+    /// Whether `feature` is a datum that is a frame.
+    fn is_frame(&self, feature: &FeatureId) -> bool {
+        self.features.get(feature).is_some_and(|read| {
+            matches!(
+                &read.operation,
+                ReadOperation::Datum(datum) if datum.element == ReadElement::Frame
+            )
+        })
+    }
+}
+
+/// The design operation of `feature`, and whether a stored operand is not in
+/// it. `None` for an operation with no typed statement.
+pub(super) fn project(
+    feature: &ReadFeature,
+    ordered: bool,
+    context: &Context<'_>,
+    losses: &mut Vec<LossNote>,
+) -> Option<(FeatureOperation, bool)> {
+    let stating = &Stating {
+        feature: &feature.id,
+        object: &feature.object,
+        anchor: if ordered {
+            Anchor::Input
+        } else {
+            Anchor::Current
+        },
+        context,
+        named_only: Cell::new(false),
+    };
+    let stated = match &feature.operation {
+        ReadOperation::Native(_)
+        | ReadOperation::Sketch(_)
+        | ReadOperation::Spreadsheet
+        | ReadOperation::Body(_)
+        | ReadOperation::Stored => return None,
+        ReadOperation::FeatureBase(source) => copy::base(source, stating, losses),
+        ReadOperation::Import(read) => copy::import(read, feature),
+        ReadOperation::Refine(source) => copy::refine(source, stating, losses),
+        ReadOperation::Reverse(source) => copy::reverse(source, stating, losses),
+        ReadOperation::Binder(read) => copy::binder(read, feature, stating, losses),
+        ReadOperation::Datum(read) => datum::state(read, stating, losses),
+        ReadOperation::Extrude(read) => extrude::state(read, stating, losses),
+        ReadOperation::Revolve(read) => revolve::state(read, stating, losses),
+        ReadOperation::Loft(read) => loft::state(read, stating, losses),
+        ReadOperation::Pipe(read) => pipe::state(read, stating, losses),
+        ReadOperation::HelicalSweep(read) => helical_sweep::state(read, stating, losses),
+        ReadOperation::Primitive(read) => primitive::solid(read, stating, losses),
+        ReadOperation::Plane(read) => primitive::plane(read, stating, losses),
+        ReadOperation::Hole(read) => hole::state(read, stating, losses),
+        ReadOperation::Fillet(read) => dressup::fillet(read, stating, losses),
+        ReadOperation::Chamfer(read) => dressup::chamfer(read, stating, losses),
+        ReadOperation::Thickness(read) => dressup::thickness(read, stating, losses),
+        ReadOperation::Draft(read) => dressup::draft(read, stating, losses),
+        ReadOperation::Combine(read) => combine::combine(read, stating, losses),
+        ReadOperation::Compound(read) => combine::compound(read, stating, losses),
+        ReadOperation::Pattern(read) => pattern::state(read, stating, losses)?,
+        ReadOperation::Mirror(read) => shape_copy::mirror(read, stating, losses),
+        ReadOperation::Scale(read) => shape_copy::scale(read, stating, losses),
+        ReadOperation::Offset(read) => shape_copy::offset(read, stating, losses),
+        ReadOperation::Face(read) => surface::face(read, stating, losses),
+        ReadOperation::Ruled(read) => surface::ruled(read, stating, losses),
+        ReadOperation::Curve(read) => curve::state(read, stating, losses),
+        ReadOperation::Helix(read) => curve::helix(read, stating, losses),
+        ReadOperation::Section(read) => curve::section(read, stating, losses),
+        ReadOperation::Projection(read) => curve::projection(read, stating, losses),
+    };
+    if stating.named_only.get() {
+        stating.note(&["operand that no state holds"], losses);
+    }
+    Some(stated)
+}
+
+/// The feature a statement is for: what its dimensions bind to, and the
+/// state its picks are anchored in.
+struct Stating<'a> {
+    feature: &'a FeatureId,
+    object: &'a str,
+    anchor: Anchor,
+    context: &'a Context<'a>,
+    /// A pick names an object that the state it is anchored in does not hold.
+    named_only: Cell<bool>,
+}
+
+impl Stating<'_> {
+    fn dimension<T>(&self, name: &str, value: T, number: f64) -> Dimension<T> {
+        dimension(self.feature, self.context.parameters, name, value, number)
+    }
+
+    /// The parameter that the feature owns under `name`.
+    fn parameter(&self, name: &str) -> Option<&DesignParameter> {
+        self.context.parameters.iter().find(|parameter| {
+            matches!(&parameter.owner, Some(ParameterOwner::Feature(owner)) if owner == self.feature)
+                && parameter.name.as_ref().is_some_and(|held| held.as_str() == name)
+        })
+    }
+
+    /// The placement that the object stores. The identity where it stores
+    /// none, and `None` where it stores one with no rigid frame.
+    fn placement(&self) -> Option<Transform> {
+        match self.context.source.property(self.object, "Placement") {
+            Some(property) => crate::placement::placement_matrix_unreported(property)
+                .map(crate::native::frame::FiniteFrame::transform),
+            None => Some(Transform::identity()),
+        }
+    }
+
+    /// The frame that the object's attachment builds, else that its placement
+    /// stores. `None` at the identity (§2.4).
+    fn frame(&self, losses: &mut Vec<LossNote>) -> Option<Construction<kinds::Frame>> {
+        let Context {
+            source,
+            scope,
+            targets,
+            ..
+        } = self.context;
+        if !is_attached(scope, self.object) {
+            return source.placement(self.object).map(|frame| *frame);
+        }
+        let frame = source
+            .property(self.object, "Placement")
+            .and_then(crate::placement::placement_matrix_unreported)
+            .and_then(super::frame_value);
+        let mut frame = attachment(
+            scope,
+            targets,
+            &Attached {
+                feature: self.feature,
+                object: Some(self.object),
+                label: format!("feature {}", self.feature),
+                sketch: false,
+                frame,
+            },
+            &mut NativeOptions::new(),
+            losses,
+        );
+        leading_offset(&mut frame, targets);
+        Some(frame)
+    }
+
+    fn flag(&self, name: &str, value: bool) -> Dimension<bool> {
+        flag(self.feature, self.context.parameters, name, value)
+    }
+
+    /// The picks of a profile link, and whether the design holds no sketch
+    /// the link names.
+    fn profile(&self, profile: &ReadProfile) -> (OrderedSelection, bool) {
+        match profile {
+            ReadProfile::Sketch(id)
+                if self.context.sketches.iter().any(|sketch| sketch.id == *id) =>
+            {
+                (picked(PickTarget::Sketch(id.clone()), &self.anchor), false)
+            }
+            ReadProfile::Feature(id) => {
+                let at = self.place(&self.anchor, [id]);
+                let mut selection = picked(PickTarget::FeatureResult(id.clone()), &at);
+                if self.is_unheld(&at, id) {
+                    let named = self.name_of(id);
+                    selection.picks = named.map_or(Picks::Unread, |pick| {
+                        Picks::Named(Members::new(vec![pick]).unwrap_or_default())
+                    });
+                }
+                (selection, false)
+            }
+            ReadProfile::Native(name) | ReadProfile::Elements { property: name, .. } => {
+                (unread(Some(name), &self.anchor), false)
+            }
+            ReadProfile::Unresolved(_) => (unread(None, &self.anchor), false),
+            ReadProfile::Sketch(_) => (unread(None, &self.anchor), true),
+        }
+    }
+
+    /// The state that a selection anchored at `anchor` picks `targets` in. The
+    /// only target is read after itself where the current state does not hold
+    /// it.
+    fn place<'b>(
+        &self,
+        anchor: &Anchor,
+        targets: impl IntoIterator<Item = &'b FeatureId>,
+    ) -> Anchor {
+        let targets = targets.into_iter().collect::<BTreeSet<_>>();
+        let own = match targets.first() {
+            Some(only) if targets.len() == 1 && *only != self.feature => self
+                .is_unheld(anchor, only)
+                .then(|| own_result(self.context.targets, only))
+                .flatten(),
+            _ => None,
+        };
+        own.unwrap_or_else(|| anchor.clone())
+    }
+
+    /// The state that a selection anchored at `anchor` picks the objects of
+    /// `selection` in.
+    fn place_of(&self, anchor: &Anchor, selection: &ReadSelection) -> Anchor {
+        let links = selection.links.iter().flatten();
+        let targets = links.filter_map(|link| link.target.as_ref());
+        self.place(anchor, targets.map(ReadTarget::feature))
+    }
+
+    /// Whether the state at `anchor` does not hold `target`.
+    fn is_unheld(&self, anchor: &Anchor, target: &FeatureId) -> bool {
+        let Context {
+            targets,
+            current_features,
+            ..
+        } = self.context;
+        *anchor == Anchor::Current
+            && is_outside_current(targets, current_features, self.feature, target)
+    }
+
+    /// The pick by name of the object of `feature`, which no state holds.
+    fn name_of(&self, feature: &FeatureId) -> Option<Picked> {
+        self.named_only.set(true);
+        name_pick(&self.context.features.get(feature)?.object, None)
+    }
+
+    /// The picks of [`Stating::named`].
+    fn picks<O: MemberOrder>(&self, selection: &ReadSelection) -> Option<Members<Picked, O>> {
+        Members::new(self.named(selection)?).ok()
+    }
+
+    /// The picks of [`Stating::each`], where a whole object is itself.
+    fn named(&self, selection: &ReadSelection) -> Option<Vec<Picked>> {
+        self.each(selection, |link| self.target(link))
+    }
+
+    /// The picks of [`Stating::each`], where a whole object is its result.
+    fn results(&self, selection: &ReadSelection) -> Option<Vec<Picked>> {
+        self.each(selection, |link| {
+            self.result(link.target.as_ref()?.feature())
+        })
+    }
+
+    /// The picks of [`Stating::each`] that a profile or a path holds (§8). A
+    /// datum and a Body are none.
+    fn curves(&self, selection: &ReadSelection) -> Option<Vec<Picked>> {
+        self.each(selection, |link| {
+            self.target(link).filter(|target| {
+                matches!(target, PickTarget::Sketch(_) | PickTarget::FeatureResult(_))
+            })
+        })
+    }
+
+    /// A pick per sub-element of each link, and the one that `whole` gives
+    /// where a link states none. `None` where a link names no object the
+    /// design holds, or where there is nothing to pick.
+    fn each(
+        &self,
+        selection: &ReadSelection,
+        whole: impl Fn(&ReadLink) -> Option<PickTarget>,
+    ) -> Option<Vec<Picked>> {
+        let at = self.place_of(&self.anchor, selection);
+        let mut picks = Vec::new();
+        for link in &selection.links {
+            let link = link.as_ref()?;
+            let target = link.target.as_ref()?.feature();
+            if self.is_unheld(&at, target) {
+                self.named_only.set(true);
+                if link.subelements.is_empty() {
+                    picks.push(name_pick(&link.object, None)?);
+                }
+                for name in &link.subelements {
+                    picks.push(name_pick(&link.object, Some(name))?);
+                }
+                continue;
+            }
+            if link.subelements.is_empty() {
+                picks.push(pick(whole(link)?, None));
+            }
+            for name in &link.subelements {
+                picks.push(named_pick(self.owner(link)?, name)?);
+            }
+        }
+        (!picks.is_empty()).then_some(picks)
+    }
+
+    /// Whether the entities that `selection` resolves to are records of the
+    /// state it is anchored in. They are entities of the current model.
+    fn holds(&self, selection: &ReadSelection) -> bool {
+        self.anchor == Anchor::Current
+            && selection.links.iter().flatten().all(|link| {
+                let target = link.target.as_ref().map(ReadTarget::feature);
+                target.is_some_and(|target| self.context.current_features.contains(target))
+            })
+    }
+
+    /// Gives each of `picks`, those of `selection`, its entity of `resolved`.
+    /// Whether the picks hold them.
+    fn resolve(
+        &self,
+        selection: &ReadSelection,
+        picks: &mut [Picked],
+        resolved: Vec<EntityRef>,
+    ) -> bool {
+        if !self.holds(selection) || picks.len() != resolved.len() {
+            return false;
+        }
+        for (pick, entity) in picks.iter_mut().zip(resolved) {
+            pick.resolved = Some(vec![entity]);
+        }
+        true
+    }
+
+    /// The path that `read` names.
+    fn path(&self, read: &ReadPath) -> OrderedSelection {
+        let picks = self.curves(&read.selection).and_then(|mut picks| {
+            let edges = read.resolved.iter().cloned().map(EntityRef::Edge);
+            self.resolve(&read.selection, &mut picks, edges.collect());
+            Members::new(picks).ok()
+        });
+        self.selection(picks, &read.selection)
+    }
+
+    /// The whole result of `feature`, where the design holds it.
+    fn result(&self, feature: &FeatureId) -> Option<PickTarget> {
+        if let Some(body) = self.context.bodies.get(feature) {
+            return Some(PickTarget::ContainerResult(body.clone()));
+        }
+        self.context
+            .stated_features
+            .contains(feature)
+            .then(|| PickTarget::FeatureResult(feature.clone()))
+    }
+
+    /// What the sub-elements of a link lie in, where the design holds it.
+    fn owner(&self, link: &ReadLink) -> Option<NativeOwner> {
+        let feature = link.target.as_ref()?.feature();
+        Some(match self.result(feature)? {
+            PickTarget::ContainerResult(body) => NativeOwner::Container(body),
+            _ => NativeOwner::Feature(feature.clone()),
+        })
+    }
+
+    /// The whole object a link names, where the design holds it.
+    fn target(&self, link: &ReadLink) -> Option<PickTarget> {
+        let target = link.target.as_ref()?;
+        let result = self.result(target.feature())?;
+        Some(match target {
+            ReadTarget::Sketch { sketch, .. } => {
+                let held = |held: &Sketch| held.id == *sketch;
+                if !self.context.sketches.iter().any(held) {
+                    return None;
+                }
+                PickTarget::Sketch(sketch.clone())
+            }
+            ReadTarget::Datum(feature) => PickTarget::Datum {
+                feature: feature.clone(),
+                part: None,
+            },
+            ReadTarget::Feature(_) => result,
+        })
+    }
+
+    /// The selection of `picks`, and unread where there are none.
+    fn selection<O: MemberOrder>(
+        &self,
+        picks: Option<Members<Picked, O>>,
+        read: &ReadSelection,
+    ) -> Selection<O> {
+        let Some(picks) = picks else {
+            return unread(Some(&read.property), &self.anchor);
+        };
+        let at = self.place_of(&self.anchor, read);
+        let mut selection = unread(Some(&read.property), &at);
+        selection.picks = Picks::Named(picks);
+        selection
+    }
+
+    /// One loss per operand the design does not state as it is stored.
+    fn note(&self, dropped: &[&str], losses: &mut Vec<LossNote>) {
+        for operand in dropped {
+            losses.push(FreecadLossCode::FeatureOperandNotTransferred.note(format!(
+                "{}: {operand} has no complete design projection",
+                self.feature
+            )));
+        }
+    }
+}
+
+/// The taper of slope `value`, which the property `name` stores. `None` at
+/// zero, which is off (§2.4), where no expression drives the property.
+fn sloped<Q>(
+    stating: &Stating<'_>,
+    name: &str,
+    value: Q,
+    number: f64,
+    taper: impl Fn(Dimension<Q>) -> HelixTaper,
+) -> Option<HelixTaper> {
+    let driven = stating.parameter(name).is_some_and(|parameter| {
+        !matches!(
+            parameter.definition,
+            ParameterDefinition::Expression(Expression::Neutral(Neutral(Node::Number { .. })))
+        )
+    });
+    (number != 0.0 || driven).then(|| taper(stating.dimension(name, value, number)))
+}
+
+/// An operation of `family` whose operands are its options.
+fn unresolved(family: OperationFamily, native_options: NativeOptions) -> FeatureOperation {
+    FeatureOperation::Unresolved {
+        family,
+        native_options,
+        source_settings: NativeOptions::new(),
+    }
+}
+
+/// A direction across `normal`, the same for each call with one normal.
+fn across(normal: UnitVector3) -> Option<UnitVector3> {
+    let n = normal.as_raw();
+    let basis = if n.x.abs() <= n.y.abs() && n.x.abs() <= n.z.abs() {
+        Vector3::new(1.0, 0.0, 0.0)
+    } else if n.y.abs() <= n.z.abs() {
+        Vector3::new(0.0, 1.0, 0.0)
+    } else {
+        Vector3::new(0.0, 0.0, 1.0)
+    };
+    UnitVector3::normalized(n.cross(basis))
+}
+
+/// A frame at `origin` whose z axis is `axis`, where the x axis has no meaning.
+fn axis_frame(origin: FinitePoint3, axis: UnitVector3) -> Option<FrameValue> {
+    let x_axis = across(axis)?;
+    Some(FrameValue {
+        origin,
+        x_axis,
+        y_axis: UnitVector3::normalized(axis.as_raw().cross(*x_axis.as_raw()))?,
+        z_axis: axis,
+    })
+}

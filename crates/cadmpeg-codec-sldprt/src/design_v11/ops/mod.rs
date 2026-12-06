@@ -1,0 +1,278 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The operation of a feature, stated from its record.
+
+mod body;
+pub(super) mod datum;
+mod dressup;
+mod extrude;
+mod hole;
+mod pattern;
+mod picks;
+pub(super) mod revolve;
+mod sizes;
+mod surface;
+mod swept;
+
+use cadmpeg_core::text::NonBlankString;
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+use cadmpeg_ir::design::units::ValueKind;
+use cadmpeg_ir::report::loss::LossNote;
+
+use super::swept::{makes_body, Context};
+use super::typed::listed;
+use crate::loss::SldprtLossCode;
+use crate::records;
+
+/// What the readers of a part's operations state besides the operations.
+#[derive(Default)]
+pub(super) struct Out {
+    datums: datum::Losses,
+    extrudes: extrude::Losses,
+    revolves: revolve::Losses,
+    /// The sweeps of a generated circle that join the bodies, though no
+    /// record states that they merge.
+    sweep_merges: Vec<FeatureId>,
+    sweep_options: Vec<FeatureId>,
+    /// Records whose lane disagrees with a history attribute.
+    pub(super) configuration_conflicts: std::collections::HashSet<String>,
+    /// The kind of each parameter that an operand binds.
+    pub(super) bound: Vec<(ParameterId, ValueKind)>,
+    /// The operands that a feature's record states and the operation does
+    /// not.
+    unread: Vec<(FeatureId, &'static str)>,
+    /// The features that pick what the decoder does not resolve.
+    native: Vec<FeatureId>,
+    /// The fields whose value no record of their feature stores.
+    pub(super) inferred: Vec<(FeatureId, &'static str)>,
+}
+
+impl Out {
+    pub(super) fn notes(&self) -> Vec<LossNote> {
+        let mut notes = self.datums.notes();
+        notes.extend(self.extrudes.notes());
+        notes.extend(self.revolves.notes());
+        if !self.sweep_options.is_empty() {
+            notes.push(SldprtLossCode::FeatureSweepOptionsRetained.note(format!(
+                "Sweep guide curves, orientation, twist, thin-wall and cap settings remain in native records: {}",
+                listed(self.sweep_options.iter().map(|feature| feature.as_str().to_owned()))
+            )));
+        }
+        if !self.sweep_merges.is_empty() {
+            let features = self.sweep_merges.iter();
+            notes.push(SldprtLossCode::FeatureSweepMergeAssumed.note(format!(
+                "{} sweeps of a generated circle join the bodies, though no record states that \
+                 they merge: {}",
+                self.sweep_merges.len(),
+                listed(features.map(|feature| feature.as_str().to_owned()))
+            )));
+        }
+        if !self.native.is_empty() {
+            let features = self.native.iter();
+            notes.push(SldprtLossCode::DesignOperandNative.note(format!(
+                "{} features pick an operand that the decoder does not resolve, by its native \
+                 name alone: {}",
+                self.native.len(),
+                listed(features.map(|feature| feature.as_str().to_owned()))
+            )));
+        }
+        let mut operands = Vec::<(&str, Vec<&FeatureId>)>::new();
+        for (feature, operand) in &self.unread {
+            match operands.iter_mut().find(|(known, _)| known == operand) {
+                Some((_, features)) => features.push(feature),
+                None => operands.push((operand, vec![feature])),
+            }
+        }
+        if !operands.is_empty() {
+            let operands = operands
+                .iter()
+                .map(|(operand, features)| {
+                    let features = features.iter().map(|feature| feature.as_str().to_owned());
+                    format!("{operand}: {}", listed(features))
+                })
+                .collect::<Vec<_>>();
+            notes.push(SldprtLossCode::DesignOperandUnread.note(format!(
+                "operands of features that the decoder does not read: {}",
+                operands.join("; ")
+            )));
+        }
+        notes
+    }
+}
+
+/// A feature, its record, and what its operands are read from.
+pub(super) struct Reader<'a> {
+    feature: &'a Feature,
+    record: &'a records::Feature,
+    context: &'a Context<'a>,
+    geometry_hole_profiles: &'a std::collections::HashMap<String, &'a records::Feature>,
+    /// Whether an earlier unsuppressed member makes or changes a body.
+    body: bool,
+    out: &'a mut Out,
+}
+
+impl Reader<'_> {
+    /// State that the record holds `operand`, which the operation does not
+    /// state.
+    fn unread(&mut self, operand: &'static str) {
+        let unread = (self.feature.id.clone(), operand);
+        if self.out.unread.last() != Some(&unread) {
+            self.out.unread.push(unread);
+        }
+    }
+
+    fn configuration_conflict(&mut self) {
+        if !self.context.compare_keywords {
+            return;
+        }
+        self.out
+            .configuration_conflicts
+            .insert(self.record.id.clone());
+    }
+
+    /// State that the operation's field at `path` holds what no record of the
+    /// feature stores.
+    fn inferred(&mut self, path: &'static str) {
+        self.out.inferred.push((self.feature.id.clone(), path));
+    }
+}
+
+/// State the operation of each `Unresolved` feature whose record a reader
+/// reads, and mark the feature where an operand stays unread.
+pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
+    let mut out = Out::default();
+    let claimed = context
+        .read
+        .objects
+        .hole_profiles
+        .values()
+        .map(|profile| profile.id.as_str())
+        .collect::<std::collections::HashSet<_>>();
+    let geometry_hole_profiles = context
+        .read
+        .histories
+        .iter()
+        .flat_map(|history| {
+            crate::resolved_features::holes::serialized_hole_profiles(
+                history,
+                context.read.lanes,
+                &|profile| {
+                    matches!(
+                        hole::hole_profile(context, profile),
+                        Some(hole::ProfileEvidence::Geometry(_))
+                    )
+                },
+            )
+        })
+        .filter(|(_, profile)| !claimed.contains(profile.id.as_str()))
+        .map(|(hole, profile)| (hole.id.clone(), profile))
+        .collect();
+    let mut body = false;
+    for feature in features {
+        let before = body;
+        body |= makes_body(feature);
+        if matches!(
+            &feature.definition.operation,
+            FeatureOperation::Native { .. }
+        ) {
+            if let Some(record) = context.read.record(feature) {
+                native_parents(context, feature, record);
+            }
+        }
+        let FeatureOperation::Unresolved { family, .. } = feature.definition.operation else {
+            continue;
+        };
+        let Some(record) = context.read.record(feature) else {
+            continue;
+        };
+        let unread = out.unread.len();
+        let bound = out.bound.len();
+        let operation = read(
+            family,
+            Reader {
+                feature,
+                record,
+                context,
+                geometry_hole_profiles: &geometry_hole_profiles,
+                body: before,
+                out: &mut out,
+            },
+        );
+        if let Some(operation) = operation {
+            feature.definition.operation = operation;
+            let offset = context.read.datums.offsets.contains_key(&record.id);
+            let mut names = record.parameters.keys().map(NonBlankString::as_str);
+            let free = names.any(|name| {
+                let parameter = context.entries.owned(&feature.id, name);
+                parameter.is_some_and(|parameter| {
+                    let mut held = out.bound[bound..].iter().map(|(held, _)| held);
+                    !((offset && name == "D1") || held.any(|held| held == parameter))
+                })
+            });
+            if free {
+                let operand = "a dimension that no operand holds";
+                out.unread.push((feature.id.clone(), operand));
+            }
+            if out.unread.len() > unread {
+                feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+            }
+        } else {
+            native_parents(context, feature, record);
+        }
+    }
+    out
+}
+
+/// Preserve the ordering of features named in an untyped operation's native paths.
+fn native_parents(context: &Context<'_>, feature: &Feature, record: &records::Feature) {
+    for face in context.read.faces(record) {
+        for native in face.producers.iter().map(String::as_str).chain(face.owner) {
+            if let Some(parent) = context
+                .features
+                .get(native)
+                .filter(|parent| *parent != &feature.id)
+            {
+                context.name(parent, &feature.id);
+            }
+        }
+    }
+}
+
+/// The operation of `family` that the record states; `None` for a sketch,
+/// which `sketch::project` states, and for a datum whose record states neither
+/// a reference nor a value.
+fn read(family: OperationFamily, reader: Reader<'_>) -> Option<FeatureOperation> {
+    match family {
+        OperationFamily::Combine => Some(body::combine(reader)),
+        OperationFamily::DeleteBodies => Some(body::delete_bodies(reader)),
+        OperationFamily::DeleteFaces => Some(body::delete_faces(reader)),
+        OperationFamily::Flex => Some(body::flex(reader)),
+        OperationFamily::MoveFaces => Some(body::move_faces(reader)),
+        OperationFamily::ReplaceFaces => Some(body::replace_faces(reader)),
+        OperationFamily::Split => Some(body::split(reader)),
+        OperationFamily::TransformBodies => Some(body::transform(reader)),
+        OperationFamily::Datum => datum::read(reader),
+        OperationFamily::Chamfer => Some(dressup::chamfer(reader)),
+        OperationFamily::Dome => Some(dressup::dome(reader)),
+        OperationFamily::Draft => Some(dressup::draft(reader)),
+        OperationFamily::Emboss => Some(dressup::wrap(reader)),
+        OperationFamily::Fillet => Some(dressup::fillet(reader)),
+        OperationFamily::Shell => Some(dressup::shell(reader)),
+        OperationFamily::Hole => Some(hole::hole(reader)),
+        OperationFamily::Thread => Some(hole::thread(reader)),
+        OperationFamily::Pattern => Some(pattern::read(reader)),
+        OperationFamily::Extend => Some(surface::extend(reader)),
+        OperationFamily::ImplicitSweep => Some(surface::ruled(reader)),
+        OperationFamily::Knit => Some(surface::knit(reader)),
+        OperationFamily::Offset => Some(surface::offset(reader)),
+        OperationFamily::Patch => Some(surface::patch(reader)),
+        OperationFamily::Thicken => Some(surface::thicken(reader)),
+        OperationFamily::Curve => Some(surface::curve(reader)),
+        OperationFamily::Extrude => Some(extrude::extrude(reader)),
+        OperationFamily::Revolve => Some(revolve::revolve(reader)),
+        OperationFamily::Loft => Some(swept::loft(reader)),
+        OperationFamily::Rib => Some(swept::rib(reader)),
+        OperationFamily::Sweep => Some(swept::sweep(reader)),
+        _ => None,
+    }
+}

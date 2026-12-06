@@ -158,10 +158,9 @@ fn a_preview_material_becomes_an_appearance() {
     );
     let ir = result.ir();
     let color = ir.model.appearances[0].base_color.unwrap();
-    assert_eq!(
-        [color.r(), color.g(), color.b(), color.a()],
-        [0.5, 0.25, 1.0, 0.5]
-    );
+    assert!((color.r() - 0.735_356_983_052_449_5).abs() < 1e-14);
+    assert!((color.g() - 0.537_098_730_483_194_2).abs() < 1e-14);
+    assert_eq!((color.b(), color.a()), (1.0, 0.5));
     assert_eq!(ir.model.appearance_bindings.len(), 1);
 }
 
@@ -219,4 +218,103 @@ fn a_partial_brep_face_is_a_loss_that_names_it() {
         panic!("one loss: {losses:#?}");
     };
     assert!(loss.message.ends_with(reason), "{}", loss.message);
+}
+
+#[test]
+fn unconverted_authored_color_spaces_report_and_do_not_state_a_color() {
+    for source in [
+        "#usda 1.0\ndef Mesh \"M\" {\n int[] faceVertexCounts = [3]\n int[] faceVertexIndices = [0, 1, 2]\n point3f[] points = [(0,0,0), (1,0,0), (0,1,0)]\n color3f[] primvars:displayColor = [(0.5, 0.25, 1)] ( colorSpace = \"srgb_p3d65_scene\" )\n}",
+        "#usda 1.0\ndef Xform \"Root\" ( prepend apiSchemas = [\"ColorSpaceAPI\"] ) {\n uniform token colorSpace:name = \"srgb_p3d65_scene\"\n def Mesh \"M\" {\n int[] faceVertexCounts = [3]\n int[] faceVertexIndices = [0, 1, 2]\n point3f[] points = [(0,0,0), (1,0,0), (0,1,0)]\n color3f[] primvars:displayColor = [(0.5, 0.25, 1)]\n }\n}",
+    ] {
+        let result = decode(source);
+        let cadmpeg_ir::tessellation::Meshed::Definition { color, .. } = &result.ir().model.tessellations[0].of else { panic!("mesh") };
+        assert!(color.is_none());
+        assert!(has_loss(&result, UsdLossCode::MetadataNotTransferred));
+    }
+}
+
+#[test]
+fn unconverted_shader_color_space_is_reported() {
+    let result = decode("#usda 1.0\ndef Material \"M\" {\n token outputs:surface.connect = </M/S.outputs:surface>\n def Shader \"S\" {\n uniform token info:id = \"UsdPreviewSurface\"\n color3f inputs:diffuseColor = (0.5, 0.25, 1) ( colorSpace = \"srgb_p3d65_scene\" )\n token outputs:surface\n }\n}\ndef Mesh \"Part\" {\n int[] faceVertexCounts = [3]\n int[] faceVertexIndices = [0, 1, 2]\n point3f[] points = [(0,0,0), (1,0,0), (0,1,0)]\n rel material:binding = </M>\n}");
+    assert!(result.ir().model.appearances[0].base_color.is_none());
+    assert!(has_loss(&result, UsdLossCode::MetadataNotTransferred));
+}
+
+#[test]
+fn authored_rec709_and_data_color_spaces_are_preserved() {
+    for (space, encoded) in [
+        ("lin_rec709_scene", false),
+        ("lin_rec709", false),
+        ("lin_srgb", false),
+        ("raw", false),
+        ("data", false),
+        ("identity", false),
+        ("", false),
+        ("srgb_rec709_scene", true),
+        ("srgb_rec709_display", true),
+        ("srgb_texture", true),
+        ("sRGB", true),
+    ] {
+        let mesh = format!("#usda 1.0\ndef Mesh \"M\" {{\n int[] faceVertexCounts = [3]\n int[] faceVertexIndices = [0, 1, 2]\n point3f[] points = [(0,0,0), (1,0,0), (0,1,0)]\n color3f[] primvars:displayColor = [(0.5, 0.25, 1)] ( colorSpace = \"{space}\" )\n}}\n");
+        let result = decode(&mesh);
+        let cadmpeg_ir::tessellation::Meshed::Definition {
+            color: Some(color), ..
+        } = &result.ir().model.tessellations[0].of
+        else {
+            panic!("{space}")
+        };
+        let expected = if encoded {
+            0.5
+        } else {
+            crate::color::encode(0.5)
+        };
+        assert_eq!(color.r(), expected, "{space}");
+        assert!(
+            !has_loss(&result, UsdLossCode::MetadataNotTransferred),
+            "{space}"
+        );
+
+        let shader = format!("#usda 1.0\ndef Material \"M\" {{\n token outputs:surface.connect = </M/S.outputs:surface>\n def Shader \"S\" {{\n uniform token info:id = \"UsdPreviewSurface\"\n color3f inputs:diffuseColor = (0.5, 0.25, 1) ( colorSpace = \"{space}\" )\n token outputs:surface\n }}\n}}\ndef Mesh \"Part\" {{\n int[] faceVertexCounts = [3]\n int[] faceVertexIndices = [0, 1, 2]\n point3f[] points = [(0,0,0), (1,0,0), (0,1,0)]\n rel material:binding = </M>\n}}\n");
+        let result = decode(&shader);
+        let color = result.ir().model.appearances[0].base_color.unwrap();
+        assert!((color.r() - expected).abs() < 1e-7, "{space}");
+        assert!(
+            !has_loss(&result, UsdLossCode::MetadataNotTransferred),
+            "{space}"
+        );
+    }
+}
+
+#[test]
+fn other_authored_color_spaces_are_reported() {
+    for space in [
+        "lin_p3d65_scene",
+        "lin_adobergb_scene",
+        "lin_ap1_scene",
+        "lin_ciexyzd65_scene",
+        "custom",
+    ] {
+        let source = format!("#usda 1.0\ndef Mesh \"M\" {{\n int[] faceVertexCounts = [3]\n int[] faceVertexIndices = [0, 1, 2]\n point3f[] points = [(0,0,0), (1,0,0), (0,1,0)]\n color3f[] primvars:displayColor = [(0.5, 0.25, 1)] ( colorSpace = \"{space}\" )\n}}\n");
+        let result = decode(&source);
+        let cadmpeg_ir::tessellation::Meshed::Definition { color, .. } =
+            &result.ir().model.tessellations[0].of
+        else {
+            panic!("mesh")
+        };
+        assert!(color.is_none(), "{space}");
+        assert!(
+            has_loss(&result, UsdLossCode::MetadataNotTransferred),
+            "{space}"
+        );
+    }
+}
+
+#[test]
+fn encoded_shader_color_is_scaled_in_linear_light() {
+    let result = decode("#usda 1.0\ndef Material \"M\" {\n token outputs:surface.connect = </M/S.outputs:surface>\n def Shader \"S\" {\n uniform token info:id = \"ND_open_pbr_surface_surfaceshader\"\n color3f inputs:base_color = (0.5, 0.25, 1) ( colorSpace = \"srgb_texture\" )\n float inputs:base_weight = 0.5\n token outputs:surface\n }\n}\ndef Mesh \"Part\" {\n int[] faceVertexCounts = [3]\n int[] faceVertexIndices = [0, 1, 2]\n point3f[] points = [(0,0,0), (1,0,0), (0,1,0)]\n rel material:binding = </M>\n}\n");
+    let color = result.ir().model.appearances[0].base_color.unwrap();
+    let linear = f64::from(crate::text::value::round_f32(
+        crate::color::decode(0.5) * 0.5,
+    ));
+    assert_eq!(color.r(), crate::color::encode(linear));
 }

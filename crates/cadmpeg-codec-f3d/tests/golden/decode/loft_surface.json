@@ -5,7 +5,7 @@
     "scope": {
       "model": true,
       "design": true,
-      "process": true
+      "process": false
     },
     "source": {
       "identity": {
@@ -822,8 +822,8 @@
                 ]
               }
             ],
-            "parameters": {
-              "kind": "ordered_ranges",
+            "layout": {
+              "kind": "legacy",
               "ranges": [
                 [
                   -1.0,
@@ -833,41 +833,42 @@
                   -3.0,
                   4.0
                 ]
-              ]
-            },
-            "closures": [
-              1,
-              2
-            ],
-            "singularities": [
-              3,
-              4
-            ],
-            "mode": 2,
-            "bridge": [
-              {
-                "kind": "boolean",
-                "value": true
-              },
-              {
-                "kind": "integer",
-                "value": 17
-              },
-              {
-                "kind": "double",
-                "value": 0.125
-              },
-              {
-                "kind": "text",
-                "value": "bridge"
-              },
-              {
-                "kind": "enum",
-                "value": -7
-              }
-            ],
-            "cache": {
-              "kind": "legacy",
+              ],
+              "closures": [
+                {
+                  "kind": "closed"
+                },
+                {
+                  "kind": "periodic"
+                }
+              ],
+              "singularities": [
+                3,
+                4
+              ],
+              "mode": 2,
+              "bridge": [
+                {
+                  "kind": "boolean",
+                  "value": true
+                },
+                {
+                  "kind": "integer",
+                  "value": 17
+                },
+                {
+                  "kind": "double",
+                  "value": 0.125
+                },
+                {
+                  "kind": "text",
+                  "value": "bridge"
+                },
+                {
+                  "kind": "enum",
+                  "value": -7
+                }
+              ],
               "cache": {
                 "fit_tolerance": 0.085
               }
@@ -891,15 +892,11 @@
             "f3d:brep:entity#1"
           ],
           "occurrences": [],
-          "instance_bodies": [],
-          "representations": []
+          "instance_bodies": []
         }
       ],
       "occurrences": [],
       "drawings": [],
-      "semantic_annotations": [],
-      "presentation_documents": [],
-      "view_presentations": [],
       "tessellations": [],
       "appearances": [],
       "appearance_bindings": [],
@@ -1010,6 +1007,7 @@
         "design_loft_legacy_body_carriers": [],
         "design_material_assignments": [],
         "design_mesh_features": [],
+        "design_new_components": [],
         "design_parameter_companions": [],
         "design_parameter_owners": [],
         "design_parameter_scopes": [],
@@ -1196,7 +1194,7 @@
       }
     },
     "transfer": {
-      "kind": "full",
+      "kind": "design",
       "geometry_transferred": true
     },
     "coverage": {},

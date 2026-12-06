@@ -8,7 +8,7 @@
 //! measure with a kernel and stores it at its own precision (§5.13).
 
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::f64::consts::{FRAC_PI_2, TAU};
+use std::f64::consts::TAU;
 
 pub(super) mod constructions;
 mod placements;
@@ -88,13 +88,14 @@ fn check_parameter(
             return None;
         }
         let record = index.parameters.get(target.as_str())?;
-        cache_value(&record.kind, record.value.as_ref()?)
+        cache_value(record.kind.as_ref()?, record.value.as_ref()?)
     };
     let Ok(evaluated) = evaluate(&neutral.0, &mut cache_of) else {
         return;
     };
-    if parameter.kind == ValueKind::Integer {
+    if parameter.kind == Some(ValueKind::Integer) {
         if let Value::Number { value, .. } = evaluated {
+            let value = value.get();
             if value.fract() != 0.0 {
                 super::warning(
                     findings,
@@ -107,36 +108,20 @@ fn check_parameter(
             }
         }
     }
-    let Some(cached) = parameter.value.as_ref() else {
+    let (Some(kind), Some(cached)) = (&parameter.kind, &parameter.value) else {
         return;
     };
-    let Some(cached) = cache_value(&parameter.kind, cached) else {
+    let Some(cached) = cache_value(kind, cached) else {
         return;
     };
     if depends_on_measure(index, &neutral.0) {
         return;
     }
     if !agree(index, &evaluated, &cached, rotation) {
-        let rejected_pitch = matches!(
-            evaluated,
-            Value::Number { value, quantity: Quantity::ANGLE } if value.abs() > FRAC_PI_2
-        ) && parameter
-            .name
-            .as_ref()
-            .is_some_and(|name| name.as_str() == "AttachmentOffset.Rotation.Pitch")
-            && parameter.native_ref.as_deref().is_some_and(|native| {
-                native.starts_with("fcstd:native:property#")
-                    && native.ends_with(":AttachmentOffset")
-            });
-        let reason = if rejected_pitch {
-            "; FreeCAD rejects a pitch outside [-90, 90] degrees"
-        } else {
-            ""
-        };
         super::warning(
             findings,
             id,
-            crate::rule!("design.parameter-cached-value-disagrees-expression-value", "parameter's cached value {cached:?} disagrees with its expression's value {evaluated:?}{reason}"),
+            crate::rule!("design.parameter-cached-value-disagrees-expression-value", "parameter's cached value {cached:?} disagrees with its expression's value {evaluated:?}"),
         );
     }
 }
@@ -239,6 +224,7 @@ fn agree(index: &DesignRecords<'_>, left: &Value, right: &Value, rotation: bool)
             if q != r {
                 return false;
             }
+            let (a, b) = (a.get(), b.get());
             let tolerances = &index.ir.tolerances;
             let allowed = match *q {
                 Quantity::LENGTH => tolerances.linear.get(),

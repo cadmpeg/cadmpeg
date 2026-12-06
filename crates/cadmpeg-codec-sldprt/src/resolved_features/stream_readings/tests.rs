@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::design_read::sketches::{
+    EllipseRadii, Sketch, SketchEntity, SketchEntityUse, SketchGeometry, SketchGeometryDefinition,
+    SketchPlacement, SketchProfiles,
+};
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::sketches::{
-    EllipseRadii, Sketch, SketchEntity, SketchEntityId, SketchEntityUse, SketchGeometry,
-    SketchGeometryDefinition, SketchId, SketchPlacement, SketchProfiles,
-};
 
 use super::{marker_reading, EntityIndex, MarkerReading, SolidEdges, UnboundReason};
 
@@ -14,7 +15,6 @@ fn sketch(id: &str, loops: &[&[&SketchEntity]]) -> Sketch {
         id: SketchId::mint(format!("synthetic:test:id#{id}")).unwrap(),
         name: None,
         configuration: None,
-        visible: None,
         placement: SketchPlacement::try_resolved(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
@@ -436,11 +436,11 @@ pub(crate) fn solid(
     lines: &[([f64; 3], [f64; 3])],
     circles: &[([f64; 3], [f64; 3], f64)],
 ) -> SolidEdges {
-    use cadmpeg_ir::features::geometry::FinitePoint3;
     use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve};
     use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::ids::{CurveId, EdgeId, PointId, VertexId};
     use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
+    use cadmpeg_ir::units::FinitePoint3;
 
     let (mut edges, mut vertices, mut points, mut curves) = (vec![], vec![], vec![], vec![]);
     let mut vertex = |name: String, position: [f64; 3]| {
@@ -455,7 +455,6 @@ pub(crate) fn solid(
             id: id.clone(),
             point,
             tolerance: None,
-            native_ref: None,
         });
         id
     };
@@ -494,14 +493,12 @@ pub(crate) fn solid(
             id: curve.clone(),
             geometry: CurveGeometry::Solved(geometry),
             source_object: None,
-            native_ref: None,
         });
         edges.push(Edge {
             id: EdgeId::mint(format!("test:solid:edge#{index}")).unwrap(),
             carrier: EdgeCarrier::unbounded(Some(curve)),
             ends,
             tolerance: None,
-            native_ref: None,
         });
     }
     SolidEdges::new(&edges, &vertices, &points, &curves)

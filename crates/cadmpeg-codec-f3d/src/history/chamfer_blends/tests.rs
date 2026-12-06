@@ -11,11 +11,11 @@ use crate::history_records::{
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::features::edge_treatments::{ChamferGroup, ChamferSpec};
-use cadmpeg_ir::features::selections::EdgeSelection;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureId, FeatureOperation};
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
+
+use crate::test_support::treatments::{ChamferGroup, ChamferSpec, Definition, EdgeSelection};
 
 const SCOPE_ID: &str = "f3d:Design/BulkStream.dat:scope#42";
 const GROUP_ID: &str = "f3d:Design/BulkStream.dat:group#43";
@@ -299,14 +299,10 @@ fn group() -> DesignConstructionOperandGroup {
     .unwrap()
 }
 
-fn chamfer(edges: EdgeSelection, spec: ChamferSpec) -> FeatureDefinition {
-    FeatureDefinition::Operation(FeatureOperation::Chamfer {
-        groups: cadmpeg_ir::features::selections::NonEmptyMembers::one(ChamferGroup {
-            edges,
-            spec,
-        }),
-        flip_direction: false,
-    })
+fn chamfer(edges: EdgeSelection, spec: ChamferSpec) -> Definition {
+    Definition::Chamfer {
+        groups: vec![ChamferGroup { edges, spec }],
+    }
 }
 
 fn bound(
@@ -315,15 +311,16 @@ fn bound(
     output: &AsmHistoricalTopology,
 ) -> (GroupBinding, EdgeSelection) {
     let mut definition = chamfer(edges, spec);
+    let feature = FeatureId::mint("f3d:test:feature#42").expect("identity grammar");
+    let groups = [group()];
+    let mut sets = crate::test_support::treatments::sets(&definition, &feature, &scope(), &groups);
     let binding = bind_chamfer_groups(
-        &mut definition,
-        &FeatureId::mint("f3d:test:feature#42").expect("identity grammar"),
-        &scope(),
-        &[group()],
+        &mut sets,
         1,
         (&transition(&[20], &[17, 18, 19]), &input(), output),
     );
-    let FeatureDefinition::Operation(FeatureOperation::Chamfer { groups, .. }) = definition else {
+    crate::test_support::treatments::write(&mut definition, &feature, sets);
+    let Definition::Chamfer { groups } = definition else {
         panic!("expected a chamfer");
     };
     (binding, groups[0].edges.clone())

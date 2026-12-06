@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::annotations::{AnnotationBuilder, AnnotationKey, AnnotationTarget, StreamHandle};
-use crate::design::ids::{EvaluationId, ProcessStateId};
+use crate::design::ids::EvaluationId;
 use crate::ids::FaceId;
 use crate::provenance::Exactness;
 
 const EVALUATION: &str = "test:design:evaluation#1";
-const STATE: &str = "test:process:state#1";
 const FACE: &str = "test:brep:face#2";
 
 fn evaluation() -> EvaluationId {
@@ -28,14 +27,6 @@ fn a_key_with_a_space_names_a_record_of_a_delta() {
         }
     );
     assert_eq!(key.owner(), EVALUATION);
-    let state = AnnotationKey::in_delta(&ProcessStateId::mint(STATE).unwrap(), &face());
-    assert_eq!(
-        state.target(),
-        AnnotationTarget::Delta {
-            qualifier: STATE,
-            record: FACE
-        }
-    );
     assert_eq!(read(FACE).target(), AnnotationTarget::Entity(FACE));
 }
 
@@ -68,7 +59,7 @@ fn a_delta_key_is_annotated_retained_by_its_qualifier_and_remapped_per_id() {
     builder.exactness(FACE, Exactness::Inferred);
     builder.retain_exactness(|owner| owner == EVALUATION);
     let mut annotations = builder.build();
-    assert_eq!(annotations.provenance[key.as_str()].offset, 7);
+    assert_eq!(annotations.provenance[key.as_str()].offset, Some(7));
     assert_eq!(
         annotations.exactness()[key.as_str()].fields()["tolerance"],
         Exactness::Derived
@@ -85,7 +76,7 @@ fn a_delta_key_is_annotated_retained_by_its_qualifier_and_remapped_per_id() {
         .unwrap();
     assert_eq!(calls, [FACE, EVALUATION]);
     let mapped = "test:design:evaluation#1-mapped test:brep:face#2-mapped";
-    assert_eq!(annotations.provenance[mapped].offset, 7);
+    assert_eq!(annotations.provenance[mapped].offset, Some(7));
     assert!(annotations.exactness().contains_key(mapped));
 
     annotations.retain_entities(|owner| owner != "test:design:evaluation#1-mapped");

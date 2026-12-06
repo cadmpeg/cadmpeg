@@ -32,6 +32,7 @@ fn design_scope() -> DesignScope {
         occurrences: BTreeMap::new(),
         current: Vec::new(),
         unproduced: BTreeSet::new(),
+        unstated: None,
     }
 }
 
@@ -88,6 +89,7 @@ fn a_setup_references_the_model_through_its_scope() {
         },
         work_offsets: Vec::new(),
         machine: None,
+        unstated: None,
         native_ref: None,
     });
     ir.set_scope(ContentScope::container().with(ArenaClass::Process, true));
@@ -123,7 +125,6 @@ fn a_process_expression_references_the_design_through_a_design_parameter() {
             parse("$0 / 2", &[depth], &[]).unwrap(),
         ))),
         value: None,
-        native_ref: None,
     });
     ir.set_scope(ContentScope::geometry().with(ArenaClass::Process, true));
     assert_eq!(
@@ -153,7 +154,6 @@ fn an_arena_of_an_excluded_class_is_reported_once() {
         }
         .into(),
         values: BTreeMap::new(),
-        native_ref: None,
     });
     ir.set_scope(ContentScope::container());
     assert_eq!(

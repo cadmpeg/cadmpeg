@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+use crate::design::{ParameterValue, PmDcUnitDimension, ReadParameter};
 use crate::feature::sheet_metal::style;
 use crate::record_identity::{Located, RecordTypeId};
 use crate::test_support::root_part_ir;
@@ -90,7 +91,7 @@ fn sheet_metal_style_states_literal_thickness_radius_and_k() {
     assert_eq!(
         rule.bend.radius,
         Some(Dimension::Literal(
-            PositiveLength::new(1.25).expect("radius")
+            NonNegativeLength::new(1.25).expect("radius")
         ))
     );
     assert_eq!(
@@ -101,7 +102,10 @@ fn sheet_metal_style_states_literal_thickness_radius_and_k() {
     );
     assert_eq!(rule.bend.radius_side, None);
     assert_eq!(rule.name, None);
-    assert_eq!(rule.native_ref, Some(style.id()));
+    assert_eq!(
+        rule.native_ref,
+        cadmpeg_ir::native::native_record_id(style.id())
+    );
 }
 
 #[test]
@@ -201,13 +205,12 @@ fn projected_document(
 ) -> (Vec<SheetMetalRule>, Vec<LossNote>) {
     use crate::design::{PmDcParameter, PmDcParameterPayload};
     use crate::pmdc::PmDcContentHeader;
-    use cadmpeg_ir::features::parameters::DesignParameter;
-    use cadmpeg_ir::features::selections::DistinctMembers;
-    use cadmpeg_ir::features::ParameterId;
+    use cadmpeg_ir::design::ids::ParameterId;
 
     let mut ir = root_part_ir();
     let null = PmDcReference::from_packed(0);
     let mut parameters: Vec<PmDcParameter> = Vec::new();
+    let mut reads = Vec::new();
     if let Some(value) = style_factor {
         let value = FiniteReal::new(value).expect("K");
         let raw: PmDcParameter = Located::new(
@@ -236,19 +239,18 @@ fn projected_document(
             IdentityKey::try_new("fixture").expect("token"),
             70,
         );
-        ir.model.parameters.push(DesignParameter {
-            product_definition: None,
+        reads.push(ReadParameter {
             id: ParameterId::mint("inventor:design:parameter#kfactor").expect("id"),
             owner: None,
-            ordinal: 0,
+            source_ordinal: 0,
+            closure_ordinal: 0,
             name: STYLE_FACTOR_NAME.into(),
             expression: "0.44".into(),
-            display: None,
-            value: Some(ParameterValue::Real(value)),
-            dependencies: DistinctMembers::default(),
-            properties: BTreeMap::default(),
-            pmi: None,
-            native_ref: Some(raw.id()),
+            dependencies: Vec::new(),
+            dimension: PmDcUnitDimension::Dimensionless,
+            number: Some(value),
+            symbol: None,
+            native_ref: raw.id(),
         });
         parameters.push(raw);
     }
@@ -260,7 +262,7 @@ fn projected_document(
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
     let mut losses = Vec::new();
-    project(&ctx, &mut ir, &inventory, &parameters, &mut losses).expect("project");
+    project(&ctx, &mut ir, &inventory, &parameters, &reads, &mut losses).expect("project");
     (ir.design.sheet_metal_rules, losses)
 }
 
@@ -368,9 +370,7 @@ fn sheet_metal_no_unfold_rule_with_unresolved_style_k_parameter_is_a_conflict() 
 fn sheet_metal_projection_joins_parameter_literals_and_retains_unread_fields() {
     use crate::design::{PmDcParameter, PmDcParameterPayload};
     use crate::pmdc::PmDcContentHeader;
-    use cadmpeg_ir::features::parameters::DesignParameter;
-    use cadmpeg_ir::features::selections::DistinctMembers;
-    use cadmpeg_ir::features::ParameterId;
+    use cadmpeg_ir::design::ids::ParameterId;
 
     let mut ir = root_part_ir();
     let null = PmDcReference::from_packed(0);
@@ -400,20 +400,19 @@ fn sheet_metal_projection_joins_parameter_literals_and_retains_unread_fields() {
         IdentityKey::try_new("fixture").expect("token"),
         0,
     );
-    ir.model.parameters.push(DesignParameter {
-        product_definition: None,
+    let parameter_read = ReadParameter {
         id: ParameterId::mint("inventor:design:parameter#thickness").expect("id"),
         owner: None,
-        ordinal: 0,
+        source_ordinal: 0,
+        closure_ordinal: 0,
         name: "Thickness".into(),
         expression: "width / 2".into(),
-        display: None,
-        value: Some(ParameterValue::Length(Length::new(0.75).expect("length"))),
-        dependencies: DistinctMembers::default(),
-        properties: BTreeMap::default(),
-        pmi: None,
-        native_ref: Some(raw.id()),
-    });
+        dependencies: Vec::new(),
+        dimension: PmDcUnitDimension::Length,
+        number: Some(FiniteReal::new(0.75).expect("length")),
+        symbol: None,
+        native_ref: raw.id(),
+    };
     let mut inventory = FeatureInventory::default();
     inventory.sheet_metal_styles.extend([style(30), style(20)]);
     let arena = DecodeArena::new();
@@ -425,6 +424,7 @@ fn sheet_metal_projection_joins_parameter_literals_and_retains_unread_fields() {
         &mut ir,
         &inventory,
         std::slice::from_ref(&raw),
+        &[parameter_read],
         &mut losses,
     )
     .expect("project");
@@ -449,22 +449,23 @@ fn sheet_metal_binds_projected_length_parameters() {
     use cadmpeg_ir::design::units::{Quantity, ValueKind};
 
     let mut ir = root_part_ir();
-    let (raw, legacy) = crate::feature::fillet::tests::parameter(
+    let (raw, parameter_read) = crate::feature::fillet::tests::parameter(
         0,
         ParameterValue::Length(Length::new(0.75).expect("length")),
     );
-    let id = legacy.id.clone();
+    let id = parameter_read.id.clone();
     ir.design.parameters.push(DesignParameter {
         id: id.clone(),
         scope: ir.model.product_definitions[0].id.clone(),
         owner: None,
         position: None,
         name: cadmpeg_core::text::NonBlankString::new("Thickness"),
-        kind: ValueKind::Quantity(Quantity::LENGTH),
+        kind: Some(ValueKind::Quantity(Quantity::LENGTH)),
         unit: None,
         definition: ParameterDefinition::Expression(Expression::Source {
             dialect: ExpressionDialect::Inventor,
             tokens: Vec::new(),
+            unplaced: Vec::new(),
         }),
         value: None,
         display: None,
@@ -473,9 +474,8 @@ fn sheet_metal_binds_projected_length_parameters() {
         comment: None,
         native_options: BTreeMap::default(),
         source_settings: BTreeMap::default(),
-        native_ref: Some(raw.id()),
+        native_ref: cadmpeg_ir::native::native_record_id(raw.id()),
     });
-    ir.model.parameters.push(legacy);
     let mut inventory = FeatureInventory::default();
     let mut style = style(20);
     style.identity.segment_token = raw.identity.segment_token.clone();
@@ -488,7 +488,15 @@ fn sheet_metal_binds_projected_length_parameters() {
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
     let mut losses = Vec::new();
-    project(&ctx, &mut ir, &inventory, &[raw], &mut losses).expect("projection");
+    project(
+        &ctx,
+        &mut ir,
+        &inventory,
+        &[raw],
+        &[parameter_read],
+        &mut losses,
+    )
+    .expect("projection");
     assert_eq!(
         ir.design.sheet_metal_rules[0].thickness,
         Some(Dimension::Parameter(id.clone()))
@@ -523,13 +531,14 @@ fn relief_keeps_enumeration_pair_and_positive_dimensions() {
         },
     ));
     let mut parameters = Vec::new();
+    let mut reads = Vec::new();
     for (index, value) in [(0, 0.25), (1, -0.5)] {
-        let (raw, legacy) = crate::feature::fillet::tests::parameter(
+        let (raw, parameter_read) = crate::feature::fillet::tests::parameter(
             index,
             ParameterValue::Length(Length::new(value).expect("length")),
         );
         parameters.push(raw);
-        ir.model.parameters.push(legacy);
+        reads.push(parameter_read);
     }
     let token = parameters[0].identity.segment_token.clone();
     inventory.sheet_metal_styles[0].identity.segment_token = token.clone();
@@ -537,7 +546,15 @@ fn relief_keeps_enumeration_pair_and_positive_dimensions() {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-    project(&ctx, &mut ir, &inventory, &parameters, &mut Vec::new()).expect("projection");
+    project(
+        &ctx,
+        &mut ir,
+        &inventory,
+        &parameters,
+        &reads,
+        &mut Vec::new(),
+    )
+    .expect("projection");
     let relief = ir.design.sheet_metal_rules[0]
         .bend
         .relief
@@ -559,99 +576,30 @@ fn relief_keeps_enumeration_pair_and_positive_dimensions() {
 }
 
 #[test]
-fn native_validation_rejects_a_changed_relief_form() {
-    use crate::feature::{sheet_metal::SheetMetalProperty, PmDcFeaturePropertyKind};
-    use crate::test_support::sheet_metal::property;
-    let mut ir = root_part_ir();
-    let mut inventory = FeatureInventory::default();
-    let mut style = style(20);
-    style.edit(|payload| payload.bend_relief_form = PmDcReference::from_packed(80));
-    inventory.sheet_metal_styles.push(style);
-    inventory.properties.push(property(
-        80,
-        &PmDcFeaturePropertyKind::SheetMetal {
-            definition: SheetMetalProperty::Enumeration {
-                type_value: 501,
-                value: 7,
-            },
-        },
-    ));
-    let sketches = crate::sketch::SketchInventory {
-        sketches: Vec::new(),
-        entities: Vec::new(),
-        transforms: Vec::new(),
-        directions: Vec::new(),
-        constraints: Vec::new(),
-        text_members: Vec::new(),
-        issues: Vec::new(),
-    };
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-    crate::design_v11::project(
-        &ctx,
-        &mut ir,
-        &inventory,
-        &sketches,
-        crate::design_v11::ParameterRecords::default(),
-        &mut Vec::new(),
-    )
-    .expect("projection");
-    let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("inventor"));
-    namespace
-        .set_arena(
-            &ctx,
-            "pm_dc_sheet_metal_styles",
-            &inventory.sheet_metal_styles,
-        )
-        .expect("native styles");
-    namespace
-        .set_arena(&ctx, "pm_dc_feature_properties", &inventory.properties)
-        .expect("native properties");
-    assert!(crate::design_v11::tests::validate_from_native(&ctx, &ir)
-        .expect("validation")
-        .is_empty());
-    ir.design.sheet_metal_rules[0]
-        .bend
-        .relief
-        .as_mut()
-        .expect("relief")
-        .shape = Some(ReliefShape::Native(cadmpeg_core::nonblank_literal!(
-        "changed"
-    )));
-    assert_eq!(
-        crate::design_v11::tests::validate_from_native(&ctx, &ir)
-            .expect("validation")
-            .len(),
-        1
-    );
-}
-
-#[test]
 fn style_factor_fallback_binds_the_decoded_unitless_parameter() {
     use cadmpeg_ir::design::expr::{Expression, ExpressionDialect};
     use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
     use cadmpeg_ir::design::units::{Quantity, ValueKind};
     let mut ir = root_part_ir();
-    let (mut raw, mut legacy) = crate::feature::fillet::tests::parameter(
+    let (mut raw, mut parameter_read) = crate::feature::fillet::tests::parameter(
         0,
         ParameterValue::Real(FiniteReal::new(0.42).expect("factor")),
     );
     raw.edit(|payload| payload.name = STYLE_FACTOR_NAME.into());
-    legacy.name = STYLE_FACTOR_NAME.into();
-    let id = legacy.id.clone();
-    ir.model.parameters.push(legacy);
+    parameter_read.name = STYLE_FACTOR_NAME.into();
+    let id = parameter_read.id.clone();
     ir.design.parameters.push(DesignParameter {
         id: id.clone(),
         scope: ir.model.product_definitions[0].id.clone(),
         owner: None,
         position: None,
         name: cadmpeg_core::text::NonBlankString::new("KFactor"),
-        kind: ValueKind::Quantity(Quantity::REAL),
+        kind: Some(ValueKind::Quantity(Quantity::REAL)),
         unit: None,
         definition: ParameterDefinition::Expression(Expression::Source {
             dialect: ExpressionDialect::Inventor,
             tokens: Vec::new(),
+            unplaced: Vec::new(),
         }),
         value: Some(cadmpeg_ir::design::parameter::ParameterValue::Number(
             FiniteReal::new(0.42).expect("factor"),
@@ -662,7 +610,7 @@ fn style_factor_fallback_binds_the_decoded_unitless_parameter() {
         comment: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
-        native_ref: Some(raw.id()),
+        native_ref: cadmpeg_ir::native::native_record_id(raw.id()),
     });
     let mut inventory = FeatureInventory::default();
     let mut style = style(20);
@@ -672,7 +620,15 @@ fn style_factor_fallback_binds_the_decoded_unitless_parameter() {
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
     let mut losses = Vec::new();
-    project(&ctx, &mut ir, &inventory, &[raw], &mut losses).expect("projection");
+    project(
+        &ctx,
+        &mut ir,
+        &inventory,
+        &[raw],
+        &[parameter_read],
+        &mut losses,
+    )
+    .expect("projection");
     assert_eq!(
         ir.design.sheet_metal_rules[0].allowance,
         Some(BendAllowance::KFactor(Dimension::Parameter(id)))
@@ -725,6 +681,7 @@ fn equal_style_relief_forms_admit_both_boolean_values() {
     }));
     let mut source = root_part_ir();
     source.design.features.push(Feature {
+        unstated: None,
         id: crate::feature::history_feature_id(&fixture.plate.identity).expect("id"),
         name: None,
         suppressed: None,
@@ -737,7 +694,7 @@ fn equal_style_relief_forms_admit_both_boolean_values() {
         placement: None,
         component: None,
         driven_by: None,
-        native_ref: Some(fixture.plate.id()),
+        native_ref: cadmpeg_ir::native::native_record_id(fixture.plate.id()),
     });
     for control in [false, true] {
         let index = inventory
@@ -752,7 +709,7 @@ fn equal_style_relief_forms_admit_both_boolean_values() {
             *value = control;
         });
         let mut ir = source.clone();
-        let losses = feature_reliefs(&mut ir, &inventory, &[]);
+        let losses = feature_reliefs(&mut ir, &inventory, &[], &[]);
         let FeatureOperation::SheetMetal(operation) = &ir.design.features[0].definition.operation
         else {
             panic!("sheet metal")
@@ -784,7 +741,7 @@ fn equal_style_relief_forms_admit_both_boolean_values() {
             },
         }
     });
-    feature_reliefs(&mut source, &inventory, &[]);
+    feature_reliefs(&mut source, &inventory, &[], &[]);
     let FeatureOperation::SheetMetal(operation) = &source.design.features[0].definition.operation
     else {
         panic!("sheet metal")

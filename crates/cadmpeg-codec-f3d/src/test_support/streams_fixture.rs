@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Synthetic Design and ACT MetaStream/BulkStream payloads.
-#![allow(clippy::unwrap_used)]
 
 use cadmpeg_core::decode::u64_from_index;
 
@@ -144,7 +143,7 @@ pub(super) fn generated_design_form_metastream(records: &[(u64, u64)]) -> Vec<u8
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum GeneratedDesignMetastreamVariant {
+pub(crate) enum GeneratedDesignMetastreamVariant {
     Base,
     SketchDimension,
     BaseFeature,
@@ -165,7 +164,7 @@ fn generated_design_metastream_with_sketch_types(
 
 type Text = &'static str;
 
-pub(super) fn generated_design_types(
+pub(crate) fn generated_design_types(
     variant: GeneratedDesignMetastreamVariant,
 ) -> Vec<(Text, Text, u32, Text, &'static [u64])> {
     let include_sketch_types = matches!(variant, GeneratedDesignMetastreamVariant::SketchDimension);

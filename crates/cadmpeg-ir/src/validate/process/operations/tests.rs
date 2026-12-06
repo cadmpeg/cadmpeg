@@ -5,14 +5,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::design::configuration::ParameterOverride;
 use crate::design::construction::Construction;
 use crate::design::dimension::{Dimension, ParamRef};
+use crate::design::ids::ParameterId;
 use crate::design::ops::sketch::BoundedCurve;
 use crate::design::parameter::ParameterValue;
 use crate::design::refs::ConfigurationRef;
 use crate::design::scope::OccurrenceDesign;
 use crate::design::selection::{Members, Picks};
 use crate::document::CadIr;
-use crate::features::geometry::FinitePoint3;
-use crate::features::ParameterId;
 use crate::geometry::analytic::{CircleCurve, LineCurve};
 use crate::geometry::InlineCurve;
 use crate::ids::OccurrenceId;
@@ -35,8 +34,9 @@ use crate::process::technology::{JetCut, StepRule, TabPlacement, TabShape, Tabs}
 use crate::process::toolpath::{Motion, ToolpathContent};
 use crate::process::{Choice, ProcessDimension};
 use crate::scalar::{Angle, FiniteReal, Length};
-use crate::topology::IncreasingParameterInterval;
+use crate::topology::{IncreasingParameterInterval, Unstated};
 use crate::transform::Transform;
+use crate::units::FinitePoint3;
 use crate::validate::design::fixture as design;
 use crate::validate::process::fixture::process_findings;
 use crate::validate::process::fixture::{
@@ -208,7 +208,7 @@ fn lead_on(turn: LineTurn, arc: ProcessDimension<Length>) -> Lead {
 
 fn angle_turn(degrees: f64, from: Option<LeadAngleFrom>) -> LineTurn {
     LineTurn::Angle {
-        angle: lit(Angle::new(degrees.to_radians()).unwrap()),
+        angle: Some(lit(Angle::new(degrees.to_radians()).unwrap())),
         from: from.map(constant),
         along: None,
     }
@@ -488,8 +488,8 @@ fn technology_literals_and_rules() {
     technology.roughing_pass_count = Some(lit(0));
     technology.closed_pass_overlap = Some(lit(length(-1.0)));
     technology.tabs = Some(Tabs {
-        height: lit(length(0.0)),
-        width: lit(length(2.0)),
+        height: Some(lit(length(0.0))),
+        width: Some(lit(length(2.0))),
         shape: constant(TabShape::Rectangular),
         placement: TabPlacement::AtPoints(Vec::new()),
     });
@@ -507,6 +507,31 @@ fn technology_literals_and_rules() {
     ir.process.presets[0].technology = crate::validate::process::fixture::empty_technology();
     ir.process.presets[0].technology.stepover_rule = Some(constant(StepRule::ConstantEngagement));
     assert_no_process_finding(&ir);
+}
+
+#[test]
+fn a_jet_cut_states_no_tool_only_where_the_tool_is_not_read() {
+    let no_jet = "`jet_cut` is stated where the technology's tool is no jet cutter";
+    let mut on_preset = document();
+    on_preset.process.presets[0].tool = None;
+    on_preset.process.presets[0].technology.jet_cut = Some(constant(JetCut::Through));
+    assert_error(&on_preset, no_jet);
+    on_preset.process.presets[0].unstated = Some(Unstated::Members);
+    assert_no_process_finding(&on_preset);
+
+    let mut through_preset = document();
+    through_preset.process.presets[0].tool = None;
+    through_preset.process.operations[2].technology.jet_cut = Some(constant(JetCut::Through));
+    assert_error(&through_preset, no_jet);
+    through_preset.process.presets[0].unstated = Some(Unstated::Members);
+    assert_no_process_finding(&through_preset);
+
+    let mut on_operation = document();
+    on_operation.process.operations[2].tooling = None;
+    on_operation.process.operations[2].technology.jet_cut = Some(constant(JetCut::Through));
+    assert_error(&on_operation, no_jet);
+    on_operation.process.operations[2].unstated = Some(Unstated::Members);
+    assert_no_process_finding(&on_operation);
 }
 
 fn cycle(kind: CycleKind) -> Cycle {
@@ -562,7 +587,8 @@ fn motion_cycles() {
 fn profile(carrier: InlineCurve, range: Option<[f64; 2]>) -> ProcessGeometry {
     ProcessGeometry {
         role: GeometryRole::Machine,
-        source: GeometrySource::Profile {
+        source: GeometrySource::Profile(crate::process::operation::ProfileGeometry {
+            workpiece: None,
             plane: Construction {
                 inputs: Vec::new(),
                 after: Vec::new(),
@@ -578,7 +604,7 @@ fn profile(carrier: InlineCurve, range: Option<[f64; 2]>) -> ProcessGeometry {
                 }),
                 source: None,
             }],
-        },
+        }),
         slot: None,
         combine: None,
     }
@@ -691,4 +717,65 @@ fn a_tool_axis_control_picks_entities_of_its_kind() {
         surfaces: picking(NameKind::Face)
     })
     .is_empty());
+}
+
+#[test]
+fn tool_dimensions_and_insert_designation_are_checked() {
+    use crate::process::tool::{ToolClass, TurningInsert};
+    use crate::validate::process::fixture::tool;
+
+    let mut ir = document();
+    let mut cutting = tool("turn", ToolClass::TurningGeneral);
+    cutting.cutter.diameter = Some(lit(length(0.0)));
+    cutting.cutter.corner_radius = Some(lit(length(-1.0)));
+    cutting.insert = Some(TurningInsert {
+        shape: Some('1'),
+        relief: Some('Z'),
+        tolerance: Some('b'),
+        cross_section: Some('2'),
+        inscribed_diameter: Some(lit(length(-1.0))),
+        thickness: None,
+        corner_radius: Some(lit(length(0.0))),
+        width: None,
+        tip_angle: None,
+        thread_pitch: None,
+        relief_angle: None,
+    });
+    ir.process.tools.push(cutting);
+    let findings = process_findings(&ir);
+    for message in [
+        "tool's cutter.diameter is outside its allowed range",
+        "tool's cutter.corner_radius is outside its allowed range",
+        "insert's shape is not an ISO 1832 letter",
+        "insert's relief is not an ISO 1832 letter",
+        "insert's tolerance is not an ISO 1832 letter",
+        "insert's cross_section is not an ISO 1832 letter",
+        "tool's insert.inscribed_diameter is outside its allowed range",
+        "tool states corner_radius in both its cutter and insert",
+    ] {
+        assert!(
+            findings
+                .iter()
+                .any(|finding| finding.message.contains(message)),
+            "{message}: {findings:?}"
+        );
+    }
+
+    let tool = ir.process.tools.last_mut().unwrap();
+    tool.cutter.diameter = Some(lit(length(1.0)));
+    tool.cutter.corner_radius = None;
+    let insert = tool.insert.as_mut().unwrap();
+    insert.shape = Some('C');
+    insert.relief = Some('N');
+    insert.tolerance = Some('M');
+    insert.cross_section = Some('G');
+    insert.inscribed_diameter = Some(lit(length(1.0)));
+    let findings = process_findings(&ir);
+    assert!(
+        !findings
+            .iter()
+            .any(|finding| finding.message.contains("insert's")
+                || finding.message.contains("tool's cutter.diameter")),
+        "{findings:?}"
+    );
 }

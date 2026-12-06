@@ -553,7 +553,8 @@ pub(crate) struct DesignCombineBodySelection {
     pub(crate) body_node: Option<DesignCombineBodyNode>,
 }
 
-/// Browser node of one body selected by an operand-list `Combine`.
+/// Browser node of one body selected by an operand-list `Combine` or a join
+/// `Extrude`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct DesignCombineBodyNode {
     /// Browser-node record index.
@@ -587,7 +588,7 @@ pub(crate) struct DesignCombineOperation {
     /// Serialized scope-prologue form.
     pub(crate) form: DesignCombineForm,
     /// Join, cut, or intersect operation.
-    pub(crate) operation: cadmpeg_ir::features::operation_settings::BooleanKind,
+    pub(crate) operation: BooleanKind,
     /// Byte offset of the operation u32.
     pub(crate) operation_offset: u64,
     /// Whether the source operation retains its tool bodies.
@@ -644,7 +645,7 @@ impl Serialize for DesignCombineToolsRef<'_> {
 #[derive(Serialize)]
 struct DesignCombineOperationRef<'a> {
     form: DesignCombineForm,
-    operation: cadmpeg_ir::features::operation_settings::BooleanKind,
+    operation: BooleanKind,
     operation_offset: u64,
     keep_tools: bool,
     keep_tools_offset: u64,
@@ -701,7 +702,7 @@ struct DesignCombineOperationWire {
     form: DesignCombineForm,
     /// Join, cut, or intersect operation.
     #[serde(deserialize_with = "deserialize_combine_operation_kind")]
-    operation: cadmpeg_ir::features::operation_settings::BooleanKind,
+    operation: BooleanKind,
     /// Byte offset of the operation u32.
     operation_offset: u64,
     /// Whether the source operation retains its tool bodies.
@@ -722,8 +723,8 @@ struct DesignCombineOperationWire {
 
 fn deserialize_combine_operation_kind<'de, D: Deserializer<'de>>(
     deserializer: D,
-) -> Result<cadmpeg_ir::features::operation_settings::BooleanKind, D::Error> {
-    cadmpeg_ir::features::operation_settings::BooleanKind::deserialize(deserializer)
+) -> Result<BooleanKind, D::Error> {
+    BooleanKind::deserialize(deserializer)
         .map_err(|error| serde::de::Error::custom(format!("operation: {error}")))
 }
 
@@ -783,6 +784,18 @@ impl From<DesignCombineOperation> for DesignCombineOperationWire {
         }
     }
 }
+
+/// Boolean operation that consumes at least one existing target body.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeName)]
+#[serde(rename_all = "snake_case")]
+#[serde(deny_unknown_fields)]
+pub(crate) enum BooleanKind {
+    Join,
+    Cut,
+    Intersect,
+}
+
+rewrite_native_scalar!(BooleanKind);
 
 #[cfg(test)]
 mod tests {

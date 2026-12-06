@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Dimensions that only the decoder's readings of other records state, and
 //! what a CADIR write of them keeps.
-#![allow(clippy::unwrap_used)]
 
 use super::*;
 
@@ -18,7 +17,7 @@ fn sketch_with_pmi_dimension() -> CadIr {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -36,18 +35,17 @@ fn sketch_with_pmi_dimension() -> CadIr {
 #[test]
 fn a_dimension_only_a_pmi_record_states_is_a_parameter_of_its_feature() {
     let ir = sketch_with_pmi_dimension();
-    let legacy = ir
-        .model
-        .parameters
-        .iter()
-        .find(|parameter| parameter.name == "D1")
-        .unwrap();
     let parameter = ir
         .design
         .parameters
         .iter()
-        .find(|parameter| parameter.id == legacy.id)
-        .expect("the design restates the dimension under the decoder's id");
+        .find(|parameter| {
+            parameter
+                .name
+                .as_ref()
+                .is_some_and(|name| name.as_str() == "D1")
+        })
+        .expect("the design states the dimension");
     assert_eq!(
         parameter.owner,
         Some(ParameterOwner::Feature(
@@ -61,7 +59,7 @@ fn a_dimension_only_a_pmi_record_states_is_a_parameter_of_its_feature() {
             .map(cadmpeg_core::text::NonBlankString::as_str),
         Some("D1")
     );
-    assert_eq!(parameter.kind, ValueKind::Quantity(Quantity::LENGTH));
+    assert_eq!(parameter.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
     let Some(ParameterValue::Number(value)) = &parameter.value else {
         panic!("a length value: {parameter:#?}");
     };
@@ -85,7 +83,7 @@ fn a_dimension_only_a_pmi_record_states_is_a_parameter_of_its_feature() {
         read.design
             .parameters
             .iter()
-            .find(|written| written.id == legacy.id),
+            .find(|written| written.id == parameter.id),
         Some(parameter)
     );
 }
@@ -97,7 +95,7 @@ fn a_dimension_only_a_lane_scalar_states_keeps_its_native_reference() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Fillet Name="Round1" Type="Fillet"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -111,20 +109,32 @@ fn a_dimension_only_a_lane_scalar_states_keeps_its_native_reference() {
         ),
     ));
     let ir = decode(&source);
-    let legacy = ir
-        .model
-        .parameters
-        .iter()
-        .find(|parameter| parameter.name == "D1")
-        .unwrap();
-    assert!(legacy.native_ref.is_some(), "{legacy:#?}");
     let parameter = ir
         .design
         .parameters
         .iter()
-        .find(|parameter| parameter.id == legacy.id)
-        .expect("the design restates the dimension under the decoder's id");
-    assert_eq!(parameter.native_ref, legacy.native_ref);
+        .find(|parameter| {
+            parameter
+                .name
+                .as_ref()
+                .is_some_and(|name| name.as_str() == "D1")
+        })
+        .expect("the design states the dimension");
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    assert!(native
+        .feature_input_lanes
+        .iter()
+        .flat_map(|lane| &lane.scalars)
+        .any(|scalar| parameter
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
+            == Some(scalar.id.as_str())));
 }
 
 /// The decoder's reading of the history may hold a feature the history does

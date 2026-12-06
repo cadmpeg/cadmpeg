@@ -1,7 +1,7 @@
 //! Tests for the `compact_reference_planes` module.
 
 use super::{compact_reference_plane_source, principal_sketch_frame, CompactReferencePlaneIndex};
-use cadmpeg_ir::features::PrincipalPlane;
+use crate::classification::PrincipalPlane;
 use cadmpeg_ir::math::{Point3, Vector3};
 
 const EPS_PRINCIPAL_SKETCH_FRAME_ORTHONORMAL: f64 = 1.0e-12;

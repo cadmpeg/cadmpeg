@@ -67,6 +67,8 @@ fn code_strings_are_pinned() {
             "export.design-not-written",
             "export.physics-not-written",
             "export.group-face-not-written",
+            "export.occurrence-state-not-written",
+            "export.reference-not-written",
         ]
     );
 }

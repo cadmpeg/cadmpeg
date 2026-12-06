@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Decode tests of the body, region, and shell records whose faces are lost
 //! (CADIR §3.3, §5.6).
-#![allow(clippy::unwrap_used)]
 
 use std::io::Cursor;
 
@@ -24,7 +23,7 @@ fn decode(nodes: &Nodes) -> (CadIr, Vec<String>) {
     let result = SldprtCodec
         .decode(&mut Cursor::new(file), &DecodeOptions::default())
         .unwrap();
-    assert!(cadmpeg_ir::validate_neutral(result.ir(), Vec::new())
+    assert!(cadmpeg_ir::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .is_ok());
     let messages = result

@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 #![allow(clippy::default_trait_access)]
 
 use crate::decode::emit::decoded_tolerance;
@@ -16,7 +15,7 @@ use crate::test_support::test_streams::topology_partition_stream;
 use crate::framing::node_kind::NodeKind;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 
-fn analytic_points(stream: &[u8]) -> Vec<cadmpeg_ir::features::geometry::FinitePoint3> {
+fn analytic_points(stream: &[u8]) -> Vec<cadmpeg_ir::units::FinitePoint3> {
     super::points(stream)
 }
 
@@ -213,7 +212,7 @@ fn graph_owned_point_has_no_scanner_magnitude_limit() {
         graph
             .get(NodeKind::Point, 11)
             .and_then(crate::topology::Node::point_position)
-            .map(cadmpeg_ir::features::geometry::FinitePoint3::get),
+            .map(cadmpeg_ir::units::FinitePoint3::get),
         Some(cadmpeg_ir::math::Point3::new(
             1_001_000.0,
             f64::from_bits(1) * 1000.0,

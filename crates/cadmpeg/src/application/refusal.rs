@@ -9,10 +9,10 @@ use std::borrow::Cow;
 use std::fmt;
 use std::path::Path;
 
-use cadmpeg_core::decode::{DecodeDepth, ResourceDimension, ResourceFailure, ResourceLimit};
+use cadmpeg_core::decode::{DecodeDepth, ResourceFailure, ResourceLimit};
 use cadmpeg_core::dialect::DialectLayers;
 use cadmpeg_core::target::TargetRefusal;
-use cadmpeg_ir::codec::write::StrictWriteRejection;
+use cadmpeg_ir::codec::write::{StrictWriteRejection, WriterFailure};
 use cadmpeg_ir::codec::DecodeFailure;
 use cadmpeg_ir::report::strictness::code_name;
 use cadmpeg_ir::report::{
@@ -26,6 +26,11 @@ use serde::Serialize;
 pub(crate) enum ApplicationError {
     /// A modeled conversion policy or capability refusal.
     Refusal(Box<ConversionRefusal>),
+    /// A refusal after an input load completed.
+    RefusalWithLoad {
+        refusal: Box<ConversionRefusal>,
+        load: Box<super::document::OwnedLoadReports>,
+    },
     /// Filesystem, I/O, malformed implementation, or artifact failure.
     Operational(anyhow::Error),
 }
@@ -36,14 +41,36 @@ impl ApplicationError {
     pub(crate) fn refusal(&self) -> Option<&ConversionRefusal> {
         match self {
             Self::Refusal(refusal) => Some(refusal.as_ref()),
+            Self::RefusalWithLoad { refusal, .. } => Some(refusal.as_ref()),
             Self::Operational(_) => None,
+        }
+    }
+
+    pub(crate) fn with_load(self, document: &super::document::LoadedDocument) -> Self {
+        match self {
+            Self::Refusal(refusal) => Self::RefusalWithLoad {
+                refusal,
+                load: Box::new(document.load_reports().into()),
+            },
+            other => other,
+        }
+    }
+
+    pub(crate) fn load_reports(&self) -> Option<super::document::LoadReports<'_>> {
+        match self {
+            Self::RefusalWithLoad { load, .. } => Some(load.as_ref().as_ref()),
+            _ => None,
         }
     }
 
     /// Preserve resource evidence while assigning the stage that requested it.
     #[must_use]
     pub(crate) fn at_stage(mut self, stage: RefusalStage) -> Self {
-        if let Self::Refusal(ref mut refusal) = self {
+        if let Self::Refusal(ref mut refusal)
+        | Self::RefusalWithLoad {
+            ref mut refusal, ..
+        } = self
+        {
             if let ConversionRefusal::ResourceLimit { stage: current, .. } = refusal.as_mut() {
                 *current = stage;
             }
@@ -130,6 +157,7 @@ impl fmt::Display for ApplicationError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Refusal(refusal) => fmt::Display::fmt(refusal.as_ref(), f),
+            Self::RefusalWithLoad { refusal, .. } => fmt::Display::fmt(refusal.as_ref(), f),
             Self::Operational(error) if f.alternate() => write!(f, "{error:#}"),
             Self::Operational(error) => fmt::Display::fmt(error, f),
         }
@@ -220,6 +248,8 @@ pub(crate) enum RefusalCode {
     InsufficientDepth,
     /// The selected format has no encoder in this build.
     UnsupportedOutputFormat,
+    /// The writer failed while it planned the output.
+    EncodeFailed,
     /// Binary container would stream to stdout without `--binary-stdout`.
     BinaryStdoutRejected,
 }
@@ -236,7 +266,7 @@ impl RefusalCode {
             Self::UnsupportedTarget | Self::InsufficientDepth | Self::UnsupportedOutputFormat => {
                 (RefusalStage::Plan, 1)
             }
-            Self::BinaryStdoutRejected => (RefusalStage::Plan, 2),
+            Self::EncodeFailed | Self::BinaryStdoutRejected => (RefusalStage::Plan, 2),
         };
         RefusalDisposition { stage, exit_code }
     }
@@ -255,6 +285,7 @@ impl fmt::Display for RefusalCode {
             Self::UnsupportedTarget => "unsupported_target",
             Self::InsufficientDepth => "insufficient_depth",
             Self::UnsupportedOutputFormat => "unsupported_output_format",
+            Self::EncodeFailed => "encode_failed",
             Self::BinaryStdoutRejected => "binary_stdout_rejected",
         })
     }
@@ -334,7 +365,7 @@ pub(crate) enum ConversionRefusal {
     /// entry of its report.
     StrictReadRejected {
         /// The completed read report.
-        report: Vec<cadmpeg_ir::report::loss::LossNote>,
+        report: DecodeReport,
         /// The index of the entry that refused the read.
         entry: usize,
     },
@@ -372,6 +403,15 @@ pub(crate) enum ConversionRefusal {
     UnsupportedTarget {
         /// Typed request state and the encoder's structured catalog.
         refusal: Box<TargetRefusal>,
+        /// Decode report available for an optional `--report`.
+        decode_report: Option<DecodeReport>,
+        /// Validation report of a check that ran to its end.
+        validation: Option<ValidationReport>,
+    },
+    /// The writer failed while it planned the output.
+    EncodeFailed {
+        /// The writer's failure.
+        failure: WriterFailure,
         /// Decode report available for an optional `--report`.
         decode_report: Option<DecodeReport>,
         /// Validation report of a check that ran to its end.
@@ -451,13 +491,7 @@ struct ResourceReport {
 
 impl From<&ResourceLimit> for ResourceReport {
     fn from(limit: &ResourceLimit) -> Self {
-        let dimension = match limit.dimension {
-            ResourceDimension::InputBytes => "input_bytes",
-            ResourceDimension::DecompressedBytes => "decompressed_bytes",
-            ResourceDimension::RetainedBytes => "retained_bytes",
-            ResourceDimension::Entities => "entities",
-            ResourceDimension::RecursionDepth => "recursion_depth",
-        };
+        let dimension = limit.dimension.as_str();
         let reason = match limit.reason {
             ResourceFailure::BudgetExceeded => "budget_exceeded",
             ResourceFailure::AllocationFailed => "allocation_failed",
@@ -532,7 +566,7 @@ impl ConversionRefusal {
                 reports: RefusalReports::default(),
             },
             Self::StrictReadRejected { report, entry } => {
-                let loss = &report[*entry];
+                let loss = &report.losses[*entry];
                 RefusalEvidence {
                     code: RefusalCode::StrictDecodeRejected,
                     message: Cow::Owned(format!(
@@ -541,7 +575,11 @@ impl ConversionRefusal {
                         loss.message
                     )),
                     detail: None,
-                    reports: RefusalReports::default(),
+                    reports: RefusalReports {
+                        decode: Some(report),
+                        check: None,
+                        export: None,
+                    },
                 }
             }
             Self::StrictDecodeRejected { rejection } => {
@@ -626,6 +664,20 @@ impl ConversionRefusal {
                 code: RefusalCode::UnsupportedTarget,
                 message: Cow::Owned(refusal.to_string()),
                 detail: Some(RefusalDetail::Target(refusal)),
+                reports: RefusalReports {
+                    decode: decode_report.as_ref(),
+                    check: validation.as_ref(),
+                    export: None,
+                },
+            },
+            Self::EncodeFailed {
+                failure,
+                decode_report,
+                validation,
+            } => RefusalEvidence {
+                code: RefusalCode::EncodeFailed,
+                message: Cow::Owned(format!("encode failed: {failure}")),
+                detail: None,
                 reports: RefusalReports {
                     decode: decode_report.as_ref(),
                     check: validation.as_ref(),
@@ -761,7 +813,6 @@ mod tests {
             validation: Some(ValidationReport {
                 entity_counts: BTreeMap::new(),
                 findings: Vec::new(),
-                losses: Vec::new(),
             }),
         };
         assert_eq!(refusal.code(), RefusalCode::UnsupportedTarget);
@@ -921,7 +972,6 @@ mod tests {
             validation: ValidationReport {
                 entity_counts: BTreeMap::new(),
                 findings: Vec::new(),
-                losses: Vec::new(),
             },
         };
         assert_eq!(report_value(&refusal)["stage"], "check");
@@ -975,15 +1025,14 @@ mod tests {
                 (ResourceFailure::BudgetExceeded, "budget_exceeded"),
                 (ResourceFailure::AllocationFailed, "allocation_failed"),
             ] {
-                let limit = ResourceLimit {
-                    scope: cadmpeg_core::decode::LimitScope::for_dimension(dimension),
+                let limit = ResourceLimit::new(
                     dimension,
                     reason,
-                    limit: u64::MAX,
-                    used: u64::MAX - 1,
-                    additional: 2,
-                    operation: "synthetic resource request",
-                };
+                    u64::MAX,
+                    u64::MAX - 1,
+                    2,
+                    "synthetic resource request",
+                );
                 let error = classify(DecodeFailure::Codec(
                     cadmpeg_core::CodecError::ResourceLimit(limit),
                 ));

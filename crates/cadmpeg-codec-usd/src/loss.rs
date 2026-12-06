@@ -162,6 +162,11 @@ pub(crate) enum UsdLossCode {
     ExportPhysicsNotWritten,
     /// The face that a triangle group names was not written.
     ExportGroupFaceNotWritten,
+    /// A nested occurrence override was not written.
+    ExportOccurrenceStateNotWritten,
+    /// An occurrence of an external definition that states no path has no
+    /// reference.
+    ExportReferenceNotWritten,
 }
 }
 
@@ -409,6 +414,16 @@ impl UsdLossCode {
                 "export.group-face-not-written",
                 Info,
                 T::TopologyNotTransferred,
+            ),
+            Self::ExportOccurrenceStateNotWritten => (
+                "export.occurrence-state-not-written",
+                Warning,
+                T::AssemblyPlacementsNotTransferred,
+            ),
+            Self::ExportReferenceNotWritten => (
+                "export.reference-not-written",
+                Warning,
+                T::AssemblyComponentsExternal,
             ),
             Self::ExportDesignNotWritten => (
                 "export.design-not-written",

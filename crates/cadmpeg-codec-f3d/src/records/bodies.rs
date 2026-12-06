@@ -4,9 +4,9 @@
 use super::identity::NativeRecordId;
 use super::mesh::DesignMeshSceneBounds;
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::units::FinitePoint3;
 use serde::{Deserialize, Serialize};
 
 cadmpeg_core::named_optional_field!(deserialize_body, BodyId, "body");
@@ -387,8 +387,8 @@ pub(crate) struct DesignBodyBinding {
     /// memberships omit its entity and its browser node stores the hidden flag.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) history_only: bool,
-    /// The record indices of the `Combine` and Remove scopes that consume
-    /// the pair's history-only body, ascending.
+    /// The record indices of the `Combine`, Remove, and join `Extrude` scopes
+    /// that consume the pair's history-only body, ascending.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) consumers: Vec<u64>,
 }

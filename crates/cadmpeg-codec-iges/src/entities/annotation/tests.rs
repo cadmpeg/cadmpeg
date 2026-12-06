@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use crate::directory::{DirectoryEntry, SourceStatus};
 use cadmpeg_core::decode::{DecodePolicy, ResourceDimension};
@@ -386,7 +385,6 @@ fn decode_requires_new_general_note_character_count() {
         )
         .unwrap();
 
-    assert!(result.ir().model.semantic_annotations.is_empty());
     assert!(result
         .report()
         .losses
@@ -420,7 +418,6 @@ fn decode_rejects_zero_new_general_note_character_metrics() {
         )
         .unwrap();
 
-    assert!(result.ir().model.semantic_annotations.is_empty());
     assert!(result
         .report()
         .losses
@@ -437,7 +434,6 @@ fn decode_rejects_omitted_new_general_note_character_metrics() {
         )
         .unwrap();
 
-    assert!(result.ir().model.semantic_annotations.is_empty());
     assert!(result
         .report()
         .losses
@@ -454,7 +450,6 @@ fn decode_rejects_omitted_new_general_note_font_style() {
         )
         .unwrap();
 
-    assert!(result.ir().model.semantic_annotations.is_empty());
     assert!(result
         .report()
         .losses
@@ -492,7 +487,6 @@ fn decode_rejects_new_general_note_character_set_outside_table() {
                 &DecodeOptions::default(),
             )
             .unwrap();
-        assert!(result.ir().model.semantic_annotations.is_empty());
         assert!(
             result
                 .report()
@@ -538,7 +532,6 @@ fn decode_rejects_new_general_note_even_or_wrong_type_character_set_pointer() {
         let result = IgesCodec
             .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
             .unwrap();
-        assert!(result.ir().model.semantic_annotations.is_empty());
         assert!(result
             .report()
             .losses
@@ -563,7 +556,6 @@ fn decode_rejects_out_of_table_annotation_font_values() {
         .filter(|loss| loss.code == IgesLossCode::EntityNotProjected.kind())
         .collect::<Vec<_>>();
     assert_eq!(losses.len(), 2, "{:#?}", result.report().losses);
-    assert!(result.ir().model.semantic_annotations.is_empty());
 }
 
 #[test]
@@ -580,7 +572,6 @@ fn decode_rejects_out_of_table_sectioned_area_pattern() {
         .losses
         .iter()
         .any(|loss| loss.code == IgesLossCode::EntityNotProjected.kind()));
-    assert!(result.ir().model.semantic_annotations.is_empty());
 }
 
 #[test]
@@ -594,7 +585,6 @@ fn decode_rejects_negative_text_box_dimensions_at_cadir_boundary() {
 
     let annotations = &result.ir().native.namespace("iges").unwrap().arenas()["annotations"];
     assert_eq!(annotations.len(), 2);
-    assert!(result.ir().model.semantic_annotations.is_empty());
     assert!(
         result
             .report()
@@ -719,7 +709,6 @@ fn sectioned_area_curve_coplanarity_uses_model_space_geometry() {
                     .unwrap(),
                 )),
                 source_object: None,
-                native_ref: None,
             });
         }
         let pattern_plane = (Point3::new(0.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0));
@@ -892,7 +881,6 @@ fn sectioned_area_form1_allows_a_null_boundary_and_requires_an_island() {
                     .unwrap(),
                 )),
                 source_object: None,
-                native_ref: None,
             });
         }
         let entry = |sequence, entity_type| DirectoryEntry {

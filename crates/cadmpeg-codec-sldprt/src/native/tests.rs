@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native catalogue load and store tests.
-#![allow(clippy::unwrap_used)]
 
 use cadmpeg_core::serde_erase::json;
 use std::io::Cursor;
@@ -462,7 +461,7 @@ fn native_store_rejects_missing_sketch_marker_feature_owner() {
     let mut source = sldprt_with_nested_sketch_profile(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
     let decoded = SldprtCodec
@@ -492,7 +491,7 @@ fn native_store_rejects_edited_history_feature_class() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Feature Name="Round" Type="Fillet" id="41"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -523,7 +522,7 @@ fn native_store_rejects_missing_sketch_marker_local_link() {
     let mut source = sldprt_with_nested_sketch_profile(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
     let decoded = SldprtCodec
@@ -554,7 +553,7 @@ fn native_store_preserves_midpoint_with_two_point_markers() {
     let mut source = sldprt_with_nested_sketch_profile(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
     let decoded = SldprtCodec
@@ -641,7 +640,7 @@ fn native_store_rejects_relation_scalar_owner_disagreement() {
     let mut source = sldprt_with_nested_sketch_profile(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
     let decoded = SldprtCodec
@@ -670,7 +669,7 @@ fn relation_membership_rejects_duplicate_identity_before_native_store() {
     let mut source = sldprt_with_compact_relation_pair(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
     let decoded = SldprtCodec
@@ -699,7 +698,7 @@ fn native_load_rejects_nonadjacent_duplicate_relation_scalars() {
     let mut source = sldprt_with_compact_relation_pair(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
     let decoded = SldprtCodec
@@ -740,7 +739,7 @@ fn native_store_rejects_relation_instance_operand_disagreement() {
     let mut source = sldprt_with_compact_relation_pair(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
     let decoded = SldprtCodec
@@ -767,7 +766,7 @@ fn native_store_rejects_inconsistent_scalar_marker_target() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -800,7 +799,7 @@ fn native_store_accepts_duplicate_local_ids_for_scalar_ordinals() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -844,7 +843,7 @@ fn native_load_rejects_fabricated_payload_lane_rows_from_json() {
     let mut source = sldprt_with_compact_relation_pair(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
     let decoded = SldprtCodec
@@ -890,7 +889,7 @@ fn native_load_rejects_edited_object_name_identity_from_json() {
     let mut source = sldprt_with_compact_relation_pair(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
     let decoded = SldprtCodec
@@ -927,7 +926,7 @@ fn native_load_admits_the_unedited_namespace_and_refuses_every_object_name_edit(
     let mut source = sldprt_with_compact_relation_pair(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
     let decoded = SldprtCodec
@@ -1110,7 +1109,7 @@ fn document_with_named_scalars() -> Vec<u8> {
     let mut source = sldprt_with_compact_relation_pair(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
     source
@@ -1304,9 +1303,9 @@ fn circle_run_scalar(
         feature_ref: Some("sketch".into()),
         ordinal,
         offset: 100 + u64::from(ordinal),
-        object_id: 1,
+        object_id: Some(1),
         name: name.into(),
-        value: cadmpeg_ir::scalar::FiniteReal::new(1.0).unwrap(),
+        value: Some(cadmpeg_ir::scalar::FiniteReal::new(1.0).unwrap()),
         role,
         operands: entity_index
             .map(|entity_index| crate::records::FeatureInputOperand {

@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use crate::{
     examples::unit_cube,
@@ -339,7 +338,6 @@ fn asm_inline_pcurve_metadata_lives_under_its_own_nested_key() {
             )
             .unwrap(),
         },
-        native_ref: None,
     };
     let value = json::to_value(&pcurve).unwrap();
     assert_eq!(

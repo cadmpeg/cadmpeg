@@ -17,6 +17,7 @@ use crate::design::construction::{
 };
 use crate::design::dimension::Dimension;
 use crate::design::expr::{Expression, ExpressionDialect, ExpressionToken};
+use crate::design::ids::ParameterId;
 use crate::design::options::{
     BodyForm, Boolean, BooleanOp, NativeOption, NativeOptions, SheetOutput, SolidOutput, Solidify,
 };
@@ -24,13 +25,12 @@ use crate::design::read;
 use crate::design::selection::{
     Anchor, MemberOrder, Members, PickTarget, Picked, Picks, Selection,
 };
-use crate::features::geometry::FinitePoint3;
-use crate::features::ParameterId;
 use crate::math::Point3;
 use crate::scalar::{
     Angle, FiniteReal, Fraction, Length, NonNegativeLength, NonNegativeReal, NonZeroLength,
     PositiveLength, PositiveReal,
 };
+use crate::units::FinitePoint3;
 use crate::units::UnitVector3;
 
 pub(in crate::design::ops) fn id<T>(kind: &str, key: u32) -> T
@@ -207,6 +207,7 @@ pub(in crate::design::ops) fn expression() -> Expression {
     Expression::Source {
         dialect: ExpressionDialect::Inventor,
         tokens: vec![ExpressionToken::Text("2 * μ".to_owned())],
+        unplaced: Vec::new(),
     }
 }
 

@@ -761,6 +761,7 @@ fn generated_datum_plane_equation(
     reference_id: u32,
     reference_normal: [f64; 3],
     sources: &PlacementSources<'_>,
+    entity_tables: &[FeatureEntityTable],
 ) -> Option<SignedPlaneEquation> {
     let datum_ids = sources
         .geometry_tables
@@ -786,7 +787,13 @@ fn generated_datum_plane_equation(
             .affected_ids
             .iter()
             .filter(|record| {
-                record.kind == AffectedIdKind::Parents && record.ids.contains(&reference_feature)
+                record.kind == AffectedIdKind::Parents
+                    && record.ids.contains(&reference_feature)
+                    && exactly_one(entity_tables.iter().filter(|table| {
+                        table.feature_id == record.feature_id
+                            && table.single_generated_datum() == Some(sketch_id)
+                    }))
+                    .is_some()
             })
             .filter_map(|parents| {
                 let other = exactly_one(
@@ -1208,7 +1215,13 @@ pub(crate) fn resolve(
             );
             if let Some(sketch) = direct_sketch {
                 let mut reference = direct_reference.or_else(|| {
-                    generated_datum_plane_equation(reference_id, sketch_id, sketch.normal, sources)
+                    generated_datum_plane_equation(
+                        reference_id,
+                        sketch_id,
+                        sketch.normal,
+                        sources,
+                        entity_tables,
+                    )
                 });
                 if reference.is_none() {
                     reference = feature_generated_plane_equation(
@@ -1238,6 +1251,7 @@ pub(crate) fn resolve(
                     reference_id,
                     reference.normal,
                     sources,
+                    entity_tables,
                 )
                 .or_else(|| {
                     zero_offset_standard_section_plane_equation(
@@ -1311,15 +1325,14 @@ pub(crate) fn resolve(
         if denominator <= EPS_PLACEMENT_EXACT_GEOMETRY {
             continue;
         }
-        let reference_axis = scale(
+        let u_axis = scale(
             add(reference_normal, scale(normal, -cosine)),
             denominator.sqrt().recip(),
         );
-        let u_axis = <[f64; 3]>::from(
-            cadmpeg_ir::math::Vector3::from(reference_axis)
-                .cross(cadmpeg_ir::math::Vector3::from(normal)),
+        let v_axis = <[f64; 3]>::from(
+            cadmpeg_ir::math::Vector3::from(normal).cross(cadmpeg_ir::math::Vector3::from(u_axis)),
         );
-        if (dot(u_axis, u_axis) - 1.0).abs() > EPS_PLACEMENT_EXACT_GEOMETRY {
+        if (dot(v_axis, v_axis) - 1.0).abs() > EPS_PLACEMENT_EXACT_GEOMETRY {
             continue;
         }
         let sketch_factor = (sketch_offset - cosine * reference_offset) / denominator;
@@ -1340,7 +1353,7 @@ pub(crate) fn resolve(
                         offset: sketch_offset,
                     },
                     u_axis,
-                    reference_axis,
+                    v_axis,
                     sources,
                     entity_tables,
                 )
@@ -1351,7 +1364,7 @@ pub(crate) fn resolve(
             definition.identity.owner_feature_id(),
             origin,
             u_axis,
-            reference_axis,
+            v_axis,
             section.offset,
         );
         if let Some(transform) = carrier_transform.or(direct_transform) {

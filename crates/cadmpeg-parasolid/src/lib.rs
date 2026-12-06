@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Parasolid transmit-stream identity, pointers, schema, and record reading.
+//! Shared Parasolid transmit-stream identity, schema-token parsing, and
+//! neutral-binary record reading for cadmpeg codecs.
 //!
-//! Parasolid is an embedded modelling-kernel layer in both NX and SLDPRT.
-//! This crate owns the `parasolid:` dialect rows and the schema-token grammar
-//! so hosts cannot disagree about the identity of the same declaration.
-//! [`records`] reads the neutral-binary node sequence through the base and
-//! embedded schema field lists, [`deltas`] owns the Deltas-stream grammar,
-//! [`topology`] classifies topology node fields, [`precision`] states a part's
-//! modeller tolerances, and [`xmt`] carries stream-local node identity.
-
-#![cfg_attr(test, allow(clippy::unwrap_used))]
+//! Owns the `parasolid:` dialect rows ([`registry_ids`]) and `SCH_*` schema
+//! token grammar ([`find_schema_token`],
+//! [`find_u8_length_prefixed_schema_token`]) shared by host codecs such as
+//! `SolidWorks`, Siemens NX, Solid Edge, and `IronCAD`. [`records`] decodes
+//! neutral-binary node sequences, [`deltas`] parses Deltas streams,
+//! [`topology`] and [`geometry`] handle topology and geometry nodes,
+//! [`mod@pointer`] and [`xmt`] track stream-local references, and [`precision`]
+//! stores modeller tolerances.
 
 use std::collections::BTreeMap;
 

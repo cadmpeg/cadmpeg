@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+use super::refusal::Cause;
 use super::{archive, id, part_bodies, part_studio_bodies, topology, Model, OnshapeLossCode};
 use crate::test_support::{fixture, Report};
 use cadmpeg_core::json;
@@ -126,8 +127,8 @@ fn two_part_studio(x: f64) -> Model {
     // As in a Part Studio's export, the part's name is on its product, not its body.
     ir.geometry.bodies[0].name = None;
     ir.model.product_definitions = json::from_value(json!([
-        {"id": "synthetic:test:component#first", "kind": "part", "label": "Part 1", "bodies": [body], "bom_properties": {}, "storage":{"kind":"embedded"}, "occurrences":[], "instance_bodies":[], "representations":[]},
-        {"id": "synthetic:test:component#second", "kind": "part", "label": "Part 2", "bodies": [], "bom_properties": {}, "storage":{"kind":"embedded"}, "occurrences":[], "instance_bodies":[], "representations":[]},
+        {"id": "synthetic:test:component#first", "kind": "part", "label": "Part 1", "bodies": [body], "bom_properties": {}, "storage":{"kind":"embedded"}, "occurrences":[], "instance_bodies":[]},
+        {"id": "synthetic:test:component#second", "kind": "part", "label": "Part 2", "bodies": [], "bom_properties": {}, "storage":{"kind":"embedded"}, "occurrences":[], "instance_bodies":[]},
     ]))
     .unwrap();
     let placed = |key: u32, definition: &str, x: f64| {
@@ -176,7 +177,7 @@ fn rooted_two_part_studio() -> Model {
             "id":"synthetic:test:component#whole", "storage":{"kind":"file", "document":{}},
             "bodies":[], "bom_properties":{},
             "occurrences":["synthetic:test:occurrence#0", "synthetic:test:occurrence#1"],
-            "instance_bodies":[], "representations":[]
+            "instance_bodies":[]
         }));
     Model {
         ir: cadmpeg_ir::CadIr::from_json(&wire.to_string()).unwrap(),
@@ -199,7 +200,6 @@ fn part_studio_flattening_keeps_insertion_state_and_nested_ownership() {
         "suppressed",
         "unstated-placement",
         "hidden",
-        "representation",
         "nested",
         "shared",
         "external",
@@ -216,10 +216,6 @@ fn part_studio_flattening_keeps_insertion_state_and_nested_ownership() {
             "suppressed" => model.ir.model.occurrences[0].suppressed = Some(true),
             "unstated-placement" => model.ir.model.occurrences[0].transform = None,
             "hidden" => model.ir.model.occurrences[0].visible = Some(false),
-            "representation" => {
-                model.ir.model.occurrences[0].representation =
-                    json::from_value(json!("stored-view")).unwrap();
-            }
             "nested" => {
                 model.ir.model.product_definitions[2].occurrences.remove(0);
                 model.ir.model.product_definitions[1]
@@ -259,10 +255,15 @@ fn omitted_feature_has_no_placement_or_suppression_annotation() {
         &mut Report::default(),
     )
     .unwrap();
-    model.ir.model.features.clear();
     model.source_fidelity.annotations = cadmpeg_ir::annotations::Annotations::default();
     let source = json!({"featureId":"drawn-profile","featureType":"newSketch"});
-    super::annotate(&mut model, &[source], &std::collections::BTreeSet::new()).unwrap();
+    super::annotate(
+        &mut model,
+        &[source],
+        &super::history::History::default(),
+        &std::collections::BTreeSet::new(),
+    )
+    .unwrap();
     for key in [
         id("sketch", "drawn-profile"),
         id("feature", "drawn-profile"),
@@ -283,18 +284,18 @@ fn sweep_losses_distinguish_support_from_malformed_records_and_budgets() {
         {"parameterId":"profiles","queries":[]},
         {"parameterId":"path","queries":[]}
     ]});
-    let support = super::mapping_loss_code(&feature, false, true, "unsupported control");
+    let support = super::mapping_loss_code(&feature, false, true, &Cause::Other);
     assert!(OnshapeLossCode::SweepNotSupported.matches(&support.note("support")));
-    for (budget, valid_suppression, reason) in [
-        (true, true, "region budget exhausted"),
-        (false, false, "malformed suppression"),
-        (false, true, super::sweep::PATH_BUDGET_EXHAUSTED),
+    for (budget, valid_suppression, cause) in [
+        (true, true, Cause::Other),
+        (false, false, Cause::Other),
+        (false, true, Cause::PathBudget),
     ] {
-        let code = super::mapping_loss_code(&feature, budget, valid_suppression, reason);
+        let code = super::mapping_loss_code(&feature, budget, valid_suppression, &cause);
         assert!(OnshapeLossCode::HistoryNotSupported.matches(&code.note("history")));
     }
     feature["parameters"] = json!(null);
-    let malformed = super::mapping_loss_code(&feature, false, true, "malformed parameters");
+    let malformed = super::mapping_loss_code(&feature, false, true, &Cause::Other);
     assert!(OnshapeLossCode::HistoryNotSupported.matches(&malformed.note("record")));
 }
 
@@ -317,13 +318,13 @@ fn custom_features_keep_the_history_loss_whatever_their_type() {
     ] {
         let mut feature = extra;
         feature["featureType"] = json!(kind);
-        let built_in = super::mapping_loss_code(&feature, false, true, "unsupported control");
+        let built_in = super::mapping_loss_code(&feature, false, true, &Cause::Other);
         assert!(!OnshapeLossCode::HistoryNotSupported.matches(&built_in.note("built-in")));
         feature["namespace"] = json!("synthetic");
-        let custom = super::mapping_loss_code(&feature, false, true, "custom feature");
+        let custom = super::mapping_loss_code(&feature, false, true, &Cause::Other);
         assert!(OnshapeLossCode::HistoryNotSupported.matches(&custom.note("custom")));
         feature["namespace"] = json!("");
-        let empty = super::mapping_loss_code(&feature, false, true, "empty namespace");
+        let empty = super::mapping_loss_code(&feature, false, true, &Cause::Other);
         assert!(!OnshapeLossCode::HistoryNotSupported.matches(&empty.note("built-in")));
     }
 }

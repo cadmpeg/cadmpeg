@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Synthetic Fusion manifest ZIP entries.
-#![allow(clippy::unwrap_used)]
 
 use std::io::{Seek, Write};
 
@@ -60,6 +59,44 @@ pub(crate) fn api_reference_extension(targets: &[(&str, &str, &str)]) -> Vec<u8>
             ("linkedAssetGUID", "11111111-2222-4333-8444-555555555555"),
             ("linkClassification", "OriginalDesign"),
         ] {
+            super::lp_utf16(&mut out, name);
+            super::lp_utf16(&mut out, value);
+        }
+    }
+    out
+}
+
+/// A reference run whose references are indirect links: first prefix value
+/// `1`, no `linkedAssetGUID`, and the two link flags. `classified` adds the
+/// seventh property, `linkClassification`.
+pub(crate) fn api_indirect_reference_extension(
+    targets: &[(&str, &str, &str)],
+    classified: bool,
+) -> Vec<u8> {
+    let mut out = vec![0, 0, 0, 0, 1];
+    out.extend_from_slice(&u32::try_from(targets.len()).unwrap().to_le_bytes());
+    for (role, key, path) in targets {
+        for text in [*role, "root.f3d", *path, &format!("cache/{path}")] {
+            super::lp_utf16(&mut out, text);
+        }
+        let count = if classified { 7u32 } else { 6 };
+        for value in [1u32, 4, 1, 0, count] {
+            out.extend_from_slice(&value.to_le_bytes());
+        }
+        let lineage = format!("urn:adsk.wipprod:dm.lineage:{key}");
+        let version = format!("urn:adsk.wipprod:fs.file:vf.{key}?version=7");
+        let mut pairs = vec![
+            ("URL", version.as_str()),
+            ("LineageId", lineage.as_str()),
+            ("LineageUrn", lineage.as_str()),
+            ("toDocDisplayName", *path),
+            ("Internal_IndirectLinkType", "true"),
+            ("CreateCloudLink", "false"),
+        ];
+        if classified {
+            pairs.push(("linkClassification", "OriginalDesign"));
+        }
+        for (name, value) in pairs {
             super::lp_utf16(&mut out, name);
             super::lp_utf16(&mut out, value);
         }

@@ -1,15 +1,13 @@
 //! Component path resolution and selection value encoding.
-use cadmpeg_ir::features::profiles::PlanarProfileRef;
-
 use super::feature_sources::{FeatureSources, SourcedFeature};
 use super::operations::feature_inline_operation_fields;
 use super::scalars::FeatureObjectNames;
 use crate::classification::{native_object_class, NativeClassKind};
+use crate::design_read::nodes::{Node, Role};
 use crate::records::{
     FeatureInputComponentPathEntry, FeatureInputEdgeSelection, FeatureInputLane, FeatureInputName,
 };
 use cadmpeg_core::decode::View;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use std::collections::{HashMap, HashSet};
 
 enum ComponentProducer<'a> {
@@ -137,7 +135,7 @@ pub(crate) fn surface_selection_producer_features(
     producers
 }
 
-pub(super) fn component_path_terminal_feature<'a>(
+pub(crate) fn component_path_terminal_feature<'a>(
     components: &[FeatureInputComponentPathEntry],
     features: impl IntoIterator<Item = impl Into<SourcedFeature<'a>>>,
 ) -> Option<String> {
@@ -155,53 +153,12 @@ pub(super) fn component_path_terminal_feature<'a>(
     None
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum ComponentPathEnd {
-    Leading,
-    Trailing,
-}
-
-pub(super) fn component_path_feature<'a>(
-    components: &'a [FeatureInputComponentPathEntry],
-    features: &[&'a crate::records::Feature],
-    owner_ref: &str,
-    end: ComponentPathEnd,
-) -> Option<(
-    &'a FeatureInputComponentPathEntry,
-    &'a crate::records::Feature,
-)> {
-    let owner_source = features
-        .iter()
-        .find(|feature| feature.id == owner_ref)
-        .and_then(|feature| feature.source_value())?;
-    let candidate = |component: &'a FeatureInputComponentPathEntry| {
-        let source_id = View::u32_le_at(component.type_signature.as_ref(), 4)?;
-        if source_id >= owner_source {
-            return None;
-        }
-        let mut found = None;
-        for feature in features {
-            if feature.source_value() != Some(source_id) {
-                continue;
-            }
-            if found.is_some() {
-                return None;
-            }
-            found = Some(*feature);
-        }
-        found.map(|feature| (component, feature))
-    };
-    match end {
-        ComponentPathEnd::Leading => components.iter().find_map(candidate),
-        ComponentPathEnd::Trailing => components.iter().rev().find_map(candidate),
-    }
-}
-
-pub(crate) fn project_adjacent_extrusion_profiles(
-    features: &mut [cadmpeg_ir::features::Feature],
-    histories: &[crate::records::FeatureHistory],
+/// The record of the profile of each extrusion that every lane places beside
+/// the same profile, by record id.
+pub(crate) fn adjacent_extrusion_profiles<'a>(
+    histories: &'a [crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
-) {
+) -> HashMap<&'a str, &'a str> {
     #[derive(PartialEq)]
     enum ProfileVote<'a> {
         Missing,
@@ -216,12 +173,6 @@ pub(crate) fn project_adjacent_extrusion_profiles(
             history.id.as_str(),
             crate::history::classify::HistoryMetadata::new(&history.features),
         );
-    }
-    let mut neutral_indices = HashMap::new();
-    for (index, feature) in features.iter().enumerate() {
-        if let Some(native) = feature.native_ref.as_deref() {
-            neutral_indices.insert(native.to_owned(), index);
-        }
     }
     let mut profiles = HashMap::<&str, Vec<ProfileVote<'_>>>::new();
     for lane in lanes {
@@ -351,47 +302,21 @@ pub(crate) fn project_adjacent_extrusion_profiles(
             };
         }
     }
-    for (extrusion, votes) in profiles {
-        let Some(ProfileVote::Unique { profile, .. }) = votes.first() else {
-            continue;
-        };
-        if !votes
-            .iter()
-            .all(|vote| matches!(vote, ProfileVote::Unique { profile: candidate, .. } if candidate == profile))
-        {
-            continue;
-        }
-        let Some(&index) = neutral_indices.get(extrusion) else {
-            continue;
-        };
-        let FeatureDefinition::Operation(FeatureOperation::Extrude {
-            profile: neutral_profile,
-            ..
-        }) = features[index].evaluation.definition()
-        else {
-            continue;
-        };
-        if !matches!(neutral_profile, cadmpeg_ir::features::profiles::ProfileRef::Planar(cadmpeg_ir::features::profiles::PlanarProfileRef::Unresolved(owner)) if owner == extrusion)
-        {
-            continue;
-        }
-        if let Some(&profile_index) = neutral_indices.get(*profile) {
-            let reference = features[profile_index].id.clone();
-            features[index].dependencies.insert(reference.clone());
-            features[index].evaluation.edit(|definition, _| {
-                if let FeatureDefinition::Operation(FeatureOperation::Extrude { profile, .. }) =
-                    definition
-                {
-                    *profile = cadmpeg_ir::features::profiles::ProfileRef::Planar(
-                        cadmpeg_ir::features::profiles::PlanarProfileRef::Feature(reference),
-                    );
-                }
-            });
-        }
-    }
+    profiles
+        .into_iter()
+        .filter_map(|(extrusion, votes)| {
+            let Some(&ProfileVote::Unique { profile, .. }) = votes.first() else {
+                return None;
+            };
+            votes
+                .iter()
+                .all(|vote| matches!(vote, ProfileVote::Unique { profile: candidate, .. } if *candidate == profile))
+                .then_some((extrusion, profile))
+        })
+        .collect()
 }
 
-pub(super) fn is_profile_feature_object(feature: &crate::records::Feature) -> bool {
+pub(crate) fn is_profile_feature_object(feature: &crate::records::Feature) -> bool {
     native_object_class(feature.input_class.as_deref().unwrap_or_default())
         == NativeClassKind::ProfileFeature
         || (feature.input_class.is_none()
@@ -457,6 +382,108 @@ pub(super) fn profile_owns_intervening_sketch_blocks<'a>(
     referenced_definitions.is_empty() || referenced_definitions == definitions
 }
 
+/// A block instance's profile feature where each lane that names the
+/// instance places it in a uniquely owned block sequence before an extrusion.
+pub(crate) fn sketch_block_hosts<'a>(
+    histories: &'a [crate::records::FeatureHistory],
+    lanes: &[FeatureInputLane],
+) -> HashMap<&'a str, &'a str> {
+    let mut votes = HashMap::<&str, Option<&str>>::new();
+    for history in histories {
+        if !history.features.iter().any(|feature| {
+            native_object_class(feature.input_class.as_deref().unwrap_or_default())
+                == NativeClassKind::SketchBlockInstance
+        }) {
+            continue;
+        }
+        for lane in lanes {
+            let names = FeatureObjectNames::new(&lane.names);
+            let mut objects = history
+                .features
+                .iter()
+                .filter_map(|feature| Some((names.of(feature)?.offset, feature)))
+                .collect::<Vec<_>>();
+            objects.sort_unstable_by_key(|(offset, _)| *offset);
+            let mut hosts = HashMap::new();
+            for (index, (_, profile)) in objects.iter().enumerate() {
+                if !is_profile_feature_object(profile) {
+                    continue;
+                }
+                let end = (index + 1..objects.len())
+                    .find(|&at| {
+                        !matches!(
+                            native_object_class(
+                                objects[at].1.input_class.as_deref().unwrap_or_default()
+                            ),
+                            NativeClassKind::SketchBlockDefinition
+                                | NativeClassKind::SketchBlockInstance
+                        )
+                    })
+                    .unwrap_or(objects.len());
+                let blocks = &objects[index + 1..end];
+                if objects
+                    .get(end)
+                    .and_then(|(_, feature)| crate::classification::classify(feature))
+                    != Some(crate::classification::FeatureClass::Extrude)
+                    || objects
+                        .get(index + 1)
+                        .is_some_and(|next| next.0 == objects[index].0)
+                    || end > index + 1
+                        && objects
+                            .get(end)
+                            .is_some_and(|next| next.0 == objects[end - 1].0)
+                    || blocks.windows(2).any(|pair| pair[0].0 == pair[1].0)
+                    || !profile_owns_intervening_sketch_blocks(
+                        profile,
+                        blocks.iter().map(|(_, feature)| *feature),
+                    )
+                {
+                    continue;
+                }
+                let definitions = blocks
+                    .iter()
+                    .filter(|(_, feature)| {
+                        native_object_class(feature.input_class.as_deref().unwrap_or_default())
+                            == NativeClassKind::SketchBlockDefinition
+                    })
+                    .filter_map(|(_, feature)| feature.source_value())
+                    .collect::<HashSet<_>>();
+                for (_, instance) in blocks.iter().filter(|(_, feature)| {
+                    native_object_class(feature.input_class.as_deref().unwrap_or_default())
+                        == NativeClassKind::SketchBlockInstance
+                }) {
+                    if instance
+                        .properties
+                        .get("BlockDefinition")
+                        .and_then(|value| value.parse::<u32>().ok())
+                        .is_some_and(|source| definitions.contains(&source))
+                    {
+                        hosts.insert(instance.id.as_str(), profile.id.as_str());
+                    }
+                }
+            }
+            for (_, instance) in objects.iter().filter(|(_, feature)| {
+                native_object_class(feature.input_class.as_deref().unwrap_or_default())
+                    == NativeClassKind::SketchBlockInstance
+            }) {
+                let host = hosts.get(instance.id.as_str()).copied();
+                votes
+                    .entry(instance.id.as_str())
+                    .and_modify(|previous| {
+                        if *previous != host {
+                            *previous = None;
+                        }
+                    })
+                    .or_insert(host);
+            }
+        }
+    }
+    votes
+        .into_iter()
+        .filter_map(|(instance, host)| Some((instance, host?)))
+        .collect()
+}
+
 pub(crate) fn is_dissected_profile_feature(feature: &crate::records::Feature) -> bool {
     feature.properties.get("Description") == Some(&feature.name)
         && feature
@@ -468,131 +495,35 @@ pub(crate) fn is_dissected_profile_feature(feature: &crate::records::Feature) ->
             })
 }
 
+/// Mark each unbound sketch that repeats the profile of the one sketch feature
+/// it names.
 pub(crate) fn project_dissected_sketches(
-    features: &mut [cadmpeg_ir::features::Feature],
-    sketches: &[cadmpeg_ir::sketches::Sketch],
+    nodes: &mut [Node],
     histories: &[crate::records::FeatureHistory],
 ) {
     let native_features = crate::records::HistoryFeatures::new(histories);
-    let mut single_profile_sketches = HashSet::new();
-    for sketch in sketches.iter().filter(|sketch| sketch.profiles.len() == 1) {
-        single_profile_sketches.insert(&sketch.id);
-    }
-    let mut resolved = HashMap::new();
-    let mut planar_features = HashSet::new();
-    for feature in features.iter() {
-        if let FeatureDefinition::Operation(FeatureOperation::Sketch { sketch }) =
-            feature.evaluation.definition()
+    let planar = nodes
+        .iter()
+        .filter(|node| matches!(node.role, Role::Sketch(_)))
+        .map(|node| node.id.clone())
+        .collect::<HashSet<_>>();
+    for node in nodes {
+        if !node.is_unbound_sketch()
+            || !native_features
+                .get(node.native_ref.as_str())
+                .is_some_and(is_dissected_profile_feature)
         {
-            planar_features.insert(feature.id.clone());
-            if let cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch)) = sketch {
-                resolved.insert(feature.id.clone(), sketch.clone());
-            }
+            continue;
         }
-    }
-    let mut aliases = HashMap::new();
-    for feature in features.iter().filter(|feature| {
-        matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Unresolved
-                    | cadmpeg_ir::features::SketchFeatureBinding::Planar(None),
-                ..
-            })
-        ) && feature
-            .native_ref
-            .as_deref()
-            .and_then(|native| native_features.get(native))
-            .is_some_and(is_dissected_profile_feature)
-    }) {
-        let mut candidates = feature
-            .dependencies
+        let mut owners = node
+            .references
             .iter()
-            .filter(|dependency| planar_features.contains(*dependency));
-        let (Some(owner), None) = (candidates.next(), candidates.next()) else {
+            .filter(|reference| planar.contains(*reference));
+        let Some(owner) = owners.next() else {
             continue;
         };
-        aliases.insert(feature.id.clone(), owner.clone());
-    }
-    let mut profile_aliases = HashMap::new();
-    for (child, owner) in &aliases {
-        let Some(sketch) = resolved.get(owner) else {
-            continue;
-        };
-        if single_profile_sketches.contains(sketch) {
-            profile_aliases.insert(child.clone(), (owner.clone(), sketch.clone()));
-        }
-    }
-    for feature in features {
-        if aliases.contains_key(&feature.id) {
-            feature
-                .evaluation
-                .set_definition(FeatureDefinition::Operation(FeatureOperation::TreeNode {
-                    role: cadmpeg_ir::features::tree::FeatureTreeNodeRole::DissectedProfile,
-                    children: cadmpeg_ir::features::tree::TreeChildren::default(),
-                }));
-            continue;
-        }
-        let replace_planar = |profile: &mut PlanarProfileRef| -> Option<(
-            cadmpeg_ir::features::FeatureId,
-            cadmpeg_ir::features::FeatureId,
-        )> {
-            let PlanarProfileRef::Feature(child) = profile else {
-                return None;
-            };
-            let (owner, sketch) = profile_aliases.get(child)?;
-            let child = child.clone();
-            let owner = owner.clone();
-            *profile = sketch.clone().into();
-            Some((child, owner))
-        };
-        let replace = |profile: &mut cadmpeg_ir::features::profiles::ProfileRef| {
-            let cadmpeg_ir::features::profiles::ProfileRef::Planar(planar) = profile else {
-                return None;
-            };
-            replace_planar(planar)
-        };
-        let mut replaced = Vec::new();
-        feature.evaluation.edit(|definition, _| {
-            let single = match definition {
-                FeatureDefinition::Operation(FeatureOperation::Extrude { profile, .. }) => {
-                    replace(profile)
-                }
-                FeatureDefinition::Operation(FeatureOperation::Wrap { profile, .. }) => {
-                    replace_planar(profile)
-                }
-                FeatureDefinition::Operation(FeatureOperation::Rib { construction, .. }) => {
-                    construction.profile.as_mut().and_then(replace_planar)
-                }
-                FeatureDefinition::Operation(FeatureOperation::Revolve {
-                    construction, ..
-                }) => construction.profile_mut().and_then(replace_planar),
-                FeatureDefinition::Operation(FeatureOperation::Sweep { shape, .. }) => {
-                    shape.referenced_profile_mut().and_then(replace_planar)
-                }
-                FeatureDefinition::Operation(FeatureOperation::Loft { sections, .. }) => {
-                    for section in sections {
-                        if let cadmpeg_ir::features::profiles::LoftSection::Profile(profile) =
-                            section
-                        {
-                            if let Some(replacement) = replace(profile) {
-                                replaced.push(replacement);
-                            }
-                        }
-                    }
-                    None
-                }
-                _ => None,
-            };
-            if let Some(single) = single {
-                replaced.push(single);
-            }
-        });
-        for (child, owner) in replaced {
-            feature
-                .dependencies
-                .retain(|dependency| dependency != &child);
-            feature.dependencies.insert(owner);
+        if owners.all(|other| other == owner) {
+            node.role = Role::Dissected(owner.clone());
         }
     }
 }
@@ -623,7 +554,7 @@ fn append_joined_ids(value: &mut String, ids: impl Iterator<Item = impl std::fmt
     }
 }
 
-pub(super) fn compact_edge_path_value(selection: &FeatureInputEdgeSelection) -> String {
+pub(crate) fn compact_edge_path_value(selection: &FeatureInputEdgeSelection) -> String {
     let mut value = String::new();
     append_compact_edge_path(&mut value, selection);
     value
@@ -654,16 +585,6 @@ pub(crate) fn compact_edge_selection_set_value(
         append_compact_edge_path(&mut value, selection);
     }
     value
-}
-
-pub(crate) fn compact_body_selection_value(local_body_ids: &[u32]) -> String {
-    let mut value = String::from("sldprt:feature-input:body-ids:");
-    append_joined_ids(&mut value, local_body_ids.iter());
-    value
-}
-
-pub(crate) fn is_compact_body_selection_value(value: &str) -> bool {
-    value.starts_with("sldprt:feature-input:body-ids:")
 }
 
 #[cfg(test)]

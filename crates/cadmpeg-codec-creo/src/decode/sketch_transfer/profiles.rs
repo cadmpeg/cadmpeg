@@ -6,6 +6,7 @@ use super::super::sketch::radii::trim_segment_id;
 use super::super::sketch::skamp::unique_decoded_section_segment;
 use super::super::sketch_ids::sketch_entity_id;
 use super::super::uniqueness::exactly_one;
+use crate::decode::section::SectionUse;
 use crate::decode::sketch_transfer::identity::saved_section_entity_fallback_allowed;
 use crate::decode::sketch_transfer::loci::{
     complete_section_skamps, section_degenerate_axis_line, section_saved_entity,
@@ -16,7 +17,7 @@ use crate::feature::definitions::FeatureRelationTable;
 use crate::feature::segment_rows::SegmentRow;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::sketches::{SketchEntityUse, SketchId};
+use cadmpeg_ir::design::ids::SketchId;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(in super::super) fn resolved_profile_chains(
@@ -24,7 +25,7 @@ pub(in super::super) fn resolved_profile_chains(
     definition: &crate::feature::definitions::FeatureDefinition,
     sketch: &SketchId,
     emitted: &BTreeSet<u32>,
-) -> Result<Vec<Vec<SketchEntityUse>>, CodecError> {
+) -> Result<Vec<Vec<SectionUse>>, CodecError> {
     let Some(table) = &definition.trim_entities else {
         return resolved_segment_profile_chains(ctx, definition, sketch, emitted);
     };
@@ -143,7 +144,7 @@ pub(in super::super) fn resolved_profile_chains(
             let Some(entity) = sketch_entity_id(sketch, external_id) else {
                 continue;
             };
-            profile.push(SketchEntityUse {
+            profile.push(SectionUse {
                 entity,
                 reversed: row_reversed ^ arc_orientation_reversed,
             });
@@ -171,7 +172,7 @@ fn resolved_segment_profile_chains(
     definition: &crate::feature::definitions::FeatureDefinition,
     sketch: &SketchId,
     emitted: &BTreeSet<u32>,
-) -> Result<Vec<Vec<SketchEntityUse>>, CodecError> {
+) -> Result<Vec<Vec<SectionUse>>, CodecError> {
     let Some(table) = definition
         .segments
         .as_ref()
@@ -267,7 +268,7 @@ fn resolved_segment_profile_chains(
             let Some(entity) = sketch_entity_id(sketch, segment.external_id) else {
                 continue;
             };
-            profile.push(SketchEntityUse {
+            profile.push(SectionUse {
                 entity,
                 reversed: traversal_reversed ^ analytic_reversed,
             });
@@ -778,7 +779,7 @@ mod tests {
     fn single_trim_profile_resolves_one_entity_use() {
         let definition = single_trim_profile();
         let sketch =
-            cadmpeg_ir::sketches::SketchId::mint("creo:model:sketch#917").expect("sketch ID");
+            cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#917").expect("sketch ID");
         let emitted = std::collections::BTreeSet::from([42]);
         let profiles = crate::decode::with_service_context(|ctx| {
             resolved_profile_chains(ctx, &definition, &sketch, &emitted)
@@ -818,7 +819,7 @@ mod tests {
             offset: 0,
         });
         let sketch =
-            cadmpeg_ir::sketches::SketchId::mint("creo:model:sketch#917").expect("sketch ID");
+            cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#917").expect("sketch ID");
         let emitted = std::collections::BTreeSet::from([10, 11]);
         let profiles = crate::decode::with_service_context(|ctx| {
             resolved_profile_chains(ctx, &definition, &sketch, &emitted)
@@ -1017,7 +1018,7 @@ mod tests {
 
     #[test]
     fn a_type35_target_is_a_curve_entity_and_not_a_line() {
-        let sketch = cadmpeg_ir::sketches::SketchId::mint("creo:model:sketch#917".to_string())
+        let sketch = cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#917".to_string())
             .expect("valid test fixture");
         for (definition, target) in [(definition(101, true), 101), (definition(201, false), 201)] {
             let item = crate::feature::definitions::FeatureSkampItem {

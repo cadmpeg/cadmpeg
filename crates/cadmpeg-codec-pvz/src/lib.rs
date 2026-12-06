@@ -1,22 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
-#![cfg_attr(test, allow(clippy::unwrap_used))]
-//! Inspect and decode PTC Creo View (`ProductView`) `.pvz` packages.
+//! Read-only decoder for PTC Creo View (`ProductView`) `.pvz` packages.
 //!
-//! A `.pvz` package is a ZIP archive. It holds one `.pvs` structure member
-//! and `.ol` geometry members. [`PvzCodec`] implements
-//! [`cadmpeg_ir::codec::Codec`]: it detects the package by its structure
-//! member, inspects every member with its signature, and classifies the
-//! package dialect from the structure member's signature. Decode reads the
-//! structure member into product definitions and an occurrence tree, and
-//! each geometry member a definition names into a body: the neutral B-rep of
-//! its exact-geometry stream, with its tessellations and appearances. The
-//! crate is read-only.
+//! A `.pvz` package is a ZIP archive with one `.pvs` structure member (binary
+//! or XML) and `.ol` geometry members. [`PvzCodec`] implements
+//! [`cadmpeg_ir::codec::Codec`], classifying dialect from the `.pvs`
+//! generation, building product definitions and the expanded occurrence tree,
+//! and decoding referenced `.ol` members into neutral B-rep bodies,
+//! tessellations, and appearances in millimetres.
 //!
 //! <!-- generated: capability pvz -->
 //! Support: L3 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#creo-view-pvz)).
 //! <!-- /generated: capability pvz -->
 //!
-//! # Quick start
+//! # Inspect
 //!
 //! ```no_run
 //! use std::fs::File;

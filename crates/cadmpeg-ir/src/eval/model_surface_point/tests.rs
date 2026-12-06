@@ -7,8 +7,7 @@ use crate::geometry::surface_payloads::{
     AxisRevolutionSurfaceConstruction, LinearSweepSurfaceConstruction, OffsetSurfaceConstruction,
 };
 use crate::geometry::{
-    Curve, CurveGeometry, LegacyExtensionFlags, ProceduralSurface, SolvedCurveGeometry, Surface,
-    SurfaceGeometry,
+    Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, Surface, SurfaceGeometry,
 };
 use crate::ids::{CurveId, ProceduralSurfaceId, SurfaceId};
 use crate::index::ModelIndex;
@@ -59,7 +58,6 @@ fn fixture(revolution: bool, parallel: bool, distance: f64) -> (CadIr, SurfaceId
         geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
             NurbsCurve::from_lanes(1, vec![0.0, 0.0, 1.0, 1.0], poles, None, false).unwrap(),
         )),
-        native_ref: None,
     });
     ir.geometry.surfaces = vec![
         Surface {
@@ -69,7 +67,6 @@ fn fixture(revolution: bool, parallel: bool, distance: f64) -> (CadIr, SurfaceId
                 construction: construction.clone(),
                 cache: None,
             },
-            native_ref: None,
         },
         Surface {
             id: offset.clone(),
@@ -78,21 +75,15 @@ fn fixture(revolution: bool, parallel: bool, distance: f64) -> (CadIr, SurfaceId
                 construction: offset_construction.clone(),
                 cache: None,
             },
-            native_ref: None,
         },
     ];
     ir.geometry.procedural_surfaces = vec![
         ProceduralSurface::new(construction, definition, None),
         ProceduralSurface::new(
             offset_construction,
-            ProceduralSurfaceDefinition::Offset(OffsetSurfaceConstruction::legacy(
+            ProceduralSurfaceDefinition::Offset(OffsetSurfaceConstruction::neutral(
                 support.clone(),
                 FiniteReal::new(distance).unwrap(),
-                None,
-                None,
-                false,
-                LegacyExtensionFlags::Absent {},
-                None,
             )),
             None,
         ),

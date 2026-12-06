@@ -342,8 +342,7 @@ pub(crate) struct DesignSketchProfileRegion {
     /// Zero-based selected region that owns the loop.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub(crate) region_ordinal: u32,
-    /// The loop is a hole of the preceding outer loop of its region: its
-    /// exterior byte is `0`.
+    /// The loop is a hole of its region: its exterior byte is `0`.
     #[serde(default, skip_serializing_if = "is_false")]
     pub(crate) hole: bool,
 }
@@ -370,46 +369,28 @@ fn is_zero<T: Copy + Into<u64>>(value: &T) -> bool {
 }
 
 impl DesignSketchProfileRegionSelection {
-    /// The member rings that select regions. For each selected region,
-    /// these are the loops of its atomic regions when it has atomic regions
-    /// and they name every curve of the selected region, otherwise the
-    /// selected region's own loops. `None` when atomic regions omit a curve
-    /// of their selected region.
+    /// The selected regions in source order.
+    pub(crate) fn selected_regions(&self) -> Vec<DesignSelectedRegion<'_>> {
+        self.regions
+            .chunk_by(|left, right| left.region_ordinal == right.region_ordinal)
+            .map(|own| DesignSelectedRegion {
+                own: own.iter().collect(),
+                atomic: self
+                    .atomic_regions
+                    .iter()
+                    .filter(|atomic| atomic.region_ordinal == own[0].region_ordinal)
+                    .map(|atomic| atomic.loops.iter().collect())
+                    .collect(),
+            })
+            .collect()
+    }
+
+    /// The member rings that select regions, in source order. `None` when
+    /// atomic regions omit a curve of their selected region.
     pub(crate) fn resolution_regions(&self) -> Option<Vec<&DesignSketchProfileRegion>> {
         let mut rings = Vec::new();
-        let mut start = 0;
-        while let Some(first) = self.regions.get(start) {
-            let ordinal = first.region_ordinal;
-            let own = self
-                .regions
-                .iter()
-                .skip(start)
-                .take_while(|region| region.region_ordinal == ordinal)
-                .collect::<Vec<_>>();
-            start += own.len();
-            let atomic = self
-                .atomic_regions
-                .iter()
-                .filter(|atomic| atomic.region_ordinal == ordinal)
-                .flat_map(|atomic| &atomic.loops)
-                .collect::<Vec<_>>();
-            if atomic.is_empty() {
-                rings.extend(own);
-                continue;
-            }
-            let covered = own.iter().flat_map(|region| &region.members).all(|member| {
-                atomic
-                    .iter()
-                    .flat_map(|region| &region.members)
-                    .any(|atomic| {
-                        atomic.curve_primary_id == member.curve_primary_id
-                            && atomic.curve_secondary_id == member.curve_secondary_id
-                    })
-            });
-            if !covered {
-                return None;
-            }
-            rings.extend(atomic);
+        for selected in self.selected_regions() {
+            rings.extend(selected.resolution()?.into_iter().flatten());
         }
         Some(rings)
     }
@@ -438,13 +419,52 @@ impl DesignSketchProfileRegionSelection {
         self.regions
             .iter()
             .chain(self.atomic_regions.iter().flat_map(|atomic| &atomic.loops))
+            .any(DesignSketchProfileRegion::has_extended_incidence)
+    }
+}
+
+/// The rings of one selected region.
+pub(crate) struct DesignSelectedRegion<'a> {
+    /// The region's own loops.
+    pub(crate) own: Vec<&'a DesignSketchProfileRegion>,
+    /// The loops of each of its atomic regions.
+    atomic: Vec<Vec<&'a DesignSketchProfileRegion>>,
+}
+
+impl<'a> DesignSelectedRegion<'a> {
+    /// The loops of each region that makes up the selected region: those of
+    /// its atomic regions when it has them, else its own. `None` when the
+    /// atomic regions omit a curve of the selected region.
+    pub(crate) fn resolution(self) -> Option<Vec<Vec<&'a DesignSketchProfileRegion>>> {
+        if self.atomic.is_empty() {
+            return Some(vec![self.own]);
+        }
+        let covered = self
+            .own
+            .iter()
             .flat_map(|region| &region.members)
-            .any(|member| {
-                member
-                    .incidence_values
+            .all(|member| {
+                self.atomic
                     .iter()
-                    .any(|value| u32::from(*value) > 2)
-            })
+                    .flatten()
+                    .flat_map(|region| &region.members)
+                    .any(|atomic| {
+                        atomic.curve_primary_id == member.curve_primary_id
+                            && atomic.curve_secondary_id == member.curve_secondary_id
+                    })
+            });
+        covered.then_some(self.atomic)
+    }
+}
+
+impl DesignSketchProfileRegion {
+    pub(crate) fn has_extended_incidence(&self) -> bool {
+        self.members.iter().any(|member| {
+            member
+                .incidence_values
+                .iter()
+                .any(|value| u32::from(*value) > 2)
+        })
     }
 }
 

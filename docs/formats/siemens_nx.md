@@ -74,28 +74,15 @@ no component suppression or controlling-expression relation.
 An absent declaration, duplicate declaration, multiple defaults, type mismatch,
 or unequal name does not form the relation.
 
-Every feature producing a body in the selected current B-rep is active in the
-current document state. Its transitive exact feature dependencies are also
-active. Each member of this closed graph has `suppressed=false`. The graph is
-rejected atomically when feature identities repeat, a dependency has no
-feature, a dependency is not earlier than its consumer, or any member is
-explicitly suppressed. The graph is also absent when no feature writes a
-selected body and no native primary-body closure witness applies. Absence of a
-closure root does not itself encode suppression.
-
-When neutral output projection cannot bind an operation to the selected body,
-the retained-history input may carry a native primary-body closure witness.
-The witness is admitted only when the retained input owns the selected body
-set and every admitted primary-body relation is a unique bounded relation. It adds
-the operations with those primary-body relations as closure roots and applies
-the same dependency, ordinal, and explicit-state checks. This witness assigns
-active state only; it does not create a neutral operation output or construction
-semantics.
+No field with an assigned role states the suppression of a feature operation.
+That a feature produces a current body, or that a feature which produces one
+depends on it, does not state that the feature is not suppressed. A feature has
+no suppression state in the decoded history.
 
 NX expressions and their evaluated parameters belong to the part's current
 parameter graph. Arrangements do not select parameter-value maps or parameter
 overrides. A component suppression expression refers to that global graph.
-Current-document feature closure does not assign arrangement-local feature
+The current feature history does not assign arrangement-local feature
 definitions, dependencies, outputs, or suppression states.
 
 The canonical `/Root/UG_PART/UG_PART` payload begins with a segment index of
@@ -373,6 +360,15 @@ body target and remains native.
 A `DELETE` payload begins with one nullable reference field `control:u8, 00 00 01 00 01, count:u8, nullable-reference[count-1], 00`. The control byte is the one-based class-registry ordinal for `UGS::CM_STUB_PARMS`. A non-null reference uses the canonical payload object-index form `f0, value:u8` for `0..255` or `f1, value:u16 BE` for `256..65535`; a null slot is one `ff` byte. Every non-null slot independently uses the unique-store resolution rule. The field retains the control byte, all ordered nullable indices, exact tokens, resolved blocks, and source offsets. The count includes one implicit slot and lies in `2..255`. A fixed-byte mismatch, a reference-count mismatch, noncanonical or truncated reference, missing terminator, or wrong operation family rejects the field atomically without rejecting the bounded operation record. The field does not identify a body target.
 
 Each explicit slot selects one column fragment of the construction payload. When all slots are non-null and resolve in one offset store, bytewise concatenation of their blocks in field order is the logical `DELETE` construction payload. Physical block boundaries do not delimit payload fields. The payload retains its exact length and hash, reference-field identity, ordered block identities, payload-relative block starts, exact block lengths, and absolute source offsets. A null, unresolved, or cross-store slot leaves the payload unreconstructed.
+
+A feature operation's native label record carries its payload text in source
+order and its associated body-write records. A uniquely resolved body-ID match
+states its stream, body identity, and source record identities on that write.
+The label also states the unique operation record, its admitted common and
+terminal frames, Boolean mode, linked-face fields, and native record links
+grouped by arena. The design feature names the label through `native_ref`.
+The native arrangement record states its source index and the matching active
+attribute-use record when one exists.
 
 An operation label equal to `SKETCH` denotes a sketch history operation. Its
 position in the operation sequence is the sketch's history position. The
@@ -2098,11 +2094,9 @@ output. A uniquely bound body image resolves the selection; an ambiguous body
 binding retains the native selection. Without the primary-body field, the
 record does not identify a body target and remains a native operation.
 
-A `TEXT` operation is not a modeling feature. With exactly two payload strings,
-the operation projects one text semantic annotation. The first string is the
-visible text and the second string is the font family. The operation label is
-both the annotation object and its native identity. Any other payload
-cardinality remains native-only.
+A `TEXT` operation is a history feature that builds curves, the outlines of a
+text. §7.1 "The `TEXT` operation label identifies a text curve." defines its
+projection.
 
 Bodies named by validated segment binding tuples exist at the start of retained feature history when their streams reconstruct neutral bodies. A body-write frame without a reconstructed body retains its native result identity and does not synthesize neutral geometry. A `DELETE` primary-body field consumes the selected body image and never establishes a writer. A Boolean target list writes its selected body image. A `SEW` or `TRIM BODY` body operand consumes that body image when the body's latest decoded writer precedes the operation. Boolean tool operands follow the same ordering rule. A later writer supersedes earlier consumption. Every segment binding receives one terminal or consumed lineage status when the complete ordered history resolves atomically. A lineage mapping is complete only when one status exists for every validated segment binding and those bindings cover every emitted partition image. An empty ordered operation set is complete: each bound image is an initial terminal image. Missing or ambiguous status, or incomplete image coverage, leaves lineage selection unresolved and retains every emitted image. A complete mapping may retain every emitted body; this is a resolved all-terminal result, not an unresolved selection. Terminal selection retains at least one but fewer than all images; an all-terminal mapping is retained without pruning.
 
@@ -2146,18 +2140,15 @@ The dimension and placement constructions do not by themselves identify the
 Boolean result operation. When the operation has no explicit transferred body
 relation and the unique-body placement form identifies the surviving solid,
 the block is new-body only when no preceding history operation writes that
-solid. The provisional segment-backed initial-body projection does not count as
-a history writer and is retracted for this form. With an explicit output, the
+solid. A segment binding is not itself a history writer. With an explicit output, the
 block is new-body only when that output and its native primary-body identity
 have no preceding writer. Other forms leave the Boolean result operation
 unresolved.
 
 A `BLOCK` operation projects as a neutral rectangular block. A complete typed
 dimension set supplies its ordered local x, y, and z dimensions. The feature
-depends on every equations feature owning those dimensions, even when no direct
-operation-input binding repeats the expression. Each parameter names the
-dimension-set identity and block feature as a consumer. The dimension
-references do not become block-owned source content. Placement transfers only
+binds its dimensions to the design parameters for those expressions. Each
+parameter names its native expression record. Placement transfers only
 when the planar extents uniquely map to that ordered dimension set; absent
 placement does not imply the identity transform.
 
@@ -2304,26 +2295,27 @@ name alone does not assign operation suppression.
 
 An object-ID-bounded record in a section declaring `UGS::EXP_expression` declares a parameter name as `04, declared_len:u8, name[declared_len-2], 00`. `name` is `p`, one or more decimal digits, and an optional underscore-prefixed qualifier composed of ASCII letters, digits, and underscores. A declaration record contains exactly one such name frame. The parameter index is the decimal integer after `p`. The record may contain one additional frame with the same framing whose text is a context-free constant numeric expression; this is the declaration-local literal. Multiple numeric-expression frames make the declaration literal ambiguous without invalidating the parameter declaration. An exact unique name match binds the declaration to the value record carrying `(Number [mm|degrees]) name: expression; `.
 
+A declaration can contain a `02 (01|03) 82 (cc|c8) 01` scalar lane, a one-byte control, three slots, and `f0 (00|01)`. The first slot states the expression's cached numeric value. A scalar is `00` for zero, `01` for one, `02` for two, or a four- or eight-byte quarter-scaled scalar in the pattern atom encoding. Single-scalar lanes have prefix `02 03 01 0c`, `22 01 82 c8 01`, or `02 (01|03) 82 (c8|cc) 01`, followed by the scalar and `f0 (00|01)`. The cache is stated only when one complete lane is found and the declaration binds uniquely to the expression. The other two slots do not state the cache. In a size-framed expression section without an indexed declaration, a complete named declaration with a repeated compact trailer can bind its cache to the single expression of that name in the entry. When the declaration has inline formula text, it must match that expression.
+
 An offset-only OM data block references a persistent OM object as `04 00, object_index, 02 0b`, using the same object-index form as feature operation headers. Complete fields retain their decoded object ID, exact serialized token, and block byte order. An object ID resolves to a target record or parameter declaration only when exactly one record with that ID occurs in the same directory entry.
 
 An operation input slot depends on every uniquely resolved parameter declaration referenced by its target data block. Binding order is operation-header slot order followed by reference byte order within each block. When exactly one numeric-expression record names the declaration, the consumption edge also identifies that expression record. The binding establishes parameter consumption but does not assign a dimensional role to the parameter.
 
 All binding occurrences for one operation and one expression form one parameter
 use. Its occurrences retain ascending source-offset order, including repeated
-slots. Parameter uses are references, not ownership: they remain in the native
-feature graph and do not become operation-owned source content. Operation source
-content retains its ordered payload strings.
+slots. Parameter uses are references, not ownership: their native records retain
+the use relations. Payload strings remain in their native records.
 
-Each expression table is one equations feature; equations features follow their first physical expression-record offsets and precede operation features. The equations feature owns each table parameter and contains each owned parameter exactly once in neutral parameter order. Within an acyclic table, neutral parameter order is a stable dependency order with physical record order as its tie-breaker. A cyclic table retains exact formula text without neutral dependency edges. An operation depends once on each equations feature owning a parameter referenced by its parameter uses or typed construction fields, in first-reference order. Parameter consumer metadata follows the first physical use occurrence.
+Each expression becomes a design parameter. Where all expressions come from one table, the parameter's position follows its physical record offset. Its native expression record names the table, and `nx:expression-table-marker` keeps the table marker. Formula text remains available in the native expression record.
 
-A source-native feature definition retains every resolved parameter use as `parameter_name -> exact_expression_text` when all referenced expression records exist and their names are unique within the operation. A missing expression record or duplicate parameter name rejects the definition-level parameter map atomically without rejecting the exact parameter-use relations. Typed neutral feature definitions retain their operation-specific parameter fields instead of this source-native map.
+A version 11 operation binds an operand to the expression parameter where the operand's role is read. Each other representable parameter use is a Rule N(a) native option `nx:<parameter use id>`, the id without its leading `nx:`, bound to the expression parameter. The uses of a `SKETCH` operation are options of its sketch. A preceding body writer or construction dependency is a Rule N(a) feature selection under `nx:parents`.
 
 The `Container` label identifies an object-model grouping record, not a modeling operation. Its bounded native record and payload remain retained, and it does not create a neutral feature. Later feature ordinals retain their physical label positions.
 
 The `MASTER SNAPSHOT BODY` label identifies a captured-result base feature.
 
 The `BREP` label identifies direct stored boundary-representation geometry. It
-projects to `StoredGeometry` when its result-body list is nonempty and contains
+projects to `Stored` when its result-body list is nonempty and contains
 each body identity once. A body-writing `BREP` record without a resolved
 result-body relation identifies a body-affecting direct BREP whose result-body
 relation remains unresolved. It retains the `BrepUnresolved` family and its
@@ -2400,7 +2392,7 @@ The logical pattern construction payload also uses the shifted-IEEE binary64 lan
 
 `Pattern Feature` payloads contain at most one counted reference lane. Its exact framing is `01, declared_count:u8, reference[declared_count-1], 00 00 00 37 ff ff 01 00 00 00 38 ff 01 ff ff ff ff 01 ff`, with `declared_count >= 2`. Each reference is a non-null canonical object-index encoding and uses the unique-store resolution rule. The lane retains its declared count, ordered references, exact reference tokens, and absolute reference offsets. The fixed trailer terminates this lane. The framing does not assign seed, transform, or output roles to the references.
 
-`Pattern Feature` and `Pattern Geometry` payloads contain at most one transform lane. The scalar-row form is `01, count, row[count-1], row-schema-index-1, 00 00 01`, where `count >= 2` and every row uses one common nonzero `row-schema-index`. A `Pattern Feature` row is `row-schema-index, 01 00 00, shifted-scalar, 00 01 00 00 00 00 01 00 00 00 00 01 01 03, selector, 01, ordinal, 00 00 ff 00 00`. A `Pattern Geometry` row is `row-schema-index, 01 00 00 00 00 01 00, shifted-scalar, 00 00 01 00 00 00 00 01 01 03, selector, 01, ordinal, 00 00 ff 00 00`. Each shifted scalar is one self-delimiting pattern atom. A first byte in `40..5f` or `c0..df` opens a four-byte atom, and a first byte in `20..3f` or `a0..bf` opens an eight-byte atom; another first byte opens no pattern atom. A four-byte atom is the leading four bytes of a binary64 whose first byte is stored `0x10` higher; the omitted low four bytes are zero. An eight-byte atom is a shifted binary64. Every pattern atom states four times its value, so the decoded value is the binary64 scaled by `1/4`. Each selector is a non-null compact index and row ordinals are exactly `1..count-1`. The lane retains its row schema index, count, ordered scalar encodings, in which `binary32` names a four-byte atom and `binary64` an eight-byte atom, exact scalar bytes and offsets, decoded values, selectors, exact selector tokens and offsets, and source offset. A zero or changed row schema index, mismatched terminal schema index, malformed count, a first byte that opens no pattern atom, null selector, incorrect ordinal, incomplete row or terminator, or multiple complete lanes rejects the lane atomically. Scalar and selector roles are not assigned by this framing.
+`Pattern Feature` and `Pattern Geometry` payloads contain at most one transform lane. The scalar-row form is `01, count, row[count-1], row-schema-index-1, 00 00 01`, where `count >= 2` and every row uses one common nonzero `row-schema-index`. A `Pattern Feature` row is `row-schema-index, 01 00 00, shifted-scalar, 00 01 00 00 00 00 01 00 00 00 00 01 01 03, selector, 01, ordinal, 00 00 ff 00 00`. A `Pattern Geometry` row is `row-schema-index, 01 00 00 00 00 01 00, shifted-scalar, 00 00 01 00 00 00 00 01 01 03, selector, 01, ordinal, 00 00 ff 00 00`. Each shifted scalar is one self-delimiting pattern atom. A first byte in `40..5f` or `c0..df` opens a four-byte atom, and a first byte in `20..3f` or `a0..bf` opens an eight-byte atom; another first byte opens no pattern atom. A four-byte atom `b0 b1 b2 b3` expands to binary64 bytes `(b0 - 0x10) b1 b2 b2 b2 b2 b2 b3`. An eight-byte atom is a shifted binary64. Every pattern atom states four times its value, so the decoded value is the binary64 scaled by `1/4`. Each selector is a non-null compact index and row ordinals are exactly `1..count-1`. The lane retains its row schema index, count, ordered scalar encodings, in which `binary32` names a four-byte atom and `binary64` an eight-byte atom, exact scalar bytes and offsets, decoded values, selectors, exact selector tokens and offsets, and source offset. A zero or changed row schema index, mismatched terminal schema index, malformed count, a first byte that opens no pattern atom, null selector, incorrect ordinal, incomplete row or terminator, or multiple complete lanes rejects the lane atomically. Scalar and selector roles are not assigned by this framing.
 
 The pattern row schema index addresses the owning OM section class declaration at ordinal `row-schema-index - 1`. The instance class is `UGS::ModlUtils::PatternInstance`, whose base chain is `UGS::ModlUtils::PatternInstanceBase`, `UGS::OM::SubObject`, and `UGS::OM::MethodicObject`. Class identity does not assign physical roles or units to the row scalars. The compact row key is an unsigned value in the owning operation lane, including zero. Its numeric value is separate from the explicit row ordinal and does not establish an offset-store or feature-operation reference.
 
@@ -2575,7 +2567,8 @@ competing readings, including zero atoms inside a binary64 encoding, leave the
 witness unassigned. The native record retains the class selector, exact atoms,
 ordered reference tokens, sentinel presence, and complete witness span. Its
 point in millimetres is the coordinate tuple multiplied by 250. The reference
-lane has no assigned authored face or axial extent role.
+lane has no assigned authored face or axial extent role. No byte of the record
+has an assigned start, hand, or length role.
 
 For an admitted witness, the second complete type-`03` text frame supplies the
 nominal diameter when it is `M<diameter>_x_<pitch>` (also uppercase `X`), or
@@ -2584,6 +2577,9 @@ positive and finite; fraction components and threads are positive integers.
 Metric diameter is in millimetres; fractional-inch diameter is multiplied by
 25.4. This is the nominal thread diameter, independent of the cylindrical BRep
 diameter.
+The thread pitch is the metric `<pitch>` in millimetres, or 25.4 divided by
+`<threads>`. The first frame is the name of the thread profile, and the pair of
+frames is the thread's standard size.
 
 The point selects a cylindrical face group only when exactly one candidate
 has its axis within 1e-6 mm of the point, includes the point in its boundary
@@ -2653,11 +2649,13 @@ The payload contains at most one counted branch group beginning `a0 5a, family, 
 
 The `Studio Surface` operation label identifies a freeform-surface construction. Its control geometry and construction controls remain unresolved until the corresponding parameter fields are assigned.
 
-A `TEXT` operation is not a modeling feature. A payload that contains exactly
-two ordered strings projects one semantic text annotation. The first string is
-the visible text and the second string is the font family. The operation label
-is both the annotation object and its native reference. Any other payload
-cardinality remains native-only.
+The `TEXT` operation label identifies a text curve. The owning OM registry
+declares `UGS::TTG_feature_parms`, derived from `UGS::FEATURE_CURVE_PARMS`. A
+payload that contains exactly two ordered strings, the first nonblank, projects
+a text curve. The first string is the text and the second string is the font
+family. The size and the placement are unread: the curve states no height and
+no placement, and the feature is marked `unstated: members`. Any other payload
+cardinality is a native operation.
 
 One complete construction-identity group projects hole diameters when its operation set equals the complete typed through-hole template set. Without a construction group, the complete set of distinct typed through-hole operations uses the same rule. Every operation either resolves through its primary-body field to exactly one transferred output body, or every operation lacks that relation and the document contains exactly one connected solid body. Mixed resolved and unresolved ownership or more than one candidate connected solid rejects the projection. Operations are partitioned by equal output-body identity. Each output body is solid and owns exactly one region containing exactly one shell. For each partition, that shell's complete face ownership graph contains exactly one reversed two-loop cylindrical face per operation. Every coedge in both loops resolves to a circular carrier whose radius equals the cylinder radius within the document linear tolerance, whose axis is parallel to the cylinder axis within the angular tolerance, and whose center lies on the cylinder axis within the linear tolerance. All carriers in one loop occupy one axial station within the linear tolerance, and the two loop stations differ by more than that tolerance. Every cylinder radius in the partition is finite, positive, and bitwise equal. Every operation in the partition receives twice that radius. When the unique-connected-solid form satisfies the complete rule, every operation also receives that solid as its output. Distinct output bodies may carry distinct diameters. This is permutation-invariant for operations sharing one output image. Multiple construction groups, unmatched templates or owned cylinders, a non-through template, duplicate operation identity, missing or ambiguous output ownership, a sheet or structurally disconnected output, an incomplete topology ownership graph, an empty, noncircular, off-axis, coincident, or differently bounded cylinder loop, or differing radii within one output partition leave every diameter absent atomically.
 
@@ -2872,7 +2870,7 @@ reference selects the owning body XMT. Duplicate matches across streams remain
 unresolved. This declared-integer representation is distinct from the mesh
 ignored-field exact-identity representation. Only the exact decoded body in
 the selected stream supplies an output. A BREP feature with resolved outputs
-projects `StoredGeometry`; a referenced body without decoded topology supplies
+projects `Stored`; a referenced body without decoded topology supplies
 no output. Conflicting body-image, identity, GROUP/partition or attribute
 witnesses reject their shared result selection.
 

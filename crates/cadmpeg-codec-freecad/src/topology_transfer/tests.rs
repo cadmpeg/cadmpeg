@@ -38,7 +38,7 @@ fn translation(x: f64, y: f64, z: f64) -> Transform {
 }
 
 fn test_indexed_polygon(
-    nodes: Vec<cadmpeg_ir::features::geometry::FinitePoint3>,
+    nodes: Vec<cadmpeg_ir::units::FinitePoint3>,
     parameters: Option<Vec<FiniteReal>>,
     deflection: cadmpeg_ir::scalar::NonNegativeReal,
 ) -> Result<IndexedPolygon, CodecError> {
@@ -49,7 +49,7 @@ fn geometry_for_kind(kind: TextShapeKind) -> TextTShapeGeometry {
     match kind {
         TextShapeKind::Vertex => TextTShapeGeometry::Vertex {
             tolerance: cadmpeg_ir::scalar::FiniteReal::ZERO,
-            point: cadmpeg_ir::features::geometry::FinitePoint3::ZERO,
+            point: cadmpeg_ir::units::FinitePoint3::ZERO,
             representations: Vec::new(),
         },
         TextShapeKind::Edge => TextTShapeGeometry::Edge {
@@ -78,7 +78,7 @@ const EPS_COLOR_COMPONENT: f64 = 1.0e-6;
 
 #[test]
 fn indexed_polygon_pairs_checked_samples() {
-    let node = cadmpeg_ir::features::geometry::FinitePoint3::ZERO;
+    let node = cadmpeg_ir::units::FinitePoint3::ZERO;
     let polygon = test_indexed_polygon(
         vec![node],
         Some(vec![
@@ -105,7 +105,7 @@ fn indexed_polygon_pairs_checked_samples() {
 
 #[test]
 fn indexed_polygon_admits_only_aligned_parameters() {
-    let node = cadmpeg_ir::features::geometry::FinitePoint3::ZERO;
+    let node = cadmpeg_ir::units::FinitePoint3::ZERO;
     let deflection = cadmpeg_ir::scalar::NonNegativeReal::ZERO;
     assert!(test_indexed_polygon(vec![node], Some(vec![]), deflection).is_err());
     let polygon = test_indexed_polygon(
@@ -512,11 +512,8 @@ fn edge_representation_selection_follows_family_rules() {
         },
         _ => panic!("test helper kind {kind}"),
     };
-    let point =
-        |x, y, z| cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(x, y, z)).unwrap();
-    let vector = |x, y, z| {
-        cadmpeg_ir::features::geometry::FiniteVector3::new(Vector3::new(x, y, z)).unwrap()
-    };
+    let point = |x, y, z| cadmpeg_ir::units::FinitePoint3::new(Point3::new(x, y, z)).unwrap();
+    let vector = |x, y, z| cadmpeg_ir::units::FiniteVector3::new(Vector3::new(x, y, z)).unwrap();
     let curves = [
         TextCurve::Line {
             origin: point(0.0, 0.0, 0.0),
@@ -743,7 +740,6 @@ fn non_manifold_incidence_does_not_invent_a_radial_order() {
                 sense: Sense::Forward,
                 use_curve: None,
                 pcurves: Vec::new(),
-                native_ref: None,
             }
         })
         .collect::<Vec<_>>();
@@ -763,7 +759,6 @@ fn non_manifold_incidence_does_not_invent_a_radial_order() {
                 sense: Sense::Forward,
                 use_curve: None,
                 pcurves: Vec::new(),
-                native_ref: None,
             }
         })
         .collect::<Vec<_>>();
@@ -788,7 +783,6 @@ fn non_manifold_incidence_does_not_invent_a_radial_order() {
         sense: Sense::Forward,
         use_curve: None,
         pcurves: Vec::new(),
-        native_ref: None,
     }];
     close_radial_rings(&mut singleton);
     assert_eq!(singleton[0].radial_next, id);
@@ -899,11 +893,9 @@ fn adjacent_pcurve_domain_rounding_is_canonicalized() {
 
 #[test]
 fn indirect_analytic_frames_reverse_the_pcurve_u_parameter() {
-    let origin = cadmpeg_ir::features::geometry::FinitePoint3::ZERO;
-    let axis =
-        cadmpeg_ir::features::geometry::FiniteVector3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap();
-    let reference =
-        cadmpeg_ir::features::geometry::FiniteVector3::new(Vector3::new(1.0, 0.0, 0.0)).unwrap();
+    let origin = cadmpeg_ir::units::FinitePoint3::ZERO;
+    let axis = cadmpeg_ir::units::FiniteVector3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap();
+    let reference = cadmpeg_ir::units::FiniteVector3::new(Vector3::new(1.0, 0.0, 0.0)).unwrap();
     let surface = TextSurface::Sphere {
         center: origin,
         axis,
@@ -1068,27 +1060,6 @@ Co 1001000 +2 0 *
         Some(4.0)
     );
     assert_eq!(result.ir().geometry.bodies[0].visible, Some(false));
-    assert_eq!(result.ir().model.presentation_documents.len(), 1);
-    assert_eq!(result.ir().model.view_presentations.len(), 1);
-    let view = &result.ir().model.view_presentations[0];
-    assert!(view
-        .object
-        .as_ref()
-        .map(cadmpeg_ir::ids::Identity::as_str)
-        .is_some_and(|id| id.ends_with("Shape")));
-    assert_eq!(view.order, 0);
-    assert_eq!(view.expanded, Some(true));
-    assert_eq!(view.visible, Some(false));
-    assert_eq!(
-        view.line_width
-            .map(cadmpeg_ir::scalar::NonNegativeReal::get),
-        Some(2.5)
-    );
-    assert_eq!(
-        view.point_size
-            .map(cadmpeg_ir::scalar::NonNegativeReal::get),
-        Some(4.0)
-    );
     let color = result.ir().geometry.bodies[0].color.expect("shape color");
     assert!((color.r() - f64::from(0x33_u8) / 255.0).abs() < EPS_COLOR_COMPONENT);
     assert!((color.g() - f64::from(0x66_u8) / 255.0).abs() < EPS_COLOR_COMPONENT);
@@ -1153,8 +1124,7 @@ Co 1001000 +2 0 *
         .coedges
         .iter()
         .all(|coedge| !coedge.pcurves.is_empty()));
-    let report =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let report = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(
         report
             .findings
@@ -1206,12 +1176,12 @@ So 1001000 +2 0 *
     assert!(matches!(
         result.ir().geometry.surfaces[0].geometry,
         cadmpeg_ir::geometry::SurfaceGeometry::Solved(SolvedSurfaceGeometry::Polygonal(ref surface))
-            if (surface.chordal_deflection().get() - 0.02).abs() < f64::EPSILON
+            if surface.chordal_deflection().is_some_and(|value| (value.get() - 0.02).abs() < f64::EPSILON)
     ));
     assert!(matches!(
         result.ir().geometry.curves[0].geometry,
         cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Polyline(ref polyline))
-            if (polyline.chordal_deflection().get() - 0.01).abs() < f64::EPSILON
+            if polyline.chordal_deflection().is_some_and(|value| (value.get() - 0.01).abs() < f64::EPSILON)
     ));
     assert_eq!(
         result.ir().geometry.edges[0]
@@ -1220,8 +1190,7 @@ So 1001000 +2 0 *
         Some([0.0, 1.0])
     );
     assert!(result.report().losses.is_empty());
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(
         validation.findings.iter().all(|finding| {
             finding.severity < cadmpeg_ir::report::Severity::Error
@@ -1272,7 +1241,7 @@ Co 1001000 +2 0 *
     assert_eq!(second.radial_next, first.id);
     assert_ne!(first.pcurves, second.pcurves);
     assert!(!first.pcurves.is_empty() && !second.pcurves.is_empty());
-    let errors = cadmpeg_ir::validate_neutral(result.ir(), Vec::new())
+    let errors = cadmpeg_ir::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .findings
         .into_iter()
@@ -1685,8 +1654,7 @@ Co 1001000 +2 1 +2 3 *
         .expect("required invariant");
         assert_eq!((start.x - end.x).abs(), 2.0);
     }
-    let report =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let report = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(
         report.findings.iter().all(|finding| finding.severity
             < cadmpeg_ir::report::Severity::Error
@@ -1777,7 +1745,7 @@ fn numerical_followup_similarity_and_normalization_are_scale_independent() {
         assert_eq!(super::uniform_scale(similarity).unwrap().get(), a);
         assert_eq!(
             super::transform_normalized_vector(similarity, Vector3::new(1., 0., 0.))
-                .map(cadmpeg_ir::features::geometry::FiniteVector3::get),
+                .map(cadmpeg_ir::units::FiniteVector3::get),
             Some(Vector3::new(1., 0., 0.))
         );
         assert_eq!(

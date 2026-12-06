@@ -53,6 +53,7 @@ pub type ProcessDimension<T> = Dimension<T, ParamRef>;
 /// `value` is present.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "Choice_{T}"))]
 #[serde(
     deny_unknown_fields,
     bound(
@@ -60,6 +61,7 @@ pub type ProcessDimension<T> = Dimension<T, ParamRef>;
         deserialize = "T: ::serde::de::DeserializeOwned"
     )
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Choice<T> {
     /// The variant the parameters map to.
     #[serde(
@@ -83,6 +85,7 @@ pub struct Choice<T> {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct WorkpieceSelection {
     /// An index into the `workpieces` of the operation's setup. `None` is a
     /// selection of design entities that no workpiece places, read in the
@@ -104,11 +107,14 @@ pub struct WorkpieceSelection {
 /// workpiece's `placement`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "Process{K}Construction"))]
 #[cfg_attr(
     feature = "schema",
     schemars(bound = "K: JsonSchema, K::Value: JsonSchema")
 )]
 #[serde(deny_unknown_fields, bound(serialize = "K: Clone", deserialize = ""))]
+#[derive(cadmpeg_derive::OneZero)]
+#[one_zero(Construction<K>)]
 pub struct ProcessConstruction<K: ConstructionKind> {
     /// An index into the `workpieces` of the operation's setup. `None` reads
     /// design entities in the definition's frame.

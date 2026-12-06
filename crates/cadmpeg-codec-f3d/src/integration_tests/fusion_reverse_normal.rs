@@ -4,61 +4,104 @@
 
 use std::io::Cursor;
 
-use cadmpeg_core::json;
-use cadmpeg_ir::{Codec, DecodeOptions};
+use cadmpeg_ir::{Codec, DecodeOptions, DecodeResult};
 use serde_json::Value;
 
 use crate::loss::F3dLossCode;
+use crate::test_support::design_facts::{history_graph, operation, pick_records, rows, wire};
 use crate::F3dCodec;
 
-/// The decoded IR of a corpus file as JSON, after checking that the neutral
-/// model validates.
-fn decoded(bytes: &[u8]) -> Value {
+/// A decode whose neutral model validates.
+fn decoded(bytes: &[u8]) -> DecodeResult {
     let result = F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode the corpus file");
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone()).unwrap();
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
-    assert!(
-        !result.report().losses.iter().any(|loss| loss.code
-            == F3dLossCode::FeatureReverseNormalBodyProducerUnresolved.kind()),
-        "{:#?}",
-        result.report().losses
-    );
-    cadmpeg_test_support::wire::in_memory_json(result.ir())
-}
-
-fn features<'a>(ir: &'a Value, tag: &str) -> Vec<&'a Value> {
-    ir["model"]["features"]
-        .as_array()
-        .expect("feature list")
-        .iter()
-        .filter(|feature| feature["source_tag"] == tag)
-        .collect()
+    result
 }
 
 /// Checks that the one Reverse Normal selects the output bodies of the
 /// Revolves, in Revolve order, and depends on every Revolve.
-fn assert_reverse_selects_revolve_bodies(ir: &Value, revolve_count: usize) {
-    let revolves = features(ir, "Revolve");
-    assert_eq!(revolves.len(), revolve_count);
-    let [reverse] = features(ir, "Reverse Normal")[..] else {
+fn assert_reverse_selects_revolve_bodies(result: &DecodeResult, revolve_count: usize) {
+    let wire = wire(result.ir());
+    let [stated] = reverse_normals(&wire)[..] else {
         panic!("one Reverse Normal");
     };
-    let operation = &reverse["definition"]["value"];
-    assert_eq!(operation["kind"], "reverse_shape");
-    let source = &operation["value"]["source"];
-    assert_eq!(source["kind"], "resolved", "{source:#}");
+    assert_eq!(reversed_records(stated).len(), revolve_count);
+    let mut revolves = rows(&wire["design"]["features"])
+        .iter()
+        .filter(|feature| feature["definition"]["operation"]["kind"] == "revolve")
+        .collect::<Vec<_>>();
+    revolves.sort_by_key(|feature| timeline_position(&wire, feature));
+    assert_eq!(revolves.len(), revolve_count);
+    let native = crate::test_support::native_fixture::f3d_native(result.ir());
+    let graph = history_graph(&native);
+    let scope_of = |feature: &Value| {
+        native
+            .design_parameter_scopes
+            .iter()
+            .find(|scope| Some(scope.id.as_str()) == feature["native_ref"].as_str())
+            .expect("feature scope")
+    };
+    let reverse = scope_of(stated);
+    let selected_slots = reversed_records(stated)
+        .iter()
+        .map(|records| {
+            let [record] = records.as_slice() else {
+                panic!("one body operand");
+            };
+            let operand = native
+                .design_body_recipe_operands
+                .iter()
+                .find(|operand| {
+                    operand.scope_record_index == reverse.record_index
+                        && u64::from(operand.record_index()) == *record
+                        && crate::ids::native_stream(&operand.id)
+                            == crate::ids::native_stream(&reverse.id)
+                })
+                .expect("body operand");
+            operand.resolved_body_slot.expect("resolved body slot")
+        })
+        .collect::<Vec<_>>();
+    let inserted_slots = revolves
+        .iter()
+        .map(|revolve| {
+            let scope = scope_of(revolve);
+            let history = graph
+                .history_id(scope)
+                .and_then(|id| native.asm_histories.iter().find(|history| history.id == id))
+                .expect("revolve history");
+            let state = history
+                .states()
+                .iter()
+                .find(|state| Some(state.state_id) == scope.history_state_id())
+                .expect("revolve state");
+            let [slot] = state
+                .transition
+                .as_ref()
+                .expect("transition")
+                .topology
+                .bodies
+                .inserted
+                .as_slice()
+            else {
+                panic!("one inserted body");
+            };
+            *slot
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(selected_slots, inserted_slots);
     let produced = revolves
         .iter()
-        .flat_map(|revolve| revolve["outputs"].as_array().expect("outputs").clone())
+        .flat_map(|revolve| scope_of(revolve).output_bodies.iter().cloned())
         .collect::<Vec<_>>();
     assert_eq!(produced.len(), revolve_count);
-    assert_eq!(source["value"]["bodies"], json!(produced));
-    let dependencies = reverse["dependencies"].as_array().expect("dependencies");
+    assert_eq!(reverse.output_bodies, produced);
+    let dependencies = crate::history::body_producers::read(&native, &graph, reverse);
     for revolve in revolves {
-        assert!(dependencies.contains(&revolve["id"]), "{dependencies:#?}");
+        let scope = scope_of(revolve);
+        assert!(dependencies.iter().any(|producer| producer.id == scope.id));
     }
 }
 
@@ -66,20 +109,20 @@ fn assert_reverse_selects_revolve_bodies(ir: &Value, revolve_count: usize) {
 fn a_reverse_normal_of_one_revolved_body_selects_that_body() {
     // Fusion: Revolve1 of a closed rectangle as a surface body, then Reverse
     // Normal1 of Body1. One surface body of four faces.
-    let ir = decoded(include_bytes!(
+    let decoded = decoded(include_bytes!(
         "../../../../corpus/f3d/reverse_normal_revolve.f3d"
     ));
-    assert_reverse_selects_revolve_bodies(&ir, 1);
+    assert_reverse_selects_revolve_bodies(&decoded, 1);
 }
 
 #[test]
 fn a_reverse_normal_of_two_revolved_bodies_selects_both_bodies() {
     // Fusion: Revolve1 and Revolve2 each make one surface body, then Reverse
     // Normal1 of Body1 and Body2. Two surface bodies of eight faces.
-    let ir = decoded(include_bytes!(
+    let decoded = decoded(include_bytes!(
         "../../../../corpus/f3d/reverse_normal_two_revolves.f3d"
     ));
-    assert_reverse_selects_revolve_bodies(&ir, 2);
+    assert_reverse_selects_revolve_bodies(&decoded, 2);
 }
 
 /// The IR of a corpus file as JSON, and whether the report charges
@@ -89,8 +132,7 @@ fn decoded_with_inferred_history(bytes: &[u8]) -> (Value, bool) {
     let result = F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode the corpus file");
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone()).unwrap();
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     let inferred = result
         .report()
@@ -98,35 +140,45 @@ fn decoded_with_inferred_history(bytes: &[u8]) -> (Value, bool) {
         .iter()
         .any(|loss| loss.code == F3dLossCode::HistoricalBodyRecipeHistoryInferred.kind());
     (
-        cadmpeg_test_support::wire::in_memory_json(result.ir()),
+        cadmpeg_core::serde_erase::json::to_value(result.ir())
+            .expect("serialize the decoded document"),
         inferred,
     )
 }
 
-/// The features named `Reverse Normal1`, in timeline order.
+/// The Reverse Normal features of the design, in timeline order.
 fn reverse_normals(ir: &Value) -> Vec<&Value> {
-    let mut features = ir["model"]["features"]
-        .as_array()
-        .expect("feature list")
+    let features = rows(&ir["design"]["features"])
         .iter()
         .filter(|feature| feature["name"] == "Reverse Normal1")
         .collect::<Vec<_>>();
-    features.sort_by_key(|feature| feature["ordinal"].as_u64());
-    features
+    let mut positions = features
+        .iter()
+        .map(|feature| timeline_position(ir, feature))
+        .zip(features.iter().copied())
+        .collect::<Vec<_>>();
+    positions.sort_by_key(|(position, _)| *position);
+    positions.into_iter().map(|(_, feature)| feature).collect()
 }
 
-/// The model bodies that a Reverse Normal feature reverses.
-fn reversed_bodies(feature: &Value) -> Vec<&str> {
-    let definition = &feature["definition"]["value"];
-    assert_eq!(definition["kind"], "reverse_shape", "{definition}");
-    let source = &definition["value"]["source"];
-    assert_eq!(source["kind"], "resolved", "{source}");
-    source["value"]["bodies"]
-        .as_array()
-        .expect("resolved bodies")
+/// The position of `feature` among the members of the one timeline.
+fn timeline_position(ir: &Value, feature: &Value) -> usize {
+    let [timeline] = rows(&ir["design"]["containers"]) else {
+        panic!("one timeline");
+    };
+    rows(&timeline["value"]["members"])
         .iter()
-        .filter_map(Value::as_str)
-        .collect()
+        .position(|member| member["value"] == feature["id"])
+        .expect("a timeline member")
+}
+
+/// The record of each body that a Reverse Normal feature reverses.
+fn reversed_records(feature: &Value) -> Vec<Vec<u64>> {
+    let native = operation(feature, "native");
+    assert_eq!(native["kind"], "f3d:reverse_shape", "{native}");
+    let bodies = &native["native_options"]["f3d:bodies"];
+    assert_eq!(bodies["kind"], "selection", "{native}");
+    pick_records(&bodies["value"])
 }
 
 #[test]
@@ -146,7 +198,7 @@ fn a_reverse_normal_of_one_component_reverses_both_of_its_bodies() {
     assert!(operations[0]["link"].is_null(), "{}", operations[0]);
     let features = reverse_normals(&ir);
     assert_eq!(features.len(), 1);
-    assert_eq!(reversed_bodies(features[0]).len(), 2);
+    assert_eq!(reversed_records(features[0]).len(), 2);
 }
 
 #[test]
@@ -175,26 +227,31 @@ fn each_linked_scope_of_a_two_component_reverse_normal_reverses_its_own_body() {
     let features = reverse_normals(&ir);
     assert_eq!(features.len(), 2);
     assert_eq!(
-        features[1]["ordinal"].as_u64(),
-        features[0]["ordinal"].as_u64().map(|ordinal| ordinal + 1)
+        timeline_position(&ir, features[1]),
+        timeline_position(&ir, features[0]) + 1
     );
-    assert_ne!(
-        features[0]["product_definition"],
-        features[1]["product_definition"]
-    );
+    assert_ne!(features[0]["component"], features[1]["component"]);
     let model_bodies = ir["geometry"]["bodies"]
         .as_array()
-        .expect("bodies")
+        .unwrap()
         .iter()
         .filter_map(|body| body["id"].as_str())
         .collect::<std::collections::HashSet<_>>();
     let mut reversed = std::collections::HashSet::new();
     for feature in features {
-        let bodies = reversed_bodies(feature);
-        assert_eq!(bodies.len(), 1, "{feature}");
-        // Each linked scope reverses a different model body.
-        assert!(model_bodies.contains(bodies[0]), "{bodies:?}");
-        assert!(reversed.insert(bodies[0]), "{bodies:?}");
+        let records = reversed_records(feature);
+        assert_eq!(records.len(), 1, "{feature}");
+        let scope = linked
+            .iter()
+            .find(|scope| scope["id"] == feature["native_ref"])
+            .expect("feature scope");
+        let bodies = scope["output_bodies"].as_array().expect("output bodies");
+        let [body] = bodies.as_slice() else {
+            panic!("one reversed body")
+        };
+        let body = body.as_str().unwrap();
+        assert!(model_bodies.contains(body), "{body}");
+        assert!(reversed.insert(body), "{body}");
     }
 }
 
@@ -230,21 +287,18 @@ fn each_component_of_a_linked_reverse_normal_reverses_its_own_bodies() {
         assert_eq!(
             features
                 .iter()
-                .map(|feature| reversed_bodies(feature).len())
+                .map(|feature| reversed_records(feature).len())
                 .collect::<Vec<_>>(),
             counts
         );
         let components = features
             .iter()
-            .map(|feature| feature["product_definition"].as_str())
+            .map(|feature| feature["component"].as_str())
             .collect::<std::collections::HashSet<_>>();
         assert_eq!(components.len(), counts.len());
-        let first = features[0]["ordinal"].as_u64().expect("ordinal");
+        let first = timeline_position(&ir, features[0]);
         for (at, feature) in features.iter().enumerate() {
-            assert_eq!(
-                feature["ordinal"].as_u64(),
-                Some(first + u64::try_from(at).unwrap())
-            );
+            assert_eq!(timeline_position(&ir, feature), first + at);
         }
     }
 }

@@ -7,13 +7,14 @@ use std::path::Path;
 use anyhow::{anyhow, Context};
 use cadmpeg_core::decode::{ContentScope, DecodeArena, DecodeContext, View};
 use cadmpeg_ir::codec::{Confidence, DecodeOptions};
+use cadmpeg_ir::report::strictness::Strictness;
 use cadmpeg_ir::{CadIr, DecodeSidecar, ReadFailure, ReadOptions};
 
 use cadmpeg_registry::{
     ForcedInput, InputCatalog, ResolveSourceError, ResolvedSource, Selection, DETECTION_PREFIX_LEN,
 };
 
-use crate::application::artifact_store::{self, SidecarLoad};
+use crate::application::artifact_store::{self, PayloadSpool, SidecarLoad};
 use crate::application::document::{LoadOrigin, LoadedDocument};
 use crate::application::refusal::{ApplicationError, ConversionRefusal};
 
@@ -46,16 +47,29 @@ pub(crate) fn load_artifact(
     options: &DecodeOptions,
     forced: Option<ForcedInput>,
 ) -> Result<LoadedDocument, ApplicationError> {
-    let document = load(catalog, path, options, forced)?;
+    load_artifact_spooled(catalog, path, options, forced, None)
+}
+
+/// [`load_artifact`], with a native decode that leaves the canonical JSON of
+/// the document in `spool` ([`LoadedDocument::rendering`]).
+pub(crate) fn load_artifact_spooled(
+    catalog: &InputCatalog,
+    path: &Path,
+    options: &DecodeOptions,
+    forced: Option<ForcedInput>,
+    spool: Option<&PayloadSpool>,
+) -> Result<LoadedDocument, ApplicationError> {
+    let document = load(catalog, path, options, forced, spool)?;
     print_load_notice(path, &document);
     Ok(document)
 }
 
 fn print_load_notice(path: &Path, document: &LoadedDocument) {
-    if let Some(loss) = &document.stale_sidecar {
-        eprintln!("warning: {}: {}", loss.code, loss.message);
-    }
-    for entry in &document.read_report {
+    for entry in document
+        .read_report
+        .iter()
+        .flat_map(|report| &report.losses)
+    {
         eprintln!("warning: {}: {}", entry.code, entry.message);
     }
     if let Some(note) = scope_note(document.ir.scope()) {
@@ -77,10 +91,17 @@ fn print_load_notice(path: &Path, document: &LoadedDocument) {
     }
 }
 
-/// The note for a document whose scope is below full: the arenas of an
-/// excluded class state nothing about the source.
+/// The note for a document that excludes `model` or `design`. The arenas of
+/// an excluded class state nothing about the source. `process` left false
+/// beside a held `design` is the ordinary design-depth result (§2.1), not a
+/// shortfall of the request.
 fn scope_note(scope: ContentScope) -> Option<String> {
-    let excluded = scope.missing_from(ContentScope::full());
+    let required = if scope.design {
+        ContentScope::design()
+    } else {
+        ContentScope::full()
+    };
+    let excluded = scope.missing_from(required);
     (!excluded.is_empty()).then(|| {
         format!(
             "the document's scope excludes {excluded}; the arenas of an excluded class state \
@@ -94,11 +115,16 @@ fn load(
     path: &Path,
     options: &DecodeOptions,
     forced: Option<ForcedInput>,
+    spool: Option<&PayloadSpool>,
 ) -> Result<LoadedDocument, ApplicationError> {
     let companions = companions::Directory::beside(path);
     let arena = DecodeArena::new();
     let ctx =
         DecodeContext::new(&arena, &options.policy, options.depth).with_companions(&companions);
+    let ctx = match spool {
+        Some(spool) => ctx.with_spool(spool),
+        None => ctx,
+    };
     let mut file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
     let mut prefix =
         cadmpeg_container::compound::read_detection_prefix(&ctx, &mut file, DETECTION_PREFIX_LEN)?;
@@ -142,15 +168,21 @@ fn load(
     // §3.5).
     let read_options = ReadOptions {
         limits: options.policy.limits,
-        strictness: options.strictness.clone(),
+        strictness: Strictness::default(),
     };
     let read = CadIr::read(&prefix, &read_options).map_err(|error| match error {
         ReadFailure::ResourceLimit(limit) => {
             ApplicationError::from(cadmpeg_core::CodecError::ResourceLimit(limit))
         }
-        ReadFailure::StrictRejected { report, entry } => {
-            ConversionRefusal::StrictReadRejected { report, entry }.into()
+        ReadFailure::StrictRejected {
+            report,
+            entry,
+            depth,
+        } => ConversionRefusal::StrictReadRejected {
+            report: cadmpeg_ir::report::decode::DecodeReport::of_cadir_read(report, depth),
+            entry,
         }
+        .into(),
         _ if names_decode_sidecar(path) => anyhow!(
             "{} is a decode sidecar; pass the CADIR document beside it",
             path.display()
@@ -163,24 +195,37 @@ fn load(
         .into(),
     })?;
     let input_bytes = cadmpeg_core::decode::u64_from_index(prefix.len());
-    Ok(
-        match artifact_store::load_matching_sidecar(path, &prefix, max_bytes)? {
-            SidecarLoad::Absent => LoadedDocument::read(read, input_bytes),
-            SidecarLoad::Stale(loss) => {
-                LoadedDocument::read(read, input_bytes).with_stale_sidecar(loss)
-            }
-            SidecarLoad::Matching(sidecar) => {
-                let DecodeSidecar {
-                    report, fidelity, ..
-                } = *sidecar;
-                let (document, read_report, fidelity) = read
+    let sidecar = artifact_store::load_matching_sidecar(path, &prefix, max_bytes)?;
+    let loaded = match sidecar {
+        SidecarLoad::Absent => LoadedDocument::read(read, input_bytes, None),
+        SidecarLoad::Stale(loss) => LoadedDocument::read(read, input_bytes, Some(loss)),
+        SidecarLoad::Matching(sidecar, notes) => {
+            let DecodeSidecar {
+                report, fidelity, ..
+            } = *sidecar;
+            let (document, mut read_report, fidelity) = match fidelity {
+                Some(fidelity) => read
                     .with_sidecar(fidelity)
-                    .map_err(|error| anyhow!("{}: {error}", path.display()))?;
-                LoadedDocument::restored(document, report, fidelity, input_bytes)
-                    .with_read_report(read_report)
-            }
-        },
-    )
+                    .map_err(|error| anyhow!("{}: {error}", path.display()))?,
+                None => read.without_sidecar(),
+            };
+            read_report.extend(notes);
+            LoadedDocument::restored(document, report, fidelity, input_bytes)
+                .with_read_report(read_report)
+        }
+    };
+    let report = loaded
+        .read_report
+        .as_ref()
+        .ok_or_else(|| anyhow!("CADIR read report is absent"))?;
+    if let Some(entry) = options.strictness.first_refused(&report.losses, false) {
+        return Err(ConversionRefusal::StrictReadRejected {
+            report: report.clone(),
+            entry,
+        }
+        .into());
+    }
+    Ok(loaded)
 }
 
 /// Whether the file name has the decode-sidecar suffix that `dump` writes
@@ -192,7 +237,7 @@ fn names_decode_sidecar(path: &Path) -> bool {
 }
 
 #[cfg(test)]
-#[allow(clippy::default_trait_access, clippy::unwrap_used)]
+#[allow(clippy::default_trait_access)]
 mod tests {
     use super::load_artifact;
     use crate::application::document::LoadOrigin;
@@ -213,6 +258,7 @@ mod tests {
                  state nothing about the source"
             )
         );
+        assert_eq!(super::scope_note(ContentScope::design()), None);
         assert_eq!(super::scope_note(ContentScope::full()), None);
     }
 
@@ -243,7 +289,7 @@ mod tests {
         std::fs::write(&path, &text).unwrap();
         let report: DecodeReport = json::from_value(cadmpeg_core::json!({
             "identity": {"kind": "unclassified", "format": "test"},
-            "transfer": {"kind": "full", "geometry_transferred": false},
+            "transfer": {"kind": "design", "geometry_transferred": false},
             "coverage": {},
             "losses": [],
             "notes": [],
@@ -287,6 +333,73 @@ mod tests {
         assert_eq!(loss.code, cadmpeg_ir::source_fidelity::sidecar_stale_kind());
         assert_eq!(loss.severity, cadmpeg_ir::report::Severity::Warning);
     }
+
+    #[test]
+    fn newer_report_and_fidelity_are_reported_and_the_report_survives() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("part.cadir.json");
+        let text = CadIr::empty().to_canonical_json().unwrap();
+        std::fs::write(&path, &text).unwrap();
+        let report =
+            DecodeReport::of_cadir_read(Vec::new(), cadmpeg_core::decode::DecodeDepth::Design);
+        let fidelity =
+            SourceFidelity::new(cadmpeg_ir::hash::digest::Sha256Digest::digest(b"source"));
+        let sidecar = DecodeSidecar::bind_sha256(
+            cadmpeg_ir::hash::digest::Sha256Digest::digest(text.as_bytes()),
+            report,
+            fidelity.clone(),
+        );
+        let sidecar_path = cadmpeg_ir::decode_sidecar_path(&path).unwrap();
+        let mut wire = json::to_value(sidecar).unwrap();
+        wire["report"]["future"] = cadmpeg_core::json!(true);
+        wire["future"] = cadmpeg_core::json!(true);
+        std::fs::write(&sidecar_path, wire.to_string()).unwrap();
+        let load = || {
+            load_artifact(
+                &InputCatalog::with_builtins(),
+                &path,
+                &DecodeOptions::default(),
+                Some(ForcedInput::Cadir),
+            )
+            .unwrap()
+        };
+        let loaded = load();
+        assert_eq!(loaded.fidelity(), Some(&fidelity));
+        let losses = &loaded.read_report.as_ref().unwrap().losses;
+        assert!(losses
+            .iter()
+            .any(|loss| loss.code == cadmpeg_ir::source_fidelity::sidecar_report_unread_kind()));
+        assert!(losses
+            .iter()
+            .any(|loss| loss.code.to_string() == "read/member.ignored"));
+        wire["fidelity"]["future"] = cadmpeg_core::json!(true);
+        std::fs::write(sidecar_path, wire.to_string()).unwrap();
+        let loaded = load();
+        assert!(loaded.stale_sidecar.is_none());
+        assert!(
+            matches!(&loaded.origin, LoadOrigin::Restored { report: cadmpeg_ir::source_fidelity::SidecarReport::Unread(original), .. } if original == wire["report"].as_object().unwrap())
+        );
+        assert!(loaded
+            .read_report
+            .as_ref()
+            .unwrap()
+            .losses
+            .iter()
+            .any(|loss| loss.code == cadmpeg_ir::source_fidelity::sidecar_fidelity_unread_kind()));
+        let mut options = DecodeOptions::default();
+        options.strictness.floor = Some(cadmpeg_ir::report::Severity::Warning);
+        let error = load_artifact(
+            &InputCatalog::with_builtins(),
+            &path,
+            &options,
+            Some(ForcedInput::Cadir),
+        )
+        .unwrap_err();
+        assert!(matches!(
+            error.refusal(),
+            Some(crate::application::refusal::ConversionRefusal::StrictReadRejected { .. })
+        ));
+    }
     #[test]
     fn a_record_the_read_gives_up_takes_its_sidecar_annotations() {
         let directory = tempfile::tempdir().unwrap();
@@ -300,7 +413,7 @@ mod tests {
         std::fs::write(&path, &text).unwrap();
         let report: DecodeReport = json::from_value(cadmpeg_core::json!({
             "identity": {"kind": "unclassified", "format": "test"},
-            "transfer": {"kind": "full", "geometry_transferred": false},
+            "transfer": {"kind": "design", "geometry_transferred": false},
             "coverage": {},
             "losses": [],
             "notes": [],

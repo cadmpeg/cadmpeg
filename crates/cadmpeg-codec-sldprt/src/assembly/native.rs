@@ -19,6 +19,7 @@ use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 
 use crate::loss::SldprtLossCode;
 
+use super::mates::InstanceNames;
 use super::AssemblyProjection;
 
 /// The kind of a component tree section the decode gives up.
@@ -37,9 +38,19 @@ pub(crate) struct TreeSection<'a> {
 #[derive(Debug, Default)]
 pub(super) struct NativeAssembly {
     definitions: Vec<NativeDefinition>,
+    links: Vec<AssemblyLink>,
     placements: Vec<NativePlacement>,
     losses: Vec<LossNote>,
     given_up: Vec<GivenUpPart>,
+}
+
+/// The document and configuration of a sub-assembly definition, which
+/// neutral `Embedded` storage cannot name.
+#[derive(Debug, serde::Serialize)]
+pub(super) struct AssemblyLink {
+    pub(super) id: String,
+    pub(super) definition: ProductDefinitionId,
+    pub(super) document: ExternalDocument,
 }
 
 impl NativeAssembly {
@@ -82,6 +93,10 @@ impl NativeAssembly {
         Ok(assembly)
     }
 
+    pub(super) fn push_link(&mut self, link: AssemblyLink) {
+        self.links.push(link);
+    }
+
     pub(super) fn push_definition(&mut self, definition: NativeDefinition) {
         self.definitions.push(definition);
     }
@@ -92,6 +107,24 @@ impl NativeAssembly {
 
     pub(super) fn push_loss(&mut self, loss: LossNote) {
         self.losses.push(loss);
+    }
+
+    /// The occurrence of each instance name that the root definition places,
+    /// or `None` where two of its instances share the name.
+    pub(super) fn root_instance_names(&self) -> InstanceNames {
+        let mut names = InstanceNames::new();
+        let Some(root) = self.definitions.iter().find(|definition| definition.root) else {
+            return names;
+        };
+        for placement in &self.placements {
+            if let (true, Some(name)) = (placement.owner == root.id, &placement.name) {
+                names
+                    .entry(name.clone())
+                    .and_modify(|occurrence| *occurrence = None)
+                    .or_insert_with(|| Some(placement.id.clone()));
+            }
+        }
+        names
     }
 
     /// Map the native structure to the neutral product projection. Each
@@ -107,7 +140,7 @@ impl NativeAssembly {
                 let name = definition
                     .source_name
                     .clone()
-                    .unwrap_or_else(|| definition.native_ref.clone());
+                    .unwrap_or_else(|| definition.id.to_string());
                 Some((definition.id.clone(), site, name))
             })
             .collect();
@@ -136,6 +169,9 @@ impl NativeAssembly {
                         let mut definition =
                             ProductDefinition::new(id.clone(), Storage::External(external));
                         definition.source_name = document_stem(&document);
+                        if document.trim().is_empty() {
+                            definition.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+                        }
                         definitions.push(definition);
                         id
                     })
@@ -145,10 +181,9 @@ impl NativeAssembly {
                         &unresolved_namespace(),
                         placement.key.clone(),
                     );
-                    definitions.push(ProductDefinition::new(
-                        id.clone(),
-                        Storage::External(ExternalDocument::default()),
-                    ));
+                    let mut definition = ProductDefinition::new(id.clone(), Storage::Embedded);
+                    definition.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+                    definitions.push(definition);
                     id
                 }
             };
@@ -162,14 +197,15 @@ impl NativeAssembly {
                 Occurrence::new(placement.id, prototype, Some(placement.transform));
             occurrence.name = placement.name;
             occurrence.visible = placement.visible;
-            occurrence.native_ref = Some(placement.native_ref);
             occurrences.push(occurrence);
         }
         AssemblyProjection {
+            links: self.links,
             definitions,
             occurrences,
             losses: self.losses,
             given_up: self.given_up,
+            mates: Vec::new(),
             carries_parasolid: false,
             virtual_sites,
         }
@@ -199,7 +235,6 @@ pub(super) struct NativeDefinition {
     /// Whether this is the model of the document being decoded.
     root: bool,
     source_name: Option<String>,
-    native_ref: String,
     /// The site key of the virtual component section whose bodies the
     /// definition owns.
     bodies_site: Option<String>,
@@ -218,7 +253,6 @@ impl NativeDefinition {
             kind: ProductDefinitionKind::Assembly,
             root: false,
             source_name,
-            native_ref: native_model_ref(model),
             bodies_site: None,
         })
     }
@@ -248,18 +282,12 @@ impl NativeDefinition {
         };
         definition.kind = Some(self.kind);
         definition.source_name = self.source_name;
-        definition.native_ref = Some(self.native_ref);
         definition
     }
 
     #[cfg(test)]
     pub(super) fn source_name(&self) -> Option<&str> {
         self.source_name.as_deref()
-    }
-
-    #[cfg(test)]
-    pub(super) fn native_ref(&self) -> &str {
-        &self.native_ref
     }
 }
 
@@ -302,7 +330,6 @@ pub(super) struct NativePlacement {
     transform: Transform,
     name: Option<String>,
     visible: Option<bool>,
-    native_ref: String,
 }
 
 impl NativePlacement {
@@ -321,7 +348,6 @@ impl NativePlacement {
         (key, occurrence): (IdentityKey, OccurrenceId),
         prototype: NativePrototype,
         owner: ProductDefinitionId,
-        reference: &str,
     ) -> Self {
         Self {
             id: occurrence,
@@ -332,10 +358,6 @@ impl NativePlacement {
             transform: Transform::identity(),
             name: None,
             visible: None,
-            native_ref: format!(
-                "sldprt:tree:swReference#{}",
-                IdentityKey::encode_segment(reference).as_str()
-            ),
         }
     }
 
@@ -357,11 +379,6 @@ impl NativePlacement {
     #[cfg(test)]
     pub(super) fn id(&self) -> &OccurrenceId {
         &self.id
-    }
-
-    #[cfg(test)]
-    pub(super) fn native_ref(&self) -> &str {
-        &self.native_ref
     }
 
     #[cfg(test)]
@@ -409,14 +426,6 @@ fn unresolved_namespace() -> cadmpeg_ir::ids::IdentityNamespace {
 
 fn occurrence_namespace() -> cadmpeg_ir::ids::IdentityNamespace {
     cadmpeg_ir::identity_namespace!("sldprt", "assembly", "occurrence")
-}
-
-/// The native identity of a `swModel` element.
-fn native_model_ref(model: &str) -> String {
-    format!(
-        "sldprt:tree:swModel#{}",
-        IdentityKey::encode_segment(model).as_str()
-    )
 }
 
 /// The file stem of a document path.

@@ -76,10 +76,7 @@ fn assert_constraints(result: &cadmpeg_ir::codec::DecodeResult) {
     };
     assert!((projection.length.get() - 50.0).abs() < EPS_ZONE_LENGTH);
     assert!((projection.offset.expect("offset").get() + 2.0).abs() < EPS_ZONE_LENGTH);
-    assert_eq!(
-        projection.boundaries.as_slice(),
-        std::slice::from_ref(&projection.end)
-    );
+    assert_eq!(projection.boundaries.as_slice(), projection.end.as_slice());
     assert!(
         (constraints(result, "position")
             .maximum
@@ -94,7 +91,7 @@ fn assert_constraints(result: &cadmpeg_ir::codec::DecodeResult) {
         .losses
         .iter()
         .any(|loss| loss.code.local_code() == "pmi.zone-unresolved"));
-    assert!(cadmpeg_ir::validate_neutral(result.ir(), Vec::new())
+    assert!(cadmpeg_ir::validate_neutral(result.ir())
         .expect("validate")
         .is_ok());
 }

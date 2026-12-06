@@ -8,6 +8,7 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::products::{
     ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
 };
@@ -268,6 +269,9 @@ pub(super) fn attach(
                     Storage::External(external_document(filename)),
                 );
                 external.source_name.clone_from(&name);
+                if filename.is_none() {
+                    external.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+                }
                 entry.insert(external).id.clone()
             }
         };
@@ -278,7 +282,7 @@ pub(super) fn attach(
             Some(placement_transform(placement)?),
         );
         occurrence.name = name;
-        occurrence.native_ref = Some(placement.id.clone());
+        occurrence.native_ref = native_record_id(placement.id.clone());
         ir.model.occurrences.push(occurrence);
         root.occurrences.push(id);
     }

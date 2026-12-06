@@ -27,7 +27,7 @@ fn a_sublayer_of_a_hidden_layer_is_written_hidden() {
         parent: None,
         description: None,
         visible: Some(false),
-        items: Vec::new(),
+        items: std::collections::BTreeSet::new(),
         native_ref: None,
     });
     ir.model.presentation_layers.push(PresentationLayer {
@@ -36,7 +36,7 @@ fn a_sublayer_of_a_hidden_layer_is_written_hidden() {
         parent: Some(parent),
         description: None,
         visible: None,
-        items: vec![PresentationItem::Body { body }.into()],
+        items: std::collections::BTreeSet::from([PresentationItem::Body { body }.into()]),
         native_ref: None,
     });
 

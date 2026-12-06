@@ -7,6 +7,7 @@
 //! two contact points: a rational surface, quadratic across the section and
 //! cubic along the spine. Its natural normal points away from the ball centre.
 
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::f64::consts::{PI, TAU};
 
@@ -80,6 +81,7 @@ pub(super) struct BlendInputs<'a> {
 }
 
 /// A solved cache and its largest distance from the blend.
+#[derive(Clone)]
 pub(super) struct BlendCache {
     pub(super) surface: NurbsSurface,
     pub(super) fit_tolerance: f64,
@@ -111,6 +113,7 @@ pub(super) fn edge_samples(
 }
 
 /// A cache solved from the blend's own data.
+#[derive(Clone)]
 pub(super) struct SolvedBlend {
     pub(super) cache: BlendCache,
     /// Whether every face vertex lies on the cache within its fit tolerance
@@ -118,12 +121,21 @@ pub(super) struct SolvedBlend {
     pub(super) holds: bool,
 }
 
+/// The cache fitted over one stretch of spine, or `None` when no fit
+/// reaches the tolerance there.
+pub(super) type StretchFit = Result<Option<BlendCache>, CodecError>;
+
 /// Solve the cache of one blend over the stretch of spine its face covers.
 /// `None` when the blend's data does not define a section along that
 /// stretch, or when no fit within `MAX_PATCHES` reaches the tolerance.
+///
+/// `fit_stretch` receives each stretch the solve tries and the fit over it,
+/// and gives that fit's result. The fit reads the spine, the supports, the
+/// radius, the tolerance and the stretch alone.
 pub(super) fn solve(
     ctx: &DecodeContext<'_>,
     inputs: &BlendInputs<'_>,
+    mut fit_stretch: impl FnMut([f64; 2], &dyn Fn() -> StretchFit) -> StretchFit,
 ) -> Result<Option<SolvedBlend>, CodecError> {
     if !(inputs.radius.is_finite() && inputs.radius > 0.0) || inputs.boundary.is_empty() {
         return Ok(None);
@@ -147,7 +159,7 @@ pub(super) fn solve(
     // stretch where the ball does not reach both supports beyond it.
     let widened = spine.widen(extent);
     for stretch in [widened, extent] {
-        if let Some(cache) = solve_over(ctx, inputs, &spine, stretch)? {
+        if let Some(cache) = fit_stretch(stretch, &|| solve_over(ctx, inputs, &spine, stretch))? {
             let holds = passes_through(ctx, &cache, &spine, stretch, inputs.vertices)?;
             return Ok(Some(SolvedBlend { cache, holds }));
         }
@@ -363,6 +375,9 @@ struct Spine<'a> {
     domain: SpineDomain,
     /// Interior knots of a NURBS spine, where its derivatives can jump.
     knots: Vec<f64>,
+    /// The points at the `SPINE_SAMPLES` fractions of a bounded or periodic
+    /// domain, which every projection compares, evaluated once.
+    samples: OnceCell<Vec<Option<Vec3>>>,
 }
 
 impl<'a> Spine<'a> {
@@ -415,6 +430,7 @@ impl<'a> Spine<'a> {
             curve,
             domain,
             knots,
+            samples: OnceCell::new(),
         }))
     }
 
@@ -445,10 +461,20 @@ impl<'a> Spine<'a> {
             }
             SpineDomain::Bounded(range) | SpineDomain::Periodic(range) => range,
         };
+        let samples = match self.samples.get() {
+            Some(samples) => samples,
+            None => {
+                let samples = (0..=SPINE_SAMPLES)
+                    .map(|index| {
+                        self.point(ctx, lerp([first, last], fraction_of(index, SPINE_SAMPLES)))
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                self.samples.get_or_init(|| samples)
+            }
+        };
         let mut best: Option<(usize, f64)> = None;
-        for index in 0..=SPINE_SAMPLES {
-            let parameter = lerp([first, last], fraction_of(index, SPINE_SAMPLES));
-            let Some(sample) = self.point(ctx, parameter)? else {
+        for (index, sample) in samples.iter().enumerate() {
+            let Some(sample) = *sample else {
                 continue;
             };
             let distance = norm(sub(sample, point));
