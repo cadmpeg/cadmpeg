@@ -322,6 +322,21 @@ pub(super) fn state(
                 source_settings: NativeOptions::new(),
             })))
         }
+        Definition::MirrorFeature => {
+            Stated::input_unread(FeatureOperation::Pattern(Box::new(Pattern {
+                seeds: PatternSeeds::Features {
+                    features: unread(),
+                    method: None,
+                },
+                layout: PatternLayout::Mirror(MirrorLayout {
+                    plane: unread_construction(),
+                    stitch_tolerance: None,
+                }),
+                instances: PatternInstances::Implicit(Vec::new()),
+                native_options: NativeOptions::new(),
+                source_settings: NativeOptions::new(),
+            })))
+        }
         Definition::Subdivision => unresolved(OperationFamily::Form),
         Definition::Rib => Stated::partly_read(FeatureOperation::Rib(Box::new(Rib {
             profile: unread(),

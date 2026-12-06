@@ -6,6 +6,8 @@ use cadmpeg_ir::design::feature::{OperationFamily, StoredOrigin};
 use cadmpeg_ir::design::ids::ArrangementId;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::ops::body::{PatternInstances, PatternSeeds};
+use cadmpeg_ir::design::ops::shared::PatternLayout;
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{Anchor, Picks};
@@ -918,6 +920,30 @@ fn a_construction_with_no_unread_form_is_unresolved_with_its_family() {
             (FeatureOperation::unresolved(family), false)
         );
     }
+}
+
+#[test]
+fn a_mirror_feature_is_a_mirror_of_unread_seed_features_about_an_unread_plane() {
+    let (stated, marked) = operation_of(operation(
+        "mirror",
+        "Mirror Feature",
+        Definition::MirrorFeature,
+    ));
+    assert!(!marked);
+    let FeatureOperation::Pattern(pattern) = stated else {
+        panic!("a pattern");
+    };
+    let PatternSeeds::Features { features, method } = &pattern.seeds else {
+        panic!("feature seeds");
+    };
+    assert_eq!(features.picks, Picks::Unread);
+    assert_eq!(*method, None);
+    let PatternLayout::Mirror(mirror) = &pattern.layout else {
+        panic!("a mirror layout");
+    };
+    assert_eq!(mirror.plane, super::operation::resolved_construction(None));
+    assert_eq!(mirror.stitch_tolerance, None);
+    assert_eq!(pattern.instances, PatternInstances::Implicit(Vec::new()));
 }
 
 #[test]

@@ -128,6 +128,7 @@ pub(crate) enum Definition {
     MoveObject,
     DeleteFace,
     MirrorFace,
+    MirrorFeature,
     Subdivision,
     TopologyOptimization,
     Rib,
