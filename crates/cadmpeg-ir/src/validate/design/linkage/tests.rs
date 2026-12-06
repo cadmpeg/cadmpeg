@@ -25,7 +25,7 @@ use crate::NativeRecord;
 #[test]
 fn the_baseline_document_breaks_no_rule() {
     let ir = document();
-    let report = crate::validate::validate_neutral(&ir, Vec::new()).unwrap();
+    let report = crate::validate::validate_neutral(&ir).unwrap();
     assert!(report.findings.is_empty(), "{:#?}", report.findings);
 }
 
@@ -280,9 +280,7 @@ fn design_ids_have_a_known_scope_qualifier() {
     record.id =
         crate::design::ids::FeatureId::mint("test:missing@design:feature#qualified").unwrap();
     ir.design.features.push(record);
-    let findings = crate::validate::validate_neutral(&ir, Vec::new())
-        .unwrap()
-        .findings;
+    let findings = crate::validate::validate_neutral(&ir).unwrap().findings;
     assert!(findings
         .iter()
         .any(|f| f.rule.as_str() == "products.entity-id-scope-key-names-no-file"));
@@ -290,9 +288,7 @@ fn design_ids_have_a_known_scope_qualifier() {
     ir.design
         .features
         .push(unresolved("qualified", OperationFamily::Datum));
-    let findings = crate::validate::validate_neutral(&ir, Vec::new())
-        .unwrap()
-        .findings;
+    let findings = crate::validate::validate_neutral(&ir).unwrap().findings;
     assert!(!findings
         .iter()
         .any(|f| f.rule.as_str() == "products.entity-id-scope-key-names-no-file"));
@@ -319,9 +315,7 @@ fn design_ids_have_a_known_scope_qualifier() {
     let mut held = unresolved("held", OperationFamily::Datum);
     held.id = crate::design::ids::FeatureId::mint("test:pin@design:feature#held").unwrap();
     ir.design.features.push(held);
-    let findings = crate::validate::validate_neutral(&ir, Vec::new())
-        .unwrap()
-        .findings;
+    let findings = crate::validate::validate_neutral(&ir).unwrap().findings;
     assert!(!findings
         .iter()
         .any(|f| f.rule.as_str() == "products.entity-id-scope-key-names-no-file"));

@@ -928,7 +928,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             let stream = crate::ids::native_stream(&scope.id)?;
             Some(crate::history::body_history_tail::Change {
                 feature: &producer.id,
-                ordinal: *ordinals.get(&(stream, scope.record_index))?,
+                ordinal: *ordinals.positions.get(&(stream, scope.record_index))?,
                 bodies: producer
                     .results
                     .as_deref()
@@ -1053,6 +1053,20 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             },
             (&design.design_parameter_scopes, &mut revolutions),
         )?,
+    );
+    crate::design::revolutions::bind_face_profiles(
+        &mut revolutions,
+        &design.design_construction_operand_groups,
+        &design.design_face_operands,
+    );
+    crate::history::revolve_profile::orient_face_profiles(
+        &mut revolutions,
+        &scope_histories,
+        &design.asm_histories,
+        (
+            geometry.tolerances.linear.get(),
+            geometry.tolerances.angular.get(),
+        ),
     );
     crate::design::revolutions::orient(
         &mut revolutions,

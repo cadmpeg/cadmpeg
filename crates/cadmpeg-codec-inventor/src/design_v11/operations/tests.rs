@@ -27,8 +27,8 @@ fn positive(value: f64) -> PositiveLength {
 const SELECTION: &str = "inventor:pmdc:selection#synthetic";
 const PROFILE_NAME: &str = "inventor:pmdc:profile#synthetic";
 
-fn direction(x: f64, y: f64, z: f64) -> cadmpeg_ir::units::FeatureDirection3 {
-    cadmpeg_ir::units::FeatureDirection3::new(cadmpeg_ir::math::Vector3::new(x, y, z))
+fn direction(x: f64, y: f64, z: f64) -> cadmpeg_ir::units::NonzeroVector3 {
+    cadmpeg_ir::units::NonzeroVector3::new(cadmpeg_ir::math::Vector3::new(x, y, z))
         .expect("direction")
 }
 
@@ -85,7 +85,11 @@ fn extrude_record() -> operation::Operation {
 
 fn admit(operation: &operation::Operation) -> FeatureOperation {
     let (stated, reason, partial) = recorded::stated(operation, selections::SketchData::default());
-    assert!(reason.is_none(), "{}", reason.unwrap_or("reason"));
+    assert!(
+        reason.is_none(),
+        "{}",
+        reason.as_deref().unwrap_or("reason")
+    );
     assert!(!partial);
     let wire = json::to_value(&stated).expect("v11 wire");
     let decoded: FeatureOperation = json::from_value(wire).expect("admitted v11 operation");
@@ -98,6 +102,20 @@ fn admit(operation: &operation::Operation) -> FeatureOperation {
 fn project_over(
     ir: &mut Fixture,
     records: &[crate::feature::PmDcFeature],
+    properties: &[crate::feature::PmDcFeatureProperty],
+    parameters: &[crate::design::PmDcParameter],
+    operations: &BTreeMap<String, operation::Operation>,
+    reads: super::super::Reads<'_>,
+) -> Vec<LossNote> {
+    project_patterns_over(ir, records, &[], properties, parameters, operations, reads)
+}
+
+/// [`project_over`] with the rectangular-pattern and mirror records `patterns`.
+fn project_patterns_over(
+    ir: &mut Fixture,
+    records: &[crate::feature::PmDcFeature],
+    patterns: &[crate::feature::PmDcPatternFeature],
+    properties: &[crate::feature::PmDcFeatureProperty],
     parameters: &[crate::design::PmDcParameter],
     operations: &BTreeMap<String, operation::Operation>,
     reads: super::super::Reads<'_>,
@@ -119,8 +137,11 @@ fn project_over(
     project(
         &ctx,
         &mut ir.ir,
-        records,
-        &[],
+        Records {
+            features: records,
+            patterns,
+            properties,
+        },
         parameters,
         reads,
         &mut losses,
@@ -141,7 +162,7 @@ fn faces() -> operands::FaceRead {
 }
 
 /// The statement of a record that leaves an operand out.
-fn marked(operation: &operation::Operation) -> (FeatureOperation, Option<&'static str>) {
+fn marked(operation: &operation::Operation) -> (FeatureOperation, Option<String>) {
     let (stated, reason, partial) = recorded::stated(operation, selections::SketchData::default());
     assert!(partial);
     let wire = json::to_value(&stated).expect("v11 wire");
@@ -173,6 +194,7 @@ fn project_sketched(
     let key = ir.node.record.clone();
     let sketches = crate::sketch::read::SketchReads {
         sketches,
+        partial_sketches: Vec::new(),
         entities: Vec::new(),
         constraints: Vec::new(),
     };
@@ -180,7 +202,7 @@ fn project_sketched(
         sketches: &sketches,
         ..super::super::Reads::EMPTY
     };
-    project_over(ir, &[], &[], &BTreeMap::from([(key, recorded)]), reads)
+    project_over(ir, &[], &[], &[], &BTreeMap::from([(key, recorded)]), reads)
 }
 
 /// The read of the sketch `synthetic`, with no read frame.
@@ -409,8 +431,7 @@ fn an_unread_chamfer_support_keeps_the_size_and_marks_the_feature() {
             .message
             .contains("the support side of the chamfer is unresolved"));
         assert!(validate(&ir).is_empty());
-        let neutral =
-            cadmpeg_ir::validate::validate_neutral(&ir, Vec::new()).expect("neutral validation");
+        let neutral = cadmpeg_ir::validate::validate_neutral(&ir).expect("neutral validation");
         assert_eq!(neutral.error_count(), 0, "{:?}", neutral.findings);
     }
 }
@@ -657,8 +678,7 @@ fn mirrored_bodies_keep_their_seeds_and_plane_and_mark_the_join() {
             .message
             .contains("the mirror source has no v11 copy or replacement disposition"));
         assert!(validate(&ir).is_empty());
-        let neutral =
-            cadmpeg_ir::validate::validate_neutral(&ir, Vec::new()).expect("neutral validation");
+        let neutral = cadmpeg_ir::validate::validate_neutral(&ir).expect("neutral validation");
         assert_eq!(neutral.error_count(), 0, "{:?}", neutral.findings);
     }
 }
@@ -780,7 +800,14 @@ fn extrusion_sides_bind_their_source_parameter_slots() {
         parameters: &read,
         ..super::super::Reads::EMPTY
     };
-    let losses = project_over(&mut ir, &[record], &[first, second], &operations, reads);
+    let losses = project_over(
+        &mut ir,
+        &[record],
+        &[],
+        &[first, second],
+        &operations,
+        reads,
+    );
     assert!(losses.is_empty());
     let FeatureOperation::Extrude(value) = &ir.design.features[0].definition.operation else {
         panic!("extrude")
@@ -822,7 +849,7 @@ fn hole_binds_its_source_dimensions_and_keeps_ambiguous_references_literal() {
         parameters: &read,
         ..super::super::Reads::EMPTY
     };
-    project_over(&mut ir, &[record], &raw, &operations, reads);
+    project_over(&mut ir, &[record], &[], &raw, &operations, reads);
     let FeatureOperation::Hole(hole) = &ir.design.features[0].definition.operation else {
         panic!("hole")
     };
@@ -1265,29 +1292,149 @@ fn a_hole_to_the_next_material_exit_keeps_its_bore_and_marks_the_extent() {
     assert!(value.direction.is_some());
     assert_eq!(
         reason,
-        "the next-material exit has no equivalent first-face limit"
+        "the body that terminates the next-material exit is not read"
     );
 }
 
 #[test]
-fn next_material_exit_stays_native_when_v11_has_a_first_face_limit() {
+fn unresolved_termination_keeps_typed_extrude_with_unread_limit() {
     let mut recorded = extrude_record();
     let operation::Operation::Extrude { extent, .. } = &mut recorded else {
         panic!("extrude");
     };
     **extent = operation::Extent::One(operation::Side {
-        termination: operation::Termination::ThroughNext,
+        termination: operation::Termination::Unread,
+        draft: None,
+    });
+    let FeatureOperation::Extrude(mut expected) = admit(&extrude_record()) else {
+        panic!("extrude");
+    };
+    expected.span = Some(Span::Between {
+        start: Box::new(Limit::AtOrigin),
+        end: Box::new(Limit::Unread),
+    });
+    let mut ir = part(&extrude_record());
+    let losses = project_noted(&mut ir, recorded);
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        InventorLossCode::FeatureDesignOperationNative.kind()
+    );
+    assert_eq!(
+        ir.design.features[0].definition.operation,
+        FeatureOperation::Extrude(expected)
+    );
+    assert_eq!(
+        ir.design.features[0].unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
+}
+
+#[test]
+fn unread_second_termination_keeps_the_first_limit() {
+    let mut recorded = extrude_record();
+    let operation::Operation::Extrude { extent, .. } = &mut recorded else {
+        panic!("extrude");
+    };
+    let operation::Extent::Two { second, .. } = extent.as_mut() else {
+        panic!("two sides");
+    };
+    second.termination = operation::Termination::Unread;
+    let FeatureOperation::Extrude(mut expected) = admit(&extrude_record()) else {
+        panic!("extrude");
+    };
+    expected.span = Some(Span::Between {
+        start: Box::new(Limit::Unread),
+        end: Box::new(Limit::Amount(Dimension::Literal(length(8.0)))),
+    });
+    let mut ir = part(&extrude_record());
+    let losses = project_noted(&mut ir, recorded);
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        InventorLossCode::FeatureDesignOperationNative.kind()
+    );
+    assert_eq!(
+        ir.design.features[0].definition.operation,
+        FeatureOperation::Extrude(expected)
+    );
+    assert_eq!(
+        ir.design.features[0].unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
+}
+
+#[test]
+fn first_face_termination_projects_as_the_next_limit() {
+    let mut recorded = extrude_record();
+    let operation::Operation::Extrude { extent, .. } = &mut recorded else {
+        panic!("extrude");
+    };
+    **extent = operation::Extent::One(operation::Side {
+        termination: operation::Termination::ToFirst,
+        draft: None,
+    });
+    let mut ir = part(&extrude_record());
+    assert!(project_noted(&mut ir, recorded).is_empty());
+    let FeatureOperation::Extrude(value) = &ir.design.features[0].definition.operation else {
+        panic!("the extrusion projects");
+    };
+    let Some(Span::Between { end, .. }) = &value.span else {
+        panic!("span");
+    };
+    assert_eq!(**end, Limit::Next);
+}
+
+#[test]
+fn unread_termination_keeps_the_extrusion_and_marks_its_unstated_span() {
+    let mut recorded = extrude_record();
+    let operation::Operation::Extrude { extent, .. } = &mut recorded else {
+        panic!("extrude");
+    };
+    **extent = operation::Extent::One(operation::Side {
+        termination: operation::Termination::Unread,
         draft: None,
     });
     let mut ir = part(&extrude_record());
     assert_eq!(project_noted(&mut ir, recorded).len(), 1);
-    assert!(matches!(
-        ir.design.features[0].definition.operation,
-        FeatureOperation::Unresolved {
-            family: cadmpeg_ir::design::feature::OperationFamily::Extrude,
-            ..
-        }
-    ));
+    let feature = &ir.design.features[0];
+    let FeatureOperation::Extrude(extrude) = &feature.definition.operation else {
+        panic!("extrude");
+    };
+    assert!(extrude.direction.is_some());
+    assert!(extrude.origin.is_some());
+    assert!(
+        matches!(&extrude.span, Some(Span::Between { start, end }) if matches!(**start, Limit::AtOrigin) && matches!(**end, Limit::Unread))
+    );
+    assert_eq!(
+        feature.unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
+}
+
+#[test]
+fn unread_termination_keeps_the_other_side_of_a_two_sided_extrusion() {
+    let mut recorded = extrude_record();
+    let operation::Operation::Extrude { extent, .. } = &mut recorded else {
+        panic!("extrude");
+    };
+    **extent = operation::Extent::Two {
+        first: operation::Side {
+            termination: operation::Termination::Unread,
+            draft: None,
+        },
+        second: blind(3.0),
+    };
+    let (ir, losses) = projected(&recorded);
+    let FeatureOperation::Extrude(extrude) = &ir.design.features[0].definition.operation else {
+        panic!("extrude");
+    };
+    let Some(Span::Between { start, end }) = &extrude.span else {
+        panic!("span");
+    };
+    assert!(matches!(**start, Limit::Amount(Dimension::Literal(value)) if value.get() == 3.0));
+    assert!(matches!(**end, Limit::Unread));
+    assert!(losses[0].message.contains("extent"));
 }
 
 #[test]
@@ -1389,7 +1536,11 @@ fn whole_profile_regions_keep_outer_and_hole_members() {
             arrangements: None,
         },
     );
-    assert!(reason.is_none(), "{}", reason.unwrap_or("reason"));
+    assert!(
+        reason.is_none(),
+        "{}",
+        reason.as_deref().unwrap_or("reason")
+    );
     assert!(!partial);
     let FeatureOperation::Extrude(value) = value else {
         panic!("extrude");
@@ -1414,7 +1565,7 @@ fn whole_profile_regions_keep_outer_and_hole_members() {
 }
 
 #[test]
-fn trimmed_profile_intervals_keep_native_operation_and_loss() {
+fn unread_trimmed_profile_keeps_other_extrusion_operands_and_loss() {
     let sketch = cadmpeg_ir::design::ids::SketchId::mint("inventor:design:sketch#synthetic")
         .expect("sketch");
     let boundary = maps::BoundaryPiece {
@@ -1439,13 +1590,71 @@ fn trimmed_profile_intervals_keep_native_operation_and_loss() {
     };
     let (ir, losses) = projected(&recorded);
     assert_eq!(losses.len(), 1);
+    let feature = &ir.design.features[0];
+    let FeatureOperation::Extrude(extrude) = &feature.definition.operation else {
+        panic!("extrude");
+    };
     assert!(matches!(
-        ir.design.features[0].definition.operation,
-        FeatureOperation::Unresolved {
-            family: cadmpeg_ir::design::feature::OperationFamily::Extrude,
-            ..
-        }
+        extrude.profile.picks,
+        cadmpeg_ir::design::selection::Picks::Unread
     ));
+    assert!(extrude.direction.is_some());
+    assert!(extrude.span.is_some());
+    assert_eq!(
+        feature.unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
+    let operation::Operation::Extrude { extent, .. } = &mut recorded else {
+        panic!("extrude");
+    };
+    **extent = operation::Extent::One(operation::Side {
+        termination: operation::Termination::Unread,
+        draft: None,
+    });
+    let (ir, losses) = projected(&recorded);
+    let FeatureOperation::Extrude(extrude) = &ir.design.features[0].definition.operation else {
+        panic!("extrude");
+    };
+    assert!(
+        matches!(&extrude.span, Some(Span::Between { start, end }) if matches!(**start, Limit::AtOrigin) && matches!(**end, Limit::Unread))
+    );
+    assert!(matches!(
+        extrude.profile.picks,
+        cadmpeg_ir::design::selection::Picks::Unread
+    ));
+    assert_eq!(losses.len(), 1);
+    assert!(losses[0]
+        .message
+        .contains("the extrusion termination is unread"));
+    assert!(losses[0].message.contains("profile"));
+
+    let patch = crate::feature::tests::test_property(
+        70,
+        crate::feature::PmDcFeaturePropertyKind::References {
+            family: crate::feature::PmDcFeatureReferenceFamily::BoundaryPatch,
+            items: crate::pmdc::PmDcReferenceList::new(2, None, Vec::new()).expect("list"),
+        },
+    );
+    let record = crate::feature::tests::test_feature(100, 2, &[(1, 70)]);
+    let mut ir = part(&recorded);
+    ir.node.record = record.id();
+    let operations = BTreeMap::from([(record.id(), recorded)]);
+    let losses = project_over(
+        &mut ir,
+        &[record],
+        std::slice::from_ref(&patch),
+        &[],
+        &operations,
+        super::super::Reads::EMPTY,
+    );
+    let FeatureOperation::Extrude(extrude) = &ir.design.features[0].definition.operation else {
+        panic!("extrude");
+    };
+    assert_eq!(
+        extrude.profile.native.as_ref().expect("native profile")[0],
+        patch.id()
+    );
+    assert!(losses[0].message.contains("profile"));
 }
 
 fn contour_fixture(reversed: bool) -> (operation::Operation, crate::sketch::read::ReadSketch) {
@@ -1658,11 +1867,11 @@ fn an_extrude_to_a_native_face_projects_a_geometry_limit_and_validates() {
     let mut ir = part(&extrude_record());
     project_noted(&mut ir, recorded);
     assert!(validate(&ir).is_empty());
-    let neutral =
-        cadmpeg_ir::validate::validate_neutral(&ir, Vec::new()).expect("neutral validation");
+    let neutral = cadmpeg_ir::validate::validate_neutral(&ir).expect("neutral validation");
     assert_eq!(neutral.error_count(), 0, "{:?}", neutral.findings);
 }
 
+mod pattern_pitches;
 mod review;
 
 #[test]
@@ -1703,8 +1912,11 @@ fn source_boolean_controls_are_stated_on_the_design_operation() {
     project(
         &ctx,
         &mut fixture.ir,
-        &[record],
-        &properties,
+        Records {
+            features: &[record],
+            patterns: &[],
+            properties: &properties,
+        },
         &[],
         reads,
         &mut Vec::new(),

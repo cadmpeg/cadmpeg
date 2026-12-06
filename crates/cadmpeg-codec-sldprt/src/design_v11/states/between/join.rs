@@ -131,6 +131,7 @@ impl<'a> FeatureIndex<'a> {
         let mut holder = None;
         let mut nested = Vec::new();
         let mut assigned = vec![None::<Rank>; self.features.len()];
+        let mut thread_holders = vec![None::<Rank>; self.features.len()];
         let mut seen_holder = vec![false; self.features.len()];
         let mut at_rank = vec![None::<usize>; chain.main.len()];
         let mut unread = Unread::default();
@@ -180,6 +181,20 @@ impl<'a> FeatureIndex<'a> {
             for index in
                 std::iter::once(holder).chain(nested.filter(|&index| !self.stateless[index]))
             {
+                if index != holder
+                    && matches!(
+                        self.features[index].definition.operation,
+                        FeatureOperation::Unresolved {
+                            family: OperationFamily::Thread,
+                            ..
+                        }
+                    )
+                {
+                    match &mut thread_holders[index] {
+                        Some(previous) => set_rank(previous, Rank::Unique(holder)),
+                        slot @ None => *slot = Some(Rank::Unique(holder)),
+                    }
+                }
                 match &mut assigned[index] {
                     Some(previous) => set_rank(previous, Rank::Unique(rank)),
                     slot @ None => *slot = Some(Rank::Unique(rank)),
@@ -200,13 +215,30 @@ impl<'a> FeatureIndex<'a> {
             ..Prefix::default()
         };
         let mut members = vec![Vec::new(); chain.main.len()];
+        let mut threads = vec![Vec::<(FeatureId, FeatureId)>::new(); chain.main.len()];
+        let holder_ranks = assigned.clone();
         for (index, rank) in assigned.into_iter().enumerate() {
             let feature = &self.features[index].id;
             match rank {
                 Some(Rank::Unique(rank)) => {
                     prefix.ranks.insert(feature.clone(), rank);
                     if at_rank[rank] != Some(index) {
-                        members[rank].push(feature.clone());
+                        match thread_holders[index] {
+                            Some(Rank::Unique(holder))
+                                // Other holders can reorder unrelated timeline members.
+                                if matches!(
+                                    self.features[holder].definition.operation,
+                                    FeatureOperation::Unresolved {
+                                        family: OperationFamily::Revolve,
+                                        ..
+                                    }
+                                ) && matches!(holder_ranks[holder], Some(Rank::Unique(holder_rank)) if holder_rank == rank) =>
+                            {
+                                threads[rank]
+                                    .push((self.features[holder].id.clone(), feature.clone()));
+                            }
+                            _ => members[rank].push(feature.clone()),
+                        }
                     }
                 }
                 Some(Rank::Ambiguous) if seen_holder[index] && !self.imported[index] => {
@@ -233,6 +265,18 @@ impl<'a> FeatureIndex<'a> {
                 tip = Some(feature.clone());
             } else {
                 states.insert(mark, feature.clone());
+            }
+        }
+        for (members, threads) in members.iter_mut().zip(threads) {
+            let holders = std::mem::take(members);
+            for holder in holders {
+                members.push(holder.clone());
+                members.extend(
+                    threads
+                        .iter()
+                        .filter(|(owner, _)| owner == &holder)
+                        .map(|(_, thread)| thread.clone()),
+                );
             }
         }
         for (holder, rank) in malformed {

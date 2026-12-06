@@ -21,6 +21,7 @@ use crate::design::ids::{OperationId, ProcessStateId, SetupId};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct ProcessState {
     /// The state's identity.
     pub id: ProcessStateId,
@@ -59,6 +60,7 @@ pub struct ProcessState {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct ProcessContent {
     /// The state the delta applies to.
     pub base: ProcessBase,
@@ -75,6 +77,7 @@ pub struct ProcessContent {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum ProcessStateOf {
     /// The setup's stock solid before its first step.
     Stock(SetupId),
@@ -94,6 +97,7 @@ pub enum ProcessStateOf {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum ProcessBase {
     /// A design state: `Empty`, a current state of the setup's scope, or an
     /// evaluation with content.

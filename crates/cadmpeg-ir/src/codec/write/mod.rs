@@ -13,6 +13,8 @@ use std::io::Write;
 use crate::codec::FormatId;
 use crate::design::container::Container;
 use crate::document::CadIr;
+use crate::hash::digest::Sha256Digest;
+use crate::hash::Rendering;
 use crate::ids::ProductDefinitionId;
 use crate::products::{ProductDefinition, RepresentationRef, Storage};
 use crate::report::{
@@ -28,20 +30,25 @@ use crate::report::{
 use crate::source_fidelity::SourceFidelity;
 use cadmpeg_core::decode::{
     Companions, DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, LimitScope, ResourceLimit,
-    ResourceLimits,
+    ResourceLimits, Spool,
 };
 use cadmpeg_core::target::{TargetCatalog, TargetRefusal};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 
+#[doc(hidden)]
 pub mod approximation;
 mod cages;
 mod canonical;
+#[doc(hidden)]
 pub use cages::{cage_bodies, cage_bodies_clause, remove_cage_bodies, without_cage_bodies};
+#[doc(hidden)]
 pub mod capacity;
 mod carried;
 mod coverage;
+#[doc(hidden)]
 pub mod edge_ranges;
+#[doc(hidden)]
 pub mod edge_recovery;
 mod encode_set;
 mod loss;
@@ -55,8 +62,10 @@ pub use loss::{
     solid_partial, value_quantized, value_unwritable,
 };
 mod partial;
+#[doc(hidden)]
 pub use partial::{without_faces_and_bodies, without_partial_topology};
 mod scene;
+#[doc(hidden)]
 pub mod subset_lowering;
 pub mod target;
 
@@ -123,38 +132,6 @@ pub trait EncoderBackend {
         input: EncodeInput<'_>,
         target: <Self::Target as TargetDomain>::Resolved<'_>,
     ) -> Result<ExportBody, CodecError>;
-
-    /// Restores the arenas that CADIR omits before planning an output. The
-    /// restored document supplies the report's arena and native coverage.
-    fn restore(
-        &self,
-        _ctx: &DecodeContext<'_>,
-        _input: EncodeInput<'_>,
-        _target: &<Self::Target as TargetDomain>::Resolved<'_>,
-        _notes: &mut Vec<String>,
-        _losses: &mut Vec<LossNote>,
-    ) -> Result<Option<CadIr>, CodecError> {
-        Ok(None)
-    }
-
-    /// Plans the output and optionally returns the restored document used to
-    /// determine report coverage.
-    fn plan_prepared(
-        &self,
-        ctx: &DecodeContext<'_>,
-        input: EncodeInput<'_>,
-        target: <Self::Target as TargetDomain>::Resolved<'_>,
-    ) -> Result<(ExportBody, Option<CadIr>), CodecError> {
-        let (mut notes, mut losses) = (Vec::new(), Vec::new());
-        let restored = self.restore(ctx, input, &target, &mut notes, &mut losses)?;
-        let effective = restored
-            .as_ref()
-            .map_or(input, |ir| EncodeInput { ir, ..input });
-        let mut body = self.plan_resolved(ctx, effective, target)?;
-        body.notes.append(&mut notes);
-        body.losses.append(&mut losses);
-        Ok((body, restored))
-    }
 }
 
 mod encoder_sealed {
@@ -235,16 +212,18 @@ impl<E: EncoderBackend> Encoder for E {
         };
         let session = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
         let planned = if let [_] = outputs.as_slice() {
-            plan_output(self, &session, unchecked).map(|(report, coverage, bytes, annotations)| {
-                let census = report.census.clone();
-                (
-                    report,
-                    coverage,
-                    outputs,
-                    vec![(bytes, census)],
-                    annotations,
-                )
-            })
+            plan_output(self, &session, unchecked).map(
+                |(report, coverage, payload, annotations)| {
+                    let census = report.census.clone();
+                    (
+                        report,
+                        coverage,
+                        outputs,
+                        vec![(payload, census)],
+                        annotations,
+                    )
+                },
+            )
         } else {
             plan_encode_set(self, &session, unchecked, outputs)
         };
@@ -287,13 +266,9 @@ fn plan_output<E: EncoderBackend>(
     let target = E::TARGET
         .resolve(input.ir, input.target, E::FORMAT)
         .map_err(EncodeError::from_backend)?;
-    let (body, restored) = encoder
-        .plan_prepared(ctx, input, target.clone())
+    let body = encoder
+        .plan_resolved(ctx, input, target.clone())
         .map_err(EncodeError::from_backend)?;
-    let input = match &restored {
-        Some(ir) => EncodeInput { ir, ..input },
-        None => input,
-    };
     let ExportBody {
         bytes,
         census,
@@ -305,7 +280,12 @@ fn plan_output<E: EncoderBackend>(
         synthesis_cause,
         written_row,
         annotations,
+        spooled,
     } = body;
+    let payload = match spooled {
+        Some(digest) => Payload::Spooled(digest),
+        None => Payload::Held(bytes),
+    };
     let namespace = const {
         match LossNamespace::new(E::FORMAT.as_str()) {
             Ok(namespace) => namespace,
@@ -513,7 +493,7 @@ fn plan_output<E: EncoderBackend>(
         Some(target) => ExportReport::native(target, census, write_path, losses, notes),
     };
     report.synthesis_cause = synthesis_cause;
-    Ok((report, coverage, bytes, annotations))
+    Ok((report, coverage, payload, annotations))
 }
 
 /// The loss of the factory of each table-driven member.
@@ -632,7 +612,7 @@ fn unhomed_members<E: EncoderBackend>(ir: &CadIr) -> Vec<LossNote> {
 type PlannedOutputBody = (
     ExportReport,
     ArenaCoverage,
-    Vec<u8>,
+    Payload,
     Option<crate::annotations::Annotations>,
 );
 
@@ -696,13 +676,15 @@ fn plan_encode_set<E: EncoderBackend>(
                         EncodeInput {
                             ir: &document,
                             fidelity,
+                            spool: None,
+                            rendering: None,
                             ..input
                         },
                     )?;
                     holdings.add(position, &document, released);
                     Ok(planned)
                 });
-        let (mut report, coverage, bytes, annotations) = match planned_output {
+        let (mut report, coverage, payload, annotations) = match planned_output {
             Ok(planned_output) => planned_output,
             Err(EncodeError::ResourceLimit(limit)) => {
                 return Err(EncodeError::ResourceLimit(limit))
@@ -726,7 +708,7 @@ fn plan_encode_set<E: EncoderBackend>(
             root_annotations = annotations;
         }
         written.push(output);
-        payloads.push((bytes, census));
+        payloads.push((payload, census));
     }
     let Some((mut report, coverage)) = planned else {
         return Err(unwritten.into_iter().next().map_or_else(
@@ -761,7 +743,7 @@ type PlannedSet = (
     ExportReport,
     ArenaCoverage,
     Vec<PlannedOutput>,
-    Vec<(Vec<u8>, EntityCensus)>,
+    Vec<(Payload, EntityCensus)>,
     Option<crate::annotations::Annotations>,
 );
 
@@ -958,10 +940,9 @@ impl EncodeError {
     fn from_backend(error: CodecError) -> Self {
         match error {
             CodecError::UnsupportedTarget(refusal) => Self::UnsupportedTarget(refusal),
-            CodecError::ResourceLimit(limit) => Self::ResourceLimit(ResourceLimit {
-                scope: LimitScope::Session,
-                ..limit
-            }),
+            CodecError::ResourceLimit(limit) => {
+                Self::ResourceLimit(limit.with_scope(LimitScope::Session))
+            }
             error => Self::failed(error),
         }
     }
@@ -1111,6 +1092,14 @@ pub struct EncodeInput<'a> {
     /// `export:record.invalid` for each of its Errors that the output carries
     /// (§3.4, Refusals), and charges none where it is `None`.
     pub validation: Option<&'a ValidationReport>,
+    /// The caller's spool of the CADIR writer's payload: the writer writes
+    /// the payload there, and the plan does not hold it. Every other writer,
+    /// and an encode set, ignores it.
+    pub spool: Option<&'a dyn Spool>,
+    /// The rendering of [`Self::ir`] that its decode left in [`Self::spool`]
+    /// ([`crate::DecodeResult::rendering`]), which the CADIR writer writes
+    /// where it writes that document unchanged. Ignored without a spool.
+    pub rendering: Option<&'a Rendering>,
 }
 
 /// The form a writer gives features whose states the target needs and the
@@ -1141,6 +1130,8 @@ impl<'a> EncodeInput<'a> {
             missing_states: MissingStateForm::GeometryTrue,
             strictness: &PERMISSIVE,
             validation: None,
+            spool: None,
+            rendering: None,
         }
     }
 
@@ -1198,6 +1189,19 @@ impl<'a> EncodeInput<'a> {
     #[must_use]
     pub const fn with_validation(mut self, validation: &'a ValidationReport) -> Self {
         self.validation = Some(validation);
+        self
+    }
+
+    /// Attaches the caller's spool of a CADIR payload, with the rendering of
+    /// the document that its decode left there.
+    #[must_use]
+    pub const fn with_spool(
+        mut self,
+        spool: &'a dyn Spool,
+        rendering: Option<&'a Rendering>,
+    ) -> Self {
+        self.spool = Some(spool);
+        self.rendering = rendering;
         self
     }
 }
@@ -1325,6 +1329,7 @@ impl WritePath {
 /// Identity is not here: the wrapper stamps the resolved target, and the
 /// fidelity resolution, onto the report it builds from this body.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct ExportBody {
     /// The complete materialized payload.
     pub bytes: Vec<u8>,
@@ -1332,7 +1337,7 @@ pub struct ExportBody {
     pub census: EntityCensus,
     /// How the payload was produced.
     pub write_path: WritePath,
-    /// Which model arenas the payload carries. The wrapper charges a loss for
+    /// Which arenas the payload carries. The wrapper charges a loss for
     /// every non-empty arena this coverage omits.
     pub coverage: ArenaCoverage,
     /// What the payload does with each native record. The wrapper charges
@@ -1355,9 +1360,36 @@ pub struct ExportBody {
     /// (§3.2, §3.4). `None` where the input has no fidelity, and for a
     /// payload that carries no annotations.
     pub annotations: Option<crate::annotations::Annotations>,
+    /// The SHA-256 of a payload the CADIR writer wrote to the caller's spool
+    /// in place of `bytes`.
+    pub(crate) spooled: Option<Sha256Digest>,
 }
 
 impl ExportBody {
+    /// A payload with the stated census, write path, coverage, and native dispositions.
+    #[must_use]
+    pub fn new(
+        bytes: Vec<u8>,
+        census: EntityCensus,
+        write_path: WritePath,
+        coverage: ArenaCoverage,
+        native: NativeDispositions,
+    ) -> Self {
+        Self {
+            bytes,
+            census,
+            write_path,
+            coverage,
+            native,
+            losses: Vec::new(),
+            notes: Vec::new(),
+            synthesis_cause: None,
+            written_row: None,
+            annotations: None,
+            spooled: None,
+        }
+    }
+
     /// A synthesized payload counted on IR arenas that consumes no fidelity.
     #[must_use]
     pub fn synthesized(
@@ -1366,37 +1398,43 @@ impl ExportBody {
         coverage: ArenaCoverage,
         native: NativeDispositions,
     ) -> Self {
-        Self {
+        Self::new(
             bytes,
-            census: EntityCensus {
+            EntityCensus {
                 basis: CensusBasis::IrArenas,
                 counts: ir.census(),
             },
-            write_path: WritePath::Synthesized {
+            WritePath::Synthesized {
                 consumption: Consumption::NotConsumed,
             },
             coverage,
             native,
-            losses: Vec::new(),
-            notes: Vec::new(),
-            synthesis_cause: None,
-            written_row: None,
-            annotations: None,
-        }
+        )
     }
+}
+
+/// The payload of one output of an [`ExportPlan`].
+#[derive(Debug)]
+enum Payload {
+    /// The bytes, which the plan holds.
+    Held(Vec<u8>),
+    /// The SHA-256 of the bytes, which the plan wrote to the caller's spool
+    /// ([`EncodeInput::spool`]).
+    Spooled(Sha256Digest),
 }
 
 /// A fully reported export awaiting its destination write.
 ///
-/// The plan owns the complete payload. Atomic file staging belongs to the
-/// artifact store; [`Self::write_to`] also supports non-file sinks.
+/// The plan owns the complete payload, or wrote it to the caller's spool
+/// ([`Self::spooled`]). Atomic file staging belongs to the artifact store;
+/// [`Self::write_to`] also supports non-file sinks.
 #[derive(Debug)]
 pub struct ExportPlan {
     format: FormatId,
     coverage: ArenaCoverage,
     report: ExportReport,
     /// The payload of each of `outputs`, in its order.
-    payloads: Vec<Vec<u8>>,
+    payloads: Vec<Payload>,
     /// The census of each of `outputs`, in its order.
     censuses: Vec<EntityCensus>,
     outputs: Vec<PlannedOutput>,
@@ -1413,6 +1451,17 @@ impl ExportPlan {
     #[must_use]
     pub fn outputs(&self) -> &[PlannedOutput] {
         &self.outputs
+    }
+
+    /// The SHA-256 of the payload of a plan with one output that wrote it to
+    /// the caller's spool ([`EncodeInput::spool`]); `None` where the plan
+    /// holds its payload.
+    #[must_use]
+    pub fn spooled(&self) -> Option<&Sha256Digest> {
+        match self.payloads.as_slice() {
+            [Payload::Spooled(digest)] => Some(digest),
+            _ => None,
+        }
     }
 
     /// The census of each output, in the order of [`Self::outputs`]. The
@@ -1464,7 +1513,7 @@ impl ExportPlan {
 
     /// Charges `export:record.invalid` for each Error of `report` that this
     /// payload carries ([`Self::carried_errors`]): with the kind of the
-    /// record's model arena where the finding names one, and naming the rule
+    /// record's arena where the finding names one, and naming the rule
     /// otherwise (§3.4, Refusals).
     fn charge_carried_errors(&mut self, ir: &CadIr, report: &ValidationReport) {
         let carried = self.carried_errors(ir, report);
@@ -1502,12 +1551,13 @@ impl ExportPlan {
     }
 
     /// Writes the payload of a plan with one output and returns the
-    /// unchanged plan-time report. A plan with more outputs writes nothing
-    /// and refuses with [`EncodeError::OutputUnnamed`] for the definition of
-    /// its second output, which the one destination cannot name; write it
-    /// with [`Self::write_each`].
+    /// unchanged plan-time report. A plan that wrote its payload to the
+    /// caller's spool ([`Self::spooled`]) writes nothing. A plan with more
+    /// outputs writes nothing and refuses with [`EncodeError::OutputUnnamed`]
+    /// for the definition of its second output, which the one destination
+    /// cannot name; write it with [`Self::write_each`].
     pub fn write_to(self, writer: &mut dyn Write) -> Result<ExportReport, EncodeError> {
-        let [bytes] = self.payloads.as_slice() else {
+        let [payload] = self.payloads.as_slice() else {
             return Err(self
                 .outputs
                 .iter()
@@ -1521,7 +1571,9 @@ impl ExportPlan {
                     },
                 ));
         };
-        writer.write_all(bytes)?;
+        if let Payload::Held(bytes) = payload {
+            writer.write_all(bytes)?;
+        }
         Ok(self.report)
     }
 
@@ -1532,8 +1584,10 @@ impl ExportPlan {
         self,
         mut write: impl FnMut(&PlannedOutput, &[u8]) -> std::io::Result<()>,
     ) -> Result<ExportReport, EncodeError> {
-        for (output, bytes) in self.outputs.iter().zip(&self.payloads) {
-            write(output, bytes)?;
+        for (output, payload) in self.outputs.iter().zip(&self.payloads) {
+            if let Payload::Held(bytes) = payload {
+                write(output, bytes)?;
+            }
         }
         Ok(self.report)
     }
@@ -1641,8 +1695,16 @@ impl EncoderBackend for CadirEncoder {
             }
         }
         let mut native = NativeDispositions::written();
-        let (mut bytes, measured) =
-            match crate::hash::measured_canonical_json(canonical.as_ref().unwrap_or(source_ir)) {
+        let spool = input.spool;
+        let rendered = spool
+            .zip(input.rendering)
+            .filter(|_| cleaned.is_none() && canonical.is_none());
+        let (mut payload, measured) = match rendered {
+            Some((spool, rendering)) => (
+                CadirPayload::Spooled(spool, rendering.clone()),
+                crate::bounds::Measured::default(),
+            ),
+            None => match CadirPayload::measured(canonical.as_ref().unwrap_or(source_ir), spool) {
                 Ok(measured) => measured,
                 Err(refusal) => {
                     let (ir, unwritable) = without_unwritable_records(
@@ -1652,7 +1714,7 @@ impl EncoderBackend for CadirEncoder {
                         &mut native,
                     )?;
                     losses.extend(unwritable);
-                    let measured = crate::hash::measured_canonical_json(&ir);
+                    let measured = CadirPayload::measured(&ir, spool);
                     debug_assert!(
                         measured.is_ok(),
                         "a document without each record whose canonical JSON alone is refused \
@@ -1662,7 +1724,8 @@ impl EncoderBackend for CadirEncoder {
                     canonical = Some(ir);
                     measured
                 }
-            };
+            },
+        };
         let source = canonical.as_ref().unwrap_or(source_ir);
         let written;
         let ir = if measured.records.is_empty() && measured.outside.is_empty() {
@@ -1670,9 +1733,12 @@ impl EncoderBackend for CadirEncoder {
         } else {
             let (ir, unwritable) = within_the_bounds(ctx, source, &measured, &mut native)?;
             losses.extend(unwritable);
-            bytes = crate::hash::finite_json::to_canonical_json_string(&ir)
-                .map_err(malformed)?
-                .into_bytes();
+            payload = CadirPayload::of_bytes(
+                crate::hash::finite_json::to_canonical_json_string(&ir)
+                    .map_err(malformed)?
+                    .into_bytes(),
+                spool,
+            );
             written = ir;
             &written
         };
@@ -1689,12 +1755,12 @@ impl EncoderBackend for CadirEncoder {
                 "the CADIR empty file writes: it holds no record, and each document-level \
                  field it states is a checked type"
             );
-            bytes = written.map_err(malformed)?.into_bytes();
+            payload = CadirPayload::of_bytes(written.map_err(malformed)?.into_bytes(), spool);
             &empty
         } else {
             ir
         };
-        bytes.push(b'\n');
+        let (bytes, spooled) = payload.finish();
         declare_absent_native_records(input.ir, ir, &mut native);
         // CADIR is the neutral document itself: there is no container to
         // replay or patch, so this encoder has one path and states it.
@@ -1704,6 +1770,7 @@ impl EncoderBackend for CadirEncoder {
             ArenaCoverage::Declared(coverage::cadir_dispositions()),
             native,
         );
+        body.spooled = spooled;
         body.losses = losses;
         body.annotations = input.fidelity.map(|fidelity| {
             let mut annotations = fidelity.annotations.clone();
@@ -1713,6 +1780,53 @@ impl EncoderBackend for CadirEncoder {
             annotations
         });
         Ok(body)
+    }
+}
+
+/// The canonical JSON of the document a CADIR plan writes, before the
+/// newline that ends the file: held by the plan, or appended to the
+/// caller's spool.
+enum CadirPayload<'s> {
+    Held(Vec<u8>),
+    Spooled(&'s dyn Spool, Rendering),
+}
+
+impl<'s> CadirPayload<'s> {
+    /// The canonical JSON of `ir`, in `spool` where the caller gives one,
+    /// with each record it holds past a bound of §2.5.
+    fn measured(
+        ir: &CadIr,
+        spool: Option<&'s dyn Spool>,
+    ) -> Result<(Self, crate::bounds::Measured), crate::hash::finite_json::CanonicalJsonError> {
+        match spool {
+            Some(spool) => crate::hash::spooled_canonical_json(ir, spool)
+                .map(|(rendering, measured)| (Self::Spooled(spool, rendering), measured)),
+            None => crate::hash::measured_canonical_json(ir)
+                .map(|(bytes, measured)| (Self::Held(bytes), measured)),
+        }
+    }
+
+    /// `bytes`, moved to `spool` where the caller gives one.
+    fn of_bytes(bytes: Vec<u8>, spool: Option<&'s dyn Spool>) -> Self {
+        match spool {
+            Some(spool) => Self::Spooled(spool, Rendering::spooled(&bytes, spool)),
+            None => Self::Held(bytes),
+        }
+    }
+
+    /// Ends the payload with a newline: the bytes the plan holds, or none
+    /// and the SHA-256 of the spooled payload.
+    fn finish(self) -> (Vec<u8>, Option<Sha256Digest>) {
+        match self {
+            Self::Held(mut bytes) => {
+                bytes.push(b'\n');
+                (bytes, None)
+            }
+            Self::Spooled(spool, rendering) => {
+                spool.append(b"\n");
+                (Vec::new(), Some(rendering.payload_digest()))
+            }
+        }
     }
 }
 
@@ -1791,18 +1905,38 @@ fn without_unwritable_records(
 /// declared: a record dropped with a record the write does not write, or
 /// left out of the empty document.
 fn declare_absent_native_records(source: &CadIr, written: &CadIr, native: &mut NativeDispositions) {
-    let kept: std::collections::HashSet<&str> = written
-        .native
-        .0
-        .values()
-        .flat_map(|namespace| namespace.arenas().values().flatten())
-        .map(crate::NativeRecord::id)
-        .collect();
+    const REASON: &str = "that the CADIR write drops with a record it does not write";
+    let mut kept: Option<std::collections::HashSet<&str>> = None;
     for (codec, namespace) in &source.native.0 {
         for (arena, records) in namespace.arenas() {
             if arena.as_str() == native::UNKNOWNS_ARENA {
                 continue;
             }
+            let unchanged = written
+                .native
+                .0
+                .get(codec)
+                .and_then(|namespace| namespace.arenas().get(arena))
+                .is_some_and(|written| {
+                    written.len() == records.len()
+                        && written
+                            .iter()
+                            .zip(records)
+                            .all(|(written, record)| written.id() == record.id())
+                });
+            if unchanged {
+                native.drop_records(codec.as_str(), REASON, std::iter::empty::<&str>());
+                continue;
+            }
+            let kept = kept.get_or_insert_with(|| {
+                written
+                    .native
+                    .0
+                    .values()
+                    .flat_map(|namespace| namespace.arenas().values().flatten())
+                    .map(crate::NativeRecord::id)
+                    .collect()
+            });
             let absent: Vec<&str> = records
                 .iter()
                 .map(crate::NativeRecord::id)
@@ -1812,11 +1946,7 @@ fn declare_absent_native_records(source: &CadIr, written: &CadIr, native: &mut N
                             != NativeDisposition::Dropped
                 })
                 .collect();
-            native.drop_records(
-                codec.as_str(),
-                "that the CADIR write drops with a record it does not write",
-                absent,
-            );
+            native.drop_records(codec.as_str(), REASON, absent);
         }
     }
 }

@@ -5,6 +5,8 @@ use crate::records::{FeatureInputComponentPathEntry, FeatureInputLane};
 use cadmpeg_ir::design::ids::FeatureId;
 use std::collections::BTreeMap;
 
+const EPS_VALUE: f64 = 1.0e-9;
+
 fn parameter_scalar_binding_fixture() -> (
     Vec<crate::design_read::parameters::Parameter>,
     Vec<crate::design_read::nodes::Node>,
@@ -93,9 +95,9 @@ fn parameter_scalar_binding_fixture() -> (
             feature_ref: Some("native-feature".into()),
             ordinal: 0,
             offset: 20,
-            object_id: 0,
+            object_id: Some(0),
             name: "parameter-name".into(),
-            value: cadmpeg_ir::scalar::FiniteReal::new(2.0).unwrap(),
+            value: Some(cadmpeg_ir::scalar::FiniteReal::new(2.0).unwrap()),
             role: FeatureInputScalarRole::Native,
             operands: Vec::new(),
             archive_class: None,
@@ -142,14 +144,14 @@ fn archive_length_class_types_a_raw_scalar_value_as_a_length() {
         parameters[0].value = Some(ParameterValue::Real(
             cadmpeg_ir::scalar::FiniteReal::new(0.00635).unwrap(),
         ));
-        lanes[0].scalars[0].value = cadmpeg_ir::scalar::FiniteReal::new(0.00635).unwrap();
+        lanes[0].scalars[0].value = Some(cadmpeg_ir::scalar::FiniteReal::new(0.00635).unwrap());
         lanes[0].scalars[0].archive_class = class;
         bind_parameter_scalars(&mut parameters, &features, &histories, &lanes)
             .expect("scalar binding");
         match millimetres {
             Some(mm) => assert!(
                 matches!(parameters[0].value, Some(ParameterValue::Length(value))
-                    if (value.get() - mm).abs() < 1e-9),
+                    if (value.get() - mm).abs() < EPS_VALUE),
                 "{:?}",
                 parameters[0].value
             ),
@@ -208,7 +210,7 @@ fn display_relation_synthesis_fixture() -> (
     };
     let (_, features, _, mut lanes) = parameter_scalar_binding_fixture();
     lanes[0].scalars[0].role = FeatureInputScalarRole::Display;
-    lanes[0].scalars[0].value = cadmpeg_ir::scalar::FiniteReal::new(0.012).unwrap();
+    lanes[0].scalars[0].value = Some(cadmpeg_ir::scalar::FiniteReal::new(0.012).unwrap());
     lanes[0]
         .relation_instances
         .push(FeatureInputRelationInstance {

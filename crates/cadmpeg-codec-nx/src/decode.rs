@@ -41,6 +41,7 @@ pub(crate) mod jpeg;
 mod nurbs_fit;
 mod offset;
 pub(crate) mod pcurves;
+pub(crate) mod procedural_owners;
 pub(crate) mod report;
 mod support_uv;
 
@@ -558,15 +559,13 @@ fn build_container_body(
         )
     };
 
-    let mut body = DecodeBody {
-        transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(
+    let mut body = {
+        let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
             cadmpeg_core::decode::DecodeDepth::Design,
             false,
-        ),
-        coverage: cadmpeg_ir::report::decode::Coverage::default(),
-        losses: Vec::new(),
-        notes,
-        transfer_ledger: cadmpeg_ir::report::decode::TransferLedger::default(),
+        ));
+        body.notes = notes;
+        body
     };
     body.losses.push(loss);
     body.losses.extend(dialect_losses);

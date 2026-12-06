@@ -144,7 +144,7 @@ impl std::error::Error for StreamFailure {}
 #[cfg(test)]
 mod tests {
     use super::{OperationFailure, StreamFailure};
-    use cadmpeg_core::decode::{ResourceDimension, ResourceFailure, ResourceLimit};
+    use cadmpeg_core::decode::{ResourceDimension, ResourceLimit};
     use cadmpeg_core::CodecError;
 
     #[test]
@@ -172,17 +172,13 @@ mod tests {
     #[test]
     fn stream_resource_variant_contains_only_the_original_refusal() {
         crate::test_support::with_service_context(&[], |ctx| {
-            let refusal = ResourceLimit {
-                scope: cadmpeg_core::decode::LimitScope::for_dimension(
-                    ResourceDimension::RetainedBytes,
-                ),
-                dimension: ResourceDimension::RetainedBytes,
-                reason: ResourceFailure::BudgetExceeded,
-                limit: 2,
-                used: 2,
-                additional: 1,
-                operation: "stream refusal",
-            };
+            let refusal = ResourceLimit::budget_exceeded(
+                ResourceDimension::RetainedBytes,
+                2,
+                2,
+                1,
+                "stream refusal",
+            );
             assert_eq!(
                 OperationFailure::try_from(CodecError::ResourceLimit(refusal)).unwrap_err(),
                 refusal

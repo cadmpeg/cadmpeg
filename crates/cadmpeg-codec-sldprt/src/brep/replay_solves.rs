@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Exact geometry solves shared by states of one replayed partition site.
+//! Exact geometry solves that the decode of the current state and the
+//! replay of the saved states share.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -7,19 +8,40 @@ use std::collections::HashMap;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, DecodeTrace};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::nurbs::{
-    NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface, WeightedPole3,
+    NurbsCurve, NurbsError, NurbsPoleGrid, NurbsPoles3, NurbsSurface, WeightedPole3,
 };
+use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
-use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::scalar::NonZeroReal;
 use cadmpeg_ir::units::OrthonormalFrame3;
+use cadmpeg_ir::units::{FinitePoint2, FinitePoint3};
 
-use super::blend_fit::{self, BlendFit, FitFailure, KeyAliases, Side};
-use super::blend_surface::{self, BlendInputs, SolvedBlend};
+use super::blend_fit::{self, BlendFit, FitFailure, KeyAliases, Side, SolvedSpines};
+use super::blend_surface::{self, BlendCache, BlendInputs, SolvedBlend, StretchFit};
 use super::chart_refine::{self, RefinedChart, Support};
+use super::graph::{
+    self, IntersectionPcurve, IntersectionPcurveInputs, IntersectionPcurveSinks,
+    NurbsPcurveFailure, NurbsPcurveResolution,
+};
 use super::spline::nurbs_surface_bytes;
+use super::sweep::SweepKind;
+use super::{fit, sp_curve};
+
+/// An intersection pcurve as its derivation leaves it: whether a NURBS solve
+/// stopped at its work cap, and the lane refusals it noted.
+#[derive(Clone)]
+struct DerivedIntersectionPcurve {
+    pcurve: Option<IntersectionPcurve>,
+    capped: bool,
+    refusals: Vec<String>,
+}
+
+/// The range of an edge on a chart, whether it reverses, and its larger
+/// vertex distance from the chart.
+type ChartEdgeRange = ([f64; 2], bool, f64);
 
 const CACHE_BYTES: u64 = 16 * 1024 * 1024;
 const CACHE_ENTRIES: usize = 4096;
@@ -30,11 +52,50 @@ pub(crate) struct ReplaySolves {
     sections: RefCell<Memo<Option<SolvedBlend>>>,
     rolling: RefCell<Memo<Result<BlendFit, FitFailure>>>,
     charts: RefCell<Memo<Option<RefinedChart>>>,
-    bytes: Cell<u64>,
-    entries: Cell<usize>,
+    /// The budget of the blend and chart fits. The other solves have their
+    /// own budget, so the edges that a state solves before its blend faces
+    /// cannot take the entries of the fits.
+    fits: Budget,
+    /// The caches fitted over one stretch of spine. A state whose blend face
+    /// changed its boundary misses its section fit and can still span the
+    /// stretch an earlier state fitted. These entries hold the surfaces of
+    /// the section fits again, so they have their own budget.
+    stretches: RefCell<Memo<Option<BlendCache>>>,
+    stretch_fits: Budget,
+    covers: RefCell<Memo<Option<bool>>>,
+    vertex_misses: RefCell<Memo<Option<f64>>>,
+    chart_ranges: RefCell<Memo<Option<ChartEdgeRange>>>,
+    edge_pcurves: RefCell<Memo<Result<NurbsPcurveResolution, NurbsError>>>,
+    intersection_pcurves: RefCell<Memo<DerivedIntersectionPcurve>>,
+    surface_curves: RefCell<Memo<Option<NurbsCurve>>>,
+    curve_parameters: RefCell<Memo<super::graph::InverseResolution<f64>>>,
+    surface_residuals: RefCell<Memo<Option<f64>>>,
+    edges: Budget,
 }
 
-struct Memo<T>(HashMap<InputKey, (T, DecodeTrace)>);
+/// The entries and accounted bytes that a group of memos holds.
+#[derive(Default)]
+struct Budget {
+    bytes: Cell<u64>,
+    entries: Cell<usize>,
+    /// The ordinal of the state being decoded. A full budget evicts the
+    /// entries of the state that used them least recently.
+    state: Cell<u64>,
+    /// The state whose own entries fill the budget. Until the next state it
+    /// has no entry to evict.
+    exhausted: Cell<Option<u64>>,
+}
+
+struct Memo<T>(HashMap<InputKey, Entry<T>>);
+
+struct Entry<T> {
+    result: T,
+    trace: DecodeTrace,
+    /// The bytes the budget accounts for the entry.
+    bytes: u64,
+    /// The last state that used the entry.
+    used: Cell<u64>,
+}
 
 impl<T> Default for Memo<T> {
     fn default() -> Self {
@@ -42,19 +103,168 @@ impl<T> Default for Memo<T> {
     }
 }
 
+/// The memos of one budget, by the states that last used their entries.
+trait Generations {
+    /// The least recent state before `state` that last used an entry.
+    fn oldest_before(&self, state: u64) -> Option<u64>;
+    /// Remove the entries that `state` used last, and give their bytes and
+    /// count.
+    fn evict(&self, state: u64) -> (u64, usize);
+}
+
+impl<T> Generations for RefCell<Memo<T>> {
+    fn oldest_before(&self, state: u64) -> Option<u64> {
+        self.borrow()
+            .0
+            .values()
+            .map(|entry| entry.used.get())
+            .filter(|used| *used < state)
+            .min()
+    }
+
+    fn evict(&self, state: u64) -> (u64, usize) {
+        let mut bytes = 0;
+        let mut count = 0;
+        self.borrow_mut().0.retain(|_, entry| {
+            let keep = entry.used.get() != state;
+            if !keep {
+                bytes += entry.bytes;
+                count += 1;
+            }
+            keep
+        });
+        (bytes, count)
+    }
+}
+
 impl ReplaySolves {
+    /// Start the next state. The entries the earlier states used stay until
+    /// a full budget evicts them, least recent state first.
+    pub(crate) fn next_state(&self) {
+        for budget in [&self.fits, &self.stretch_fits, &self.edges] {
+            if let Some(state) = budget.state.get().checked_add(1) {
+                budget.state.set(state);
+            }
+        }
+    }
+
+    fn fit<T: Clone>(
+        &self,
+        ctx: &DecodeContext<'_>,
+        memo: &RefCell<Memo<T>>,
+        key: Option<InputKey>,
+        run: impl FnOnce() -> Result<T, CodecError>,
+        heap_bytes: impl FnOnce(&T) -> Option<u64>,
+    ) -> Result<T, CodecError> {
+        let group: [&dyn Generations; 3] = [&self.sections, &self.rolling, &self.charts];
+        self.fits.solve(ctx, &group, memo, key, run, heap_bytes)
+    }
+
+    fn edge<T: Clone>(
+        &self,
+        ctx: &DecodeContext<'_>,
+        memo: &RefCell<Memo<T>>,
+        key: Option<InputKey>,
+        run: impl FnOnce() -> Result<T, CodecError>,
+        heap_bytes: impl FnOnce(&T) -> Option<u64>,
+    ) -> Result<T, CodecError> {
+        let group: [&dyn Generations; 8] = [
+            &self.curve_parameters,
+            &self.surface_residuals,
+            &self.covers,
+            &self.vertex_misses,
+            &self.chart_ranges,
+            &self.edge_pcurves,
+            &self.intersection_pcurves,
+            &self.surface_curves,
+        ];
+        self.edges.solve(ctx, &group, memo, key, run, heap_bytes)
+    }
+
+    pub(super) fn curve_parameter(
+        solves: Option<&Self>,
+        ctx: &DecodeContext<'_>,
+        curve: &NurbsCurve,
+        point: Point3,
+    ) -> Result<super::graph::InverseResolution<f64>, CodecError> {
+        let run = || super::graph::nurbs_parameter_at_point(ctx, curve, point);
+        let Some(solves) = solves else {
+            return run();
+        };
+        let key = (|| {
+            let mut key = InputKey::default();
+            key.nurbs_curve(curve)?;
+            key.points(&[point])?;
+            Some(key)
+        })();
+        solves.edge(ctx, &solves.curve_parameters, key, run, |_| Some(0))
+    }
+
+    pub(crate) fn surface_residual(
+        &self,
+        ctx: &DecodeContext<'_>,
+        surface: &SolvedSurfaceGeometry,
+        point: Point3,
+        tolerance: f64,
+        run: impl FnOnce() -> Result<Option<f64>, CodecError>,
+    ) -> Result<Option<f64>, CodecError> {
+        let key = (|| {
+            let mut key = InputKey::default();
+            key.surface(surface)?;
+            key.points(&[point])?;
+            key.numbers(&[tolerance])?;
+            Some(key)
+        })();
+        self.edge(ctx, &self.surface_residuals, key, run, |_| Some(0))
+    }
+
     pub(super) fn fit_sections(
         solves: Option<&Self>,
         ctx: &DecodeContext<'_>,
         inputs: &BlendInputs<'_>,
     ) -> Result<Option<SolvedBlend>, CodecError> {
-        let run = || blend_surface::solve(ctx, inputs);
+        let run = || {
+            blend_surface::solve(ctx, inputs, |stretch, fit| {
+                Self::fit_stretch(solves, ctx, inputs, stretch, fit)
+            })
+        };
         let Some(solves) = solves else {
             return run();
         };
-        solves.solve(ctx, &solves.sections, InputKey::new(inputs), run, |fit| {
+        solves.fit(ctx, &solves.sections, InputKey::new(inputs), run, |fit| {
             surface_bytes(fit.as_ref().map(|fit| &fit.cache.surface))
         })
+    }
+
+    fn fit_stretch(
+        solves: Option<&Self>,
+        ctx: &DecodeContext<'_>,
+        inputs: &BlendInputs<'_>,
+        stretch: blend_surface::SpineExtent,
+        fit: &dyn Fn() -> StretchFit,
+    ) -> StretchFit {
+        let Some(solves) = solves else {
+            return fit();
+        };
+        let key = (|| {
+            let mut key = InputKey::default();
+            key.curve(inputs.spine)?;
+            for support in inputs.supports {
+                key.surface(support)?;
+            }
+            key.numbers(&[inputs.radius, inputs.tolerance])?;
+            key.numbers(&stretch.range)?;
+            key.numbers(&[f64::from(u8::from(stretch.full_period))])?;
+            Some(key)
+        })();
+        solves.stretch_fits.solve(
+            ctx,
+            &[&solves.stretches],
+            &solves.stretches,
+            key,
+            fit,
+            |cache| surface_bytes(cache.as_ref().map(|cache| &cache.surface)),
+        )
     }
 
     pub(super) fn fit_rolling(
@@ -64,9 +274,10 @@ impl ReplaySolves {
         sides: [Side<'_, '_>; 2],
         signed_radius: f64,
         vertices: &[Point3],
+        solved_spines: &SolvedSpines,
     ) -> Result<Result<BlendFit, FitFailure>, CodecError> {
         let Some(solves) = solves else {
-            return blend_fit::fit(ctx, spine, sides, signed_radius, vertices);
+            return blend_fit::fit(ctx, spine, sides, signed_radius, vertices, solved_spines);
         };
         let key = (|| {
             let mut key = InputKey::default();
@@ -79,11 +290,11 @@ impl ReplaySolves {
             key.points(vertices)?;
             Some(key)
         })();
-        solves.solve(
+        solves.fit(
             ctx,
             &solves.rolling,
             key,
-            || blend_fit::fit(ctx, spine, sides, signed_radius, vertices),
+            || blend_fit::fit(ctx, spine, sides, signed_radius, vertices, solved_spines),
             |fit| surface_bytes(fit.as_ref().ok().map(|fit| &fit.surface)),
         )
     }
@@ -105,7 +316,7 @@ impl ReplaySolves {
             key.chart_supports(supports)?;
             Some(key)
         })();
-        solves.solve(ctx, &solves.charts, key, run, |chart| {
+        solves.fit(ctx, &solves.charts, key, run, |chart| {
             chart_bytes(chart.as_ref())
         })
     }
@@ -127,51 +338,371 @@ impl ReplaySolves {
             key.chart_supports(supports)?;
             Some(key)
         })();
-        solves.solve(ctx, &solves.charts, key, run, |chart| {
+        solves.fit(ctx, &solves.charts, key, run, |chart| {
             chart_bytes(chart.as_ref())
         })
     }
 
+    pub(super) fn covers(
+        solves: Option<&Self>,
+        ctx: &DecodeContext<'_>,
+        cache: &BlendCache,
+        spine: &CurveGeometry,
+        points: &[Point3],
+        allowed: f64,
+    ) -> Result<Option<bool>, CodecError> {
+        let run = || blend_surface::covers(ctx, cache, spine, points, allowed);
+        let Some(solves) = solves else {
+            return run();
+        };
+        let key = (|| {
+            let mut key = InputKey::default();
+            key.curve(spine)?;
+            key.nurbs_surface(&cache.surface)?;
+            key.numbers(&[cache.fit_tolerance, allowed])?;
+            key.points(points)?;
+            Some(key)
+        })();
+        solves.edge(ctx, &solves.covers, key, run, |_| Some(0))
+    }
+
+    /// The largest distance of a vertex from `cache`, or `None` when one does
+    /// not project onto `spine`.
+    pub(super) fn vertex_miss(
+        solves: Option<&Self>,
+        ctx: &DecodeContext<'_>,
+        cache: &BlendCache,
+        spine: &CurveGeometry,
+        vertices: &[Point3],
+    ) -> Result<Option<f64>, CodecError> {
+        let run = || blend_surface::vertex_miss(ctx, cache, spine, vertices);
+        let Some(solves) = solves else {
+            return run();
+        };
+        let key = (|| {
+            let mut key = InputKey::default();
+            key.curve(spine)?;
+            key.nurbs_surface(&cache.surface)?;
+            key.points(vertices)?;
+            Some(key)
+        })();
+        solves.edge(ctx, &solves.vertex_misses, key, run, |_| Some(0))
+    }
+
+    pub(super) fn chart_edge_range(
+        solves: Option<&Self>,
+        ctx: &DecodeContext<'_>,
+        chart: &CurveGeometry,
+        endpoints: [Point3; 2],
+        allowance: f64,
+    ) -> Result<Option<ChartEdgeRange>, CodecError> {
+        let run = || graph::chart_edge_range(ctx, chart, endpoints, allowance);
+        let Some(solves) = solves else {
+            return run();
+        };
+        let key = (|| {
+            let mut key = InputKey::default();
+            key.curve(chart)?;
+            key.points(&endpoints)?;
+            key.numbers(&[allowance])?;
+            Some(key)
+        })();
+        solves.edge(ctx, &solves.chart_ranges, key, run, |_| Some(0))
+    }
+
+    /// The pcurve of an edge on a NURBS face, or the carrier error that
+    /// stops it.
+    pub(super) fn edge_pcurve(
+        solves: Option<&Self>,
+        ctx: &DecodeContext<'_>,
+        surface: &NurbsSurface,
+        curve: &NurbsCurve,
+        range: [f64; 2],
+    ) -> Result<Result<NurbsPcurveResolution, NurbsError>, CodecError> {
+        let run = || match graph::derive_nurbs_edge_pcurve(ctx, surface, curve, range) {
+            Ok(resolution) => Ok(Ok(resolution)),
+            Err(NurbsPcurveFailure::Carrier(error)) => Ok(Err(error)),
+            Err(NurbsPcurveFailure::Resource(error)) => Err(error),
+        };
+        let Some(solves) = solves else {
+            return run();
+        };
+        let key = (|| {
+            let mut key = InputKey::default();
+            key.nurbs_surface(surface)?;
+            key.nurbs_curve(curve)?;
+            key.numbers(&range)?;
+            Some(key)
+        })();
+        solves.edge(
+            ctx,
+            &solves.edge_pcurves,
+            key,
+            run,
+            |resolution| match resolution {
+                Ok(
+                    NurbsPcurveResolution::Exact(geometry)
+                    | NurbsPcurveResolution::Cache { geometry, .. },
+                ) => pcurve_bytes(geometry),
+                _ => Some(0),
+            },
+        )
+    }
+
+    /// The pcurve of an intersection edge on one of its supports, with the
+    /// work cap and lane refusals its derivation reports into `sinks`.
+    pub(super) fn intersection_support_pcurve(
+        solves: Option<&Self>,
+        ctx: &DecodeContext<'_>,
+        inputs: IntersectionPcurveInputs<'_>,
+        sinks: &mut IntersectionPcurveSinks<'_>,
+    ) -> Result<Option<IntersectionPcurve>, CodecError> {
+        let Some(solves) = solves else {
+            return graph::intersection_support_pcurve(ctx, inputs, sinks);
+        };
+        let run = || {
+            let mut refusal = crate::lane_refusal::LaneRefusals::new();
+            let mut capped = false;
+            let pcurve = graph::intersection_support_pcurve(
+                ctx,
+                inputs,
+                &mut IntersectionPcurveSinks {
+                    refusal: &mut refusal,
+                    solver_capped: &mut capped,
+                },
+            )?;
+            Ok(DerivedIntersectionPcurve {
+                pcurve,
+                capped,
+                refusals: refusal.take_records(),
+            })
+        };
+        let key = (|| {
+            let IntersectionPcurveInputs {
+                support_data,
+                chart,
+                surface_attr,
+                surface,
+                edge_endpoints,
+            } = inputs;
+            let mut key = InputKey::default();
+            key.nurbs_curve(chart)?;
+            key.surface_geometry(surface)?;
+            key.add([u64::from(surface_attr)].into_iter())?;
+            let super::intersection::IntersectionSupportData {
+                supports,
+                fit_tolerance_mm,
+                support_uv,
+            } = support_data;
+            key.add(supports.map(u64::from).into_iter())?;
+            match *fit_tolerance_mm {
+                Some(tolerance) => {
+                    key.add([1].into_iter())?;
+                    key.numbers(&[tolerance])?;
+                }
+                None => key.add([0].into_iter())?,
+            }
+            match support_uv {
+                Some(sides) => {
+                    key.add([1].into_iter())?;
+                    for side in sides {
+                        key.parameters(side)?;
+                    }
+                }
+                None => key.add([0].into_iter())?,
+            }
+            key.points(&edge_endpoints)?;
+            Some(key)
+        })();
+        let derived = solves.edge(ctx, &solves.intersection_pcurves, key, run, |derived| {
+            let refusals = derived.refusals.iter().map(String::len).sum::<usize>();
+            let pcurve = derived
+                .pcurve
+                .as_ref()
+                .map_or(Some(0), |(geometry, _, _)| pcurve_bytes(geometry))?;
+            pcurve.checked_add(u64_from_index(refusals))
+        })?;
+        *sinks.solver_capped |= derived.capped;
+        sinks.refusal.extend(derived.refusals);
+        Ok(derived.pcurve)
+    }
+
+    /// The cubic B-curve fitted to `pcurve` on `support` over `range`, split
+    /// at `breaks`.
+    pub(super) fn fit_surface_curve(
+        solves: Option<&Self>,
+        ctx: &DecodeContext<'_>,
+        support: sp_curve::Support<'_>,
+        pcurve: &PcurveGeometry,
+        range: [f64; 2],
+        breaks: &[f64],
+    ) -> Result<Option<NurbsCurve>, CodecError> {
+        let run = || {
+            fit::fit_curve(
+                |t| support.point(ctx, pcurve, t),
+                range,
+                breaks,
+                |low, high| support.resolves(ctx, pcurve, low, high),
+            )
+        };
+        let Some(solves) = solves else {
+            return run();
+        };
+        let key = (|| {
+            let mut key = InputKey::default();
+            match support {
+                sp_curve::Support::Surface(surface) => {
+                    key.add([2].into_iter())?;
+                    key.surface_geometry(surface)?;
+                }
+                sp_curve::Support::Sweep(sp_curve::SweepSupport { profile, kind }) => {
+                    key.add([0].into_iter())?;
+                    key.curve(profile)?;
+                    match kind {
+                        SweepKind::Swept { direction } => {
+                            key.add([0].into_iter())?;
+                            key.numbers(&<[f64; 3]>::from(*direction.as_raw()))?;
+                        }
+                        SweepKind::Spun {
+                            base,
+                            axis,
+                            profile_bounds,
+                        } => {
+                            key.add([1].into_iter())?;
+                            key.numbers(&<[f64; 3]>::from(*base))?;
+                            key.numbers(&<[f64; 3]>::from(*axis.as_raw()))?;
+                            for bound in profile_bounds {
+                                match bound {
+                                    Some(bound) => {
+                                        key.add([1].into_iter())?;
+                                        key.numbers(&[*bound])?;
+                                    }
+                                    None => key.add([0].into_iter())?,
+                                }
+                            }
+                        }
+                    }
+                }
+                sp_curve::Support::Offset(sp_curve::OffsetSupport { base, distance }) => {
+                    key.add([1].into_iter())?;
+                    key.surface_geometry(base)?;
+                    key.numbers(&[*distance])?;
+                }
+            }
+            let PcurveGeometry::Nurbs { nurbs } = pcurve else {
+                return None;
+            };
+            key.add([u64::from(nurbs.degree()), u64::from(nurbs.periodic())].into_iter())?;
+            key.list(nurbs.knots().as_slice())?;
+            key.parameters(
+                &nurbs
+                    .control_points()
+                    .into_iter()
+                    .map(FinitePoint2::get)
+                    .collect::<Vec<_>>(),
+            )?;
+            match nurbs.weights() {
+                Some(weights) => {
+                    key.add([1].into_iter())?;
+                    key.list(
+                        &weights
+                            .into_iter()
+                            .map(NonZeroReal::get)
+                            .collect::<Vec<_>>(),
+                    )?;
+                }
+                None => key.add([0].into_iter())?,
+            }
+            key.numbers(&range)?;
+            key.list(breaks)?;
+            Some(key)
+        })();
+        solves.edge(ctx, &solves.surface_curves, key, run, |curve| {
+            curve_bytes(curve.as_ref())
+        })
+    }
+}
+
+impl Budget {
     fn solve<T: Clone>(
         &self,
         ctx: &DecodeContext<'_>,
+        group: &[&dyn Generations],
         memo: &RefCell<Memo<T>>,
         key: Option<InputKey>,
         run: impl FnOnce() -> Result<T, CodecError>,
         heap_bytes: impl FnOnce(&T) -> Option<u64>,
     ) -> Result<T, CodecError> {
-        let Some(key) = key else {
+        let Some(mut key) = key else {
             return run();
         };
-        if let Some((result, trace)) = memo.borrow().0.get(&key) {
-            if ctx.accept_trace(trace) {
-                return Ok(result.clone());
-            }
-            return run();
-        }
-        if self.entries.get() == CACHE_ENTRIES || self.bytes.get() == CACHE_BYTES {
-            return run();
+        let state = self.state.get();
+        let reused = memo.borrow().0.get(&key).map(|entry| {
+            ctx.accept_trace(&entry.trace).then(|| {
+                entry.used.set(state);
+                entry.result.clone()
+            })
+        });
+        match reused {
+            Some(Some(result)) => return Ok(result),
+            Some(None) => return run(),
+            None => {}
         }
         let (result, trace) = ctx.record_trace(run);
         let result = result?;
         if ctx.resource_refusal().is_none() {
+            key.0.shrink_to_fit();
             let bytes = (|| {
-                self.bytes
-                    .get()
-                    .checked_add(key.bytes())?
+                key.bytes()
                     .checked_add(trace.retained_bytes_estimate())?
                     .checked_add(heap_bytes(&result)?)
             })();
-            if let Some(bytes) = bytes.filter(|bytes| *bytes <= CACHE_BYTES) {
+            if let Some(bytes) = bytes.filter(|bytes| self.make_room(group, *bytes)) {
                 let mut memo = memo.borrow_mut();
                 if memo.0.try_reserve(1).is_ok() {
-                    memo.0.insert(key, (result.clone(), trace));
-                    self.bytes.set(bytes);
+                    memo.0.insert(
+                        key,
+                        Entry {
+                            result: result.clone(),
+                            trace,
+                            bytes,
+                            used: Cell::new(state),
+                        },
+                    );
+                    self.bytes.set(self.bytes.get() + bytes);
                     self.entries.set(self.entries.get() + 1);
                 }
             }
         }
         Ok(result)
+    }
+
+    /// Whether an entry of `bytes` fits once the budget evicts the entries
+    /// that earlier states used, least recent state first.
+    fn make_room(&self, group: &[&dyn Generations], bytes: u64) -> bool {
+        if bytes > CACHE_BYTES {
+            return false;
+        }
+        let state = self.state.get();
+        while self.entries.get() >= CACHE_ENTRIES || self.bytes.get() > CACHE_BYTES - bytes {
+            if self.exhausted.get() == Some(state) {
+                return false;
+            }
+            let Some(oldest) = group
+                .iter()
+                .filter_map(|memo| memo.oldest_before(state))
+                .min()
+            else {
+                self.exhausted.set(Some(state));
+                return false;
+            };
+            for memo in group {
+                let (bytes, count) = memo.evict(oldest);
+                self.bytes.set(self.bytes.get() - bytes);
+                self.entries.set(self.entries.get() - count);
+            }
+        }
+        true
     }
 }
 
@@ -184,6 +715,29 @@ fn surface_bytes(surface: Option<&NurbsSurface>) -> Option<u64> {
         .len()
         .checked_add(surface.v_knots().len())?;
     nurbs_surface_bytes(surface.u_count(), surface.v_count(), knots)
+}
+
+/// The heap a NURBS pcurve holds: its knots and, at most, as many
+/// homogeneous poles.
+fn pcurve_bytes(geometry: &PcurveGeometry) -> Option<u64> {
+    match geometry {
+        PcurveGeometry::Nurbs { nurbs } => std::mem::size_of_val(nurbs.knots().as_slice())
+            .checked_mul(4)
+            .map(u64_from_index),
+        _ => Some(0),
+    }
+}
+
+fn curve_bytes(curve: Option<&NurbsCurve>) -> Option<u64> {
+    let Some(curve) = curve else {
+        return Some(0);
+    };
+    let poles = curve
+        .pole_count()
+        .checked_mul(std::mem::size_of::<WeightedPole3<FinitePoint3>>())?;
+    poles
+        .checked_add(std::mem::size_of_val(curve.knots().as_slice()))
+        .map(u64_from_index)
 }
 
 fn chart_bytes(chart: Option<&RefinedChart>) -> Option<u64> {
@@ -223,7 +777,7 @@ impl InputKey {
         Some(key)
     }
 
-    fn bytes(&self) -> u64 {
+    pub(super) fn bytes(&self) -> u64 {
         u64_from_index(self.0.capacity()) * u64_from_index(std::mem::size_of::<u64>())
     }
 
@@ -242,6 +796,14 @@ impl InputKey {
     fn list(&mut self, values: &[f64]) -> Option<()> {
         self.add([u64_from_index(values.len())].into_iter())?;
         self.numbers(values)
+    }
+
+    fn parameters(&mut self, points: &[Point2]) -> Option<()> {
+        self.add([u64_from_index(points.len())].into_iter())?;
+        for point in points {
+            self.numbers(&[point.u, point.v])?;
+        }
+        Some(())
     }
 
     pub(super) fn points(&mut self, points: &[Point3]) -> Option<()> {

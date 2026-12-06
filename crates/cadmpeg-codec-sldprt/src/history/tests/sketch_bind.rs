@@ -21,6 +21,8 @@ use crate::test_support::parasolid::parasolid_with_body;
 use crate::test_support::parasolid::triangle_body;
 use crate::SldprtCodec;
 
+const EPS_COORD: f64 = 1.0e-12;
+
 #[test]
 fn decode_projects_nested_feature_input_profile_as_a_sketch() {
     use cadmpeg_ir::design::ops::sketch::{
@@ -83,7 +85,7 @@ fn decode_projects_nested_feature_input_profile_as_a_sketch() {
         .map(cadmpeg_ir::ids::Identity::as_str)
         .is_some_and(|native| native.starts_with("sldprt:feature-input:resolved-features#")));
     let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir(), Vec::new()).expect("validate the neutral model");
+        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:?}", validation.findings);
 }
 
@@ -486,7 +488,7 @@ fn decode_binds_unique_sketch_history_to_profile_consumers() {
             if matches!(&pick.target, PickTarget::Sketch(id) if id == &sketch.id))))
     );
     let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir(), Vec::new()).expect("validate the neutral model");
+        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:?}", validation.findings);
     let mut written = Vec::new();
     crate::test_support::plan_inherited_write(
@@ -666,7 +668,7 @@ fn decode_binds_multiple_sketch_history_nodes_by_exact_name() {
     assert_ne!(profile, path);
     assert!(bound.contains(&profile) && bound.contains(&path));
     let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir(), Vec::new()).expect("validate the neutral model");
+        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:?}", validation.findings);
 }
 
@@ -757,8 +759,8 @@ fn decode_projects_full_ellipse_sketch_geometry() {
             &entity.definition,
             EntityDefinition::Free(PlanarCurve::Ellipse { center, major, radii, range: None })
                 if center.get() == cadmpeg_ir::math::Point2::new(0.0, 0.0)
-                    && major.get()[0].abs() < 1.0e-12
-                    && (major.get()[1] - 1.0).abs() < 1.0e-12
+                    && major.get()[0].abs() < EPS_COORD
+                    && (major.get()[1] - 1.0).abs() < EPS_COORD
                     && radii[0].get() == 2000.0 && radii[1].get() == 1000.0
         )));
 }

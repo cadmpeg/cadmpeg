@@ -621,7 +621,7 @@ fn stale_variable_blend_cache_yields_to_the_construction_carrier() {
                 construction.cache,
                 cadmpeg_ir::geometry::revision_forms::VariableBlendCache::Stale {}
             ))));
-    assert!(!cadmpeg_ir::validate_neutral(stale.ir(), Vec::new())
+    assert!(!cadmpeg_ir::validate_neutral(stale.ir())
         .expect("validate the neutral model")
         .findings
         .iter()

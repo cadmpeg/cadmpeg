@@ -201,8 +201,8 @@ fn inactive_body_pruning_keeps_the_vertex_of_a_kept_vertex_loop() {
         .points
         .iter()
         .any(|point| point.id == kept_vertex.point));
-    let validation = cadmpeg_ir::validate::validate_neutral(&ir, Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(&ir).expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 }
 

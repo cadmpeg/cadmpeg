@@ -10,10 +10,9 @@ use std::hash::{Hash, Hasher};
 
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
-use serde::{
-    ser::{SerializeMap, SerializeSeq, SerializeStruct},
-    Deserialize, Deserializer, Serialize, Serializer,
-};
+#[cfg(test)]
+use serde::ser::{SerializeMap, SerializeSeq};
+use serde::{ser::SerializeStruct, Deserialize, Deserializer, Serialize, Serializer};
 
 use cadmpeg_core::decode::{ArenaClass, ContentScope, DecodeContext};
 use cadmpeg_core::dialect::{DialectLayers, DialectMatch, FormatIdentity};
@@ -143,8 +142,7 @@ pub(crate) use classified_arena_registry;
 /// token, without its class token.
 ///
 /// The records of the `design` and `process` homes have no identity rewrite,
-/// and a design record shares the id of the `model` record it restates, so
-/// identity indexes, drafts, and validators read only these.
+/// so identity indexes, drafts, and validators read only these.
 macro_rules! arena_registry {
     ($macro:ident) => {
         $crate::document::classified_arena_registry! {
@@ -258,8 +256,7 @@ pub(crate) use arena_home;
 pub enum ArenaHome {
     /// [`CadIr::geometry`], the current geometry.
     Geometry,
-    /// [`CadIr::model`], the model-class records and the design records that
-    /// build them.
+    /// [`CadIr::model`], the model-class records.
     Model,
     /// [`CadIr::design`].
     Design,
@@ -571,6 +568,17 @@ macro_rules! declare_homes {
     };
 }
 
+macro_rules! declare_home_zero {
+    ($home:ident, {$($field:ident),* $(,)?}) => {
+        impl crate::one_zero::OneZero for $home {
+            fn one_zero(&mut self) {
+                let Self { $($field,)* } = self;
+                $(crate::one_zero::OneZero::one_zero($field);)*
+            }
+        }
+    };
+}
+
 /// Methods every home struct derives from its own arenas.
 macro_rules! declare_home_arenas {
     ($home:ident, $($field:ident: $ty:ty;)*) => {
@@ -678,6 +686,7 @@ macro_rules! declare_topology {
         }
 
         declare_home_arenas!(Topology, $($field: $ty;)*);
+        declare_home_zero!(Topology, {$($field,)*});
         declare_home_rewrite!(Topology, $($field: $ty;)*);
 
         impl crate::schema::rewrite::typed::RewriteIdentities for Topology {
@@ -915,6 +924,7 @@ macro_rules! declare_topology {
             /// One entity is handed to `rewrite` at a time, which bounds a
             /// rewriting caller's transient storage by the largest single
             /// entity rather than by the whole topology.
+            #[doc(hidden)]
             pub fn extend_rewritten<R: EntityRewrite>(
                 &mut self, mut other: Self, rewrite: &mut R,
             ) -> Result<(), ModelRewriteError<R::Error>> {
@@ -926,8 +936,7 @@ macro_rules! declare_topology {
 
 macro_rules! declare_model {
     ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
-        /// Product structure, presentation, physics, assets, drawings, PMI,
-        /// and the design records that build the model, connected by typed IDs.
+        /// Product structure, presentation, physics, assets, drawings, and PMI, connected by typed IDs.
         #[derive(Debug, Clone, Default)]
         pub struct Model {
             $(
@@ -944,6 +953,7 @@ macro_rules! declare_model {
         }
 
         declare_home_arenas!(Model, $($field: $ty;)*);
+        declare_home_zero!(Model, {$($field,)*});
         declare_home_rewrite!(Model, $($field: $ty;)*);
 
         impl Model {
@@ -964,6 +974,7 @@ macro_rules! declare_model {
             /// editing any call site. One entity is handed to `rewrite` at a
             /// time, which bounds a rewriting caller's transient storage by the
             /// largest single entity rather than by the whole model.
+            #[doc(hidden)]
             pub fn extend_rewritten<R: EntityRewrite>(
                 &mut self, mut other: Self, rewrite: &mut R,
             ) -> Result<(), ModelRewriteError<R::Error>> {
@@ -980,8 +991,8 @@ macro_rules! declare_design {
         /// publications, and evaluations, and the names of the current
         /// geometry.
         ///
-        /// A record here keeps the id of the `model` record it restates, so
-        /// the design arenas are a namespace of their own.
+        /// A scope shares the id of its product definition; the design arenas
+        /// are a namespace of their own.
         #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
         #[cfg_attr(feature = "schema", derive(JsonSchema))]
         #[serde(deny_unknown_fields)]
@@ -995,6 +1006,7 @@ macro_rules! declare_design {
         }
 
         declare_home_arenas!(Design, $($field: $ty;)*);
+        declare_home_zero!(Design, {$($field,)* names});
 
         /// Every design arena borrowed in canonical identity order.
         #[derive(Serialize)]
@@ -1062,6 +1074,7 @@ macro_rules! declare_process {
         }
 
         declare_home_arenas!(Process, $($field: $ty;)*);
+        declare_home_zero!(Process, {$($field,)*});
 
         /// Every process arena borrowed in canonical identity order.
         #[derive(Serialize)]
@@ -1197,6 +1210,16 @@ macro_rules! declare_document_arenas {
                     }
                 })*
                 self.native.hold_ids(&mut references);
+                self.names_of(references)
+            }
+
+            /// The names the records of the document hold of the ids
+            /// `references` counts or names, added to `references`, by the
+            /// walk its naming states (§3.3).
+            pub(crate) fn names_of(
+                &self,
+                mut references: crate::give_up::References,
+            ) -> crate::give_up::References {
                 $({
                     let arena = crate::give_up::Arena::Home {
                         home: stringify!($home),
@@ -1208,6 +1231,35 @@ macro_rules! declare_document_arenas {
                     self.native.add_holders(&mut references);
                 }
                 references
+            }
+
+            /// The number of records that hold `id`, as
+            /// [`Self::references_from`] counts them. Each arena is in
+            /// identity order.
+            pub(crate) fn copies_of(&self, id: &str) -> usize {
+                let mut copies = 0;
+                $({
+                    let arena = crate::give_up::Arena::Home {
+                        home: stringify!($home),
+                        field: stringify!($field),
+                    };
+                    if arena.identifies() {
+                        copies += crate::give_up::records(&self.$home.$field, id).len();
+                    }
+                })*
+                for records in self
+                    .native
+                    .0
+                    .values()
+                    .flat_map(|namespace| namespace.arenas().values())
+                {
+                    let start = records.partition_point(|record| record.id() < id);
+                    copies += records[start..]
+                        .iter()
+                        .take_while(|record| record.id() == id)
+                        .count();
+                }
+                copies
             }
 
             /// The holder the records of `id` in `arena` are, where they name
@@ -1329,6 +1381,7 @@ macro_rules! assert_arena_records {
 
 /// Refusal while rewriting or admitting model storage.
 #[derive(Debug, thiserror::Error)]
+#[doc(hidden)]
 pub enum ModelRewriteError<E> {
     /// The entity rewriter refused its input.
     #[error("{0}")]
@@ -1348,6 +1401,7 @@ impl From<ModelRewriteError<CodecError>> for CodecError {
 }
 
 /// Per-entity rewrite applied by [`Model::extend_rewritten`].
+#[doc(hidden)]
 pub trait EntityRewrite {
     /// Failure raised while rewriting one entity.
     type Error;
@@ -1670,7 +1724,7 @@ macro_rules! declare_model_wire {
                 schema.ensure_object().remove("additionalProperties");
                 schema.ensure_object().insert(
                     "description".into(),
-                    "Product structure, presentation, physics, assets, drawings, PMI, and the design records that build the model, connected by typed IDs.".into(),
+                    "Product structure, presentation, physics, assets, drawings, and PMI, connected by typed IDs.".into(),
                 );
                 schema
             }
@@ -1787,7 +1841,8 @@ macro_rules! declare_model_wire {
 every_arena_registry!(declare_homes);
 
 /// Borrowed geometry and topology arenas for an embedded semantic record.
-pub struct GeometrySnapshot<'a> {
+#[cfg(test)]
+pub(crate) struct GeometrySnapshot<'a> {
     geometry: &'a Topology,
     tessellations: &'a [Tessellation],
     kind: &'a str,
@@ -1799,7 +1854,8 @@ impl Topology {
     /// Index owners for a borrowed geometry serialization view that embeds
     /// `model`'s tessellations.
     #[must_use]
-    pub fn geometry_snapshot<'a>(
+    #[cfg(test)]
+    pub(crate) fn geometry_snapshot<'a>(
         &'a self,
         model: &'a Model,
         kind: &'a str,
@@ -1843,8 +1899,10 @@ impl Topology {
     }
 }
 
+#[cfg(test)]
 struct SurfaceRows<'a>(&'a [Surface]);
 
+#[cfg(test)]
 impl Serialize for SurfaceRows<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut sequence = serializer.serialize_seq(Some(self.0.len()))?;
@@ -1855,8 +1913,10 @@ impl Serialize for SurfaceRows<'_> {
     }
 }
 
+#[cfg(test)]
 struct CurveRows<'a>(&'a [Curve]);
 
+#[cfg(test)]
 impl Serialize for CurveRows<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut sequence = serializer.serialize_seq(Some(self.0.len()))?;
@@ -1867,8 +1927,10 @@ impl Serialize for CurveRows<'_> {
     }
 }
 
+#[cfg(test)]
 struct ProceduralSurfaceRows<'a>(Vec<(Option<&'a SurfaceId>, &'a ProceduralSurface)>);
 
+#[cfg(test)]
 impl Serialize for ProceduralSurfaceRows<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         struct Row<'a> {
@@ -1901,8 +1963,10 @@ impl Serialize for ProceduralSurfaceRows<'_> {
     }
 }
 
+#[cfg(test)]
 struct ProceduralCurveRows<'a>(Vec<(Option<&'a CurveId>, &'a ProceduralCurve)>);
 
+#[cfg(test)]
 impl Serialize for ProceduralCurveRows<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         struct Row<'a> {
@@ -1932,6 +1996,7 @@ impl Serialize for ProceduralCurveRows<'_> {
     }
 }
 
+#[cfg(test)]
 impl Serialize for GeometrySnapshot<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let geometry = self.geometry;
@@ -1958,7 +2023,7 @@ impl Serialize for GeometrySnapshot<'_> {
 
 const SURFACES_UNKNOWN_GEOMETRY: &str = "surfaces_unknown_geometry";
 
-/// A document census key: a registered model arena, the unknown-surface
+/// A document census key: a registered arena, the unknown-surface
 /// tally, a native arena row, or a target-record kind.
 ///
 /// Construction from a wire string classifies registered arena names and
@@ -1970,16 +2035,16 @@ pub struct CensusKey(CensusKeyInner);
 
 #[derive(Debug, Clone)]
 enum CensusKeyInner {
-    Model(ArenaName),
+    Registered(ArenaName),
     SurfacesUnknownGeometry,
     Other(String),
 }
 
 impl CensusKey {
-    /// Key for a registered model arena.
+    /// Key for a registered arena.
     #[must_use]
-    pub const fn model(name: ArenaName) -> Self {
-        Self(CensusKeyInner::Model(name))
+    pub const fn arena(name: ArenaName) -> Self {
+        Self(CensusKeyInner::Registered(name))
     }
 
     /// Key for the unknown-surface geometry tally.
@@ -2000,7 +2065,7 @@ impl CensusKey {
     pub fn from_wire(value: impl Into<String>) -> Self {
         let value = value.into();
         if let Some(name) = ArenaName::parse(&value) {
-            return Self::model(name);
+            return Self::arena(name);
         }
         if value == SURFACES_UNKNOWN_GEOMETRY {
             return Self::surfaces_unknown_geometry();
@@ -2025,7 +2090,7 @@ impl CensusKey {
     #[must_use]
     pub fn as_str(&self) -> &str {
         match &self.0 {
-            CensusKeyInner::Model(name) => name.as_str(),
+            CensusKeyInner::Registered(name) => name.as_str(),
             CensusKeyInner::SurfacesUnknownGeometry => SURFACES_UNKNOWN_GEOMETRY,
             CensusKeyInner::Other(value) => value,
         }
@@ -2034,7 +2099,7 @@ impl CensusKey {
 
 impl From<ArenaName> for CensusKey {
     fn from(name: ArenaName) -> Self {
-        Self::model(name)
+        Self::arena(name)
     }
 }
 
@@ -2414,18 +2479,16 @@ pub(crate) struct Arenas<'a> {
 
 /// A versioned CAD document.
 ///
-/// Construction state machine: [`crate::draft::ModelDraft`] (mutable, indexed)
-/// commits into [`CadIr`] (structurally canonical after [`CadIr::finalize`]);
-/// [`crate::report::check::ValidationReport`] is produced separately by `validate_neutral` and
-/// is not embedded in the document.
+/// Construct with [`CadIr::empty`], populate the arenas, then call
+/// [`CadIr::finalize`] and `validate_neutral`. Validation produces a
+/// [`crate::report::check::ValidationReport`] separate from the document.
 ///
 /// `geometry` holds the current geometry and `model` the rest of the
 /// format-neutral graph. `native` retains typed format-specific product data
-/// without changing that graph's semantics. Entity IDs must be globally
-/// unique across all document arenas. `ir_version` is a serialized constant
-/// checked by the read adapter. Every arena of a class the
-/// [`scope`](Self::scope) excludes is empty; serialization and parsing refuse
-/// a document that holds a record in one.
+/// without changing that graph's semantics. Entity IDs are unique within each
+/// resolved state and among records outside topology. `ir_version` is a
+/// serialized constant checked by the read adapter. Validation reports records
+/// in classes excluded by [`scope`](Self::scope), and the CADIR writer refuses them.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CadIr {
     /// Closed fragment of a larger document.
@@ -2439,8 +2502,7 @@ pub struct CadIr {
     pub up_axis: Option<UpAxis>,
     /// The current geometry.
     pub geometry: Topology,
-    /// Product structure, presentation, physics, assets, drawings, PMI, and
-    /// the design records that build them.
+    /// Product structure, presentation, physics, assets, drawings, and PMI.
     pub model: Model,
     /// The design layer.
     pub design: Design,
@@ -2448,6 +2510,28 @@ pub struct CadIr {
     pub process: Process,
     /// Per-format native namespaces, each an arena map.
     pub native: Native,
+}
+
+impl crate::one_zero::OneZero for CadIr {
+    fn one_zero(&mut self) {
+        let Self {
+            fragment: _,
+            scope: _,
+            source: _,
+            tolerances,
+            up_axis: _,
+            geometry,
+            model,
+            design,
+            process,
+            native: _,
+        } = self;
+        crate::one_zero::OneZero::one_zero(tolerances);
+        crate::one_zero::OneZero::one_zero(geometry);
+        crate::one_zero::OneZero::one_zero(model);
+        crate::one_zero::OneZero::one_zero(design);
+        crate::one_zero::OneZero::one_zero(process);
+    }
 }
 
 /// A breach of the scope rules of §2.1, the detail of a part 10 finding.
@@ -2666,46 +2750,6 @@ impl CadIr {
         }
         .serialize(serializer)
     }
-
-    fn serialize_neutral_erased(
-        &self,
-        serializer: cadmpeg_core::serde_erase::SerAdapter<'_>,
-    ) -> Result<(), cadmpeg_core::serde_erase::SerError> {
-        let empty_native = Native::default();
-        CadIrWriteWire {
-            ir_version: IrVersion,
-            fragment: self.fragment,
-            scope: self.scope,
-            source: self.source.as_ref(),
-            units: CanonicalUnitsWire::default(),
-            tolerances: &self.tolerances,
-            up_axis: self.up_axis,
-            geometry: &self.geometry,
-            model: &self.model,
-            design: if self.design.is_finalized() {
-                DesignWrite::Direct(&self.design)
-            } else {
-                DesignWrite::Sorted(Box::new(self.design.sorted()))
-            },
-            process: if self.process.is_finalized() {
-                ProcessWrite::Direct(&self.process)
-            } else {
-                ProcessWrite::Sorted(Box::new(self.process.sorted()))
-            },
-            native: NativeWrite::Records(&empty_native),
-        }
-        .serialize(serializer)
-    }
-
-    /// Serialize the neutral wire form (`geometry`, `model`, `design`,
-    /// `process`, `units`, `tolerances`, and `source`) into a JSON value
-    /// with an empty `native` namespace, avoiding native serialization work
-    /// for callers that compare neutral records alone.
-    pub fn to_neutral_json_value(&self) -> Result<serde_json::Value, serde_json::Error> {
-        cadmpeg_core::serde_erase::serialize_to_json_value(&|adapter| {
-            self.serialize_neutral_erased(adapter)
-        })
-    }
 }
 
 impl Serialize for CadIr {
@@ -2733,6 +2777,7 @@ impl CadIr {
     /// # Errors
     ///
     /// Where `value` is not a document of this IR version.
+    #[doc(hidden)]
     pub fn from_projection(value: serde_json::Value) -> Result<Self, serde_json::Error> {
         let wire: CadIrReadWire = json::from_value(value)?;
         check_ir_version(wire.ir_version.as_ref())?;
@@ -2845,6 +2890,7 @@ impl CadIr {
     ///     Ok(Ok::<(), ()>(()))
     /// });
     /// ```
+    #[doc(hidden)]
     pub fn try_append<T, E>(
         &mut self,
         geometry: Topology,
@@ -2934,6 +2980,7 @@ impl CadIr {
     }
 
     /// Replace the reserved `unknowns` arena for `format`.
+    #[doc(hidden)]
     pub fn set_native_unknowns(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -2959,6 +3006,7 @@ impl CadIr {
     /// let raw = cadmpeg_core::json!({"id": "test:native:unknown#0", "extra": true});
     /// CadIr::empty().set_native_unknowns_from(&ctx, "test", [raw]).unwrap();
     /// ```
+    #[doc(hidden)]
     pub fn set_native_unknowns_from<T: Borrow<NativeUnknownRecord>, I: IntoIterator<Item = T>>(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -3168,13 +3216,8 @@ impl CadIr {
         })
     }
 
-    /// Parse canonical JSON and reject any unsupported `ir_version`, any
-    /// spelling or value [`CadIr::read`] repairs or gives up, or a document
-    /// that nests deeper than a CADIR document's bound. Every float zero,
-    /// `-0` and `-0.0` included, reads as 0 (§2.5).
-    ///
-    /// Version is probed first (`ir_version` only) so the full document is
-    /// materialized once after the version gate.
+    /// Strict parser for tests that refuses any addition to the document.
+    #[doc(hidden)]
     pub fn from_json(s: &str) -> Result<Self, serde_json::Error> {
         /// Every member but `ir_version` is skipped.
         #[derive(Deserialize)]
@@ -3274,38 +3317,6 @@ impl CadIr {
                     arena: arena.clone(),
                 },
             }),
-        }
-    }
-
-    /// Removes each id of `gone`, which no record of the document holds, from
-    /// the collections keyed by their members' own ids: the current name
-    /// table (§3.3). An entry of
-    /// the name table whose name names an id of `gone` keeps its native name
-    /// alone, and is released with its key where it has none (§5.7).
-    pub(crate) fn release_keyed(&mut self, gone: &std::collections::BTreeSet<String>) {
-        let lost = |name: &crate::design::names::TopoName| {
-            crate::hash::finite_json::to_json_value(name)
-                .is_ok_and(|name| crate::give_up::names(&name, gone))
-        };
-        if self.design.names.entries().iter().any(|(entity, entry)| {
-            gone.contains(entity.id()) || entry.name.as_ref().is_some_and(lost)
-        }) {
-            self.design.names = self
-                .design
-                .names
-                .entries()
-                .iter()
-                .filter(|(entity, _)| !gone.contains(entity.id()))
-                .filter_map(|(entity, entry)| match &entry.name {
-                    Some(name) if lost(name) => entry.native.is_some().then(|| {
-                        let mut entry = entry.clone();
-                        entry.name = None;
-                        (entity.clone(), entry)
-                    }),
-                    _ => Some((entity.clone(), entry.clone())),
-                })
-                .collect::<BTreeMap<_, _>>()
-                .into();
         }
     }
 

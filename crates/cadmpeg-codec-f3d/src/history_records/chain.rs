@@ -1427,6 +1427,50 @@ impl AsmHistory {
             })
     }
 
+    /// Visit, oldest first, what [`Self::topology`] gives for each member
+    /// state at an index in `wanted`, holding one materialization at a time
+    /// and caching none.
+    pub(crate) fn visit_topologies(
+        &self,
+        wanted: &BTreeSet<usize>,
+        mut visit: impl FnMut(usize, Option<&AsmHistoricalTopology>),
+    ) {
+        let mut pending = wanted.clone();
+        if let Ok(Some(order)) = self.materialized.order.get_or_init(|| self.bound_chain()) {
+            let validity = self.transition_validity(order);
+            let newest = order.iter().position(|ordinal| wanted.contains(ordinal));
+            let mut materialized = Some(AsmHistoricalTopology::default());
+            for &ordinal in newest
+                .map_or(&[][..], |newest| &order[newest..])
+                .iter()
+                .rev()
+            {
+                materialized = materialized
+                    .filter(|_| validity.get(ordinal) == Some(&true))
+                    .and_then(|mut topology| {
+                        let transition = self.states.get(ordinal)?.transition.as_ref()?;
+                        transition.apply_topology_sorted(&mut topology).ok()?;
+                        Some(topology)
+                    });
+                let Some(topology) = &materialized else {
+                    break;
+                };
+                if pending.remove(&ordinal) {
+                    visit(
+                        ordinal,
+                        Some(topology).filter(|topology| {
+                            self.topology_scope != AsmTopologyScope::Retained
+                                || topology.has_retained_rows()
+                        }),
+                    );
+                }
+            }
+        }
+        for ordinal in pending {
+            visit(ordinal, None);
+        }
+    }
+
     /// Requested revisions and entity kinds, in member-state order.
     pub(crate) fn identity_memberships(
         &self,

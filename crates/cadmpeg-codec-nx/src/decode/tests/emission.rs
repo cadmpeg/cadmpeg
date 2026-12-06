@@ -313,11 +313,9 @@ fn decode_synthesizes_vertex_for_closed_null_vertex_fin() {
         .contains("closed-edge"));
     assert_eq!(result.ir().geometry.loops.len(), 1);
     assert_eq!(result.ir().geometry.coedges.len(), 1);
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -395,11 +393,9 @@ fn decode_aliases_partner_closed_null_vertex_fin_to_edge_start() {
         .contains("closed-edge"));
     assert_eq!(result.ir().geometry.loops.len(), 1);
     assert_eq!(result.ir().geometry.coedges.len(), 1);
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -582,11 +578,9 @@ fn decode_does_not_attach_unreferenced_point_to_solid_topology() {
     assert_eq!(result.ir().geometry.vertices.len(), 1);
     assert_eq!(result.ir().geometry.shells[0].free_vertices().count(), 0);
     assert_eq!(result.ir().geometry.bodies.len(), 1);
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -614,8 +608,8 @@ fn decode_retains_connected_topology_with_unknown_surface_carrier() {
         surface.geometry,
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. })
     ));
-    let validation = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 }
 
@@ -647,11 +641,9 @@ fn decode_retains_unknown_non_null_edge_curve_carrier() {
         curve.geometry,
         CurveGeometry::Solved(SolvedCurveGeometry::Unknown { .. })
     ));
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -697,11 +689,9 @@ fn decode_retains_native_carrierless_edge() {
     let edge = &result.ir().geometry.edges[0];
     assert_eq!(edge.curve(), None);
     assert_eq!(edge.param_range(), None);
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -741,8 +731,8 @@ fn decode_attaches_dimension_two_bcurve_through_surface_curve() {
         result.ir().geometry.points[0].position().get(),
         cadmpeg_ir::math::Point3::new(10.0, 20.0, 0.0)
     );
-    let validation = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(
         validation.findings.is_empty(),
         "findings: {:?}",
@@ -797,11 +787,9 @@ fn decode_attaches_rational_pcurve_through_surface_curve() {
             .collect::<Vec<_>>()),
         Some(vec![1.0, 2.0])
     );
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-            .expect("resource allocation did not fail")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .expect("resource allocation did not fail")
+        .is_ok());
 }
 
 #[test]
@@ -861,7 +849,7 @@ fn decode_does_not_attach_fin_pcurve_from_a_distinct_coincident_support() {
         // Equal geometry and endpoint incidence do not make distinct XT surface
         // identities the same FIN/FACE support.
         assert!(result.ir().geometry.coedges[0].pcurves.is_empty());
-        let validation = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
+        let validation = cadmpeg_ir::validate::validate_neutral(result.ir())
             .expect("resource allocation did not fail");
         assert!(validation.is_ok(), "findings: {:?}", validation.findings);
     }
@@ -895,11 +883,9 @@ fn decode_assigns_descending_pcurve_trim_to_the_coedge_use() {
             .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints),
         Some([0.0, 1.0])
     );
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -920,11 +906,9 @@ fn decode_omits_surface_curve_missing_tolerance_sentinel() {
         .unwrap();
 
     assert_eq!(result.ir().geometry.pcurves[0].fit_tolerance(), None);
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -942,11 +926,9 @@ fn decode_rejects_overflowing_pcurve_parameter_conversion() {
         .unwrap();
     assert!(result.ir().geometry.pcurves.is_empty());
     assert!(result.ir().geometry.coedges[0].pcurves.is_empty());
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -969,8 +951,8 @@ fn decode_preserves_multiple_shells_in_one_region() {
             .count(),
         1
     );
-    let validation = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 }
 
@@ -1082,8 +1064,8 @@ fn decode_transfers_point_plane_cylinder_line() {
         Exactness::Derived
     );
 
-    let report = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let report =
+        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(report.is_ok(), "findings: {:?}", report.findings);
 }
 
@@ -1298,8 +1280,8 @@ fn decode_emits_connected_primitive_brep() {
         loss.code == LossKind::shared(LossTaxonomy::AssemblyPlacementsNotTransferred)
             && loss.message.contains("Assembly occurrence placements")
     }));
-    let validation = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 }
 
