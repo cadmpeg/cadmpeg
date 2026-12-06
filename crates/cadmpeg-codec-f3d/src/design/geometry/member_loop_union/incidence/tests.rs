@@ -246,10 +246,10 @@ fn a_full_turn_arc_edge_matches_the_arc_edges_that_make_one_turn_on_its_circle()
 /// tangent line and at angle `PI` by the arrangement, against its two half
 /// turns.
 fn tangent_circle_incidence(fields: [u32; 2]) -> bool {
-    let sketch = cadmpeg_ir::sketches::SketchId::mint("synthetic:test:id#tangent").unwrap();
+    let sketch = cadmpeg_ir::design::ids::SketchId::mint("synthetic:test:id#tangent").unwrap();
     let entity = |name: &str, geometry| {
         SketchEntity::new(
-            cadmpeg_ir::sketches::SketchEntityId::mint(format!("synthetic:test:id#{name}"))
+            cadmpeg_ir::design::ids::SketchEntityId::mint(format!("synthetic:test:id#{name}"))
                 .unwrap(),
             sketch.clone(),
             geometry,
