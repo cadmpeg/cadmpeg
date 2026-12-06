@@ -1321,6 +1321,14 @@ In the first form, reverse byte `0` gives the right-handed turn about the stored
 
 **Need.** Save one boss with a draft of 10° inward and once outward, and one boss up to 2 mm from a face on each side of it. Compare the block of `moEndSpec_c` and the bytes after it, and the faces of the stored solid.
 
+### EV-47. The number of a chain component
+
+**Question.** What does the little-endian u32 that a `moChainComponent_c` object writes after its pointer to its `moReferenceChain_c` hold?
+
+**Known.** The object is written in place as the target of a `moHistoryCompItemData_c` item of a history folder. Its value is a small integer that differs between the items of one folder. The reader takes it as a number and keeps it.
+
+**Need.** A reader that ties a history component item to its object, and a writer that creates one, have to know the field. Compare it with the identifier of the object the chain names, in a part saved with one in-context reference and again with a second.
+
 ### EV-24. Bytes after the last top-level object
 
 **Question.** What owns the four zero bytes some `ResolvedFeatures` streams write after their last top-level object, and the two zero bytes an in-context part writes after a top-level `moProfileFeature_c` whose sketch plane is written in place?
