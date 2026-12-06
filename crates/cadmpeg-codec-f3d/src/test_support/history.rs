@@ -29,6 +29,31 @@ pub(crate) type State = (
     Vec<AsmEntityVersion>,
 );
 
+/// A state `state_id` with an empty topology whose header links to
+/// `previous_state_id`.
+pub(crate) fn linked_state(state_id: i64, previous_state_id: Option<i64>) -> State {
+    (
+        AsmDeltaState {
+            id: format!("history:state#{state_id}"),
+            parent: "history".into(),
+            byte_offset: 0,
+            state_id,
+            version_flag: 1,
+            state_flag: 0,
+            previous_ref: None,
+            next_ref: previous_state_id,
+            node_index: state_id,
+            partner_ref: None,
+            owner_ref: 0,
+            bulletin_boards: Vec::new(),
+            records: Vec::new(),
+            transition: None,
+        },
+        Some(AsmHistoricalTopology::default()),
+        Vec::new(),
+    )
+}
+
 /// Compute transitions from fixture topologies and full record-version maps.
 pub(crate) fn history(
     id: String,
