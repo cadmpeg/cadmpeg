@@ -13558,7 +13558,7 @@ Unstated regions:
 
 Spec §1.4 · layout: byte offsets · size: 7 B
 
-Offsets start at the member sequence after the empty attribute block. The optional source matrix and UUIDs follow this prefix.
+Offsets start at the member sequence after either attribute block. The optional source matrix and UUIDs follow this prefix.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/xref.rs`

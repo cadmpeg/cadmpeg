@@ -46861,7 +46861,7 @@ section = "1.4"
 anchor = "Either attribute block can be followed by a member sequence that inserts a source-placement flag"
 size = 7
 parsed_by = "crates/cadmpeg-codec-f3d/src/xref.rs"
-note = "Offsets start at the member sequence after the empty attribute block. The optional source matrix and UUIDs follow this prefix."
+note = "Offsets start at the member sequence after either attribute block. The optional source matrix and UUIDs follow this prefix."
 
 [[record.field]]
 name = "control"
