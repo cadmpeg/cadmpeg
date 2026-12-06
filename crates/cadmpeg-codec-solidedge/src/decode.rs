@@ -66,6 +66,9 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             }
         };
         ir.model.product_definitions.push(product);
+        if let Err(reason) = &cluster {
+            assembly::cluster_unread(&snapshot, reason, &mut body.losses);
+        }
         if let Ok(cluster) = cluster {
             assembly::project(
                 ctx,

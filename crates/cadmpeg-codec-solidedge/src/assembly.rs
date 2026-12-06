@@ -381,6 +381,35 @@ fn site_stream(site: u32) -> String {
     format!("JSite{site}/\u{1}Ole")
 }
 
+/// The number of `JSite<N>` root storages, each the site of a referenced
+/// document.
+fn storage_sites(snapshot: &CompoundSnapshot<'_>) -> usize {
+    snapshot
+        .entries()
+        .iter()
+        .filter(|entry| {
+            matches!(entry, CompoundEntry::Storage(_))
+                && entry.path().strip_prefix("JSite").is_some_and(|suffix| {
+                    !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_digit())
+                })
+        })
+        .count()
+}
+
+/// Charge the occurrences of an assembly whose cluster does not open.
+pub(crate) fn cluster_unread(
+    snapshot: &CompoundSnapshot<'_>,
+    reason: &str,
+    losses: &mut Vec<LossNote>,
+) {
+    let storage_sites = storage_sites(snapshot);
+    if storage_sites > 0 {
+        losses.push(SolidEdgeLossCode::AssemblyOccurrenceUnread.note(format!(
+            "{reason}; {storage_sites} JSite root storage(s) hold references; no occurrences are transferred"
+        )));
+    }
+}
+
 /// State the occurrences of an assembly on the root definition.
 pub(crate) fn project<'a>(
     ctx: &DecodeContext<'a>,
@@ -390,23 +419,9 @@ pub(crate) fn project<'a>(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let storage_sites = snapshot
-        .entries()
-        .iter()
-        .filter(|entry| {
-            matches!(entry, CompoundEntry::Storage(_))
-                && entry.path().strip_prefix("JSite").is_some_and(|suffix| {
-                    !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_digit())
-                })
-        })
-        .count();
-    let unread = |losses: &mut Vec<LossNote>, reason: &str| {
-        if storage_sites > 0 {
-            losses.push(SolidEdgeLossCode::AssemblyOccurrenceUnread.note(format!(
-                "{reason}; {storage_sites} JSite root storage(s) hold references; no occurrences are transferred"
-            )));
-        }
-    };
+    let storage_sites = storage_sites(snapshot);
+    let unread =
+        |losses: &mut Vec<LossNote>, reason: &str| cluster_unread(snapshot, reason, losses);
     let Some(map) = snapshot.stream(SPACE_MAP_STREAM) else {
         unread(losses, "the space map stream is absent");
         return Ok(());
