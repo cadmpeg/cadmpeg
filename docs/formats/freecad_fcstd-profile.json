@@ -5080,7 +5080,7 @@
     },
     {
       "filename": "techdraw-dimensions.FCStd",
-      "sha256": "a1ec94417092ac8de667b13a164922e01adb23cc427a9a535ca2f51e12a61f75",
+      "sha256": "b8a851cef1337a187f3776e9b6fbf8046b365dfd4955bfd6f2a155d8f389d58c",
       "canonical_cadir_sha256": "61930759dfd2fe647c5f679b86f0db9df277405cf573bbb57f4e017292a5e0cb",
       "deterministic": true,
       "blocking_losses": 0,
@@ -5189,7 +5189,7 @@
     },
     {
       "filename": "techdraw-pages.FCStd",
-      "sha256": "1890643d11d5055048dbdf05d53e5335945907312201152f3d8856278de95091",
+      "sha256": "38414c4216a9ff3da55adff08d6e4005780ab236936f73e2805fac242c86ce00",
       "canonical_cadir_sha256": "4808ea3706382089a77bf3d5c980e771d7ebe486f628017ad49f19b7b195c4ac",
       "deterministic": true,
       "blocking_losses": 0,
@@ -5294,7 +5294,7 @@
     },
     {
       "filename": "techdraw-variants.FCStd",
-      "sha256": "09f0953e5a30c05166725f9c430e0f14ba20b2af3c330ff7837b7134b77a5ed8",
+      "sha256": "57b255f1853b95539a2bb6617eda6441e247cf9fa4b7acd5e546060d0ba057c9",
       "canonical_cadir_sha256": "f4b8883794b587fa4c6a67088233d894d0daabde724724b1884bf32e96be2ccf",
       "deterministic": true,
       "blocking_losses": 0,
@@ -5403,7 +5403,7 @@
     },
     {
       "filename": "techdraw-views.FCStd",
-      "sha256": "8afd602cdd801c879b4830be6cb437270ca087532dfcb3a51f7a6da50d2841b0",
+      "sha256": "1b22c22a63a43f8bd2cae6fcf3af8596f95b309f802e40620357dd8510e6693c",
       "canonical_cadir_sha256": "9906c3d71c108023998e4033af84073b13191267be4e38e34fca5d33d275acf5",
       "deterministic": true,
       "blocking_losses": 0,
@@ -5512,7 +5512,7 @@
     },
     {
       "filename": "techdraw.FCStd",
-      "sha256": "50450fbe592989557b01a854f4c4b5916c46fa4654f85d78cae3817fda95879b",
+      "sha256": "bc6a3b88d923b2b69ed9d171e662076d18d3fc2dbd2d6622513dd1d3c9628bc9",
       "canonical_cadir_sha256": "074b298b4a3f45712f89e478a466d32a319d3de27d9a29448fce7b82d0f46775",
       "deterministic": true,
       "blocking_losses": 0,
@@ -5621,7 +5621,7 @@
     },
     {
       "filename": "techdraw_annotations.FCStd",
-      "sha256": "6bc4c0e639b8055640c0bb02e2828a63184c787d42bda85d661707de3db84317",
+      "sha256": "e5fc333ebaf01c39b95c1bff3e0b5129303fd3c14e3a40bf991af9f0eaf913cd",
       "canonical_cadir_sha256": "e13e937b005a2c0bfc9dde5a7cf949c5e69618a3ecc5f12027e6010bc93c93c6",
       "deterministic": true,
       "blocking_losses": 0,
