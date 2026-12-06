@@ -30,7 +30,7 @@ pub(super) struct OffsetCarrier {
 
 fn transferable(status: u8, distance: f64, positive_support: bool) -> bool {
     match status {
-        b'V' => distance != 0.0,
+        b'V' => true,
         b'U' => positive_support && distance.abs() > super::graph::LINEAR_RESOLUTION_MM,
         _ => false,
     }
@@ -266,13 +266,13 @@ mod tests {
     }
 
     #[test]
-    fn invalid_unchecked_and_zero_offsets_keep_claims_without_typed_transfer() {
+    fn valid_zero_offsets_transfer_while_invalid_and_unchecked_claims_stay_native() {
         for status in *b"VIU" {
             for distance in [-0.0025, 0.0, -0.0] {
                 let bytes = partition(status, 0, 6, distance);
                 let records = super::scan(&bytes);
                 let carrier = records.get(&12).expect("complete native offset claim");
-                assert_eq!(carrier.transferable, status == b'V' && distance != 0.0);
+                assert_eq!(carrier.transferable, status == b'V');
             }
         }
     }

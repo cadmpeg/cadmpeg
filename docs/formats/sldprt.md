@@ -3511,6 +3511,8 @@ This all-short record is 39 bytes, or 40 bytes with `ff`. The scale field follow
 O(u,v) = S(u,v) + distance * sigma * N(u,v).
 ```
 
+A zero distance gives the support surface with the same parameterization and normal. Its point equals the support point, including at a degenerate support normal. The validity check and the distance are independent fields.
+
 The offset retains the support parameterization and has the same surface sense as its support. FACE sense is separate and does not negate the stored distance. Nested supports must be acyclic. A loop-free FACE on an offset of a NURBS support periodic in both parameters covers the complete closed surface. Its BODY, REGION and SHELL links retain their ownership roles.
 
 ### 7.6 Tolerant edges and surface-parameter curves
