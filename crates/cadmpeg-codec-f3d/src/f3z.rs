@@ -17,6 +17,7 @@ use crate::loss::F3dLossCode;
 use cadmpeg_ir::report::loss::LossNote;
 
 mod archive;
+mod derives;
 mod member_keys;
 pub(crate) mod merge;
 pub(crate) mod observer;
@@ -135,14 +136,23 @@ fn compose(
     if ctx.container_only() {
         members.clear();
         report.losses.append(&mut outer_losses);
-        return finalize_result(ctx, ir, source, report, fidelity, merge::Stated::default());
+        return finalize_result(
+            ctx,
+            ir,
+            source,
+            report,
+            fidelity,
+            merge::Stated::default(),
+            &derives::Followed::default(),
+        );
     }
 
+    let mut followed = derives::resolve(ctx, session)?;
     let (merged, stated) = merge::merge_archive(
         ctx,
         session,
         members,
-        (operation_poses, &mut scene_sources, joints),
+        (operation_poses, &mut scene_sources, joints, &mut followed),
         &mut ir,
         &mut report,
         &mut fidelity,
@@ -165,7 +175,7 @@ fn compose(
         &mut report.losses,
     )?;
     report.losses.append(&mut outer_losses);
-    finalize_result(ctx, ir, source, report, fidelity, stated)
+    finalize_result(ctx, ir, source, report, fidelity, stated, &followed)
 }
 
 /// Gives each given-up part in `stream` that keeps only a digest a copy of
@@ -222,6 +232,7 @@ fn finalize_result(
     mut body: DecodeBody,
     mut source_fidelity: cadmpeg_ir::SourceFidelity,
     stated: merge::Stated,
+    followed: &derives::Followed,
 ) -> Result<Decoded, CodecError> {
     let merge::Stated {
         instance_scopes,
@@ -276,6 +287,7 @@ fn finalize_result(
         },
     )?;
     crate::design_v11::exactness::annotate(&ir, &mut source_fidelity.annotations, projected.marks)?;
+    derives::apply(ctx, &mut ir, followed, &mut body.losses, &mut body.notes)?;
     ir.finalize();
     ir.source = Some(source);
     Ok(Decoded {

@@ -59,6 +59,41 @@ fn counted_source_matrices_bind_forward_relations_without_class_numbers() {
 }
 
 #[test]
+fn a_flagged_prefix_reads_its_prologue_four_bytes_later() {
+    let (bytes, scope, occurrences) =
+        flagged_fixture(&[(700, Some(IDENTITY))], None, false, false, true);
+    let flagged = read(&bytes, &scope, &occurrences).unwrap();
+    let (bytes, scope, occurrences) = fixture(&[(700, Some(IDENTITY))], None, false);
+    let plain = read(&bytes, &scope, &occurrences).unwrap();
+    assert_eq!(flagged.reference, plain.reference);
+    assert_eq!(flagged.reference.target, 305);
+    assert_eq!(flagged.placements.len(), 1);
+    assert_eq!(flagged.placements[0].reference.target, 700);
+    assert!(matches!(
+        flagged.placements[0].placement,
+        DesignDerivedInstancePlacement::Matrix { offset: 52, .. }
+    ));
+    assert_eq!(flagged.primary_reference, plain.primary_reference);
+    assert_eq!(flagged.trailer_guid, plain.trailer_guid);
+    assert_eq!(
+        flagged.sources[0].relation.as_ref().unwrap().carrier,
+        plain.sources[0].relation.as_ref().unwrap().carrier
+    );
+}
+
+#[test]
+fn a_prefix_with_a_broken_flag_run_keeps_no_construction() {
+    let (mut bytes, scope, occurrences) =
+        flagged_fixture(&[(700, Some(IDENTITY))], None, false, false, true);
+    bytes[21] = 1;
+    assert!(read(&bytes, &scope, &occurrences).is_none());
+    let (mut bytes, scope, occurrences) =
+        flagged_fixture(&[(700, Some(IDENTITY))], None, false, false, true);
+    bytes[20] = 2;
+    assert!(read(&bytes, &scope, &occurrences).is_none());
+}
+
+#[test]
 fn omitted_source_and_identity_selector_are_distinct_placements() {
     let (bytes, scope, occurrences) = fixture(&[], None, false);
     let omitted = read(&bytes, &scope, &occurrences).unwrap();
@@ -235,10 +270,30 @@ fn reference_fixture(
     DesignParameterScope,
     Vec<DesignComponentOccurrence>,
 ) {
+    flagged_fixture(placements, context, extended, typed, false)
+}
+
+fn flagged_fixture(
+    placements: &[(u32, Option<[[f64; 4]; 4]>)],
+    context: Option<[[f64; 4]; 4]>,
+    extended: bool,
+    typed: bool,
+    flagged: bool,
+) -> (
+    Vec<u8>,
+    DesignParameterScope,
+    Vec<DesignComponentOccurrence>,
+) {
     let relation_type = typed.then_some("2D6E13A1-BBEF-4FB3-9277-00D99F634136");
     let mut bytes = Vec::new();
     header(&mut bytes, b"731", 900);
-    bytes.extend_from_slice(&[0; 10]);
+    if flagged {
+        bytes.extend_from_slice(&[0; 9]);
+        bytes.push(1);
+        bytes.extend_from_slice(&[0; 4]);
+    } else {
+        bytes.extend_from_slice(&[0; 10]);
+    }
     reference(
         &mut bytes,
         305,
