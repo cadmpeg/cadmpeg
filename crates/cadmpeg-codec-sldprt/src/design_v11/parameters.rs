@@ -711,6 +711,10 @@ pub(super) struct Readings<'a> {
     /// The dimensions whose stored value the line that drives them gives,
     /// evaluated over the values stored beside the names it reads.
     pub(super) confirmed: HashSet<ParameterId>,
+    /// The length in metres that a record of the object stream states for a
+    /// dimension whose Keywords text rounds it: the thickness and bend radius
+    /// of a sheet-metal template.
+    pub(super) exact: HashMap<ParameterId, f64>,
 }
 
 impl<'a> Readings<'a> {
@@ -730,6 +734,7 @@ impl<'a> Readings<'a> {
             driven: HashSet::new(),
             manager,
             confirmed: HashSet::new(),
+            exact: HashMap::new(),
         }
     }
 }
@@ -1480,6 +1485,22 @@ fn read(
                 }
             }
         },
+    };
+    let (kind, value) = match (kind, value) {
+        (kind @ (ValueKind::Quantity(Quantity::LENGTH) | ValueKind::Native(_)), None)
+            if !user && !references =>
+        {
+            let stated = shown
+                .zip(readings.exact.get(&entry.id))
+                .and_then(|(shown, stored)| {
+                    manager_rounded(shown, *stored, readings.length_unit, readings.length_places)
+                });
+            match stated {
+                Some(value) => (ValueKind::Quantity(Quantity::LENGTH), Some(value)),
+                None => (kind, None),
+            }
+        }
+        (kind, value) => (kind, value),
     };
     let (kind, value) = match (kind, value, places) {
         (

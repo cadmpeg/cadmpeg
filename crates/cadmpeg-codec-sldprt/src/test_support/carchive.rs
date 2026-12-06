@@ -33,6 +33,44 @@ pub(crate) fn parameter_prefix() -> Vec<u8> {
     body
 }
 
+/// Bytes after a named feature object that a read of the object must not
+/// consume.
+pub(crate) const AFTER_NAMED_OBJECT: [u8; 4] = [0xaa; 4];
+
+/// A named feature object with no children (§2.3): the name object `A`
+/// (the class tag `0x8001`), the named-object header with its closing empty
+/// `CString` when `header_string`, the feature-object block, and a block tail
+/// that holds the u32 at +60 when `tail_u32_60`, then
+/// [`AFTER_NAMED_OBJECT`].
+pub(crate) fn named_feature_object(header_string: bool, tail_u32_60: bool) -> Vec<u8> {
+    let mut bytes = vec![0x01, 0x80, 0xff, 0xfe, 0xff, 0x01, b'A', 0x00];
+    bytes.extend_from_slice(&[0; 4]);
+    bytes.extend_from_slice(&[0; 2]);
+    bytes.extend_from_slice(&[0, 0x40]);
+    bytes.extend_from_slice(&77_u32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 4]);
+    if header_string {
+        bytes.extend_from_slice(&[0xff, 0xfe, 0xff, 0x00]);
+    }
+    bytes.extend_from_slice(&[0; 8]);
+    bytes.extend_from_slice(&[0; 12]);
+    bytes.extend_from_slice(&[0; 35]);
+    bytes.extend_from_slice(&[0xff, 0xfe, 0xff, 0x00]);
+    bytes.extend_from_slice(&[0, 0xff, 0xff, 0, 0, 1]);
+    bytes.extend_from_slice(&[0xff; 8]);
+    bytes.extend_from_slice(&[0, 0, 0x80, 0xbf]);
+    bytes.extend_from_slice(&[0; 24]);
+    bytes.extend_from_slice(&[0; 4]);
+    bytes.extend_from_slice(&[0; 8]);
+    bytes.extend_from_slice(&[2, 0]);
+    bytes.extend_from_slice(&[0; 4]);
+    if tail_u32_60 {
+        bytes.extend_from_slice(&[0; 4]);
+    }
+    bytes.extend_from_slice(&AFTER_NAMED_OBJECT);
+    bytes
+}
+
 /// The 35-byte trailer of a driving scalar with no tolerance and no
 /// operands: a zero byte, a null tolerance pointer and the object identifier
 /// `1`, then the operand count `0` and the role `0` (§2.3).

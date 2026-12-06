@@ -23,6 +23,19 @@ pub(crate) enum Stop {
     Refused(ResourceLimit),
 }
 
+/// The object whose read the walk stopped in: the innermost object whose rule
+/// or class check refused its bytes, or, where no class was resolved, the last
+/// pointer tag read.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct StopSite {
+    /// The class of the object, `None` where the tag names no known class.
+    pub(crate) class: Option<Arc<str>>,
+    /// Where the object's tag or declaration starts.
+    pub(crate) at: usize,
+    /// The object's tag word.
+    pub(crate) tag: u16,
+}
+
 pub(crate) type Res<T> = Result<T, Stop>;
 
 /// A `Stop::Bad` with `message`.
@@ -291,6 +304,45 @@ const PROFILE_FAMILY: [&str; 3] = [
     "moSketchBlockDef_c",
 ];
 
+/// The word that opens a class declaration (`ff ff`).
+const NEW_CLASS_WORD: u16 = 0xffff;
+
+/// Bit 15 of a class tag word.
+const CLASS_TAG_BIT: u16 = 0x8000;
+
+/// A word at or above this value, without bit 15, is data inside a body, not the start of a pointer.
+const DATA_WORD_FLOOR: u16 = 0x1000;
+
+/// The length of a class tag word.
+const TAG_LEN: usize = 2;
+
+/// The length of a class declaration's fixed head: `ff ff`, the schema u16 and the name length u16.
+const DECLARATION_HEAD: usize = 6;
+
+/// The shortest class name a declaration carries.
+const SHORTEST_CLASS_NAME: usize = 3;
+
+/// The longest class name a declaration carries.
+const LONGEST_CLASS_NAME: usize = 0x3f;
+
+/// The end of the class declaration that starts at `at` and ends at or before `to`, or `None` where the bytes at `at`
+/// are not a declaration: the head, then a name of identifier characters whose length the head states.
+fn skipped_declaration_end(bytes: &[u8], at: usize, to: usize) -> Option<usize> {
+    let length = usize::from(View::u16_le_at(bytes, at + DECLARATION_HEAD - TAG_LEN)?);
+    if !(SHORTEST_CLASS_NAME..=LONGEST_CLASS_NAME).contains(&length) {
+        return None;
+    }
+    let end = at.checked_add(DECLARATION_HEAD)?.checked_add(length)?;
+    if end > to {
+        return None;
+    }
+    bytes
+        .get(at + DECLARATION_HEAD..end)?
+        .iter()
+        .all(|&byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        .then_some(end)
+}
+
 /// A sketch's profile body: the compressed body of its `sgSketch` tail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ProfileBody {
@@ -341,6 +393,12 @@ pub(crate) struct Reader<'b> {
     pub(crate) positions: HashMap<u32, usize>,
     /// The seed lists of the feature patterns read, in stream order.
     pub(crate) pattern_seeds: Vec<PatternSeedList>,
+    pub(crate) sheet_allowances: Vec<(String, [u8; 5])>,
+    /// The object the latest refused read was in; cleared when a later
+    /// object reads or a speculative read is undone.
+    pub(crate) stop_site: Option<StopSite>,
+    /// The position and tag word of the latest non-null pointer.
+    pub(crate) last_tag: Option<(usize, u16)>,
 }
 
 /// A feature pattern's seed list as the walk read it (sldprt.md §2.3).
@@ -389,6 +447,7 @@ pub(crate) struct Snapshot {
     names: HashMap<usize, String>,
     marks: Vec<MarkOwner>,
     pattern_seeds: usize,
+    sheet_allowances: usize,
 }
 
 impl<'b> Reader<'b> {
@@ -422,6 +481,9 @@ impl<'b> Reader<'b> {
             marks: Vec::new(),
             positions: HashMap::new(),
             pattern_seeds: Vec::new(),
+            sheet_allowances: Vec::new(),
+            stop_site: None,
+            last_tag: None,
         }
     }
 
@@ -444,6 +506,7 @@ impl<'b> Reader<'b> {
             names: self.names.clone(),
             marks: self.marks.clone(),
             pattern_seeds: self.pattern_seeds.len(),
+            sheet_allowances: self.sheet_allowances.len(),
         }
     }
 
@@ -467,6 +530,8 @@ impl<'b> Reader<'b> {
         let counter = snapshot.counter;
         self.positions.retain(|index, _| *index < counter);
         self.pattern_seeds.truncate(snapshot.pattern_seeds);
+        self.sheet_allowances.truncate(snapshot.sheet_allowances);
+        self.stop_site = None;
     }
 
     pub(crate) fn object_list_storage(&self, count: u32) -> Res<Vec<V>> {
@@ -626,6 +691,72 @@ impl<'b> Reader<'b> {
         self.p = self.p.checked_add(n).unwrap_or(self.b.len());
     }
 
+    /// Moves the read position forward to `to` over bytes the calling rule does not read, and gives the class
+    /// declarations and objects in them their map indices ([`Reader::count_skipped`]). A position at or before the
+    /// current one only moves the reader.
+    pub(crate) fn jump(&mut self, to: usize) -> Res<()> {
+        let from = self.p;
+        self.p = to;
+        if to > from {
+            self.count_skipped(from, to.min(self.b.len()))?;
+        }
+        Ok(())
+    }
+
+    /// Gives the map indices that the bytes of `from..to` take. Every class declaration there takes two (the class
+    /// and the object it opens) and adds its class to the known classes. A class tag of a known class opens an
+    /// object, and takes one index, when the word after it is a small number or a tag: the decision that
+    /// `crate::archive` makes where a body has no length.
+    fn count_skipped(&mut self, from: usize, to: usize) -> Res<()> {
+        let bytes = self.b;
+        let mut at = from;
+        while at + TAG_LEN <= to {
+            let word = View::u16_le_at(bytes, at).ok_or(Stop::End(at))?;
+            if word == NEW_CLASS_WORD {
+                if let Some(end) = skipped_declaration_end(bytes, at, to) {
+                    let class: Arc<str> = bytes[at + DECLARATION_HEAD..end]
+                        .iter()
+                        .map(|&byte| char::from(byte))
+                        .collect::<String>()
+                        .into();
+                    self.ctx
+                        .retain_bytes(
+                            u64_from_index(class.len()),
+                            "retain SLDPRT archive class name",
+                        )
+                        .map_err(stopped)?;
+                    self.known.insert(self.counter, class.clone());
+                    self.bump_counter()?;
+                    self.count_skipped_object(class, at)?;
+                    at = end;
+                    continue;
+                }
+            } else if word & CLASS_TAG_BIT != 0 && at + 2 * TAG_LEN <= to {
+                let class = self.known.get(&u32::from(word & !CLASS_TAG_BIT)).cloned();
+                let next = View::u16_le_at(bytes, at + TAG_LEN).ok_or(Stop::End(at))?;
+                if let Some(class) =
+                    class.filter(|_| next < DATA_WORD_FLOOR || next & CLASS_TAG_BIT != 0)
+                {
+                    self.count_skipped_object(class, at)?;
+                    at += TAG_LEN;
+                    continue;
+                }
+            }
+            at += 1;
+        }
+        Ok(())
+    }
+
+    /// Takes the next map index for an object of `class` whose tag starts at `at`.
+    fn count_skipped_object(&mut self, class: Arc<str>, at: usize) -> Res<()> {
+        self.ctx
+            .charge_entities(1, "count SLDPRT CArchive skipped object")
+            .map_err(stopped)?;
+        self.objs.insert(self.counter, class);
+        self.positions.insert(self.counter, at);
+        self.bump_counter()
+    }
+
     /// Inflates `compressed` to exactly `declared` bytes, charging the output
     /// against the expansion allowance before it is retained.
     pub(crate) fn zlib_exact(&mut self, compressed: &[u8], declared: u32) -> Res<Vec<u8>> {
@@ -716,6 +847,7 @@ impl<'b> Reader<'b> {
             return Ok(Ptr::Null);
         }
         let at = self.p - 2;
+        self.last_tag = Some((at, w));
         let class: Arc<str> = if w == 0xffff {
             self.u16()?;
             let n = usize::from(self.u16()?);
@@ -770,6 +902,24 @@ impl<'b> Reader<'b> {
         self.objs.insert(self.counter, class.clone());
         self.positions.insert(self.counter, at);
         self.bump_counter()?;
+        let outcome = self.open_object(class.clone(), at, want);
+        match &outcome {
+            Ok(_) => self.stop_site = None,
+            Err(_) if self.stop_site.is_none() => {
+                self.stop_site = Some(StopSite {
+                    class: Some(class),
+                    at,
+                    tag: w,
+                });
+            }
+            Err(_) => {}
+        }
+        outcome
+    }
+
+    /// Reads the body of an object of `class` whose tag was read: checks the
+    /// wanted classes and runs the class's rule.
+    fn open_object(&mut self, class: Arc<str>, at: usize, want: Option<&[&str]>) -> Res<Ptr> {
         if let Some(want) = want {
             if !want.contains(&&*class) {
                 return Err(bad(format!("{class} where {} expected", want.join("/"))));

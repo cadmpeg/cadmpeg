@@ -12,6 +12,9 @@ pub(crate) fn cstringhandle(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::Str(r.cstring()?))
 }
 
+/// The most document strings a `moExtObject_c` object writes before its gap.
+const EXT_OBJECT_STRINGS: usize = 3;
+
 /// `moExtObject_c`.
 pub(crate) fn extobject(reader: &mut Reader<'_>) -> Res<V> {
     let path = reader.ptr(None)?;
@@ -21,9 +24,13 @@ pub(crate) fn extobject(reader: &mut Reader<'_>) -> Res<V> {
     }
     reader.u8()?;
     reader.u32()?;
+    // One to three document strings: a string stands only where its marker does.
     reader.cstring()?;
-    reader.cstring()?;
-    reader.cstring()?;
+    for _ in 1..EXT_OBJECT_STRINGS {
+        if reader.eq(reader.p, &[0xff, 0xfe, 0xff]) {
+            reader.cstring()?;
+        }
+    }
     let at = reader.p;
     let Some(stop) = reader.find(&[0xff, 0xfe, 0xff], at, at + 64) else {
         return Err(bad("ExtObject: no configuration string"));

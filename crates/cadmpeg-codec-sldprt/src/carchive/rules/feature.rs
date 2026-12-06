@@ -6,15 +6,35 @@
 use super::super::reader::{bad, MarkOwner, ParameterRecord, Ptr, Reader, Res, Stop, V};
 use super::{ctx, sketch};
 use crate::layout::axis_tail_version_15000_prefix as tail_prefix;
+use crate::layout::bend_block_trailer as bend_trailer;
+use crate::layout::bend_flange_block_lead as flange_lead;
 use crate::layout::cut_list_folder_tail as cut_tail;
 use crate::layout::cut_list_sort_head as sort_head;
+use crate::layout::detail_cabinet_link_tail as cabinet_link;
+use crate::layout::display_object_lead as display_lead;
+use crate::layout::from_end_spec_stamped_start as from_end;
 use crate::layout::revolution_line_reference_record_tail as record_tail;
 use crate::layout::revolution_turn_block as turn;
+use crate::layout::sheet_metal_flag_words as sheet_flags;
+use crate::layout::sketch_dimension_parameter_trailer as trailer;
+use crate::layout::sketch_dimension_parameter_trailer_before_10000 as trailer_before_10000;
 use crate::layout::weldment_feature_own_bytes as weldment_own;
 
 mod hole_data;
 
 const FFFEFF: [u8; 3] = [0xff, 0xfe, 0xff];
+
+/// The first `swVersion` whose named-object header ends in a `CString` and
+/// whose feature-object block tail holds the u32 at +60 (§2.3).
+const NAMED_STRING_VERSION: u32 = 10000;
+
+/// Where a feature-object block ends, from the end of its +55 string, in a
+/// file whose `swVersion` is [`NAMED_STRING_VERSION`] or above.
+const BLOCK_END: usize = 64;
+
+/// Where a feature-object block ends, from the end of its +55 string, in a
+/// file whose `swVersion` is below [`NAMED_STRING_VERSION`].
+const BLOCK_END_BEFORE_NAMED_STRING: usize = 60;
 
 /// The display-dimension classes.
 const DISPLAY: &[&str] = &[
@@ -126,6 +146,12 @@ pub(crate) fn new(r: &Reader<'_>) -> bool {
     r.ver.is_none_or(|v| v >= 11000)
 }
 
+/// Whether the file declares a `swVersion` below [`NAMED_STRING_VERSION`]. A
+/// stream of no declared version reads as the later layout.
+pub(crate) fn before_named_string(r: &Reader<'_>) -> bool {
+    ver_or(r, u32::MAX) < NAMED_STRING_VERSION
+}
+
 /// `ver`.
 pub(crate) fn ver(r: &Reader<'_>) -> Option<u32> {
     r.ver
@@ -153,7 +179,11 @@ pub(crate) fn named(r: &mut Reader<'_>) -> Res<V> {
     let _schema = r.u8()?;
     let oid = r.u32()?;
     r.u32()?;
-    let _s = r.cstring()?;
+    // Below `swVersion` 10000 the header ends at +16, with no string; the
+    // block's u32 `0` follows, so the string marker never stands there.
+    if !before_named_string(r) || r.eq(r.p, &FFFEFF) {
+        let _s = r.cstring()?;
+    }
     let name = match nm {
         Ptr::Obj { value, .. } => value,
         other => V::from(other),
@@ -192,6 +222,26 @@ fn fixed(c: &str) -> usize {
 /// block-tail u32 or folder u32 0 before it (a part that declares `swVersion` 17000).
 pub(crate) fn backlink(r: &Reader<'_>, q: usize) -> bool {
     q + 10 <= r.len() && r.pu16(q).is_ok_and(|w| 0 < w && w < 0x8000) && r.zeros(q + 2, 8)
+}
+
+/// The lengths of a zero run in front of a block's fixed bytes that the listed lengths do not cover.
+const LONG_HEAD_ZEROS: std::ops::RangeInclusive<usize> = 17..=32;
+
+/// The length of the zero run at the reader's position when it is one of [`LONG_HEAD_ZEROS`], the
+/// block's fixed bytes follow it and the tail's string and marks follow them, and no other length in
+/// the range does.
+fn long_head_zeros(reader: &Reader<'_>, class: &str) -> Res<Option<usize>> {
+    let mut found = None;
+    let mut count = 0_usize;
+    for zeros_ in LONG_HEAD_ZEROS {
+        if reader.zeros(reader.p, zeros_)
+            && tailat(reader, reader.p + zeros_ + fixed(class))?.is_some()
+        {
+            found = Some(zeros_);
+            count += 1;
+        }
+    }
+    Ok(if count == 1 { found } else { None })
 }
 
 /// `block`: the feature-object block; returns the children.
@@ -233,6 +283,13 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
         while isclass(reader, reader.p, DISPLAY)? {
             kids.push(reader.ptr(None)?);
         }
+        if kids
+            .last()
+            .and_then(Ptr::value)
+            .is_some_and(|value| value.get("framed").truthy())
+        {
+            return Ok(V::from(kids));
+        }
         let mut cursor = reader.p;
         let end = loop {
             if cursor >= reader.p + 400 || cursor + 8 >= reader.len() {
@@ -253,7 +310,7 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
             }
             cursor += 1;
         };
-        reader.p = end;
+        reader.jump(end)?;
         return Ok(V::from(kids));
     }
     while count != 0
@@ -313,6 +370,8 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
                 } else {
                     12
                 }
+            } else if let Some(long) = long_head_zeros(reader, class)? {
+                long
             } else {
                 return Err(bad(format!("{class} head zeros 2")));
             }
@@ -323,7 +382,12 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
     let Some(kind) = tailat(reader, reader.p)? else {
         return Err(bad(format!("{class}: block +55 string and tail")));
     };
-    reader.p = kind + 64;
+    reader.p = kind
+        + if before_named_string(reader) {
+            BLOCK_END_BEFORE_NAMED_STRING
+        } else {
+            BLOCK_END
+        };
     let link = endtag && backlink(reader, reader.p);
     if new(reader) && !objat(reader, reader.p) && !ownnext(reader, class) && !link {
         reader.skip(4);
@@ -484,6 +548,20 @@ pub(crate) fn isver(r: &Reader<'_>, p: usize) -> bool {
     }
     r.pu32(p)
         .is_ok_and(|x| (9000..=40000).contains(&x) && x % 100 == 0)
+}
+
+/// The lowest version a handle block's version u32 holds.
+const HANDLE_BLOCK_VERSION_MIN: u32 = 4400;
+
+/// `is_handle_block_version`: the version u32 of a handle block, which a file
+/// of any `swVersion` writes as the version of the data it holds, from
+/// [`HANDLE_BLOCK_VERSION_MIN`] up.
+pub(crate) fn is_handle_block_version(r: &Reader<'_>, p: usize) -> bool {
+    if p + 4 > r.len() {
+        return false;
+    }
+    r.pu32(p)
+        .is_ok_and(|x| (HANDLE_BLOCK_VERSION_MIN..=40000).contains(&x) && x % 100 == 0)
 }
 
 /// `objat`: an object (a declaration or a known class's tag) at `q`.
@@ -916,11 +994,47 @@ pub(crate) fn nonefolder(r: &mut Reader<'_>, c: &str) -> Res<V> {
     Ok(n)
 }
 
+/// The zero bytes a body folder writes after its block, in a file whose
+/// `swVersion` is [`NAMED_STRING_VERSION`] or above.
+const FOLDER_ZEROS: usize = 12;
+
+/// The zero bytes a body folder writes after its block, in a file whose
+/// `swVersion` is below [`NAMED_STRING_VERSION`].
+const FOLDER_ZEROS_BEFORE_NAMED_STRING: usize = 10;
+
+/// The zero bytes a body folder writes after its block.
+fn folder_zeros(r: &Reader<'_>) -> usize {
+    if before_named_string(r) {
+        FOLDER_ZEROS_BEFORE_NAMED_STRING
+    } else {
+        FOLDER_ZEROS
+    }
+}
+
+/// The folder's zero block: zero bytes, or, in a file whose `swVersion` is below
+/// [`NAMED_STRING_VERSION`], a u16 flag `1` and zero bytes.
+fn folder_zero_block(r: &mut Reader<'_>) -> Res<()> {
+    let zeros = folder_zeros(r);
+    if !r.zeros(r.p, zeros)
+        && before_named_string(r)
+        && r.pu16(r.p)? == FOLDER_FLAG
+        && r.zeros(r.p + 2, zeros - 2)
+    {
+        r.skip(zeros);
+        return Ok(());
+    }
+    r.expect_zeros(zeros, "folder zero bytes")
+}
+
+/// The flag a body folder writes in the first u16 of its zero block, in a file whose `swVersion` is
+/// below [`NAMED_STRING_VERSION`].
+const FOLDER_FLAG: u16 = 1;
+
 /// `moSurfaceBodyFolder_c`, `moFeatSurfaceBodyFolder_c`,
 /// `moFeatSolidBodyFolder_c`.
 pub(crate) fn zero12(r: &mut Reader<'_>, _c: Option<&str>) -> Res<V> {
     let n = feature(r, "moSurfaceBodyFolder_c")?;
-    r.expect_zeros(12, "twelve zero bytes")?;
+    folder_zero_block(r)?;
     Ok(n)
 }
 
@@ -953,7 +1067,7 @@ pub(crate) fn solidfolder(r: &mut Reader<'_>) -> Res<V> {
         n.set("sort_word", V::from(word));
         return Ok(n);
     }
-    r.expect_zeros(12, "twelve zero bytes")?;
+    folder_zero_block(r)?;
     let w = r.pu16(r.p)?;
     if w != 0 && w & 0x8000 == 0 {
         r.u16()?;
@@ -1035,6 +1149,17 @@ fn cabinettail(r: &mut Reader<'_>, n: V) -> Res<V> {
             return Ok(n);
         }
     }
+    // Below `swVersion` 10000 a link word follows the two zero bytes: a
+    // non-zero u16 that names no class, then the next object.
+    if before_named_string(r)
+        && r.eq(r.p + cabinet_link::ZEROS, &cabinet_link::ZEROS_VALUE)
+        && r.pu16(r.p + cabinet_link::WORD)
+            .is_ok_and(|word| word != 0 && word & 0x8000 == 0)
+        && objat(r, r.p + cabinet_link::LEN)
+    {
+        r.skip(cabinet_link::LEN);
+        return Ok(n);
+    }
     Err(bad("detail cabinet zero bytes"))
 }
 
@@ -1057,6 +1182,10 @@ pub(crate) fn refplane(r: &mut Reader<'_>, c: &str) -> Res<V> {
     r.expect_zeros(z, "")?;
     Ok(n)
 }
+
+/// The tail of a plane by references whose last reference is a `moCompReferenceCurve_c`: four zero bytes, u32 `1` and
+/// six zero bytes, before the next object.
+const BYREF_CURVE_TAIL: [u8; 14] = [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
 /// The plane-data classes (`PLNDATA`).
 pub(crate) fn refplndata(r: &mut Reader<'_>) -> Res<V> {
@@ -1132,6 +1261,10 @@ pub(crate) fn refplndata(r: &mut Reader<'_>) -> Res<V> {
         ]);
         if r.eq(r.p, &[0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0]) && objat(r, r.p + 12) {
             r.skip(12);
+            return Ok(done);
+        }
+        if r.eq(r.p, &BYREF_CURVE_TAIL) && objat(r, r.p + BYREF_CURVE_TAIL.len()) {
+            r.skip(BYREF_CURVE_TAIL.len());
             return Ok(done);
         }
         if !(r.zeros(r.p, 4) && objat(r, r.p + 75)) {
@@ -1269,15 +1402,18 @@ pub(crate) fn compedge(r: &mut Reader<'_>) -> Res<V> {
 }
 
 /// `moHistoryFeatItemData_c` and `moHistoryCompItemData_c`, which write the
-/// same fields: the pointer is to a `moCompFeature_c` or to a
-/// `moChainComponent_c`.
+/// same fields: u16 `0`, four u32, a `CString` that a file of `swVersion`
+/// below [`NAMED_STRING_VERSION`] writes only when it has one, and the pointer
+/// to a `moCompFeature_c` or to a `moChainComponent_c`.
 pub(crate) fn histitem(r: &mut Reader<'_>) -> Res<V> {
     r.expect_bytes(&[0, 0], "")?;
     r.u32()?;
     r.u32()?;
     r.u32()?;
     r.u32()?;
-    r.cstring()?;
+    if !before_named_string(r) || r.eq(r.p, &FFFEFF) {
+        r.cstring()?;
+    }
     Ok(V::from(r.ptr(None)?))
 }
 
@@ -1381,7 +1517,7 @@ pub(crate) fn parameter(r: &mut Reader<'_>, integer: bool) -> Res<V> {
         let Some(j) = r.find(&FFFEFF, r.p, r.p + 2000) else {
             return Err(bad("feature dim placement: no string"));
         };
-        r.p = j;
+        r.jump(j)?;
         for _ in 0..4 {
             r.cstring()?;
         }
@@ -1414,14 +1550,24 @@ pub(crate) fn parameter(r: &mut Reader<'_>, integer: bool) -> Res<V> {
         return Err(Stop::End(r.p));
     }
     let oid = r.pu32(q)?;
-    if tlen < 26 + x {
+    // Before 10000 the trailer holds two fewer zero bytes before its measure word and two more
+    // after the role, so the count and role stand two bytes earlier.
+    let (count_at, role_at) = if before_named_string(r) {
+        (
+            trailer_before_10000::OPERAND_COUNT,
+            trailer_before_10000::WORD,
+        )
+    } else {
+        (trailer::OPERAND_COUNT + x, trailer::WORD + x)
+    };
+    if tlen < count_at + U16_LEN {
         return Err(Stop::End(r.p));
     }
-    let cnt = r.pu16(q + 24 + x)?;
-    if tlen < 30 + x {
+    let cnt = r.pu16(q + count_at)?;
+    if tlen < role_at + U32_LEN {
         return Err(Stop::End(r.p));
     }
-    let role = r.pu32(q + 26 + x)?;
+    let role = r.pu32(q + role_at)?;
     let off = r.st.core.offdim.last().copied().unwrap_or(0);
     let mut ops = Vec::new();
     if off != 0 {
@@ -2024,6 +2170,9 @@ fn turn_block_after_zeros(reader: &Reader<'_>, at: usize) -> Res<Option<usize>> 
     Ok(None)
 }
 
+/// The byte counts a base flange writes between its `moCompSheetmetalFeat_c` and the next object.
+const BASE_FLANGE_TAILS: &[usize] = &[71, 74, 75, 77, 79];
+
 /// The extrusion family (`moExtrusion_c`, `moRevolution_c`, `moSweepCut_c`,
 /// `moSMBaseFlange_c`, ...).
 pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
@@ -2070,7 +2219,7 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
         let Some(found) = found else {
             return Err(bad("base flange: no sheet metal component"));
         };
-        reader.p = found;
+        reader.jump(found)?;
         reader.ptr(None)?;
         let entry = (reader.p..reader.p + 200).find(|&q| q >= reader.len() || objat(reader, q));
         let Some(entry) = entry else {
@@ -2081,7 +2230,7 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
         } else {
             reader.slice(reader.p, entry - reader.p).len()
         };
-        if !matches!(tail, 71 | 74 | 75) {
+        if !BASE_FLANGE_TAILS.contains(&tail) {
             return Err(bad(format!("base flange tail {tail}")));
         }
         reader.p = entry;
@@ -2188,24 +2337,14 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
         && reader.eq(reader.p + 4, &[0, 1, 0, 0])
         && objat(reader, reader.p + 40)
     {
-        // A drafted extrusion: the block's pointer slot at +40 holds the draft
-        // angle's display dimension, then the block's last 34 bytes.
-        reader.skip(40);
-        reader.ptr(None)?;
-        let t = reader.slice(reader.p, 34);
-        let sub = |a: usize, b: usize| t.get(a.min(t.len())..b.min(t.len())).unwrap_or(&[]);
-        if sub(0, 22) != [0; 22]
-            || !(sub(22, 26) == [1, 0, 0, 0] || sub(22, 26) == [0, 0, 0, 0])
-            || sub(26, 34) != [0; 8]
-        {
-            return Err(bad("drafted extrusion block tail"));
-        }
-        reader.skip(34);
+        drafted_block(reader)?;
     } else if !is76(reader, reader.p) {
         let mut joined = reader.slice(reader.p, 4).to_vec();
         joined.extend_from_slice(reader.slice(reader.p + 6, 74));
         if reader.eq(reader.p + 4, &[0, 0]) && is76_bytes(&joined) && objat(reader, reader.p + 78) {
             reader.skip(78);
+        } else if drafted_block_behind(reader)? || short_block_behind(reader) {
+            // The reader stands inside the block's first bytes.
         } else {
             return Err(bad("extrusion 76-byte block"));
         }
@@ -2221,6 +2360,68 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
         reader.ptr(None)?;
     }
     Ok(V::map([("n", count), ("dims", V::from(dims))]))
+}
+
+/// Length of the short extrusion block of older files.
+const SHORT_BLOCK: usize = 72;
+/// Bytes that a drafted extrusion's block leads with before the reader's position, in files that
+/// write two zero bytes more than the favourite handle's tail accounts for.
+const DRAFTED_BLOCK_LEAD: usize = 2;
+/// Bytes that a short extrusion block leads with before the reader's position.
+const SHORT_BLOCK_LEAD: usize = 4;
+
+/// The rest of a drafted extrusion's block from its start: the pointer slot at +40 holds the draft
+/// angle's display dimension, then the block's last 34 bytes.
+fn drafted_block(reader: &mut Reader<'_>) -> Res<()> {
+    reader.skip(40);
+    reader.ptr(None)?;
+    let t = reader.slice(reader.p, 34);
+    let sub = |a: usize, b: usize| t.get(a.min(t.len())..b.min(t.len())).unwrap_or(&[]);
+    if sub(0, 22) != [0; 22]
+        || !(sub(22, 26) == [1, 0, 0, 0] || sub(22, 26) == [0, 0, 0, 0])
+        || sub(26, 34) != [0; 8]
+    {
+        return Err(bad("drafted extrusion block tail"));
+    }
+    reader.skip(34);
+    Ok(())
+}
+
+/// A drafted extrusion's block that starts [`DRAFTED_BLOCK_LEAD`] bytes behind the reader: its
+/// first two bytes are zero and the draft angle's display object stands at +40. Reads the block
+/// and returns whether it was there.
+fn drafted_block_behind(reader: &mut Reader<'_>) -> Res<bool> {
+    let Some(start) = reader.p.checked_sub(DRAFTED_BLOCK_LEAD) else {
+        return Ok(false);
+    };
+    if !(reader.zeros(start, DRAFTED_BLOCK_LEAD)
+        && reader.eq(start + 4, &[0, 1, 0, 0])
+        && objat(reader, start + 40))
+    {
+        return Ok(false);
+    }
+    reader.p = start;
+    drafted_block(reader)?;
+    Ok(true)
+}
+
+/// A 72-byte extrusion block that starts [`SHORT_BLOCK_LEAD`] bytes behind the reader and ends at
+/// an object: u32 `0x10000`, `00 01 00 00`, zero bytes, u32 `1` or `0` at +64 and four zero bytes.
+/// Moves the reader behind it and returns whether it was there.
+fn short_block_behind(reader: &mut Reader<'_>) -> bool {
+    let Some(start) = reader.p.checked_sub(SHORT_BLOCK_LEAD) else {
+        return false;
+    };
+    let found = reader.eq(start, &[0, 0, 1, 0])
+        && reader.eq(start + 4, &[0, 1, 0, 0])
+        && reader.zeros(start + 8, 56)
+        && (reader.eq(start + 64, &[1, 0, 0, 0]) || reader.zeros(start + 64, 4))
+        && reader.zeros(start + 68, 4)
+        && objat(reader, start + SHORT_BLOCK);
+    if found {
+        reader.p = start + SHORT_BLOCK;
+    }
+    found
 }
 
 /// `moCompSolidBody_c`, `moCompSurfaceBody_c`.
@@ -2577,7 +2778,11 @@ pub(crate) fn fromendspec(r: &mut Reader<'_>) -> Res<V> {
             return Err(bad("fromend form"));
         }
     } else {
-        r.expect_zeros(20, "fromend zeros")?;
+        // The start-type word `0` is followed by a 16-byte stamp, all zero in some files.
+        if r.pu32(r.p + from_end::START_TYPE)? != from_end::START_TYPE_VALUE {
+            return Err(bad("fromend start type zero"));
+        }
+        r.skip(from_end::LEN);
     }
     if r.ver.is_none_or(|v| v >= 16000) {
         r.u32()?;
@@ -2587,16 +2792,46 @@ pub(crate) fn fromendspec(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::from(off))
 }
 
+/// The bytes a display dimension writes before its identifier count.
+const DISPLAY_HEAD: usize = 151;
+
+/// The first `swVersion` whose display dimension writes [`DISPLAY_GAP`] bytes between its identifiers and its
+/// string.
+const DISPLAY_GAP_VERSION: u32 = 11000;
+
+/// The first `swVersion` whose display dimension writes [`DISPLAY_GAP_LATE`] bytes between its identifiers and
+/// its string.
+const DISPLAY_GAP_LATE_VERSION: u32 = 14000;
+
+/// The bytes a display dimension writes between its identifiers and its string, in a file whose `swVersion` is
+/// below [`DISPLAY_GAP_VERSION`].
+const DISPLAY_GAP_BEFORE_11000: usize = 105;
+
+/// The bytes a display dimension writes between its identifiers and its string, in a file whose `swVersion` is
+/// [`DISPLAY_GAP_VERSION`] or above and below [`DISPLAY_GAP_LATE_VERSION`].
+const DISPLAY_GAP: usize = 109;
+
+/// The bytes a display dimension writes between its identifiers and its string, in a file whose `swVersion` is
+/// [`DISPLAY_GAP_LATE_VERSION`] or above.
+const DISPLAY_GAP_LATE: usize = 261;
+
 /// The display-dimension classes (`displaydim`).
 pub(crate) fn displaydim(r: &mut Reader<'_>) -> Res<V> {
     r.favflag = None;
-    r.skip(151);
+    r.skip(DISPLAY_HEAD);
     let k = r.u32()?;
     if k > 4096 {
         return Err(bad("display id count"));
     }
     let ids = u32s(r, k)?;
-    r.skip(if ver_or(r, 99999) < 14000 { 109 } else { 261 });
+    let version = ver_or(r, 99999);
+    r.skip(if version < DISPLAY_GAP_VERSION {
+        DISPLAY_GAP_BEFORE_11000
+    } else if version < DISPLAY_GAP_LATE_VERSION {
+        DISPLAY_GAP
+    } else {
+        DISPLAY_GAP_LATE
+    });
     if r.eq(r.p, &FFFEFF) {
         r.cstring()?;
     } else {
@@ -2628,7 +2863,7 @@ pub(crate) fn displaydim(r: &mut Reader<'_>) -> Res<V> {
             let Some(j) = found else {
                 return Err(bad("display dim view: no next display"));
             };
-            r.p = j;
+            r.jump(j)?;
         }
     } else if r.depth == 1 {
         // A top-level display dimension's placement data before the next object: an empty CString, u32 values and
@@ -2645,7 +2880,7 @@ pub(crate) fn displaydim(r: &mut Reader<'_>) -> Res<V> {
                 if w & 0x8000 != 0 {
                     if let Some(c) = r.known.get(&u32::from(w & 0x7fff)) {
                         if &**c != "moNodeName_c" && super::rule(c).is_some() {
-                            r.p = j;
+                            r.jump(j)?;
                             break;
                         }
                     }
@@ -2661,7 +2896,7 @@ pub(crate) fn displaydim(r: &mut Reader<'_>) -> Res<V> {
                         .get(&u32::from(w & 0x7fff))
                         .is_some_and(|c| DISPLAY.contains(&&**c))
                 {
-                    r.p = j;
+                    r.jump(j)?;
                     break;
                 }
                 j += 1;
@@ -2671,21 +2906,32 @@ pub(crate) fn displaydim(r: &mut Reader<'_>) -> Res<V> {
     Ok(list(ids))
 }
 
+/// The first `swVersion` whose dimension handle writes sixteen `ff` bytes after its first 42 bytes.
+const DIM_HANDLE_FF_VERSION: u32 = 11000;
+
+/// The zero bytes that a dimension handle writes after its first 42 bytes in a file whose `swVersion` is below
+/// [`DIM_HANDLE_FF_VERSION`], in place of the sixteen `ff` bytes and the bytes that follow them.
+const DIM_HANDLE_ZEROS_BEFORE_11000: usize = 14;
+
 /// `dimhandle_prefix`.
 fn dimhandle_prefix(r: &mut Reader<'_>) -> Res<()> {
     r.skip(42);
-    r.expect_bytes(&[0xff; 16], "dim handle ff")?;
-    r.skip(20);
-    if isver(r, r.p) {
-        r.skip(4);
-    }
-    r.skip(if ver_or(r, 99999) < 12000 {
-        2
-    } else if ver_or(r, 99999) < 13000 {
-        10
+    if ver_or(r, 99999) < DIM_HANDLE_FF_VERSION {
+        r.expect_zeros(DIM_HANDLE_ZEROS_BEFORE_11000, "dim handle zero")?;
     } else {
-        14
-    });
+        r.expect_bytes(&[0xff; 16], "dim handle ff")?;
+        r.skip(20);
+        if isver(r, r.p) {
+            r.skip(4);
+        }
+        r.skip(if ver_or(r, 99999) < 12000 {
+            2
+        } else if ver_or(r, 99999) < 13000 {
+            10
+        } else {
+            14
+        });
+    }
     r.expect_bytes(&[0x00, 0xff, 0xff, 0xff, 0xff], "dim handle -1")?;
     r.expect_zeros(6, "dim handle 6 zero")?;
     Ok(())
@@ -2743,7 +2989,7 @@ pub(crate) fn ppdd(r: &mut Reader<'_>) -> Res<V> {
         let Some(j) = r.find(&FFFEFF, r.p, r.p + 1200) else {
             return Err(bad("feature dim (back-reference): no placement"));
         };
-        r.p = j;
+        r.jump(j)?;
         placement(r)?;
     }
     Ok(V::from(p))
@@ -2770,6 +3016,33 @@ fn favblock(reader: &Reader<'_>, pos: usize) -> Option<usize> {
     Some(at + 13 - pos)
 }
 
+/// The first `swVersion` whose favourite handle writes a `CString` after its last 40 bytes.
+const FAVOURITE_LAST_STRING_VERSION: u32 = 11000;
+
+/// The flag bit of a favourite handle's word that announces the handle's view block.
+const FAV_VIEW_BLOCK: u32 = 0x1_0000;
+
+/// The distance from the end of a favourite handle's flag word to a display object that follows it directly, when the
+/// handle's view block is not written.
+const FAV_NEAR_DISPLAY: usize = 30;
+
+/// The bytes a favourite handle writes after its third `CString`, before its flag word.
+const FAV_BLOCK: usize = 40;
+
+/// The bytes a favourite handle that stands in a sketch writes after its third `CString`, before its flag word, in a
+/// file whose `swVersion` is below [`NAMED_STRING_VERSION`].
+const FAV_SKETCH_BLOCK: usize = 36;
+
+/// The bytes between the string that the flag `0x80` announces and the next field, in a favourite handle that stands
+/// in a sketch of a file whose `swVersion` is below [`NAMED_STRING_VERSION`].
+const FAV_SKETCH_STRING_GAP: usize = 8;
+
+/// Whether the favourite handle being read stands in a sketch (the display of a sketch dimension) of a file whose
+/// `swVersion` is below [`NAMED_STRING_VERSION`].
+fn sketch_favourite(r: &Reader<'_>) -> bool {
+    before_named_string(r) && r.open.iter().any(|(class, _)| &**class == "sgSketch")
+}
+
 /// `moFavoriteHandle_c`.
 pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
     r.skip(206);
@@ -2782,8 +3055,15 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
     s.push(V::from(r.cstring()?));
     r.skip(12);
     s.push(V::from(r.cstring()?));
-    r.skip(40);
-    s.push(V::from(r.cstring()?));
+    let in_sketch = sketch_favourite(r);
+    r.skip(if in_sketch {
+        FAV_SKETCH_BLOCK
+    } else {
+        FAV_BLOCK
+    });
+    if ver_or(r, 99999) >= FAVOURITE_LAST_STRING_VERSION {
+        s.push(V::from(r.cstring()?));
+    }
     if r.trace.len() > 1 && r.trace[r.trace.len() - 2].class.ends_with("PattCnt_c") {
         return Ok(list(s));
     }
@@ -2806,6 +3086,10 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
         r.favflag = Some(r.p - 4);
     }
     if (fl == 0 && objat(r, r.p)) || isclass(r, r.p, DISPLAY)? {
+        return Ok(list(s));
+    }
+    if fl & FAV_VIEW_BLOCK != 0 && display_object_at(r, r.p + FAV_NEAR_DISPLAY)? {
+        r.skip(FAV_NEAR_DISPLAY);
         return Ok(list(s));
     }
     if fl & 0x10080 == 0 && r.zeros(r.p, 6) && r.eq(r.p + 6, &FFFEFF) {
@@ -2850,7 +3134,9 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
         } else {
             14
         };
-        if ver_or(r, 99999) < 12000 {
+        if in_sketch {
+            l = FAV_SKETCH_STRING_GAP;
+        } else if ver_or(r, 99999) < 12000 {
             for l2 in [12_usize, 13, 14] {
                 if r.zeros(r.p, l2) && objat(r, r.p + l2) {
                     l = l2;
@@ -3208,6 +3494,14 @@ pub(crate) fn idmaps(reader: &mut Reader<'_>) -> Res<V> {
     Ok(list(out))
 }
 
+/// The zero bytes a `moDimTolerance_c` writes after its last f64 triple, in a file whose `swVersion` is
+/// [`NAMED_STRING_VERSION`] or above.
+const TOLERANCE_ZEROS: usize = 6;
+
+/// The zero bytes a `moDimTolerance_c` writes after its last f64 triple, in a file whose `swVersion` is
+/// below [`NAMED_STRING_VERSION`].
+const TOLERANCE_ZEROS_BEFORE_10000: usize = 2;
+
 /// `moDimTolerance_c`.
 pub(crate) fn dimtol(r: &mut Reader<'_>) -> Res<V> {
     let kind = r.u32()?;
@@ -3222,11 +3516,18 @@ pub(crate) fn dimtol(r: &mut Reader<'_>) -> Res<V> {
     r.u32()?;
     r.u8()?;
     f64s(r, 3)?;
-    r.expect_zeros(6, "tolerance 6 zero")?;
-    for _ in 0..3 {
-        r.cstring()?;
+    let zeros = if before_named_string(r) {
+        TOLERANCE_ZEROS_BEFORE_10000
+    } else {
+        TOLERANCE_ZEROS
+    };
+    r.expect_zeros(zeros, "tolerance zero bytes")?;
+    if r.eq(r.p, &FFFEFF) {
+        for _ in 0..3 {
+            r.cstring()?;
+        }
+        r.expect_zeros(4, "tolerance u32 0")?;
     }
-    r.expect_zeros(4, "tolerance u32 0")?;
     Ok(V::map([
         ("kind", V::from(kind)),
         ("limits", list(vec![V::from(lo), V::from(hi)])),
@@ -3360,7 +3661,8 @@ pub(crate) fn helix(reader: &mut Reader<'_>) -> Res<V> {
 /// `moCutListFolder_c`.
 pub(crate) fn cutlist(r: &mut Reader<'_>) -> Res<V> {
     let n = feature(r, "moFtrFolder_c")?;
-    r.expect_zeros(12, "cut list 12 zero")?;
+    let zeros = folder_zeros(r);
+    r.expect_zeros(zeros, "cut list zero bytes")?;
     let bodies = r.ptr(Some(SUOBLIST))?;
     let mut items = Vec::new();
     loop {
@@ -3375,13 +3677,16 @@ pub(crate) fn cutlist(r: &mut Reader<'_>) -> Res<V> {
             }
         }
         let Some(k) = k else {
-            return Err(bad("cut list item"));
+            if items.len() > 64 || !cut_item_properties(r)? {
+                return Err(bad("cut list item"));
+            }
+            items.push(r.ptr(None)?);
+            continue;
         };
-        let ff = r.slice(r.p, k - r.p).windows(4).any(|w| w == [0xff; 4]);
-        if !ff || items.len() > 64 {
+        if !cut_item_lead(r, k)? || items.len() > 64 {
             return Err(bad("cut list item"));
         }
-        r.p = k;
+        r.jump(k)?;
         items.push(r.ptr(None)?);
     }
     let tail_word = r.pu32(r.p + cut_tail::WORD)?;
@@ -3394,6 +3699,108 @@ pub(crate) fn cutlist(r: &mut Reader<'_>) -> Res<V> {
     ]))
 }
 
+/// The most identifiers a cut-list item's lead holds.
+// resource-cap: MAX_CUT_ITEM_IDS = 1
+const MAX_CUT_ITEM_IDS: u32 = 64;
+
+/// The byte length of a u16.
+const U16_LEN: usize = 2;
+
+/// The byte length of a u32.
+const U32_LEN: usize = 4;
+
+/// The three u32 words after the identifiers of a cut-list item's lead.
+const CUT_ITEM_TRIPLE_LEN: usize = 12;
+
+/// Whether the bytes from the reader's position to the component of a cut-list item at `end` are the item's lead:
+/// bytes that hold an i32 `-1`, or zero bytes, a u32 count *n*, *n* u32 identifiers, three u32 words, u32 `1` and
+/// zero bytes. The three words are i32 `-1` and two u32 `0` in the lead's null form.
+fn cut_item_lead(r: &Reader<'_>, end: usize) -> Res<bool> {
+    if r.slice(r.p, end - r.p).windows(4).any(|w| w == [0xff; 4]) {
+        return Ok(true);
+    }
+    let mut at = r.p;
+    while at < end && r.byte(at)? == 0 {
+        at += 1;
+    }
+    if at >= end {
+        return Ok(false);
+    }
+    let count = r.pu32(at)?;
+    if count == 0 || count > MAX_CUT_ITEM_IDS {
+        return Ok(false);
+    }
+    let count = usize::try_from(count).map_err(|_| bad("cut list item count exceeds usize"))?;
+    let one = at + U32_LEN + count * U32_LEN + CUT_ITEM_TRIPLE_LEN;
+    let after = one + U32_LEN;
+    Ok(after <= end && r.pu32(one)? == 1 && r.zeros(after, end - after))
+}
+
+/// The most properties a cut-list item's property list holds.
+// resource-cap: MAX_CUT_ITEM_PROPERTIES = 2
+const MAX_CUT_ITEM_PROPERTIES: u32 = 256;
+
+/// The most zero bytes between a cut-list item's lead and its property count.
+// resource-cap: MAX_CUT_ITEM_LEAD_ZEROS = 4
+const MAX_CUT_ITEM_LEAD_ZEROS: usize = 64;
+
+/// The `CString` values a cut-list property writes before its eight-byte word: name, type name and expression.
+const CUT_PROPERTY_LEADING_STRINGS: usize = 3;
+
+/// The u32 words a cut-list property writes after its value.
+const CUT_PROPERTY_TRAILING_WORDS: usize = 3;
+
+/// Reads the lead and the property list of a cut-list item that holds a property list and leaves the reader at the
+/// item's component. The lead is as [`cut_item_lead`] reads it; zero bytes follow, then a u32 property count and,
+/// for each property, three `CString` values (name, type name, expression), an eight-byte word, a `CString` value
+/// and three u32 words. `false` when the bytes are not such a lead. A component that does not follow the list is
+/// refused.
+fn cut_item_properties(r: &mut Reader<'_>) -> Res<bool> {
+    let mut at = r.p;
+    while at < r.len() && r.byte(at)? == 0 {
+        at += 1;
+    }
+    if at + U32_LEN > r.len() {
+        return Ok(false);
+    }
+    let count = r.pu32(at)?;
+    if count == 0 || count > MAX_CUT_ITEM_IDS {
+        return Ok(false);
+    }
+    let count = usize::try_from(count).map_err(|_| bad("cut list item count exceeds usize"))?;
+    let one = at + U32_LEN + count * U32_LEN + CUT_ITEM_TRIPLE_LEN;
+    if one + U32_LEN > r.len() || r.pu32(one)? != 1 {
+        return Ok(false);
+    }
+    let zeros_from = one + U32_LEN;
+    let mut words = zeros_from;
+    while words < zeros_from + MAX_CUT_ITEM_LEAD_ZEROS && words < r.len() && r.byte(words)? == 0 {
+        words += 1;
+    }
+    if words + U32_LEN + FFFEFF.len() > r.len() {
+        return Ok(false);
+    }
+    let properties = r.pu32(words)?;
+    if properties == 0 || properties > MAX_CUT_ITEM_PROPERTIES || !r.eq(words + U32_LEN, &FFFEFF) {
+        return Ok(false);
+    }
+    r.p = words + U32_LEN;
+    for _ in 0..properties {
+        for _ in 0..CUT_PROPERTY_LEADING_STRINGS {
+            r.cstring()?;
+        }
+        r.u64()?;
+        r.cstring()?;
+        for _ in 0..CUT_PROPERTY_TRAILING_WORDS {
+            r.u32()?;
+        }
+    }
+    if !isclass(r, r.p, &["moCompFeature_c", "moCompSolidBody_c"])? {
+        return Err(bad("cut list item component"));
+    }
+    Ok(true)
+}
+
 /// Whether the bytes at the reader's position are a cut-list folder's tail.
 fn at_cut_list_tail(r: &Reader<'_>) -> bool {
     let at = |offset| r.p + offset;
@@ -3404,10 +3811,7 @@ fn at_cut_list_tail(r: &Reader<'_>) -> bool {
         )
         && matches!(r.pu32(at(cut_tail::WORD)), Ok(2 | 3))
         && r.eq(at(cut_tail::ZEROS), &cut_tail::ZEROS_VALUE)
-        && r.eq(
-            at(cut_tail::ONE_AFTER_ZEROS),
-            &cut_tail::ONE_AFTER_ZEROS_VALUE.to_le_bytes(),
-        )
+        && matches!(r.pu32(at(cut_tail::FLAG_AFTER_ZEROS)), Ok(0 | 1))
         && r.eq(
             at(cut_tail::ONE_LAST),
             &cut_tail::ONE_LAST_VALUE.to_le_bytes(),
@@ -3419,7 +3823,12 @@ pub(crate) fn cutlistsort(reader: &mut Reader<'_>) -> Res<V> {
     let first = reader.u32()?;
     let second = reader.u16()?;
     let class = reader.u16()?;
-    let distance = reader.u16()?;
+    // The last u16 is absent when the next object follows the class word at once.
+    let distance = if objat(reader, reader.p) {
+        None
+    } else {
+        Some(reader.u16()?)
+    };
     Ok(list(vec![
         V::from(first),
         V::from(second),
@@ -3441,9 +3850,19 @@ fn upto(r: &mut Reader<'_>, lim: usize) -> Res<()> {
     let Some(k) = k else {
         return Err(bad("sheet metal: no display object"));
     };
-    r.p = k;
+    r.jump(k)?;
     let mut d = Vec::new();
     displays(r, &mut d)?;
+    Ok(())
+}
+
+/// The flag word (`0` or `1`) and the u32 `0` after a sheet-metal feature's display objects.
+fn sheet_metal_flags(r: &mut Reader<'_>) -> Res<()> {
+    let flag = r.pu32(r.p + sheet_flags::FLAG)?;
+    if flag > 1 || r.pu32(r.p + sheet_flags::ZERO)? != sheet_flags::ZERO_VALUE {
+        return Err(bad("sheet metal flag words"));
+    }
+    r.skip(sheet_flags::LEN);
     Ok(())
 }
 
@@ -3456,17 +3875,24 @@ pub(crate) fn sheetmetal(r: &mut Reader<'_>) -> Res<V> {
     };
     r.p = j;
     let table = r.cstring()?;
-    r.skip(5);
+    let allowance = [r.u8()?, r.u8()?, r.u8()?, r.u8()?, r.u8()?];
     let mut d2 = Vec::new();
     displays(r, &mut d2)?;
-    r.expect_bytes(&[1, 0, 0, 0, 0, 0, 0, 0], "sheet metal 1 0")?;
+    sheet_metal_flags(r)?;
     for _ in 0..4 {
         r.cstring()?;
     }
     for _ in 0..2 {
         upto(r, 120)?;
     }
-    Ok(V::map([("n", n), ("table", V::from(table))]))
+    if let Some(name) = n.get("name").as_str() {
+        r.sheet_allowances.push((name.to_owned(), allowance));
+    }
+    Ok(V::map([
+        ("n", n),
+        ("table", V::from(table)),
+        ("allowance", V::Bytes(allowance.to_vec())),
+    ]))
 }
 
 /// `moEdgeFlange_c`: the feature; its block's trailing block is framed by the next named object.
@@ -3676,10 +4102,240 @@ pub(crate) fn refsurface(r: &mut Reader<'_>) -> Res<V> {
     ]))
 }
 
+/// The lengths of a bend's block, from its head to the end of its trailer.
+const BEND_BLOCK_LENGTHS: [usize; 2] = [215, 287];
+
+/// The head of a bend's block: u32 `0`, u32 `8` and u32 `0x01000000`.
+const BEND_BLOCK_HEAD: [u8; 12] = [0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 1];
+
+/// How far from the end of a bend's display objects its block trailer, or its next named object in the earlier form,
+/// can lie.
+const BEND_WINDOW: usize = 400;
+
+/// How far from the last display object of a bend's later form its next named object can lie.
+const BEND_TAIL_WINDOW: usize = 1024;
+
+/// The bytes between the end of the flange's feature-object block and the first display object that follows a bend's
+/// block in the later form.
+const BEND_FLANGE_GAP: usize = 142;
+
+/// How far from the position where a flange display object of a bend's later form ends, as its favourite handle's rule
+/// reads it, the next display object's class can lie: the handle's view data follows its fields.
+const BEND_DISPLAY_GAP: usize = 400;
+
+/// The bytes of a display object's lead after its sixteen zero bytes: two `ff` bytes, u16 `0`, u8 `3` and four `ff`
+/// bytes.
+const DISPLAY_LEAD_MARKS: [u8; display_lead::LEN - display_lead::MARKS] =
+    [0xff, 0xff, 0x00, 0x00, 0x03, 0xff, 0xff, 0xff, 0xff];
+
+/// The longest class name that a class declaration read ahead can hold.
+const LONGEST_DECLARED_NAME: usize = 64;
+
+/// The bytes between the end of a named object's name `CString` and its u32 object identifier.
+const NAME_TO_OBJECT_ID: usize = 8;
+
+/// Whether a bend's block trailer starts at `at`.
+fn bend_trailer_at(reader: &Reader<'_>, at: usize) -> bool {
+    reader.eq(
+        at + bend_trailer::SCALE,
+        &bend_trailer::SCALE_VALUE.to_le_bytes(),
+    ) && reader.eq(at + bend_trailer::FLAG, &[bend_trailer::FLAG_VALUE])
+        && reader.ffs(
+            at + bend_trailer::MINUS_ONES,
+            bend_trailer::ONE_FIRST - bend_trailer::MINUS_ONES,
+        )
+        && reader.eq(
+            at + bend_trailer::ONE_FIRST,
+            &bend_trailer::ONE_FIRST_VALUE.to_le_bytes(),
+        )
+        && reader.eq(
+            at + bend_trailer::ONE_SECOND,
+            &bend_trailer::ONE_SECOND_VALUE.to_le_bytes(),
+        )
+        && reader.zeros(
+            at + bend_trailer::ZEROS,
+            bend_trailer::END_MARKS - bend_trailer::ZEROS,
+        )
+        && reader.ffs(
+            at + bend_trailer::END_MARKS,
+            bend_trailer::LEN - bend_trailer::END_MARKS,
+        )
+}
+
+/// The end of the block trailer that starts within [`BEND_WINDOW`] bytes of `from`.
+fn bend_trailer_end(reader: &Reader<'_>, from: usize) -> Option<usize> {
+    (from..from + BEND_WINDOW)
+        .find(|&at| bend_trailer_at(reader, at))
+        .map(|at| at + bend_trailer::LEN)
+}
+
+/// Where the first display object after a bend's block begins in the later form: the block's trailer lies within the
+/// window and its head lies 215 or 287 bytes before the trailer's end; the flange's feature-object block follows (zero
+/// bytes, a fixed run and the block tail) and the first display begins [`BEND_FLANGE_GAP`] bytes after that block's
+/// end.
+fn bend_displays_at(reader: &Reader<'_>, from: usize) -> Res<Option<usize>> {
+    let Some(trailer_end) = bend_trailer_end(reader, from) else {
+        return Ok(None);
+    };
+    let headed = BEND_BLOCK_LENGTHS.iter().any(|&len| {
+        trailer_end
+            .checked_sub(len)
+            .is_some_and(|at| reader.eq(at, &BEND_BLOCK_HEAD))
+    });
+    let lead_zeros = flange_lead::BODY - flange_lead::ZEROS;
+    if !headed || !reader.zeros(trailer_end + flange_lead::ZEROS, lead_zeros) {
+        return Ok(None);
+    }
+    let Some(string_end) = tailat(reader, trailer_end + flange_lead::LEN)? else {
+        return Ok(None);
+    };
+    Ok(Some(string_end + BLOCK_END + BEND_FLANGE_GAP))
+}
+
+/// The start of the class declaration (`ff ff`, a u16, the u16 name length and the name) that ends at `end`.
+fn declared_class_start(reader: &Reader<'_>, end: usize) -> Res<Option<usize>> {
+    for len in 1..=LONGEST_DECLARED_NAME {
+        let Some(start) = end.checked_sub(len + 6) else {
+            break;
+        };
+        if reader.pu16(start)? == 0xffff
+            && usize::from(reader.pu16(start + 4)?) == len
+            && reader
+                .slice(start + 6, len)
+                .iter()
+                .all(|&byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        {
+            return Ok(Some(start));
+        }
+    }
+    Ok(None)
+}
+
+/// The start of the named object whose name `CString` starts at `cursor`: the object's class tag, the tag of
+/// `moNodeName_c`, then the `CString`. With `declared`, the class can also be a class declaration.
+fn named_object_start(reader: &Reader<'_>, cursor: usize, declared: bool) -> Res<Option<usize>> {
+    if !reader.eq(cursor, &FFFEFF) {
+        return Ok(None);
+    }
+    let (Some(first_at), Some(node_at)) = (cursor.checked_sub(4), cursor.checked_sub(2)) else {
+        return Ok(None);
+    };
+    let node = reader.pu16(node_at)?;
+    if node & 0x8000 == 0
+        || reader
+            .known
+            .get(&u32::from(node & 0x7fff))
+            .is_none_or(|class| &**class != "moNodeName_c")
+    {
+        return Ok(None);
+    }
+    if reader.pu16(first_at)? & 0x8000 != 0 {
+        return Ok(Some(first_at));
+    }
+    if declared {
+        return declared_class_start(reader, node_at);
+    }
+    Ok(None)
+}
+
+/// Whether the named object whose name `CString` starts at `cursor` has an object identifier other than
+/// `0xffffffff`, the identifier of a dimension's parameter object.
+fn named_object_has_id(reader: &Reader<'_>, cursor: usize) -> bool {
+    let Ok(length) = reader.byte(cursor + 3) else {
+        return false;
+    };
+    length != 0xff
+        && reader
+            .pu32(cursor + 4 + 2 * usize::from(length) + NAME_TO_OBJECT_ID)
+            .is_ok_and(|id| id != u32::MAX)
+}
+
+/// The start of the first named object in the `window` bytes from `from`. With `declared`, a class declaration can open
+/// the object and its identifier must not be the one of a parameter object.
+fn next_named_object(
+    reader: &Reader<'_>,
+    from: usize,
+    window: usize,
+    declared: bool,
+) -> Res<Option<usize>> {
+    let mut cursor = from;
+    while cursor < from + window && cursor + 8 < reader.len() {
+        if let Some(start) = named_object_start(reader, cursor, declared)? {
+            if !declared || named_object_has_id(reader, cursor) {
+                return Ok(Some(start));
+            }
+        }
+        cursor += 1;
+    }
+    Ok(None)
+}
+
+/// Whether a display object's class (a class tag or a class declaration) starts at `at` and its lead follows the class:
+/// sixteen zero bytes and the marks of [`DISPLAY_LEAD_MARKS`].
+fn display_object_at(reader: &Reader<'_>, at: usize) -> Res<bool> {
+    if !isclass(reader, at, DISPLAY)? {
+        return Ok(false);
+    }
+    let lead = if reader.pu16(at)? == 0xffff {
+        at + 6 + usize::from(reader.pu16(at + 4)?)
+    } else {
+        at + 2
+    };
+    Ok(reader.zeros(
+        lead + display_lead::ZEROS,
+        display_lead::MARKS - display_lead::ZEROS,
+    ) && reader.eq(lead + display_lead::MARKS, &DISPLAY_LEAD_MARKS))
+}
+
+/// The start of the first display object within the `window` bytes from `from`.
+fn next_display_object(reader: &Reader<'_>, from: usize, window: usize) -> Res<Option<usize>> {
+    let mut cursor = from;
+    while cursor < from + window && cursor + 8 < reader.len() {
+        if display_object_at(reader, cursor)? {
+            return Ok(Some(cursor));
+        }
+        cursor += 1;
+    }
+    Ok(None)
+}
+
+/// Reads the display objects of the flange that follow a bend's block. A display object at this depth leaves its
+/// favourite handle's view data unread, so the position after one display object is not the next display object's
+/// class: that class is the first display object within [`BEND_DISPLAY_GAP`] bytes, unless a named object lies first.
+fn flange_displays(reader: &mut Reader<'_>, dims: &mut Vec<Ptr>) -> Res<()> {
+    loop {
+        displays(reader, dims)?;
+        let Some(next) = next_display_object(reader, reader.p, BEND_DISPLAY_GAP)? else {
+            return Ok(());
+        };
+        if next_named_object(reader, reader.p, BEND_DISPLAY_GAP, true)?.is_some_and(|at| at < next)
+        {
+            return Ok(());
+        }
+        reader.jump(next)?;
+    }
+}
+
+/// The later form of a bend's tail, read from the end of the bend's display objects: the block's trailer, the
+/// flange's feature-object block and display objects. Returns the start of the next named object.
+fn bend_later_tail(reader: &mut Reader<'_>, dims: &mut Vec<Ptr>) -> Res<usize> {
+    let Some(displays_at) = bend_displays_at(reader, reader.p)? else {
+        return Err(bad("bend tail: no next object"));
+    };
+    reader.jump(displays_at)?;
+    flange_displays(reader, dims)?;
+    next_named_object(reader, reader.p, BEND_TAIL_WINDOW, true)?
+        .ok_or_else(|| bad("bend tail: no next object"))
+}
+
 /// `moOneBend_c`: the feature, 122 bytes, its displays, a `moCompFeature_c`, 33 bytes, its `moCompEdge_c` and its
 /// displays, then a block whose fields are open (EV-23). A block that opens `00 00 80 00 08 00 00 00` is 608 bytes
 /// and ends at the next object; any other block is framed by the next named object: a class tag, the name object's
-/// class tag and a Unicode `CString`.
+/// class tag and a Unicode `CString`. When no named object lies within 400 bytes, a later form is read: the block's
+/// trailer, the flange's feature-object block, the flange's display objects (the next one lies within
+/// [`BEND_DISPLAY_GAP`] bytes of the end of a display object), and the next named object, which can open with a class
+/// declaration. The returned value then states `framed`, so that the flange does not look for its own
+/// next object.
 pub(crate) fn onebend(reader: &mut Reader<'_>) -> Res<V> {
     let count = feature(reader, "moOneBend_c")?;
     reader.skip(122);
@@ -3695,29 +4351,41 @@ pub(crate) fn onebend(reader: &mut Reader<'_>) -> Res<V> {
         reader.skip(608);
         return Ok(V::map([("n", count), ("cf", V::from(cf))]));
     }
-    let mut cursor = reader.p;
-    let end = loop {
-        if cursor >= reader.p + 400 || cursor + 8 >= reader.len() {
-            return Err(bad("bend tail: no next object"));
-        }
-        if reader.eq(cursor, &[0xff, 0xfe, 0xff]) {
-            let first = reader.pu16(cursor - 4)?;
-            let class = reader.pu16(cursor - 2)?;
-            if first & 0x8000 != 0
-                && class & 0x8000 != 0
-                && reader
-                    .known
-                    .get(&u32::from(class & 0x7fff))
-                    .is_some_and(|s| &**s == "moNodeName_c")
-            {
-                break cursor - 4;
-            }
-        }
-        cursor += 1;
-    };
-    reader.p = end;
-    Ok(V::map([("n", count), ("cf", V::from(cf))]))
+    if let Some(end) = next_named_object(reader, reader.p, BEND_WINDOW, false)? {
+        reader.jump(end)?;
+        return Ok(V::map([("n", count), ("cf", V::from(cf))]));
+    }
+    let end = bend_later_tail(reader, &mut dims)?;
+    reader.jump(end)?;
+    Ok(V::map([
+        ("n", count),
+        ("cf", V::from(cf)),
+        ("framed", V::from(true)),
+    ]))
 }
+
+/// The 269 bytes of a `moTemplateFlatPattern_c` after its `moCompFeature_c`: 237 bytes, u32 `4` four times, i32 `-1`,
+/// u32 `0`, a count of `1` or more and an identifier. The count is not read further. Returns the position after
+/// the block.
+fn template_flat_block_end(r: &Reader<'_>) -> Res<usize> {
+    let mut want = Vec::new();
+    for v in [4_u32, 4, 4, 4] {
+        want.extend_from_slice(&v.to_le_bytes());
+    }
+    want.extend_from_slice(&[0xff; 4]);
+    want.extend_from_slice(&[0; 4]);
+    let at = r.p + TEMPLATE_FLAT_FIXED;
+    if !r.eq(at, &want) || r.pu32(at + want.len())? == 0 {
+        return Err(bad("flat pattern 269 bytes"));
+    }
+    Ok(r.p + TEMPLATE_FLAT_BLOCK)
+}
+
+/// The bytes of a `moTemplateFlatPattern_c` block before its u32 `4` run.
+const TEMPLATE_FLAT_FIXED: usize = 237;
+
+/// The size of a `moTemplateFlatPattern_c` block after its `moCompFeature_c`.
+const TEMPLATE_FLAT_BLOCK: usize = 269;
 
 /// `moTemplateFlatPattern_c`, `moFlatPattern_c`.
 pub(crate) fn flatpattern(r: &mut Reader<'_>) -> Res<V> {
@@ -3742,7 +4410,7 @@ pub(crate) fn flatpattern(r: &mut Reader<'_>) -> Res<V> {
         let Some(k) = k else {
             return Err(bad("flat pattern: no fixed face"));
         };
-        r.p = k;
+        r.jump(k)?;
         r.ptr(None)?;
         r.expect_bytes(&[0, 0], "flat pattern u16 0")?;
         r.ptr(Some(&["moCompFace_c"]))?;
@@ -3758,16 +4426,8 @@ pub(crate) fn flatpattern(r: &mut Reader<'_>) -> Res<V> {
         r.p = r.len();
         return Ok(V::map([("n", n)]));
     }
-    let mut want = Vec::new();
-    for v in [4_u32, 4, 4, 4] {
-        want.extend_from_slice(&v.to_le_bytes());
-    }
-    want.extend_from_slice(&[0xff; 4]);
-    want.extend_from_slice(&[0, 0, 0, 0, 1, 0, 0, 0]);
-    if !r.eq(r.p + 237, &want) {
-        return Err(bad("flat pattern 269 bytes"));
-    }
-    r.skip(269);
+    let end = template_flat_block_end(r)?;
+    r.jump(end)?;
     r.ptr(Some(&["moPerBodySheetMetalDataNew_c"]))?;
     Ok(V::map([("n", n), ("cf", V::from(cf))]))
 }
@@ -3829,7 +4489,7 @@ pub(crate) fn compbody(r: &mut Reader<'_>) -> Res<V> {
     let Some(k) = k else {
         return Err(bad("component body: no compressed body"));
     };
-    r.p = k;
+    r.jump(k)?;
     sketch::blob(r)?;
     Ok(V::map([("gap", len_v(k - q)?)]))
 }
@@ -3951,7 +4611,7 @@ pub(crate) fn facecenterpt(r: &mut Reader<'_>) -> Res<V> {
     let Some(k) = k else {
         return Err(bad("face centre point end"));
     };
-    r.p = k;
+    r.jump(k)?;
     Ok(list(bx))
 }
 

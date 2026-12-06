@@ -2852,8 +2852,8 @@ Parsed by:
 | 4 | 4 | `minus_one` | `i32` | little | spec | i32 `-1`, u32 `2` or `3` · value `-1` |
 | 8 | 4 | `word` | `u32` | little | spec | u32 `2` or `3` |
 | 12 | 23 | `zeros` | `bytes[23]` | little | spec | 23 zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
-| 35 | 4 | `one_after_zeros` | `u32` | little | spec | 23 zero bytes, u32 `1`, u32 `1` · value `1` |
-| 39 | 4 | `one_last` | `u32` | little | spec | 23 zero bytes, u32 `1`, u32 `1` · value `1` |
+| 35 | 4 | `flag_after_zeros` | `u32` | little | spec | 23 zero bytes, u32 `1` or `0`, u32 `1` |
+| 39 | 4 | `one_last` | `u32` | little | spec | 23 zero bytes, u32 `1` or `0`, u32 `1` · value `1` |
 
 ## `cut_list_sort_head`
 
@@ -2868,6 +2868,51 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 4 | `word` | `u32` | little | spec | u32 `0` or `1`, six zero bytes |
 | 4 | 6 | `zeros` | `bytes[6]` | little | spec | six zero bytes and a `moCutListSortOptions_c` · value `[0, 0, 0, 0, 0, 0]` |
+
+## `body_folder_zero_block_before_10000`
+
+Spec §2.3 · layout: byte offsets · size: 10 B
+
+The ten bytes a body folder writes after its feature-object block in a file whose `swVersion` is below 10000.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `flag` | `u16` | little | spec | can be u16 `1` |
+| 2 | 8 | `zeros` | `bytes[8]` | little | spec | the eight bytes after it are zero · value `[0, 0, 0, 0, 0, 0, 0, 0]` |
+
+## `detail_cabinet_link_tail`
+
+Spec §2.3 · layout: byte offsets · size: 4 B
+
+The bytes a detail cabinet writes after its two f64 in a file whose `swVersion` is below 10000, before the next object.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `zeros` | `bytes[2]` | little | spec | followed by two zero bytes · value `[0, 0]` |
+| 2 | 2 | `word` | `u16` | little | spec | a little-endian u16 link word |
+
+## `sketch_relation_head_before_10000`
+
+Spec §Sketch objects · layout: byte offsets · size: 30 B
+
+The bytes a sketch relation writes after its i32 `-1` in a file whose `swVersion` is below 10000, before its operand handles.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 14 | `zeros` | `bytes[14]` | little | spec | fourteen zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 14 | 4 | `relation_type` | `u32` | little | spec | the u32 relation type |
+| 18 | 4 | `second` | `u32` | little | spec | a u32, a u32 in place of the u16 |
+| 22 | 4 | `third` | `u32` | little | spec | a u32 in place of the u16 (its high half is zero) |
+| 26 | 4 | `last` | `u32` | little | spec | and the last u32 |
 
 ## `weldment_feature_own_bytes`
 
@@ -4724,6 +4769,27 @@ Unstated regions:
 - `4..20` (16 B): Sixteen bytes.
 - `30..32` (2 B): Two bytes.
 
+## `sketch_dimension_parameter_trailer_before_10000`
+
+Spec §Sketch objects · layout: byte offsets · size: 32 B
+
+The trailer of a sketch dimension's moLengthParameter_c or moAngleParameter_c after its tolerance pointer in a file whose swVersion is below 10000.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `object_id` | `u32` | little | spec | the parameter's object identifier as a little-endian u32 at trailer +0 |
+| 22 | 2 | `operand_count` | `u16` | little | spec | the operand count stands at trailer +22 |
+| 24 | 4 | `word` | `u32` | little | spec | the u32 at trailer +24 |
+
+Unstated regions:
+
+- `4..18` (14 B): Fourteen bytes.
+- `18..22` (4 B): The relation code of the measure, two bytes before its place in later files.
+- `28..32` (4 B): Four bytes.
+
 ## `sketch_external_handle_block_54`
 
 Spec §Sketch objects · layout: byte offsets · size: 54 B
@@ -4747,6 +4813,186 @@ Unstated regions:
 - `0..4` (4 B): Four bytes.
 - `8..20` (12 B): Twelve bytes.
 - `32..36` (4 B): Four bytes.
+
+## `sheet_metal_allowance_form`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 5 B
+
+Complete allowance form after the bend-table Unicode CString.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 5 | `form` | `bytes[5]` | n/a | spec | K-factor form; other forms retain the native allowance. |
+
+## `sheet_metal_template_thickness_cells`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 202 B
+
+The value cells of a sheet-metal template's thickness dimension object, from the first cell.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/template_dimensions.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `cell_first` | `f64` | little | spec | Thickness in metres. |
+| 24 | 8 | `cell_second` | `f64` | little | spec | Thickness in metres. |
+| 170 | 8 | `cell_third` | `f64` | little | spec | Thickness in metres. |
+| 194 | 8 | `cell_fourth` | `f64` | little | spec | Thickness in metres. |
+
+Unstated regions:
+
+- `8..24` (16 B): The specification states no field between the first and second cell.
+- `32..170` (138 B): The specification states no field between the second and third cell.
+- `178..194` (16 B): The specification states no field between the third and fourth cell.
+
+## `sheet_metal_base_flange_closing_block`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 55 B
+
+The last block of a sheet-metal base flange object; the next object follows it.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/base_flanges.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `first_flag` | `u32` | little | spec | Equals the second flag, except that it is 0 where the second flag is 1. |
+| 4 | 4 | `side_flag` | `u32` | little | spec | 1 places the thickness along the profile's oriented normal; 0 places it against the normal. |
+| 8 | 4 | `one_first` | `u32` | little | spec | The other two words are · value `1` |
+| 12 | 4 | `one_second` | `u32` | little | spec | The other two words are · value `1` |
+| 16 | 5 | `zero_run` | `bytes[5]` | little | spec | words, five zero bytes, an f64, a u16 `0`, an f64 and sixteen zero bytes · value `[0, 0, 0, 0, 0]` |
+| 21 | 8 | `first_gap` | `f64` | little | spec | words, five zero bytes, an f64, a u16 `0`, an f64 and sixteen zero bytes |
+| 29 | 2 | `gap_separator` | `bytes[2]` | little | spec | words, five zero bytes, an f64, a u16 `0`, an f64 and sixteen zero bytes · value `[0, 0]` |
+| 31 | 8 | `second_gap` | `f64` | little | spec | words, five zero bytes, an f64, a u16 `0`, an f64 and sixteen zero bytes |
+| 39 | 16 | `closing_zeros` | `bytes[16]` | little | spec | words, five zero bytes, an f64, a u16 `0`, an f64 and sixteen zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+
+## `sheet_metal_edge_flange_bend_block`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 68 B
+
+The bend block of a sheet-metal edge flange, from its f64 angle to its height-datum word.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/edge_flanges.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `angle` | `f64` | little | spec | Radians. |
+| 8 | 8 | `constant` | `f64` | little | spec | The f64 0.5. |
+| 16 | 8 | `length` | `f64` | little | spec | an f64 length in metres that equals the child's `D8` and `D9` |
+| 24 | 8 | `length_repeat` | `f64` | little | spec | the same f64 again |
+| 32 | 4 | `first_flag` | `u32` | little | spec | The word at +32 is `0` or `1` |
+| 36 | 4 | `zero_word` | `u32` | little | spec | the word at +36 is `0` · value `0` |
+| 40 | 4 | `bend_position` | `u32` | little | spec | 1 is material inside the plane of the edge, 2 is material outside it. |
+| 64 | 4 | `height_datum` | `u32` | little | spec | 1 measures from the intersection of the outer faces, 0 from the intersection of the inner faces. |
+
+Unstated regions:
+
+- `44..64` (20 B): Five u32 words that the specification does not state.
+
+## `sheet_metal_edge_flange_pick_points`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 72 B
+
+The three points of the edge record of a sheet-metal edge flange, from +76 of the class declaration of its linear edge geometry.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/edge_flanges.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `first_face_x` | `f64` | little | spec | Metres. |
+| 8 | 8 | `first_face_y` | `f64` | little | spec | Metres. |
+| 16 | 8 | `first_face_z` | `f64` | little | spec | Metres. |
+| 24 | 8 | `second_face_x` | `f64` | little | spec | Metres. |
+| 32 | 8 | `second_face_y` | `f64` | little | spec | Metres. |
+| 40 | 8 | `second_face_z` | `f64` | little | spec | Metres. |
+| 48 | 8 | `edge_x` | `f64` | little | spec | Metres. |
+| 56 | 8 | `edge_y` | `f64` | little | spec | Metres. |
+| 64 | 8 | `edge_z` | `f64` | little | spec | Metres. |
+
+## `from_end_spec_stamped_start`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 20 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `start_type` | `u32` | little | spec | writes a little-endian u32 `0` · value `0` |
+| 4 | 16 | `stamp` | `bytes[16]` | n/a | spec | and a 16-byte stamp |
+
+## `sheet_metal_flag_words`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 8 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `flag` | `u32` | little | spec | u32 `0` or `1`, u32 `0` |
+| 4 | 4 | `zero` | `u32` | little | spec | u32 `0`, four `CString` values · value `0` |
+
+## `bend_block_trailer`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 67 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `scale` | `f64` | little | spec | trailer: f64 `1` · value `1.0` |
+| 8 | 1 | `flag` | `u8` | little | spec | f64 `1`, a zero byte · value `0` |
+| 9 | 8 | `minus_ones` | `bytes[8]` | n/a | spec | a zero byte, eight `ff` bytes |
+| 17 | 4 | `one_first` | `u32` | little | spec | eight `ff` bytes, u32 `1`, u32 `1` · value `1` |
+| 21 | 4 | `one_second` | `u32` | little | spec | u32 `1`, u32 `1`, 30 zero bytes · value `1` |
+| 25 | 30 | `zeros` | `bytes[30]` | n/a | spec | u32 `1`, 30 zero bytes |
+| 55 | 12 | `end_marks` | `bytes[12]` | n/a | spec | 30 zero bytes and twelve `ff` bytes |
+
+## `bend_flange_block_lead`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 47 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 12 | `zeros` | `bytes[12]` | n/a | spec | block (twelve zero bytes |
+| 12 | 35 | `body` | `bytes[35]` | n/a | spec | twelve zero bytes, 35 bytes |
+
+## `block_definition_identity`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 20 B
+
+The identity a sketch block definition writes after the two zero counts of its plane trailer.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 16 | `guid` | `bytes[16]` | n/a | spec | a 16-byte GUID and a u32 follow the counts |
+| 16 | 4 | `word` | `u32` | little | spec | a 16-byte GUID and a u32 follow the counts |
+
+## `display_object_lead`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 25 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 16 | `zeros` | `bytes[16]` | n/a | spec | followed by sixteen zero bytes |
+| 16 | 9 | `marks` | `bytes[9]` | n/a | spec | two `ff` bytes, u16 `0`, u8 `3` and four `ff` bytes |
 
 ## Not tabulated
 
