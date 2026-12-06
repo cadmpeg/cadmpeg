@@ -324,3 +324,146 @@ fn a_property_of_another_form_stays_unread() {
         assert!(ir.model.physical_materials.is_empty(), "{extra}");
     }
 }
+
+/// The messages of every loss of a decode of `part` with `extra`.
+fn all_losses(part: &Part, extra: &str) -> Vec<String> {
+    decode_inline(&format!("{}{extra}", part.records))
+        .report()
+        .losses
+        .iter()
+        .map(|loss| loss.message.clone())
+        .collect()
+}
+
+#[test]
+fn a_material_of_a_product_definition_subtype_is_read() {
+    let mut part = part(&[CUBE]);
+    let plain = "#6=PRODUCT_DEFINITION('design','',#4,#5);";
+    assert!(part.records.contains(plain));
+    part.records = part.records.replace(
+        plain,
+        "#6=PRODUCT_DEFINITION_WITH_ASSOCIATED_DOCUMENTS('design','',#4,#5,());",
+    );
+    let result = decode_inline(&format!(
+        "{}{}",
+        part.records,
+        name_property(&part, 920, 6, "Steel")
+    ));
+    let ir = result.ir();
+    assert_eq!(material_name(ir), Some("Steel"));
+    assert_eq!(ir.model.mass_properties.len(), 1);
+}
+
+#[test]
+fn one_density_in_two_units_reads_once() {
+    let part = part(&[CUBE]);
+    let second_unit = "#951=(MASS_UNIT() NAMED_UNIT(*) SI_UNIT($,.GRAM.));\n\
+         #952=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.CENTI.,.METRE.));\n\
+         #953=DERIVED_UNIT_ELEMENT(#951,1.);\n\
+         #954=DERIVED_UNIT_ELEMENT(#952,-3.);\n\
+         #955=DERIVED_UNIT((#953,#954));\n";
+    let in_g_per_cm3 = |value: f64| {
+        property(
+            &part,
+            940,
+            6,
+            "density of part",
+            &format!("MEASURE_REPRESENTATION_ITEM('density measure',POSITIVE_RATIO_MEASURE({value:?}),#955)"),
+        )
+    };
+    let (ir, unread) = decode(&format!(
+        "{KG_PER_M3}{second_unit}{}{}",
+        density_property(&part, 930, 6, 7850.0),
+        in_g_per_cm3(7.85)
+    ));
+    assert!(unread.is_empty(), "{unread:?}");
+    assert!((density_kg_per_mm3(&ir) - 7.85e-6).abs() < 1e-18);
+
+    let (ir, unread) = decode(&format!(
+        "{KG_PER_M3}{second_unit}{}{}",
+        density_property(&part, 930, 6, 7850.0),
+        in_g_per_cm3(2.7)
+    ));
+    let [message] = unread.as_slice() else {
+        panic!("one loss: {unread:?}");
+    };
+    assert!(
+        message.starts_with("material properties #930, #940 state different values"),
+        "{message}"
+    );
+    assert!(ir.model.mass_properties.is_empty());
+}
+
+#[test]
+fn a_property_read_beside_an_unread_one_is_named() {
+    let part = part(&[CUBE]);
+    let (ir, unread) = decode(&format!(
+        "{}{}",
+        name_property(&part, 920, 6, "Steel"),
+        property(
+            &part,
+            940,
+            6,
+            "material name",
+            "DESCRIPTIVE_REPRESENTATION_ITEM('Aluminum','')"
+        )
+    ));
+    assert_eq!(material_name(&ir), Some("Steel"));
+    let [unread_message, read_message] = unread.as_slice() else {
+        panic!("two losses: {unread:?}");
+    };
+    assert_eq!(
+        unread_message,
+        "material property #940 is not read: its item states no material name in its description"
+    );
+    assert!(
+        read_message.starts_with("material property #920 of product definition ")
+            && read_message
+                .ends_with("is read beside the unread properties #940 of the same quantity"),
+        "{read_message}"
+    );
+}
+
+#[test]
+fn an_item_set_with_another_member_is_not_one_item() {
+    let part = part(&[CUBE]);
+    let (ir, unread) = decode(&format!(
+        "#920=PROPERTY_DEFINITION('material property','material name',#6);\n\
+         #921=PROPERTY_DEFINITION_REPRESENTATION(#920,#922);\n\
+         #922=REPRESENTATION('',(#923,$),#{});\n\
+         #923=DESCRIPTIVE_REPRESENTATION_ITEM('Steel','Steel');\n",
+        part.context
+    ));
+    assert_eq!(
+        unread,
+        ["material property #920 is not read: its representation has no single item"]
+    );
+    assert!(ir.model.physical_materials.is_empty());
+}
+
+#[test]
+fn a_property_without_any_representation_is_reported() {
+    let (ir, unread) =
+        decode("#920=PROPERTY_DEFINITION('material property','material name',#6);\n");
+    assert_eq!(
+        unread,
+        ["material property #920 is not read: it has no single property definition representation"]
+    );
+    assert!(ir.model.physical_materials.is_empty());
+}
+
+#[test]
+fn the_records_of_a_conversion_based_mass_unit_are_read() {
+    let part = part(&[CUBE]);
+    let losses = all_losses(
+        &part,
+        &format!("{LB_PER_IN3}{}", density_property(&part, 930, 6, 0.1)),
+    );
+    assert!(
+        !losses
+            .iter()
+            .any(|message| message.contains("MASS_MEASURE_WITH_UNIT")
+                || message.contains("DIMENSIONAL_EXPONENTS")),
+        "{losses:?}"
+    );
+}

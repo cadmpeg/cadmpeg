@@ -152,9 +152,11 @@ pub(crate) enum StepLossCode {
     TessellationPlacementAmbiguous,
     /// A geometric validation item states no quantity that a declared measure carries.
     ValidationItemUnsupported,
-    /// A material property is not read: its definition, representation,
-    /// item or density unit is not of the read form, or another property
-    /// states the same quantity of the same product definition.
+    /// A material property is not read: its description, definition,
+    /// representation, item or density unit is not of the read form, or
+    /// another property states a different value of the same quantity of the
+    /// same product definition. Also names a property read beside unread ones
+    /// of its quantity.
     MaterialPropertyUnread,
     /// The IR document has bodies but no exportable solids.
     NoExportableSolids,

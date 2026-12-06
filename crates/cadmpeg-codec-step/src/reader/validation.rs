@@ -46,14 +46,21 @@ pub(super) fn decode(
     ir: &mut CadIr,
     ctx: &DecodeContext<'_>,
 ) -> Result<StageOutcome<()>, CodecError> {
-    if !exchange.has_entity("PROPERTY_DEFINITION")
-        || !exchange.has_entity("PROPERTY_DEFINITION_REPRESENTATION")
-    {
+    if !exchange.has_entity("PROPERTY_DEFINITION") {
         return Ok(StageOutcome {
             value: (),
             claims: HashSet::new(),
             notes: Vec::new(),
             losses: Vec::new(),
+        });
+    }
+    if !exchange.has_entity("PROPERTY_DEFINITION_REPRESENTATION") {
+        let (claims, losses) = materials::decode(exchange, definitions_by_shape, ir, ctx)?;
+        return Ok(StageOutcome {
+            value: (),
+            claims,
+            notes: Vec::new(),
+            losses,
         });
     }
     let mut losses = Vec::new();
