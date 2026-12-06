@@ -16434,7 +16434,7 @@ Spec §3.1 · layout: byte offsets · size: 140 B
 Offsets are relative to the primary indexed header. The complete frame is 474 bytes; its nine-reference table count is at offset 262.
 
 Parsed by:
-- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/extrude/through_all.rs`
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/extrude/compact_through_all.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |

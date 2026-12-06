@@ -57412,7 +57412,7 @@ kind = "byte"
 section = "3.1"
 anchor = "The class-323/263 two-sided through-all Extrude prefix is 140 bytes"
 size = 140
-parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/extrude/through_all.rs"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/extrude/compact_through_all.rs"
 note = "Offsets are relative to the primary indexed header. The complete frame is 474 bytes; its nine-reference table count is at offset 262."
 
 [[record.field]]
