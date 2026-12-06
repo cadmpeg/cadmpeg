@@ -3,6 +3,8 @@
 use super::{lane_with_position_reference, native_history};
 use crate::resolved_features::holes::feature_object_byte_ranges;
 
+const EPS_MARKER_FRAME: f64 = 1.0e-8;
+
 #[test]
 fn feature_object_ranges_preserve_named_object_bounds() {
     let histories = [native_history()];
@@ -32,6 +34,7 @@ fn feature_object_ranges_preserve_equal_offset_history_order() {
 
 #[test]
 fn own_principal_component_record_names_the_profile_plane() {
+    use crate::classification::PrincipalPlane;
     use crate::resolved_features::compact_reference_planes::{
         principal_sketch_frame, CompactReferencePlaneIndex, PlaneBinding,
     };
@@ -40,7 +43,6 @@ fn own_principal_component_record_names_the_profile_plane() {
         feature_input_sketch_frame, feature_input_support_frame_with_cache,
         principal_profile_frame, reference_support_frame,
     };
-    use cadmpeg_ir::features::PrincipalPlane;
     use cadmpeg_ir::math::{Point3, Vector3};
     use std::collections::HashMap;
 
@@ -132,7 +134,7 @@ fn own_principal_component_record_names_the_profile_plane() {
             );
             let frame = principal_sketch_frame(plane);
             let sketch = crate::design_read::sketches::Sketch {
-                id: cadmpeg_ir::sketches::SketchId::mint("sldprt:model:sketch#markers:1:1")
+                id: cadmpeg_ir::design::ids::SketchId::mint("sldprt:model:sketch#markers:1:1")
                     .unwrap(),
                 name: None,
                 configuration: None,
@@ -213,8 +215,8 @@ fn serialized_offset_component_uses_model_plane_and_local_markers() {
     use crate::resolved_features::holes::{
         feature_input_sketch_frame, feature_input_sketch_marker_transform,
     };
+    use cadmpeg_ir::design::ids::SketchId;
     use cadmpeg_ir::math::{Point2, Point3, Vector3};
-    use cadmpeg_ir::sketches::SketchId;
     use std::collections::HashMap;
 
     const QUANTUM: f64 = 1.0e-8;
@@ -304,12 +306,12 @@ fn serialized_offset_component_uses_model_plane_and_local_markers() {
 
 #[test]
 fn enclosing_custom_component_retains_its_profile_frame() {
+    use crate::classification::PrincipalPlane;
     use crate::resolved_features::compact_reference_planes::{
         principal_sketch_frame, CompactReferencePlaneIndex,
     };
     use crate::resolved_features::curves::{SketchPlaneFrame, SketchPlaneUAxisSource};
     use crate::resolved_features::holes::{feature_input_sketch_frame, principal_profile_frame};
-    use cadmpeg_ir::features::PrincipalPlane;
     use cadmpeg_ir::math::{Point3, Vector3};
     use std::collections::HashMap;
 
@@ -360,13 +362,13 @@ fn enclosing_custom_component_retains_its_profile_frame() {
 /// the Top frame is not that route.
 #[test]
 fn support_frame_records_a_principal_top_reference() {
+    use crate::classification::PrincipalPlane;
     use crate::resolved_features::compact_reference_planes::PlaneBinding;
     use crate::resolved_features::compact_reference_planes::{
         principal_sketch_frame, CompactReferencePlaneIndex,
     };
     use crate::resolved_features::curves::{SketchPlaneFrame, SketchPlaneUAxisSource};
     use crate::resolved_features::holes::{feature_input_support_frame_with_cache, SupportFrame};
-    use cadmpeg_ir::features::PrincipalPlane;
     use std::collections::HashMap;
 
     let mut payload = super::profile_reference_plane_payload(false);
@@ -408,12 +410,12 @@ fn support_frame_records_a_principal_top_reference() {
 /// record inside the profile is stored.
 #[test]
 fn support_frame_from_the_preceding_object_or_the_lane_is_assumed() {
+    use crate::classification::PrincipalPlane;
     use crate::resolved_features::compact_reference_planes::{
         principal_sketch_frame, CompactReferencePlaneIndex, PlaneBinding,
     };
     use crate::resolved_features::curves::{SketchPlaneFrame, SketchPlaneUAxisSource};
     use crate::resolved_features::holes::feature_input_support_frame_with_cache;
-    use cadmpeg_ir::features::PrincipalPlane;
     use std::collections::HashMap;
 
     let mut payload = super::profile_reference_plane_payload(false);
@@ -449,6 +451,7 @@ fn support_frame_from_the_preceding_object_or_the_lane_is_assumed() {
 /// record binds it where it lies after the lane's class name.
 #[test]
 fn own_declared_front_record_keeps_the_principal_plane_in_both_numberings() {
+    use crate::classification::PrincipalPlane;
     use crate::resolved_features::compact_reference_planes::{
         principal_sketch_frame, CompactReferencePlaneIndex, PlaneBinding,
     };
@@ -456,7 +459,6 @@ fn own_declared_front_record_keeps_the_principal_plane_in_both_numberings() {
     use crate::resolved_features::holes::{
         feature_input_support_frame_with_cache, principal_profile_frame,
     };
-    use cadmpeg_ir::features::PrincipalPlane;
     use std::collections::HashMap;
 
     let header = super::profile_reference_plane_payload(false);
@@ -538,11 +540,11 @@ fn own_declared_front_record_keeps_the_principal_plane_in_both_numberings() {
 /// readers that follow the feature's coordinate tag agree.
 #[test]
 fn table_top_frame_reads_marker_pairs_by_the_same_decision() {
+    use crate::classification::PrincipalPlane;
     use crate::design_read::sketches::SketchGeometryDefinition;
     use crate::resolved_features::compact_reference_planes::principal_sketch_frame;
     use crate::resolved_features::grid::quantize;
     use crate::resolved_features::transforms::feature_sketch_marker_transform;
-    use cadmpeg_ir::features::PrincipalPlane;
     use cadmpeg_ir::math::Point2;
 
     let (history, lanes, position) = super::table_top_position_sketch();
@@ -571,7 +573,7 @@ fn table_top_frame_reads_marker_pairs_by_the_same_decision() {
     ));
     let stored = quantize(Point2::new(2.0, 3.0), 1.0e-8);
     assert_eq!(
-        feature_sketch_marker_transform(sketch, 1.0e-8, &features)
+        feature_sketch_marker_transform(sketch, EPS_MARKER_FRAME, &features)
             .and_then(|transform| transform.apply(stored)),
         stored.cells()
     );

@@ -2,7 +2,7 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::design::expr::print;
-use cadmpeg_ir::features::ParameterId;
+use cadmpeg_ir::design::ids::ParameterId;
 
 use super::neutral;
 use crate::reader::expression::Dimension;

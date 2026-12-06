@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Feature dimension parameters, relation tables, and transfer.
 
-use cadmpeg_ir::features::ParameterId;
+use cadmpeg_ir::design::ids::ParameterId;
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::sketches::SketchId;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 use std::collections::{BTreeMap, BTreeSet};
 

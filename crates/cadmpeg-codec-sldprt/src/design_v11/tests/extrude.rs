@@ -10,18 +10,18 @@ use crate::design_read::DesignRead;
 use cadmpeg_core::decode::test_support::service_decode_context;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::SketchEntityId;
+use cadmpeg_ir::design::ids::{ConfigurationId, ParameterId};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin};
 use cadmpeg_ir::design::options::{BodyForm, BooleanOp, NativeOption, SymmetricMeasure};
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::document::{CadIr, Topology};
-use cadmpeg_ir::features::{ConfigurationId, ParameterId};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::SketchEntityId;
 use cadmpeg_ir::topology::Unstated;
 
 use super::{
@@ -39,6 +39,8 @@ use crate::resolved_features::extrusion_start::StartCondition;
 use crate::resolved_features::terminations::{
     EndSpec, FaceCondition, FaceReference, SecondDirection, Termination,
 };
+
+const EPS_VALUE: f64 = 1.0e-12;
 
 /// `Boss` of a part, with its state, its notes, its dimensions by name, and
 /// the quantity of each dimension bound.
@@ -319,7 +321,7 @@ fn a_depth_that_only_the_lanes_hold_is_a_literal() {
     );
     assert!(matches!(
         ends(&boss).1,
-        Limit::Amount(Dimension::Literal(depth)) if (depth.get() - 12.0).abs() < 1e-12
+        Limit::Amount(Dimension::Literal(depth)) if (depth.get() - 12.0).abs() < EPS_VALUE
     ));
     assert_eq!(boss.unstated, None);
 }
@@ -379,7 +381,7 @@ fn a_two_direction_extrude_binds_only_the_depth_its_record_lists() {
     let (start, end) = ends(&boss);
     assert!(boss.holds(start, "D2"));
     assert!(matches!(end, Limit::Amount(Dimension::Literal(depth))
-        if (depth.get() - 10.0).abs() < 1e-12));
+        if (depth.get() - 10.0).abs() < EPS_VALUE));
     assert_eq!(
         boss.bound.get(&boss.dimensions["D2"]),
         Some(&ValueKind::Quantity(Quantity::LENGTH))
@@ -612,10 +614,12 @@ fn a_dimension_that_no_operand_holds_leaves_an_extrude_marked() {
     let free = "a dimension that no operand holds";
     let thin = boss(&[("D1", "10"), ("D5", "2")], None, |_, _| {});
     assert!(thin.unread(free));
+    assert!(thin.unread("the body form of an extrude"));
     assert_eq!(thin.extrude.output.body, None);
     let offset = boss(&[("D1", "10"), ("D19", "8")], None, |_, _| {});
     assert!(offset.unread(free));
     assert_eq!(offset.extrude.output.body, Some(BodyForm::Solid));
     let held = boss(&[("D1", "10")], None, |_, _| {});
     assert!(!held.unread(free));
+    assert!(!held.unread("the body form of an extrude"));
 }

@@ -66,7 +66,7 @@ pub(crate) fn transfers_branch_complete_threaded_counterdrill_hole() {
         .design
         .features
         .iter()
-        .find(|feature| feature.name.as_deref() == Some("Hole"))
+        .find(|feature| crate::test_support::of_object(feature, "Hole"))
         .unwrap();
     let Operation::Hole(hole) = &feature.definition.operation else {
         panic!("hole")
@@ -154,7 +154,7 @@ pub(crate) fn transfers_branch_complete_threaded_counterdrill_hole() {
         .design
         .features
         .iter()
-        .find(|feature| feature.name.as_deref() == Some("Hole"))
+        .find(|feature| crate::test_support::of_object(feature, "Hole"))
         .unwrap();
     let Operation::Hole(hole) = &feature.definition.operation else {
         panic!("reversed hole")
@@ -177,7 +177,7 @@ pub(crate) fn transfers_branch_complete_threaded_counterdrill_hole() {
             .note("")
             .code
     );
-    let findings = cadmpeg_ir::validate_neutral(result.ir(), Vec::new())
+    let findings = cadmpeg_ir::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .findings;
     assert!(
@@ -231,7 +231,7 @@ fn distinguishes_absent_and_malformed_hole_enumerations() {
         .design
         .features
         .iter()
-        .find(|feature| feature.name.as_deref() == Some("Hole"))
+        .find(|feature| crate::test_support::of_object(feature, "Hole"))
         .unwrap();
     let Operation::Hole(hole) = &feature.definition.operation else {
         panic!("hole")
@@ -290,7 +290,7 @@ fn distinguishes_absent_and_malformed_hole_enumerations() {
                 .design
                 .features
                 .iter()
-                .find(|feature| feature.name.as_deref() == Some("Hole"))
+                .find(|feature| crate::test_support::of_object(feature, "Hole"))
                 .unwrap();
             assert!(
                 matches!(&feature.definition.operation, Operation::Native { kind, .. } if kind.as_str() == "fcstd:PartDesign::Hole")
@@ -412,7 +412,7 @@ fn uses_only_direct_custom_hole_enumeration_labels() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some("Hole"))
+            .find(|feature| crate::test_support::of_object(feature, "Hole"))
             .unwrap();
         let cadmpeg_ir::design::feature::FeatureOperation::Hole(hole) =
             &feature.definition.operation
@@ -517,7 +517,7 @@ fn distinguishes_absent_and_malformed_hole_flags() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some("Hole"))
+            .find(|feature| crate::test_support::of_object(feature, "Hole"))
             .unwrap();
         assert!(
             matches!(&feature.definition.operation, cadmpeg_ir::design::feature::FeatureOperation::Native { kind, .. } if kind.as_str() == "fcstd:PartDesign::Hole")
@@ -554,7 +554,7 @@ fn distinguishes_absent_and_malformed_hole_flags() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some("Hole"))
+            .find(|feature| crate::test_support::of_object(feature, "Hole"))
             .unwrap();
         let Operation::Hole(hole) = &feature.definition.operation else {
             panic!("{target}")
@@ -647,7 +647,7 @@ fn distinguishes_absent_and_malformed_hole_flags() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some("Hole"))
+            .find(|feature| crate::test_support::of_object(feature, "Hole"))
             .unwrap();
         let Operation::Hole(hole) = &feature.definition.operation else {
             panic!("{target}")
@@ -765,7 +765,7 @@ fn distinguishes_absent_and_malformed_hole_flags() {
         .design
         .features
         .iter()
-        .find(|feature| feature.name.as_deref() == Some("Hole"))
+        .find(|feature| crate::test_support::of_object(feature, "Hole"))
         .unwrap();
     let cadmpeg_ir::design::feature::FeatureOperation::Hole(hole) = &feature.definition.operation
     else {
@@ -807,7 +807,7 @@ fn resolves_deprecated_fcstd_hole_cut_indices() {
         .design
         .features
         .iter()
-        .find(|feature| feature.name.as_deref() == Some("Hole"))
+        .find(|feature| crate::test_support::of_object(feature, "Hole"))
         .unwrap();
     let Operation::Hole(hole) = &feature.definition.operation else {
         panic!("hole")
@@ -914,7 +914,7 @@ pub(crate) fn transfers_non_default_extrusion_termination_branches() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap()
     };
     let extrude = |name: &str| {
@@ -1062,7 +1062,7 @@ fn derives_extrusion_direction_from_a_non_sketch_profile_frame() {
         .design
         .features
         .iter()
-        .find(|feature| feature.name.as_deref() == Some("Pocket"))
+        .find(|feature| crate::test_support::of_object(feature, "Pocket"))
         .unwrap();
     let Operation::Extrude(extrude) = &feature.definition.operation else {
         panic!("pocket")
@@ -1136,7 +1136,7 @@ fn transfers_part_extrusion_symmetric_direction_magnitude() {
         .design
         .features
         .iter()
-        .find(|feature| feature.name.as_deref() == Some("Extrusion"))
+        .find(|feature| crate::test_support::of_object(feature, "Extrusion"))
         .unwrap();
     let Operation::Extrude(extrude) = &feature.definition.operation else {
         panic!("extrude")
@@ -1178,7 +1178,7 @@ fn distinguishes_absent_and_malformed_part_extrusion_direction_mode() {
         .design
         .features
         .iter()
-        .find(|feature| feature.name.as_deref() == Some("Extrusion"))
+        .find(|feature| crate::test_support::of_object(feature, "Extrusion"))
         .unwrap();
     let Operation::Extrude(extrude) = &feature.definition.operation else {
         panic!("extrusion")
@@ -1218,7 +1218,7 @@ fn distinguishes_absent_and_malformed_part_extrusion_direction_mode() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some("Extrusion"))
+            .find(|feature| crate::test_support::of_object(feature, "Extrusion"))
             .unwrap();
         assert!(
             matches!(&feature.definition.operation, Operation::Native { kind, .. } if kind.as_str() == "fcstd:Part::Extrusion")
@@ -1253,7 +1253,7 @@ fn preserves_linkless_partdesign_extrusion_profile_and_direction() {
         .design
         .features
         .iter()
-        .find(|feature| feature.name.as_deref() == Some("Pad"))
+        .find(|feature| crate::test_support::of_object(feature, "Pad"))
         .unwrap();
     let Operation::Extrude(extrude) = &feature.definition.operation else {
         panic!("pad")
@@ -1313,7 +1313,7 @@ fn rejects_ambiguous_profile_carriers_without_selecting_a_sketch() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap();
         let Operation::Extrude(extrude) = &feature.definition.operation else {
             panic!("{name}")
@@ -1392,7 +1392,7 @@ fn transfers_partdesign_mixed_extrusion_side_controls() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap()
     };
     let extrude = |name: &str| {
@@ -1460,7 +1460,7 @@ fn distinguishes_absent_and_malformed_partdesign_extrusion_selectors() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some("Pad"))
+            .find(|feature| crate::test_support::of_object(feature, "Pad"))
             .unwrap()
             .definition
             .operation
@@ -1626,7 +1626,7 @@ fn distinguishes_absent_and_malformed_partdesign_extrusion_flags() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap();
         let cadmpeg_ir::design::feature::FeatureOperation::Extrude(extrude) =
             &feature.definition.operation
@@ -1739,7 +1739,7 @@ fn distinguishes_absent_and_malformed_partdesign_extrusion_flags() {
                     .design
                     .features
                     .iter()
-                    .find(|feature| feature.name.as_deref() == Some(name))
+                    .find(|feature| crate::test_support::of_object(feature, name))
                     .unwrap();
                 assert!(
                     matches!(&feature.definition.operation, Operation::Native { kind, .. } if kind.as_str() == format!("fcstd:PartDesign::{name}"))
@@ -1844,7 +1844,7 @@ fn transfers_sketch_pad_and_pocket_design_history() {
         design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap()
     };
     let pad = feature("Pad");
@@ -1865,7 +1865,7 @@ fn transfers_sketch_pad_and_pocket_design_history() {
     );
     assert_eq!(*rollback, Some(Rollback::End));
     assert_eq!(pocket.suppressed, Some(Dimension::Literal(true)));
-    let parameter = |id: &cadmpeg_ir::features::FeatureId| {
+    let parameter = |id: &cadmpeg_ir::design::ids::FeatureId| {
         design
             .parameters
             .iter()
@@ -1919,8 +1919,7 @@ fn transfers_sketch_pad_and_pocket_design_history() {
     ));
     let native_findings = crate::test_support::validate_native(result.ir());
     assert!(native_findings.is_empty(), "{native_findings:#?}");
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     let design_findings = validation
         .findings
         .iter()

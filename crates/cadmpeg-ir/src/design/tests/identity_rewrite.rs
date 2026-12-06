@@ -3,11 +3,11 @@ use crate::design::construction::{
     SourceMode,
 };
 use crate::design::dimension::Dimension;
+use crate::design::ids::{ConfigurationId, ParameterId};
 use crate::design::names::NativeNameValue;
 use crate::design::options::{NativeOption, NativeOptions};
 use crate::design::refs::StateRef;
 use crate::design::selection::OrderedSelection;
-use crate::features::{ConfigurationId, ParameterId};
 use crate::scalar::Length;
 use crate::schema::rewrite::typed::{IdentityMap, RewriteIdentities, TextReplacements};
 use cadmpeg_core::serde_erase::json;
@@ -121,8 +121,7 @@ fn construction_graph_walks_nested_selections_bindings_and_configuration_keys() 
         }),
         resolved_in: std::collections::BTreeMap::from([(
             ConfigurationId::mint("test:model:configuration#two").unwrap(),
-            crate::features::geometry::FinitePoint3::new(crate::math::Point3::new(1.0, 2.0, 3.0))
-                .unwrap(),
+            crate::units::FinitePoint3::new(crate::math::Point3::new(1.0, 2.0, 3.0)).unwrap(),
         )]),
         solution: None,
         resolved: None,

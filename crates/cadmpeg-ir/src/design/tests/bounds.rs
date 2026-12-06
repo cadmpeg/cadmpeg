@@ -161,7 +161,7 @@ fn wrapped(
         Node::branch(condition, then, otherwise)
     } else {
         Node::Call {
-            function: choices.pick(&Function::ALL),
+            function: choices.pick(Function::ALL),
             args,
         }
     };

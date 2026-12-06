@@ -18,7 +18,7 @@ fn assert_cube_document(ir: &cadmpeg_ir::CadIr) {
     );
     assert_eq!(ir.geometry.bodies.len(), 1);
     assert_eq!(ir.geometry.faces.len(), 6);
-    let validation = cadmpeg_ir::validate_neutral(ir, Vec::new()).unwrap();
+    let validation = cadmpeg_ir::validate_neutral(ir).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
 }
 

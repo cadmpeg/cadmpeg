@@ -2467,25 +2467,6 @@ pub fn deserialize_with<'de, T, D: Deserializer<'de>>(
     guard.finish(value)
 }
 
-/// Drives `read` with a [`DeAdapter`] backed by `deserializer`.
-pub fn deserialize_erased<'de, D: Deserializer<'de>>(
-    deserializer: D,
-    read: &mut dyn FnMut(DeAdapter<'_, 'de>) -> Result<(), DeError>,
-) -> Result<(), D::Error> {
-    let mut guard = DeGuard::new(deserializer);
-    let outcome = read(guard.adapter());
-    guard.finish(outcome)
-}
-
-/// Drives `read` with a [`DeAdapter`] backed by `value`, keeping
-/// `serde_json::Value`'s erased deserializer compiled once in `cadmpeg-core`.
-pub fn with_json_value_deserializer<'de>(
-    value: &'de serde_json::Value,
-    read: &mut dyn FnMut(DeAdapter<'_, 'de>) -> Result<(), DeError>,
-) -> Result<(), serde_json::Error> {
-    deserialize_erased(value, read)
-}
-
 /// `error` without the text position the parser appends to its message.
 ///
 /// A reader of text that it wrote itself, or that another reader cut out of

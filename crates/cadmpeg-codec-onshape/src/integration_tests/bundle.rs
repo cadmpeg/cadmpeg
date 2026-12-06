@@ -1057,13 +1057,11 @@ fn thin_extrusions_refuse_unscoped_design_construction() {
                     .losses
                     .iter()
                     .any(|l| l.code.to_string() == "onshape/extrude.thin-not-supported"));
-                assert!(cadmpeg_ir::validate_neutral_with_source_fidelity(
-                    &ir,
-                    &fidelity,
-                    report.losses
-                )
-                .unwrap()
-                .is_ok());
+                assert!(
+                    cadmpeg_ir::validate_neutral_with_source_fidelity(&ir, &fidelity)
+                        .unwrap()
+                        .is_ok()
+                );
             }
         }
     }
@@ -1588,3 +1586,29 @@ fn a_filtered_query_that_is_not_a_region_query_keeps_the_extrude_native() {
 }
 
 mod planes;
+
+#[test]
+fn schema_version_1_spellings_decode_to_the_same_document() {
+    let original = fixture("revolve");
+    let neutral = changed(&original, |path, value| {
+        if path == "manifest.json" {
+            value["schema"] = "onshape-bundle/1".into();
+        }
+    });
+    let decoded = |bytes: &[u8], schema: &str| {
+        let (model, _) = read(bytes).unwrap();
+        let mut ir =
+            cadmpeg_core::serde_erase::json::to_value(&model.ir).expect("serialize the document");
+        let primary = ir
+            .pointer_mut("/source/identity/dialects/primary")
+            .and_then(Value::as_object_mut)
+            .expect("source identity primary layer");
+        let declared = primary.remove("declared").expect("declared entries");
+        assert_eq!(declared["schema"], schema, "declared schema is verbatim");
+        ir
+    };
+    assert_eq!(
+        decoded(&original, "dutchman.onshape-bundle/1"),
+        decoded(&neutral, "onshape-bundle/1"),
+    );
+}

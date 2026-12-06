@@ -14,9 +14,9 @@ use cadmpeg_ir::design::options::{
 use cadmpeg_ir::design::selection::{
     Continuity, MemberOrder, Picks, Propagation, Selection, SelectionRule,
 };
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::{Length, NonZeroReal, PositiveLength};
+use cadmpeg_ir::units::FinitePoint3;
 
 use crate::design_v11::body::tests::{group, names, reference, scope, Document, Stated};
 use crate::loss::F3dLossCode;
@@ -449,6 +449,20 @@ fn a_removal_states_the_bodies_of_its_group() {
     };
     assert_eq!(names(&deleted.bodies), [101]);
     assert_eq!(deleted.retain, Some(Retention::DeleteSelected));
+}
+
+#[test]
+fn a_removal_states_no_bodies_from_an_empty_group_or_another_role() {
+    for (members, role) in [(&[][..], BODIES), (&[101][..], SHEETS)] {
+        let stated = Document::new([scope(DesignFeatureKind::RemoveBody)])
+            .groups([group(0, 100, members, role)])
+            .stated();
+        assert!(!stated.complete(), "{role:?}");
+        assert!(
+            stated.noted(F3dLossCode::FeatureDesignOperandOmitted),
+            "{role:?}"
+        );
+    }
 }
 
 fn offset(stated: &Stated) -> (&Offset, &OffsetSet) {

@@ -4615,3 +4615,558 @@ type = "u16"
 endianness = "little"
 source = "spec"
 anchor = "This three-byte header repeats the definition-point count `K`."
+
+[[record]]
+name = "mds_bagrep_header"
+parsed_by = "crates/cadmpeg-codec-catia/src/container/body_metadata.rs"
+kind = "byte"
+section = "3.6"
+anchor = "Each `BagRep` header begins with `04 FD FF` within eight bytes of node start and occupies 42 bytes"
+size = 42
+note = "`BagRep` (`0x62`) header starting at the `04 FD FF` marker."
+
+[[record.field]]
+name = "marker"
+offset = 0
+type = "bytes[3]"
+source = "spec"
+anchor = "`marker` at `+0`: `04 FD FF` (3 bytes)"
+value = [0x04, 0xfd, 0xff]
+
+[[record.field]]
+name = "has_sphere"
+offset = 3
+type = "u32"
+endianness = "big"
+source = "spec"
+anchor = "`has_sphere` (`u32be`) at `+3`: `0` or `1`"
+
+[[record.gap]]
+offset = 7
+size = 21
+note = "`reserved_a` (`bytes[21]`) at `+7`. Open item CN-03 tracks its fields."
+
+[[record.field]]
+name = "entity_id"
+offset = 28
+type = "u32"
+endianness = "little"
+source = "spec"
+anchor = "`entity_id` (`u32le`) at `+28`: `CATPrtCont` entity identity"
+
+[[record.field]]
+name = "kind"
+offset = 32
+type = "bytes[2]"
+source = "spec"
+anchor = "`kind` (`bytes[2]`) at `+32`: `FF 03` or `FF FF`"
+
+[[record.field]]
+name = "vis_byte"
+offset = 34
+type = "u8"
+source = "spec"
+anchor = "`vis_byte` (`u8`) at `+34`: `0` hides the node and `1` shows the node"
+
+[[record.gap]]
+offset = 35
+size = 3
+note = "`reserved_b` (`bytes[3]`) at `+35`. Open item CN-03 tracks its fields."
+
+[[record.field]]
+name = "child_count"
+offset = 38
+type = "u32"
+endianness = "little"
+source = "spec"
+anchor = "`child_count` (`u32le`) at `+38`"
+
+[[record]]
+name = "mds_rep_allocation_header"
+parsed_by = "crates/cadmpeg-codec-catia/src/container/body_metadata.rs"
+kind = "byte"
+section = "3.6"
+anchor = "an allocation-end header begins with `04 FD FF` within ten bytes of `rstart` and occupies 32 bytes"
+size = 32
+note = "`3DRep` (`0x95`) and auxiliary (`0x64`/`0x78`) allocation-end header starting at `04 FD FF`."
+
+[[record.field]]
+name = "marker"
+offset = 0
+type = "bytes[3]"
+source = "spec"
+anchor = "`marker` at `+0`: `04 FD FF` (3 bytes)"
+value = [0x04, 0xfd, 0xff]
+
+[[record.field]]
+name = "has_sphere"
+offset = 3
+type = "u32"
+endianness = "big"
+source = "spec"
+anchor = "`has_sphere` (`u32be`) at `+3`: `0` or `1`"
+
+[[record.gap]]
+offset = 7
+size = 21
+note = "`reserved` (`bytes[21]`) at `+7`. Open item CN-03 tracks its fields."
+
+[[record.field]]
+name = "cgm_allocation_end"
+offset = 28
+type = "u32"
+endianness = "little"
+source = "spec"
+anchor = "`cgm_allocation_end` (`u32le`) at `+28`: matching `CATSeeBodyCont` allocation end in `CGMGeom`"
+
+[[record]]
+name = "entity_record_7c05_header"
+parsed_by = "crates/cadmpeg-codec-catia/src/entity_table.rs"
+kind = "byte"
+section = "7.3"
+anchor = "A nested `7C05` record is `7C 05 <total_len:u32le>"
+size = 6
+note = "Header of a `7C05` entity-table record; `lead` follows at `+6`."
+
+[[record.field]]
+name = "marker"
+offset = 0
+type = "bytes[2]"
+source = "spec"
+anchor = "7C 05 <total_len:u32le>"
+value = [0x7c, 0x05]
+
+[[record.field]]
+name = "total_len"
+offset = 2
+type = "u32"
+endianness = "little"
+source = "spec"
+anchor = "7C 05 <total_len:u32le>"
+
+[[record]]
+name = "entity_definition_7c06_header"
+parsed_by = "crates/cadmpeg-codec-catia/src/entity_table.rs"
+kind = "byte"
+section = "7.3"
+anchor = "definition := 7C 06 <definition_len:u32le>"
+size = 6
+note = "Header of a nested `7C06` entity definition frame."
+
+[[record.field]]
+name = "marker"
+offset = 0
+type = "bytes[2]"
+source = "spec"
+anchor = "definition := 7C 06 <definition_len:u32le>"
+value = [0x7c, 0x06]
+
+[[record.field]]
+name = "definition_len"
+offset = 2
+type = "u32"
+endianness = "little"
+source = "spec"
+anchor = "definition := 7C 06 <definition_len:u32le>"
+
+[[record]]
+name = "entity_value_7c07_header"
+parsed_by = "crates/cadmpeg-codec-catia/src/entity_table.rs"
+kind = "byte"
+section = "7.3"
+anchor = "value := 7C 07 <value_len:u32le>"
+size = 6
+note = "Header of a nested `7C07` entity value frame."
+
+[[record.field]]
+name = "marker"
+offset = 0
+type = "bytes[2]"
+source = "spec"
+anchor = "value := 7C 07 <value_len:u32le>"
+value = [0x7c, 0x07]
+
+[[record.field]]
+name = "value_len"
+offset = 2
+type = "u32"
+endianness = "little"
+source = "spec"
+anchor = "value := 7C 07 <value_len:u32le>"
+
+[[record]]
+name = "b2_unbounded_bitmask_plane_header"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/standard_carriers.rs"
+kind = "byte"
+section = "6.5"
+anchor = "unbounded three-byte header `08 <mask:u8> <frame:u8>` with `frame` in `0x18..=0x1f`"
+size = 3
+note = "Three-byte header of an unbounded `b2 03 27` bitmask plane payload."
+
+[[record.field]]
+name = "layout"
+offset = 0
+type = "u8"
+source = "spec"
+anchor = "unbounded three-byte header `08 <mask:u8> <frame:u8>`"
+value = 8
+
+[[record.field]]
+name = "mask"
+offset = 1
+type = "u8"
+source = "spec"
+anchor = "unbounded three-byte header `08 <mask:u8> <frame:u8>`"
+
+[[record.field]]
+name = "frame"
+offset = 2
+type = "u8"
+source = "spec"
+anchor = "unbounded three-byte header `08 <mask:u8> <frame:u8>`"
+
+[[record]]
+name = "b2_uncompressed_unbounded_plane"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/standard_carriers.rs"
+kind = "byte"
+section = "6.5"
+anchor = "Uncompressed `b2 03 27` axis-mask planes store `origin:f64le[3]` at `+0`, `mask:u8` at `+24`"
+size = 73
+note = "Full 73-byte unbounded `b2 03 27` axis-mask plane payload with `zero_mask == 0`."
+
+[[record.field]]
+name = "origin"
+offset = 0
+type = "f64[3]"
+source = "spec"
+anchor = "Uncompressed `b2 03 27` axis-mask planes store `origin:f64le[3]` at `+0`"
+
+[[record.field]]
+name = "mask"
+offset = 24
+type = "u8"
+source = "spec"
+anchor = "`mask:u8` at `+24`"
+value = 192
+
+[[record.field]]
+name = "axis_u"
+offset = 25
+type = "f64[3]"
+source = "spec"
+anchor = "when `zero_mask == 0`, the unbounded form is 73 bytes"
+
+[[record.field]]
+name = "axis_v"
+offset = 49
+type = "f64[3]"
+source = "spec"
+anchor = "when `zero_mask == 0`, the unbounded form is 73 bytes"
+
+[[record]]
+name = "b2_uncompressed_bounded_plane"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/standard_carriers.rs"
+kind = "byte"
+section = "6.5"
+anchor = "when `zero_mask == 0`, the unbounded form is 73 bytes and the bounded form is 105 bytes"
+size = 105
+note = "Full 105-byte bounded `b2 03 27` axis-mask plane payload with `zero_mask == 0`."
+
+[[record.field]]
+name = "origin"
+offset = 0
+type = "f64[3]"
+source = "spec"
+anchor = "Uncompressed `b2 03 27` axis-mask planes store `origin:f64le[3]` at `+0`"
+
+[[record.field]]
+name = "mask"
+offset = 24
+type = "u8"
+source = "spec"
+anchor = "`mask:u8` at `+24`"
+value = 64
+
+[[record.field]]
+name = "axis_u"
+offset = 25
+type = "f64[3]"
+source = "spec"
+anchor = "and the bounded form is 105 bytes"
+
+[[record.field]]
+name = "axis_v"
+offset = 49
+type = "f64[3]"
+source = "spec"
+anchor = "and the bounded form is 105 bytes"
+
+[[record.field]]
+name = "bounds"
+offset = 73
+type = "f64[4]"
+source = "spec"
+anchor = "followed by four `f64le` bounds when bounded"
+
+[[record]]
+name = "b2_18_uv_line"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/weighted_edges.rs"
+kind = "byte"
+section = "6.3"
+anchor = "A `b2 03 18` UV line pcurve with a one-byte `support_ref` and marker `00 00` has a fixed 51-byte payload"
+size = 51
+note = "Fixed 51-byte `b2 03 18` UV line pcurve payload with a one-byte compact support reference."
+
+[[record.field]]
+name = "support_ref"
+offset = 0
+type = "u8"
+source = "spec"
+anchor = "<support_ref:u8> <marker:00 00>"
+
+[[record.field]]
+name = "marker"
+offset = 1
+type = "bytes[2]"
+source = "spec"
+anchor = "<support_ref:u8> <marker:00 00>"
+value = [0, 0]
+
+[[record.field]]
+name = "origin_uv"
+offset = 3
+type = "f64[2]"
+source = "spec"
+anchor = "<u0:f64le> <v0:f64le>"
+
+[[record.field]]
+name = "direction_uv"
+offset = 19
+type = "f64[2]"
+source = "spec"
+anchor = "<du:f64le> <dv:f64le>"
+
+[[record.field]]
+name = "range"
+offset = 35
+type = "f64[2]"
+source = "spec"
+anchor = "<t0:f64le> <t1:f64le>"
+
+[[record]]
+name = "u32_jet_pcurve_range_tail"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/standard_carriers.rs"
+kind = "byte"
+section = "6.3"
+anchor = "An optional 18-byte `fe ff` range tail appends `<t0:f64le> <t1:f64le> fe ff`"
+size = 18
+note = "Trailing 18-byte parameter-interval tail of a `u32le`-headed class-`0x20` UV jet pcurve."
+
+[[record.field]]
+name = "range"
+offset = 0
+type = "f64[2]"
+source = "spec"
+anchor = "<t0:f64le> <t1:f64le> fe ff"
+
+[[record.field]]
+name = "terminal"
+offset = 16
+type = "bytes[2]"
+source = "spec"
+anchor = "<t0:f64le> <t1:f64le> fe ff"
+value = [254, 255]
+
+[[record]]
+name = "a5_u32_nurbs_tail"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/standard_carriers.rs"
+kind = "byte"
+section = "6.3"
+anchor = "A 152-byte `A_34` tail stores `<u_lo,u_hi,v_lo,v_hi:u16le[4]>` at `+0`"
+size = 152
+note = "Minimum 152-byte trailing block of an uncompressed `u32le`-headed `A_34` NURBS surface."
+
+[[record.field]]
+name = "patch_limits"
+offset = 0
+type = "u16[4]"
+source = "spec"
+anchor = "`<u_lo,u_hi,v_lo,v_hi:u16le[4]>` at `+0`"
+
+[[record.field]]
+name = "domain_and_chart"
+offset = 8
+type = "f64[8]"
+source = "spec"
+anchor = "`<u_min,u_max,v_min,v_max,1.0,0.0,1.0,0.0:f64le[8]>` at `+8`"
+
+[[record.field]]
+name = "reserved"
+offset = 72
+type = "bytes[76]"
+source = "spec"
+anchor = "76 reserved bytes at `+72`"
+
+[[record.field]]
+name = "terminal"
+offset = 148
+type = "bytes[4]"
+source = "spec"
+anchor = "`fe ff fe ff` at `+148`"
+value = [254, 255, 254, 255]
+
+[[record]]
+name = "b2_axis_mask_cylinder_header"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/standard_carriers.rs"
+kind = "byte"
+section = "5.11"
+anchor = "The consolidated `b2 03 28` axis-mask cylinder uses the same `origin:f64le[3]`"
+size = 25
+note = "Fixed 25-byte prefix of a consolidated `b2 03 28` axis-mask cylinder before variable radial components."
+
+[[record.field]]
+name = "origin"
+offset = 0
+type = "f64[3]"
+source = "spec"
+anchor = "`origin:f64le[3]`"
+
+[[record.field]]
+name = "zero_mask"
+offset = 24
+type = "u8"
+source = "spec"
+anchor = "`zero-mask:u8` at `+24`"
+
+[[record]]
+name = "b2_axis_mask_cylinder_full"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/standard_carriers.rs"
+kind = "byte"
+section = "5.11"
+anchor = "either `07` (114 bytes when `zero-mask == 0`)"
+size = 114
+note = "Full 114-byte consolidated `b2 03 28` axis-mask cylinder with `zero-mask == 0` and terminal `07`."
+
+[[record.field]]
+name = "origin"
+offset = 0
+type = "f64[3]"
+source = "spec"
+anchor = "`origin:f64le[3]`"
+
+[[record.field]]
+name = "zero_mask"
+offset = 24
+type = "u8"
+source = "spec"
+anchor = "`zero-mask:u8` at `+24`"
+value = 0
+
+[[record.field]]
+name = "radial_directions"
+offset = 25
+type = "f64[6]"
+source = "spec"
+anchor = "non-zero radial components"
+
+[[record.field]]
+name = "radius"
+offset = 73
+type = "f64"
+source = "spec"
+anchor = "`radius`, `u_range`, `v_range`"
+
+[[record.field]]
+name = "u_range"
+offset = 81
+type = "f64[2]"
+source = "spec"
+anchor = "`radius`, `u_range`, `v_range`"
+
+[[record.field]]
+name = "v_range"
+offset = 97
+type = "f64[2]"
+source = "spec"
+anchor = "`radius`, `u_range`, `v_range`"
+
+[[record.field]]
+name = "terminal"
+offset = 113
+type = "u8"
+source = "spec"
+anchor = "either `07` (114 bytes when `zero-mask == 0`)"
+value = 7
+
+[[record]]
+name = "b2_axis_mask_cylinder_partial"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/standard_carriers.rs"
+kind = "byte"
+section = "5.11"
+anchor = "`03 <range_origin:f64le>` (122 bytes when `zero-mask == 0`)"
+size = 122
+note = "Full 122-byte consolidated `b2 03 28` axis-mask cylinder with `zero-mask == 0` and `03 <range_origin>` tail."
+
+[[record.field]]
+name = "origin"
+offset = 0
+type = "f64[3]"
+source = "spec"
+anchor = "`origin:f64le[3]`"
+
+[[record.field]]
+name = "zero_mask"
+offset = 24
+type = "u8"
+source = "spec"
+anchor = "`zero-mask:u8` at `+24`"
+value = 0
+
+[[record.field]]
+name = "radial_directions"
+offset = 25
+type = "f64[6]"
+source = "spec"
+anchor = "non-zero radial components"
+
+[[record.field]]
+name = "radius"
+offset = 73
+type = "f64"
+source = "spec"
+anchor = "`radius`, `u_range`, `v_range`"
+
+[[record.field]]
+name = "u_range"
+offset = 81
+type = "f64[2]"
+source = "spec"
+anchor = "`radius`, `u_range`, `v_range`"
+
+[[record.field]]
+name = "v_range"
+offset = 97
+type = "f64[2]"
+source = "spec"
+anchor = "`radius`, `u_range`, `v_range`"
+
+[[record.field]]
+name = "terminal"
+offset = 113
+type = "u8"
+source = "spec"
+anchor = "`03 <range_origin:f64le>` (122 bytes when `zero-mask == 0`)"
+value = 3
+
+[[record.field]]
+name = "range_origin"
+offset = 114
+type = "f64"
+source = "spec"
+anchor = "`03 <range_origin:f64le>` (122 bytes when `zero-mask == 0`)"
+
+[[not_applicable]]
+area = "`u32le`-headed class-`0x20`/`0x21`/`0x16`/`0x32` carriers, bitmask planes, and `b2 03 2c`/`30` wrappers (§6.2–§6.5)"
+reason = "Each record begins with variable-width `allocation_reference` tokens, variable-length knot/pole lanes, or omitted-coordinate bitmasks that shift every subsequent offset."
+section = "6.3"
+anchor = "Class-`0x21` (`A_21` and `B_21`) `u32le`-headed 2D B-spline pcurves store"

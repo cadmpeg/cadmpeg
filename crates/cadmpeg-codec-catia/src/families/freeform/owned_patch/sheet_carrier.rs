@@ -5,7 +5,6 @@ use std::borrow::Cow;
 
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::eval::{self, admission::EvaluationAdmission};
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
 use cadmpeg_ir::geometry::nurbs::{KnotVector, NurbsSurface};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -13,6 +12,7 @@ use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::IncreasingParameterInterval;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
 
 use crate::families::a5a8::records::A5FreeformCurve;
@@ -52,6 +52,7 @@ pub(super) enum Carrier<'a> {
     Plane(SpatialPlane),
     Tensor(&'a NurbsSurface),
     CachedTensor(&'a NurbsSurface),
+    OwnedTensor(Box<NurbsSurface>),
     Extrusion(Box<NurbsSurface>),
     OffsetTensor(&'a NurbsSurface, [[f64; 2]; 2], f64),
     Ruled(Ruled),
@@ -154,7 +155,7 @@ impl Carrier<'_> {
             Self::OffsetTensor(_, bounds, _) => Some(*bounds),
             Self::Ruled(ruled) => Some(ruled.bounds),
             Self::Tensor(surface) | Self::CachedTensor(surface) => tensor_bounds(surface),
-            Self::Extrusion(surface) => tensor_bounds(surface),
+            Self::OwnedTensor(surface) | Self::Extrusion(surface) => tensor_bounds(surface),
         }
     }
 
@@ -188,6 +189,7 @@ impl Carrier<'_> {
             Self::Plane(_)
             | Self::Tensor(_)
             | Self::CachedTensor(..)
+            | Self::OwnedTensor(_)
             | Self::OffsetTensor(..)
             | Self::Extrusion(_)
             | Self::Ruled(_) => [1.0, 1.0],
@@ -212,7 +214,10 @@ impl Carrier<'_> {
     }
 
     pub(super) fn roster_sense_inferred(&self) -> bool {
-        !matches!(self, Self::RollingBall(..) | Self::OwnedRollingBall { .. })
+        matches!(
+            self,
+            Self::OffsetTensor(..) | Self::Ruled(_) | Self::Extrusion(_)
+        )
     }
 
     pub(super) fn reversed(&self) -> bool {
@@ -252,9 +257,11 @@ impl Carrier<'_> {
             Self::OffsetTensor(surface, _, distance) => {
                 surface_fit::offset_point(surface, *distance, u, v)
             }
-            Self::Extrusion(surface) => eval::decode::nurbs_surface_point(admission, surface, u, v)
-                .ok()
-                .map(FinitePoint3::get),
+            Self::OwnedTensor(surface) | Self::Extrusion(surface) => {
+                eval::decode::nurbs_surface_point(admission, surface, u, v)
+                    .ok()
+                    .map(FinitePoint3::get)
+            }
             Self::CachedTensor(surface) | Self::Tensor(surface) => {
                 eval::decode::nurbs_surface_point(admission, surface, u, v)
                     .ok()
@@ -358,7 +365,9 @@ impl Carrier<'_> {
                 surface_fit::offset(surface, *distance, limits)?,
             )),
             Self::Ruled(ruled) => Some(SolvedSurfaceGeometry::Nurbs(ruled.fit(limits)?)),
-            Self::Extrusion(surface) => Some(SolvedSurfaceGeometry::Nurbs((**surface).clone())),
+            Self::OwnedTensor(surface) | Self::Extrusion(surface) => {
+                Some(SolvedSurfaceGeometry::Nurbs((**surface).clone()))
+            }
         }
     }
 }
@@ -434,6 +443,14 @@ impl SpatialPlane {
         if let Some(plane) = Self::read(bytes) {
             return Some(plane);
         }
+        if let Some((surface, bounds)) =
+            super::super::standard_carriers::decode_bitmask_plane_with_bounds(bytes)
+        {
+            return Some(Self { surface, bounds });
+        }
+        if let Some(plane) = Self::read_uncompressed(bytes) {
+            return Some(plane);
+        }
         let carrier = b2_plane_carriers_from_records(data, std::slice::from_ref(record)).pop()?;
         let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(surface)) =
             b2_plane_geometry(&carrier)?
@@ -443,6 +460,46 @@ impl SpatialPlane {
         Some(Self {
             surface,
             bounds: None,
+        })
+    }
+
+    /// Decode an uncompressed `0x27` plane payload: 24-byte origin, 1-byte
+    /// zero-component mask + bounds flag (`0x40` bounded / `0xc0` unbounded),
+    /// explicit axis components, and optional 32-byte UV chart bounds.
+    pub(super) fn read_uncompressed(bytes: &[u8]) -> Option<Self> {
+        let mut view = View::over_retained(bytes);
+        let origin =
+            FinitePoint3::new(Point3::new(view.f64_le()?, view.f64_le()?, view.f64_le()?))?;
+        let mask = view.u8()?;
+        let bounds_flag = mask >> 6;
+        if !matches!(bounds_flag, 1 | 3) {
+            return None;
+        }
+        let mut direction = |offset: u32| {
+            let mut component = |i: u32| {
+                if mask & (1u8 << (offset + i)) != 0 {
+                    Some(0.0)
+                } else {
+                    view.f64_le()
+                }
+            };
+            UnitVector3::new(Vector3::new(component(0)?, component(1)?, component(2)?))
+        };
+        let u = direction(0)?;
+        let v = direction(3)?;
+        let bounds = if bounds_flag == 1 {
+            let mut interval =
+                || IncreasingParameterInterval::new([view.f64_le()?, view.f64_le()?]);
+            Some([interval()?.endpoints(), interval()?.endpoints()])
+        } else {
+            None
+        };
+        if !view.is_empty() {
+            return None;
+        }
+        Some(Self {
+            surface: PlaneSurface::new(origin, OrthonormalFrame3::completing(u, v)?),
+            bounds,
         })
     }
 
@@ -601,11 +658,17 @@ impl SpatialCylinder {
         let mut interval = || IncreasingParameterInterval::new([view.f64_le()?, view.f64_le()?]);
         let u = interval()?.endpoints();
         let v = interval()?.endpoints();
-        let angle_scale = match (view.u8()?, view.f64_le()?) {
-            (3, shift) if near(shift, cylinder_range_origin(radius.get(), u)) => {
-                radius.get().recip()
+        let angle_scale = match view.u8()? {
+            3 => {
+                let shift = view.f64_le()?;
+                near(shift, cylinder_range_origin(radius.get(), u))
+                    .then_some(radius.get().recip())?
             }
-            (6, factor) if factor.is_finite() && factor > 0.0 => factor / radius.get(),
+            6 => {
+                let factor = view.f64_le()?;
+                (factor.is_finite() && factor > 0.0).then_some(factor / radius.get())?
+            }
+            7 if view.is_empty() => radius.get().recip(),
             _ => return None,
         };
         if !view.is_empty()
@@ -634,7 +697,33 @@ pub(super) fn analytic_bridge(bytes: &[u8]) -> Option<(AllocationReference, u8, 
     for _ in 0..4 {
         allocation_reference(bytes, &mut at)?;
     }
-    let mut view = View::over_retained(bytes.get(at..)?);
+    let tail = bytes.get(at..)?;
+    if tail.len() == 28 {
+        let mut view = View::over_retained(tail);
+        let class = match view.u16_le()? {
+            1 => 0x28,
+            2 => 0x2b,
+            3 => 0x2a,
+            _ => return None,
+        };
+        if view.u16_le()? != 1 {
+            return None;
+        }
+        let radius = PositiveLength::new(view.f64_le()?)?;
+        let s1 = view.i16_le()?;
+        let s2 = view.i16_le()?;
+        if !matches!(s1, -1 | 1)
+            || !matches!(s2, -1 | 1)
+            || view.take(8)? != [0; 8]
+            || !matches!(view.u16_le()?, 0 | 1)
+            || view.u16_le()? != 1
+            || !view.is_empty()
+        {
+            return None;
+        }
+        return Some((carrier, class, radius.get()));
+    }
+    let mut view = View::over_retained(tail);
     let class = match view.u8()? {
         0x05 => 0x28,
         0x09 => 0x2b,
@@ -658,6 +747,126 @@ pub(super) fn analytic_bridge(bytes: &[u8]) -> Option<(AllocationReference, u8, 
         return None;
     }
     Some((carrier, class, radius.get()))
+}
+
+/// Decode an uncompressed V5R21 `A 0x34` tensor-product NURBS surface.
+pub(super) fn uncompressed_nurbs_surface(bytes: &[u8]) -> Option<NurbsSurface> {
+    use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurfaceAxis, WeightedPole3};
+    use cadmpeg_ir::scalar::NonZeroReal;
+
+    let mut view = View::over_retained(bytes);
+    let read_axis = |view: &mut View<'_>| -> Option<(u32, Vec<f64>, usize)> {
+        let degree = view.u32_le()?;
+        let count = usize::try_from(view.u32_le()?).ok()?;
+        if degree == 0 || degree > 15 || count < 2 {
+            return None;
+        }
+        match view.u8()? {
+            0x04 => {}
+            0x00 => {
+                let _extrap = view.u32_le()?;
+            }
+            _ => return None,
+        }
+        let distinct = (0..count)
+            .map(|_| view.f64_le())
+            .collect::<Option<Vec<_>>>()?;
+        if !cadmpeg_ir::geometry::nurbs::knots_strictly_increasing(&distinct) {
+            return None;
+        }
+        let multiplicities: Vec<u32> = match view.u8()? {
+            0x01 => {
+                let interior = if degree > 3 { degree - 2 } else { 1 };
+                (0..count)
+                    .map(|i| {
+                        if i == 0 || i + 1 == count {
+                            degree + 1
+                        } else {
+                            interior
+                        }
+                    })
+                    .collect()
+            }
+            0x00 => {
+                let mults = (0..count)
+                    .map(|_| view.u32_le())
+                    .collect::<Option<Vec<_>>>()?;
+                if *mults.first()? != degree + 1
+                    || *mults.last()? != degree + 1
+                    || mults[1..count - 1].iter().any(|&m| m == 0 || m > degree)
+                {
+                    return None;
+                }
+                mults
+            }
+            _ => return None,
+        };
+        let knot_sum: usize = multiplicities
+            .iter()
+            .try_fold(0usize, |acc, &m| acc.checked_add(usize::try_from(m).ok()?))?;
+        let poles = knot_sum.checked_sub(usize::try_from(degree + 1).ok()?)?;
+        let knots: Vec<f64> = distinct
+            .into_iter()
+            .zip(multiplicities)
+            .flat_map(|(t, m)| (0..m).map(move |_| t))
+            .collect();
+        Some((degree, knots, poles))
+    };
+
+    let (u_degree, u_knots, u_count) = read_axis(&mut view)?;
+    let (v_degree, v_knots, v_count) = read_axis(&mut view)?;
+    let rational = match view.u16_le()? {
+        0 => false,
+        1 => true,
+        _ => return None,
+    };
+    let mut rows = Vec::with_capacity(u_count);
+    for _ in 0..u_count {
+        let mut row = Vec::with_capacity(v_count);
+        for _ in 0..v_count {
+            let x = view.f64_le()?;
+            let y = view.f64_le()?;
+            let z = view.f64_le()?;
+            if !x.is_finite() || !y.is_finite() || !z.is_finite() {
+                return None;
+            }
+            row.push(Point3::new(x, y, z));
+        }
+        rows.push(row);
+    }
+    let grid = if rational {
+        let mut weighted_rows = Vec::with_capacity(u_count);
+        for row in rows {
+            let mut wrow = Vec::with_capacity(v_count);
+            for point in row {
+                let w = view.f64_le()?;
+                if !w.is_finite() || w <= 0.0 {
+                    return None;
+                }
+                wrow.push(WeightedPole3 {
+                    point,
+                    weight: NonZeroReal::new(w)?,
+                });
+            }
+            weighted_rows.push(wrow);
+        }
+        NurbsPoleGrid::Rational {
+            rows: weighted_rows,
+        }
+    } else {
+        NurbsPoleGrid::Polynomial { rows }
+    };
+    let tail = view.take(view.remaining())?;
+    if !matches!(tail.len(), 152 | 156) || !tail.ends_with(&[0xfe, 0xff, 0xfe, 0xff]) {
+        return None;
+    }
+    NurbsSurface::new(
+        NurbsSurfaceAxis::new(u_degree, u_knots, false),
+        NurbsSurfaceAxis::new(v_degree, v_knots, false),
+        grid,
+        false,
+    )
+    .ok()
 }
 
 #[cfg(test)]
@@ -838,6 +1047,84 @@ mod tests {
                 bytes.extend(value.to_le_bytes());
             }
             assert!(SpatialPlane::read(&bytes).is_none(), "prefix {prefix:02x?}");
+        }
+    }
+
+    #[test]
+    fn uncompressed_plane_and_cylinder_tail7_and_bridge_and_nurbs_decode() {
+        // Uncompressed bounded plane: origin=(1,2,3), mask=0x40 (bounded), U=(1,0,0), V=(0,1,0), bounds.
+        let mut plane_bytes = Vec::new();
+        for f in [1.0_f64, 2.0, 3.0] {
+            plane_bytes.extend(f.to_le_bytes());
+        }
+        plane_bytes.push(0x40);
+        for f in [1.0_f64, 0.0, 0.0, 0.0, 1.0, 0.0, -5.0, 5.0, -2.0, 4.0] {
+            plane_bytes.extend(f.to_le_bytes());
+        }
+        let plane = SpatialPlane::read_uncompressed(&plane_bytes).expect("uncompressed plane");
+        assert_eq!(plane.bounds, Some([[-5.0, 5.0], [-2.0, 4.0]]));
+        assert_eq!(
+            Carrier::Plane(plane).evaluate([2.0, 3.0]),
+            Some(Point3::new(3.0, 5.0, 3.0))
+        );
+
+        // Cylinder with tail tag 7 (no shift scalar).
+        let mut cyl = Vec::new();
+        for f in [0.0_f64, 0.0, 0.0] {
+            cyl.extend(f.to_le_bytes());
+        }
+        cyl.push(0x33);
+        for f in [1.0_f64, 1.0, 2.0, 0.0, 2.0, -1.0, 1.0] {
+            cyl.extend(f.to_le_bytes());
+        }
+        cyl.push(7);
+        let cylinder = SpatialCylinder::read(&cyl).expect("tail-7 cylinder");
+        assert!(cylinder.matches_radius(2.0));
+
+        // 28-byte uncompressed analytic bridge (cylinder, torus, sphere).
+        for (kind, expected_class) in [(1_u16, 0x28_u8), (2, 0x2b), (3, 0x2a)] {
+            let mut bridge = vec![0x85, 0x05, 0x05, 0x05, 0x05, 0x05];
+            bridge.extend(kind.to_le_bytes());
+            bridge.extend(1_u16.to_le_bytes());
+            bridge.extend(4.5_f64.to_le_bytes());
+            bridge.extend(1_i16.to_le_bytes());
+            bridge.extend((-1_i16).to_le_bytes());
+            bridge.extend([0_u8; 8]);
+            bridge.extend(1_u16.to_le_bytes());
+            bridge.extend(1_u16.to_le_bytes());
+            let (_, class, radius) = analytic_bridge(&bridge).expect("uncompressed bridge");
+            assert_eq!(class, expected_class);
+            assert!((radius - 4.5).abs() < 1e-12);
+        }
+
+        // Uncompressed A 0x34 bilinear NURBS surface (polynomial and rational).
+        for rational in [false, true] {
+            let mut nurbs = Vec::new();
+            for _ in 0..2 {
+                nurbs.extend(1_u32.to_le_bytes());
+                nurbs.extend(2_u32.to_le_bytes());
+                nurbs.push(0x04);
+                nurbs.extend(0.0_f64.to_le_bytes());
+                nurbs.extend(1.0_f64.to_le_bytes());
+                nurbs.push(0x01);
+            }
+            nurbs.extend(u16::from(rational).to_le_bytes());
+            for (x, y) in [(0.0_f64, 0.0_f64), (0.0, 2.0), (3.0, 0.0), (3.0, 2.0)] {
+                nurbs.extend(x.to_le_bytes());
+                nurbs.extend(y.to_le_bytes());
+                nurbs.extend(0.0_f64.to_le_bytes());
+            }
+            if rational {
+                for w in [1.0_f64, 1.0, 1.0, 1.0] {
+                    nurbs.extend(w.to_le_bytes());
+                }
+            }
+            nurbs.extend([0_u8; 148]);
+            nurbs.extend([0xfe, 0xff, 0xfe, 0xff]);
+            let surface = uncompressed_nurbs_surface(&nurbs).expect("uncompressed nurbs");
+            let carrier = Carrier::OwnedTensor(Box::new(surface));
+            let mid = carrier.evaluate([0.5, 0.5]).expect("midpoint");
+            assert!(mid.distance(Point3::new(1.5, 1.0, 0.0)) < 1e-12);
         }
     }
 }

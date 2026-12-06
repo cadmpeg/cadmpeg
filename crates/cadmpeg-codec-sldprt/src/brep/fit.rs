@@ -272,6 +272,10 @@ mod tests {
     use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::math::Point3;
 
+    const EPS_SAME_POINT_E12: f64 = 1.0e-12;
+    const EPS_SAME_POINT_E9: f64 = 1.0e-9;
+    const EPS_FIT: f64 = 1.0e-9;
+
     type Sample = Result<Option<Point3>, CodecError>;
 
     fn fit(
@@ -329,12 +333,12 @@ mod tests {
             .iter()
             .all(|knot| multiplicity(&knots, *knot) == 2));
         let poles = nurbs.control_points();
-        assert!(poles[0].get().distance(helix(range[0]).unwrap()) < 1e-12);
+        assert!(poles[0].get().distance(helix(range[0]).unwrap()) < EPS_SAME_POINT_E12);
         assert!(
             poles[poles.len() - 1]
                 .get()
                 .distance(helix(range[1]).unwrap())
-                < 1e-12
+                < EPS_SAME_POINT_E12
         );
         let fitted = solved(nurbs);
         let departure = worst(&fitted, helix, range);
@@ -369,7 +373,7 @@ mod tests {
             [0.0, 0.0, 0.0, 0.0, 0.5, 0.5, 2.0, 2.0, 2.0, 2.0]
         );
         let fitted = solved(nurbs);
-        assert!(worst(&fitted, cubic, [0.0, 2.0]) < 1e-9);
+        assert!(worst(&fitted, cubic, [0.0, 2.0]) < EPS_FIT);
     }
 
     /// A span the caller does not call resolved is halved though its samples
@@ -411,7 +415,10 @@ mod tests {
             (2.0 * before.y + after.y) / 3.0,
             (2.0 * before.z + after.z) / 3.0,
         );
-        assert!(on_line.distance(joint) < 1e-9, "{on_line:?} {joint:?}");
+        assert!(
+            on_line.distance(joint) < EPS_SAME_POINT_E9,
+            "{on_line:?} {joint:?}"
+        );
     }
 
     /// A point that does not evaluate, or is not finite, refuses the fit.
