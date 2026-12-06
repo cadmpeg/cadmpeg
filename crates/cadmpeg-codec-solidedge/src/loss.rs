@@ -28,6 +28,7 @@ pub(crate) enum SolidEdgeLossCode {
     FeaturePatternUnread,
     FeaturePatternSenseUnread,
     AssemblyOccurrenceUnread,
+    AssemblyOccurrenceOrderAssumed,
     AssemblyReferenceUnread,
     AssemblyVisibilityUnread,
     AssemblyRelationUnread,
@@ -102,6 +103,10 @@ impl SolidEdgeLossCode {
             Self::FeaturePatternSenseUnread => {
                 ("feature.pattern-sense-unread", LossTaxonomy::RecordNotTyped)
             }
+            Self::AssemblyOccurrenceOrderAssumed => (
+                "assembly.occurrence-order-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::AssemblyOccurrenceUnread => {
                 ("assembly.occurrence-unread", LossTaxonomy::DecodeDiagnostic)
             }

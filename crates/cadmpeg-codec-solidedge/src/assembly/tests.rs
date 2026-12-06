@@ -10,8 +10,8 @@ use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use super::link_path;
 use crate::layout::file_moniker;
 use crate::test_support::{
-    assembly_document, assembly_document_with_structure, link_stream, mirror_document,
-    structure_stream, MirrorSpec, OccurrenceSpec, SiteSpec,
+    assembly_document, assembly_document_unprefixed, assembly_document_with_structure, link_stream,
+    mirror_document, structure_stream, MirrorSpec, OccurrenceSpec, SiteSpec,
 };
 use crate::SolidEdgeCodec;
 
@@ -243,14 +243,20 @@ fn truncated_occurrence_is_not_transferred() {
 }
 
 #[test]
-fn listed_object_that_is_absent_is_not_transferred() {
+fn unresolved_collection_uses_reference_objects() {
     let result = decode(assembly_document(
-        &[20, 99],
-        &[OccurrenceSpec::at_identity(20, SITE)],
+        &[22, 99],
+        &[
+            OccurrenceSpec::at_identity(20, SITE),
+            OccurrenceSpec::at_identity(22, SITE),
+        ],
         &[site()],
     ));
-    assert_eq!(occurrences(&result).len(), 1);
-    assert_eq!(count(&result, "assembly.occurrence-unread"), 1);
+    assert_eq!(occurrences(&result).len(), 2);
+    assert_eq!(occurrences(&result)[0].id, super::occurrence_id(20));
+    assert_eq!(occurrences(&result)[1].id, super::occurrence_id(22));
+    assert_eq!(count(&result, "assembly.occurrence-order-assumed"), 1);
+    assert_eq!(count(&result, "assembly.occurrence-unread"), 0);
 }
 
 #[test]
@@ -426,15 +432,25 @@ fn sites_without_declared_occurrences_charge_a_warning() {
 }
 
 #[test]
-fn each_unresolved_occurrence_charges_its_native_identifier() {
+fn unresolved_collection_without_reference_objects_charges_the_assumption() {
     let result = decode(assembly_document(&[99, 100], &[], &[site()]));
     assert!(occurrences(&result).is_empty());
-    assert_eq!(count(&result, "assembly.occurrence-unread"), 2);
-    for id in ["0x63", "0x64"] {
-        assert!(result.report().losses.iter().any(|loss| {
-            loss.code.local_code() == "assembly.occurrence-unread"
-                && loss.message.contains(id)
-                && loss.message.contains("the object is not in the cluster")
-        }));
-    }
+    assert_eq!(count(&result, "assembly.occurrence-unread"), 0);
+    assert_eq!(count(&result, "assembly.occurrence-order-assumed"), 1);
+}
+
+#[test]
+fn unprefixed_reference_and_site_classes_read_occurrences() {
+    let result = decode(assembly_document_unprefixed(
+        &[20],
+        &[OccurrenceSpec::at_identity(20, SITE)],
+        &[site()],
+    ));
+    let [occurrence] = occurrences(&result) else {
+        panic!("one occurrence")
+    };
+    assert_eq!(path(&result, occurrence), Some(ABSOLUTE));
+    assert!(near(place(occurrence, [1.0, 2.0, 3.0]), [1.0, 2.0, 3.0]));
+    assert_eq!(count(&result, "assembly.occurrence-unread"), 0);
+    assert_eq!(count(&result, "assembly.occurrence-order-assumed"), 0);
 }

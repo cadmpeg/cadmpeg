@@ -486,6 +486,35 @@ fn assembly_document_full(
     structure: Option<Vec<u8>>,
     extra: Vec<Object>,
 ) -> Vec<u8> {
+    assembly_document_with_classes(
+        listed,
+        occurrences,
+        sites,
+        structure,
+        extra,
+        &ASSEMBLY_CLASSES,
+    )
+}
+
+pub(crate) fn assembly_document_unprefixed(
+    listed: &[u32],
+    occurrences: &[OccurrenceSpec],
+    sites: &[SiteSpec<'_>],
+) -> Vec<u8> {
+    let mut classes = ASSEMBLY_CLASSES;
+    classes[1] = "JAsmReference";
+    classes[2] = "JSite";
+    assembly_document_with_classes(listed, occurrences, sites, None, Vec::new(), &classes)
+}
+
+fn assembly_document_with_classes(
+    listed: &[u32],
+    occurrences: &[OccurrenceSpec],
+    sites: &[SiteSpec<'_>],
+    structure: Option<Vec<u8>>,
+    extra: Vec<Object>,
+    classes: &[&str],
+) -> Vec<u8> {
     let mut collection = vec![0_u8; 12];
     put_words(&mut collection, 16, &[u32::try_from(listed.len()).unwrap()]);
     collection.resize(12 + listed.len().div_ceil(8), 0);
@@ -527,10 +556,7 @@ fn assembly_document_full(
     let mut files = vec![
         ("PSMcluster0".to_owned(), cluster),
         ("PSMspacemap/0x00000000".to_owned(), map),
-        (
-            "PSMtypetable".to_owned(),
-            type_table(&ASSEMBLY_CLASSES, &[]),
-        ),
+        ("PSMtypetable".to_owned(), type_table(classes, &[])),
     ];
     files.extend(streams);
     if let Some(structure) = structure {

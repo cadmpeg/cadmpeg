@@ -600,16 +600,21 @@ and three `f64` at offset 37, the unit plane normal. The point is in metres.
 The cluster-0 object of class `References Collection Object` lists the
 occurrences of an assembly document. The `u32` at object offset 16 is the
 occurrence count `n`. `ceil(n / 8)` bytes follow it, then `n` `u32`
-identifiers of `CLSID_JAsmReference` objects, one per occurrence.
+identifiers of `CLSID_JAsmReference` or `JAsmReference` objects, one per occurrence.
+If the count exceeds the available identifiers or any identifier does not
+resolve to a reference-class object, the occurrence list consists of every
+reference-class object in object-table order. The decoder charges
+`assembly.occurrence-order-assumed` for this reading. Per-identifier losses
+apply when the collection supplies the occurrence list.
 
 ### 9.2 Occurrence object
 
-A `CLSID_JAsmReference` object stores:
+A `CLSID_JAsmReference` or `JAsmReference` object stores:
 
 | Offset | Field |
 | ---: | --- |
 | 16 | `u32` state word: `2` for a grounded occurrence, `4` for an occurrence that is not grounded |
-| 113 | `u32` identifier of the `CLSID_JSite` object of the referenced document |
+| 113 | `u32` identifier of the `CLSID_JSite` or `JSite` object of the referenced document |
 | 125 | nine `f64`: the rotation `R`, row-major |
 | 197 | three `f64`: the translation `t`, in metres |
 | 221 | `f64` `1` |

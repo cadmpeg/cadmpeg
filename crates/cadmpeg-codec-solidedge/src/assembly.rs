@@ -2,8 +2,8 @@
 //! Assembly occurrences (`docs/formats/solidedge.md` §9): the placements of
 //! the documents an assembly references.
 //!
-//! Each `CLSID_JAsmReference` object listed by the `References Collection
-//! Object` becomes one occurrence of the external definition of its
+//! Each reference-class object selected by the `References Collection
+//! Object` or the object-table fallback becomes one occurrence of the external definition of its
 //! `CLSID_JSite` object. The definition's path is the drive-absolute path of
 //! the first file moniker of the site's link stream; CADIR states one path per
 //! document, and the relative moniker is the path a reader resolves against the
@@ -48,9 +48,9 @@ mod relations;
 /// The class of the object that lists the occurrences.
 const COLLECTION_CLASS: &str = "References Collection Object";
 /// The class of an occurrence.
-const REFERENCE_CLASS: &str = "CLSID_JAsmReference";
+const REFERENCE_CLASSES: [&str; 2] = ["CLSID_JAsmReference", "JAsmReference"];
 /// The class of a referenced document's site.
-const SITE_CLASS: &str = "CLSID_JSite";
+const SITE_CLASSES: [&str; 2] = ["CLSID_JSite", "JSite"];
 /// Offset of the first file moniker in a site's link stream, after its 12-byte
 /// header (§9.3).
 const FIRST_MONIKER_AT: usize = 12;
@@ -197,7 +197,7 @@ fn read_occurrence(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<
         .object(id)
         .ok_or_else(|| "the object is not in the cluster".to_owned())?;
     match types.class_name(object.form, object.flags) {
-        Some(REFERENCE_CLASS) => {}
+        Some(name) if REFERENCE_CLASSES.contains(&name) => {}
         Some(other) => return Err(format!("the object is of class {other}")),
         None => return Err("the object has no class".into()),
     }
@@ -214,8 +214,11 @@ fn read_occurrence(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<
     let site_object = cluster
         .object(site)
         .ok_or_else(|| format!("the site object {site:#x} is not in the cluster"))?;
-    if types.class_name(site_object.form, site_object.flags) != Some(SITE_CLASS) {
-        return Err(format!("the object {site:#x} is not a {SITE_CLASS}"));
+    if !types
+        .class_name(site_object.form, site_object.flags)
+        .is_some_and(|name| SITE_CLASSES.contains(&name))
+    {
+        return Err(format!("the object {site:#x} is not a site"));
     }
     let grounded = match View::u32_le_at(bytes, assembly_reference::STATE) {
         Some(STATE_GROUNDED) => Some(true),
@@ -369,7 +372,11 @@ pub(crate) fn project<'a>(
     };
     let sites = cluster
         .objects()
-        .filter(|object| types.class_name(object.form, object.flags) == Some(SITE_CLASS))
+        .filter(|object| {
+            types
+                .class_name(object.form, object.flags)
+                .is_some_and(|name| SITE_CLASSES.contains(&name))
+        })
         .count();
     let listing = listing(&cluster, &types);
     if sites > 0 && listing.as_ref().is_none_or(|listing| listing.declared == 0) {
@@ -381,20 +388,37 @@ pub(crate) fn project<'a>(
     let Some(listing) = listing else {
         return Ok(());
     };
-    if listing.ids.len() < listing.declared {
-        losses.push(SolidEdgeLossCode::AssemblyOccurrenceUnread.note(format!(
-            "the references collection states {} occurrence(s) and holds the identifiers of {}; \
-             the others are not transferred",
-            listing.declared,
-            listing.ids.len()
-        )));
-    }
+    let use_collection = listing.ids.len() == listing.declared
+        && listing.ids.iter().all(|id| {
+            cluster.object(*id).is_some_and(|object| {
+                types
+                    .class_name(object.form, object.flags)
+                    .is_some_and(|name| REFERENCE_CLASSES.contains(&name))
+            })
+        });
+    let ids = if use_collection {
+        listing.ids
+    } else {
+        losses.push(SolidEdgeLossCode::AssemblyOccurrenceOrderAssumed.note(
+            "the collection identifiers do not all resolve to reference objects; all reference \
+             objects are read as occurrences in object-table order",
+        ));
+        cluster
+            .objects()
+            .filter(|object| {
+                types
+                    .class_name(object.form, object.flags)
+                    .is_some_and(|name| REFERENCE_CLASSES.contains(&name))
+            })
+            .map(|object| object.id)
+            .collect()
+    };
     let mut definitions: BTreeMap<u32, ProductDefinitionId> = BTreeMap::new();
     let mut placed = BTreeSet::new();
     let mut new_definitions = Vec::new();
     let mut occurrences = Vec::new();
     let mut placements = relations::Placements::new();
-    for id in listing.ids {
+    for id in ids {
         if !placed.insert(id) {
             losses.push(SolidEdgeLossCode::AssemblyOccurrenceUnread.note(format!(
                 "occurrence object {id:#x} is listed twice; the second entry is not transferred"
