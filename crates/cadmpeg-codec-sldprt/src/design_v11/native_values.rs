@@ -51,6 +51,23 @@ pub(super) fn project(
         let Some(Some(record)) = record else {
             continue;
         };
+        if record.input_class.as_deref() == Some("moNetBlend_c") {
+            losses.push(SldprtLossCode::FeatureNetBlendInputsUnresolved.note(format!(
+                "feature {}: net blend reference cells and controls remain native; contact, direction and synchronization inputs are unresolved.", feature.id
+            )));
+        } else if record.input_class.is_none()
+            && record.xml_tag.eq_ignore_ascii_case("Feature")
+            && record.parameters.is_empty()
+            && record.properties.is_empty()
+            && record.content.is_empty()
+            && record.text.is_none()
+            && classify(record).is_none()
+        {
+            losses.push(SldprtLossCode::FeatureClasslessRoleUnresolved.note(format!(
+                "feature {}: the classless native record has no resolved tree role.",
+                feature.id
+            )));
+        }
         for name in record.parameters.keys() {
             let option = entries
                 .owned(&feature.id, name.as_str())
