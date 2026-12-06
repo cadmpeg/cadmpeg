@@ -265,16 +265,46 @@ struct Merged<T> {
     runs: Vec<Run>,
 }
 
-/// The rows of one arena of a graph: the rows of the last graph of each
-/// unit that `clean` keeps, with the rows of each decoded unit, in the order
-/// of their runs.
+fn order_error() -> CodecError {
+    malformed("an ASM unit's rows do not follow the order of its decode")
+}
+
+/// The rows of one arena of the last graph, `rows`, that the units `clean`
+/// keep, with the position of each in the last graph and their runs.
+fn prune<T>(mut rows: Vec<T>, runs: &[Run], clean: &[bool]) -> Result<Merged<T>, CodecError> {
+    if runs.iter().map(|run| run.len).sum::<usize>() != rows.len() {
+        return Err(order_error());
+    }
+    let too_long = || malformed("an ASM graph holds more rows than its origins count");
+    let mut keep = Vec::with_capacity(rows.len());
+    let mut origins = Vec::new();
+    let mut kept = Vec::new();
+    for run in runs {
+        let clean = clean.get(run.unit).copied().unwrap_or(false);
+        if clean {
+            let start = u32::try_from(keep.len()).map_err(|_| too_long())?;
+            let end = u32::try_from(keep.len() + run.len).map_err(|_| too_long())?;
+            origins.extend(start..end);
+            kept.push(*run);
+        }
+        keep.resize(keep.len() + run.len, clean);
+    }
+    let mut keep = keep.into_iter();
+    rows.retain(|_| keep.next().unwrap_or(false));
+    Ok(Merged {
+        rows,
+        origins,
+        runs: kept,
+    })
+}
+
+/// The rows of one arena of a graph: the rows `last` of the units that
+/// keep their rows, with the rows of each decoded unit, in the order of
+/// their runs.
 fn merge<T>(
-    last: Vec<T>,
-    last_runs: &[Run],
-    clean: &[bool],
+    last: Merged<T>,
     decoded: Vec<(usize, Vec<T>, Vec<Run>)>,
 ) -> Result<Merged<T>, CodecError> {
-    let order_error = || malformed("an ASM unit's rows do not follow the order of its decode");
     let mut pending = Vec::new();
     let mut sources = Vec::with_capacity(decoded.len());
     for (source, (unit, rows, runs)) in decoded.into_iter().enumerate() {
@@ -287,18 +317,29 @@ fn merge<T>(
         sources.push(rows.into_iter());
     }
     pending.sort_unstable_by_key(|(key, ..)| *key);
+    let Merged {
+        rows: last_rows,
+        origins: last_origins,
+        runs: last_runs,
+    } = last;
     if pending.windows(2).any(|pair| pair[0].0 == pair[1].0)
-        || last_runs.iter().map(|run| run.len).sum::<usize>() != last.len()
+        || last_runs.iter().map(|run| run.len).sum::<usize>() != last_rows.len()
+        || last_origins.len() != last_rows.len()
     {
         return Err(order_error());
     }
-    let capacity = last.len() + sources.iter().map(ExactSizeIterator::len).sum::<usize>();
+    if pending.is_empty() {
+        return Ok(Merged {
+            rows: last_rows,
+            origins: last_origins,
+            runs: last_runs,
+        });
+    }
+    let capacity = last_rows.len() + sources.iter().map(ExactSizeIterator::len).sum::<usize>();
     let mut rows = Vec::with_capacity(capacity);
     let mut origins = Vec::with_capacity(capacity);
     let mut runs = Vec::new();
-    let mut last = last.into_iter();
-    let mut position = 0_u32;
-    let too_long = || malformed("an ASM graph holds more rows than its origins count");
+    let mut last_rows = last_rows.into_iter().zip(last_origins);
     let mut pending = pending.into_iter().peekable();
     let mut emit = |rows: &mut Vec<T>,
                     origins: &mut Vec<u32>,
@@ -316,21 +357,14 @@ fn merge<T>(
         while let Some(next) = pending.next_if(|next| next.0 < run.key) {
             emit(&mut rows, &mut origins, &mut runs, next)?;
         }
-        let kept = clean.get(run.unit).copied().unwrap_or(false);
-        if kept && pending.peek().is_some_and(|next| next.0 == run.key) {
+        if pending.peek().is_some_and(|next| next.0 == run.key) {
             return Err(order_error());
         }
-        for _ in 0..run.len {
-            let row = last.next().ok_or_else(order_error)?;
-            if kept {
-                rows.push(row);
-                origins.push(position);
-            }
-            position = position.checked_add(1).ok_or_else(too_long)?;
+        for (row, origin) in last_rows.by_ref().take(run.len) {
+            rows.push(row);
+            origins.push(origin);
         }
-        if kept {
-            runs.push(*run);
-        }
+        runs.push(run);
     }
     for next in pending {
         emit(&mut rows, &mut origins, &mut runs, next)?;
@@ -515,6 +549,22 @@ impl StreamUnits {
                 return Err(malformed("an ASM unit's operations do not fit the decode"));
             }
         }
+        // The rows of the other units of the last table are dropped before
+        // their units decode again.
+        let mut kept_origins = Origins::default();
+        let mut kept_runs: [Vec<Run>; ARENAS] = Default::default();
+        let mut arena = 0;
+        macro_rules! prune_arenas {
+            ($($name:ident),*) => {$(
+                let pruned = prune(std::mem::take(&mut last.$name), &self.runs[arena], &clean)?;
+                last.$name = pruned.rows;
+                kept_origins.$name = pruned.origins;
+                kept_runs[arena] = pruned.runs;
+                arena += 1;
+            )*};
+        }
+        asm_arenas!(prune_arenas);
+        debug_assert_eq!(arena, ARENAS);
         // Each other unit decodes alone, under a label that no unit of the
         // last table holds.
         let mut next_label = self.units.len();
@@ -570,7 +620,7 @@ impl StreamUnits {
         let mut graph = AsmBrep::default();
         let mut origins = Origins::default();
         let mut runs: [Vec<Run>; ARENAS] = Default::default();
-        let mut arena = 0;
+        arena = 0;
         macro_rules! merge_arenas {
             ($($name:ident),*) => {$(
                 let parts = decoded
@@ -584,9 +634,11 @@ impl StreamUnits {
                     })
                     .collect::<Vec<_>>();
                 let merged = merge(
-                    std::mem::take(&mut last.$name),
-                    &self.runs[arena],
-                    &clean,
+                    Merged {
+                        rows: std::mem::take(&mut last.$name),
+                        origins: std::mem::take(&mut kept_origins.$name),
+                        runs: std::mem::take(&mut kept_runs[arena]),
+                    },
                     parts,
                 )?;
                 graph.$name = merged.rows;

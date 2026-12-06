@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The order of the rows of a graph decoded by unit.
 
-use super::{key, merge, Pass, Run, NEW, NONE};
+use super::{key, merge, prune, Merged, Pass, Run, NEW, NONE};
 
 fn run(pass: Pass, index: usize, unit: usize, len: usize) -> Run {
     Run {
@@ -33,7 +33,9 @@ fn decoded_rows_take_the_place_of_their_pass_and_record_among_the_kept_rows() {
             run(Pass::FaceRows, 2, NONE, 1),
         ],
     )];
-    let merged = merge(last, &last_runs, &[true, false], decoded).expect("ordered rows");
+    let kept = prune(last, &last_runs, &[true, false]).expect("ordered rows");
+    assert_eq!(kept.rows, ["e1", "e5", "f1"]);
+    let merged = merge(kept, decoded).expect("ordered rows");
     assert_eq!(merged.rows, ["e1", "e2'", "e3'", "e5", "f1", "f2'"]);
     assert_eq!(merged.origins, [0, NEW, NEW, 2, 3, NEW]);
     assert_eq!(
@@ -48,11 +50,17 @@ fn rows_of_two_units_under_one_pass_and_record_are_refused() {
         (0, vec![1], vec![run(Pass::Shells, 4, NONE, 1)]),
         (1, vec![2], vec![run(Pass::Shells, 4, NONE, 1)]),
     ];
-    assert!(merge(Vec::<i32>::new(), &[], &[], decoded).is_err());
+    let last = Merged {
+        rows: Vec::<i32>::new(),
+        origins: Vec::new(),
+        runs: Vec::new(),
+    };
+    assert!(merge(last, decoded).is_err());
 }
 
 #[test]
 fn a_kept_unit_and_a_decoded_unit_under_one_pass_and_record_are_refused() {
     let decoded = vec![(1, vec![2], vec![run(Pass::Shells, 4, NONE, 1)])];
-    assert!(merge(vec![1], &[run(Pass::Shells, 4, 0, 1)], &[true], decoded).is_err());
+    let kept = prune(vec![1], &[run(Pass::Shells, 4, 0, 1)], &[true]).expect("ordered rows");
+    assert!(merge(kept, decoded).is_err());
 }
