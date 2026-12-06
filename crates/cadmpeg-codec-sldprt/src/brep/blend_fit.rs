@@ -932,6 +932,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         };
         let mut previous: Option<(f64, f64)> = None;
         let step = TRACK_DIFFERENCE_STEP;
+        let mut rounded = None;
         for _ in 0..MAX_NEAREST_STEPS {
             let at = curve(s)?;
             let (ahead, behind) = ((s + step).min(upper), (s - step).max(lower));
@@ -953,6 +954,12 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
             let offset = point.vector_from(at);
             let projected = derivative.dot(offset) / speed;
             let outward = (s >= upper && projected > 0.0) || (s <= lower && projected < 0.0);
+            let rounding = super::evaluation::rounding_scale(after)
+                + super::evaluation::rounding_scale(before);
+            let uncertainty = rounding * offset.norm() / (width * speed.sqrt());
+            if (projected * speed.sqrt()).abs() <= uncertainty {
+                rounded = Some((s, at, derivative));
+            }
             if outward || (projected * speed.sqrt()).abs() <= NEAREST_STEP_TOLERANCE_MM {
                 *self.last_parameter.borrow_mut() = Some(s);
                 return Some((s, at, derivative));
@@ -988,7 +995,10 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
             previous = Some((s, projected));
             s = (s + delta).clamp(lower, upper);
         }
-        None
+        if let Some((s, _, _)) = rounded {
+            *self.last_parameter.borrow_mut() = Some(s);
+        }
+        rounded
     }
 
     /// The point of the blend's pipe surface nearest `point` and the unit
@@ -1926,6 +1936,44 @@ mod tests {
         *ball.last_parameter.borrow_mut() = Some(39.9);
         ball.nearest_spine_parameter(Point3::new(2.0, 0.0, 0.0))
             .unwrap()
+    }
+
+    #[test]
+    fn nearest_on_a_translated_circle_allows_difference_rounding() {
+        let floor = plane(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        );
+        let spine = polyline(
+            &[0.0, 2.0],
+            &[Point3::new(70.0, 50.0, 0.0), Point3::new(30.0, 70.0, 0.0)],
+        );
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let solved_spines = super::SolvedSpines::default();
+        let geometry = super::BlendGeometry::with_sides(
+            &ctx,
+            &spine,
+            [vec![Side::Surface(&floor)], vec![Side::Surface(&floor)]],
+            1.0,
+            &solved_spines,
+        );
+        for angle in [0.123_456_789_f64, 0.734_567_891, 1.345_678_912] {
+            let point = Point3::new(50.0 + 23.0 * angle.cos(), 50.0 + 23.0 * angle.sin(), 0.0);
+            let (_, foot, _) = geometry
+                .nearest_on(point, |s| {
+                    Some(Point3::new(
+                        50.0 + 20.0 * s.cos(),
+                        50.0 + 20.0 * s.sin(),
+                        0.0,
+                    ))
+                })
+                .unwrap();
+            let expected = Point3::new(50.0 + 20.0 * angle.cos(), 50.0 + 20.0 * angle.sin(), 0.0);
+            assert!(foot.distance(expected) < 1.0e-6);
+        }
     }
 
     #[test]
