@@ -10,6 +10,8 @@ use crate::resolved_features::LEGACY_SKETCH_MARKER;
 use crate::resolved_features::SKETCH_MARKER;
 use cadmpeg_ir::math::Point2;
 
+const EPS_ARC_CENTER: f64 = 1.0e-8;
+
 #[test]
 fn indexed_arcs_use_one_equidistant_center_marker() {
     let mut payload = vec![0; 104 + LEGACY_EXTENDED_SKETCH_MARKER.len()];
@@ -173,7 +175,7 @@ fn indexed_arcs_use_one_equidistant_center_marker() {
             start,
             end,
             &[Point2::new(0.0, 0.0), Point2::new(4.0, 3.0)],
-            1.0e-8
+            EPS_ARC_CENTER
         ),
         Some(Point2::new(0.0, 0.0))
     );
@@ -182,7 +184,7 @@ fn indexed_arcs_use_one_equidistant_center_marker() {
             start,
             end,
             &[Point2::new(0.0, 0.0), Point2::new(0.5, 0.5)],
-            1.0e-8
+            EPS_ARC_CENTER
         ),
         None
     );

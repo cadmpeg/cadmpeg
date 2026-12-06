@@ -2299,6 +2299,7 @@ pub(crate) const LINEAR_RESOLUTION_MM: f64 = 1.0e-5;
 /// parameter, or when the two parameters are equal.
 fn vertex_parameter_reversal(
     ctx: &DecodeContext<'_>,
+    solves: Option<&ReplaySolves>,
     carrier: &CurveCarrier,
     endpoints: Option<[cadmpeg_ir::math::Point3; 2]>,
 ) -> Result<Option<bool>, cadmpeg_core::CodecError> {
@@ -2312,8 +2313,8 @@ fn vertex_parameter_reversal(
     }
     Ok(
         match (
-            nurbs_parameter_at_point(ctx, curve, start)?,
-            nurbs_parameter_at_point(ctx, curve, end)?,
+            ReplaySolves::curve_parameter(solves, ctx, curve, start)?,
+            ReplaySolves::curve_parameter(solves, ctx, curve, end)?,
         ) {
             (InverseResolution::Unique(first), InverseResolution::Unique(second))
                 if first != second =>
@@ -3665,6 +3666,8 @@ fn decode_graph_inner(
     stream: &cadmpeg_ir::StreamName,
     solves: Option<&ReplaySolves>,
 ) -> Result<Brep, cadmpeg_core::CodecError> {
+    let local_solves = ReplaySolves::default();
+    let solves = solves.or(Some(&local_solves));
     carriers.refine_intersections(ctx, solves)?;
     let lane_refusals = std::mem::take(&mut carriers.lane_refusals);
     let carriers: &CarrierIndex = carriers;
@@ -4156,6 +4159,7 @@ fn decode_graph_inner(
                         .map(|carrier| {
                             vertex_parameter_reversal(
                                 ctx,
+                                solves,
                                 carrier,
                                 edge_endpoint_positions.get(&e).copied(),
                             )
@@ -5393,7 +5397,7 @@ fn decode_graph_inner(
     synthesize_sphere_seams(ctx, &mut out, &mut annotations)?;
     phase_full_turn_edge_ranges(&mut out, &mut annotations)?;
     derive_planar_pcurves(ctx, &mut out, &mut annotations)?;
-    derive_cylindrical_pcurves(ctx, &mut out, &mut annotations)?;
+    derive_cylindrical_pcurves(ctx, solves, &mut out, &mut annotations)?;
     derive_revolved_circle_pcurves(ctx, &mut out, &mut annotations)?;
     derive_spherical_pcurves(ctx, &mut out, &mut annotations)?;
     derive_nurbs_isoparametric_pcurves(ctx, solves, &mut out, &mut annotations)?;
@@ -5960,6 +5964,7 @@ fn derive_planar_pcurves(
 
 fn derive_cylindrical_pcurves(
     ctx: &DecodeContext<'_>,
+    solves: Option<&ReplaySolves>,
     out: &mut Brep,
     annotations: &mut AnnotationBuilder,
 ) -> Result<(), cadmpeg_core::CodecError> {
@@ -6231,8 +6236,8 @@ fn derive_cylindrical_pcurves(
                         continue;
                     };
                     match (
-                        nurbs_parameter_at_point(ctx, nurbs, start)?,
-                        nurbs_parameter_at_point(ctx, nurbs, end)?,
+                        ReplaySolves::curve_parameter(solves, ctx, nurbs, start)?,
+                        ReplaySolves::curve_parameter(solves, ctx, nurbs, end)?,
                     ) {
                         (InverseResolution::Unique(start), InverseResolution::Unique(end)) => {
                             Some([start.min(end), start.max(end)])
@@ -6335,7 +6340,8 @@ fn derive_cylindrical_pcurves(
     Ok(())
 }
 
-enum InverseResolution<T> {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum InverseResolution<T> {
     NoMatch,
     Unique(T),
     Ambiguous,
@@ -6567,7 +6573,7 @@ fn unique_inverse_parameter(
     }
 }
 
-fn nurbs_parameter_at_point(
+pub(super) fn nurbs_parameter_at_point(
     ctx: &DecodeContext<'_>,
     nurbs: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
     target: cadmpeg_ir::math::Point3,
@@ -7360,7 +7366,7 @@ fn derive_nurbs_isoparametric_pcurves(
         let (geometry, parameter_range, fit_tolerance, cache) = match curve {
             CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)) => {
                 let Some(parameter_range) =
-                    nurbs_edge_parameter_range(ctx, edge, curve, endpoints)?
+                    nurbs_edge_parameter_range(ctx, solves, edge, curve, endpoints)?
                 else {
                     continue;
                 };
@@ -8946,6 +8952,7 @@ fn nurbs_degree_one_cache_pcurve(
 
 fn nurbs_edge_parameter_range(
     ctx: &DecodeContext<'_>,
+    solves: Option<&ReplaySolves>,
     edge: &Edge,
     curve: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
     endpoints: Option<[cadmpeg_ir::math::Point3; 2]>,
@@ -8961,8 +8968,8 @@ fn nurbs_edge_parameter_range(
             return Ok(None);
         };
         match (
-            nurbs_parameter_at_point(ctx, curve, start)?,
-            nurbs_parameter_at_point(ctx, curve, end)?,
+            ReplaySolves::curve_parameter(solves, ctx, curve, start)?,
+            ReplaySolves::curve_parameter(solves, ctx, curve, end)?,
         ) {
             (InverseResolution::Unique(start), InverseResolution::Unique(end)) => [start, end],
             _ => return Ok(None),
@@ -9948,6 +9955,11 @@ fn emit_curve(
 
 #[cfg(test)]
 mod tests {
+
+    const EPS_PARAMETER_E12: f64 = 1.0e-12;
+    const EPS_PARAMETER_E10: f64 = 1.0e-10;
+    const EPS_PARAMETER_E8: f64 = 1.0e-8;
+
     #[test]
     fn incomplete_brep_marker_decodes_empty() {
         let arena = cadmpeg_core::decode::DecodeArena::new();
@@ -10246,12 +10258,15 @@ mod tests {
         .expect("the arc's ends are its vertices");
         let tau = std::f64::consts::TAU;
         assert!(!reversed);
-        assert!((range[0] - (tau - 1.471_127_674_303_733_8)).abs() < 1e-12);
-        assert!((range[1] - tau).abs() < 1e-12);
+        assert!((range[0] - (tau - 1.471_127_674_303_733_8)).abs() < EPS_PARAMETER_E12);
+        assert!((range[1] - tau).abs() < EPS_PARAMETER_E12);
 
         assert_eq!(super::periodic_phase([0.5, 1.0]), [0.5, 1.0]);
         let [start, end] = super::periodic_phase([7.0, 8.0]);
-        assert!((start - (7.0 - tau)).abs() < 1e-12 && (end - (8.0 - tau)).abs() < 1e-12);
+        assert!(
+            (start - (7.0 - tau)).abs() < EPS_PARAMETER_E12
+                && (end - (8.0 - tau)).abs() < EPS_PARAMETER_E12
+        );
         // A start a hair below zero lands on zero, never on `τ`.
         assert_eq!(super::periodic_phase([-1e-17, 1.0])[0], 0.0);
     }
@@ -10520,8 +10535,8 @@ mod tests {
                 .iter()
                 .zip([(3.0, 1.0), (3.2, 2.0), (3.4, 3.0)])
         {
-            assert!((point.u - expected.0).abs() < 1.0e-12);
-            assert!((point.v - expected.1).abs() < 1.0e-12);
+            assert!((point.u - expected.0).abs() < EPS_PARAMETER_E12);
+            assert!((point.v - expected.1).abs() < EPS_PARAMETER_E12);
         }
         assert_eq!(source, super::IntersectionPcurveSource::AnalyticInverse);
 
@@ -10588,8 +10603,8 @@ mod tests {
             panic!("expected solved UV NURBS");
         };
         for (point, expected) in nurbs.control_points().iter().zip(expected) {
-            assert!((point.u - expected.0).abs() < 1.0e-12);
-            assert!((point.v - expected.1).abs() < 1.0e-12);
+            assert!((point.u - expected.0).abs() < EPS_PARAMETER_E12);
+            assert!((point.v - expected.1).abs() < EPS_PARAMETER_E12);
         }
     }
 
@@ -10648,8 +10663,8 @@ mod tests {
             panic!("expected solved UV NURBS");
         };
         for (point, expected) in nurbs.control_points().iter().zip(expected) {
-            assert!((point.u - expected.0).abs() < 1.0e-10);
-            assert!((point.v - expected.1).abs() < 1.0e-10);
+            assert!((point.u - expected.0).abs() < EPS_PARAMETER_E10);
+            assert!((point.v - expected.1).abs() < EPS_PARAMETER_E10);
         }
         assert_eq!(source, super::IntersectionPcurveSource::NurbsInverse);
     }
@@ -11298,10 +11313,10 @@ mod tests {
         };
         let origin = line_pcurve.origin().as_raw();
         let direction = line_pcurve.direction().as_raw();
-        assert!(origin.u.abs() < 1.0e-12);
-        assert!((origin.v - 0.5).abs() < 1.0e-12);
-        assert!((direction.u - 2.0 / 3.0).abs() < 1.0e-12);
-        assert!(direction.v.abs() < 1.0e-12);
+        assert!(origin.u.abs() < EPS_PARAMETER_E12);
+        assert!((origin.v - 0.5).abs() < EPS_PARAMETER_E12);
+        assert!((direction.u - 2.0 / 3.0).abs() < EPS_PARAMETER_E12);
+        assert!(direction.v.abs() < EPS_PARAMETER_E12);
     }
 
     #[test]
@@ -11352,10 +11367,10 @@ mod tests {
         };
         let origin = line_pcurve.origin().as_raw();
         let direction = line_pcurve.direction().as_raw();
-        assert!(origin.u.abs() < 1.0e-12);
-        assert!((origin.v - 0.15).abs() < 1.0e-12);
-        assert!((direction.u - 1.0).abs() < 1.0e-12);
-        assert!(direction.v.abs() < 1.0e-12);
+        assert!(origin.u.abs() < EPS_PARAMETER_E12);
+        assert!((origin.v - 0.15).abs() < EPS_PARAMETER_E12);
+        assert!((direction.u - 1.0).abs() < EPS_PARAMETER_E12);
+        assert!(direction.v.abs() < EPS_PARAMETER_E12);
     }
 
     #[test]
@@ -11401,10 +11416,10 @@ mod tests {
         };
         let origin = line_pcurve.origin().as_raw();
         let direction = line_pcurve.direction().as_raw();
-        assert!((origin.u - 0.5).abs() < 1e-12);
-        assert!(origin.v.abs() < 1e-12);
-        assert!(direction.u.abs() < 1e-12);
-        assert!((direction.v - 1.0).abs() < 1e-12);
+        assert!((origin.u - 0.5).abs() < EPS_PARAMETER_E12);
+        assert!(origin.v.abs() < EPS_PARAMETER_E12);
+        assert!(direction.u.abs() < EPS_PARAMETER_E12);
+        assert!((direction.v - 1.0).abs() < EPS_PARAMETER_E12);
         let clamped = super::clamp_nurbs_curve_to_domain(&curve, [0.0, 1.0])
             .expect("the clamped lanes are a curve")
             .expect("clamped segment");
@@ -11676,10 +11691,10 @@ mod tests {
         };
         let origin = line_pcurve.origin().as_raw();
         let direction = line_pcurve.direction().as_raw();
-        assert!((origin.u - 0.5).abs() < 1.0e-8);
-        assert!(origin.v.abs() < 1.0e-12);
-        assert!(direction.u.abs() < 1.0e-12);
-        assert!((direction.v - 1.0).abs() < 1.0e-12);
+        assert!((origin.u - 0.5).abs() < EPS_PARAMETER_E8);
+        assert!(origin.v.abs() < EPS_PARAMETER_E12);
+        assert!(direction.u.abs() < EPS_PARAMETER_E12);
+        assert!((direction.v - 1.0).abs() < EPS_PARAMETER_E12);
     }
 
     #[test]
@@ -11867,7 +11882,7 @@ mod tests {
             ..Default::default()
         };
         let mut annotations = AnnotationBuilder::new();
-        super::derive_cylindrical_pcurves(&ctx, &mut brep, &mut annotations)
+        super::derive_cylindrical_pcurves(&ctx, None, &mut brep, &mut annotations)
             .expect("cylindrical pcurve derivation");
 
         assert!(brep.pcurves.is_empty());

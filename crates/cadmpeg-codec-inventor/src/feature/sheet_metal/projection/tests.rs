@@ -755,6 +755,7 @@ fn stored_edge(item: u32) -> historical::SelectedEdge {
         owner: 7,
         owners: 1,
         generators: 1,
+        secondary: 0,
         item,
         geometry: crate::feature::edge_selection::geometry::EdgeGeometry {
             start: point(0.0),

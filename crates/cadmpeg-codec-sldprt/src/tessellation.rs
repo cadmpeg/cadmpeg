@@ -1390,6 +1390,7 @@ fn assign_unique_surface_owners_within(
         }
     }
 
+    let solves = crate::brep::replay_solves::ReplaySolves::default();
     let mut assigned = Vec::new();
     let mut capped = 0usize;
     for mesh in &mut ir.model.tessellations {
@@ -1438,7 +1439,13 @@ fn assign_unique_surface_owners_within(
                     fits = false;
                     break;
                 }
-                let Some(residual) = surface_residual(ctx, surface, local, tolerance)? else {
+                let measure = || surface_residual(ctx, surface, local, tolerance);
+                let residual = if contains_nurbs_surface(surface) {
+                    solves.surface_residual(ctx, surface, local, tolerance, measure)?
+                } else {
+                    measure()?
+                };
+                let Some(residual) = residual else {
                     fits = false;
                     break;
                 };

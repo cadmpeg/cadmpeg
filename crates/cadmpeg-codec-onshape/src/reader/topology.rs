@@ -78,6 +78,7 @@ pub(in crate::reader) struct EdgeSample {
 pub(in crate::reader) struct InputState {
     pub(in crate::reader) bodies: Vec<String>,
     pub(in crate::reader) samples: Vec<EdgeSample>,
+    pub(in crate::reader) edges: BTreeSet<String>,
 }
 
 pub(crate) struct State {
@@ -735,6 +736,7 @@ fn load(
         input: InputState {
             bodies: bodies.into_iter().collect(),
             samples,
+            edges: edges.keys().cloned().collect(),
         },
         faces,
         live_faces,
@@ -1003,6 +1005,10 @@ impl State {
             input: InputState {
                 bodies: Vec::new(),
                 samples: Vec::new(),
+                edges: edges
+                    .iter()
+                    .filter_map(|edge| edge.get("id")?.as_str().map(str::to_owned))
+                    .collect(),
             },
             faces: BTreeMap::new(),
             live_faces: BTreeSet::new(),
