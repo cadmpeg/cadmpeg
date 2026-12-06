@@ -151,6 +151,8 @@ fn typed_result_bodies_report_the_result_run_flag() {
 
 #[test]
 fn typed_result_bodies_require_matching_repeats_and_metadata() {
+    use crate::layout::base_feature_legacy_zero_body as zero_body;
+
     let scope = scope();
     let mut repeat = frame(0);
     repeat[24 + 55 * 4 + 11 + 1] = 9;
@@ -171,7 +173,6 @@ fn typed_result_bodies_require_matching_repeats_and_metadata() {
     assert!(exact_base_feature_construction(&frame(0), &other_metadata)
         .unwrap()
         .is_none());
-    use crate::layout::base_feature_legacy_zero_body as zero_body;
 
     let mut short_tail = scope.clone();
     short_tail
