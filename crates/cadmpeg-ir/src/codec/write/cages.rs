@@ -13,6 +13,7 @@ use std::collections::BTreeSet;
 
 use crate::document::{CadIr, Topology};
 use crate::ids::{BodyId, RegionId, ShellId};
+use crate::products::RepresentationContent;
 use crate::topology::ShellMember;
 
 /// The shells whose members are subdivision cages only and that no face
@@ -111,7 +112,7 @@ pub fn remove_cage_bodies(ir: &mut CadIr) -> Vec<BodyId> {
 }
 
 /// Removes each reference to a body of `removed` from a product definition,
-/// its instances' bodies, a design configuration, and a
+/// its instances' bodies and representations, a design configuration, and a
 /// design scope's current states and unproduced bodies.
 pub(super) fn forget_bodies(ir: &mut CadIr, removed: &BTreeSet<&BodyId>) {
     let kept = |body: &BodyId| !removed.contains(body);
@@ -120,10 +121,10 @@ pub(super) fn forget_bodies(ir: &mut CadIr, removed: &BTreeSet<&BodyId>) {
         for instance in &mut definition.instance_bodies {
             instance.bodies.retain(kept);
         }
-    }
-    for configuration in &mut ir.model.configurations {
-        if let Some(members) = &mut configuration.bodies {
-            members.retain(kept);
+        for representation in definition.representations.iter_mut().flatten() {
+            if let Some(RepresentationContent::Listed(listed)) = &mut representation.content {
+                listed.bodies.retain(kept);
+            }
         }
     }
     for scope in &mut ir.design.scopes {

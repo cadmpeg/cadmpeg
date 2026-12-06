@@ -98,7 +98,7 @@ fn fixed_ascii_verified_versions_decode_under_their_versioned_profiles() {
             "{version_name}: {:#?}",
             result.report().losses
         );
-        assert!(cadmpeg_ir::validate_neutral(result.ir(), Vec::new())
+        assert!(cadmpeg_ir::validate_neutral(result.ir())
             .expect("validate the neutral model")
             .is_ok());
     }
@@ -132,7 +132,7 @@ fn declared_versions_outside_the_verified_set_decode_with_a_dialect_loss() {
         let strict = IgesCodec
             .decode(
                 &mut Cursor::new(bytes),
-                &strict_options(cadmpeg_core::decode::DecodeDepth::Full),
+                &strict_options(cadmpeg_core::decode::DecodeDepth::Design),
             )
             .unwrap();
         assert_eq!(dialect_losses(strict.report()), 1);
@@ -202,7 +202,7 @@ fn a_verified_v4_version_with_no_maximum_line_width_names_the_line_weight_loss()
     let strict = IgesCodec
         .decode(
             &mut Cursor::new(bytes),
-            &strict_options(cadmpeg_core::decode::DecodeDepth::Full),
+            &strict_options(cadmpeg_core::decode::DecodeDepth::Design),
         )
         .unwrap();
     assert_eq!(dialect_losses(strict.report()), 0);
@@ -250,7 +250,7 @@ fn a_version_flag_below_one_is_refused_when_pinned_and_one_above_eleven_is_not()
     let strict = IgesCodec
         .decode(
             &mut Cursor::new(point_file_with_version_flag("12")),
-            &strict_options(cadmpeg_core::decode::DecodeDepth::Full),
+            &strict_options(cadmpeg_core::decode::DecodeDepth::Design),
         )
         .unwrap();
     assert_eq!(dialect_losses(strict.report()), 1);

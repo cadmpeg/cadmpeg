@@ -26,8 +26,9 @@ use crate::classification::{
 };
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::{
-    FeatureInputBodySelection, FeatureInputComponentPathEntry, FeatureInputEdgeSelection,
-    FeatureInputLane, FeatureInputOperandKind, FeatureInputSurfaceSelection, SketchInputKind,
+    BodyRetention, FeatureInputBodySelection, FeatureInputComponentPathEntry,
+    FeatureInputEdgeSelection, FeatureInputLane, FeatureInputOperandKind,
+    FeatureInputSurfaceSelection, SketchInputKind,
 };
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -41,6 +42,8 @@ use crate::layout::{
     component_face_compact_reference_prefix as compact_face,
     component_face_flagged_operation_prefix as flagged_face,
     component_face_nested_reference_prefix as nested_face,
+    component_face_shell_extended_operation_prefix as extended_shell_face,
+    component_face_shell_operation_prefix as shell_face,
     component_source_three_handle_record as three, component_source_two_handle_record as two,
     cosmetic_thread_component_edge_wrapper_prefix as component_edge,
     cosmetic_thread_repeated_edge_ref_prefix as repeated_edge_ref,
@@ -199,7 +202,7 @@ pub(crate) fn compact_body_state_ids_for_selection(
 pub(crate) fn compact_body_retention_mode_for_selection(
     lane: &FeatureInputLane,
     selection: &FeatureInputBodySelection,
-) -> Option<cadmpeg_ir::features::operation_settings::BodyRetentionMode> {
+) -> Option<BodyRetention> {
     let token = compact_body_state_token(lane)?;
     let mut start = None;
     for name in &lane.names {
@@ -219,7 +222,7 @@ fn compact_body_retention_mode(
     start: usize,
     end: usize,
     token: u16,
-) -> Option<cadmpeg_ir::features::operation_settings::BodyRetentionMode> {
+) -> Option<BodyRetention> {
     const HEADER_LEN: usize = 83;
     let scan_end = end.checked_sub(HEADER_LEN - 1)?;
     (|| {
@@ -233,8 +236,8 @@ fn compact_body_retention_mode(
             return None;
         }
         match View::u32_le_at(field, 2)? {
-            0 => Some(cadmpeg_ir::features::operation_settings::BodyRetentionMode::KeepSelected),
-            1 => Some(cadmpeg_ir::features::operation_settings::BodyRetentionMode::DeleteSelected),
+            0 => Some(BodyRetention::KeepSelected),
+            1 => Some(BodyRetention::DeleteSelected),
             _ => None,
         }
     })()
@@ -1422,12 +1425,14 @@ fn cosmetic_thread_component_edge_wrapper_at(payload: &[u8], body: usize) -> boo
         && View::u32_le_at(payload, body + component_edge::COMPONENT_COUNT_COPY) == Some(count)
 }
 
+#[cfg(test)]
 #[derive(Debug, PartialEq)]
 pub(super) struct CylinderMarkerReference(
     pub usize,
     pub Option<Vec<FeatureInputComponentPathEntry>>,
 );
 
+#[cfg(test)]
 pub(super) fn cosmetic_thread_cylinder_marker_reference(
     ctx: &DecodeContext<'_>,
     feature: &crate::records::Feature,
@@ -1478,7 +1483,7 @@ fn cosmetic_thread_diameter_child_tail(
     let diameter_id = feature.source_value().and_then(|id| id.checked_sub(1))?;
     let mut diameter = None;
     for scalar in &lane.scalars {
-        if scalar.object_id != diameter_id {
+        if scalar.object_id != Some(diameter_id) {
             continue;
         }
         let mut name_value = None;
@@ -1618,7 +1623,12 @@ fn component_face_reference_at_impl(
                     })
             });
         let marker_offsets: &[usize] = if flags == [0x40, 0] && allow_flagged_operation_frame {
-            &[100, flagged_face::COMPONENT_MARKER]
+            &[
+                100,
+                shell_face::COMPONENT_MARKER,
+                extended_shell_face::COMPONENT_MARKER,
+                flagged_face::COMPONENT_MARKER,
+            ]
         } else if flags == [0x40, 0] {
             &[100]
         } else if nested_face_class {

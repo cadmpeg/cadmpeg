@@ -104,7 +104,17 @@ pub(super) fn run(file: &Path, mode: FidelityMode<'_>) -> Result<()> {
     for note in notes {
         eprintln!("{}: {}", note.code, note.message);
     }
-    let payload = &sidecar.fidelity;
+    let Some(payload) = &sidecar.fidelity else {
+        if matches!(mode, FidelityMode::Extract { .. }) {
+            bail!("the sidecar fidelity is unread; no stream can be extracted");
+        }
+        if matches!(mode, FidelityMode::Json) {
+            print_json("fidelity", cadmpeg_core::json!({"status": "unread"}))?;
+        } else {
+            println!("sidecar fidelity is unread");
+        }
+        return Ok(());
+    };
 
     match mode {
         FidelityMode::Extract { stream, sink } => extract(file, payload, stream, sink),

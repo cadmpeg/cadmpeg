@@ -21,7 +21,7 @@ fn decode_uses_operand_tag_to_disambiguate_marker_kind() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
     let mut payload = resolved_features_payload_with_names(&[0, 1, 2], &["Sketch1", "D1"]);
@@ -59,7 +59,7 @@ fn decode_resolves_each_marker_link_by_trailing_local_id() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
     let mut payload = resolved_features_payload_with_names(&[4, 1, 2], &["Sketch1", "D1"]);

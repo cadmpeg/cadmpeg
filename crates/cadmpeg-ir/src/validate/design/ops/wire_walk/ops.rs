@@ -1536,6 +1536,7 @@ impl<Q> WireWalk for Limit<Q> {
             Self::ThroughAll => {}
             Self::Next => {}
             Self::Last => {}
+            Self::Unread => {}
             Self::ToGeometry {
                 target,
                 offset: _,

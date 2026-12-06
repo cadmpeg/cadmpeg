@@ -53,7 +53,7 @@ impl SurfaceOffsetCurveConstruction {
     pub(crate) fn reverse_about_zero(&mut self) -> Option<()> {
         self.context = self.context.reversed_about_zero()?;
         self.base_endpoints.reverse();
-        if let CacheContract::Revision { form } = &mut self.cache {
+        if let Some(CacheContract::Revision { form }) = &mut self.cache {
             reverse_cache_first_form(form);
         }
         Some(())

@@ -174,7 +174,61 @@ fn texture_optional_properties_are_present_only_when_stated() {
     assert_eq!(texture.mapping.uvw_source, None);
     assert_eq!(texture.mapping.real_world_offset_x, None);
     assert_eq!(texture.mapping.real_world_scale_x, None);
+    assert_eq!(texture.mapping.u_offset, None);
+    assert_eq!(texture.mapping.v_scale, None);
+    assert_eq!(texture.mapping.rotation, None);
+    assert_eq!(texture.mapping.repeat_u, None);
     let bump = texture.bump.unwrap();
     assert_eq!(bump.depth, None);
     assert_eq!(bump.normal_scale.unwrap().get(), 0.0);
+}
+
+#[test]
+fn stated_mapping_values_are_marked_inferred() {
+    let record = float_record("UnifiedBitmapSchema", "WAngle", 90.0);
+    let super::TextureAssetResult::Usable(texture) = texture_for_test(&record).unwrap() else {
+        panic!("texture is usable");
+    };
+    let mapping = texture.mapping;
+    assert!(
+        (mapping.rotation.expect("rotation").get() - std::f64::consts::FRAC_PI_2).abs() < 1.0e-12
+    );
+    let id = cadmpeg_ir::ids::AppearanceId::mint("test:protein:appearance#0").unwrap();
+    let appearance = cadmpeg_ir::appearance::Appearance {
+        id: id.clone(),
+        name: None,
+        asset_guid: None,
+        library_id: None,
+        visual_guid: None,
+        physical_token: None,
+        schema: None,
+        category: None,
+        base_color: None,
+        properties: std::collections::BTreeMap::new(),
+        textures: vec![cadmpeg_ir::appearance::TextureRef {
+            asset_guid: cadmpeg_ir::appearance::TextureAssetId::Guid(
+                cadmpeg_core::nonblank_literal!("guid"),
+            ),
+            slot: "generic_diffuse".into(),
+            schema: "UnifiedBitmapSchema".into(),
+            paths: Vec::new(),
+            urn: None,
+            mapping,
+            bump: None,
+        }],
+    };
+    let mut builder = cadmpeg_ir::AnnotationBuilder::new();
+    super::mark_mappings_inferred(&mut builder, &appearance).unwrap();
+    let annotations = builder.build();
+    let fields = annotations.exactness()[id.as_str()].fields();
+    assert_eq!(
+        fields
+            .iter()
+            .map(|(field, exactness)| (field.as_str(), *exactness))
+            .collect::<Vec<_>>(),
+        [(
+            "textures[0].mapping.rotation",
+            cadmpeg_ir::Exactness::Inferred
+        )]
+    );
 }

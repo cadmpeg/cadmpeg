@@ -1309,7 +1309,6 @@ fn historical_topology_retains_ordered_ownership_and_incidence() {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
     brep.regions.push(Region::new(
@@ -1332,7 +1331,6 @@ fn historical_topology_retains_ordered_ownership_and_incidence() {
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     });
     brep.loops.push(Loop {
         id: LoopId::mint(id(5)).expect("identity grammar"),
@@ -1344,7 +1342,6 @@ fn historical_topology_retains_ordered_ownership_and_incidence() {
             )
             .expect("fixture ring admission"),
         ),
-        native_ref: None,
     });
     brep.coedges.push(Coedge {
         id: CoedgeId::mint(id(6)).expect("identity grammar"),
@@ -1354,7 +1351,6 @@ fn historical_topology_retains_ordered_ownership_and_incidence() {
         sense: Sense::Forward,
         pcurves: Vec::new(),
         use_curve: None,
-        native_ref: None,
     });
     brep.edges.push(Edge {
         id: EdgeId::mint(id(7)).expect("identity grammar"),
@@ -1366,14 +1362,12 @@ fn historical_topology_retains_ordered_ownership_and_incidence() {
             VertexId::mint(id(9)).expect("identity grammar"),
         )),
         tolerance: None,
-        native_ref: None,
     });
     for slot in [8, 9] {
         brep.vertices.push(Vertex {
             id: VertexId::mint(id(slot)).expect("identity grammar"),
             point: PointId::mint(id(slot + 20)).expect("identity grammar"),
             tolerance: None,
-            native_ref: None,
         });
     }
 

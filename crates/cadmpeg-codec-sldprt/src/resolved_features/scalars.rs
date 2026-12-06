@@ -1,6 +1,6 @@
 //! Named scalar records, operands and feature object names.
 
-use super::parameter_classes::count_trailer;
+use super::parameter_classes::{ambiguous_count_cell, count_cell, count_trailer};
 use super::relation_records::{
     compact_scalar_layout, legacy_scalar_layout, scalar_role, shifted_value_only_scalar_trailer,
 };
@@ -15,28 +15,12 @@ use crate::records::{
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::FiniteReal;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::layout::feature_input_class_reference_trailer as class_reference;
 use crate::layout::feature_input_operand_cell12 as operand_cell;
 use crate::layout::feature_input_padded_scalar_cell as padded;
 use crate::records::ObjectId;
-
-/// The object identifier of `scalar`'s parameter object when its trailer
-/// opens with a zero byte and a null tolerance pointer (sldprt.md §2.3): the
-/// u32 at trailer +3.
-pub(crate) fn untoleranced_parameter_id(
-    payload: &[u8],
-    scalar: &FeatureInputScalar,
-) -> Option<u32> {
-    let trailer = usize::try_from(scalar.offset).ok()?.checked_add(8)?;
-    if payload.get(trailer..trailer.checked_add(3)?)? != [0; 3] {
-        return None;
-    }
-    crate::brep::feature_source::FeatureSourceId::try_from(scalar.object_id)
-        .ok()
-        .map(crate::brep::feature_source::FeatureSourceId::value)
-}
 
 pub(crate) fn named_scalars(
     payload: &[u8],
@@ -45,6 +29,7 @@ pub(crate) fn named_scalars(
 ) -> Result<Vec<FeatureInputScalar>, CodecError> {
     let lane_key = parent.rsplit_once('#').map_or(parent, |(_, key)| key);
     let mut scalars = Vec::new();
+    let short_classes = short_header_witnesses(payload, names);
     for name in names {
         let Some(name_offset) = usize::try_from(name.offset).ok() else {
             continue;
@@ -52,10 +37,26 @@ pub(crate) fn named_scalars(
         let Some(value_offset) = scalar_value_offset(payload, name_offset) else {
             continue;
         };
-        let Some(value) = View::f64_le_at(payload, value_offset).and_then(FiniteReal::new) else {
-            continue;
+        let count = count_cell(payload, value_offset).filter(|&cell| {
+            !(dimension_class_token(payload, name)
+                .is_some_and(|token| short_classes.contains(&token))
+                && value_offset.checked_add(4) == Some(cell)
+                && !ambiguous_count_cell(payload, value_offset))
+        });
+        let ambiguous = count.is_some() && ambiguous_count_cell(payload, value_offset);
+        let value = if count.is_some() {
+            None
+        } else {
+            let Some(value) = View::f64_le_at(payload, value_offset).and_then(FiniteReal::new)
+            else {
+                continue;
+            };
+            Some(value)
         };
-        let Some(trailer_offset) = value_offset.checked_add(8) else {
+        let Some(trailer_offset) = count
+            .unwrap_or(value_offset)
+            .checked_add(if count.is_some() { 4 } else { 8 })
+        else {
             continue;
         };
         let Some(object_id) = trailer_offset
@@ -72,16 +73,110 @@ pub(crate) fn named_scalars(
             feature_ref: None,
             ordinal,
             offset: u64_from_index(value_offset),
-            object_id,
+            object_id: (!ambiguous).then_some(object_id),
             name: name.id.clone(),
             value,
-            role: scalar_role(payload, trailer_offset),
-            operands: scalar_operands(payload, trailer_offset, parent),
+            role: if ambiguous {
+                crate::records::FeatureInputScalarRole::Native
+            } else {
+                scalar_role(payload, trailer_offset)
+            },
+            operands: if ambiguous {
+                Vec::new()
+            } else {
+                scalar_operands(payload, trailer_offset, parent)
+            },
             archive_class: None,
             archive_object_id: None,
         });
     }
     Ok(scalars)
+}
+
+/// The repeated class token of a numbered dimension name.
+pub(super) fn dimension_class_token(payload: &[u8], name: &FeatureInputName) -> Option<u16> {
+    let digits = name.value.strip_prefix('D')?;
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let offset = usize::try_from(name.offset).ok()?.checked_sub(2)?;
+    let token = View::u16_le_at(payload, offset)?;
+    is_class_token(token).then_some(token)
+}
+
+/// Framed reals establish a 14-byte header for their repeated dimension
+/// class tokens, unless another scalar establishes a longer header. A
+/// witness's nonzero low half cannot be 18-byte-header padding.
+pub(super) fn short_header_witnesses(payload: &[u8], names: &[FeatureInputName]) -> HashSet<u16> {
+    let mut short = HashSet::new();
+    for name in names {
+        let Some(name_offset) = usize::try_from(name.offset).ok() else {
+            continue;
+        };
+        let Some(units) = name_offset
+            .checked_add(NAME_MARKER.len())
+            .and_then(|at| payload.get(at))
+            .copied()
+        else {
+            continue;
+        };
+        let Some(header) = name_offset
+            .checked_add(NAME_MARKER.len() + 1)
+            .and_then(|at| at.checked_add(usize::from(units).checked_mul(2)?))
+        else {
+            continue;
+        };
+        let Some(value) = scalar_value_offset(payload, name_offset) else {
+            continue;
+        };
+        let Some(width) = value.checked_sub(header) else {
+            continue;
+        };
+        if width == COMPACT_SCALAR_HEADER.len() || width == SCALAR_HEADER.len() {
+            return HashSet::new();
+        }
+        let Some(trailer) = value.checked_add(size_of::<f64>()) else {
+            continue;
+        };
+        let Some(short_trailer) = value.checked_add(size_of::<i32>()) else {
+            continue;
+        };
+        if width == VALUE_ONLY_SCALAR_HEADER.len()
+            && payload
+                .get(value..trailer)
+                .is_some_and(|bytes| bytes[..4] != [0; 4])
+            && count_cell(payload, value).is_none()
+            && !count_trailer(payload, short_trailer)
+            && count_trailer(payload, trailer)
+            && View::f64_le_at(payload, value).is_some_and(f64::is_finite)
+        {
+            if let Some(token) = dimension_class_token(payload, name) {
+                short.insert(token);
+            }
+        }
+    }
+    for (offset, class) in super::names::payload_classes(payload) {
+        if super::parameter_classes::relation_kind(class)
+            != Some(crate::records::ArchiveParameterClass::Integer)
+        {
+            continue;
+        }
+        let Some(end) = offset
+            .checked_add(6)
+            .and_then(|at| at.checked_add(class.len()))
+        else {
+            continue;
+        };
+        let Some(token_at) = end.checked_add(4) else {
+            continue;
+        };
+        if payload.get(end..token_at) == Some(&[0; 4]) {
+            if let Some(token) = View::u16_le_at(payload, token_at) {
+                short.remove(&token);
+            }
+        }
+    }
+    short
 }
 
 /// The scalar payload offset that follows the serialized object name at
@@ -124,8 +219,26 @@ pub(super) fn scalar_value_offset(payload: &[u8], name_offset: usize) -> Option<
 /// count trailer, a finite f64 follows them, and the trailer after the f64
 /// opens with three zero bytes and the scalar object identifier or with a
 /// zero byte and a class reference; else the header's end. The shifted
-/// record's role trailer has its own reader.
+/// record's role trailer has its own reader. The alternative 22-byte header
+/// has eight zero bytes before the value and needs an unambiguous trailer.
 pub(super) fn value_only_value_offset(payload: &[u8], header_end: usize) -> usize {
+    // A second 22-byte header ends in eight zero bytes (DI-89). Select it
+    // only when the later f64 has a framed trailer and neither short cell
+    // has one: zero-valued short cells otherwise have the same prefix.
+    let padded_value = header_end.checked_add(size_of::<f64>());
+    let padded_trailer = padded_value.and_then(|value| value.checked_add(size_of::<f64>()));
+    if let (Some(value), Some(trailer)) = (padded_value, padded_trailer) {
+        let short_count = header_end.checked_add(size_of::<i32>());
+        if payload.get(header_end..value) == Some(&[0; 8])
+            && View::f64_le_at(payload, value).is_some_and(f64::is_finite)
+            && count_trailer(payload, trailer)
+            && !count_trailer(payload, value)
+            && !class_reference_trailer(payload, value)
+            && !short_count.is_some_and(|at| count_trailer(payload, at))
+        {
+            return value;
+        }
+    }
     let at = |field: usize| header_end.checked_add(field);
     let (Some(padding), Some(value), Some(trailer)) = (
         at(padded::PADDING),
@@ -149,7 +262,7 @@ pub(super) fn value_only_value_offset(payload: &[u8], header_end: usize) -> usiz
 
 /// Whether a trailer that opens with a zero byte and a class token or class
 /// declaration begins at `at` (`docs/formats/sldprt.md` §2).
-fn class_reference_trailer(payload: &[u8], at: usize) -> bool {
+pub(super) fn class_reference_trailer(payload: &[u8], at: usize) -> bool {
     let (Some(zero), Some(reference)) = (
         at.checked_add(class_reference::ZERO),
         at.checked_add(class_reference::CLASS_REFERENCE),
@@ -176,7 +289,13 @@ pub(crate) fn scalar_indices_match(
                 && actual.offset == expected.offset
                 && actual.object_id == expected.object_id
                 && actual.name == expected.name
-                && ulp_distance(actual.value.get(), expected.value.get()) <= 4
+                && match (actual.value, expected.value) {
+                    (Some(actual), Some(expected)) => {
+                        ulp_distance(actual.get(), expected.get()) <= 4
+                    }
+                    (None, None) => true,
+                    _ => false,
+                }
                 && actual.role == expected.role
                 && actual.operands == expected.operands
         })

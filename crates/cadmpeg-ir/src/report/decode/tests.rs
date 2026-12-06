@@ -115,7 +115,7 @@ fn classified_report_wire_requires_its_primary_format() {
         DialectLayers::of(cadmpeg_core::dialect::DialectMatch::admitted(
             cadmpeg_core::dialect_id!("rhino:archive-80"),
         )),
-        DecodeTransfer::full(true),
+        DecodeTransfer::at(cadmpeg_core::decode::DecodeDepth::Design, true),
         BTreeMap::new(),
         Vec::new(),
         Vec::new(),
@@ -124,14 +124,14 @@ fn classified_report_wire_requires_its_primary_format() {
     let golden = json::to_string(&report).unwrap();
     assert_eq!(
         golden,
-        r#"{"identity":{"kind":"classified","dialects":{"primary":{"dialect":"rhino:archive-80","declared":{},"admission":{"kind":"admitted"}},"extra":[]}},"transfer":{"kind":"full","geometry_transferred":true},"coverage":{},"losses":[],"notes":[],"transfer_ledger":{"entries":[]}}"#
+        r#"{"identity":{"kind":"classified","dialects":{"primary":{"dialect":"rhino:archive-80","declared":{},"admission":{"kind":"admitted"}},"extra":[]}},"transfer":{"kind":"design","geometry_transferred":true},"coverage":{},"losses":[],"notes":[],"transfer_ledger":{"entries":[]}}"#
     );
     assert_eq!(
         serde_json::from_str::<DecodeReport>(&golden).unwrap(),
         report
     );
 
-    let contradictory = golden.replacen("\"kind\":\"full\"", "\"kind\":\"container\"", 1);
+    let contradictory = golden.replacen("\"kind\":\"design\"", "\"kind\":\"container\"", 1);
     let error = serde_json::from_str::<DecodeReport>(&contradictory)
         .expect_err("a container-only report has no geometry outcome to state");
     assert!(
@@ -176,15 +176,21 @@ fn container_only_report_wire_preserves_the_coherent_transfer_state() {
 fn a_decode_transfer_states_its_scope_and_carries_only_its_own_keys() {
     let base = cadmpeg_core::json!({
         "identity": {"kind": "unclassified", "format": "rhino"},
-        "transfer": {"kind": "full", "geometry_transferred": true},
+        "transfer": {"kind": "design", "geometry_transferred": true},
         "coverage": {},
         "losses": [],
         "notes": [],
         "transfer_ledger": {"entries": []},
     });
     let report = json::from_value::<DecodeReport>(base.clone()).expect("a full decode");
-    assert_eq!(report.transfer, DecodeTransfer::full(true));
-    assert_eq!(json::to_value(&report).unwrap()["transfer"]["kind"], "full");
+    assert_eq!(
+        report.transfer,
+        DecodeTransfer::at(cadmpeg_core::decode::DecodeDepth::Design, true)
+    );
+    assert_eq!(
+        json::to_value(&report).unwrap()["transfer"]["kind"],
+        "design"
+    );
 
     let mut container_only = base.clone();
     container_only["transfer"]["kind"] = cadmpeg_core::json!("container");

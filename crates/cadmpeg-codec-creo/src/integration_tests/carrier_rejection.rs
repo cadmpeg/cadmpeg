@@ -108,8 +108,7 @@ fn compact_plane_decode_and_validation_use_the_same_finite_frame() {
     let encoded = json::to_value(result.ir()).expect("serialize decoded frame");
     let roundtrip: cadmpeg_ir::document::CadIr =
         json::from_value(encoded).expect("validate serialized frame");
-    let report = cadmpeg_ir::validate_neutral(&roundtrip, result.report().losses.clone())
-        .expect("validate decoded frame");
+    let report = cadmpeg_ir::validate_neutral(&roundtrip).expect("validate decoded frame");
     assert!(report.is_ok(), "{report:?}");
 }
 

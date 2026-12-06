@@ -44,7 +44,6 @@ fn line_pcurve(id: &str, origin: Point2, direction: Point2, range: [f64; 2]) -> 
             Some(FiniteVector::new(range).expect("finite fixture range")),
             None,
         ),
-        native_ref: None,
     }
 }
 
@@ -231,7 +230,6 @@ fn a_free_ellipse_is_written_as_its_rational_nurbs_form() {
             .expect("ellipse fixture"),
         )),
         source_object: None,
-        native_ref: None,
     });
 
     let (decoded, losses) = written(&ir);
