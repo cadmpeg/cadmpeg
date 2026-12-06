@@ -24,15 +24,14 @@ fn validation_reports_a_malformed_curve_surface_reference_cycle() {
     let (ir, curve, surface) = cyclic_model();
     let expected =
         format!("malformed curve/surface reference cycle: {curve} -> {surface} -> {curve}");
-    let report = validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
+    let report = validate_neutral(&ir).expect("validate the neutral model");
     assert!(report.findings.iter().any(|finding| {
         finding.check == Check::ReferentialIntegrity && finding.message == expected
     }));
     assert!(!admit::admit(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &ir,
-        admit::DRAFT_CORE,
-        Vec::new()
+        admit::DRAFT_CORE
     )
     .expect("admit the model")
     .is_ok());

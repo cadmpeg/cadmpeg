@@ -8,11 +8,11 @@
 use std::collections::HashMap;
 
 use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin};
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::{BodyId, CoedgeId, EdgeId, FaceId};
 use cadmpeg_ir::topology::Sense;
@@ -99,7 +99,7 @@ pub(super) fn entries(
 /// The distance of a one-sided blind span, in mm, and its binding.
 enum Amount<'a> {
     Literal(f64),
-    Parameter(&'a cadmpeg_ir::features::ParameterId),
+    Parameter(&'a cadmpeg_ir::design::ids::ParameterId),
 }
 
 /// The rows of `extrude` after the shared rows of `rows`, in order; the

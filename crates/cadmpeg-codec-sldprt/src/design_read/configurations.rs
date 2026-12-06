@@ -5,10 +5,10 @@ use std::collections::BTreeMap;
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::ids::ConfigurationId;
 use cadmpeg_ir::document::SourceMeta;
-use cadmpeg_ir::features::selections::DistinctMembers;
-use cadmpeg_ir::features::ConfigurationId;
 use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::members::DistinctMembers;
 
 use crate::history::project::neutral_configuration_id;
 use crate::records::FeatureHistory;
