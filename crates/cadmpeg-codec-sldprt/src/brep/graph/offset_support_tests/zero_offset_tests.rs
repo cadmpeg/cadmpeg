@@ -21,6 +21,7 @@ fn compact_zero_offset_validity_controls_emission_and_loss() {
         let surface = ensure_surface_support(
             &mut BrepSink {
                 ctx: &ctx,
+                solves: None,
                 out: &mut out,
             },
             3,
