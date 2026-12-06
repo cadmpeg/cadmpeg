@@ -979,3 +979,45 @@ pub(crate) mod owned_pcurve_wide_channel_header {
     /// Offset of `site_count` (`u16`, little-endian). Spec §6.3.
     pub(crate) const SITE_COUNT: usize = 1;
 }
+
+/// Byte offsets for the `mds_bagrep_header` record.
+///
+/// Spec §3.6. Record length 42 B.
+///
+/// ```text
+/// `BagRep` (`0x62`) header starting at the `04 FD FF` marker.
+/// ```
+pub(crate) mod mds_bagrep_header {
+    /// Record length in bytes. Spec §3.6.
+    pub(crate) const LEN: usize = 42;
+    /// Stated value of `marker` (`bytes[3]`). Spec §3.6.
+    pub(crate) const MARKER_VALUE: [u8; 3] = [0x04, 0xfd, 0xff];
+    /// Offset of `has_sphere` (`u32`, big-endian). Spec §3.6.
+    pub(crate) const HAS_SPHERE: usize = 3;
+    /// Offset of `entity_id` (`u32`, little-endian). Spec §3.6.
+    pub(crate) const ENTITY_ID: usize = 28;
+    /// Offset of `kind` (`bytes[2]`). Spec §3.6.
+    pub(crate) const KIND: usize = 32;
+    /// Offset of `vis_byte` (`u8`). Spec §3.6.
+    pub(crate) const VIS_BYTE: usize = 34;
+    /// Offset of `child_count` (`u32`, little-endian). Spec §3.6.
+    pub(crate) const CHILD_COUNT: usize = 38;
+}
+
+/// Byte offsets for the `mds_rep_allocation_header` record.
+///
+/// Spec §3.6. Record length 32 B.
+///
+/// ```text
+/// `3DRep` (`0x95`) and auxiliary (`0x64`/`0x78`) allocation-end header starting at `04 FD FF`.
+/// ```
+pub(crate) mod mds_rep_allocation_header {
+    /// Record length in bytes. Spec §3.6.
+    pub(crate) const LEN: usize = 32;
+    /// Stated value of `marker` (`bytes[3]`). Spec §3.6.
+    pub(crate) const MARKER_VALUE: [u8; 3] = [0x04, 0xfd, 0xff];
+    /// Offset of `has_sphere` (`u32`, big-endian). Spec §3.6.
+    pub(crate) const HAS_SPHERE: usize = 3;
+    /// Offset of `cgm_allocation_end` (`u32`, little-endian). Spec §3.6.
+    pub(crate) const CGM_ALLOCATION_END: usize = 28;
+}
