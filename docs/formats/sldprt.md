@@ -1471,6 +1471,10 @@ Before that, an angle whose value in the active configuration's snapshot is a ro
 
 A legacy-prefix 140-byte relation-display profile curve has native code `1`, profile locus `04 00 02 00`, role and state u16 `1` at marker +27 and +29, selector `00 00 80 bf 00 00 04 00` at marker +31, f64 `1` at marker +48, distinct u16 endpoint ordinals at marker +56 and +58, u32 `1` at marker +60, f64 `-1` at marker +64, and zero bytes from marker +72 through +119. Its header at marker +5 is eight `ff` bytes and its shared selector at marker +13 is `00 00 80 bf`. Its typed relation continuation stores a nonzero, non-null u16 at marker +120, a nonzero, non-null two-byte selector at marker +122, four zero bytes at marker +124, two distinct nonzero, non-null two-byte selector tags at marker +128, and `ff fe ff 02 44 00 31 00` at marker +132. The endpoint ordinals are zero-based positions in the complete feature-local marker roster. A selected relation marker makes the curve a display carrier; selected coordinate-bearing points are required before the same layout can define a neutral line.
 
+### Wrap scalar records
+
+The `moEmboss_c` object carries a named feature and a scalar record after the UTF-16 name. The scalar record starts with f64 `2`. Its compact form has a scalar at +55, a high-bit u16 class token at +63, u32 `30` at +65, and an empty Unicode CString at +69. Its expanded form has the scalar at +63, the token at +71, the marker at +73, and the empty text at +77. The scalar is finite.
+
 ### 2.1 SWIFT semantic PMI
 
 A `SWIFT/ConfigN-SchemaM` stream contains one GDT-analysis part object. The
