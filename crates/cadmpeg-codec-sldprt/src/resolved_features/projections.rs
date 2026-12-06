@@ -1,6 +1,6 @@
 //! Parameter scalar and compact selection projection.
 
-use super::parameters::value_only_scalar_offset;
+use super::parameters::{thin_revolve_scalar_unit, value_only_scalar_offset, ScalarUnit};
 use super::relation_geometry::{
     owned_relation_parameters, relation_display_scalar_for_parameter, LaneIds,
     RELATION_DISPLAY_SCALAR_ID_PROPERTY, RELATION_PARAMETER_ID_PROPERTY,
@@ -256,6 +256,24 @@ pub(crate) fn bind_parameter_scalars<'a>(
                 if owner != Some(native_feature.id.as_str()) || parameter.native_ref.is_some() {
                     continue;
                 }
+                let thin_unit = thin_revolve_scalar_unit(native_feature, &parameter.name);
+                let thin_value_only = |scalar: &crate::records::FeatureInputScalar| {
+                    thin_unit.is_some()
+                        && names_by_id.get(scalar.name.as_str()).is_some_and(|name| {
+                            value_only_scalar_offset(&lane.native_payload, name)
+                                == usize::try_from(scalar.offset).ok()
+                        })
+                        && match scalar.archive_class {
+                            None => true,
+                            Some(crate::records::ArchiveParameterClass::Length) => {
+                                thin_unit == Some(ScalarUnit::Length)
+                            }
+                            Some(crate::records::ArchiveParameterClass::Angle) => {
+                                thin_unit == Some(ScalarUnit::Angle)
+                            }
+                            _ => false,
+                        }
+                };
                 let mut scalars = Vec::new();
                 for scalar in &lane.scalars {
                     let owned = match scalar.feature_ref.as_deref() {
@@ -270,8 +288,9 @@ pub(crate) fn bind_parameter_scalars<'a>(
                     }
                     let name_matches = names_by_id.get(scalar.name.as_str()).is_some_and(|name| {
                         name.value == parameter.name
-                            && value_only_scalar_offset(&lane.native_payload, name)
+                            && (value_only_scalar_offset(&lane.native_payload, name)
                                 != usize::try_from(scalar.offset).ok()
+                                || thin_value_only(scalar))
                     });
                     if name_matches {
                         scalars.push(scalar);
@@ -313,33 +332,38 @@ pub(crate) fn bind_parameter_scalars<'a>(
                         }
                         continue;
                     };
-                    let matches_value = match parameter.value.as_ref() {
-                        Some(crate::design_read::parameters::ParameterValue::Integer(expected)) => {
-                            let Some(expected) =
-                                crate::history::parameters::eval::exact_integer_f64(*expected)
-                            else {
-                                continue;
-                            };
-                            if length_scalars.contains(scalar.id.as_str())
-                                || angle_scalars.contains(scalar.id.as_str())
-                            {
-                                same_dimension_length(value.get() * 1000.0, expected)
-                            } else {
-                                value.get() == expected
+                    let matches_value = thin_value_only(scalar)
+                        || match parameter.value.as_ref() {
+                            Some(crate::design_read::parameters::ParameterValue::Integer(
+                                expected,
+                            )) => {
+                                let Some(expected) =
+                                    crate::history::parameters::eval::exact_integer_f64(*expected)
+                                else {
+                                    continue;
+                                };
+                                if length_scalars.contains(scalar.id.as_str())
+                                    || angle_scalars.contains(scalar.id.as_str())
+                                {
+                                    same_dimension_length(value.get() * 1000.0, expected)
+                                } else {
+                                    value.get() == expected
+                                }
                             }
-                        }
-                        Some(crate::design_read::parameters::ParameterValue::Boolean(expected)) => {
-                            let expected = if *expected { 1.0 } else { 0.0 };
-                            if length_scalars.contains(scalar.id.as_str())
-                                || angle_scalars.contains(scalar.id.as_str())
-                            {
-                                same_dimension_length(value.get() * 1000.0, expected)
-                            } else {
-                                value.get() == expected
+                            Some(crate::design_read::parameters::ParameterValue::Boolean(
+                                expected,
+                            )) => {
+                                let expected = if *expected { 1.0 } else { 0.0 };
+                                if length_scalars.contains(scalar.id.as_str())
+                                    || angle_scalars.contains(scalar.id.as_str())
+                                {
+                                    same_dimension_length(value.get() * 1000.0, expected)
+                                } else {
+                                    value.get() == expected
+                                }
                             }
-                        }
-                        _ => true,
-                    };
+                            _ => true,
+                        };
                     if matches_value {
                         compatible.push(scalar);
                     }
@@ -369,6 +393,7 @@ pub(crate) fn bind_parameter_scalars<'a>(
                     }
                     let exact = scalar.archive_class;
                     let evaluated = if exact == Some(crate::records::ArchiveParameterClass::Length)
+                        || (thin_value_only(scalar) && thin_unit == Some(ScalarUnit::Length))
                         || (length_scalars.contains(scalar.id.as_str()) && !scalar_is_untyped_real)
                     {
                         Some(crate::design_read::parameters::ParameterValue::Length(
@@ -381,6 +406,7 @@ pub(crate) fn bind_parameter_scalars<'a>(
                             )?,
                         ))
                     } else if exact == Some(crate::records::ArchiveParameterClass::Angle)
+                        || (thin_value_only(scalar) && thin_unit == Some(ScalarUnit::Angle))
                         || (angle_scalars.contains(scalar.id.as_str()) && !scalar_is_untyped_real)
                     {
                         Some(crate::design_read::parameters::ParameterValue::Angle(
