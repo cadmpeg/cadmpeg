@@ -330,7 +330,8 @@ pub(crate) fn read<'a>(
             if one == 0.0 && two == 0.0 {
                 TravelSides::Unread
             } else if one == 0.0 {
-                reversed = reversed.map(|_| true);
+                // A positive `AgainstDistance` travels against the normal.
+                reversed = reversed.map(|_| two > 0.0);
                 TravelSides::One(distance(Some(two), drafts[1]))
             } else if two == 0.0 {
                 TravelSides::One(first())
