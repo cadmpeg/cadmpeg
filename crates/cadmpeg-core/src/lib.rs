@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Bounded byte decoding primitives shared by cadmpeg codecs.
+//! Bounded byte-decoding primitives, address-space views, resource limits,
+//! dialect metadata, and [`CodecError`] shared across cadmpeg codecs.
+//!
+//! Core entry points live in [`decode`] (arenas, contexts, resource policies,
+//! and bounded [`decode::View`] slices), [`bytes`] and [`io`] (readers),
+//! [`dialect`] and [`target`] (format/dialect identity and write targets), and
+//! [`container`] ([`ContainerEntry`] metadata).
 
 #[doc(hidden)]
 pub mod absent_key;

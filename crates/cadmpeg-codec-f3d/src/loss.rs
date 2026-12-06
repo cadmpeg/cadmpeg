@@ -30,9 +30,9 @@ pub(crate) enum F3dLossCode {
     /// The `AssetSettings` direction pair is neither the Y-up nor the Z-up
     /// form, or its two copies differ; the document states no up axis.
     SettingsUpAxisUnrecognized,
-    /// Record 0 is present in a design stream but is not a whole
-    /// `AssetSettings` record of the 494-byte type-17 form, or holds another
-    /// key; the document states no up axis.
+    /// Record 0 is present in a design stream but closes no `AssetSettings`
+    /// form and holds no agreeing stored pairs at the offsets of the 494-byte
+    /// form, or holds another key; the document states no up axis.
     SettingsUpAxisRecordUnreadable,
     DraftPartingControlsPartial,
     DraftNeutralAnchorAssumed,
@@ -457,6 +457,8 @@ pub(crate) enum F3dLossCode {
     DesignSketchRelationNative,
     /// Sketch entities with no planar curve state their native kind.
     DesignSketchEntityNative,
+    /// Body ownership outside a sketch group scope stays in the model.
+    DesignScopeBodyUnspanned,
     /// Sketch dimensions that bind no design parameter of their scope state
     /// the stored value of their parameter record, or no value.
     DesignSketchDimensionUnbound,
@@ -1429,6 +1431,7 @@ impl F3dLossCode {
             Self::DesignSketchRelationSinglePoint => "design.sketch-relation-single-point",
             Self::DesignSketchRelationNative => "design.sketch-relation-native",
             Self::DesignSketchEntityNative => "design.sketch-entity-native",
+            Self::DesignScopeBodyUnspanned => "design.scope-body-unspanned",
             Self::DesignSketchDimensionUnbound => "design.sketch-dimension-unbound",
             Self::ParameterOwnerUnresolvedOmitted => "parameter.owner-unresolved-omitted",
             Self::ParameterNameBlank => "parameter.name-blank",
@@ -2455,6 +2458,7 @@ impl F3dLossCode {
             | Self::DesignSketchLocusAmbiguous
             | Self::DesignSketchRelationSinglePoint
             | Self::DesignSketchRelationNative
+            | Self::DesignScopeBodyUnspanned
             | Self::DesignSketchEntityNative
             | Self::DesignSketchDimensionUnbound
             | Self::TopologyFaceBoundaryUnstated => Severity::Warning,
@@ -2999,6 +3003,7 @@ impl F3dLossCode {
             | Self::DesignSketchLocusAmbiguous
             | Self::DesignSketchRelationSinglePoint
             | Self::DesignSketchRelationNative
+            | Self::DesignScopeBodyUnspanned
             | Self::DesignSketchEntityNative
             | Self::DesignSketchDimensionUnbound
             | Self::DesignIntentUndecoded
@@ -3336,6 +3341,7 @@ mod tests {
                 "design.sketch-relation-single-point",
                 "design.sketch-relation-native",
                 "design.sketch-entity-native",
+                "design.scope-body-unspanned",
                 "design.sketch-dimension-unbound",
                 "parameter.owner-unresolved-omitted",
                 "parameter.name-blank",

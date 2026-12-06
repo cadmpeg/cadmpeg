@@ -41,6 +41,7 @@ pub(crate) mod jpeg;
 mod nurbs_fit;
 mod offset;
 pub(crate) mod pcurves;
+pub(crate) mod procedural_owners;
 pub(crate) mod report;
 mod support_uv;
 

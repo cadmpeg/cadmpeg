@@ -85,14 +85,14 @@ impl<'a, 'ctx> RepresentationOwnership<'a, 'ctx> {
             if let Some(items) = self
                 .exchange
                 .records()
-                .get(&current)
+                .get(current)
                 .and_then(super::super::topology::representation_item_values)
             {
                 for item in items.iter().filter_map(ValueExt::reference) {
                     if self.topology.body_by_root.contains_key(&item) {
                         pending.push(item);
                     } else if let Some(mapped) =
-                        self.exchange.records().get(&item).and_then(|record| {
+                        self.exchange.records().get(item).and_then(|record| {
                             super::super::topology::mapped_representation(record, self.exchange)
                         })
                     {
