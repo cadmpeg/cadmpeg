@@ -13047,7 +13047,7 @@ pub(crate) mod base_feature_named_view_list {
 /// Spec §Records of a Base Feature design. Record length 153 B.
 ///
 /// ```text
-/// Records 164, 166, 168, and 170. Values are stated where every camera of every design agrees; the `HOME` camera fields depend on the body.
+/// Records 164, 166, 168, and 170. Values are stated where every camera of every design agrees; the fields of the fitted form depend on the body.
 /// ```
 pub(crate) mod base_feature_camera {
     /// Offset of `extent_0` (`f64`, little-endian). Spec §Records of a Base Feature design.
@@ -13499,7 +13499,7 @@ pub(crate) mod base_feature_protein_asset_manager {
 /// Spec §Records of a Base Feature design. Record length 494 B.
 ///
 /// ```text
-/// Record 0. Values are stated where every design agrees; the view block and the scene fields depend on the body.
+/// Record 0. Values are stated where every design agrees; the view block and the scene fields of the fitted form depend on the body.
 /// ```
 pub(crate) mod base_feature_asset_settings {
     /// Offset of `key` (`bytes[17]`). Spec §Records of a Base Feature design.
