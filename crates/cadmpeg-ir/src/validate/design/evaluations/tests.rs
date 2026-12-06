@@ -70,6 +70,7 @@ fn evaluation_keys_and_positions() {
 fn an_evaluation_after_an_ordered_container_is_refused() {
     let mut ir = document();
     ir.design.containers.push(Container::Ordered {
+        name: None,
         id: id("container", "body"),
         kind: OrderedKind::Body,
         members: Vec::new(),
@@ -333,7 +334,7 @@ fn state_chain(count: usize) -> CadIr {
 fn findings_under(ir: &CadIr, policy: &DecodePolicy) -> Result<Vec<Finding>, CodecError> {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, policy).unwrap();
-    let report = crate::validate::validate_neutral_for_decode(&ctx, ir, Vec::new());
+    let report = crate::validate::validate_neutral_for_decode(&ctx, ir);
     ctx.finish_session().unwrap();
     Ok(report?
         .findings
@@ -502,6 +503,7 @@ fn nested_body(rollback: Option<Rollback>, at: Position) -> CadIr {
     };
     members.push(Member::Container(id("container", "body")));
     ir.design.containers.push(Container::Ordered {
+        name: None,
         id: id("container", "body"),
         kind: OrderedKind::Body,
         members: vec![Member::Feature(feature("pad"))],
@@ -561,6 +563,8 @@ fn a_stored_feature_names_bodies_of_the_state_after_it() {
         bodies: Some(vec![id("body", "missing")]),
         tessellations: vec![id("tessellation", "missing")],
         origin: StoredOrigin::Base {},
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
     };
     assert_finding(&ir, "which is no body of the current state after it");
     assert_finding(&ir, "which is no tessellation of the model");
@@ -569,6 +573,8 @@ fn a_stored_feature_names_bodies_of_the_state_after_it() {
         bodies: Some(vec![id("body", "missing")]),
         tessellations: Vec::new(),
         origin: StoredOrigin::Base {},
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
     };
     assert_finding(&ir, "which is no body of the state after it");
 }
@@ -597,6 +603,8 @@ fn a_stored_feature_names_definition_meshes_of_its_scope() {
             bodies: Some(Vec::new()),
             tessellations: vec![id("tessellation", "mesh")],
             origin: StoredOrigin::Base {},
+            native_options: BTreeMap::new(),
+            source_settings: BTreeMap::new(),
         };
         ir
     };

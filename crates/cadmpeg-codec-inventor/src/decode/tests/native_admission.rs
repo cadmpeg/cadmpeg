@@ -281,7 +281,10 @@ fn preview_asset_refuses_entity_limit_before_creation() {
     .expect("admitted preview");
     assert_eq!(asset.id.as_str(), "inventor:document:asset#preview-0");
     assert_eq!(
-        asset.native_ref.as_deref(),
+        asset
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
         Some("inventor:property:value#1-0-17")
     );
 }

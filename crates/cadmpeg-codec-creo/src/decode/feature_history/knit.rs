@@ -7,19 +7,14 @@ use super::axes::model_feature_ids;
 use super::dependencies::{surface_merge_quilt_ids, surface_merge_quilt_state_offset};
 use super::outputs::CommaList;
 use super::round::unique_positive_length;
-use super::selections::feature_result_edge_ids_by_feature;
 use crate::container::ContainerScan;
 use crate::decode::analytic::equations::PlaneEquation;
 use crate::decode::operation::{Faces, FillBoundary, Operation, ThickenSide};
 use crate::decode::source_carriers::SourceUnitCarriers;
 use crate::vecmath::dot;
 use crate::vecmath::normalize;
-use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::evaluation::FeatureResultTopology;
-use cadmpeg_ir::features::FeatureId as IrFeatureId;
-use cadmpeg_ir::ids::FeatureResultTopologyId;
+use cadmpeg_ir::design::ids::FeatureId as IrFeatureId;
 use cadmpeg_ir::scalar::PositiveLength;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -444,50 +439,6 @@ pub(super) fn feature_result_surface_ids_by_feature(
     by_feature
 }
 
-pub(in super::super) fn feature_result_topology(
-    tables: &[crate::feature::entity::FeatureEntityTable],
-    surface_rows: &[crate::surface::SurfaceRow],
-    edge_ids: &[u32],
-    feature_id: u32,
-) -> Result<Option<FeatureResultTopology>, CodecError> {
-    let mut faces = Vec::new();
-    for surface_id in
-        feature_result_surface_ids(tables, surface_rows, feature_id).unwrap_or_default()
-    {
-        let text = format!("surface#{surface_id}");
-        let id = NonBlankString::new(text)
-            .ok_or_else(|| CodecError::Malformed("constructed face local ID is blank".into()))?;
-        faces.push(id);
-    }
-    let mut edges = Vec::new();
-    for curve_id in edge_ids {
-        let text = format!("curve#{curve_id}");
-        let id = NonBlankString::new(text)
-            .ok_or_else(|| CodecError::Malformed("constructed edge local ID is blank".into()))?;
-        edges.push(id);
-    }
-    if faces.is_empty() && edges.is_empty() {
-        return Ok(None);
-    }
-    let Ok(members) = cadmpeg_ir::features::evaluation::FeatureResultMembers::new(
-        Vec::new(),
-        faces,
-        edges,
-        Vec::new(),
-    ) else {
-        return Ok(None);
-    };
-    let id = FeatureResultTopologyId::mint(format!(
-        "creo:model:feature-result-topology#{feature_id}"
-    ))
-    .map_err(|_| CodecError::Malformed("constructed result topology ID is invalid".into()))?;
-    let output_of = IrFeatureId::mint(format!("creo:model:feature#{feature_id}"))
-        .map_err(|_| CodecError::Malformed("constructed result owner ID is invalid".into()))?;
-    Ok(Some(FeatureResultTopology::new(
-        id, output_of, members, None,
-    )))
-}
-
 pub(in super::super) fn generated_surface_face_refs(
     source_ids: &[u32],
     rows: &[crate::surface::SurfaceRow],
@@ -512,38 +463,6 @@ pub(in super::super) fn generated_surface_face_refs(
         generated.push((feature, *surface_id));
     }
     Ok(Some(generated))
-}
-
-pub(in super::super) fn emit_feature_result_topologies(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    scan: &ContainerScan,
-    ir: &mut CadIr,
-) -> Result<usize, cadmpeg_core::CodecError> {
-    let result_edges = feature_result_edge_ids_by_feature(&scan.curves.topology_rows);
-    let mut emitted = 0;
-    for feature in &ir.model.features {
-        let Some(feature_id) = feature
-            .id
-            .as_str()
-            .strip_prefix("creo:model:feature#")
-            .and_then(|value| value.parse::<u32>().ok())
-        else {
-            continue;
-        };
-        let Some(state) = feature_result_topology(
-            &scan.features.entity_tables,
-            &scan.surfaces.rows,
-            result_edges.get(&feature_id).map_or(&[], Vec::as_slice),
-            feature_id,
-        )?
-        else {
-            continue;
-        };
-        ctx.charge_entities(1, "admit Creo model feature_result_topologies")?;
-        ir.model.feature_result_topologies.push(state);
-        emitted += 1;
-    }
-    Ok(emitted)
 }
 
 #[cfg(test)]

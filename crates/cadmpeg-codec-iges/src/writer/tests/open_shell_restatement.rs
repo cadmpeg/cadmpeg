@@ -92,7 +92,6 @@ fn open_cylinder(side_curves: [(&str, [f64; 2], [f64; 2], f64); 4]) -> CadIr {
                 .expect("a unit direction"),
             ),
             metadata: PcurveMetadata::general(None, FiniteVector::new([0.0, length]), None),
-            native_ref: None,
         });
         geometry
             .coedges
@@ -376,7 +375,6 @@ fn bind_the_body(
             base_color: color,
             properties: std::collections::BTreeMap::new(),
             textures: Vec::new(),
-            native_ref: None,
         });
     ir.model
         .appearance_bindings
@@ -615,7 +613,6 @@ fn seamless_cylinder() -> CadIr {
             boundary: LoopBoundary::Ring(
                 LoopRing::new(vec![coedge.id.clone()], Vec::new()).expect("a ring"),
             ),
-            native_ref: None,
         });
         side_loops.push(loop_id);
     }
@@ -695,4 +692,83 @@ fn a_cylinder_face_with_a_slanted_parameter_curve_keeps_its_model_space_boundary
         .iter()
         .filter(|coedge| side_loops.contains(&&coedge.owner_loop))
         .all(|coedge| coedge.pcurves.is_empty()));
+}
+
+#[test]
+fn inline_pcurves_with_use_intervals_preserve_a_seamed_cylinder() {
+    use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
+    use cadmpeg_ir::geometry::pcurve::PcurveInlineForm;
+    use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+
+    let mut ir = open_cylinder(isoparametric_side());
+    let mut sources = Vec::new();
+    for key in ["side-bottom", "side-seam-up", "side-seam-down"] {
+        let coedge = ir
+            .geometry
+            .coedges
+            .iter_mut()
+            .find(|item| keyed(item.id.as_str(), key))
+            .expect("coedge");
+        let use_ = &mut coedge.pcurves[0];
+        let pcurve = ir
+            .geometry
+            .pcurves
+            .iter_mut()
+            .find(|item| item.id == use_.pcurve)
+            .expect("pcurve");
+        let range = pcurve.parameter_range().expect("range").get();
+        use_.parameter_range = Some(DirectedParameterRange::new(range).expect("use interval"));
+        sources.push(pcurve.id.to_string());
+        pcurve.metadata = PcurveMetadata::AsmInline {
+            form: PcurveInlineForm::new(
+                true,
+                [true, false, true, false],
+                FiniteVector::new([0.25, -0.5]).expect("offset"),
+                FitTolerance::try_new(0.001).expect("tolerance"),
+            ),
+        };
+    }
+    let (losses, bytes) = written(&ir, IgesVersion::V5_3);
+    let read = decoded_with(&bytes, &[]);
+    assert_eq!(read.geometry.faces.len(), 2);
+    assert_eq!(read.geometry.bodies.len(), 1);
+    assert!(
+        read.geometry.loops.iter().any(|loop_| {
+            let uses = loop_
+                .coedges()
+                .iter()
+                .filter_map(|id| read.geometry.coedges.iter().find(|coedge| coedge.id == *id))
+                .collect::<Vec<_>>();
+            uses.iter().enumerate().any(|(index, first)| {
+                !first.pcurves.is_empty()
+                    && uses[index + 1..]
+                        .iter()
+                        .any(|second| first.edge == second.edge && !second.pcurves.is_empty())
+            })
+        }),
+        "the seam keeps both parameter-curve uses"
+    );
+    assert!(
+        charged(&losses, "iges/writer.face-omitted").is_empty(),
+        "{losses:#?}"
+    );
+    assert!(
+        charged(&losses, "iges/writer.pcurve-omitted").is_empty(),
+        "{losses:#?}"
+    );
+    let metadata = charged(&losses, "iges/writer.pcurve-metadata-not-represented");
+    for source in &sources {
+        assert!(
+            metadata
+                .iter()
+                .any(|message| message.contains(source) && message.contains("native tail flags")),
+            "{metadata:#?}"
+        );
+    }
+    assert!(
+        metadata
+            .iter()
+            .all(|message| !message.contains("iges:writer:pcurve#")),
+        "{metadata:#?}"
+    );
 }

@@ -8,21 +8,20 @@ use std::collections::BTreeSet;
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::construction::{FrameValue, PlaneValue};
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::ids::{EdgeId, FaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{
     Angle, InteriorAngle, Length, NonZeroLength, PositiveAngle, PositiveLength, PositiveReal,
 };
-use cadmpeg_ir::sketches::SketchId;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
+use cadmpeg_ir::units::{Tolerances, UnitVector3};
 
 use super::build::units::{
     scale_finite_point3, scale_length, scale_nonzero_length, scale_positive_length,
 };
-
-mod arena;
 
 /// The section a sweep consumes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,6 +95,15 @@ pub(super) enum Effect {
     Unread,
 }
 
+impl Effect {
+    /// Whether the decoder infers the effect. The file stores that a sweep
+    /// adds material. That it starts a body or joins one follows from the
+    /// features before it.
+    pub(super) const fn is_inferred(self) -> bool {
+        matches!(self, Self::NewBody | Self::Join)
+    }
+}
+
 /// The depth of an extrusion about its section plane.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum ExtrudeExtent {
@@ -108,10 +116,13 @@ pub(super) enum ExtrudeExtent {
     },
 }
 
+/// A resolved travel vector and an extent when its limits are established.
+pub(super) type SweepTravel = (Option<ExtrudeExtent>, [f64; 3]);
+
 /// The travel of an extrusion.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Travel {
-    Vector(FeatureDirection3),
+    Vector(NonzeroVector3),
     /// A travel whose vector has no finite direction.
     Indefinite,
     /// The decoder reads no travel.
@@ -120,7 +131,7 @@ pub(super) enum Travel {
 
 impl Travel {
     pub(super) fn new(direction: [f64; 3]) -> Self {
-        FeatureDirection3::new(Vector3::from(direction)).map_or(Self::Indefinite, Self::Vector)
+        NonzeroVector3::new(Vector3::from(direction)).map_or(Self::Indefinite, Self::Vector)
     }
 }
 
@@ -129,6 +140,7 @@ pub(super) struct Extrude {
     pub(super) profile: Profile,
     pub(super) travel: Travel,
     pub(super) extent: Option<ExtrudeExtent>,
+    pub(super) measured_from_section: bool,
     pub(super) effect: Effect,
     /// Whether the result is a solid or a sheet.
     pub(super) solid: Option<bool>,
@@ -138,7 +150,7 @@ pub(super) struct Extrude {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct RevolutionAxis {
     pub(super) origin: FinitePoint3,
-    pub(super) direction: FeatureDirection3,
+    pub(super) direction: NonzeroVector3,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -171,12 +183,12 @@ pub(super) enum HolePlacement {
     /// A position and the sense of drilling.
     Directed {
         position: FinitePoint3,
-        direction: FeatureDirection3,
+        direction: NonzeroVector3,
     },
     /// The axis of the bore, whose sense is not established.
     Axis {
         origin: FinitePoint3,
-        axis: FeatureDirection3,
+        axis: NonzeroVector3,
     },
 }
 
@@ -219,24 +231,32 @@ pub(super) struct Thicken {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct PlaneFrame {
     pub(super) origin: FinitePoint3,
-    pub(super) normal: FeatureDirection3,
-    pub(super) u_axis: FeatureDirection3,
+    pub(super) normal: NonzeroVector3,
+    pub(super) u_axis: NonzeroVector3,
 }
 
 impl PlaneFrame {
-    /// A frame whose two directions are perpendicular.
+    /// A frame whose two directions are perpendicular within the tolerances
+    /// the design layer checks.
     pub(super) fn new(origin: Point3, normal: Vector3, u_axis: Vector3) -> Option<Self> {
-        const EPS_PERPENDICULAR: f64 = 1.0e-9;
-
         let frame = Self {
             origin: FinitePoint3::new(origin)?,
-            normal: FeatureDirection3::new(normal)?,
-            u_axis: FeatureDirection3::new(u_axis)?,
+            normal: NonzeroVector3::new(normal)?,
+            u_axis: NonzeroVector3::new(u_axis)?,
         };
-        let scale = frame.normal.norm() * frame.u_axis.norm();
-        (scale.is_finite()
-            && frame.normal.dot(frame.u_axis.get()).abs() <= EPS_PERPENDICULAR * scale)
+        frame
+            .value()?
+            .is_orthonormal(&Tolerances::default())
             .then_some(frame)
+    }
+
+    /// The plane, its directions normalized.
+    pub(super) fn value(&self) -> Option<PlaneValue> {
+        Some(PlaneValue {
+            origin: self.origin,
+            normal: UnitVector3::normalized_nonzero(self.normal.into())?,
+            x_axis: UnitVector3::normalized_nonzero(self.u_axis.into())?,
+        })
     }
 }
 
@@ -250,27 +270,33 @@ pub(super) struct CoordinateFrame {
 }
 
 impl CoordinateFrame {
-    /// A frame whose three directions are unit, perpendicular and
-    /// right-handed.
+    /// A frame whose three directions are unit, and perpendicular and
+    /// right-handed within the tolerances the design layer checks.
     pub(super) fn new(
         origin: Point3,
         x_axis: Vector3,
         y_axis: Vector3,
         z_axis: Vector3,
     ) -> Option<Self> {
-        const EPS_FRAME: f64 = 1.0e-9;
-
         let frame = Self {
             origin: FinitePoint3::new(origin)?,
             x_axis: UnitVector3::new(x_axis)?,
             y_axis: UnitVector3::new(y_axis)?,
             z_axis: UnitVector3::new(z_axis)?,
         };
-        (x_axis.dot(y_axis).abs() <= EPS_FRAME
-            && x_axis.dot(z_axis).abs() <= EPS_FRAME
-            && y_axis.dot(z_axis).abs() <= EPS_FRAME
-            && x_axis.cross(y_axis).dot(z_axis) >= 1.0 - EPS_FRAME)
+        frame
+            .value()
+            .is_orthonormal(&Tolerances::default())
             .then_some(frame)
+    }
+
+    pub(super) fn value(&self) -> FrameValue {
+        FrameValue {
+            origin: self.origin,
+            x_axis: self.x_axis,
+            y_axis: self.y_axis,
+            z_axis: self.z_axis,
+        }
     }
 }
 
@@ -287,16 +313,16 @@ pub(super) struct Helix {
 pub(super) enum HelixAxis {
     Placed {
         origin: FinitePoint3,
-        direction: FeatureDirection3,
+        direction: NonzeroVector3,
+        /// The direction from which the start angle is measured.
+        reference: NonzeroVector3,
         radius: PositiveLength,
         pitch: NonZeroLength,
     },
     /// A helix in a frame the decoder does not read.
     Native {
-        record: NonBlankString,
         radius: PositiveLength,
         rise: Length,
-        pitch: Length,
     },
 }
 
@@ -340,8 +366,8 @@ pub(super) enum Operation {
     Helix(Helix),
     /// A curve relation that states no curve of a known kind.
     CurveEquation {
-        entity_id: u32,
-        assignments: usize,
+        /// The frame the relation's coordinates are in.
+        frame: Option<CoordinateFrame>,
     },
     /// An operation whose meaning is not established.
     Native {
@@ -360,7 +386,9 @@ impl Operation {
         };
         match &mut stored {
             Self::DatumPlane(Some(frame)) => scale_finite_point3(&mut frame.origin, scale)?,
-            Self::CoordinateSystem(Some(frame)) => scale_finite_point3(&mut frame.origin, scale)?,
+            Self::CoordinateSystem(Some(frame)) | Self::CurveEquation { frame: Some(frame) } => {
+                scale_finite_point3(&mut frame.origin, scale)?;
+            }
             Self::Extrude(extrude) => match &mut extrude.extent {
                 Some(ExtrudeExtent::OneSided(length) | ExtrudeExtent::Symmetric(length)) => {
                     scale_nonzero_length(length, scale)?;
@@ -420,15 +448,9 @@ impl Operation {
                     scale_positive_length(radius, scale)?;
                     scale_nonzero_length(pitch, scale)?;
                 }
-                HelixAxis::Native {
-                    radius,
-                    rise,
-                    pitch,
-                    ..
-                } => {
+                HelixAxis::Native { radius, rise } => {
                     scale_positive_length(radius, scale)?;
                     scale_length(rise, scale)?;
-                    scale_length(pitch, scale)?;
                 }
             },
             Self::Sketch(_)

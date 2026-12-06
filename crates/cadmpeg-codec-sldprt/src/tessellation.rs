@@ -8,7 +8,6 @@ use crate::brep::feature_source::FeatureSourceId;
 use crate::brep::PersistentFaceIdentity;
 use crate::container::{ContainerScan, Section};
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
-use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
@@ -19,6 +18,7 @@ use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::tessellation::{TessellationChannel, TessellationMesh};
 use cadmpeg_ir::topology::{FaceBoundary, Sense};
 use cadmpeg_ir::units::OrthonormalFrame3;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::CadIr;
 use std::collections::{HashMap, HashSet};
 
@@ -569,10 +569,10 @@ fn scene_classes(payload: &[u8]) -> Vec<(u32, String)> {
         if !matches!(
             crate::classification::native_object_class(&class.name).tree_node(),
             Some(
-                cadmpeg_ir::features::tree::FeatureTreeNodeRole::AmbientLight
-                    | cadmpeg_ir::features::tree::FeatureTreeNodeRole::DirectionalLight
-                    | cadmpeg_ir::features::tree::FeatureTreeNodeRole::PointLight
-                    | cadmpeg_ir::features::tree::FeatureTreeNodeRole::SpotLight
+                crate::classification::TreeNodeRole::AmbientLight
+                    | crate::classification::TreeNodeRole::DirectionalLight
+                    | crate::classification::TreeNodeRole::PointLight
+                    | crate::classification::TreeNodeRole::SpotLight
             )
         ) {
             continue;

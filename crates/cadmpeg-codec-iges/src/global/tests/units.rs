@@ -195,7 +195,7 @@ fn recovered_global_real_is_strictly_reported_as_noncanonical() {
     let error = IgesCodec
         .decode(
             &mut Cursor::new(bytes),
-            &strict_options(cadmpeg_core::decode::DecodeDepth::Full),
+            &strict_options(cadmpeg_core::decode::DecodeDepth::Design),
         )
         .unwrap_err();
     match error {
@@ -251,7 +251,7 @@ fn an_unknown_flag_three_unit_name_suppresses_geometry_and_charges_one_length_lo
     let error = IgesCodec
         .decode(
             &mut Cursor::new(bytes.clone()),
-            &strict_options(cadmpeg_core::decode::DecodeDepth::Full),
+            &strict_options(cadmpeg_core::decode::DecodeDepth::Design),
         )
         .unwrap_err();
     match error {

@@ -2,7 +2,7 @@
 //! `UP_TO_NEXT` extent proof over the covering face.
 #![allow(clippy::indexing_slicing)]
 
-use super::bundle::{changed, kinds, read, timeline};
+use super::bundle::{changed, design_kinds, read};
 use crate::test_support::*;
 use cadmpeg_core::json;
 use serde_json::Value;
@@ -97,14 +97,9 @@ fn up_to_next_ends_on_the_first_face_every_profile_ray_meets() {
         ),
     ] {
         let (model, report) = read(&bytes).unwrap();
-        assert_eq!(
-            kinds(&model),
-            [
-                "sketch",
-                "extrude",
-                if typed { "extrude" } else { "native" }
-            ]
-        );
+        assert_eq!(design_kinds(&model), ["sketch", "extrude", "extrude"]);
+        let operation = crate::test_support::review::design_operation(&model.ir, "toNext");
+        assert_eq!(operation["value"]["span"]["end"]["kind"], "next");
         let unproved = report.losses().iter().any(|loss| {
             loss.code.as_deref() == Some("onshape/history.not-supported")
                 && loss
@@ -113,16 +108,6 @@ fn up_to_next_ends_on_the_first_face_every_profile_ray_meets() {
         });
         if typed {
             assert!(!unproved, "{:?}", report.losses());
-            let wire = timeline(&model);
-            let termination = &wire["model"]["features"][2]["definition"]["value"]["value"]
-                ["extent"]["side"]["termination"];
-            assert_eq!(termination["kind"], "to_face");
-            assert_eq!(termination["face"]["value"]["faces"], json!(["high2"]));
-            // The target's producer is the feature that made the body.
-            assert!(wire["model"]["features"][2]["dependencies"]
-                .as_array()
-                .unwrap()
-                .contains(&wire["model"]["features"][1]["id"]));
         } else {
             assert!(unproved, "{:?}", report.losses());
         }
@@ -165,20 +150,21 @@ fn up_to_next_takes_a_slanted_planar_end_over_the_complete_profile() {
     });
     let (model, report) = read(&bytes).unwrap();
     assert_eq!(
-        kinds(&model),
+        design_kinds(&model),
         ["sketch", "extrude", "extrude"],
         "{:?}",
         report.losses()
     );
-    let wire = timeline(&model);
-    let extrude = &wire["model"]["features"][2];
-    let termination = &extrude["definition"]["value"]["value"]["extent"]["side"]["termination"];
-    assert_eq!(termination["kind"], "to_face");
-    assert_eq!(termination["face"]["value"]["faces"], json!(["high2"]));
-    assert!(extrude["dependencies"]
-        .as_array()
-        .unwrap()
-        .contains(&wire["model"]["features"][1]["id"]));
+    let operation = crate::test_support::review::design_operation(&model.ir, "toNext");
+    assert_eq!(operation["value"]["span"]["end"]["kind"], "next");
+    assert!(
+        !report
+            .losses()
+            .iter()
+            .any(|loss| loss.code.as_deref() == Some("onshape/history.not-supported")),
+        "{:?}",
+        report.losses()
+    );
 }
 
 /// The `UP_TO_NEXT` bundle with a second body in the rollback state.
@@ -197,7 +183,7 @@ fn up_to_next_with_body(kind: &str, consumed: bool, low: [f64; 3], high: [f64; 3
 
 fn stopped_with(bytes: &[u8], reason: &str) {
     let (model, report) = read(bytes).unwrap();
-    assert_eq!(kinds(&model), ["sketch", "extrude", "native"]);
+    let _operation = crate::test_support::review::design_operation(&model.ir, "toNext");
     assert!(
         report.losses().iter().any(|loss| {
             loss.code.as_deref() == Some("onshape/history.not-supported")
@@ -222,8 +208,16 @@ fn up_to_next_ends_only_on_live_bodies() {
     for kind in ["SHEET", "SOLID"] {
         let (model, report) = read(&up_to_next_with_body(kind, true, low, high)).unwrap();
         assert_eq!(
-            kinds(&model),
+            design_kinds(&model),
             ["sketch", "extrude", "extrude"],
+            "{kind}: {:?}",
+            report.losses()
+        );
+        assert!(
+            !report
+                .losses()
+                .iter()
+                .any(|loss| loss.code.as_deref() == Some("onshape/history.not-supported")),
             "{kind}: {:?}",
             report.losses()
         );
@@ -313,11 +307,9 @@ fn up_to_next_refuses_a_narrow_recess_and_an_uncovered_profile_interior() {
                 .extend(faces.into_iter().filter(|f| f["id"] != "recesslow2"));
         });
         let result = crate::test_support::review::decode(&bytes);
-        let wire = crate::test_support::review::wire(&result);
-        assert_eq!(
-            wire["model"]["features"][2]["definition"]["value"]["kind"],
-            "native"
-        );
+        let operation = crate::test_support::review::design_operation(result.ir(), "toNext");
+        assert_eq!(operation["kind"], "extrude");
+        assert_eq!(operation["value"]["span"]["end"]["kind"], "next");
         assert!(result
             .report()
             .losses
@@ -326,4 +318,49 @@ fn up_to_next_refuses_a_narrow_recess_and_an_uncovered_profile_interior() {
                 && l.message.contains("exact coverage and first intersection")));
         crate::test_support::review::validate(result);
     }
+}
+
+/// The `UP_TO_NEXT` bundle whose profile sketch is one full circle in the box's footprint plane.
+fn up_to_next_circle(center: [f64; 2], radius: f64) -> Vec<u8> {
+    changed(&up_to_next("REMOVE", None), |path, value| {
+        if path.ends_with("features.json") {
+            value["features"][0]["constraints"] = json!([]);
+            value["features"][0]["entities"] = json!([
+                {"btType": "BTMSketchCurve-4", "entityId": "circle", "geometry": {"btType": "BTCurveGeometryCircle-115",
+                    "xCenter": center[0], "yCenter": center[1], "radius": radius, "xDir": 1.0, "yDir": 0.0, "clockwise": false}}
+            ]);
+        }
+    })
+}
+
+#[test]
+fn up_to_next_ends_on_the_first_face_a_circular_profile_lies_on() {
+    // The disk of radius 0.004 about the middle of the 0.02 by 0.01 top face lies inside it.
+    let bytes = up_to_next_circle([0.01, 0.005], 0.004);
+    let (model, report) = read(&bytes).unwrap();
+    assert_eq!(
+        kinds(&model),
+        ["sketch", "extrude", "extrude"],
+        "{:?}",
+        report.losses()
+    );
+    let wire = timeline(&model);
+    let termination = &wire["model"]["features"][2]["definition"]["value"]["value"]["extent"]
+        ["side"]["termination"];
+    assert_eq!(termination["kind"], "to_face");
+    assert_eq!(termination["face"]["value"]["faces"], json!(["high2"]));
+}
+
+#[test]
+fn up_to_next_refuses_a_circular_profile_that_leaves_the_face() {
+    // The disk reaches past the 0.01 wide top face on both sides.
+    stopped_with(
+        &up_to_next_circle([0.01, 0.005], 0.006),
+        "exact coverage and first intersection",
+    );
+    // The disk lies beside the box.
+    stopped_with(
+        &up_to_next_circle([0.03, 0.005], 0.004),
+        "exact coverage and first intersection",
+    );
 }

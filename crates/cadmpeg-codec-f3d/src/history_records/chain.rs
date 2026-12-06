@@ -1418,6 +1418,50 @@ impl AsmHistory {
             })
     }
 
+    /// Visit, oldest first, what [`Self::topology`] gives for each member
+    /// state at an index in `wanted`, holding one materialization at a time
+    /// and caching none.
+    pub(crate) fn visit_topologies(
+        &self,
+        wanted: &BTreeSet<usize>,
+        mut visit: impl FnMut(usize, Option<&AsmHistoricalTopology>),
+    ) {
+        let mut pending = wanted.clone();
+        if let Ok(Some(order)) = self.materialized.order.get_or_init(|| self.bound_chain()) {
+            let validity = self.transition_validity(order);
+            let newest = order.iter().position(|ordinal| wanted.contains(ordinal));
+            let mut materialized = Some(AsmHistoricalTopology::default());
+            for &ordinal in newest
+                .map_or(&[][..], |newest| &order[newest..])
+                .iter()
+                .rev()
+            {
+                materialized = materialized
+                    .filter(|_| validity.get(ordinal) == Some(&true))
+                    .and_then(|mut topology| {
+                        let transition = self.states.get(ordinal)?.transition.as_ref()?;
+                        transition.apply_topology_sorted(&mut topology).ok()?;
+                        Some(topology)
+                    });
+                let Some(topology) = &materialized else {
+                    break;
+                };
+                if pending.remove(&ordinal) {
+                    visit(
+                        ordinal,
+                        Some(topology).filter(|topology| {
+                            self.topology_scope != AsmTopologyScope::Retained
+                                || topology.has_retained_rows()
+                        }),
+                    );
+                }
+            }
+        }
+        for ordinal in pending {
+            visit(ordinal, None);
+        }
+    }
+
     /// Requested revisions and entity kinds, in member-state order.
     pub(crate) fn identity_memberships(
         &self,
@@ -1589,6 +1633,37 @@ impl AsmHistory {
     /// Borrow the cached record archive and subtype table, when present.
     pub(crate) fn cached_record_archive(&self) -> Option<&CachedRecordArchive> {
         self.materialized.record_archive.get().map(Box::as_ref)
+    }
+
+    /// The native ids of the states that hold a body.
+    pub(crate) fn body_states(&self) -> Vec<&str> {
+        let Some(order) = self
+            .materialized
+            .order
+            .get_or_init(|| self.bound_chain())
+            .as_ref()
+            .ok()
+            .and_then(Option::as_ref)
+        else {
+            return Vec::new();
+        };
+        let (validity, _) = self.validity_and_retained(order);
+        let mut bodies = HashSet::<i64>::new();
+        let mut held = Vec::new();
+        for &index in order.iter().rev() {
+            let state = &self.states[index];
+            let Some(transition) = state.transition.as_ref().filter(|_| validity[index]) else {
+                break;
+            };
+            for slot in &transition.topology.bodies.deleted {
+                bodies.remove(slot);
+            }
+            bodies.extend(&transition.topology.bodies.inserted);
+            if !bodies.is_empty() {
+                held.push(state.id.as_str());
+            }
+        }
+        held
     }
 
     /// Drop all cached state topology materializations while retaining

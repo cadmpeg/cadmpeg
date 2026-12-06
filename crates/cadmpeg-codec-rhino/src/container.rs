@@ -335,7 +335,7 @@ pub(crate) fn give_up_table_record(
 
 /// Losses, opaque records and given-up parts from one native-arena install
 /// pass.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct NativeInstall {
     /// Losses from records that could not be transferred.
     pub(crate) losses: Vec<LossNote>,
@@ -1701,12 +1701,12 @@ pub(crate) fn container_only_result(scan: &Scan<'_>) -> Result<Decoded, CodecErr
     let ir = CadIr::decoded(source_meta(primary, SourceMetaDetail::ContainerOnly(scan))?);
     Ok(Decoded {
         ir,
-        body: DecodeBody {
-            transfer: cadmpeg_ir::report::decode::DecodeTransfer::ContainerOnly {},
-            coverage: cadmpeg_ir::report::decode::Coverage::default(),
-            losses,
-            notes,
-            transfer_ledger: cadmpeg_ir::report::decode::TransferLedger::default(),
+        body: {
+            let mut body =
+                DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::ContainerOnly {});
+            body.losses = losses;
+            body.notes = notes;
+            body
         },
         source_fidelity: cadmpeg_ir::SourceFidelity::new(
             cadmpeg_ir::hash::digest::Sha256Digest::digest(scan.data),

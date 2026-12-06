@@ -1,0 +1,293 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Count design records and values that the Fusion reader does not state.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+use cadmpeg_ir::design::expr::{Expression, ExpressionToken};
+use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::parameter::ParameterDefinition;
+use cadmpeg_ir::document::Design;
+use cadmpeg_ir::report::loss::LossNote;
+
+use super::records::Records;
+use crate::design::features::Feature;
+use crate::design::parameters::expression_identifiers;
+use crate::ids::native_stream;
+use crate::loss::F3dLossCode;
+
+pub(super) fn report(
+    records: &Records,
+    stored: &[Feature<'_>],
+    design: &Design,
+    unread: &BTreeSet<FeatureId>,
+    losses: &mut Vec<LossNote>,
+) {
+    let scopes = records
+        .design_parameter_scopes
+        .iter()
+        .map(|scope| (scope.id.as_str(), scope))
+        .collect::<HashMap<_, _>>();
+    let mut families = BTreeMap::<String, usize>::new();
+    for feature in &design.features {
+        if feature.unstated.is_none()
+            && !unread.contains(&feature.id)
+            && !matches!(
+                feature.definition.operation,
+                FeatureOperation::Native { .. } | FeatureOperation::Unresolved { .. }
+            )
+        {
+            continue;
+        }
+        let family = feature
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
+            .and_then(|id| scopes.get(id))
+            .map_or_else(
+                || match &feature.definition.operation {
+                    FeatureOperation::Native { kind, .. } => kind.as_str().to_owned(),
+                    _ => "unresolved".to_owned(),
+                },
+                |scope| scope.kind().as_str().to_owned(),
+            );
+        *families.entry(family).or_default() += 1;
+    }
+    let incomplete = families.values().sum::<usize>();
+    if incomplete != 0 {
+        let families = families
+            .iter()
+            .map(|(family, count)| format!("{family}={count}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        losses.push(F3dLossCode::FeatureDefinitionIncomplete.note(format!(
+            "{incomplete} feature scope(s) have no complete neutral feature definition: {families}."
+        )));
+    }
+    let stated_scopes = design
+        .features
+        .iter()
+        .filter_map(|feature| {
+            feature
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+        })
+        .collect::<HashSet<_>>();
+    let missing_scopes = stored
+        .iter()
+        .filter(|feature| !stated_scopes.contains(feature.scope.id.as_str()))
+        .count();
+    if missing_scopes != 0 {
+        losses.push(F3dLossCode::FeatureScopeUnprojected.note(format!(
+            "{missing_scopes} decoded feature scope(s) have no neutral construction-history feature."
+        )));
+    }
+    let stated_parameters = design
+        .parameters
+        .iter()
+        .filter_map(|parameter| {
+            parameter
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+        })
+        .collect::<HashSet<_>>();
+    let missing_parameters = records
+        .design_parameters
+        .iter()
+        .filter(|parameter| !stated_parameters.contains(parameter.id.as_str()))
+        .count();
+    if missing_parameters != 0 {
+        losses.push(F3dLossCode::ParameterUnprojected.note(format!(
+            "{missing_parameters} decoded Design parameter(s) have no neutral parameter."
+        )));
+    }
+    let mut names = HashMap::<&str, HashSet<&str>>::new();
+    for parameter in &records.design_parameters {
+        if let Some(stream) = native_stream(&parameter.id) {
+            names.entry(stream).or_default().insert(parameter.name());
+        }
+    }
+    let unbound = design
+        .parameters
+        .iter()
+        .filter_map(|parameter| {
+            let stream = native_stream(
+                parameter
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)?,
+            )?;
+            let names = names.get(stream)?;
+            let ParameterDefinition::Expression(Expression::Source { tokens, .. }) =
+                &parameter.definition
+            else {
+                return None;
+            };
+            Some(
+                tokens
+                    .iter()
+                    .filter_map(|token| match token {
+                        ExpressionToken::Text(text) => Some(text.as_str()),
+                        ExpressionToken::Reference(_) => None,
+                    })
+                    .flat_map(expression_identifiers)
+                    .filter(|name| names.contains(name))
+                    .collect::<HashSet<_>>()
+                    .len(),
+            )
+        })
+        .sum::<usize>();
+    if unbound != 0 {
+        losses.push(F3dLossCode::ParameterExpressionUnbound.note(format!(
+            "{unbound} decoded parameter expression symbol(s) name same-stream parameters without a neutral dependency edge."
+        )));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cadmpeg_ir::design::feature::{FeatureDefinition, OperationFamily};
+    use cadmpeg_ir::ids::ProductDefinitionId;
+
+    #[test]
+    fn feature_counts_follow_design_and_positioned_scope_records() {
+        use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+        let scope = DesignParameterScope::empty(
+            "f3d:Design/BulkStream.dat:design-parameter-scope#1",
+            DesignFeatureKind::Extrude,
+            1,
+        );
+        let missing = DesignParameterScope::empty(
+            "f3d:Design/BulkStream.dat:design-parameter-scope#2",
+            DesignFeatureKind::Extrude,
+            2,
+        );
+        let stored = [&scope, &missing].map(|scope| Feature {
+            scope,
+            id: crate::ids::neutral_feature_id(scope),
+            ordinal: u64::from(scope.record_index),
+            name: "Extrude".into(),
+            suppressed: false,
+            sketch: None,
+        });
+        let feature = cadmpeg_ir::design::feature::Feature {
+            id: stored[0].id.clone(),
+            name: None,
+            suppressed: None,
+            definition: FeatureDefinition {
+                operation: FeatureOperation::unresolved(OperationFamily::Extrude),
+                assembly: None,
+                refine: None,
+                fuzzy_tolerance: None,
+            },
+            placement: None,
+            component: None,
+            driven_by: None,
+            unstated: None,
+            native_ref: cadmpeg_ir::native::native_record_id(scope.id.clone()),
+        };
+        let records = Records {
+            design_parameter_scopes: vec![scope.clone(), missing.clone()],
+            ..Default::default()
+        };
+        let mut design = Design::default();
+        design.features.push(feature);
+        let mut losses = Vec::new();
+        report(&records, &stored, &design, &BTreeSet::new(), &mut losses);
+        for code in [
+            F3dLossCode::FeatureDefinitionIncomplete,
+            F3dLossCode::FeatureScopeUnprojected,
+        ] {
+            let note = losses.iter().find(|note| note.code == code.kind()).unwrap();
+            assert!(note.message.starts_with("1 "), "{}", note.message);
+        }
+        design.features[0].definition.operation = FeatureOperation::MaterialRemoval;
+        losses.clear();
+        report(
+            &records,
+            &stored[..1],
+            &design,
+            &BTreeSet::from([stored[0].id.clone()]),
+            &mut losses,
+        );
+        assert!(losses
+            .iter()
+            .any(|note| note.code == F3dLossCode::FeatureDefinitionIncomplete.kind()));
+        losses.clear();
+        report(
+            &records,
+            &stored[..1],
+            &design,
+            &BTreeSet::new(),
+            &mut losses,
+        );
+        assert!(losses.is_empty());
+    }
+
+    #[test]
+    fn parameter_counts_follow_design_expressions_and_streams() {
+        let width = super::super::tests::parameter("Width", None, "1 mm", "mm", 0.1);
+        let mut half =
+            super::super::tests::parameter("Half", None, "Width + Width + External", "mm", 0.1);
+        let make = |parameter: &crate::design::parameters::Parameter| {
+            let mut native = crate::design::decode::parameters::parse_design_parameter_record(
+                &crate::design::test_support::parameter_record(
+                    None,
+                    &parameter.expression,
+                    "User Parameter",
+                    Some("mm"),
+                    &parameter.name,
+                    1.0,
+                ),
+            )
+            .unwrap();
+            native.id = parameter.record.clone();
+            native
+        };
+        let external = super::super::tests::parameter("External", None, "1 mm", "mm", 0.1);
+        let mut other = make(&external);
+        other.id = "f3d:Other/BulkStream.dat:design-parameter#External".into();
+        let records = Records {
+            design_parameters: vec![make(&width), make(&half), other],
+            ..Default::default()
+        };
+        let scopes = BTreeMap::from([(
+            String::new(),
+            ProductDefinitionId::mint("f3d:test:definition#1").unwrap(),
+        )]);
+        let project = |width: crate::design::parameters::Parameter,
+                       half: crate::design::parameters::Parameter| {
+            super::super::parameters::project(
+                &[width, half],
+                &HashMap::new(),
+                &scopes,
+                &BTreeSet::new(),
+                &BTreeSet::new(),
+                &mut Vec::new(),
+            )
+        };
+        let mut design = Design {
+            parameters: project(width.clone(), half.clone()),
+            ..Default::default()
+        };
+        let mut losses = Vec::new();
+        report(&records, &[], &design, &BTreeSet::new(), &mut losses);
+        for code in [
+            F3dLossCode::ParameterUnprojected,
+            F3dLossCode::ParameterExpressionUnbound,
+        ] {
+            let note = losses.iter().find(|note| note.code == code.kind()).unwrap();
+            assert!(note.message.starts_with("1 "), "{}", note.message);
+        }
+        half.dependencies.push(width.id.clone());
+        design.parameters = project(width, half);
+        losses.clear();
+        report(&records, &[], &design, &BTreeSet::new(), &mut losses);
+        assert!(!losses
+            .iter()
+            .any(|note| note.code == F3dLossCode::ParameterExpressionUnbound.kind()));
+    }
+}

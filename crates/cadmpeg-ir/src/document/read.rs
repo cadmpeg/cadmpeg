@@ -28,7 +28,7 @@ use serde_json::Value;
 
 use self::loss::ReadLossCode;
 use self::text::{Found, Member, Scanner, Span};
-use super::{one_zero, CadIr, Design, Model, Topology};
+use super::{one_zero, CadIr, Design, Model, Process, Topology};
 use crate::annotations::Removed;
 use crate::bounds::MAX_DOCUMENT_DEPTH;
 use crate::design::evaluation::Cycles;
@@ -62,10 +62,12 @@ const ROOT_MEMBERS: &[&str] = &[
     "geometry",
     "model",
     "design",
+    "process",
     "native",
 ];
 
-/// The caller's ceilings and strictness for one read.
+/// The caller's ceilings and strictness for one read. Build them with
+/// `..ReadOptions::default()`: a release can add a field.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ReadOptions {
     /// The ceilings of the read (§2.5).
@@ -138,6 +140,7 @@ impl CadirRead {
 
 /// Why a read states no document.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum ReadFailure {
     /// The input holds no JSON object.
     #[error("the input holds no JSON object: {0}")]
@@ -236,10 +239,9 @@ struct Lost {
 
 fn session_failure(error: &CodecError) -> ReadFailure {
     match error {
-        CodecError::ResourceLimit(limit) => ReadFailure::ResourceLimit(ResourceLimit {
-            scope: LimitScope::Session,
-            ..*limit
-        }),
+        CodecError::ResourceLimit(limit) => {
+            ReadFailure::ResourceLimit((*limit).with_scope(LimitScope::Session))
+        }
         other => ReadFailure::Malformed(other.to_string()),
     }
 }
@@ -316,10 +318,8 @@ impl Reader<'_, '_> {
     }
 
     fn refuse(&mut self, limit: ResourceLimit) {
-        self.refusal.get_or_insert(ResourceLimit {
-            scope: LimitScope::Session,
-            ..limit
-        });
+        self.refusal
+            .get_or_insert(limit.with_scope(LimitScope::Session));
     }
 
     fn stopped(&mut self, stop: Option<text::Stop>) {
@@ -585,9 +585,15 @@ impl Reader<'_, '_> {
                 marked
             })
             .collect();
-        let given_up: Vec<(String, BTreeSet<String>)> = lost
+        let given_up: Vec<crate::give_up::GivenUp> = lost
             .iter()
-            .filter_map(|lost| Some((lost.id.clone()?, self.names(lost))))
+            .filter_map(|lost| {
+                Some(crate::give_up::GivenUp {
+                    id: lost.id.clone()?,
+                    named: self.names(lost),
+                    state: lost.path.starts_with("design.evaluations"),
+                })
+            })
             .collect();
         let mut released = Vec::new();
         let outcome = crate::give_up::release_lost(
@@ -626,7 +632,7 @@ impl Reader<'_, '_> {
             Ok(()) => {}
             Err(error @ CodecError::ResourceLimit(_)) => return Err(session_failure(&error)),
             Err(other) => {
-                let ids: Vec<&str> = given_up.iter().map(|(id, _)| id.as_str()).collect();
+                let ids: Vec<&str> = given_up.iter().map(|record| record.id.as_str()).collect();
                 self.report.push(Cause::Unreadable.note(format!(
                     "the records that need the given-up records [{}] are not released: {other}",
                     ids.join(", ")
@@ -1051,6 +1057,10 @@ impl<'r, 'a> Reader<'r, 'a> {
             let mut home = self.home(&mut root, "design", Design::READ_FIELDS);
             Design::read_from(&mut home)
         };
+        let process = {
+            let mut home = self.home(&mut root, "process", Process::READ_FIELDS);
+            Process::read_from(&mut home)
+        };
         let native = self.native(&mut root);
         if let Some(limit) = self.refusal {
             return Err(ReadFailure::ResourceLimit(limit));
@@ -1079,17 +1089,17 @@ impl<'r, 'a> Reader<'r, 'a> {
             geometry,
             model,
             design,
+            process,
             native,
         };
         self.release_lost(&mut document)?;
         let (_, ceiling) = crate::design::read::with_limits(&self.limits, || {
-            super::admit_state_chains(&document.design, Cycles::End)
+            super::admit_state_chains(&document.design, &document.process, Cycles::End)
         });
         if let Some(limit) = ceiling {
-            return Err(ReadFailure::ResourceLimit(ResourceLimit {
-                scope: LimitScope::Session,
-                ..limit
-            }));
+            return Err(ReadFailure::ResourceLimit(
+                limit.with_scope(LimitScope::Session),
+            ));
         }
         let mut fidelity =
             SourceFidelity::new(crate::hash::digest::Sha256Digest::digest(self.bytes));
@@ -1098,10 +1108,9 @@ impl<'r, 'a> Reader<'r, 'a> {
             if let Err(error) = part.commit(self.ctx, &mut document, &mut fidelity) {
                 match error {
                     CodecError::ResourceLimit(limit) => {
-                        return Err(ReadFailure::ResourceLimit(ResourceLimit {
-                            scope: LimitScope::Session,
-                            ..limit
-                        }));
+                        return Err(ReadFailure::ResourceLimit(
+                            limit.with_scope(LimitScope::Session),
+                        ));
                     }
                     other => self.report.push(
                         Cause::Unreadable.note(format!("a given-up part keeps no stub: {other}")),
@@ -1330,6 +1339,7 @@ impl<'r, 'a> Reader<'r, 'a> {
     ) -> Home<'h, 'r, 'a> {
         let class = match name {
             "design" => ArenaClass::Design,
+            "process" => ArenaClass::Process,
             _ => ArenaClass::Model,
         };
         let members = match root.take(name) {

@@ -25,6 +25,10 @@ pub(crate) mod target;
 
 pub(crate) use accounting::{Held, Unwritten, UnwrittenAttributes};
 
+use crate::decode::retired_states;
+use crate::design_read::configurations::Configuration;
+use crate::design_read::parameters::Parameter;
+use crate::design_read::DesignRead;
 use crate::native::SldprtNative;
 use cadmpeg_core::convert::f32_from_f64;
 use cadmpeg_core::decode::tree::XmlDocument;
@@ -35,9 +39,9 @@ use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_ir::attributes::AttributeValue;
 use cadmpeg_ir::codec::write::capacity::{TextCapacity, TextUnit};
 use cadmpeg_ir::codec::write::{edit_dropped_note, ArenaDisposition, ArenaDispositions};
+use cadmpeg_ir::design::evaluation::StateDelta;
+use cadmpeg_ir::design::ids::ConfigurationId;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::parameters::DesignConfiguration;
 use cadmpeg_ir::geometry::{
     nurbs::{NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface},
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
@@ -46,6 +50,7 @@ use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 use cadmpeg_ir::schema::EntityKind;
 use cadmpeg_ir::source_fidelity::CodecDigests;
 use cadmpeg_ir::topology::{BodyKind, Color, Face, FaceBoundary, LoopBoundary, Region, Sense};
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::Annotations;
 use cadmpeg_parasolid::precision;
 
@@ -101,6 +106,8 @@ pub(crate) struct SemanticOutput {
 /// document with.
 pub(crate) struct RetainedSource {
     pub(crate) decoded: cadmpeg_ir::codec::Decoded,
+    /// What the decode read of the design.
+    pub(crate) read: DesignRead,
     pub(crate) native: Option<SldprtNative>,
     comparison: OnceLock<Result<cadmpeg_ir::codec::DecodeResult, SourceReadError>>,
 }
@@ -252,7 +259,7 @@ impl RetainedImage<'_> {
         self.baseline
             .get_or_init(|| {
                 let arena = DecodeArena::new();
-                let mut decoded =
+                let (mut decoded, read) =
                     ctx.with_arena(&arena, |ctx| crate::decode::decode_retained(ctx, self))?;
                 sort_arenas(&mut decoded.ir);
                 let native = decoded
@@ -266,6 +273,7 @@ impl RetainedImage<'_> {
                     .map_err(CodecError::from)?;
                 Ok(RetainedSource {
                     decoded,
+                    read,
                     native,
                     comparison: OnceLock::new(),
                 })
@@ -291,6 +299,7 @@ pub(crate) fn write_semantic_with_records(
     let source = source_image.map(|image| image.baseline(ctx)).transpose()?;
     let patch::Patch {
         ir: patched,
+        read,
         mut native,
         mut renames,
         values: edited_parameters,
@@ -301,30 +310,35 @@ pub(crate) fn write_semantic_with_records(
     } = patch;
     let ir = &patched;
     let mut normalized = ir.clone();
-    normalized.model.configurations = configurations_without_synthesized_snapshot(&normalized);
+    let mut configurations = read.configurations.clone();
     sort_arenas(&mut normalized);
-    let mut content_losses =
-        reduce::unwritable_content(&mut normalized, !retained_records.is_empty(), digests)?;
+    let histories = native
+        .as_ref()
+        .or_else(|| source.and_then(|source| source.native.as_ref()))
+        .map_or(&[][..], |native| &native.feature_histories);
+    let mut content_losses = reduce::unwritable_content(
+        &mut normalized,
+        reduce::HeldPmi {
+            retained: !retained_records.is_empty(),
+            digests,
+            histories,
+        },
+    )?;
+    content_losses.extend(reduce::active_configuration(&mut configurations));
     content_losses.extend(reduce::unwritable_carriers(&mut normalized, false)?);
     if crate::writer_transform::places_bodies(&normalized) {
         // A body whose placement cannot be baked into its geometry is left
-        // out with the records it owns; `reduce::empty_output` charges an
-        // output left with no face once, below.
+        // out with the records it owns.
         let baked = body_drop::encode_without_unwritable_bodies(&normalized, None, |ir| {
             let mut baked = ir.clone();
             crate::writer_transform::bake(&mut baked)?;
             Ok(baked)
         })?;
-        content_losses.extend(
-            baked
-                .losses
-                .into_iter()
-                .filter(|loss| loss.code.local_code() != "output.empty"),
-        );
+        content_losses.extend(baked.losses);
         normalized = baked.partitions;
     }
     sort_arenas(&mut normalized);
-    let assigned = assign_configuration_indices(&mut normalized.model.configurations)?;
+    let assigned = assign_configuration_indices(&mut configurations)?;
     if !assigned.is_empty() {
         content_losses.push(
             crate::loss::SldprtLossCode::WriterConfigurationIdentityAssigned.note(format!(
@@ -361,8 +375,14 @@ pub(crate) fn write_semantic_with_records(
     for (id, held) in default_properties::unwritten(&normalized, &stored) {
         unwritten.record(&id, Unwritten::SavedProperty, held);
     }
-    let retained_partition =
-        retained_partition(&normalized, digests, source_scan, native.as_ref(), ctx)?;
+    let retained_partition = retained_partition(
+        &normalized,
+        &configurations,
+        digests,
+        source_scan,
+        native.as_ref(),
+        ctx,
+    )?;
     let linear_resolution = precision::written_linear_resolution(normalized.tolerances.linear);
     // The IR stores canonical millimetres; Parasolid stores metres.
     let length_scale = 0.001;
@@ -384,18 +404,18 @@ pub(crate) fn write_semantic_with_records(
     if !retain_native_brep {
         losses.extend(reduce::unwritable_carriers(&mut normalized, true)?);
     }
-    let mut stale = stale::StaleStates::of(&normalized, &shaped);
+    let mut stale = stale::StaleStates::of(&normalized, &configurations, &shaped);
     if let Some(native) = native.as_mut() {
-        losses.extend(keywords_text::readable_keywords(&normalized, native));
+        losses.extend(keywords_text::readable_keywords(&read, native));
     }
-    let validation = validate_with_model_snapshot(&mut normalized)?;
+    let validation = cadmpeg_ir::validate::validate_neutral(&normalized)?;
     let ir = &normalized;
     losses.extend(reduce::invalid_records(ir, &validation));
     if !retain_native_brep {
         losses.extend(reduce::edge_ranges_omitted(ir, annotations, ctx)?);
-        losses.extend(reduce::producer_attributes_omitted(ir));
+        losses.extend(reduce::producer_attributes_omitted(ir, &configurations));
     }
-    losses.extend(reduce::empty_output(ir));
+    losses.extend(reduce::empty_output(ir, &configurations));
     let brep_empty = ir.geometry.faces.is_empty();
     let coverage = if synthesized {
         synthesis_coverage()
@@ -418,7 +438,8 @@ pub(crate) fn write_semantic_with_records(
             // The source holds no partition either.
             Vec::new()
         } else {
-            let generated = faceless_partitions(ir, length_scale, written_resolution)?;
+            let generated =
+                faceless_partitions(ir, &configurations, (length_scale, written_resolution))?;
             bodiless_partitions.extend(generated.bodiless);
             losses.extend(generated.losses);
             generated.sections
@@ -430,9 +451,12 @@ pub(crate) fn write_semantic_with_records(
             "the body is not written",
         ));
         let encoded = body_drop::encode_without_unwritable_bodies(ir, None, |ir| {
-            generated_partitions(ir, length_scale, written_resolution)
+            generated_partitions(ir, &configurations, (length_scale, written_resolution))
         })?;
         losses.extend(encoded.losses);
+        if let Some(reduced) = &encoded.reduced {
+            losses.extend(reduce::empty_output(reduced, &configurations));
+        }
         let written = encoded.reduced.as_ref().unwrap_or(ir);
         losses.extend(reduce::cache_tolerances_omitted(written));
         losses.extend(reduce::unchained_face_loops(written));
@@ -703,6 +727,8 @@ pub(crate) fn write_semantic_with_records(
         RetainedBlockPatches {
             active_configuration: patch_active_configuration,
             edited_parameters: &edited_parameters,
+            configurations: &configurations,
+            parameters: &read.parameters,
             native: native.as_ref(),
             stale: &stale.configurations,
             source: source_image,
@@ -716,9 +742,7 @@ pub(crate) fn write_semantic_with_records(
         ctx,
         opaque.blocks.iter().map(|(_, payload)| payload.as_slice()),
     )?;
-    let mut envelope_configuration = ir
-        .model
-        .configurations
+    let mut envelope_configuration = configurations
         .iter()
         .find(|value| value.active)
         .map(|active| {
@@ -955,10 +979,10 @@ fn native_skeleton_losses(
 /// `retained_brep` states that the retained Parasolid partition was replayed
 /// because `brep_local_sha256` still matches. Only that partition carries
 /// pcurves and procedural constructions: the generated and patched partitions
-/// do not encode them. `pmi` is `Reported`: the retained `PMISemanticDataDB`
-/// block carries the PMI its baseline digests, `WriterPmiOmitted` names PMI
-/// with no such block or baseline, and `export:edit.dropped` names PMI that
-/// differs from its baseline. Design
+/// do not encode them. `pmi` is `Reported`: the retained SWIFT block carries
+/// the PMI its baseline digests and the Keywords history its notes,
+/// `WriterPmiOmitted` names PMI that neither holds, and `export:edit.dropped`
+/// names PMI that differs from what they hold. Design
 /// records reach the output through the native history lanes, synchronized
 /// from the neutral arenas declared `Written`; the other document arenas are
 /// not read.
@@ -971,7 +995,7 @@ fn native_skeleton_losses(
 /// `tessellations` stays `Written`: every mesh is written, and
 /// `WriterTessellationMetadataOmitted` charges only fields of written meshes.
 fn semantic_coverage(retained_brep: bool) -> ArenaDispositions {
-    use ArenaDisposition::{Dropped, Ignored, Omitted, Reported, Written};
+    use ArenaDisposition::{Dropped, Omitted, Reported, Written};
     let brep_carried = if retained_brep { Written } else { Omitted };
     ArenaDispositions {
         bodies: Written,
@@ -990,26 +1014,11 @@ fn semantic_coverage(retained_brep: bool) -> ArenaDispositions {
         procedural_surfaces: brep_carried,
         procedural_curves: brep_carried,
         assets: Omitted,
-        features: Written,
-        feature_input_topologies: Omitted,
-        feature_result_topologies: Omitted,
-        configurations: Written,
-        parameters: Written,
-        sketches: Written,
-        sketch_entities: Written,
-        sketch_constraints: Written,
-        spatial_sketches: Written,
-        spatial_sketch_entities: Written,
-        spatial_sketch_constraints: Omitted,
-        spreadsheets: Omitted,
         product_definitions: Omitted,
         occurrences: Omitted,
-        assembly_joints: Omitted,
         drawings: Omitted,
-        semantic_annotations: Omitted,
         tessellations: Written,
         point_clouds: Omitted,
-        history_bodies: Ignored,
         appearances: Reported,
         appearance_bindings: Reported,
         attributes: Reported,
@@ -1024,28 +1033,15 @@ fn semantic_coverage(retained_brep: bool) -> ArenaDispositions {
         solver_settings: Omitted,
         declared_measures: Omitted,
         design: cadmpeg_ir::codec::write::DesignArenaDispositions::uniform(Omitted),
+        process: cadmpeg_ir::codec::write::ProcessArenaDispositions::uniform(Omitted),
     }
 }
 
-/// What a synthesis does with each arena. It reads no design arena that the
-/// CADIR wire omits, and its plan names each design record it does not write.
+/// What a synthesis does with each arena: its plan names each design record
+/// it does not write.
 fn synthesis_coverage() -> ArenaDispositions {
-    use ArenaDisposition::{Ignored, Reported};
+    use ArenaDisposition::Reported;
     ArenaDispositions {
-        features: Ignored,
-        feature_input_topologies: Ignored,
-        feature_result_topologies: Ignored,
-        configurations: Ignored,
-        parameters: Ignored,
-        sketches: Ignored,
-        sketch_entities: Ignored,
-        sketch_constraints: Ignored,
-        spatial_sketches: Ignored,
-        spatial_sketch_entities: Ignored,
-        spatial_sketch_constraints: Ignored,
-        spreadsheets: Ignored,
-        assembly_joints: Ignored,
-        history_bodies: Ignored,
         design: cadmpeg_ir::codec::write::DesignArenaDispositions::uniform(Reported),
         ..semantic_coverage(false)
     }
@@ -1073,26 +1069,11 @@ pub(crate) fn stored_part_coverage() -> ArenaDispositions {
         procedural_surfaces: Reported,
         procedural_curves: Reported,
         assets: Reported,
-        features: Reported,
-        feature_input_topologies: Reported,
-        feature_result_topologies: Reported,
-        configurations: Reported,
-        parameters: Reported,
-        sketches: Reported,
-        sketch_entities: Reported,
-        sketch_constraints: Reported,
-        spatial_sketches: Reported,
-        spatial_sketch_entities: Reported,
-        spatial_sketch_constraints: Reported,
-        spreadsheets: Reported,
         product_definitions: Reported,
         occurrences: Reported,
-        assembly_joints: Reported,
         drawings: Reported,
-        semantic_annotations: Reported,
         tessellations: Reported,
         point_clouds: Reported,
-        history_bodies: Reported,
         appearances: Reported,
         appearance_bindings: Reported,
         attributes: Reported,
@@ -1107,13 +1088,14 @@ pub(crate) fn stored_part_coverage() -> ArenaDispositions {
         solver_settings: Reported,
         declared_measures: Reported,
         design: cadmpeg_ir::codec::write::DesignArenaDispositions::uniform(Reported),
+        process: cadmpeg_ir::codec::write::ProcessArenaDispositions::uniform(Reported),
     }
 }
 
 /// Give each configuration the distinct name and partition index SLDPRT
 /// stores, and return an entry for each one the writer assigned.
 fn assign_configuration_indices(
-    configurations: &mut [cadmpeg_ir::features::parameters::DesignConfiguration],
+    configurations: &mut [Configuration],
 ) -> Result<Vec<String>, CodecError> {
     let mut assigned = Vec::new();
     let mut used = HashSet::new();
@@ -1166,9 +1148,8 @@ fn assign_configuration_indices(
 }
 
 /// The name of the configuration row that states the active state of `ir`.
-fn active_configuration_name(ir: &CadIr) -> String {
-    ir.model
-        .configurations
+fn active_configuration_name(ir: &CadIr, configurations: &[Configuration]) -> String {
+    configurations
         .iter()
         .find(|value| value.active)
         .and_then(|value| value.name.clone())
@@ -1201,70 +1182,6 @@ fn push_xml_attribute_value(output: &mut String, value: &str) {
     }
 }
 
-/// Drop the design-state snapshot the decoder fabricates on the active
-/// configuration when the native records carry none.
-///
-/// Nothing in the file encodes that snapshot, so it cannot be written back.
-pub(crate) fn configurations_without_synthesized_snapshot(
-    ir: &CadIr,
-) -> Vec<cadmpeg_ir::features::parameters::DesignConfiguration> {
-    let mut configurations = ir.model.configurations.clone();
-    let Some(id) = ir.source.as_ref().and_then(|source| {
-        source
-            .attributes
-            .get("sldprt_configuration_snapshot_synthesized")
-            .cloned()
-    }) else {
-        return configurations;
-    };
-    for configuration in &mut configurations {
-        if configuration.id.as_str() == id {
-            configuration.feature_states.clear();
-            configuration.parameter_values.clear();
-        }
-    }
-    configurations
-}
-
-/// Validate `ir` as its written part decodes when the model suppresses a
-/// feature: the decoder restates the synthesized active snapshot from the
-/// model, and validation requires the active configuration to state each
-/// suppression. The snapshot is cleared again for the write.
-fn validate_with_model_snapshot(
-    ir: &mut CadIr,
-) -> Result<cadmpeg_ir::report::check::ValidationReport, CodecError> {
-    let synthesized = ir.source.as_ref().and_then(|source| {
-        source
-            .attributes
-            .get("sldprt_configuration_snapshot_synthesized")
-    });
-    let Some(index) = synthesized
-        .and_then(|id| {
-            ir.model
-                .configurations
-                .iter()
-                .position(|configuration| configuration.id.as_str() == id)
-        })
-        .filter(|_| {
-            ir.model
-                .features
-                .iter()
-                .any(|feature| feature.suppressed == Some(true))
-        })
-    else {
-        return cadmpeg_ir::validate::validate_neutral(ir, Vec::new());
-    };
-    let snapshot = crate::decode::model_snapshot(&ir.model);
-    let configuration = &mut ir.model.configurations[index];
-    configuration.parameter_values = snapshot.parameter_values;
-    configuration.feature_states = snapshot.feature_states;
-    let validation = cadmpeg_ir::validate::validate_neutral(ir, Vec::new());
-    let configuration = &mut ir.model.configurations[index];
-    configuration.parameter_values.clear();
-    configuration.feature_states.clear();
-    validation
-}
-
 fn sort_arenas(ir: &mut CadIr) {
     ir.geometry.bodies.sort_by(|a, b| a.id.cmp(&b.id));
     ir.geometry.regions.sort_by(|a, b| a.id.cmp(&b.id));
@@ -1285,7 +1202,6 @@ fn sort_arenas(ir: &mut CadIr) {
     ir.geometry
         .procedural_curves
         .sort_by(|a, b| a.id.cmp(&b.id));
-    ir.model.features.sort_by(|a, b| a.id.cmp(&b.id));
     ir.model.tessellations.sort_by(|a, b| a.id.cmp(&b.id));
     ir.model.appearances.sort_by(|a, b| a.id.cmp(&b.id));
     ir.model.attributes.sort_by(|a, b| a.id.cmp(&b.id));
@@ -1368,6 +1284,7 @@ fn member_records<'a>(
 /// partition to replay and is written out in full.
 fn retained_partition(
     ir: &CadIr,
+    configurations: &[Configuration],
     digests: &CodecDigests,
     source_scan: Option<&crate::container::ContainerScan<'_>>,
     native: Option<&SldprtNative>,
@@ -1387,12 +1304,16 @@ fn retained_partition(
     };
     let original_section = site.name();
     let section = native
-        .and_then(|native| remapped_partition_section(ir, native, &original_section))
+        .and_then(|native| remapped_partition_section(configurations, native, &original_section))
         .unwrap_or(original_section);
     Ok(Some((section, site.section.payload().to_vec())))
 }
 
-fn remapped_partition_section(ir: &CadIr, native: &SldprtNative, section: &str) -> Option<String> {
+fn remapped_partition_section(
+    configurations: &[Configuration],
+    native: &SldprtNative,
+    section: &str,
+) -> Option<String> {
     let old_index = crate::container::configuration_index(section)?;
     let native_id = native
         .feature_histories
@@ -1401,9 +1322,7 @@ fn remapped_partition_section(ir: &CadIr, native: &SldprtNative, section: &str) 
         .find(|configuration| configuration.source_index == u32::try_from(old_index).ok())?
         .id
         .as_str();
-    let new_index = ir
-        .model
-        .configurations
+    let new_index = configurations
         .iter()
         .find(|configuration| configuration.native_ref.as_deref() == Some(native_id))?
         .source_index?;
@@ -1442,8 +1361,15 @@ pub(crate) fn linear_tolerance_local_sha256(ir: &CadIr) -> Result<String, CodecE
     Ok(cadmpeg_ir::hash::sha256_hex(&bytes))
 }
 
+/// The digest of the PMI that the SWIFT block supplies.
 pub(crate) fn pmi_local_sha256(ir: &CadIr) -> Result<String, CodecError> {
-    let bytes = json::to_vec(&ir.model.pmi)
+    let supplied = ir
+        .model
+        .pmi
+        .iter()
+        .filter(|pmi| crate::swift::supplies(pmi))
+        .collect::<Vec<_>>();
+    let bytes = json::to_vec(&supplied)
         .map_err(|error| CodecError::malformed(format_args!("cannot hash SLDPRT PMI: {error}")))?;
     Ok(cadmpeg_ir::hash::sha256_hex(&bytes))
 }
@@ -1492,14 +1418,14 @@ fn linear_tolerance_unstated(
 /// BODY storing `linear_resolution` (metres).
 fn generated_partitions(
     ir: &CadIr,
-    length_scale: f64,
-    linear_resolution: f64,
+    configurations: &[Configuration],
+    (length_scale, linear_resolution): (f64, f64),
 ) -> Result<Generated, CodecError> {
     if ir.geometry.faces.is_empty() {
-        return faceless_partitions(ir, length_scale, linear_resolution);
+        return faceless_partitions(ir, configurations, (length_scale, linear_resolution));
     }
-    if !ir.model.configurations.is_empty() {
-        return configuration_partitions(ir, length_scale, linear_resolution);
+    if !configurations.is_empty() {
+        return configuration_partitions(ir, configurations, (length_scale, linear_resolution));
     }
     Ok(Generated {
         sections: vec![partition(ir, 0, length_scale, linear_resolution)?],
@@ -1534,12 +1460,10 @@ fn partition(
 
 pub(crate) fn configuration_partitions(
     ir: &CadIr,
-    length_scale: f64,
-    linear_resolution: f64,
+    configurations: &[Configuration],
+    (length_scale, linear_resolution): (f64, f64),
 ) -> Result<Generated, CodecError> {
-    let configured = ir
-        .model
-        .configurations
+    let configured = configurations
         .iter()
         .flat_map(|configuration| {
             configuration
@@ -1561,13 +1485,13 @@ pub(crate) fn configuration_partitions(
             body.id.as_str()
         )));
     }
-    let mut configurations = ir.model.configurations.iter().collect::<Vec<_>>();
+    let mut configurations = configurations.iter().collect::<Vec<_>>();
     configurations.sort_by_key(|configuration| configuration.ordinal);
     let mut generated = Generated::default();
     for configuration in configurations {
         let stored = match configuration.bodies.as_deref() {
             Some(_) => None,
-            None => match stored_state(ir, configuration) {
+            None => match stored_document(ir, configuration) {
                 Some(state) => Some(state),
                 None => continue,
             },
@@ -1578,8 +1502,10 @@ pub(crate) fn configuration_partitions(
                 configuration.id.as_str()
             ))
         })?;
-        match (configuration.bodies.as_deref(), stored) {
-            (_, Some(state)) => {
+        let mut bodies = configuration.bodies.as_deref().unwrap_or_default().to_vec();
+        bodies.retain(|body| ir.geometry.bodies.iter().any(|row| row.id == *body));
+        match stored {
+            Some(state) => {
                 stored_partition(
                     &state,
                     configuration,
@@ -1588,16 +1514,16 @@ pub(crate) fn configuration_partitions(
                     &mut generated,
                 )?;
             }
-            (Some(bodies), None) if !bodies.is_empty() => {
+            None if !bodies.is_empty() => {
                 let section = partition(
-                    &body_subset(ir, bodies)?,
+                    &body_subset(ir, &bodies)?,
                     index,
                     length_scale,
                     linear_resolution,
                 )?;
                 generated.sections.push(section);
             }
-            _ => {
+            None => {
                 let section = bodiless_partition(index, &mut generated.bodiless)?;
                 generated.sections.push(section);
             }
@@ -1612,7 +1538,7 @@ pub(crate) fn configuration_partitions(
 /// a state left with no body is written as a partition that holds none.
 fn stored_partition(
     state: &CadIr,
-    configuration: &DesignConfiguration,
+    configuration: &Configuration,
     index: u32,
     (length_scale, linear_resolution): (f64, f64),
     generated: &mut Generated,
@@ -1653,11 +1579,22 @@ pub(super) fn reserve_configuration_index(
     }
 }
 
-/// A document of the geometry of the state the design stores for a
-/// configuration whose body list the decoder moved into its evaluation:
+/// The state the design stores for a configuration whose body list the
+/// decoder moved into its evaluation.
+fn stored_state<'a>(
+    ir: &'a CadIr,
+    configuration: &Configuration,
+) -> Option<(&'a ConfigurationId, &'a StateDelta)> {
+    if configuration.bodies.is_some() {
+        return None;
+    }
+    retired_states::stored_state(ir, configuration.native_ref.as_deref()?)
+}
+
+/// A document of the geometry of the [`stored_state`] of a configuration:
 /// all that [`brep_body`] reads. Its faces carry their own colours.
-fn stored_state(ir: &CadIr, configuration: &DesignConfiguration) -> Option<CadIr> {
-    let (_, state) = crate::decode::retired_states::stored_state(ir, configuration)?;
+fn stored_document(ir: &CadIr, configuration: &Configuration) -> Option<CadIr> {
+    let (_, state) = stored_state(ir, configuration)?;
     let mut subset = CadIr::empty();
     subset.geometry = state.records.clone();
     subset.tolerances = ir.tolerances;
@@ -1671,17 +1608,17 @@ fn stored_state(ir: &CadIr, configuration: &DesignConfiguration) -> Option<CadIr
 /// A file with no partition is not an SLDPRT part its readers detect.
 fn faceless_partitions(
     ir: &CadIr,
-    length_scale: f64,
-    linear_resolution: f64,
+    configurations: &[Configuration],
+    (length_scale, linear_resolution): (f64, f64),
 ) -> Result<Generated, CodecError> {
-    let mut indices = BTreeMap::<u32, Option<(CadIr, &DesignConfiguration)>>::new();
-    for configuration in &ir.model.configurations {
+    let mut indices = BTreeMap::<u32, Option<(CadIr, &Configuration)>>::new();
+    for configuration in configurations {
         let Some(index) = configuration.source_index else {
             continue;
         };
         let state = indices.entry(index).or_default();
         if state.is_none() {
-            *state = stored_state(ir, configuration).map(|stored| (stored, configuration));
+            *state = stored_document(ir, configuration).map(|stored| (stored, configuration));
         }
     }
     if indices.is_empty() {
@@ -1881,7 +1818,9 @@ struct RetainedBlockPatches<'a> {
     /// The active configuration name in the document XML.
     active_configuration: bool,
     /// The PMI records of these parameters; other records keep their bytes.
-    edited_parameters: &'a HashSet<cadmpeg_ir::features::ParameterId>,
+    edited_parameters: &'a HashSet<cadmpeg_ir::design::ids::ParameterId>,
+    configurations: &'a [Configuration],
+    parameters: &'a [Parameter],
     /// The native records of the output.
     native: Option<&'a SldprtNative>,
     /// The configurations, by name, whose stale mark the write sets.
@@ -1904,8 +1843,7 @@ fn opaque_blocks(
     patches: RetainedBlockPatches<'_>,
 ) -> Result<OpaqueBlocks, CodecError> {
     let native = patches.native;
-    let active_name = match ir
-        .model
+    let active_name = match patches
         .configurations
         .iter()
         .find(|value| value.active && patches.active_configuration)
@@ -1936,7 +1874,9 @@ fn opaque_blocks(
         if lower.ends_with("-partition")
             && native
                 .as_ref()
-                .and_then(|native| remapped_partition_section(ir, native, section))
+                .and_then(|native| {
+                    remapped_partition_section(patches.configurations, native, section)
+                })
                 .is_some_and(|remapped| generated_partitions.contains(&remapped))
         {
             continue;
@@ -1970,6 +1910,7 @@ fn opaque_blocks(
         if lower.contains("pmisemanticdatadb") {
             kept_edits.extend(crate::pmi::patch_payload(
                 ir,
+                patches.parameters,
                 record.id.as_str(),
                 &mut payload,
                 &|id| patches.edited_parameters.contains(id),
@@ -2112,7 +2053,15 @@ fn patch_retained_swobjects_metadata(
             unwritten.record(attribute.id.as_str(), reason, held);
             continue;
         }
-        attributes.push((provenance.stream().to_owned(), provenance.offset, attribute));
+        let Some(offset) = provenance.offset else {
+            unwritten.record(
+                attribute.id.as_str(),
+                Unwritten::RetainedMismatch,
+                Held::Source,
+            );
+            continue;
+        };
+        attributes.push((provenance.stream().to_owned(), offset, attribute));
     }
     attributes.sort_by(|left, right| (&left.0, Reverse(left.1)).cmp(&(&right.0, Reverse(right.1))));
 
@@ -2602,6 +2551,7 @@ fn resolved_feature_payload(
         &lane.id,
         &lane.names,
     )?;
+    crate::resolved_features::parameter_classes::recover_lane_real_cells(&mut expected_lane);
     expected_lane.relation_bindings = crate::resolved_features::markers::relation_bindings(
         &lane.id,
         &lane.classes,
@@ -5336,20 +5286,29 @@ mod nurbs_write_tests {
     use cadmpeg_ir::math::Point3;
     use cadmpeg_ir::source_fidelity::CodecDigests;
 
+    fn held(retained: bool, digests: &CodecDigests) -> super::reduce::HeldPmi<'_> {
+        super::reduce::HeldPmi {
+            retained,
+            digests,
+            histories: &[],
+        }
+    }
+
     #[test]
     fn pmi_without_its_baseline_is_dropped_and_named_and_an_edit_of_it_is_named() {
         let mut ir = CadIr::empty();
         ir.model.pmi.push(cadmpeg_ir::PmiAnnotation {
+            unstated: None,
             id: cadmpeg_ir::ids::PmiId::mint("sldprt:model:pmi#A1").expect("identity grammar"),
             name: Some("datum A".into()),
             visible: None,
-            targets: vec![cadmpeg_ir::PmiTarget::ShapeAspect {
-                source_id: cadmpeg_core::text::NonBlankString::new("F1")
-                    .expect("nonempty source identity"),
-            }
+            targets: vec![cadmpeg_ir::PmiTarget::unresolved(
+                cadmpeg_ir::codec_id!("sldprt"),
+                cadmpeg_core::text::NonBlankString::new("F1").expect("nonempty source identity"),
+            )
             .into()],
             definition: cadmpeg_ir::PmiDefinition::Datum {
-                identification: "A".into(),
+                identification: cadmpeg_core::text::NonBlankString::new("A"),
             },
             native_ref: None,
             native_options: cadmpeg_ir::design::options::NativeOptions::new(),
@@ -5360,9 +5319,11 @@ mod nurbs_write_tests {
             cadmpeg_core::nonblank_const!(PMI_LOCAL_DIGEST_ATTRIBUTE),
             Sha256Digest::try_from(hash).expect("SHA-256 digest"),
         )]);
-        assert!(super::reduce::unwritable_content(&mut ir, true, &digests)
-            .expect("PMI digest")
-            .is_empty());
+        assert!(
+            super::reduce::unwritable_content(&mut ir, held(true, &digests))
+                .expect("PMI digest")
+                .is_empty()
+        );
         assert_eq!(ir.model.pmi.len(), 1);
 
         let cadmpeg_ir::PmiDefinition::Datum { identification } =
@@ -5370,9 +5331,9 @@ mod nurbs_write_tests {
         else {
             panic!("datum definition");
         };
-        *identification = "B".into();
+        *identification = cadmpeg_core::text::NonBlankString::new("B");
         let losses =
-            super::reduce::unwritable_content(&mut ir, true, &digests).expect("PMI digest");
+            super::reduce::unwritable_content(&mut ir, held(true, &digests)).expect("PMI digest");
         assert_eq!(losses.len(), 1);
         assert_eq!(losses[0].code.local_code(), "edit.dropped");
         assert!(losses[0].message.contains("sldprt:model:pmi#A1"));
@@ -5380,14 +5341,14 @@ mod nurbs_write_tests {
 
         // Without the retained SWIFT block, no PMI is written.
         let mut unretained = ir.clone();
-        let losses = super::reduce::unwritable_content(&mut unretained, false, &digests)
+        let losses = super::reduce::unwritable_content(&mut unretained, held(false, &digests))
             .expect("PMI digest");
         assert_eq!(losses.len(), 1);
         assert_eq!(losses[0].code.local_code(), "writer.pmi-omitted");
         assert!(losses[0].message.contains("sldprt:model:pmi#A1"));
         assert!(unretained.model.pmi.is_empty());
 
-        let losses = super::reduce::unwritable_content(&mut ir, true, &CodecDigests::new())
+        let losses = super::reduce::unwritable_content(&mut ir, held(true, &CodecDigests::new()))
             .expect("PMI digest");
         assert_eq!(losses.len(), 1);
         assert_eq!(losses[0].code.local_code(), "writer.pmi-omitted");

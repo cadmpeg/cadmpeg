@@ -22,7 +22,8 @@ fn curve_expression_frame_admits_only_finite_local_origin() {
         crate::decode::with_service_context(|ctx| crate::curve::expression_helix(ctx, &record))
             .expect("decode the expression helix")
             .expect("affine helix");
-    assert!(super::curve_expression_helix_definition(&record, &helix).is_some());
+    let frame = super::curve_expression_frame(&record).expect("orthogonal frame");
+    assert!(super::curve_expression_helix_definition(frame, &helix).is_some());
 }
 
 #[test]
@@ -208,27 +209,4 @@ fn curve_expression_transfer_emits_one_feature() {
         run(DecodePolicy::service()).expect("transfer curve expression features"),
         1
     );
-}
-
-#[test]
-fn curve_expression_feature_labels_keep_source_spelling() {
-    assert_eq!(
-        super::curve_expression_feature_labels(7),
-        ("Curve Equation 7".to_string(), "crv_fr_eqn".to_string())
-    );
-}
-
-#[test]
-fn curve_expression_source_text_joins_lines() {
-    let lines = [
-        crate::curve::CurveExpressionLine {
-            text: "alpha".to_string(),
-            offset: 0,
-        },
-        crate::curve::CurveExpressionLine {
-            text: "beta".to_string(),
-            offset: 6,
-        },
-    ];
-    assert_eq!(super::curve_expression_source_text(&lines), "alpha\nbeta");
 }

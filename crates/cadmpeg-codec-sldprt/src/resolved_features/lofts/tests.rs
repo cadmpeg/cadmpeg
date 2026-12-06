@@ -1,15 +1,9 @@
 //! Loft section and guide operands of `moBlend_c` records.
 
-use super::{bind_guides, enrich_history_loft_inputs, retained_guides};
-use crate::loss::SldprtLossCode;
+use super::{operands, LoftOperands};
 use crate::records::{
     Feature, FeatureHistory, FeatureInputLane, FeatureInputName, FeatureSource, ObjectId,
 };
-use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::operation_settings::BooleanOp;
-use cadmpeg_ir::features::profiles::{LoftSection, PathRef, PlanarProfileRef, ProfileRef};
-use cadmpeg_ir::features::{FeatureDefinition, FeatureId, FeatureOperation, LoftGuidance};
-use cadmpeg_ir::report::loss::{LossKind, LossNote};
 use std::collections::BTreeMap;
 
 const GENERAL_CURVE_REF: u16 = 0x809c;
@@ -212,63 +206,51 @@ fn history() -> FeatureHistory {
     }
 }
 
-fn enrich(histories: &mut [FeatureHistory], lanes: &[FeatureInputLane]) -> Vec<LossNote> {
-    enrich_history_loft_inputs(histories, lanes)
+fn stored_lanes(histories: &[FeatureHistory], lanes: &[FeatureInputLane]) -> Option<LoftOperands> {
+    operands(&histories[0].features[5], histories, lanes)
 }
 
-fn apply(record: &Record, extra: &[(&str, u32, u64)]) -> (Feature, Vec<LossNote>) {
-    let mut histories = [history()];
-    let losses = enrich(&mut histories, &[lane("lane#7", record, 0, extra)]);
-    let [history] = histories;
-    let loft = history
-        .features
-        .into_iter()
-        .find(|feature| feature.id == "loft")
-        .unwrap();
-    (loft, losses)
+fn read_lanes(histories: &[FeatureHistory], lanes: &[FeatureInputLane]) -> LoftOperands {
+    stored_lanes(histories, lanes).expect("a lane holds the loft")
 }
 
-fn profiles(feature: &Feature) -> Option<&str> {
-    feature.properties.get("Profiles").map(String::as_str)
+fn read(record: &Record, extra: &[(&str, u32, u64)]) -> LoftOperands {
+    read_lanes(&[history()], &[lane("lane#7", record, 0, extra)])
 }
 
-fn codes(losses: &[LossNote]) -> Vec<LossKind> {
-    losses.iter().map(|loss| loss.code.clone()).collect()
+fn sections(operands: &LoftOperands) -> Result<Vec<&str>, &str> {
+    match &operands.sections {
+        Ok(records) => Ok(records.iter().map(String::as_str).collect()),
+        Err(reason) => Err(reason),
+    }
 }
 
-fn assert_unresolved(losses: &[LossNote], reason: &str) {
-    assert_eq!(
-        codes(losses),
-        [SldprtLossCode::FeatureLoftSectionsUnresolved.kind()]
-    );
-    assert_eq!(
-        losses[0].message,
-        format!("loft keeps no sections: {reason}.")
-    );
+fn guides(operands: &LoftOperands) -> Result<usize, &'static str> {
+    operands.guides
 }
+
+const UNREADABLE: &str = "its section records are unreadable";
+const GUIDES_UNREADABLE: &str = "its guide-curve records are unreadable";
 
 #[test]
 fn sections_name_their_sketches_by_source_in_stored_order() {
-    let (loft, losses) = apply(&Record::sections(&[12, 11]), &[]);
-    assert_eq!(profiles(&loft), Some("12,11"));
-    assert!(losses.is_empty());
+    let read = read(&Record::sections(&[12, 11]), &[]);
+    assert_eq!(sections(&read), Ok(vec!["b", "a"]));
+    assert_eq!(guides(&read), Ok(0));
 }
 
 #[test]
-fn three_sections_state_their_assumed_order() {
-    let (loft, losses) = apply(&Record::sections(&[11, 13, 12]), &[]);
-    assert_eq!(profiles(&loft), Some("11,13,12"));
-    assert_eq!(
-        codes(&losses),
-        [SldprtLossCode::FeatureLoftSectionOrderAssumed.kind()]
-    );
+fn three_sections_keep_their_stored_order() {
+    let read = read(&Record::sections(&[11, 13, 12]), &[]);
+    assert_eq!(sections(&read), Ok(vec!["a", "c", "b"]));
 }
 
 #[test]
 fn a_single_section_is_no_loft() {
-    let (loft, losses) = apply(&Record::sections(&[11]), &[]);
-    assert_eq!(profiles(&loft), None);
-    assert_unresolved(&losses, "its section records are unreadable");
+    assert_eq!(
+        sections(&read(&Record::sections(&[11]), &[])),
+        Err(UNREADABLE)
+    );
 }
 
 #[test]
@@ -277,9 +259,7 @@ fn the_two_section_counts_must_agree() {
         wide_count: Some(3),
         ..Record::sections(&[11, 12])
     };
-    let (loft, losses) = apply(&record, &[]);
-    assert_eq!(profiles(&loft), None);
-    assert_unresolved(&losses, "its section records are unreadable");
+    assert_eq!(sections(&read(&record, &[])), Err(UNREADABLE));
 }
 
 #[test]
@@ -289,25 +269,21 @@ fn a_section_needs_the_loft_section_tail() {
             tail,
             ..Record::sections(&[11, 12])
         };
-        let (loft, losses) = apply(&record, &[]);
-        assert_eq!(profiles(&loft), None);
-        assert_unresolved(&losses, "its section records are unreadable");
+        assert_eq!(sections(&read(&record, &[])), Err(UNREADABLE));
     }
 }
 
 #[test]
 fn a_sketch_held_in_place_does_not_end_the_loft() {
-    let (loft, losses) = apply(&Record::sections(&[11, 12]), &[("held", 14, 20)]);
-    assert_eq!(profiles(&loft), Some("11,12"));
-    assert!(losses.is_empty());
+    let read = read(&Record::sections(&[11, 12]), &[("held", 14, 20)]);
+    assert_eq!(sections(&read), Ok(vec!["a", "b"]));
 }
 
 #[test]
 fn another_object_ends_the_loft() {
     for (id, source) in [("plane", 20), ("later", 35)] {
-        let (loft, losses) = apply(&Record::sections(&[11, 12]), &[(id, source, 20)]);
-        assert_eq!(profiles(&loft), None);
-        assert_unresolved(&losses, "its section records are unreadable");
+        let read = read(&Record::sections(&[11, 12]), &[(id, source, 20)]);
+        assert_eq!(sections(&read), Err(UNREADABLE));
     }
 }
 
@@ -318,9 +294,8 @@ fn a_section_names_a_preceding_sketch_of_its_history() {
         (20, "section 20 names no sketch"),
         (99, "section 99 names no feature of its history"),
     ] {
-        let (loft, losses) = apply(&Record::sections(&[11, source]), &[]);
-        assert_eq!(profiles(&loft), None);
-        assert_unresolved(&losses, reason);
+        let read = read(&Record::sections(&[11, source]), &[]);
+        assert_eq!(sections(&read), Err(reason));
     }
 }
 
@@ -329,209 +304,94 @@ fn a_source_of_another_history_leaves_the_section_unique() {
     let mut other = history();
     other.id = "other".into();
     other.features = vec![native("other-a", "other", 11, "moProfileFeature_c")];
-    let mut histories = [history(), other];
-    let losses = enrich(
-        &mut histories,
+    let read = read_lanes(
+        &[history(), other],
         &[lane("lane#7", &Record::sections(&[11, 12]), 0, &[])],
     );
-    assert_eq!(profiles(&histories[0].features[5]), Some("11,12"));
-    assert!(losses.is_empty());
+    assert_eq!(sections(&read), Ok(vec!["a", "b"]));
 }
 
 #[test]
-fn stated_operands_are_kept() {
-    for property in ["Profiles", "Guides"] {
-        let mut histories = [history()];
-        histories[0].features[5].properties.insert(
-            cadmpeg_core::text::NonBlankString::new(property.to_owned()).unwrap(),
-            "13".into(),
-        );
-        let losses = enrich(
-            &mut histories,
-            &[lane("lane#7", &Record::sections(&[11, 12]), 0, &[])],
-        );
-        assert_eq!(
-            profiles(&histories[0].features[5]),
-            (property == "Profiles").then_some("13")
-        );
-        assert!(losses.is_empty());
-    }
+fn a_record_that_no_lane_holds_states_nothing() {
+    assert_eq!(stored_lanes(&[history()], &[]), None);
+}
+
+#[test]
+fn only_a_blend_record_is_read() {
+    let mut histories = [history()];
+    histories[0].features[5].input_class = Some("moBlendCut_c".into());
+    let lanes = [lane("lane#7", &Record::sections(&[11, 12]), 0, &[])];
+    assert_eq!(stored_lanes(&histories, &lanes), None);
 }
 
 #[test]
 fn configurations_agree_on_content() {
     let record = Record::sections(&[11, 12]);
-    let mut histories = [history()];
-    let losses = enrich(
-        &mut histories,
+    let read = read_lanes(
+        &[history()],
         &[
             lane("lane#7", &record, 0, &[]),
             lane("lane#8", &record, 8, &[]),
         ],
     );
-    assert_eq!(profiles(&histories[0].features[5]), Some("11,12"));
-    assert!(losses.is_empty());
+    assert_eq!(sections(&read), Ok(vec!["a", "b"]));
     for other in [Record::sections(&[11, 13]), Record::sections(&[11])] {
-        let mut histories = [history()];
-        let losses = enrich(
-            &mut histories,
+        let read = read_lanes(
+            &[history()],
             &[
                 lane("lane#7", &record, 0, &[]),
                 lane("lane#8", &other, 0, &[]),
             ],
         );
-        assert_eq!(profiles(&histories[0].features[5]), None);
-        assert_unresolved(
-            &losses,
-            "its configurations do not agree on its section records",
+        assert_eq!(
+            sections(&read),
+            Err("its configurations do not agree on its section records")
         );
     }
 }
 
-fn model_loft() -> cadmpeg_ir::features::Feature {
-    let section =
-        |id: &str| LoftSection::Profile(ProfileRef::Planar(PlanarProfileRef::Native(id.into())));
-    cadmpeg_ir::features::Feature {
-        product_definition: None,
-        id: FeatureId::mint("test:model:feature#loft").unwrap(),
-        ordinal: 0,
-        name: None,
-        suppressed: None,
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        native_ref: Some("loft".into()),
-        evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-            FeatureOperation::Loft {
-                sections: vec![section("a"), section("b")],
-                guidance: LoftGuidance::default(),
-                op: BooleanOp::Unresolved,
-                closed: false,
-                solid: true,
-                ruled: false,
-                linearize: false,
-                max_degree: None,
-                allow_multi_profile_faces: None,
-            },
-        )),
-    }
-}
-
-fn guidance(feature: &cadmpeg_ir::features::Feature) -> LoftGuidance {
-    match feature.evaluation.definition() {
-        FeatureDefinition::Operation(FeatureOperation::Loft { guidance, .. }) => guidance.clone(),
-        _ => panic!("the feature is a loft"),
-    }
-}
-
-fn bind(record: &Record, histories: &[FeatureHistory]) -> (LoftGuidance, Vec<LossNote>) {
-    let lanes = [lane("lane#7", record, 0, &[])];
-    bind_lanes(&lanes, histories)
-}
-
-fn bind_lanes(
-    lanes: &[FeatureInputLane],
-    histories: &[FeatureHistory],
-) -> (LoftGuidance, Vec<LossNote>) {
-    let mut features = [model_loft()];
-    let mut losses = Vec::new();
-    bind_guides(&mut features, &[], histories, lanes, &mut losses);
-    (guidance(&features[0]), losses)
-}
-
-fn assert_guides_unresolved(guidance: &LoftGuidance, losses: &[LossNote], reason: &str) {
-    assert_eq!(*guidance, LoftGuidance::default());
-    assert_eq!(
-        codes(losses),
-        [SldprtLossCode::FeatureLoftGuidesUnresolved.kind()]
-    );
-    assert_eq!(
-        losses[0].message,
-        format!("loft keeps no guide curves: {reason}.")
-    );
-}
-
-fn assert_guides(guidance: &LoftGuidance, losses: &[LossNote], count: usize) {
-    assert_eq!(
-        *guidance,
-        LoftGuidance::Guides(retained_guides(LOFT, count))
-    );
-    assert_eq!(
-        codes(losses),
-        [SldprtLossCode::FeatureLoftGuidesRetained.kind()]
-    );
-}
-
 #[test]
-fn guide_curves_keep_native_references() {
-    let record = Record::sections(&[11, 12]).guides(2, 2);
-    let lanes = [lane("lane#7", &record, 0, &[])];
-    let mut enriched = [history()];
-    assert!(enrich(&mut enriched, &lanes).is_empty());
-    for histories in [enriched, [history()]] {
-        let (guidance, losses) = bind_lanes(&lanes, &histories);
-        assert_guides(&guidance, &losses, 2);
-    }
-    assert_eq!(
-        retained_guides(LOFT, 2),
-        [
-            PathRef::Native("sldprt:feature-input:loft-guide:30:0/2".into()),
-            PathRef::Native("sldprt:feature-input:loft-guide:30:1/2".into()),
-        ]
-    );
+fn guide_curves_are_counted() {
+    let read = read(&Record::sections(&[11, 12]).guides(2, 2), &[]);
+    assert_eq!(sections(&read), Ok(vec!["a", "b"]));
+    assert_eq!(guides(&read), Ok(2));
 }
 
 #[test]
 fn unreadable_guide_curves_keep_the_sections() {
     for (declared, bodies) in [(2, 1), (2, 0)] {
-        let record = Record::sections(&[11, 12]).guides(declared, bodies);
-        let (loft, losses) = apply(&record, &[]);
-        assert_eq!(profiles(&loft), Some("11,12"));
-        assert!(losses.is_empty());
-        let (guidance, losses) = bind(&record, &[history()]);
-        assert_guides_unresolved(&guidance, &losses, "its guide-curve records are unreadable");
+        let read = read(&Record::sections(&[11, 12]).guides(declared, bodies), &[]);
+        assert_eq!(sections(&read), Ok(vec!["a", "b"]));
+        assert_eq!(guides(&read), Err(GUIDES_UNREADABLE));
     }
 }
 
 #[test]
 fn a_guide_shaped_record_after_the_counted_guides_is_kept_apart() {
     for (declared, bodies) in [(0, 1), (1, 2)] {
-        let record = Record::sections(&[11, 12]).guides(declared, bodies);
-        let (loft, losses) = apply(&record, &[]);
-        assert_eq!(profiles(&loft), Some("11,12"));
-        assert!(losses.is_empty());
-        let (guidance, losses) = bind(&record, &[history()]);
-        if declared == 0 {
-            assert_eq!(guidance, LoftGuidance::default());
-            assert!(losses.is_empty());
-        } else {
-            assert_guides(&guidance, &losses, 1);
-        }
+        let read = read(&Record::sections(&[11, 12]).guides(declared, bodies), &[]);
+        assert_eq!(sections(&read), Ok(vec!["a", "b"]));
+        assert_eq!(guides(&read), Ok(usize::from(declared)));
     }
 }
 
 #[test]
 fn guide_curves_are_consecutive() {
     let record = Record::sections(&[11, 12]).guide_forms(2, &[Guide::Group, Guide::AfterGap]);
-    let (guidance, losses) = bind(&record, &[history()]);
-    assert_guides_unresolved(&guidance, &losses, "its guide-curve records are unreadable");
+    assert_eq!(guides(&read(&record, &[])), Err(GUIDES_UNREADABLE));
 }
 
 #[test]
 fn a_section_shaped_child_is_no_guide_curve() {
     let record = Record::sections(&[11, 12]).guide_forms(1, &[Guide::SectionChild]);
-    let (guidance, losses) = bind(&record, &[history()]);
-    assert_guides_unresolved(&guidance, &losses, "its guide-curve records are unreadable");
+    assert_eq!(guides(&read(&record, &[])), Err(GUIDES_UNREADABLE));
 }
 
 #[test]
 fn a_name_after_the_first_section_ends_the_loft() {
     let record = Record::sections(&[11, 12]).guides(2, 2);
-    let lanes = [lane("lane#7", &record, 0, &[("held", 14, 420)])];
-    let (guidance, losses) = bind_lanes(&lanes, &[history()]);
-    assert_guides_unresolved(&guidance, &losses, "its guide-curve records are unreadable");
+    let read = read(&record, &[("held", 14, 420)]);
+    assert_eq!(guides(&read), Err(GUIDES_UNREADABLE));
 }
 
 #[test]
@@ -541,10 +401,10 @@ fn a_name_without_an_object_identifier_ends_the_loft() {
         object_id: None,
         ..name("unnamed", 0, 20)
     });
-    let mut histories = [history()];
-    let losses = enrich(&mut histories, &[lane]);
-    assert_eq!(profiles(&histories[0].features[5]), None);
-    assert_unresolved(&losses, "its section records are unreadable");
+    assert_eq!(
+        sections(&read_lanes(&[history()], &[lane])),
+        Err(UNREADABLE)
+    );
 }
 
 #[test]
@@ -553,76 +413,10 @@ fn configurations_that_differ_on_guides_keep_the_sections() {
         lane("lane#7", &Record::sections(&[11, 12]).guides(2, 2), 0, &[]),
         lane("lane#8", &Record::sections(&[11, 12]).guides(1, 1), 0, &[]),
     ];
-    let mut histories = [history()];
-    assert!(enrich(&mut histories, &lanes).is_empty());
-    assert_eq!(profiles(&histories[0].features[5]), Some("11,12"));
-    let (guidance, losses) = bind_lanes(&lanes, &histories);
-    assert_guides_unresolved(
-        &guidance,
-        &losses,
-        "its configurations do not agree on its guide-curve records",
+    let read = read_lanes(&[history()], &lanes);
+    assert_eq!(sections(&read), Ok(vec!["a", "b"]));
+    assert_eq!(
+        guides(&read),
+        Err("its configurations do not agree on its guide-curve records")
     );
-}
-
-#[test]
-fn guide_curves_follow_the_stated_sections() {
-    let record = Record::sections(&[11, 12]).guides(2, 2);
-    for (stated, bound) in [("11, 12", true), ("12,11", false)] {
-        let mut histories = [history()];
-        histories[0].features[5]
-            .properties
-            .insert(cadmpeg_core::nonblank_literal!("Profiles"), stated.into());
-        let (guidance, losses) = bind(&record, &histories);
-        if bound {
-            assert_guides(&guidance, &losses, 2);
-        } else {
-            assert_guides_unresolved(
-                &guidance,
-                &losses,
-                "its stated sections differ from its section records",
-            );
-        }
-    }
-}
-
-#[test]
-fn unreadable_records_of_stated_sections_leave_no_guides() {
-    let mut histories = [history()];
-    histories[0].features[5]
-        .properties
-        .insert(cadmpeg_core::nonblank_literal!("Profiles"), "11,12".into());
-    let (guidance, losses) = bind(&Record::sections(&[11]), &histories);
-    assert_guides_unresolved(&guidance, &losses, "its section records are unreadable");
-}
-
-#[test]
-fn a_stated_feature_with_the_same_definition_carries_the_loss() {
-    for record in [
-        Record::sections(&[11, 12]).guides(2, 2),
-        Record::sections(&[11, 12]).guides(2, 1),
-    ] {
-        let lanes = [lane("lane#7", &record, 0, &[])];
-        let histories = [history()];
-        let mut document = [model_loft()];
-        let mut document_losses = Vec::new();
-        bind_guides(&mut document, &[], &histories, &lanes, &mut document_losses);
-        assert_eq!(document_losses.len(), 1);
-
-        let mut features = [model_loft()];
-        let mut losses = Vec::new();
-        bind_guides(&mut features, &document, &histories, &lanes, &mut losses);
-        assert_eq!(guidance(&features[0]), guidance(&document[0]));
-        assert!(losses.is_empty());
-
-        let mut other = model_loft();
-        other.evaluation.edit(|definition, _| {
-            if let FeatureDefinition::Operation(FeatureOperation::Loft { op, .. }) = definition {
-                *op = BooleanOp::Join;
-            }
-        });
-        let mut features = [model_loft()];
-        let mut losses = Vec::new();
-        bind_guides(&mut features, &[other], &histories, &lanes, &mut losses);
-        assert_eq!(losses, document_losses);
-    }
 }

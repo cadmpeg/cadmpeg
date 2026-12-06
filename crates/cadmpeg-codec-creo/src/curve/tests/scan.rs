@@ -136,8 +136,7 @@ fn repeated_curve_rows_receive_source_offset_native_keys() {
         );
     }
     assert_ne!(rows[0].id(), rows[1].id());
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 

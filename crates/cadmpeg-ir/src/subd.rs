@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Subdivision-surface control cages.
 
-use crate::features::geometry::FinitePoint3;
 use crate::ids::SubdId;
 use crate::math::{Point3, Vector3};
 use crate::provenance::SourceObjectAssociation;
 use crate::scalar::{FiniteReal, NonNegativeReal, PositiveReal};
+use crate::units::FinitePoint3;
 use crate::units::UnitVector3;
 use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]
@@ -30,13 +30,6 @@ pub struct SubdSurface {
         deserialize_with = "deserialize_source_object"
     )]
     pub source_object: Option<SourceObjectAssociation>,
-    /// The source record this surface projects.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_native_ref"
-    )]
-    pub native_ref: Option<String>,
 }
 
 /// Admission error in a subdivision control cage.
@@ -1269,7 +1262,6 @@ cadmpeg_core::named_optional_field!(
     "secondary_grips"
 );
 cadmpeg_core::named_optional_field!(deserialize_knot_interval, f64, "knot_interval");
-cadmpeg_core::named_optional_field!(deserialize_native_ref, String, "native_ref");
 cadmpeg_core::named_optional_field!(deserialize_user_knot, SubdUserKnot, "user_knot");
 
 mod identity_rewrite;

@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
+use crate::feature::maps::BodyForm;
+use crate::feature::operation::{Operation, TrimSide};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::features::operation_settings::BodyTrimSide;
-use cadmpeg_ir::features::selections::BodySelection;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 
 use crate::{
     feature::{
         history::History,
         split,
-        tests::{reference, reference_list, test_label},
+        tests::{reference, reference_list},
         PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily,
         ProjectionIndex,
     },
@@ -20,8 +19,8 @@ use crate::{
 fn admit(
     source: &PmDcFeature,
     properties: &[PmDcFeatureProperty],
-) -> Result<FeatureDefinition, split::NativeReason> {
-    split::definition(
+) -> Result<Operation, split::NativeReason> {
+    split::noted(
         source,
         |index| {
             properties
@@ -51,36 +50,22 @@ fn surface_trim_keeps_its_side_native_and_uses_the_input_body_as_result() {
         ..ProjectionIndex::default()
     };
     let mut losses = Vec::new();
-    let (feature, result) = split::project(
-        &ctx,
-        &source,
-        &test_label(30, 4, split::CLASS_ID, &[]),
-        &index,
-        &History::default(),
-        &mut losses,
-    )
-    .expect("projection")
-    .expect("projected trim");
-    let FeatureDefinition::Operation(FeatureOperation::TrimBodies { operands, keep }) =
-        feature.evaluation.definition()
+    let result = split::project(&ctx, &source, &index, &History::default(), &mut losses)
+        .expect("projection")
+        .expect("projected trim");
+    let operations = index.operations.borrow();
+    let Operation::Trim {
+        targets,
+        tools,
+        keep,
+    } = operations.get(&source.id()).expect("trim operation")
     else {
-        panic!("trim bodies")
+        panic!("trim")
     };
-    assert_eq!(*keep, BodyTrimSide::Unresolved);
-    assert_eq!(
-        operands.targets(),
-        &BodySelection::Native(properties[7].id())
-    );
-    assert_eq!(
-        operands.tools(),
-        &BodySelection::Native(properties[10].id())
-    );
-    assert_eq!(feature.source_tag.as_deref(), Some("trim_bodies"));
-    assert!(feature.dependencies.is_empty());
-    assert_eq!(
-        result.native_ref.as_deref(),
-        Some(properties[5].id().as_str())
-    );
+    assert!(matches!(keep, TrimSide::Unread));
+    assert!(matches!(&targets.form, BodyForm::One(native) if *native == properties[7].id()));
+    assert!(matches!(&tools.form, BodyForm::One(native) if *native == properties[10].id()));
+    assert_eq!(result.native_ref, properties[5].id());
     assert_eq!(losses.len(), 1);
     assert_eq!(
         losses[0].code.local_code(),
@@ -150,7 +135,8 @@ fn surface_trim_refuses_unmeasured_booleans_and_body_forms() {
             set_kind(&mut properties, position, kind);
             assert_eq!(
                 admit(&source, &properties)
-                    .expect_err("Boolean form")
+                    .err()
+                    .expect("Boolean form")
                     .note()
                     .code
                     .local_code(),

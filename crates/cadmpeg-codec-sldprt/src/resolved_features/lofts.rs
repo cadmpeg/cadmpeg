@@ -6,20 +6,13 @@ use super::selections::{component_child_prefix_at, component_profile_record_at};
 use super::sweeps::read::{class_body, wire_contact_end};
 use crate::classification::{native_object_class, NativeClassKind};
 use crate::layout::{loft_section_tail as tail, sweep_component_suffix as suffix};
-use crate::loss::SldprtLossCode;
-use crate::records::{Feature, FeatureHistory, FeatureInputLane, HistoryFeatures, ObjectId};
+use crate::records::{Feature, FeatureHistory, FeatureInputLane, ObjectId};
 use cadmpeg_core::decode::View;
-use cadmpeg_ir::features::profiles::PathRef;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation, LoftGuidance};
-use cadmpeg_ir::report::loss::LossNote;
 use std::collections::HashSet;
-
-/// Prefix of the native reference that keeps one loft guide curve.
-pub(crate) const LOFT_GUIDE_PREFIX: &str = "sldprt:feature-input:loft-guide:";
 
 const COUNT: usize = std::mem::size_of::<u16>();
 const SECTION_COUNT: usize = std::mem::size_of::<u32>() + COUNT;
-const MIN_SECTIONS: u16 = 2;
+pub(crate) const MIN_SECTIONS: u16 = 2;
 
 /// The section and guide operands of one loft record.
 #[derive(Debug, Clone, PartialEq)]
@@ -95,7 +88,7 @@ fn guide_count(payload: &[u8], count: usize) -> Option<usize> {
 /// The operands of the loft whose name record is at `start`. A section
 /// operand lies before `bound`; the object ends at the first name record
 /// after its first section operand, `next_name`.
-fn operands(
+fn read_operands(
     payload: &[u8],
     start: usize,
     bound: usize,
@@ -170,7 +163,7 @@ fn consensus(
                 let bound = next_name(lane, start, |id| {
                     id.is_none_or(|id| id > source || !held.contains(&id))
                 });
-                operands(&lane.native_payload, start, bound, |first| {
+                read_operands(&lane.native_payload, start, bound, |first| {
                     next_name(lane, first, |_| true)
                 })
             });
@@ -206,11 +199,12 @@ fn consensus(
     })
 }
 
+/// The record of the sketch that the section with source ID `source` names.
 fn section_producer(
     source: u32,
     consumer: &Feature,
     histories: &[FeatureHistory],
-) -> Result<(), String> {
+) -> Result<String, String> {
     let mut matches = histories
         .iter()
         .flat_map(|history| &history.features)
@@ -229,183 +223,51 @@ fn section_producer(
     if !component_feature_precedes(producer.into(), consumer.into()) {
         return Err(format!("section {source} names a later feature"));
     }
-    Ok(())
-}
-
-/// The `Profiles` value that names `operands`' sections by source ID.
-fn profiles_value(operands: &Operands) -> String {
-    operands
-        .sections
-        .iter()
-        .map(u32::to_string)
-        .collect::<Vec<_>>()
-        .join(",")
+    Ok(producer.id.clone())
 }
 
 fn is_loft(feature: &Feature) -> bool {
     native_object_class(feature.input_class.as_deref().unwrap_or_default()) == NativeClassKind::Loft
 }
 
-fn states_operands(feature: &Feature) -> bool {
-    feature.properties.contains_key("Profiles") || feature.properties.contains_key("Guides")
+/// The operands of a loft that its lanes store.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct LoftOperands {
+    /// The records of the section sketches in stored order, or why the loft
+    /// keeps no sections.
+    pub(crate) sections: Result<Vec<String>, String>,
+    /// The guide-curve count, or why the guide curves do not read.
+    pub(crate) guides: Result<usize, &'static str>,
 }
 
-/// Add the `Profiles` of loft records that state no operands.
-pub(crate) fn enrich_history_loft_inputs(
-    histories: &mut [FeatureHistory],
-    lanes: &[FeatureInputLane],
-) -> Vec<LossNote> {
-    let mut losses = Vec::new();
-    let mut fills = Vec::new();
-    for feature in histories.iter().flat_map(|history| &history.features) {
-        if !is_loft(feature) || states_operands(feature) {
-            continue;
-        }
-        let unresolved = |reason: &str| {
-            SldprtLossCode::FeatureLoftSectionsUnresolved
-                .note(format!("{} keeps no sections: {reason}.", feature.id))
-        };
-        let operands = match consensus(feature, histories, lanes) {
-            Ok(operands) => operands,
-            Err(Unread::Absent) => continue,
-            Err(Unread::Reason(reason)) => {
-                losses.push(unresolved(reason));
-                continue;
-            }
-        };
-        if let Err(reason) = operands
-            .sections
-            .iter()
-            .try_for_each(|section| section_producer(*section, feature, histories))
-        {
-            losses.push(unresolved(&reason));
-            continue;
-        }
-        if operands.sections.len() > usize::from(MIN_SECTIONS) {
-            losses.push(SldprtLossCode::FeatureLoftSectionOrderAssumed.note(format!(
-                "{} takes its {} sections in stored order.",
-                feature.id,
-                operands.sections.len()
-            )));
-        }
-        fills.push((feature.id.clone(), profiles_value(&operands)));
-    }
-    for (id, profiles) in fills {
-        if let Some(feature) = histories
-            .iter_mut()
-            .flat_map(|history| &mut history.features)
-            .find(|feature| feature.id == id)
-        {
-            feature
-                .properties
-                .insert(cadmpeg_core::nonblank_literal!("Profiles"), profiles);
-        }
-    }
-    losses
-}
-
-/// The native references that keep the `count` guide curves of the loft
-/// record with object identifier `source`.
-pub(crate) fn retained_guides(source: u32, count: usize) -> Vec<PathRef> {
-    (0..count)
-        .map(|index| PathRef::Native(format!("{LOFT_GUIDE_PREFIX}{source}:{index}/{count}")))
-        .collect()
-}
-
-/// The section source IDs a stated `Profiles` value names.
-fn stated_sections(value: &str) -> Option<Vec<u32>> {
-    value
-        .split(',')
-        .map(|source| source.trim().parse().ok())
-        .collect()
-}
-
-/// The guide curves a loft record stores, or why its loft keeps none.
-fn record_guides(
+/// The operands of the loft `record` that every lane that holds it stores.
+pub(crate) fn operands(
     record: &Feature,
     histories: &[FeatureHistory],
     lanes: &[FeatureInputLane],
-) -> Option<Result<Vec<PathRef>, &'static str>> {
+) -> Option<LoftOperands> {
+    if !is_loft(record) {
+        return None;
+    }
     let operands = match consensus(record, histories, lanes) {
         Ok(operands) => operands,
         Err(Unread::Absent) => return None,
-        Err(Unread::Reason(reason)) => return Some(Err(reason)),
+        Err(Unread::Reason(reason)) => {
+            return Some(LoftOperands {
+                sections: Err(reason.to_owned()),
+                guides: Err(reason),
+            })
+        }
     };
-    if record
-        .properties
-        .get("Profiles")
-        .is_some_and(|stated| stated_sections(stated).as_ref() != Some(&operands.sections))
-    {
-        return Some(Err("its stated sections differ from its section records"));
-    }
-    let source = record.source_value()?;
-    Some(operands.guides.map(|count| retained_guides(source, count)))
-}
-
-/// Keep the guide curves of lofts whose records store them, as native
-/// references. A loft whose history states its guides keeps its definition.
-/// A feature of `stated` with the same definition already carries the loss.
-pub(crate) fn bind_guides(
-    features: &mut [cadmpeg_ir::features::Feature],
-    stated: &[cadmpeg_ir::features::Feature],
-    histories: &[FeatureHistory],
-    lanes: &[FeatureInputLane],
-    losses: &mut Vec<LossNote>,
-) {
-    let records = HistoryFeatures::new(histories);
-    for feature in features {
-        let FeatureDefinition::Operation(FeatureOperation::Loft {
-            sections,
-            guidance: LoftGuidance::Guides(guides),
-            ..
-        }) = feature.evaluation.definition()
-        else {
-            continue;
-        };
-        if sections.is_empty() || !guides.is_empty() {
-            continue;
-        }
-        let Some(record) = feature
-            .native_ref
-            .as_deref()
-            .and_then(|native| records.get(native))
-        else {
-            continue;
-        };
-        if !is_loft(record) || record.properties.contains_key("Guides") {
-            continue;
-        }
-        let Some(reading) = record_guides(record, histories, lanes) else {
-            continue;
-        };
-        let note = match reading {
-            Ok(retained) if retained.is_empty() => continue,
-            Ok(retained) => {
-                let note = SldprtLossCode::FeatureLoftGuidesRetained.note(format!(
-                    "{} retains its {} guide curve records.",
-                    record.id,
-                    retained.len()
-                ));
-                feature.evaluation.edit(|definition, _| {
-                    if let FeatureDefinition::Operation(FeatureOperation::Loft {
-                        guidance, ..
-                    }) = definition
-                    {
-                        *guidance = LoftGuidance::Guides(retained);
-                    }
-                });
-                note
-            }
-            Err(reason) => SldprtLossCode::FeatureLoftGuidesUnresolved
-                .note(format!("{} keeps no guide curves: {reason}.", record.id)),
-        };
-        if !stated.iter().any(|known| {
-            known.id == feature.id
-                && known.evaluation.definition() == feature.evaluation.definition()
-        }) {
-            losses.push(note);
-        }
-    }
+    let sections = operands
+        .sections
+        .iter()
+        .map(|section| section_producer(*section, record, histories))
+        .collect();
+    Some(LoftOperands {
+        sections,
+        guides: operands.guides,
+    })
 }
 
 #[cfg(test)]

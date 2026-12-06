@@ -509,48 +509,7 @@ impl ExactSignedSum {
                 self.promote_to_wide();
             }
         }
-        match &mut self.storage {
-            Accumulator::Empty => {}
-            Accumulator::Small {
-                base,
-                positive,
-                negative: neg,
-            } => {
-                let base = *base;
-                let target = if negative { neg } else { positive };
-                let mut cursor = index - base;
-                let (sum, mut carry) = target[cursor].overflowing_add(value);
-                target[cursor] = sum;
-                cursor += 1;
-                while carry && cursor < SMALL_SUM_WORDS {
-                    let (sum, next) = target[cursor].overflowing_add(1);
-                    target[cursor] = sum;
-                    carry = next;
-                    cursor += 1;
-                }
-                if !carry {
-                    self.window.include(index, base + cursor);
-                    return;
-                }
-                self.promote_to_wide();
-                if let Accumulator::Wide(wide) = &mut self.storage {
-                    let target = if negative {
-                        &mut wide.negative
-                    } else {
-                        &mut wide.positive
-                    };
-                    add_word_wide(target, &mut self.window, index, base + SMALL_SUM_WORDS, 1);
-                }
-            }
-            Accumulator::Wide(wide) => {
-                let target = if negative {
-                    &mut wide.negative
-                } else {
-                    &mut wide.positive
-                };
-                add_word_wide(target, &mut self.window, index, index, value);
-            }
-        }
+        self.add_limbs(negative, index, &[value]);
     }
 
     fn add_shifted(&mut self, negative: bool, value: u128, shift: usize) {
@@ -586,7 +545,13 @@ impl ExactSignedSum {
     pub(crate) fn add_factors<const N: usize>(&mut self, factors: [f64; N]) {
         // All callers supply at most four factors, the tensor-product point case.
         assert!(N <= 4);
-        let mut product = [1_u64, 0, 0, 0];
+        // `product[..words]` holds the product of the significands multiplied
+        // so far. A factor whose significand is the implicit bit alone is a
+        // power of two; it scales the product by its exponent and multiplies
+        // nothing. Either way the product times `2^exponent` is the exact
+        // product of the factors read so far.
+        let mut product = [0_u64; 4];
+        let mut words = 0;
         let mut negative = false;
         let mut exponent = 0_i32;
         for factor in factors {
@@ -595,8 +560,17 @@ impl ExactSignedSum {
             };
             negative ^= sign;
             exponent += MIN_SIGNIFICAND_EXPONENT + i32::from(biased);
+            if words == 0 {
+                product[0] = significand;
+                words = 1;
+                continue;
+            }
+            if significand == 1 << 52 {
+                exponent += 52;
+                continue;
+            }
             let mut carry = 0_u128;
-            for word in &mut product {
+            for word in &mut product[..words] {
                 let value = u128::from(*word) * u128::from(significand) + carry;
                 let bytes = value.to_le_bytes();
                 // endian-exception: reconstructed-scalar
@@ -605,21 +579,105 @@ impl ExactSignedSum {
                 ]);
                 carry = value >> 64;
             }
+            // A product of `k` significands, each below `2^53`, fits in `k`
+            // words, so the carry is the next word. The first factor fills
+            // one word and at most three more multiply it.
+            let bytes = carry.to_le_bytes();
+            // endian-exception: reconstructed-scalar
+            product[words] = u64::from_le_bytes([
+                bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+            ]);
+            if product[words] != 0 {
+                words += 1;
+            }
         }
         let Ok(shift) = usize::try_from(exponent - EXACT_PRODUCT_EXPONENT) else {
             self.invalid = true;
             return;
         };
-        self.add_shifted(
-            negative,
-            u128::from(product[0]) | (u128::from(product[1]) << 64),
-            shift,
-        );
-        self.add_shifted(
-            negative,
-            u128::from(product[2]) | (u128::from(product[3]) << 64),
-            shift + 128,
-        );
+        // The product shifted onto word boundaries, least significant word
+        // first.
+        let remainder = shift % 64;
+        let mut limbs = [0_u64; 5];
+        for (index, word) in product[..words].iter().enumerate() {
+            limbs[index] |= word << remainder;
+            if remainder != 0 {
+                limbs[index + 1] = word >> (64 - remainder);
+            }
+        }
+        let mut low = 0;
+        let mut high = words + usize::from(remainder != 0);
+        while high > low && limbs[high - 1] == 0 {
+            high -= 1;
+        }
+        while low < high && limbs[low] == 0 {
+            low += 1;
+        }
+        self.add_limbs(negative, shift / 64 + low, &limbs[low..high]);
+    }
+
+    /// Add `limbs`, least significant first, from word `index` upwards. A
+    /// value inside the inline window is added in one carry chain, and a wide
+    /// accumulator takes each nonzero limb directly. Otherwise each limb goes
+    /// through [`Self::add_word`], which leaves the accumulator in one of those
+    /// two shapes before it adds.
+    fn add_limbs(&mut self, negative: bool, index: usize, limbs: &[u64]) {
+        if let Accumulator::Small {
+            base,
+            positive,
+            negative: neg,
+        } = &mut self.storage
+        {
+            let base = *base;
+            if index >= base && index + limbs.len() <= base + SMALL_SUM_WORDS {
+                let target = if negative { neg } else { positive };
+                let mut cursor = index - base;
+                let mut carry = false;
+                for limb in limbs {
+                    let (sum, first) = target[cursor].overflowing_add(*limb);
+                    let (sum, second) = sum.overflowing_add(u64::from(carry));
+                    target[cursor] = sum;
+                    carry = first || second;
+                    cursor += 1;
+                }
+                while carry && cursor < SMALL_SUM_WORDS {
+                    let (sum, next) = target[cursor].overflowing_add(1);
+                    target[cursor] = sum;
+                    carry = next;
+                    cursor += 1;
+                }
+                if !carry {
+                    self.window.include(index, base + cursor);
+                    return;
+                }
+                self.promote_to_wide();
+                if let Accumulator::Wide(wide) = &mut self.storage {
+                    let target = if negative {
+                        &mut wide.negative
+                    } else {
+                        &mut wide.positive
+                    };
+                    add_word_wide(target, &mut self.window, index, base + SMALL_SUM_WORDS, 1);
+                }
+                return;
+            }
+        }
+        if let Accumulator::Wide(wide) = &mut self.storage {
+            let target = if negative {
+                &mut wide.negative
+            } else {
+                &mut wide.positive
+            };
+            for (word, limb) in (index..).zip(limbs) {
+                if *limb != 0 {
+                    add_word_wide(target, &mut self.window, word, word, *limb);
+                }
+            }
+            return;
+        }
+        for (word, limb) in (index..).zip(limbs) {
+            self.add_word(negative, word, *limb);
+        }
     }
 
     /// Add a rounded extended-range sum times a finite coefficient. Rational
@@ -886,8 +944,10 @@ fn extended_ratio_products<const N: usize>(
     Some(products)
 }
 
-/// [`scaled_ratio_products`] in plain binary64 while the quotient and every
-/// product are normal; `None` leaves the case to the scaled form.
+/// [`scaled_ratio_products`] in plain binary64 while the quotient is above the
+/// least normal magnitude, which a quotient rounded to subnormal precision can
+/// reach, and every product is normal; `None` leaves the case to the scaled
+/// form.
 fn normal_ratio_products<const N: usize>(
     value: FiniteReal,
     denominator: FiniteReal,
@@ -897,7 +957,7 @@ fn normal_ratio_products<const N: usize>(
         return Some([FiniteReal::ZERO; N]);
     }
     let ratio = value.get() / denominator.get();
-    if !ratio.is_normal() {
+    if !ratio.is_finite() || ratio.abs() <= f64::MIN_POSITIVE {
         return None;
     }
     let mut products = [FiniteReal::ZERO; N];

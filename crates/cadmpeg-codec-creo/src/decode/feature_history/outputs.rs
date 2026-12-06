@@ -1,22 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Feature output bodies, sweep kind, and native parameter maps.
 
-use super::super::sketch_ids::model_sketch_id;
-use super::super::uniqueness::{exactly_one, unique_feature_definition_for_transform};
+use super::super::uniqueness::exactly_one;
 use super::draft::feature_is_sheet_extrusion;
 use super::selections::{agreed_feature_geometry_ids, feature_edge_selection};
 use crate::container::ContainerScan;
-use crate::decode::feature_record::{FeatureRecord, RowParameter, RowValue};
+use crate::decode::feature_record::{FeatureRecord, GeneratedEntity, RowParameter, RowValue};
 use crate::decode::operation::Edges;
 use crate::decode::sketch_transfer::recipe::{
-    admitted_feature_recipe, current_feature_operation, feature_recipe, feature_row_schema_classes,
-    unique_feature_revolution_extent, FeatureSchemaClasses,
+    current_feature_operation, unique_feature_revolution_extent,
 };
 use crate::feature::schema::SchemaClass;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::{BodyId, EdgeId};
 use cadmpeg_ir::topology::BodyKind;
 use std::collections::{BTreeMap, BTreeSet};
@@ -569,10 +567,7 @@ pub(in super::super) fn feature_parameters(
         );
     }
     if unique_feature_revolution_extent(&scan.features.revolution_extents, feature_id).is_some() {
-        add(
-            "revolution_extent".to_owned(),
-            RowValue::Text("full_turn".to_owned()),
-        );
+        add("revolution_extent".to_owned(), RowValue::FullTurn);
     }
     for table in scan
         .features
@@ -580,80 +575,25 @@ pub(in super::super) fn feature_parameters(
         .iter()
         .filter(|table| table.feature_id == feature_id)
     {
-        for entry in &table.entries {
-            let Some(source_entity_id) = entry.source_entity_id() else {
-                continue;
-            };
+        let generated = table
+            .entries
+            .iter()
+            .filter_map(|entry| {
+                Some(GeneratedEntity {
+                    entity: entry.entity_id,
+                    source: entry.source_entity_id()?,
+                    class: entry.class_id(),
+                })
+            })
+            .collect::<Vec<_>>();
+        if !generated.is_empty() {
             add(
-                format!(
-                    "generated_entity.{}.source_section_entity_id",
-                    entry.entity_id
-                ),
-                RowValue::Integer(source_entity_id),
-            );
-            add(
-                format!("generated_entity.{}.entry_class", entry.entity_id),
-                RowValue::Integer(entry.class_id()),
+                "generated_entities".to_owned(),
+                RowValue::Generated(generated),
             );
         }
     }
     parameters
-}
-
-/// What the decoder computes from the sections of a feature.
-pub(in super::super) fn section_summary(
-    scan: &ContainerScan,
-    feature_id: u32,
-) -> Vec<RowParameter> {
-    let mut summary = Vec::new();
-    let mut add = |name: &str, value: String| {
-        summary.push(RowParameter {
-            name: name.to_owned(),
-            value: RowValue::Text(value),
-        });
-    };
-    if let Some(definition) = exactly_one(
-        scan.features
-            .definitions
-            .iter()
-            .filter(|definition| definition.identity.owner_feature_id() == Some(feature_id)),
-    ) {
-        let segments = definition
-            .segments
-            .as_ref()
-            .map_or(0, |segments| segments.rows.ordinary().count());
-        let dimensions = definition
-            .dimensions
-            .as_ref()
-            .map_or(0, |dimensions| dimensions.rows.len());
-        add("sketch_segment_count", segments.to_string());
-        add("dimension_count", dimensions.to_string());
-    }
-    for transform in scan
-        .features
-        .section_transforms
-        .iter()
-        .filter(|transform| transform.feature_id == Some(feature_id))
-    {
-        let Some(definition) =
-            unique_feature_definition_for_transform(&scan.features.definitions, transform)
-        else {
-            continue;
-        };
-        let Some(profile_sketch) = model_sketch_id(scan, definition) else {
-            continue;
-        };
-        add("profile_sketch", profile_sketch.as_str().to_owned());
-        if feature_recipe(scan, feature_id)
-            == Some(crate::feature::operations::FeatureRecipeKind::Extrude)
-        {
-            add(
-                "sweep_direction",
-                CommaList(&transform.normal()).to_string(),
-            );
-        }
-    }
-    summary
 }
 
 pub(in super::super) fn schema_operation_kind(schema_class: SchemaClass) -> Option<&'static str> {
@@ -684,6 +624,20 @@ pub(in super::super) fn feature_reference_name<'a>(
     records
         .all(|candidate| candidate.name_bytes.as_slice() == record.name_bytes.as_slice())
         .then_some(record.name_bytes.as_slice())
+}
+
+/// Whether the file stores states of the feature and they agree on no
+/// operation.
+pub(in super::super) fn has_rejected_state(scan: &ContainerScan, feature_id: u32) -> bool {
+    let features = &scan.features;
+    features
+        .operation_states
+        .iter()
+        .any(|state| state.feature_id == feature_id)
+        && !features
+            .operations
+            .iter()
+            .any(|operation| operation.feature_id == feature_id)
 }
 
 pub(in super::super) fn owned_section_feature_id(
@@ -722,57 +676,6 @@ pub(super) fn section_definition_for_history_feature<'a>(
                 .is_some_and(|end| definition.offset < end)
     }))?;
     Some(definition)
-}
-
-pub(in super::super) fn feature_source_properties_with(
-    scan: &ContainerScan,
-    schema_classes: &FeatureSchemaClasses,
-    feature_id: u32,
-) -> BTreeMap<String, String> {
-    let mut properties = BTreeMap::new();
-    if let Some(recipe) = admitted_feature_recipe(scan, feature_id) {
-        insert_feature_source_property(&mut properties, "recipe", recipe.name());
-    }
-    let schema_class = schema_classes.get(feature_id);
-    if let Some(schema_class) = schema_class {
-        insert_feature_source_property(&mut properties, "featdefs_schema_class", schema_class);
-    }
-    let row_schema_classes = feature_row_schema_classes(scan, feature_id);
-    if !row_schema_classes.is_empty() {
-        insert_feature_source_property(
-            &mut properties,
-            "featdefs_row_schema_classes",
-            SchemaClassList(&row_schema_classes),
-        );
-    }
-    if schema_class.is_none() && !row_schema_classes.is_empty() {
-        insert_feature_source_property(&mut properties, "featdefs_schema_state", "ambiguous");
-    }
-    properties
-}
-
-pub(in super::super) struct SchemaClassList<'a>(pub &'a BTreeSet<SchemaClass>);
-
-impl std::fmt::Display for SchemaClassList<'_> {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for (index, schema_class) in self.0.iter().enumerate() {
-            if index > 0 {
-                formatter.write_str(",")?;
-            }
-            write!(formatter, "{schema_class}")?;
-        }
-        Ok(())
-    }
-}
-
-pub(in super::super) fn insert_feature_source_property(
-    properties: &mut BTreeMap<String, String>,
-    key: impl std::fmt::Display,
-    value: impl std::fmt::Display,
-) {
-    let key = format!("{key}");
-    let value = format!("{value}");
-    properties.insert(key, value);
 }
 
 #[cfg(test)]

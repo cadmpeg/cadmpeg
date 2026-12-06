@@ -21,17 +21,19 @@ use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{
     Expression, ExpressionDialect, ExpressionToken, Neutral, Node, UnaryOp,
 };
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ops::sketch::{RadialMeasure, SketchRelation};
 use cadmpeg_ir::design::parameter::{
     DesignParameter, DimensionDisplay, ParameterDefinition, ParameterOwner, ParameterValue,
 };
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
 
+use super::sketches::Owners;
 use crate::decode::parameter::{Parameter, ParameterReading, ParameterSource};
 use crate::feature::definitions::DimensionUnit;
 use crate::loss::{CreoLossCode, NAMED_INSTANCES_PER_NOTE};
@@ -51,11 +53,14 @@ const MILLIMETRES_PER_NANOMETRE: f64 = 1e-6;
 /// lengths are authored in `length_unit`, and adds to `losses` the note naming
 /// those whose text names a parameter of a cycle. A section dimension takes
 /// its row in its definition's dimension table as its position, where the
-/// section dimensions of its owner come from one table.
+/// section dimensions of its owner come from one table. Curve-program
+/// parameters keep the order of their assignments when they form the owner's
+/// only source list.
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     parameters: &[Parameter],
+    owners: &Owners<'_>,
     length_unit: UnitSymbol,
     definition: &ProductDefinitionId,
     losses: &mut Vec<LossNote>,
@@ -70,11 +75,20 @@ pub(super) fn project(
             (&parameter.id, target)
         })
         .collect::<BTreeMap<_, _>>();
-    let positions = positions(parameters);
+    let positions = positions(parameters, owners);
     let mut as_text = Vec::new();
+    let mut unread_kinds = Vec::new();
     for parameter in parameters {
         ctx.charge_entities(1, "project Creo v11 parameter")?;
-        let mut design = project_parameter(parameter, definition, length_unit, &targets);
+        let mut design = project_parameter(parameter, owners, definition, length_unit, &targets);
+        if let ParameterSource::Dimension { dimension, .. } = &parameter.source {
+            if dimension.unit() == DimensionUnit::SchemaDefined {
+                unread_kinds.push(format!(
+                    "{} (type {})",
+                    parameter.id, dimension.dimension_type
+                ));
+            }
+        }
         design.position = positions.get(&parameter.id).copied();
         if let ParameterSource::Assignment { cyclic, .. } = &parameter.source {
             if !cyclic.is_empty() {
@@ -86,6 +100,12 @@ pub(super) fn project(
             }
         }
         ir.design.parameters.push(design);
+    }
+    for names in unread_kinds.chunks(NAMED_INSTANCES_PER_NOTE) {
+        losses.push(CreoLossCode::DesignParameterKindUnresolved.note(format!(
+            "Section dimension parameter kinds are unresolved; their stored type and values remain native: {}",
+            names.join(", ")
+        )));
     }
     if !as_text.is_empty() {
         let more = if as_text.len() > NAMED_INSTANCES_PER_NOTE {
@@ -111,13 +131,21 @@ pub(super) fn project(
 /// What an expression needs of a parameter it references.
 struct Target<'a> {
     name: &'a str,
-    kind: ValueKind,
+    kind: Option<ValueKind>,
 }
 
 /// The row of each section dimension of `parameters` in its definition's
-/// dimension table, where the section dimensions of its owner come from one
-/// table.
-fn positions(parameters: &[Parameter]) -> BTreeMap<&ParameterId, u32> {
+/// dimension table, or the order of a curve program's parameter assignments,
+/// where the parameters of its owner come from one source list.
+fn positions<'a>(
+    parameters: &'a [Parameter],
+    owners: &Owners<'_>,
+) -> BTreeMap<&'a ParameterId, u32> {
+    #[derive(PartialEq, Eq, PartialOrd, Ord)]
+    enum Table<'a> {
+        Dimension(u32),
+        Assignment(&'a str),
+    }
     let rows = parameters
         .iter()
         .filter_map(|parameter| match &parameter.source {
@@ -127,14 +155,49 @@ fn positions(parameters: &[Parameter]) -> BTreeMap<&ParameterId, u32> {
             ParameterSource::Assignment { .. } => None,
         })
         .collect::<Vec<_>>();
-    let mut tables = BTreeMap::<&FeatureId, BTreeSet<u32>>::new();
+    let mut tables = BTreeMap::<&FeatureId, BTreeSet<Table<'_>>>::new();
     for (parameter, table, _) in &rows {
-        tables.entry(&parameter.owner).or_default().insert(*table);
+        tables
+            .entry(owners.stated(&parameter.owner))
+            .or_default()
+            .insert(Table::Dimension(*table));
     }
-    rows.iter()
-        .filter(|(parameter, ..)| tables[&parameter.owner].len() == 1)
+    let mut assignments = BTreeMap::<(&FeatureId, &str), Vec<(&ParameterId, usize)>>::new();
+    for parameter in parameters {
+        let ParameterSource::Assignment { assignment, .. } = &parameter.source else {
+            continue;
+        };
+        let owner = owners.stated(&parameter.owner);
+        let table = parameter.native_ref.as_str();
+        tables
+            .entry(owner)
+            .or_default()
+            .insert(Table::Assignment(table));
+        assignments
+            .entry((owner, table))
+            .or_default()
+            .push((&parameter.id, assignment.offset));
+    }
+    let mut positions = rows
+        .iter()
+        .filter(|(parameter, ..)| tables[owners.stated(&parameter.owner)].len() == 1)
         .map(|(parameter, _, row)| (&parameter.id, *row))
-        .collect()
+        .collect::<BTreeMap<_, _>>();
+    for ((owner, _), mut rows) in assignments {
+        if tables[owner].len() != 1 {
+            continue;
+        }
+        rows.sort_by_key(|(_, offset)| *offset);
+        if rows.windows(2).any(|pair| pair[0].1 == pair[1].1) {
+            continue;
+        }
+        for (index, (id, _)) in rows.into_iter().enumerate() {
+            if let Ok(index) = u32::try_from(index) {
+                positions.insert(id, index);
+            }
+        }
+    }
+    positions
 }
 
 /// Clears the presentation of a parameter whose binding radial dimension
@@ -170,16 +233,20 @@ pub(super) fn omit_measured_display(ir: &mut CadIr) {
 
 fn project_parameter(
     parameter: &Parameter,
+    owners: &Owners<'_>,
     scope: &ProductDefinitionId,
     length_unit: UnitSymbol,
     targets: &BTreeMap<&ParameterId, Target<'_>>,
 ) -> DesignParameter {
     let kind = kind(parameter);
     let value = value(parameter);
-    let unit = declared_unit(parameter).filter(|unit| quantity(unit) == quantity_of(&kind));
+    let unit = declared_unit(parameter).filter(|unit| quantity(unit) == quantity_of(kind.as_ref()));
     let (expression, display) = match &parameter.source {
         ParameterSource::Dimension { dimension, .. } => (
-            stored_number(parameter.reading.as_ref(), length_unit),
+            match kind {
+                Some(_) => stored_number(parameter.reading.as_ref(), length_unit),
+                None => unread(),
+            },
             match dimension.dimension_type {
                 0x03 => Some(DimensionDisplay::Radius),
                 0x04 => Some(DimensionDisplay::Diameter),
@@ -191,7 +258,7 @@ fn project_parameter(
                 parameter,
                 &assignment.expression,
                 targets,
-                &kind,
+                kind.as_ref(),
                 value.as_ref(),
                 unit.as_ref(),
             ),
@@ -201,7 +268,9 @@ fn project_parameter(
     DesignParameter {
         id: parameter.id.clone(),
         scope: scope.clone(),
-        owner: Some(ParameterOwner::Feature(parameter.owner.clone())),
+        owner: Some(ParameterOwner::Feature(
+            owners.stated(&parameter.owner).clone(),
+        )),
         position: None,
         name: NonBlankString::new(parameter.name.clone()),
         kind,
@@ -210,46 +279,57 @@ fn project_parameter(
         value,
         display,
         tolerance: None,
+        decimals: None,
         comment: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
-        native_ref: Some(parameter.native_ref.clone()),
+        native_ref: native_record_id(parameter.native_ref.clone()),
     }
 }
 
 /// The quantity a section dimension measures, or the quantity of a relation's
 /// value. A relation without a value has the quantity of the unit it declares
-/// for its target. A temperature has no quantity of the vocabulary.
-fn kind(parameter: &Parameter) -> ValueKind {
+/// for its target. A temperature has no quantity of the vocabulary. `None` is
+/// a dimension whose type gives no unit, and a relation with no value and no
+/// declared unit.
+fn kind(parameter: &Parameter) -> Option<ValueKind> {
+    if let ParameterSource::Dimension { dimension, .. } = &parameter.source {
+        if dimension.unit() == DimensionUnit::SchemaDefined {
+            return None;
+        }
+    }
     match &parameter.reading {
-        Some(ParameterReading::Length(_)) => ValueKind::Quantity(Quantity::LENGTH),
-        Some(ParameterReading::Angle(_)) => ValueKind::Quantity(Quantity::ANGLE),
-        Some(ParameterReading::Real(_)) => ValueKind::Quantity(Quantity::REAL),
-        Some(ParameterReading::Text(_)) => ValueKind::Text,
+        Some(ParameterReading::Length(_)) => Some(ValueKind::Quantity(Quantity::LENGTH)),
+        Some(ParameterReading::Angle(_)) => Some(ValueKind::Quantity(Quantity::ANGLE)),
+        Some(ParameterReading::Real(_)) => Some(ValueKind::Quantity(Quantity::REAL)),
+        Some(ParameterReading::Text(_)) => Some(ValueKind::Text),
         Some(ParameterReading::Quantity(value)) => {
             let [length, mass, time, angle, temperature] = value.powers();
-            NonBlankString::new("creo:temperature")
-                .filter(|_| temperature != 0)
-                .map_or(
-                    ValueKind::Quantity(Quantity {
-                        length,
-                        mass,
-                        angle,
-                        time,
-                    }),
-                    ValueKind::Native,
-                )
+            Some(
+                NonBlankString::new("creo:temperature")
+                    .filter(|_| temperature != 0)
+                    .map_or(
+                        ValueKind::Quantity(Quantity {
+                            length,
+                            mass,
+                            angle,
+                            time,
+                        }),
+                        ValueKind::Native,
+                    ),
+            )
         }
-        None => ValueKind::Quantity(match &parameter.source {
+        None => match &parameter.source {
             ParameterSource::Dimension { dimension, .. } => match dimension.unit() {
-                DimensionUnit::Radians => Quantity::ANGLE,
-                DimensionUnit::Millimeters => Quantity::LENGTH,
-                DimensionUnit::SchemaDefined => Quantity::REAL,
+                DimensionUnit::Radians => Some(Quantity::ANGLE),
+                DimensionUnit::Millimeters => Some(Quantity::LENGTH),
+                DimensionUnit::SchemaDefined => None,
             },
-            ParameterSource::Assignment { .. } => declared_unit(parameter)
-                .and_then(|unit| quantity(&unit))
-                .unwrap_or(Quantity::REAL),
-        }),
+            ParameterSource::Assignment { .. } => {
+                declared_unit(parameter).and_then(|unit| quantity(&unit))
+            }
+        }
+        .map(ValueKind::Quantity),
     }
 }
 
@@ -268,8 +348,8 @@ fn value(parameter: &Parameter) -> Option<ParameterValue> {
     }
 }
 
-fn quantity_of(kind: &ValueKind) -> Option<Quantity> {
-    match kind {
+fn quantity_of(kind: Option<&ValueKind>) -> Option<Quantity> {
+    match kind? {
         ValueKind::Quantity(quantity) => Some(*quantity),
         ValueKind::Integer | ValueKind::Boolean | ValueKind::Text | ValueKind::Native(_) => None,
     }
@@ -418,7 +498,7 @@ fn relation(
     parameter: &Parameter,
     text: &str,
     targets: &BTreeMap<&ParameterId, Target<'_>>,
-    kind: &ValueKind,
+    kind: Option<&ValueKind>,
     value: Option<&ParameterValue>,
     declared: Option<&Unit>,
 ) -> Expression {
@@ -430,10 +510,10 @@ fn relation(
         let typed = match &reference.target {
             RefTarget::Parameter(target) => targets
                 .get(target)
-                .is_some_and(|target| target.kind == *kind),
+                .is_some_and(|target| target.kind.as_ref() == kind),
             RefTarget::External { .. } => false,
         };
-        if typed && !matches!(kind, ValueKind::Native(_)) {
+        if typed && !matches!(kind, None | Some(ValueKind::Native(_))) {
             return Expression::Neutral(Neutral(Node::Reference(reference.clone())));
         }
         // A source expression holds a text token (part 10).
@@ -465,7 +545,7 @@ fn relation(
 /// unit Creo reads it in is under review (interim, errata H3).
 fn literal(
     text: &str,
-    kind: &ValueKind,
+    kind: Option<&ValueKind>,
     value: Option<&ParameterValue>,
     declared: Option<&Unit>,
 ) -> Option<Node<ParameterRef>> {

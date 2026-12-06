@@ -61,6 +61,22 @@ pub(crate) fn empty_hole_pattern_nominal_fixture() -> Vec<u8> {
     source
 }
 
+/// A Keywords history that holds one note.
+pub(crate) const NOTE_KEYWORDS: &[u8] = br#"<Keywords Name="Part"><Configuration Name="Default" SourceIndex="0"/><Note Name="Note1" Type="Note">REMOVE ALL BURRS</Note></Keywords>"#;
+
+/// A part whose Keywords history holds a note and whose `SWIFT/Schema` stream
+/// holds the diameter annotation of [`empty_hole_pattern_nominal_fixture`].
+pub(crate) fn note_and_swift_fixture() -> Vec<u8> {
+    let mut source = sldprt_with_body(&owned_triangle(0, 700, 0.0));
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", NOTE_KEYWORDS));
+    source.extend(make_block(
+        0x40,
+        "SWIFT/Schema",
+        &hole_pattern_swift_payload(),
+    ));
+    source
+}
+
 /// A part with no body whose `SWIFT/Schema` stream holds the diameter
 /// annotation of [`empty_hole_pattern_nominal_fixture`].
 pub(crate) fn faceless_swift_fixture() -> Vec<u8> {

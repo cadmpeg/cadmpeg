@@ -6,7 +6,6 @@ use super::super::feature_history::dimensions::planned_feature_dimension_paramet
 use super::super::feature_history::link::{
     section_entity_is_generated_profile, section_generated_profile_surface_kinds,
 };
-use super::super::feature_history::outputs::owned_section_feature_id;
 use super::super::native::annotate;
 use super::super::sketch::coordinates::resolved_section_coordinates;
 use super::super::sketch::geometry::{
@@ -22,15 +21,13 @@ use super::super::sketch::radii::{
 };
 use super::super::sketch::skamp::section_segment_rows;
 use super::super::sketch_ids::{
-    feature_definition_has_sketch_design, model_sketch_id, sketch_constraint_id, sketch_entity_id,
-    sketch_feature_id, sketch_native_ref,
+    feature_definition_has_sketch_design, listed_section_feature_id, model_sketch_id,
+    sketch_constraint_id, sketch_entity_id, sketch_feature_id, sketch_native_ref,
 };
 use super::super::uniqueness::unique_feature_section_transform;
 use super::entities::{transfer_section_entities, SectionEntityTransfer};
 use crate::container::ContainerScan;
 use crate::coverage::SketchSegmentFamily;
-use crate::decode::feature_record::{ArenaCopy, FeatureRecord};
-use crate::decode::operation::Operation;
 use crate::decode::section::relation::{SectionRelation, SectionRelationKind};
 use crate::decode::section::{Section, SectionCurve, SectionEntity, SectionFrame, SectionGeometry};
 use crate::decode::sketch_transfer::constraints::{
@@ -60,10 +57,10 @@ use crate::decode::sketch_transfer::profiles::{
 };
 use crate::decode::sketch_transfer::skamp_constraints::section_skamp_constraints_for_geometry;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::ids::SketchEntityId;
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::sketches::SketchEntityId;
-use cadmpeg_ir::sketches::SketchId;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -538,7 +535,6 @@ pub(in super::super) fn transfer_sketches(
                 },
                 construction: true,
                 endpoint_refs: Vec::new(),
-                geometry_ref: None,
                 native_ref: Some(sketch_native_ref(&sketch_id)),
             });
         }
@@ -552,7 +548,7 @@ pub(in super::super) fn transfer_sketches(
             let Some(entity) = sketch_entity_id(&sketch_id, &suffix) else {
                 continue;
             };
-            if let Some(definition) = section_segment_verhor_definition(segment, entity)? {
+            if let Some(definition) = section_segment_verhor_definition(segment, entity) {
                 emit_verhor_constraint(
                     ctx,
                     (annotations, &mut constraints),
@@ -577,8 +573,7 @@ pub(in super::super) fn transfer_sketches(
             let Some(entity) = sketch_entity_id(&sketch_id, &suffix) else {
                 continue;
             };
-            let definition =
-                native_section_segment_verhor_definition(entity, segment.external_id, 0)?;
+            let definition = native_section_segment_verhor_definition(entity);
             emit_verhor_constraint(
                 ctx,
                 (annotations, &mut constraints),
@@ -594,9 +589,9 @@ pub(in super::super) fn transfer_sketches(
             .iter()
             .flat_map(|table| table.rows.bounded_curves())
         {
-            let Some(verhor) = segment.vertical_horizontal else {
+            if segment.vertical_horizontal.is_none() {
                 continue;
-            };
+            }
             let suffix = if unique_segment_ids.contains(&segment.external_id) {
                 format!("{}", segment.external_id)
             } else {
@@ -605,8 +600,7 @@ pub(in super::super) fn transfer_sketches(
             let Some(entity) = sketch_entity_id(&sketch_id, &suffix) else {
                 continue;
             };
-            let definition =
-                native_section_segment_verhor_definition(entity, segment.external_id, verhor)?;
+            let definition = native_section_segment_verhor_definition(entity);
             emit_verhor_constraint(
                 ctx,
                 (annotations, &mut constraints),
@@ -622,9 +616,9 @@ pub(in super::super) fn transfer_sketches(
             .iter()
             .flat_map(|table| table.rows.reference_lines())
         {
-            let Some(verhor) = segment.vertical_horizontal else {
+            if segment.vertical_horizontal.is_none() {
                 continue;
-            };
+            }
             let suffix = if unique_segment_ids.contains(&segment.external_id) {
                 format!("{}", segment.external_id)
             } else {
@@ -633,8 +627,7 @@ pub(in super::super) fn transfer_sketches(
             let Some(entity) = sketch_entity_id(&sketch_id, &suffix) else {
                 continue;
             };
-            let definition =
-                native_section_segment_verhor_definition(entity, segment.external_id, verhor)?;
+            let definition = native_section_segment_verhor_definition(entity);
             emit_verhor_constraint(
                 ctx,
                 (annotations, &mut constraints),
@@ -650,15 +643,14 @@ pub(in super::super) fn transfer_sketches(
             .iter()
             .flat_map(|table| table.rows.opaque())
         {
-            let Some(verhor) = segment.vertical_horizontal else {
+            if segment.vertical_horizontal.is_none() {
                 continue;
-            };
+            }
             let suffix = opaque_section_segment_identity_suffix(&unique_segment_ids, segment);
             let Some(entity) = sketch_entity_id(&sketch_id, &suffix) else {
                 continue;
             };
-            let definition =
-                native_section_segment_verhor_definition(entity, segment.external_id, verhor)?;
+            let definition = native_section_segment_verhor_definition(entity);
             emit_verhor_constraint(
                 ctx,
                 (annotations, &mut constraints),
@@ -848,24 +840,21 @@ pub(in super::super) fn transfer_sketches(
         )?;
         ctx.charge_entities(1, "admit Creo model sketches")?;
         let length_scale_mm = source_carriers.length_scale_mm();
-        source_carriers.admit_section(
-            ir,
-            Section {
-                id: sketch_id.clone(),
-                frame,
-                curves: entities
-                    .into_iter()
-                    .map(|entity| SectionCurve::read(entity, length_scale_mm))
-                    .collect::<Result<_, _>>()?,
-                profiles,
-                relations: constraints
-                    .into_iter()
-                    .map(|constraint| SectionRelation::read(constraint, length_scale_mm))
-                    .collect::<Result<_, _>>()?,
-                native_ref: Some(sketch_native_ref(&sketch_id)),
-            },
-        )?;
-        if owned_section_feature_id(scan, definition.identity.id()).is_none() {
+        source_carriers.admit_section(Section {
+            id: sketch_id.clone(),
+            frame,
+            curves: entities
+                .into_iter()
+                .map(|entity| SectionCurve::read(entity, length_scale_mm))
+                .collect::<Result<_, _>>()?,
+            profiles,
+            relations: constraints
+                .into_iter()
+                .map(|constraint| SectionRelation::read(constraint, length_scale_mm))
+                .collect::<Result<_, _>>()?,
+            native_ref: Some(sketch_native_ref(&sketch_id)),
+        });
+        if listed_section_feature_id(scan, definition.identity.id()).is_none() {
             let Some(feature_id) = sketch_feature_id(&sketch_id) else {
                 continue;
             };
@@ -877,15 +866,6 @@ pub(in super::super) fn transfer_sketches(
                 "section_sketch_feature",
                 Exactness::Derived,
             )?;
-            ctx.charge_entities(1, "admit Creo model features")?;
-            source_carriers.admit_feature(FeatureRecord {
-                native_ref: Some(sketch_native_ref(&sketch_id)),
-                copy: ArenaCopy {
-                    source_tag: Some("section".to_owned()),
-                    ..ArenaCopy::default()
-                },
-                ..FeatureRecord::new(feature_id, Operation::Sketch(Some(sketch_id.clone())))
-            })?;
         }
     }
     Ok(coverage)
@@ -894,8 +874,8 @@ pub(in super::super) fn transfer_sketches(
 fn emitted_entity_views(
     entities: &[SectionEntity],
 ) -> (
-    std::collections::BTreeSet<cadmpeg_ir::SketchEntityId>,
-    std::collections::BTreeMap<cadmpeg_ir::SketchEntityId, SectionGeometry>,
+    std::collections::BTreeSet<cadmpeg_ir::design::ids::SketchEntityId>,
+    std::collections::BTreeMap<cadmpeg_ir::design::ids::SketchEntityId, SectionGeometry>,
 ) {
     let mut ids = BTreeSet::new();
     let mut geometry = BTreeMap::new();

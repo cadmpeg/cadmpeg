@@ -16,7 +16,7 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy
 
 fn recover(ir: &CadIr) -> super::EdgeRecovery<'_> {
     let arena = DecodeArena::new();
-    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Full);
+    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
     recover_edge_curves(ir, &context).unwrap()
 }
 
@@ -102,7 +102,6 @@ fn attach_pcurve(ir: &mut CadIr, coedge_index: usize, reverse: bool, bow: f64) {
         id: id.clone(),
         geometry,
         metadata: PcurveMetadata::default(),
-        native_ref: None,
     });
     ir.geometry.coedges[coedge_index].pcurves.push(PcurveUse {
         pcurve: id,
@@ -307,10 +306,9 @@ fn cylinder_pcurve(direction: Point2, end: Point3) -> CadIr {
         )
         .unwrap(),
     ));
-    ir.geometry.points[0].set_position(
-        crate::features::geometry::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0)).unwrap(),
-    );
-    ir.geometry.points[1].set_position(crate::features::geometry::FinitePoint3::new(end).unwrap());
+    ir.geometry.points[0]
+        .set_position(crate::units::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0)).unwrap());
+    ir.geometry.points[1].set_position(crate::units::FinitePoint3::new(end).unwrap());
     let id = PcurveId::mint("test:recovery:pcurve#helix").unwrap();
     ir.geometry.pcurves.push(Pcurve {
         id: id.clone(),
@@ -318,7 +316,6 @@ fn cylinder_pcurve(direction: Point2, end: Point3) -> CadIr {
             LinePcurve::try_new(Point2::new(0.0, 0.0), direction).unwrap(),
         ),
         metadata: PcurveMetadata::default(),
-        native_ref: None,
     });
     ir.geometry.coedges[coedge].pcurves.push(PcurveUse {
         pcurve: id,
@@ -455,10 +452,8 @@ fn planar_circles_recover_in_both_edge_directions() {
         } else {
             (Point3::new(1.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0))
         };
-        ir.geometry.points[0]
-            .set_position(crate::features::geometry::FinitePoint3::new(first).unwrap());
-        ir.geometry.points[1]
-            .set_position(crate::features::geometry::FinitePoint3::new(last).unwrap());
+        ir.geometry.points[0].set_position(crate::units::FinitePoint3::new(first).unwrap());
+        ir.geometry.points[1].set_position(crate::units::FinitePoint3::new(last).unwrap());
         let id = PcurveId::mint("test:recovery:pcurve#circle").unwrap();
         ir.geometry.pcurves.push(Pcurve {
             id: id.clone(),
@@ -472,7 +467,6 @@ fn planar_circles_recover_in_both_edge_directions() {
                 .unwrap(),
             ),
             metadata: PcurveMetadata::default(),
-            native_ref: None,
         });
         ir.geometry.coedges[coedge].pcurves.push(PcurveUse {
             pcurve: id,

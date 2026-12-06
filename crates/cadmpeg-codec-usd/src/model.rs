@@ -21,7 +21,6 @@ use cadmpeg_ir::appearance::{
 };
 use cadmpeg_ir::assets::{Asset, AssetContent, AssetData};
 use cadmpeg_ir::codec::DecodeBody;
-use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::geometry::nurbs::{
     NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface, NurbsSurfaceAxis,
 };
@@ -43,6 +42,7 @@ use cadmpeg_ir::topology::{
 };
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::unknown::part::{dropped_with, Cause, GivenUpRecord};
 use cadmpeg_ir::up_axis::UpAxis;
 use cadmpeg_ir::CadIr;
@@ -314,7 +314,7 @@ struct Builder<'s, 'l, 'c, 'a> {
     /// Joint prims, resolved after every occurrence exists.
     pending_joints: Vec<physics::PendingJoint>,
     /// The design joint feature stated for each joint.
-    joint_features: BTreeMap<cadmpeg_ir::products::JointId, cadmpeg_ir::features::FeatureId>,
+    joint_features: BTreeMap<cadmpeg_ir::products::JointId, cadmpeg_ir::design::ids::FeatureId>,
     pending_physx: Vec<physx::PendingSettings>,
     admitted: u64,
     transferred: bool,
@@ -596,7 +596,6 @@ impl Builder<'_, '_, '_, '_> {
         );
         occurrence.name = Some(display_name(prim).to_owned());
         occurrence.visible = visible;
-        occurrence.native_ref = Some(prim.path.clone());
         self.ir.model.occurrences.push(occurrence);
         self.owned
             .entry(owner.map(str::to_owned))
@@ -635,16 +634,6 @@ impl Builder<'_, '_, '_, '_> {
             let mut occurrence =
                 Occurrence::new(id.clone(), prototype, Some(Transform::identity()));
             occurrence.name = Some(external.asset.clone());
-            occurrence.native_ref = Some(format!(
-                "{} {} @{}@",
-                prim.path,
-                if external.payload {
-                    "payload"
-                } else {
-                    "reference"
-                },
-                external.asset
-            ));
             self.ir.model.occurrences.push(occurrence);
             self.owned
                 .entry(Some(definition.clone()))
@@ -765,14 +754,18 @@ impl Builder<'_, '_, '_, '_> {
             part_number: None,
             title: None,
             bom_properties: BTreeMap::new(),
+            generated_from: None,
             bodies,
-            sketches: Vec::new(),
-            native_ref: Some(prim.path.clone()),
+            native_ref: None,
             storage: cadmpeg_ir::products::Storage::Embedded,
             occurrences: Vec::new(),
             instance_bodies: Vec::new(),
+            representations: None,
+            default_representation: None,
             units: None,
+            general_tolerance: None,
             unstated: None,
+            active: None,
         });
         self.admit("usd_definition")
     }
@@ -890,7 +883,6 @@ impl Builder<'_, '_, '_, '_> {
             name: Some(definition_name(prim, key).to_owned()),
             color,
             visible: None,
-            native_ref: None,
             unstated: None,
         });
     }
@@ -1131,7 +1123,7 @@ impl Builder<'_, '_, '_, '_> {
             target: target.into(),
             appearance,
             precedence: None,
-            source_entity_id: Some(surface.material),
+            source_entity_id: None,
             visible: None,
             channels: BTreeMap::new(),
             native_ref: None,
@@ -1187,7 +1179,7 @@ impl Builder<'_, '_, '_, '_> {
             .into(),
             appearance,
             precedence: None,
-            source_entity_id: Some(surface.material),
+            source_entity_id: None,
             visible: None,
             channels: BTreeMap::new(),
             native_ref: None,
@@ -1246,7 +1238,7 @@ impl Builder<'_, '_, '_, '_> {
                     media_type: image_media_type(&texture.file)
                         .and_then(|media| NonBlankString::new(media.to_owned())),
                     content,
-                    native_ref: Some(texture.file.clone()),
+                    native_ref: None,
                 });
             }
             let slot_name = match (slot.kind, texture.channel) {
@@ -1263,13 +1255,15 @@ impl Builder<'_, '_, '_, '_> {
                 mapping: TextureMap2d {
                     map_channel: None,
                     uvw_source: None,
-                    u_offset: real(texture.translation[0]),
-                    v_offset: real(texture.translation[1]),
-                    u_scale: real(texture.scale[0]),
-                    v_scale: real(texture.scale[1]),
-                    rotation: Angle::new(texture.rotation.to_radians()).unwrap_or(Angle::ZERO),
-                    repeat_u: texture.repeat[0],
-                    repeat_v: texture.repeat[1],
+                    u_offset: Some(real(texture.translation[0])),
+                    v_offset: Some(real(texture.translation[1])),
+                    u_scale: Some(real(texture.scale[0])),
+                    v_scale: Some(real(texture.scale[1])),
+                    rotation: Some(
+                        Angle::new(texture.rotation.to_radians()).unwrap_or(Angle::ZERO),
+                    ),
+                    repeat_u: Some(texture.repeat[0]),
+                    repeat_v: Some(texture.repeat[1]),
                     real_world_offset_x: None,
                     real_world_offset_y: None,
                     real_world_scale_x: None,
@@ -1364,7 +1358,6 @@ impl Builder<'_, '_, '_, '_> {
                 geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
                 parameter_range,
                 source_object: None,
-                native_ref: None,
             });
             let start_vertex = crate::ids::vertex(key, ordinal, 0);
             let end_vertex = if closed {
@@ -1387,7 +1380,6 @@ impl Builder<'_, '_, '_, '_> {
                     id: vertex,
                     point,
                     tolerance: None,
-                    native_ref: None,
                 });
             }
             let edge = crate::ids::edge(key, ordinal);
@@ -1399,7 +1391,6 @@ impl Builder<'_, '_, '_, '_> {
                     end_vertex,
                 )),
                 tolerance: None,
-                native_ref: None,
             });
             edges.push(edge);
             self.admit("usd_curve")?;
@@ -1532,7 +1523,6 @@ impl Builder<'_, '_, '_, '_> {
             id: surface_id.clone(),
             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
             source_object: None,
-            native_ref: None,
         });
         let face = crate::ids::face(key);
         let region = crate::ids::region(key);
@@ -1550,7 +1540,6 @@ impl Builder<'_, '_, '_, '_> {
             name: None,
             color: None,
             tolerance: None,
-            native_ref: None,
         });
         let shell_record = Shell::new(shell.clone(), region.clone());
         self.ir.geometry.shells.push(shell_record);
@@ -1738,7 +1727,6 @@ fn surface_appearance(surface: &SurfaceShader) -> Appearance {
         base_color,
         properties,
         textures: Vec::new(),
-        native_ref: None,
     }
 }
 

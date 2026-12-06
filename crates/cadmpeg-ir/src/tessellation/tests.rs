@@ -6,10 +6,10 @@ use super::{
     TessellationTextureAssignment, TessellationTriangleGroup, TessellationWire,
     TextureCoordinateAddressing, TextureCoordinates,
 };
-use crate::features::geometry::{FinitePoint3, FiniteVector3};
 use crate::math::{Point3, Vector3};
 use crate::scalar::NonNegativeReal;
 use crate::units::{FinitePoint2, UnitVector3};
+use crate::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_core::serde_erase::json;
 
 fn square() -> Vec<Point3> {
@@ -733,7 +733,7 @@ fn a_channel_states_its_addressing_by_name() {
 
 #[test]
 fn a_tessellation_holds_its_admitted_mesh_and_takes_an_admitted_replacement() {
-    use crate::features::geometry::{FinitePoint3, FiniteVector3};
+    use crate::units::{FinitePoint3, FiniteVector3};
 
     let base = mesh();
     let normals = vec![Vector3::new(0.0, 0.0, 1.0); base.vertex_count()];
@@ -900,7 +900,7 @@ fn a_tessellation_writes_the_state_it_names_and_refuses_a_null_one() {
     value.state = Some(crate::design::refs::StateRef {
         configuration: None,
         of: crate::design::refs::Evaluated::Tool(
-            crate::features::FeatureId::mint("test:design:feature#3").unwrap(),
+            crate::design::ids::FeatureId::mint("test:design:feature#3").unwrap(),
         ),
     });
     let wire = json::to_value(&value).unwrap();
@@ -988,14 +988,4 @@ fn a_tessellation_states_what_it_is_under_of() {
     let mut legacy = json::to_value(mesh()).unwrap();
     legacy["body"] = cadmpeg_core::json!("test:mesh:body#0");
     assert!(json::from_value::<Tessellation>(legacy).is_err());
-}
-
-#[test]
-fn a_native_ref_round_trips_and_is_absent_when_none() {
-    let mut value = mesh();
-    assert!(json::to_value(&value).unwrap().get("native_ref").is_none());
-    value.native_ref = Some("test:native:mesh#0".to_owned());
-    let wire = json::to_value(&value).unwrap();
-    assert_eq!(wire["native_ref"], "test:native:mesh#0");
-    assert_eq!(json::from_value::<Tessellation>(wire).unwrap(), value);
 }

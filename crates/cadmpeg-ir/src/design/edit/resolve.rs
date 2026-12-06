@@ -14,12 +14,12 @@ use crate::design::configuration::{
 };
 use crate::design::dimension::Dimension;
 use crate::design::feature::{Feature, FeatureDefinition};
+use crate::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use crate::design::parameter::{DesignParameter, ParameterValue};
 use crate::design::refs::ConfigurationRef;
 use crate::design::scope::DesignScope;
 use crate::design::selection::{OccurrencePath, StepRef};
 use crate::document::Design;
-use crate::features::{ConfigurationId, FeatureId, ParameterId};
 use crate::ids::{OccurrenceId, ProductDefinitionId};
 use crate::CadIr;
 
@@ -182,6 +182,12 @@ impl CadIr {
             stated,
             &|target| levels.iter().any(|level| level.contains_key(target)),
             &|target| self.design_parameter(target).ok(),
+            &|program| {
+                self.design
+                    .programs
+                    .iter()
+                    .find(|candidate| &candidate.id == program)
+            },
         )
         .then_some(record.value.as_ref())
         .flatten()

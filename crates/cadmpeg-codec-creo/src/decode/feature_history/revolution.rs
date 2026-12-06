@@ -44,7 +44,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 fn revolution_unit_axis(
     feature_id: u32,
-    direction: cadmpeg_ir::features::geometry::FeatureDirection3,
+    direction: cadmpeg_ir::units::NonzeroVector3,
 ) -> Result<cadmpeg_ir::units::UnitVector3, cadmpeg_core::CodecError> {
     let Some(axis) = cadmpeg_ir::units::UnitVector3::new(direction.get()) else {
         return Err(cadmpeg_core::CodecError::malformed(format!(
@@ -93,6 +93,42 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
     source_carriers: &mut SourceUnitCarriers,
 ) -> Result<usize, cadmpeg_core::CodecError> {
     let mut transferred = 0;
+    for definition in &scan.features.definitions {
+        let Some(feature_id) = definition.identity.owner_feature_id() else {
+            continue;
+        };
+        let Some(section) = definition.section_3d.as_ref() else {
+            continue;
+        };
+        if feature_recipe(scan, feature_id)
+            != Some(crate::feature::operations::FeatureRecipeKind::Revolve)
+            || definition
+                .segments
+                .as_ref()
+                .is_none_or(|table| table.rows.len() == 0)
+            || exactly_one(
+                scan.features
+                    .definitions
+                    .iter()
+                    .filter(|other| other.identity.id() == definition.identity.id()),
+            )
+            .is_none()
+            || unique_feature_section_transform(
+                &scan.features.section_transforms,
+                definition.identity.id(),
+                section.offset,
+            )
+            .is_some()
+        {
+            continue;
+        }
+        push_revolution_surface_loss(
+            losses,
+            format_args!(
+                "Feature {feature_id} has no resolved section placement; its section remains native and its model-space profile is unresolved"
+            ),
+        );
+    }
     for transform in &scan.features.section_transforms {
         if unique_feature_section_transform(
             &scan.features.section_transforms,
@@ -266,7 +302,6 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
                         },
                         instance_path: Vec::new(),
                     }),
-                    native_ref: None,
                 },
             )?;
             transferred += 1;
@@ -328,7 +363,6 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
                             ))?,
                             instance_path: Vec::new(),
                         }),
-                        native_ref: None,
                     },
                 )?;
                 transferred += 1;
@@ -442,7 +476,6 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
                         ))?,
                         instance_path: Vec::new(),
                     }),
-                    native_ref: None,
                 },
             )?;
             source_carriers.admit_procedural_surface(
@@ -464,7 +497,7 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
                     )?
                     .into(),
                     false,
-                    cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                    None,
                 )
                 .map(|admitted_payload| {
                     ProceduralSurface::new(
@@ -587,7 +620,6 @@ pub(in super::super) fn transfer_resolved_revolution_vertex_orbit_curves(
                     )?,
                     instance_path: Vec::new(),
                 }),
-                native_ref: None,
             },
         )?;
         transferred += 1;
@@ -682,7 +714,6 @@ pub(in super::super) fn transfer_resolved_extrusion_vertex_orbit_curves(
                     )?,
                     instance_path: Vec::new(),
                 }),
-                native_ref: None,
             },
         )?;
         transferred += 1;

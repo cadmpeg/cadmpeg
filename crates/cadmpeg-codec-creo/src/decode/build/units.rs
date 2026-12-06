@@ -8,11 +8,11 @@
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::geometry::FiniteVector3;
 use cadmpeg_ir::geometry::scaling::ScaleRefusal;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{Length, PositiveReal};
+use cadmpeg_ir::units::FiniteVector3;
 
 fn scale_point3(point: &mut Point3, scale: PositiveReal) {
     point.x *= scale.get();
@@ -21,7 +21,7 @@ fn scale_point3(point: &mut Point3, scale: PositiveReal) {
 }
 
 pub(in crate::decode) fn scale_finite_point3(
-    point: &mut cadmpeg_ir::features::geometry::FinitePoint3,
+    point: &mut cadmpeg_ir::units::FinitePoint3,
     scale: PositiveReal,
 ) -> Result<(), CodecError> {
     *point = point
@@ -180,7 +180,7 @@ impl ScaleProceduralLengths
                 let mut axis_origin = payload.axis_origin().get();
                 scale_point3(&mut axis_origin, scale);
                 payload.set_axis_origin(
-                    cadmpeg_ir::features::geometry::FinitePoint3::new(axis_origin)
+                    cadmpeg_ir::units::FinitePoint3::new(axis_origin)
                         .ok_or(SCALED_REVOLUTION_AXIS_REFUSAL)?,
                 );
             }
@@ -188,7 +188,7 @@ impl ScaleProceduralLengths
                 let mut axis_origin = payload.axis_origin().get();
                 scale_point3(&mut axis_origin, scale);
                 payload.set_axis_origin(
-                    cadmpeg_ir::features::geometry::FinitePoint3::new(axis_origin)
+                    cadmpeg_ir::units::FinitePoint3::new(axis_origin)
                         .ok_or(SCALED_REVOLUTION_AXIS_REFUSAL)?,
                 );
             }
@@ -323,7 +323,7 @@ mod tests {
                     cadmpeg_ir::topology::Point::new(
                         cadmpeg_ir::ids::PointId::mint("test:model:entity#point")
                             .expect("identity grammar"),
-                        cadmpeg_ir::features::geometry::FinitePoint3::new(position)
+                        cadmpeg_ir::units::FinitePoint3::new(position)
                             .expect("finite point fixture"),
                         None,
                     ),
@@ -373,7 +373,6 @@ mod tests {
                         id: curve_id,
                         geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
                         source_object: None,
-                        native_ref: None,
                     },
                 )
         })
@@ -400,7 +399,6 @@ mod tests {
                         SolvedSurfaceGeometry::Unknown { record: None },
                     ),
                     source_object: None,
-                    native_ref: None,
                 },
             )
         })
@@ -413,7 +411,7 @@ mod tests {
                     Some([1.0, 2.0]),
                     Vector3::new(1.0, 2.0, 3.0),
                     Some(Point3::new(4.0, 5.0, 6.0)),
-                    cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                    None,
                 )
                 .unwrap(),
             );
@@ -447,7 +445,6 @@ mod tests {
                         SolvedCurveGeometry::Unknown { record: None },
                     ),
                     source_object: None,
-                    native_ref: None,
                 },
             )
         })
@@ -563,7 +560,7 @@ mod tests {
                         None,
                         Vector3::new(f64::MAX, 0.0, 0.0),
                         None,
-                        cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                        None,
                     )
                     .unwrap(),
                 ),
@@ -576,7 +573,7 @@ mod tests {
                         None,
                         Vector3::new(1.0, 0.0, 0.0),
                         Some(Point3::new(0.0, f64::MAX, 0.0)),
-                        cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                        None,
                     )
                     .unwrap(),
                 ),
@@ -588,7 +585,7 @@ mod tests {
                         directrix.clone(),
                         directrix,
                         Vector3::new(0.0, 0.0, -f64::MAX),
-                        cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                        None,
                     )
                     .unwrap(),
                 ),
@@ -607,7 +604,6 @@ mod tests {
                     SolvedSurfaceGeometry::Unknown { record: None },
                 ),
                 source_object: None,
-                native_ref: None,
             });
             let surface = cadmpeg_ir::geometry::ProceduralSurface::new(
                 cadmpeg_ir::ids::ProceduralSurfaceId::mint(

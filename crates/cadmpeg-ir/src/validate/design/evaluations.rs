@@ -12,9 +12,9 @@ use crate::design::container::Container;
 use crate::design::dimension::Dimension;
 use crate::design::evaluation::{EvaluationStatus, StateBase};
 use crate::design::feature::{Feature, FeatureOperation};
+use crate::design::ids::ConfigurationId;
 use crate::design::refs::Position;
 use crate::design::selection::OccurrencePath;
-use crate::features::ConfigurationId;
 use crate::products::{ProductDefinition, Storage};
 use crate::report::check::Finding;
 use crate::tessellation::Meshed;
@@ -619,6 +619,17 @@ pub(super) fn check_current_geometry(index: &DesignRecords<'_>, findings: &mut V
                         ),
                     );
                 }
+                if !marked && !owned.contains(body.as_str()) {
+                    super::error(
+                        findings,
+                        entity,
+                        crate::rule!(
+                            "design.current-body-must-owned-definition-scope",
+                            "current body {} must be owned by a definition the scope spans",
+                            body.as_str()
+                        ),
+                    );
+                }
             }
             for path in current.poses.keys() {
                 *posed.entry(path).or_default() += 1;
@@ -791,7 +802,7 @@ fn check_stored_features(index: &DesignRecords<'_>, findings: &mut Vec<Finding>)
                 Some(
                     Meshed::Body { .. }
                     | Meshed::Display { .. }
-                    | Meshed::Pmi { .. }
+                    | Meshed::Presentation { .. }
                     | Meshed::Unresolved,
                 ) => super::error(
                     findings,

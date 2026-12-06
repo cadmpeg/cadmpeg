@@ -49,6 +49,8 @@
       ],
       "names": [],
       "parameters": [],
+      "programs": [],
+      "publications": [],
       "scopes": [
         {
           "active_arrangements": [],
@@ -84,8 +86,15 @@
             }
           },
           "id": "sldprt:model:sketch-entity#348:0:0:0",
-          "native_options": {},
-          "native_ref": "0:sldprt:brep:edge#40",
+          "native_options": {
+            "sldprt:profile_edge": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "0:sldprt:brep:edge#40"
+              }
+            }
+          },
           "roles": [],
           "sketch": "sldprt:model:sketch#348:0:0",
           "source_settings": {}
@@ -103,7 +112,6 @@
           },
           "id": "sldprt:model:sketch-entity#348:0:0:0/end-point",
           "native_options": {},
-          "native_ref": "0:sldprt:brep:point#61",
           "roles": [
             {
               "of": "sldprt:model:sketch-entity#348:0:0:0",
@@ -134,7 +142,6 @@
           },
           "id": "sldprt:model:sketch-entity#348:0:0:0/start-point",
           "native_options": {},
-          "native_ref": "0:sldprt:brep:point#60",
           "roles": [
             {
               "of": "sldprt:model:sketch-entity#348:0:0:0",
@@ -170,8 +177,15 @@
             }
           },
           "id": "sldprt:model:sketch-entity#348:0:0:1",
-          "native_options": {},
-          "native_ref": "0:sldprt:brep:edge#41",
+          "native_options": {
+            "sldprt:profile_edge": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "0:sldprt:brep:edge#41"
+              }
+            }
+          },
           "roles": [],
           "sketch": "sldprt:model:sketch#348:0:0",
           "source_settings": {}
@@ -189,7 +203,6 @@
           },
           "id": "sldprt:model:sketch-entity#348:0:0:1/end-point",
           "native_options": {},
-          "native_ref": "0:sldprt:brep:point#62",
           "roles": [
             {
               "of": "sldprt:model:sketch-entity#348:0:0:0",
@@ -231,8 +244,15 @@
             }
           },
           "id": "sldprt:model:sketch-entity#348:0:0:2",
-          "native_options": {},
-          "native_ref": "0:sldprt:brep:edge#42",
+          "native_options": {
+            "sldprt:profile_edge": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "0:sldprt:brep:edge#42"
+              }
+            }
+          },
           "roles": [],
           "sketch": "sldprt:model:sketch#348:0:0",
           "source_settings": {}
@@ -508,7 +528,6 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -761,9 +780,23 @@
         ]
       }
     },
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
     "scope": {
       "design": true,
-      "model": true
+      "model": true,
+      "process": false
     },
     "source": {
       "attributes": {
@@ -771,7 +804,6 @@
         "outer_version": "0x00000004",
         "parasolid_description": "partition body",
         "parasolid_schema": "SCH_SW_33103_11000",
-        "sldprt_configuration_snapshot_synthesized": "sldprt:model:configuration#886:0",
         "sw_configuration_0_most_recent": "YES",
         "sw_configuration_name": "Default"
       },
@@ -894,7 +926,7 @@
     ],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []
@@ -1085,21 +1117,6 @@
           "offset": 591,
           "stream": "Contents/Config-0-ResolvedFeatures",
           "tag": "feature_input_profile"
-        },
-        "sldprt:model:sketch-entity#348:0:0:0": {
-          "offset": 0,
-          "stream": "Contents/Config-0-ResolvedFeatures",
-          "tag": "feature_input_profile_edge"
-        },
-        "sldprt:model:sketch-entity#348:0:0:1": {
-          "offset": 0,
-          "stream": "Contents/Config-0-ResolvedFeatures",
-          "tag": "feature_input_profile_edge"
-        },
-        "sldprt:model:sketch-entity#348:0:0:2": {
-          "offset": 0,
-          "stream": "Contents/Config-0-ResolvedFeatures",
-          "tag": "feature_input_profile_edge"
         }
       }
     },

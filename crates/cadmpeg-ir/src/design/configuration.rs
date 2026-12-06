@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Configurations and arrangements.
+//! Configurations, arrangements, and publications.
 //!
 //! A configuration's value for a parameter, feature state, occurrence state,
 //! or material is its own where it states one, else its parent's resolved
 //! value, else the base's. An arrangement is a named set of overrides that
-//! the user activates independently of a configuration.
+//! the user activates independently of a configuration. A publication is a
+//! named entry point into a scope.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -16,14 +17,15 @@ use serde::{Deserialize, Serialize};
 use super::dimension::RefTarget;
 use super::expr::{print, Expression, Neutral};
 use super::feature::FeatureDefinition;
-use super::ids::ArrangementId;
+use super::ids::{ArrangementId, ParameterProgramId, PublicationId};
 use super::ops::body::TransformStep;
 use super::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
+use super::program::{ParameterProgram, ProgramBody, Statement};
 use super::refs::ConfigurationRef;
-use super::selection::{OccurrencePath, SetSelection};
-use crate::features::{ConfigurationId, FeatureId, ParameterId};
-use crate::ids::{AppearanceId, OccurrenceId, PhysicalMaterialId, ProductDefinitionId};
-use crate::products::NestedOverride;
+use super::selection::{OccurrencePath, Picked, SetSelection};
+use crate::design::ids::{ConfigurationId, FeatureId, ParameterId};
+use crate::ids::{AppearanceId, Identity, OccurrenceId, PhysicalMaterialId, ProductDefinitionId};
+use crate::products::{NestedOverride, RepresentationRef};
 use crate::scalar::Fraction;
 use crate::transform::Transform;
 
@@ -31,6 +33,7 @@ use crate::transform::Transform;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct DesignConfiguration {
     /// The configuration's identity.
     pub id: ConfigurationId,
@@ -89,7 +92,7 @@ pub struct DesignConfiguration {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_native_ref"
     )]
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
 }
 
 impl DesignConfiguration {
@@ -126,22 +129,24 @@ impl Stated {
 
 /// Whether a parameter's own `value` holds where overrides apply (§5.13):
 /// nothing it rests on can differ there from the base. `overridden` tells
-/// whether an override that applies states a parameter; `parameter` looks up
-/// records of the design.
+/// whether an override that applies states a parameter; `parameter` and
+/// `program` look up records of the design.
 ///
 /// It does not hold where the parameter's definition reads, directly or
 /// through other parameters, an overridden parameter. Where `stated`
 /// holds anything it also does not hold where the parameter or one it reads
-/// is `Driven` or has a `Source`
+/// is `Driven`, is assigned by a `Source` program, or has a `Source`
 /// expression; where a definition among them reads a measure or a reference
 /// `through` an occurrence path; or, where `stated` holds an occurrence
-/// override, an `External` reference. A record that
+/// override, an `External` reference. An `Assigned` parameter reads what its
+/// `Neutral` program's conditions and assigned values read. A record that
 /// does not resolve or print does not let the value hold.
 pub(crate) fn own_value_holds<'a>(
     record: &'a DesignParameter,
     stated: Stated,
     overridden: &dyn Fn(&ParameterId) -> bool,
     parameter: &dyn Fn(&ParameterId) -> Option<&'a DesignParameter>,
+    program: &dyn Fn(&ParameterProgramId) -> Option<&'a ParameterProgram>,
 ) -> bool {
     if !stated.anything {
         return true;
@@ -156,6 +161,29 @@ pub(crate) fn own_value_holds<'a>(
             | ParameterDefinition::Expression(Expression::Source { .. }) => return false,
             ParameterDefinition::Expression(Expression::Neutral(Neutral(node))) => {
                 nodes.push(node);
+            }
+            ParameterDefinition::Assigned(id) => {
+                let Some(ParameterProgram {
+                    body: ProgramBody::Neutral(statements),
+                    ..
+                }) = program(id)
+                else {
+                    return false;
+                };
+                let mut statements: Vec<&Statement> = statements.iter().collect();
+                while let Some(statement) = statements.pop() {
+                    match statement {
+                        Statement::Assign { value, .. } => nodes.push(&value.0),
+                        Statement::If {
+                            condition,
+                            then,
+                            otherwise,
+                        } => {
+                            nodes.push(&condition.0);
+                            statements.extend(then.iter().chain(otherwise));
+                        }
+                    }
+                }
             }
         }
         for node in nodes {
@@ -194,6 +222,7 @@ pub(crate) fn own_value_holds<'a>(
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Overrides {
     /// Parameter values, keyed by parameter.
     #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
@@ -217,6 +246,7 @@ pub struct Overrides {
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct DefinitionOverride {
     /// The member's file name, where the source states it apart from the
     /// member's name.
@@ -270,6 +300,7 @@ pub struct DefinitionOverride {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum PartNumber {
     /// A part number of the configuration's own.
     Text(String),
@@ -289,6 +320,7 @@ pub enum PartNumber {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct ParameterOverride {
     /// The expression that replaces the parameter's expression in this
     /// configuration.
@@ -312,6 +344,7 @@ pub struct ParameterOverride {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct FeatureStateOverride {
     /// Whether the feature is suppressed in this configuration.
     #[serde(
@@ -334,6 +367,7 @@ pub struct FeatureStateOverride {
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct OccurrenceOverride {
     /// Whether the occurrence is suppressed.
     #[serde(
@@ -349,6 +383,14 @@ pub struct OccurrenceOverride {
         deserialize_with = "deserialize_visible"
     )]
     pub visible: Option<bool>,
+    /// The content of its prototype the occurrence shows. `None` changes
+    /// nothing.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_representation"
+    )]
+    pub representation: Option<RepresentationRef>,
     /// The occurrence's placement.
     #[serde(
         default,
@@ -393,6 +435,7 @@ pub struct OccurrenceOverride {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct MaterialOverride {
     /// The bodies the material applies to, selected by name in the
     /// configuration's current states. `None` is the whole definition.
@@ -415,6 +458,7 @@ pub struct MaterialOverride {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum MaterialRef {
     /// A physical material of this document.
     Material(PhysicalMaterialId),
@@ -422,11 +466,34 @@ pub enum MaterialRef {
     Named(NonBlankString),
 }
 
+/// A named entry point into a scope.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
+pub struct Publication {
+    /// The publication's identity.
+    pub id: PublicationId,
+    /// The product definition whose scope the publication enters.
+    pub scope: ProductDefinitionId,
+    /// The publication's name.
+    pub name: NonBlankString,
+    /// What the publication names, resolved in the scope's current geometry.
+    /// `None` where the source's target is not read or is broken.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_target"
+    )]
+    pub target: Option<Picked>,
+}
+
 /// A named set of overrides of a scope's occurrences, constraint values, and
 /// display that the user activates independently of a configuration.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Arrangement {
     /// The arrangement's identity.
     pub id: ArrangementId,
@@ -478,7 +545,7 @@ pub struct Arrangement {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_native_ref"
     )]
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
 }
 
 impl Arrangement {
@@ -498,6 +565,7 @@ impl Arrangement {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum ArrangementKind {
     /// Relationship values and suppression, pattern offsets, positions,
     /// grounding, flexibility, and the positional arrangement of each
@@ -518,6 +586,7 @@ pub enum ArrangementKind {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct ArrangementAppearance {
     /// The instance's path.
     pub path: OccurrencePath,
@@ -542,6 +611,7 @@ pub struct ArrangementAppearance {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct InstanceAppearance {
     /// The appearance.
     pub appearance: AppearanceId,
@@ -554,6 +624,7 @@ pub struct InstanceAppearance {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct ArrangementMove {
     /// The paths of the instances the step moves.
     pub occurrences: Vec<OccurrencePath>,
@@ -565,6 +636,7 @@ pub struct ArrangementMove {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct NestedArrangement {
     /// The instance's path.
     pub path: OccurrencePath,
@@ -581,6 +653,7 @@ pub struct NestedArrangement {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum ArrangementRef {
     /// An arrangement of this document.
     Local(ArrangementId),
@@ -606,6 +679,7 @@ cadmpeg_core::named_optional_field!(deserialize_position<T>, T, "position");
 cadmpeg_core::named_optional_field!(deserialize_part_number<T>, T, "part_number");
 cadmpeg_core::named_optional_field!(deserialize_title<T>, T, "title");
 cadmpeg_core::named_optional_field!(deserialize_prototype<T>, T, "prototype");
+cadmpeg_core::named_optional_field!(deserialize_representation<T>, T, "representation");
 cadmpeg_core::named_optional_field!(deserialize_source_name<T>, T, "source_name");
 cadmpeg_core::named_optional_field!(deserialize_suppressed<T>, T, "suppressed");
 cadmpeg_core::named_optional_field!(deserialize_target<T>, T, "target");

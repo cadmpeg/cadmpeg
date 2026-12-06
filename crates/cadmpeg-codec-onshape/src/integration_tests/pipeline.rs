@@ -19,10 +19,8 @@ fn synthetic_bundles_pass_neutral_and_source_fidelity_validation() {
         let decoded = codec()
             .decode(&mut Cursor::new(fixture(name)), &DecodeOptions::default())
             .unwrap();
-        let (ir, report, fidelity) = decoded.into_parts();
-        let validation =
-            cadmpeg_ir::validate_neutral_with_source_fidelity(&ir, &fidelity, report.losses)
-                .unwrap();
+        let (ir, _report, fidelity) = decoded.into_parts();
+        let validation = cadmpeg_ir::validate_neutral_with_source_fidelity(&ir, &fidelity).unwrap();
         assert!(validation.is_ok(), "{name}: {validation:#?}");
     }
 }
@@ -81,15 +79,15 @@ fn public_pipeline_retains_member_bytes_and_nested_identity() {
         assert_eq!(data.as_bytes(), expected);
     }
     let (ir, _, fidelity) = result.into_parts();
-    let entity = &ir.model.sketch_entities[0];
+    let entity = &ir.design.sketch_entities[0];
     let exactness = fidelity
         .annotations
         .exactness()
-        .get(entity.id().as_str())
+        .get(entity.id.as_str())
         .unwrap();
     assert_eq!(exactness.entity(), cadmpeg_ir::Exactness::ByteExact);
     assert_eq!(
-        exactness.fields().get("geometry"),
+        exactness.fields().get("definition"),
         Some(&cadmpeg_ir::Exactness::Derived)
     );
 }
@@ -130,7 +128,7 @@ fn container_depth_keeps_design_and_geometry_arenas_empty() {
     };
     let result = codec().decode(&mut Cursor::new(bytes), &options).unwrap();
     assert!(result.ir().geometry.bodies.is_empty());
-    assert!(result.ir().model.features.is_empty());
+    assert!(result.ir().design.features.is_empty());
 }
 
 #[test]

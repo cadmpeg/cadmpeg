@@ -72,9 +72,11 @@
                 "bodies": [
                   "fcstd:model:body#Compound:Shape:Compound.Shape.brp:17%40location1"
                 ],
+                "native_options": {},
                 "origin": {
                   "kind": "base"
                 },
+                "source_settings": {},
                 "tessellations": []
               }
             }
@@ -91,9 +93,11 @@
                 "bodies": [
                   "fcstd:model:body#CurveCarriers:Shape:CurveCarriers.Shape.brp:14%40location1"
                 ],
+                "native_options": {},
                 "origin": {
                   "kind": "base"
                 },
+                "source_settings": {},
                 "tessellations": []
               }
             }
@@ -110,9 +114,11 @@
                 "bodies": [
                   "fcstd:model:body#Degenerate:Shape:Degenerate.Shape.brp:11%40location1"
                 ],
+                "native_options": {},
                 "origin": {
                   "kind": "base"
                 },
+                "source_settings": {},
                 "tessellations": []
               }
             }
@@ -129,9 +135,11 @@
                 "bodies": [
                   "fcstd:model:body#FreeformSurface:Shape:FreeformSurface.Shape.brp:10%40location1"
                 ],
+                "native_options": {},
                 "origin": {
                   "kind": "base"
                 },
+                "source_settings": {},
                 "tessellations": []
               }
             }
@@ -148,9 +156,11 @@
                 "bodies": [
                   "fcstd:model:body#MultiShell:Shape:MultiShell.Shape.brp:67%40location1"
                 ],
+                "native_options": {},
                 "origin": {
                   "kind": "base"
                 },
+                "source_settings": {},
                 "tessellations": []
               }
             }
@@ -167,9 +177,11 @@
                 "bodies": [
                   "fcstd:model:body#Revolved:Shape:Revolved.Shape.brp:24%40location1"
                 ],
+                "native_options": {},
                 "origin": {
                   "kind": "base"
                 },
+                "source_settings": {},
                 "tessellations": []
               }
             }
@@ -186,9 +198,11 @@
                 "bodies": [
                   "fcstd:model:body#Seam:Shape:Seam.Shape.brp:13%40location1"
                 ],
+                "native_options": {},
                 "origin": {
                   "kind": "base"
                 },
+                "source_settings": {},
                 "tessellations": []
               }
             }
@@ -205,9 +219,11 @@
                 "bodies": [
                   "fcstd:model:body#Sheet:Shape:Sheet.Shape.brp:10%40location1"
                 ],
+                "native_options": {},
                 "origin": {
                   "kind": "base"
                 },
+                "source_settings": {},
                 "tessellations": []
               }
             }
@@ -224,9 +240,11 @@
                 "bodies": [
                   "fcstd:model:body#Solid:Shape:Solid.Shape.brp:34%40location1"
                 ],
+                "native_options": {},
                 "origin": {
                   "kind": "base"
                 },
+                "source_settings": {},
                 "tessellations": []
               }
             }
@@ -243,9 +261,11 @@
                 "bodies": [
                   "fcstd:model:body#Swept:Shape:Swept.Shape.brp:13%40location1"
                 ],
+                "native_options": {},
                 "origin": {
                   "kind": "base"
                 },
+                "source_settings": {},
                 "tessellations": []
               }
             }
@@ -262,9 +282,11 @@
                 "bodies": [
                   "fcstd:model:body#Void:Shape:Void.Shape.brp:68%40location1"
                 ],
+                "native_options": {},
                 "origin": {
                   "kind": "base"
                 },
+                "source_settings": {},
                 "tessellations": []
               }
             }
@@ -281,9 +303,11 @@
                 "bodies": [
                   "fcstd:model:body#Wire:Shape:Wire.Shape.brp:6%40location1"
                 ],
+                "native_options": {},
                 "origin": {
                   "kind": "base"
                 },
+                "source_settings": {},
                 "tessellations": []
               }
             }
@@ -295,6 +319,8 @@
       ],
       "names": [],
       "parameters": [],
+      "programs": [],
+      "publications": [],
       "scopes": [
         {
           "active_arrangements": [],
@@ -16055,7 +16081,6 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -16825,9 +16850,23 @@
       },
       "__elided": "attachment and product-node records are pinned directly; remaining native arena values are omitted and pinned by a digest over their canonical JSON"
     },
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
     "scope": {
       "design": true,
-      "model": true
+      "model": true,
+      "process": false
     },
     "source": {
       "attributes": {
@@ -16896,7 +16935,7 @@
     ],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []

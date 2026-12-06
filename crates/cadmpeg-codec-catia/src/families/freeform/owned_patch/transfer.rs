@@ -7,7 +7,6 @@ use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::{self, admission::EvaluationAdmission};
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry, Surface, SurfaceGeometry};
@@ -21,6 +20,7 @@ use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, Face, FaceLoops, Loop, LoopBoundary, LoopRing,
     PcurveUse, Point, Region, Sense, Shell, Vertex,
 };
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use super::roster::BodyRoots;
@@ -645,7 +645,6 @@ fn append_component(
             id: vertex_id,
             point: point_id,
             tolerance: cadmpeg_ir::scalar::PositiveLength::new(vertex_gaps[&vertex].max(GAP_MM)),
-            native_ref: None,
         });
     }
     for (&edge, uses) in &edges {
@@ -688,7 +687,6 @@ fn append_component(
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(side.curve.clone())),
             parameter_range: None,
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.edges.push(Edge {
             id: edge_id,
@@ -702,7 +700,6 @@ fn append_component(
                 id!(VertexId, "vertex", side.vertices[1].0),
             )),
             tolerance,
-            native_ref: None,
         });
     }
     let mut faces = Vec::new();
@@ -729,7 +726,6 @@ fn append_component(
             id: surface.clone(),
             geometry: SurfaceGeometry::Solved(patch.surface.clone()),
             source_object: None,
-            native_ref: None,
         });
         let outer = ring.clone();
         let mut inner_rings = Vec::new();
@@ -788,7 +784,6 @@ fn append_component(
                     id: pcurve.clone(),
                     geometry: side.pcurve.clone(),
                     metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::default(),
-                    native_ref: None,
                 });
                 let [lo, hi] = side.curve.full_knot_endpoints().endpoints();
                 let range = if orders[&(patch.face, side.edge)] {
@@ -810,7 +805,6 @@ fn append_component(
                         parameter_range: Some(range),
                     }],
                     use_curve: None,
-                    native_ref: None,
                 });
             }
             ir.geometry.loops.push(Loop {
@@ -819,7 +813,6 @@ fn append_component(
                 boundary: LoopBoundary::Ring(
                     LoopRing::new(coedges, Vec::new()).map_err(CodecError::malformed)?,
                 ),
-                native_ref: None,
             });
         }
         ir.geometry.faces.push(Face {
@@ -831,7 +824,6 @@ fn append_component(
             name: None,
             color: None,
             tolerance,
-            native_ref: None,
         });
         faces.push(face);
     }
@@ -845,7 +837,7 @@ fn append_component(
     }
     if faces.is_empty() {
         return Err(CodecError::malformed(
-            cadmpeg_ir::features::selections::BodySelectionError::Empty,
+            cadmpeg_ir::members::BodySelectionError::Empty,
         ));
     }
     ir.geometry
@@ -871,7 +863,6 @@ fn append_component(
             name: None,
             color: None,
             visible: None,
-            native_ref: None,
             unstated: None,
         });
     }

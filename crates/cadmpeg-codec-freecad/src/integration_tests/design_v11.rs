@@ -29,7 +29,7 @@ fn every_fixture_states_at_most_one_scope_that_passes_the_design_rules() {
             .expect("decode fixture");
         let ir = decoded.ir();
         assert!(ir.design.scopes.len() <= 1, "{}", path.display());
-        let findings = cadmpeg_ir::validate_neutral(ir, Vec::new())
+        let findings = cadmpeg_ir::validate_neutral(ir)
             .expect("validate the neutral model")
             .findings
             .into_iter()

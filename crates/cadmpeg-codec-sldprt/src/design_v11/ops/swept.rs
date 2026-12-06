@@ -1,11 +1,486 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The operations of extrusions, revolutions, sweeps, ribs, lofts and curves.
+//! Sweeps, lofts and ribs.
 
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::SketchId;
+use cadmpeg_ir::design::ops::swept::{
+    Guide, Loft, LoftShape, Rib, Section, SectionForm, SectionShape, SpineLimits, Sweep,
+    SweepControls, SweepSection,
+};
+use cadmpeg_ir::design::options::{
+    BodyForm, Boolean, BooleanOp, NativeOptions, ProfileRef, SolidOutput, Targets, Thickness,
+};
+use cadmpeg_ir::design::selection::{
+    Anchor, MemberOrder, NativeOwner, OrderedSelection, PickTarget, Selection,
+};
+use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::PositiveLength;
 
-use super::super::read::Read;
-use crate::records::Feature;
+use super::super::profile_check::{Difference, Unchecked};
+use super::super::swept::profile;
+use super::picks::{named, text};
+use super::sizes::LENGTH;
+use super::{Out, Reader};
+use crate::history::classify::matches_alnum_ascii;
+use crate::loss::SldprtLossCode;
+use crate::resolved_features::lofts::MIN_SECTIONS;
 
-pub(super) fn read(_record: &Feature, _read: &Read<'_>) -> Option<FeatureOperation> {
-    None
+/// A Boolean explicitly named by the feature's history record.
+pub(super) enum SourceBoolean {
+    NewBody,
+    Apply(BooleanOp),
+}
+
+pub(super) fn source_boolean(record: &crate::records::Feature) -> Option<SourceBoolean> {
+    let value = record.properties.get("Operation")?;
+    if value.eq_ignore_ascii_case("newbody") || value.eq_ignore_ascii_case("new_body") {
+        Some(SourceBoolean::NewBody)
+    } else if value.eq_ignore_ascii_case("join") {
+        Some(SourceBoolean::Apply(BooleanOp::Join))
+    } else if value.eq_ignore_ascii_case("cut") {
+        Some(SourceBoolean::Apply(BooleanOp::Cut))
+    } else if value.eq_ignore_ascii_case("intersect") {
+        Some(SourceBoolean::Apply(BooleanOp::Intersect))
+    } else {
+        None
+    }
+}
+
+impl Reader<'_> {
+    /// The sketch or the curve of the history record `record`.
+    fn chain<O: MemberOrder>(&self, record: &str) -> Option<Selection<O>> {
+        let context = self.context;
+        self.sketch(record).or_else(|| {
+            let feature = context.features.get(record)?;
+            context
+                .precedes(feature, &self.feature.id)
+                .then(|| Self::picked(PickTarget::FeatureResult(feature.clone())))
+        })
+    }
+
+    /// Whether the feature sweeps a wall about its profile.
+    pub(super) fn thin(&self) -> bool {
+        let class = self.record.input_class.as_deref().unwrap_or_default();
+        class.contains("Thin_c") || matches_alnum_ascii(&self.record.kind, b"cutextrudethin")
+    }
+
+    /// The form of a result that is a `sheet` or a solid.
+    pub(super) fn form(&mut self, sheet: bool) -> Option<BodyForm> {
+        if self.thin() {
+            self.unread("the wall of a thin feature");
+            return None;
+        }
+        Some(if sheet {
+            BodyForm::Sheet
+        } else {
+            BodyForm::Solid
+        })
+    }
+
+    /// The result of the feature, whose record states `op`. A `sheet` is a
+    /// body of its own.
+    pub(super) fn output(
+        &mut self,
+        sheet: bool,
+        op: Option<&BooleanOp>,
+        adds: bool,
+    ) -> SolidOutput {
+        SolidOutput {
+            body: self.form(sheet),
+            boolean: if sheet {
+                Some(Boolean::NewBody)
+            } else {
+                self.boolean(op, adds)
+            },
+        }
+    }
+
+    /// The result of a class that cuts, makes a sheet or adds material, the
+    /// last where the record states that it `joins`.
+    fn swept(&mut self, joins: bool) -> SolidOutput {
+        let class = self.record.input_class.as_deref().unwrap_or_default();
+        let sheet = class.contains("RefSurface")
+            || matches_alnum_ascii(&self.record.kind, b"surfacesweep")
+            || matches_alnum_ascii(&self.record.kind, b"surfaceloft");
+        let op = if class.contains("Cut") {
+            Some(BooleanOp::Cut)
+        } else {
+            joins.then_some(BooleanOp::Join)
+        };
+        self.output(sheet, op.as_ref(), true)
+    }
+
+    /// How the result of the feature, whose record states `op`, combines with
+    /// the bodies. A join into a part that holds no body is a new body, as is
+    /// the result of a class that `adds` material and states no operation.
+    fn boolean(&mut self, op: Option<&BooleanOp>, adds: bool) -> Option<Boolean> {
+        match op {
+            Some(BooleanOp::Join) if !self.body => Some(self.first_body()),
+            Some(op) => Some(Boolean::Apply {
+                op: op.clone(),
+                targets: Some(Targets::unread(Anchor::Input)),
+            }),
+            None if adds && !self.body => Some(self.first_body()),
+            None => {
+                self.unread("how the result combines with the bodies");
+                None
+            }
+        }
+    }
+
+    fn first_body(&mut self) -> Boolean {
+        self.inferred("definition.operation.value.output.boolean");
+        Boolean::NewBody
+    }
+
+    /// The pick of the profile `sketch`, whose regions are checked against
+    /// the stored profile, with what the check finds in `profiles`.
+    pub(super) fn profile(
+        &mut self,
+        sketch: &SketchId,
+        solid: bool,
+        profiles: impl FnOnce(&mut Out) -> &mut Profiles,
+    ) -> Option<OrderedSelection> {
+        let profile = profile(sketch, self.context, solid).ok()?;
+        let (feature, name) = (self.feature.id.clone(), self.feature.name.clone());
+        let found = profiles(self.out);
+        match profile.differences {
+            Ok(differs) if !differs.is_empty() => found.differs.push((feature, name, differs)),
+            Ok(_) => {}
+            Err(why) => found.unchecked.push((feature, name, why)),
+        }
+        Some(profile.picks)
+    }
+}
+
+/// What the check of the profile sketches of a family finds.
+#[derive(Default)]
+pub(super) struct Profiles {
+    /// The features whose sketch's closed regions differ from the profile
+    /// loops of the stored records, with their name and how they differ.
+    pub(super) differs: Vec<(FeatureId, Option<String>, Vec<Difference>)>,
+    /// The features whose sketch's closed regions the check did not compare
+    /// with the stored profile, with their name and why.
+    pub(super) unchecked: Vec<(FeatureId, Option<String>, Unchecked)>,
+}
+
+pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
+    let context = reader.context;
+    let objects = &context.read.objects;
+    let stored = objects.sweeps.get(&reader.record.id);
+    let path = stored
+        .and_then(|stored| stored.path.as_deref())
+        .or_else(|| {
+            context
+                .read
+                .property_record(reader.record, "Path")
+                .map(|record| record.id.as_str())
+        });
+    let section = match stored.and_then(|stored| stored.radius) {
+        Some(radius) => SweepSection::Generated {
+            shape: SectionShape::Circle {
+                diameter: PositiveLength::new(2.0 * radius.get()).map(Dimension::Literal),
+                inner_diameter: None,
+            },
+            turn: None,
+        },
+        None => {
+            use crate::design_read::nodes::Profile;
+            let from_node = match context.stated_profiles.get(&reader.record.id) {
+                Some(Profile::Sketch(sketch)) => {
+                    Some(Reader::picked(PickTarget::Sketch(sketch.clone())))
+                }
+                Some(Profile::Record(record)) => reader
+                    .sketch(record)
+                    .or_else(|| reader.profile_feature())
+                    .or_else(|| {
+                        if context.features.contains_key(record) {
+                            return None;
+                        }
+                        let picks = named(std::iter::once(text(record, None)))?;
+                        Some(reader.selection(picks))
+                    }),
+                Some(Profile::Unread) | None => reader
+                    .context
+                    .read
+                    .profile(reader.record)
+                    .and_then(|record| reader.sketch(record))
+                    .or_else(|| reader.profile_feature()),
+            };
+            let profile = from_node.or_else(|| {
+                let owned = context.read.children(reader.record);
+                let mut profiles = owned
+                    .iter()
+                    .filter(|child| Some(child.id.as_str()) != path)
+                    .filter(|_| path.is_some());
+                match (profiles.next(), profiles.next()) {
+                    (Some(profile), None) => reader.sketch(&profile.id),
+                    _ => None,
+                }
+            });
+            SweepSection::Profile(
+                profile.unwrap_or_else(|| reader.unread_picks("the section of a sweep")),
+            )
+        }
+    };
+    let path = path
+        .and_then(|path| {
+            use crate::design_read::SweepPath;
+            match context.sweep_paths.get(&reader.record.id) {
+                Some(SweepPath::Planar(ids)) => {
+                    let picks = ids.iter().map(|id| {
+                        context
+                            .entities
+                            .iter()
+                            .any(|entity| entity.id == *id)
+                            .then(|| {
+                                super::super::sketch::pick(PickTarget::SketchEntity(id.clone()))
+                            })
+                    });
+                    named(picks)
+                        .map(|picks| reader.selection(picks))
+                        .or_else(|| Some(reader.unread_picks("the path of a sweep")))
+                }
+                Some(SweepPath::Spatial(ids)) => {
+                    let picks = ids.iter().map(|id| {
+                        context
+                            .spatial
+                            .iter()
+                            .flat_map(|sketch| &sketch.entities)
+                            .any(|entity| entity.id == *id)
+                            .then(|| {
+                                super::super::sketch::pick(PickTarget::SpatialSketchEntity(
+                                    id.clone(),
+                                ))
+                            })
+                    });
+                    named(picks)
+                        .map(|picks| reader.selection(picks))
+                        .or_else(|| Some(reader.unread_picks("the path of a sweep")))
+                }
+                Some(SweepPath::Unread) => Some(reader.unread_picks("the path of a sweep")),
+                Some(SweepPath::Direct) => reader.chain(path),
+                None if stored.is_some()
+                    && (reader.sketch_of(path).is_some()
+                        || context.spatial.iter().any(|sketch| {
+                            context.features.get(path) == Some(&sketch.sketch.owner)
+                        })) =>
+                {
+                    Some(reader.unread_picks("the path of a sweep"))
+                }
+                None => reader.chain(path),
+            }
+        })
+        .or_else(|| {
+            let stated = objects.sweep_paths.get(&reader.record.id)?;
+            let mut named_features = Vec::new();
+            for record in &stated.records {
+                if let Some(feature) = context.features.get(record) {
+                    if context.precedes(feature, &reader.feature.id) {
+                        named_features.push(feature.clone());
+                    }
+                }
+            }
+            let within = match named_features.as_slice() {
+                [feature] => Some(NativeOwner::Feature(feature.clone())),
+                _ => None,
+            };
+            let picks = named(std::iter::once(text(&stated.native, within)))?;
+            Some(reader.selection(picks))
+        })
+        .unwrap_or_else(|| reader.unread_picks("the path of a sweep"));
+    reader.unread("the orientation and the twist of a sweep");
+    if reader.record.input_class.is_some() {
+        reader.out.sweep_options.push(reader.feature.id.clone());
+    }
+    let joined = objects.joined_sweeps.contains(&reader.record.id);
+    let generated = matches!(section, SweepSection::Generated { .. });
+    let class = reader.record.input_class.as_deref().unwrap_or_default();
+    if generated
+        && !joined
+        && reader.body
+        && !class.contains("Cut")
+        && !class.contains("RefSurface")
+    {
+        let feature = reader.feature.id.clone();
+        reader.out.sweep_merges.push(feature);
+        reader.inferred("definition.operation.value.output.boolean");
+    }
+    FeatureOperation::Sweep(Box::new(Sweep {
+        section,
+        path,
+        controls: SweepControls {
+            orientation: None,
+            twist: None,
+            scaling: None,
+        },
+        guides: Vec::new(),
+        extent: None,
+        placement: None,
+        limits: SpineLimits {
+            start: None,
+            end: None,
+        },
+        transition: None,
+        output: reader.swept(joined || generated),
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+    }))
+}
+
+/// What the loft readers state besides the lofts.
+#[derive(Default)]
+pub(super) struct LoftLosses {
+    /// The lofts that keep no sections, and why.
+    sections: Vec<(FeatureId, String)>,
+    /// The lofts of three or more sections, with their count.
+    order: Vec<(FeatureId, usize)>,
+    /// The lofts with sections that keep no guide curves, and why.
+    guides: Vec<(FeatureId, &'static str)>,
+}
+
+impl LoftLosses {
+    pub(super) fn notes(&self) -> Vec<LossNote> {
+        let sections = self.sections.iter().map(|(feature, reason)| {
+            SldprtLossCode::FeatureLoftSectionsUnresolved
+                .note(format!("{feature} keeps no sections: {reason}."))
+        });
+        let order = self.order.iter().map(|(feature, count)| {
+            SldprtLossCode::FeatureLoftSectionOrderAssumed.note(format!(
+                "{feature} takes its {count} sections in stored order."
+            ))
+        });
+        let guides = self.guides.iter().map(|(feature, reason)| {
+            SldprtLossCode::FeatureLoftGuidesUnresolved
+                .note(format!("{feature} keeps no guide curves: {reason}."))
+        });
+        sections.chain(order).chain(guides).collect()
+    }
+}
+
+fn section(profile: ProfileRef) -> Section {
+    Section {
+        form: SectionForm::Profile(profile),
+        flip: None,
+        seam: None,
+        condition: None,
+        trim_support: None,
+        spine_point: None,
+    }
+}
+
+/// The sections and guides that the lanes of the loft store, where every
+/// section names a sketch of the design.
+fn stored_loft(reader: &mut Reader<'_>) -> Option<(Vec<Section>, Vec<Guide>)> {
+    let context = reader.context;
+    let stored = context.read.objects.lofts.get(&reader.record.id)?;
+    let feature = reader.feature.id.clone();
+    let records = match &stored.sections {
+        Ok(records) => records,
+        Err(reason) => {
+            reader.out.lofts.sections.push((feature, reason.clone()));
+            return None;
+        }
+    };
+    let mut sections = Vec::with_capacity(records.len());
+    for record in records {
+        let Some(profile) = reader.sketch(record) else {
+            let reason = format!("section record {record} names no sketch of the design");
+            reader.out.lofts.sections.push((feature, reason));
+            return None;
+        };
+        sections.push(section(profile));
+    }
+    if sections.len() > usize::from(MIN_SECTIONS) {
+        reader
+            .out
+            .lofts
+            .order
+            .push((feature.clone(), sections.len()));
+    }
+    let guides = match stored.guides {
+        Ok(count) => (0..count)
+            .map(|_| Guide {
+                path: reader.unread_picks("the guide curves of a loft"),
+                tangency: None,
+                influence: None,
+            })
+            .collect(),
+        Err(reason) => {
+            reader.out.lofts.guides.push((feature, reason));
+            Vec::new()
+        }
+    };
+    Some((sections, guides))
+}
+
+pub(super) fn loft(mut reader: Reader<'_>) -> FeatureOperation {
+    let (sections, guides) = stored_loft(&mut reader).unwrap_or_else(|| {
+        let unread = section(reader.unread_picks("the sections of a loft"));
+        (vec![unread.clone(), unread], Vec::new())
+    });
+    FeatureOperation::Loft(Box::new(Loft {
+        start: None,
+        sections,
+        end: None,
+        cross: Vec::new(),
+        spine: None,
+        guides,
+        correspondence: None,
+        shape: LoftShape {
+            style: None,
+            max_degree: None,
+            rebuild: None,
+            ruled: None,
+            closed: None,
+            relimit: None,
+            merge_tangent_faces: None,
+            smoothing: None,
+            section_law: None,
+        },
+        output: reader.swept(false),
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+    }))
+}
+
+pub(super) fn rib(mut reader: Reader<'_>) -> FeatureOperation {
+    let profile = reader
+        .profile_sketch()
+        .map(|sketch| Reader::picked(PickTarget::Sketch(sketch)));
+    reader.unread("the side, the direction and the extent of a rib");
+    let boolean = match source_boolean(reader.record) {
+        Some(SourceBoolean::NewBody) => Some(Boolean::NewBody),
+        Some(SourceBoolean::Apply(op)) => Some(Boolean::Apply {
+            op,
+            targets: Some(Targets::unread(Anchor::Input)),
+        }),
+        None if reader.record.properties.contains_key("Operation") => {
+            reader.unread("the operation of a rib");
+            None
+        }
+        None => Some(Boolean::Apply {
+            op: BooleanOp::Join,
+            targets: Some(Targets::unread(Anchor::Input)),
+        }),
+    };
+    FeatureOperation::Rib(Box::new(Rib {
+        profile: profile.unwrap_or_else(|| reader.unread_picks("the sketch of a rib")),
+        thickness: Some(Thickness::OneSide {
+            value: reader.size(&LENGTH, PositiveLength::new, "the thickness of a rib"),
+            side: None,
+        }),
+        growth: None,
+        flipped: None,
+        extent: None,
+        draft: None,
+        thickness_at: None,
+        root_fillet: None,
+        extend_profile: None,
+        boolean,
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+    }))
 }

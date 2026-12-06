@@ -202,9 +202,9 @@ fn owned_sheet_reports_actual_rolling_ball_rail_movement() {
     use crate::families::freeform::owned_patch::{fit, Boundary, Member, Side};
     use crate::test_support::test_a5a8::a5_freeform_curve_stream;
     use crate::wire::records::consolidated_records;
-    use cadmpeg_ir::features::geometry::FinitePoint3;
     use cadmpeg_ir::geometry::ProceduralSurface;
     use cadmpeg_ir::ids::ProceduralSurfaceId;
+    use cadmpeg_ir::units::FinitePoint3;
 
     let bytes = a5_freeform_curve_stream();
     let records = consolidated_records(&bytes);
@@ -244,7 +244,6 @@ fn owned_sheet_reports_actual_rolling_ball_rail_movement() {
             cache: None,
         },
         source_object: None,
-        native_ref: None,
     });
 
     let corners = [[u[0], 0.0], [u[1], 0.0], [u[1], radius], [u[0], radius]];
@@ -440,7 +439,7 @@ fn reused_native_faces_keep_distinct_owner_occurrences() {
     assert_eq!(ir.geometry.faces.len(), 4);
     assert_eq!(ir.geometry.edges.len(), 14);
     cadmpeg_ir::examples::add_document_root(&mut ir);
-    let validation = cadmpeg_ir::validate_neutral(&ir, vec![]).expect("validate owner occurrences");
+    let validation = cadmpeg_ir::validate_neutral(&ir).expect("validate owner occurrences");
     assert!(validation.is_ok(), "{:?}", validation.findings);
 }
 
@@ -473,7 +472,7 @@ fn disconnected_recovered_shells_keep_their_native_body_owner() {
     assert_eq!(ir.geometry.regions[0].body, ir.geometry.bodies[0].id);
     assert_eq!(ir.geometry.faces.len(), 2);
     cadmpeg_ir::examples::add_document_root(&mut ir);
-    let report = cadmpeg_ir::validate_neutral(&ir, vec![]).expect("validate ownership");
+    let report = cadmpeg_ir::validate_neutral(&ir).expect("validate ownership");
     assert!(report.is_ok(), "{:?}", report.findings);
 }
 
@@ -504,7 +503,7 @@ fn one_native_body_keeps_multiple_face_rosters() {
     assert_eq!(ir.geometry.regions[0].stated_shells().count(), 2);
     assert_eq!(ir.geometry.faces.len(), 2);
     cadmpeg_ir::examples::add_document_root(&mut ir);
-    let report = cadmpeg_ir::validate_neutral(&ir, vec![]).expect("validate body ownership");
+    let report = cadmpeg_ir::validate_neutral(&ir).expect("validate body ownership");
     assert!(report.is_ok(), "{:?}", report.findings);
 }
 
@@ -529,6 +528,6 @@ fn reused_face_roster_keeps_each_native_body_instance() {
     assert_eq!(ir.geometry.faces.len(), 4);
     assert_eq!(ir.geometry.edges.len(), 14);
     cadmpeg_ir::examples::add_document_root(&mut ir);
-    let report = cadmpeg_ir::validate_neutral(&ir, vec![]).expect("validate roster instances");
+    let report = cadmpeg_ir::validate_neutral(&ir).expect("validate roster instances");
     assert!(report.is_ok(), "{:?}", report.findings);
 }

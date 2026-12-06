@@ -1,0 +1,537 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The change of one history into each state that the timeline's states
+//! step it through, taken as the walk reads each state. A step holds the
+//! records of its two states only; what the evaluations use of a state
+//! after its step outlives its records.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use cadmpeg_ir::design::evaluation::StateDelta;
+use cadmpeg_ir::design::refs::RecordRef;
+use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::ids::{BodyId, ProceduralCurveId, ProceduralSurfaceId};
+use cadmpeg_ir::schema::ArenaRecord;
+use cadmpeg_ir::unknown::UnknownRecord;
+
+use crate::decode::geometry_admission::Note;
+use crate::history::stored_states::patch::{Candidates, DirtyArenas};
+use crate::history::stored_states::{Sink, StateRecords, Want};
+
+/// What the evaluations use of one state of a history.
+#[derive(Default)]
+pub(super) struct Target {
+    /// The ids of its bodies, in record order.
+    pub(super) bodies: Vec<BodyId>,
+    /// The ids of the named entities of the current state that it holds.
+    pub(super) named: HashSet<String>,
+    /// What a stored state leaves undecoded; none for the head and the
+    /// empty state.
+    pub(super) source: Option<Source>,
+}
+
+/// The native records that the records of a stored state leave undecoded,
+/// and what their admission leaves unstated.
+pub(super) struct Source {
+    pub(super) unknowns: Vec<UnknownRecord>,
+    pub(super) notes: Vec<Note>,
+}
+
+/// The step of a history into one of its targets.
+pub(super) enum Change {
+    /// The change from the target before, and what the evaluations use of
+    /// the target.
+    Stepped(Box<StateDelta>, Target),
+    /// Why the target is not read, or why the step into it fails.
+    Failed(String),
+}
+
+/// The steps of one history along its targets.
+pub(super) struct Steps {
+    /// Its first target.
+    pub(super) first: Target,
+    /// The step into each later target, in order, up to the first that is
+    /// not read.
+    pub(super) changes: Vec<Change>,
+}
+
+/// The records of a target that a step reads.
+enum Held {
+    Empty,
+    Head,
+    State(Box<StateRecords>),
+}
+
+/// Steps one history along `targets` as the walk hands it the head and
+/// the wanted states.
+pub(super) struct Stepper<'c> {
+    /// The targets, the first one first, with no target equal to the one
+    /// before it.
+    targets: Vec<Option<Want>>,
+    current: &'c Topology,
+    /// The ids of the named entities of the current state.
+    names: &'c HashSet<&'c str>,
+    /// The number of later targets that each wanted state is.
+    uses: BTreeMap<Want, usize>,
+    head_records: Topology,
+    /// The sequence number of the head's records.
+    head_sequence: u64,
+    empty: Topology,
+    versions: Versions<'c>,
+    /// The record ids of the head differ from those of `space` in the
+    /// current geometry.
+    differs: bool,
+    space: &'c str,
+    /// The target that the last step reaches, and its records.
+    previous: (Option<Want>, Held),
+    /// The wanted states read and not yet stepped into.
+    pending: BTreeMap<Want, Result<StateRecords, String>>,
+    first: Target,
+    changes: Vec<Change>,
+}
+
+impl Sink for Stepper<'_> {
+    fn head(&mut self, records: Topology, sequence: u64) {
+        self.head_sequence = sequence;
+        self.differs = super::ids(&records, None) != super::ids(self.current, Some(self.space));
+        self.versions = Versions::new(&records, self.current);
+        self.previous.1 = Held::Head;
+        self.first = self.target(&records, None);
+        self.head_records = records;
+    }
+
+    /// Takes the state `want`, or why it is not read, and steps into each
+    /// target that the states read so far reach.
+    fn state(&mut self, want: &Want, records: Result<StateRecords, String>) {
+        if self.uses.contains_key(want) {
+            self.pending.insert(want.clone(), records);
+            self.advance();
+        }
+    }
+}
+
+impl<'c> Stepper<'c> {
+    /// A stepper along `targets` of a history whose record ids begin with
+    /// `space`. The first target is the head of the history.
+    pub(super) fn new(
+        targets: Vec<Option<Want>>,
+        current: &'c Topology,
+        names: &'c HashSet<&'c str>,
+        space: &'c str,
+    ) -> Self {
+        let mut uses = BTreeMap::<Want, usize>::new();
+        for want in targets.iter().skip(1).flatten() {
+            *uses.entry(want.clone()).or_default() += 1;
+        }
+        let first = targets.first().cloned().flatten();
+        Self {
+            targets,
+            current,
+            names,
+            uses,
+            head_records: Topology::default(),
+            head_sequence: 0,
+            empty: Topology::default(),
+            versions: Versions::default(),
+            differs: false,
+            space,
+            previous: (first, Held::Empty),
+            pending: BTreeMap::new(),
+            first: Target::default(),
+            changes: Vec::new(),
+        }
+    }
+
+    /// Whether the record ids of the head differ from those of the
+    /// history's space in the current geometry.
+    pub(super) fn head_differs(&self) -> bool {
+        self.differs
+    }
+
+    pub(super) fn finish(self) -> Steps {
+        Steps {
+            first: self.first,
+            changes: self.changes,
+        }
+    }
+
+    fn advance(&mut self) {
+        while let Some(target) = self.targets.get(self.changes.len() + 1) {
+            if matches!(self.changes.last(), Some(Change::Failed(_))) {
+                return;
+            }
+            let target = target.clone();
+            let next = match &target {
+                None => Held::Empty,
+                Some(want) if self.targets.first().and_then(Option::as_ref) == Some(want) => {
+                    Held::Head
+                }
+                Some(want) => match self.pending.remove(want) {
+                    None => return,
+                    Some(Err(reason)) => {
+                        self.changes.push(Change::Failed(reason));
+                        return;
+                    }
+                    Some(Ok(records)) => Held::State(Box::new(records)),
+                },
+            };
+            let mut delta = StateDelta::default();
+            let dirty = self.dirty(&self.previous.1, &next);
+            let stepped = step(
+                self.records(&self.previous.1),
+                self.records(&next),
+                &self.head_records,
+                self.current,
+                &self.versions,
+                dirty,
+                &mut delta,
+            );
+            #[cfg(test)]
+            if dirty.is_some() {
+                let mut full = StateDelta::default();
+                let whole = step(
+                    self.records(&self.previous.1),
+                    self.records(&next),
+                    &self.head_records,
+                    self.current,
+                    &self.versions,
+                    None,
+                    &mut full,
+                );
+                assert_eq!(
+                    (&stepped, &delta),
+                    (&whole, &full),
+                    "a step over the dirty records differs from the step over all records"
+                );
+            }
+            let change = match stepped {
+                Ok(()) => {
+                    let source = match (&target, &next) {
+                        (Some(want), Held::State(state)) => Some(self.source(want, state)),
+                        _ => None,
+                    };
+                    Change::Stepped(Box::new(delta), self.target(self.records(&next), source))
+                }
+                Err(reason) => Change::Failed(reason),
+            };
+            self.changes.push(change);
+            let (left, records) = std::mem::replace(&mut self.previous, (target, next));
+            if let (Some(want), Held::State(records)) = (left, records) {
+                if self.uses.get(&want).is_some_and(|uses| *uses > 0) {
+                    self.pending.insert(want, Ok(*records));
+                }
+            }
+        }
+    }
+
+    /// The source of the state `want`, which takes one of its uses.
+    fn source(&mut self, want: &Want, state: &StateRecords) -> Source {
+        if let Some(uses) = self.uses.get_mut(want) {
+            if let Some(left) = uses.checked_sub(1) {
+                *uses = left;
+            }
+        }
+        Source {
+            unknowns: state.unknowns.clone(),
+            notes: state.notes.clone(),
+        }
+    }
+
+    /// The sequence number of the records of `held`.
+    fn sequence(&self, held: &Held) -> Option<u64> {
+        match held {
+            Held::Empty => None,
+            Held::Head => Some(self.head_sequence),
+            Held::State(state) => Some(state.sequence),
+        }
+    }
+
+    /// The records of `before` and `after` that may differ, where one of
+    /// them was decoded right after the other: the candidates of `after`
+    /// first.
+    fn dirty<'h>(&self, before: &'h Held, after: &'h Held) -> Option<Dirty<'h>> {
+        if let Held::State(state) = after {
+            if let Some(dirty) = &state.dirty {
+                if Some(dirty.prior) == self.sequence(before) {
+                    return Some(Dirty {
+                        arenas: &dirty.arenas,
+                        after_here: true,
+                    });
+                }
+            }
+        }
+        if let Held::State(state) = before {
+            if let Some(dirty) = &state.dirty {
+                if Some(dirty.prior) == self.sequence(after) {
+                    return Some(Dirty {
+                        arenas: &dirty.arenas,
+                        after_here: false,
+                    });
+                }
+            }
+        }
+        None
+    }
+
+    fn records<'h>(&'h self, held: &'h Held) -> &'h Topology {
+        match held {
+            Held::Empty => &self.empty,
+            Held::Head => &self.head_records,
+            Held::State(state) => &state.records,
+        }
+    }
+
+    fn target(&self, records: &Topology, source: Option<Source>) -> Target {
+        let mut named = HashSet::new();
+        if !self.names.is_empty() {
+            macro_rules! collect {
+                ($($field:ident $arm:ident),*) => {$(
+                    named.extend(
+                        records.$field.iter()
+                            .map(ArenaRecord::record_identity)
+                            .filter(|id| self.names.contains(id))
+                            .map(str::to_owned),
+                    );
+                )*};
+            }
+            topology_arenas!(collect);
+        }
+        Target {
+            bodies: records.bodies.iter().map(|body| body.id.clone()).collect(),
+            named,
+            source,
+        }
+    }
+}
+
+macro_rules! versions {
+    ($($field:ident $arm:ident),*) => {
+        /// Of each id whose record the head and the current geometry both
+        /// hold, by arena, the position of the head's record and of the
+        /// current geometry's.
+        #[derive(Default)]
+        pub(super) struct Versions<'c> {
+            $($field: HashMap<&'c str, (usize, usize)>,)*
+        }
+
+        impl<'c> Versions<'c> {
+            pub(super) fn new(head: &Topology, current: &'c Topology) -> Self {
+                let mut versions = Self::default();
+                $({
+                    let mut held = HashMap::<&str, usize>::new();
+                    for (at, record) in head.$field.iter().enumerate() {
+                        held.entry(record.record_identity()).or_insert(at);
+                    }
+                    for (at, record) in current.$field.iter().enumerate() {
+                        let id = record.record_identity();
+                        if let Some(&position) = held.get(id) {
+                            versions.$field.entry(id).or_insert((position, at));
+                        }
+                    }
+                })*
+                versions
+            }
+        }
+    };
+}
+topology_arenas!(versions);
+
+/// The version of `record` that a delta states: the current geometry's
+/// record where the head holds `record` as it is.
+fn version<'t, R: ArenaRecord + PartialEq>(
+    record: &'t R,
+    positions: &HashMap<&str, (usize, usize)>,
+    head: &[R],
+    current: &'t [R],
+) -> &'t R {
+    match positions.get(record.record_identity()) {
+        Some(&(held, found)) if head[held] == *record => &current[found],
+        _ => record,
+    }
+}
+
+/// The records of two states, one decoded right after the other, that may
+/// differ: each other record of either state has an equal record with its
+/// id in the other.
+#[derive(Clone, Copy)]
+pub(super) struct Dirty<'d> {
+    pub(super) arenas: &'d DirtyArenas,
+    /// Whether the candidates `here` are those of the state stepped into.
+    pub(super) after_here: bool,
+}
+
+/// The records of `arena` at `at`, or all of them.
+fn at<'r, R>(arena: &'r [R], at: Option<&[usize]>) -> Vec<&'r R> {
+    match at {
+        Some(at) => at.iter().map(|&at| &arena[at]).collect(),
+        None => arena.iter().collect(),
+    }
+}
+
+/// The candidate positions of the states stepped from and into.
+fn sides(candidates: &Candidates, after_here: bool) -> (&[usize], &[usize]) {
+    if after_here {
+        (&candidates.there, &candidates.here)
+    } else {
+        (&candidates.here, &candidates.there)
+    }
+}
+
+/// Adds to `delta` the change from the state `before` to the state `after`
+/// of one blob: each record of `after` that `before` does not hold as it is,
+/// and the removal of each record of `before` that `after` does not hold. A
+/// record that the blob's head holds as it is takes the current geometry's
+/// version. Where `dirty` names the records that may differ, only those are
+/// compared. The error names a procedural construction of the change whose
+/// owner `after` does not state.
+pub(super) fn step(
+    before: &Topology,
+    after: &Topology,
+    head: &Topology,
+    current: &Topology,
+    versions: &Versions<'_>,
+    dirty: Option<Dirty<'_>>,
+    delta: &mut StateDelta,
+) -> Result<(), String> {
+    macro_rules! diff {
+        ($($field:ident $arm:ident),*) => {$({
+            let (from, into) = match dirty {
+                Some(dirty) => {
+                    let (from, into) = sides(&dirty.arenas.$field, dirty.after_here);
+                    (Some(from), Some(into))
+                }
+                None => (None, None),
+            };
+            let before_records = at(&before.$field, from);
+            let after_records = at(&after.$field, into);
+            let earlier = before_records.iter()
+                .map(|record| (record.record_identity(), *record))
+                .collect::<HashMap<_, _>>();
+            let mut kept = HashSet::new();
+            for record in after_records {
+                let id = record.record_identity();
+                kept.insert(id);
+                if earlier.get(id) == Some(&record) {
+                    continue;
+                }
+                let value = version(record, &versions.$field, &head.$field, &current.$field);
+                delta.records.$field.push(value.clone());
+            }
+            for record in before_records {
+                if !kept.contains(record.record_identity()) {
+                    delta.removed.push(RecordRef::$arm(record.id.clone()));
+                }
+            }
+        })*};
+    }
+    topology_arenas!(diff);
+    carry_owners(after, head, current, versions, delta)
+}
+
+/// Adds to `delta` the owning surface or curve, from `after`, of each
+/// procedural construction that it holds without its owner: a record states
+/// its procedural construction together with its owner.
+fn carry_owners(
+    after: &Topology,
+    head: &Topology,
+    current: &Topology,
+    versions: &Versions<'_>,
+    delta: &mut StateDelta,
+) -> Result<(), String> {
+    let surfaces = owners_of(
+        &delta.records.procedural_surfaces,
+        &delta.records.surfaces,
+        &after.surfaces,
+        |surface| {
+            surface
+                .geometry
+                .procedural_construction()
+                .map(ProceduralSurfaceId::as_str)
+        },
+    )
+    .map_err(|(procedural, owner)| match owner {
+        None => format!("the procedural surface {procedural} has no unique owning surface"),
+        Some(owner) => format!(
+            "the surface {owner} of the change does not own its procedural surface {procedural}"
+        ),
+    })?
+    .into_iter()
+    .map(|owner| version(owner, &versions.surfaces, &head.surfaces, &current.surfaces).clone())
+    .collect::<Vec<_>>();
+    let curves = owners_of(
+        &delta.records.procedural_curves,
+        &delta.records.curves,
+        &after.curves,
+        |curve| {
+            curve
+                .geometry
+                .procedural_construction()
+                .map(ProceduralCurveId::as_str)
+        },
+    )
+    .map_err(|(procedural, owner)| match owner {
+        None => format!("the procedural curve {procedural} has no unique owning curve"),
+        Some(owner) => format!(
+            "the curve {owner} of the change does not own its procedural curve {procedural}"
+        ),
+    })?
+    .into_iter()
+    .map(|owner| version(owner, &versions.curves, &head.curves, &current.curves).clone())
+    .collect::<Vec<_>>();
+    delta.records.surfaces.extend(surfaces);
+    delta.records.curves.extend(curves);
+    Ok(())
+}
+
+/// The owner in `after` of each of `procedurals` that no one of `held`
+/// owns alone, in order. The error names the first procedural record with
+/// no unique owner in `after`, or whose owner `held` holds by its id.
+fn owners_of<'t, P: ArenaRecord, R: ArenaRecord>(
+    procedurals: &[P],
+    held: &[R],
+    after: &'t [R],
+    construction: impl Fn(&R) -> Option<&str>,
+) -> Result<Vec<&'t R>, (String, Option<String>)> {
+    if procedurals.is_empty() {
+        return Ok(Vec::new());
+    }
+    let stated = {
+        let mut owners = HashMap::<&str, bool>::new();
+        for record in held {
+            if let Some(construction) = construction(record) {
+                owners
+                    .entry(construction)
+                    .and_modify(|unique| *unique = false)
+                    .or_insert(true);
+            }
+        }
+        owners
+    };
+    let mut owners = HashMap::<&str, Option<&'t R>>::new();
+    for record in after {
+        if let Some(construction) = construction(record) {
+            owners
+                .entry(construction)
+                .and_modify(|owner| *owner = None)
+                .or_insert(Some(record));
+        }
+    }
+    let ids = held
+        .iter()
+        .map(ArenaRecord::record_identity)
+        .collect::<HashSet<_>>();
+    let mut out = Vec::new();
+    for procedural in procedurals {
+        let id = procedural.record_identity();
+        if stated.get(id).copied().unwrap_or(false) {
+            continue;
+        }
+        let Some(owner) = owners.get(id).copied().flatten() else {
+            return Err((id.to_owned(), None));
+        };
+        if ids.contains(owner.record_identity()) {
+            return Err((id.to_owned(), Some(owner.record_identity().to_owned())));
+        }
+        out.push(owner);
+    }
+    Ok(out)
+}

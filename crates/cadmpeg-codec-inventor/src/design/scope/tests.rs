@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 
 use super::{
-    parse_model_root, parse_parameter_table, project_model_features, resolve_scopes,
-    BrepSegmentName, BrepSegmentRole, ParameterScope, PmDcModelRoot, PmDcModelRootPayload,
-    PmDcParameterTable, PmDcParameterTablePayload, FLAT_PATTERN_KIND, MODEL_ROOT_TYPE,
-    PARAMETER_TABLE_TYPE,
+    parse_model_root, parse_parameter_table, project_model_nodes, resolve_scopes, BrepSegmentName,
+    BrepSegmentRole, ParameterScope, PmDcModelRoot, PmDcModelRootPayload, PmDcParameterTable,
+    PmDcParameterTablePayload, FLAT_PATTERN_KIND, MODEL_ROOT_TYPE, PARAMETER_TABLE_TYPE,
 };
 use crate::pmdc::PmDcReference;
 use crate::record_identity::{Located, RecordTypeId};
@@ -206,20 +204,19 @@ fn tables_take_the_scope_of_the_model_root_that_owns_them() {
     // The flat-pattern root projects the native feature that owns its table,
     // after the document features.
     with_view(&[], |ctx, _| {
-        let features =
-            project_model_features(ctx, &roots, &segments(), 7).expect("features project");
+        let features = project_model_nodes(ctx, &roots, &segments(), 7).expect("features project");
         assert_eq!(features.len(), 1);
         assert_eq!(features[0].ordinal, 7);
         assert_eq!(&features[0].id, owner);
-        assert_eq!(
-            features[0].native_ref.as_deref(),
-            Some("inventor:pmdc:model-root#segment-10")
-        );
+        assert_eq!(features[0].record, "inventor:pmdc:model-root#segment-10");
         assert!(matches!(
-            features[0].evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Native { kind, parameters })
-                if kind.as_str() == FLAT_PATTERN_KIND && parameters.is_empty()
+            features[0].kind,
+            crate::feature::node::NodeKind::FlatPattern
         ));
+        assert_eq!(
+            features[0].native(&crate::feature::operation::Operations::new()),
+            Some(FLAT_PATTERN_KIND)
+        );
     });
 
     // Two document roots in one segment establish no scope and no feature.
@@ -239,7 +236,7 @@ fn tables_take_the_scope_of_the_model_root_that_owns_them() {
         None
     );
     with_view(&[], |ctx, _| {
-        assert!(project_model_features(ctx, &ambiguous, &segments(), 7)
+        assert!(project_model_nodes(ctx, &ambiguous, &segments(), 7)
             .expect("features project")
             .is_empty());
     });

@@ -2,12 +2,12 @@
 
 use crate::design::evaluation::{EvaluationStatus, StateBase};
 use crate::document::{CadIr, Topology};
-use crate::features::geometry::FinitePoint3;
 use crate::geometry::analytic::CircleCurve;
 use crate::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
 use crate::math::{Point3, Vector3};
 use crate::report::Severity;
 use crate::topology::{Edge, EdgeEnds, FaceLoops, Loop, Shell};
+use crate::units::FinitePoint3;
 use crate::validate::design::fixture::{
     assert_finding, assert_no_design_finding, design_findings, document, id, set_base,
 };
@@ -493,6 +493,10 @@ const RULE_REFERENCES: &[(&str, &str)] = &[
     (
         "check_parameter_domains",
         "Edge.carrier, Coedge.use_curve, Coedge.pcurves, the references of a curve's construction",
+    ),
+    (
+        "check_surface_curve_fit_home",
+        "each procedural curve alone",
     ),
     (
         "check_edge_endpoint_consistency",

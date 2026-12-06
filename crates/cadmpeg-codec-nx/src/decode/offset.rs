@@ -18,7 +18,6 @@ use cadmpeg_ir::eval::{
     analytic_surface_parameters, finite_or_refusal, nurbs_surface_closest_parameter_with_budget,
     nurbs_surface_partials,
 };
-use cadmpeg_ir::features::geometry::FiniteVector3;
 use cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide;
 use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
@@ -29,6 +28,7 @@ use cadmpeg_ir::math::solve::least_squares_step;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{NonNegativeLength, PositiveLength};
 use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::units::FiniteVector3;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod sample_count;
@@ -961,7 +961,7 @@ fn offset_support_control_hull_excludes_point(
                 else {
                     return false;
                 };
-                if definition.linear_support_extension() {
+                if definition.linear_support_extension() == Some(true) {
                     return false;
                 }
                 allowance += definition.distance().get().abs();
@@ -1000,7 +1000,7 @@ pub(super) fn offset_surface_parameters_with_tolerance_with_index_and_budget(
     };
     let support = definition_payload.support();
     let distance = definition_payload.distance().get();
-    let linear_extension = definition_payload.linear_support_extension();
+    let linear_extension = definition_payload.linear_support_extension() == Some(true);
     let domain = surface_parameter_domain_with_index(index, support, geometry_budget.ctx)?;
     let derivative_domain = (!linear_extension).then_some(domain).flatten();
     // The target lies on the offset carrier, so its distance from the base
@@ -1203,7 +1203,7 @@ pub(super) fn refine_offset_surface_parameters_with_index_and_budget(
     let ProceduralSurfaceDefinition::Offset(definition_payload) = procedural.definition() else {
         return Ok(None);
     };
-    let linear_extension = definition_payload.linear_support_extension();
+    let linear_extension = definition_payload.linear_support_extension() == Some(true);
     let domain = surface_parameter_domain_with_index(index, surface, geometry_budget.ctx)?;
     let derivative_domain = (!linear_extension).then_some(domain).flatten();
     let mut parameters = seed;
@@ -2577,7 +2577,6 @@ mod tests {
             id: surface.clone(),
             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
             source_object: None,
-            native_ref: None,
         });
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
         let mut policy = DecodePolicy::service();
@@ -2698,7 +2697,6 @@ mod tests {
                     .expect("finite wide surface"),
                 )),
                 source_object: None,
-                native_ref: None,
             });
             let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
             let geometry_budget =
@@ -2815,7 +2813,7 @@ mod tests {
                     if index == 4 {
                         pole.z += 1.0;
                     }
-                    cadmpeg_ir::features::geometry::FinitePoint3::new(pole).ok_or_else(|| {
+                    cadmpeg_ir::units::FinitePoint3::new(pole).ok_or_else(|| {
                         cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
                             "control_points contains a non-finite point".into(),
                         )
@@ -2872,7 +2870,6 @@ mod tests {
                 .expect("valid rational hull support"),
             )),
             source_object: None,
-            native_ref: None,
         });
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
 
@@ -2928,7 +2925,6 @@ mod tests {
                     .expect("valid linear support"),
                 )),
                 source_object: None,
-                native_ref: None,
             });
             ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
                 id: offset.clone(),
@@ -2937,25 +2933,17 @@ mod tests {
                     cache: None,
                 },
                 source_object: None,
-                native_ref: None,
             });
             ir.geometry
                 .procedural_surfaces
                 .push(cadmpeg_ir::geometry::ProceduralSurface::new(
                     construction,
                     ProceduralSurfaceDefinition::Offset(
-                        cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
+                        cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::neutral(
                             support,
-                            1.0,
-                            None,
-                            None,
-                            true,
-                            cadmpeg_ir::geometry::OffsetExtension::Legacy {
-                                flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
-                                cache: None,
-                            },
+                            cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite distance"),
                         )
-                        .unwrap(),
+                        .with_linear_support_extension(true),
                     ),
                     None,
                 ));
@@ -3041,7 +3029,7 @@ mod tests {
                 .try_map_control_points(|_, point| {
                     let mut point = point.get();
                     point.z = -1.0;
-                    cadmpeg_ir::features::geometry::FinitePoint3::new(point).ok_or_else(|| {
+                    cadmpeg_ir::units::FinitePoint3::new(point).ok_or_else(|| {
                         cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
                             "control_points contains a non-finite point".into(),
                         )
@@ -3197,7 +3185,6 @@ mod tests {
                 id: support.clone(),
                 geometry: SurfaceGeometry::Solved(geometry),
                 source_object: None,
-                native_ref: None,
             },
             cadmpeg_ir::geometry::Surface {
                 id: offset.clone(),
@@ -3206,7 +3193,6 @@ mod tests {
                     cache: None,
                 },
                 source_object: None,
-                native_ref: None,
             },
         ]);
         ir.geometry
@@ -3214,18 +3200,11 @@ mod tests {
             .push(cadmpeg_ir::geometry::ProceduralSurface::new(
                 construction,
                 ProceduralSurfaceDefinition::Offset(
-                    cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
+                    cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::neutral(
                         support,
-                        distance,
-                        None,
-                        None,
-                        true,
-                        cadmpeg_ir::geometry::OffsetExtension::Legacy {
-                            flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
-                            cache: None,
-                        },
+                        cadmpeg_ir::scalar::FiniteReal::new(distance).expect("finite distance"),
                     )
-                    .expect("valid offset construction"),
+                    .with_linear_support_extension(true),
                 ),
                 None,
             ));

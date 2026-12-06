@@ -37,17 +37,15 @@ fn sketch_annotation_ids_preserve_identity_text() {
 
 #[test]
 fn failed_mesh_resource_limit_propagates() {
-    let refusal = cadmpeg_core::CodecError::ResourceLimit(cadmpeg_core::decode::ResourceLimit {
-        scope: cadmpeg_core::decode::LimitScope::for_dimension(
+    let refusal = cadmpeg_core::CodecError::ResourceLimit(
+        cadmpeg_core::decode::ResourceLimit::budget_exceeded(
             cadmpeg_core::decode::ResourceDimension::DecompressedBytes,
+            0,
+            0,
+            1,
+            "synthetic mesh refusal",
         ),
-        dimension: cadmpeg_core::decode::ResourceDimension::DecompressedBytes,
-        reason: cadmpeg_core::decode::ResourceFailure::BudgetExceeded,
-        limit: 0,
-        used: 0,
-        additional: 1,
-        operation: "synthetic mesh refusal",
-    });
+    );
     let mut bodies = Vec::new();
     let mut report = cadmpeg_ir::codec::DecodeBody::new(
         cadmpeg_ir::report::decode::DecodeTransfer::ContainerOnly {},
@@ -206,7 +204,7 @@ fn unsupported_parameter_owners_report_a_loss_only_when_present() {
     assert_eq!(
         report.losses[0],
         crate::loss::F3dLossCode::ParameterOwnerUnparsed.note(
-            "2 Design parameter owner binding(s) match no owner grammar; their parameters remain native without interpreted owner bindings."
+            "2 Design parameter owner binding(s) match no owner grammar; their parameters state an unresolved owner."
         )
     );
 }

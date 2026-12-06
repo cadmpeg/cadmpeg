@@ -66,37 +66,121 @@ fn an_unreadable_name_entry_leaves_the_other_names() {
     assert_eq!(codes(&result.report), ["decode/record.undecoded"]);
 }
 
+/// A process home that states one arena is completed to the empty process.
+/// Each omitted arena is a spelling the reader normalizes, and the written
+/// document keeps the home.
 #[test]
-fn a_removed_root_member_is_ignored_and_reported() {
+fn a_partial_process_is_completed() {
     let (ir, mut value) = wire();
     value["process"] = json!({"setups": []});
     let read = read(value.to_string().as_bytes());
     assert_eq!(read.document, ir);
+    let omitted = json::to_value(&ir.process)
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .keys()
+        .filter(|key| key.as_str() != "setups")
+        .count();
+    assert_eq!(
+        codes(&read.report),
+        vec!["read/spelling.normalized"; omitted]
+    );
+    let written = json::to_value(&read.document).unwrap();
+    assert_eq!(written["process"], json::to_value(&ir.process).unwrap());
+    assert_eq!(written["scope"]["process"], json!(true));
+}
+
+/// A root member the reader does not know is not stated (§3.3).
+#[test]
+fn a_removed_root_member_is_ignored_and_reported() {
+    let (ir, mut value) = wire();
+    value["future"] = json!({"setups": []});
+    let read = read(value.to_string().as_bytes());
+    assert_eq!(read.document, ir);
     assert_eq!(codes(&read.report), ["read/member.ignored"]);
     let written = json::to_value(&read.document).unwrap();
-    assert!(written.get("process").is_none());
+    assert!(written.get("future").is_none());
 }
 
 #[test]
-fn removed_product_members_give_the_definition_up() {
+fn a_removed_product_member_gives_the_definition_up() {
     let (_, mut value) = wire();
     let definition = &mut value["model"]["product_definitions"][0];
-    definition["general_tolerance"] = json!({"linear": {"kind": "uniform"}});
-    definition["generated_from"] = json!({"configuration": {"kind": "named", "value": "base"}});
-    definition["representations"] = json!([]);
-    definition["active"] = json!(false);
+    definition["tessellations"] = json!([]);
     let read = read(value.to_string().as_bytes());
     assert_eq!(codes(&read.report), ["decode/record.undecoded"]);
     let written = json::to_value(&read.document).unwrap();
     let definition = &written["model"]["product_definitions"][0];
     assert_eq!(definition["unstated"], json!("members"));
-    for key in [
-        "general_tolerance",
-        "generated_from",
-        "representations",
-        "active",
-    ] {
+    assert!(definition.get("tessellations").is_none());
+}
+
+#[test]
+fn product_members_no_decoder_states_read_back() {
+    let (_, mut value) = wire();
+    let definition = &mut value["model"]["product_definitions"][0];
+    let members = json!({
+        "generated_from": {"configuration": {"kind": "named", "value": "base"}},
+        "representations": [{"name": "light"}],
+        "default_representation": {"kind": "full"},
+        "active": false
+    });
+    for (key, member) in members.as_object().unwrap() {
         assert!(definition.get(key).is_none(), "{key}");
+        definition[key] = member.clone();
+    }
+    let read = read(value.to_string().as_bytes());
+    assert!(read.report.is_empty(), "{:?}", read.report);
+    let written = json::to_value(&read.document).unwrap();
+    assert_eq!(
+        written["model"]["product_definitions"],
+        value["model"]["product_definitions"]
+    );
+}
+
+/// A list that names a body only a given-up stored state holds is given up
+/// with it (§8.1).
+#[test]
+fn a_given_up_state_takes_the_list_that_names_its_body() {
+    let mut ir = crate::validate::design::fixture::document();
+    let scope = ir.design.evaluations[0].scope.clone();
+    let mut record = ir.geometry.bodies[0].clone();
+    record.id = crate::ids::BodyId::mint("test:design:body#stored").unwrap();
+    let delta = &mut ir.design.evaluations[0].content.as_mut().unwrap().delta;
+    delta.records.bodies.push(record);
+    ir.finalize();
+    let mut value = json::to_value(&ir).unwrap();
+    let definitions = value["model"]["product_definitions"]
+        .as_array_mut()
+        .unwrap();
+    let at = definitions
+        .iter()
+        .position(|record| record["id"] == json!(scope.as_str()))
+        .unwrap();
+    let list = |body: &str| {
+        json!([{"name": "shown", "content": {
+            "kind": "listed", "bodies": [body], "features": [], "occurrences": []
+        }}])
+    };
+    for (body, lost) in [
+        ("test:design:body#stored", true),
+        ("test:design:body#absent", false),
+    ] {
+        let mut value = value.clone();
+        value["model"]["product_definitions"][at]["representations"] = list(body);
+        value["design"]["evaluations"][0]["content"]["base"] = json!({"kind": "future"});
+        let read = read(value.to_string().as_bytes());
+        let definition = read
+            .document
+            .model
+            .product_definitions
+            .iter()
+            .find(|definition| definition.id == scope)
+            .unwrap();
+        let shown = &definition.representations.as_ref().unwrap()[0];
+        assert_eq!(shown.content.is_none(), lost, "{body}: {:?}", read.report);
+        assert_eq!(definition.unstated.is_some(), lost, "{body}");
     }
 }
 
@@ -106,8 +190,8 @@ fn removed_product_members_give_the_definition_up() {
 fn a_scope_that_breaks_its_rules_is_read_as_written() {
     let (_, mut value) = wire();
     for scope in [
-        json!({"model": false, "design": true}),
-        json!({"model": false, "design": false}),
+        json!({"model": false, "design": true, "process": false}),
+        json!({"model": false, "design": false, "process": false}),
     ] {
         value["scope"] = scope.clone();
         let read = read(value.to_string().as_bytes());
@@ -157,7 +241,7 @@ fn an_id_restated_with_one_value_is_read_once() {
 fn an_id_restated_with_different_values_keeps_no_copy() {
     let (ir, mut value) = wire();
     let mut copy = points(&mut value)[0].clone();
-    copy["native_ref"] = json!("another record");
+    copy["position"] = points(&mut value)[1]["position"].clone();
     points(&mut value).insert(1, copy);
     let read = read(value.to_string().as_bytes());
     assert_eq!(
@@ -215,19 +299,21 @@ fn an_old_root_repro_member_is_ignored_and_reported() {
 #[test]
 fn an_invalid_utf8_sequence_in_a_string_is_replaced() {
     let mut ir = unit_cube().unwrap();
-    ir.geometry.points[0].native_ref = Some("ab".into());
+    ir.model.product_definitions[0].part_number = Some("ab".into());
     let text = json::to_string(&ir).unwrap();
-    let marker = "\"native_ref\":\"ab\"";
+    let marker = "\"part_number\":\"ab\"";
     assert_eq!(text.matches(marker).count(), 1);
     let bytes = text
-        .replace(marker, "\"native_ref\":\"a\u{1}b\"")
+        .replace(marker, "\"part_number\":\"a\u{1}b\"")
         .into_bytes()
         .into_iter()
         .map(|byte| if byte == 1 { 0xFF } else { byte })
         .collect::<Vec<u8>>();
     let read = read(&bytes);
     assert_eq!(
-        read.document.geometry.points[0].native_ref.as_deref(),
+        read.document.model.product_definitions[0]
+            .part_number
+            .as_deref(),
         Some("a\u{FFFD}b")
     );
     assert_eq!(codes(&read.report), ["read/value.normalized"]);
@@ -721,13 +807,13 @@ fn a_record_past_the_expression_bound_is_given_up() {
     let shallow: crate::design::expr::Neutral =
         json::from_value(json!({"text": "1", "refs": [], "measures": []})).unwrap();
     let parameter = |id: &str| DesignParameter {
-        id: crate::features::ParameterId::mint(id).unwrap(),
+        id: crate::design::ids::ParameterId::mint(id).unwrap(),
         scope: crate::ids::ProductDefinitionId::mint("synthetic:test:product-definition#root")
             .unwrap(),
         owner: None,
         position: None,
         name: None,
-        kind: crate::design::units::ValueKind::Text,
+        kind: Some(crate::design::units::ValueKind::Text),
         unit: None,
         definition: ParameterDefinition::Expression(crate::design::expr::Expression::Neutral(
             shallow.clone(),
@@ -735,6 +821,7 @@ fn a_record_past_the_expression_bound_is_given_up() {
         value: None,
         display: None,
         tolerance: None,
+        decimals: None,
         comment: None,
         native_options: std::collections::BTreeMap::new(),
         source_settings: std::collections::BTreeMap::new(),
@@ -758,9 +845,9 @@ fn a_record_past_the_expression_bound_is_given_up() {
 
     assert_eq!(codes(&read.report), ["decode/record.undecoded"]);
     let mut expected = ir.design.parameters;
-    expected[0].kind = crate::design::units::ValueKind::Native(
+    expected[0].kind = Some(crate::design::units::ValueKind::Native(
         cadmpeg_core::text::NonBlankString::new("cadir:unread").unwrap(),
-    );
+    ));
     expected[0].definition =
         ParameterDefinition::Expression(crate::design::expr::Expression::Source {
             dialect: crate::design::expr::ExpressionDialect::Native(
@@ -884,86 +971,115 @@ fn a_member_in_another_case_beside_its_exact_name_is_one_member_stated_twice() {
 
 #[test]
 fn a_key_restated_with_different_values_in_a_kept_record_is_given_up_as_parts() {
-    let mut ir = unit_cube().unwrap();
-    ir.geometry.points[0].native_ref = None;
+    let ir = unit_cube().unwrap();
     let text = json::to_string(&ir).unwrap();
-    let point = json::to_string(&ir.geometry.points[0]).unwrap();
-    assert_eq!(text.matches(&point).count(), 1);
+    let definition = json::to_string(&ir.model.product_definitions[0]).unwrap();
+    assert_eq!(text.matches(&definition).count(), 1);
     let restated = format!(
         "{},\"native_ref\":\"a\",\"native_ref\":\"b\"}}",
-        &point[..point.len() - 1]
+        &definition[..definition.len() - 1]
     );
-    let read = read(text.replacen(&point, &restated, 1).as_bytes());
+    let read = read(text.replacen(&definition, &restated, 1).as_bytes());
     assert_eq!(read.document.geometry, ir.geometry);
+    assert!(read.document.model.product_definitions[0]
+        .native_ref
+        .is_none());
     assert_eq!(codes(&read.report), ["read/record.repeated"]);
     assert_eq!(read.document.native_unknowns("cadir").unwrap().len(), 2);
 }
 
-/// A drawing whose `object` is `object` and whose `assets` are `assets`.
-fn drawing(object: &str, assets: &[&str]) -> Value {
+/// A template whose `native_ref` is `native` and whose `assets` are `assets`.
+fn drawing(native: &str, assets: &[&str]) -> Value {
     json!({
-        "id": "test:model:drawing#1", "object": object, "kind": "page",
-        "runtime_type": "Page", "relationships": {}, "curves": [],
-        "parameters": {}, "views": [], "assets": assets
+        "id": "test:model:drawing#1",
+        "definition": {"kind": "template", "fields": []},
+        "assets": assets,
+        "native_ref": native,
+        "native_options": {},
+        "source_settings": {}
     })
 }
 
-/// The drawings the read keeps, by id, with their `object` and `assets`.
-fn drawings(read: &CadirRead) -> Vec<(String, String, Vec<String>)> {
+/// The drawings the read keeps, by id, with their `native_ref` and assets.
+fn drawings(read: &CadirRead) -> Vec<(String, Option<String>, Vec<String>)> {
     read.document
         .model
         .drawings
         .iter()
         .map(|drawing| {
+            let assets = drawing.assets.iter().map(ToString::to_string).collect();
             (
                 drawing.id.to_string(),
-                drawing.object.to_string(),
-                drawing.assets.iter().map(ToString::to_string).collect(),
+                drawing.native_ref.as_ref().map(ToString::to_string),
+                assets,
             )
         })
         .collect()
 }
 
-/// A drawing whose required `object` names a record the read gives up
-/// cannot be stated without it, so the read drops the drawing (§3.3).
+/// A drawing whose `native_ref` names a record the read gives up keeps the
+/// drawing and states no native record (§3.3).
 #[test]
-fn a_drawing_whose_object_is_given_up_is_dropped() {
+fn a_drawing_whose_native_ref_is_given_up_keeps_the_drawing() {
     let (_, mut value) = wire();
     let point = points(&mut value)[0]["id"].as_str().unwrap().to_owned();
     value["model"]["drawings"] = json!([drawing(&point, &[])]);
-    let kept = read(value.to_string().as_bytes());
-    assert_eq!(drawings(&kept).len(), 1, "{:?}", kept.report);
-    points(&mut value)[0]["position"] = json!("not a point");
-    let read = read(value.to_string().as_bytes());
-    assert!(drawings(&read).is_empty(), "{:?}", read.report);
-}
-
-/// A drawing whose `assets` name a record the read gives up keeps no link
-/// to it (§3.3).
-#[test]
-fn a_drawing_keeps_no_asset_that_is_given_up() {
-    let (_, mut value) = wire();
-    let point = points(&mut value)[0]["id"].as_str().unwrap().to_owned();
-    let object = points(&mut value)[1]["id"].as_str().unwrap().to_owned();
-    value["model"]["drawings"] = json!([drawing(&object, &[&point])]);
     let kept = read(value.to_string().as_bytes());
     assert_eq!(
         drawings(&kept),
         [(
             "test:model:drawing#1".to_owned(),
-            object.clone(),
-            vec![point.clone()]
+            Some(point.clone()),
+            Vec::new()
         )],
         "{:?}",
         kept.report
     );
     points(&mut value)[0]["position"] = json!("not a point");
     let read = read(value.to_string().as_bytes());
-    assert!(
-        drawings(&read)
-            .iter()
-            .all(|(_, object, assets)| *object != point && !assets.contains(&point)),
+    assert_eq!(
+        drawings(&read),
+        [("test:model:drawing#1".to_owned(), None, Vec::new())],
         "{:?}",
         read.report
     );
+}
+
+/// A template whose assets name a record the read gives up keeps no link
+/// to it (§3.3).
+#[test]
+fn a_drawing_keeps_no_asset_that_is_given_up() {
+    let (_, mut value) = wire();
+    let native = points(&mut value)[1]["id"].as_str().unwrap().to_owned();
+    let asset = "test:model:asset#border";
+    value["model"]["assets"] = json!([{
+        "id": asset,
+        "content": {"kind": "external", "uri": "border.svg"}
+    }]);
+    value["model"]["drawings"] = json!([drawing(&native, &[asset])]);
+    let kept = read(value.to_string().as_bytes());
+    assert_eq!(
+        drawings(&kept),
+        [(
+            "test:model:drawing#1".to_owned(),
+            Some(native.clone()),
+            vec![asset.to_owned()]
+        )],
+        "{:?}",
+        kept.report
+    );
+    value["model"]["assets"][0]["content"] = json!("no content");
+    let read = read(value.to_string().as_bytes());
+    assert_eq!(
+        drawings(&read),
+        [("test:model:drawing#1".to_owned(), Some(native), Vec::new())],
+        "{:?}",
+        read.report
+    );
+    assert!(read
+        .document
+        .model
+        .drawings
+        .iter()
+        .any(|drawing| drawing.unstated == Some(crate::topology::Unstated::Members)));
 }

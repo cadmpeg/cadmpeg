@@ -20,7 +20,7 @@ fn repro_cli_cuts_report_and_checks_normal_document_bundle() {
     let mut document = cadmpeg_ir::examples::unit_cube().unwrap();
     document.geometry.points[0].set_position(Point3::new(50.0, 0.0, 0.0).try_into().unwrap());
     std::fs::write(&input, json::to_vec(&document).unwrap()).unwrap();
-    let validation = cadmpeg_ir::validate_neutral(&document, Vec::new()).unwrap();
+    let validation = cadmpeg_ir::validate_neutral(&document).unwrap();
     let index = validation
         .findings
         .iter()
@@ -149,7 +149,7 @@ fn repro_bundle_holds_the_one_zero() {
     let output = directory.path().join("bundle.json");
     let mut document = cadmpeg_ir::examples::unit_cube().unwrap();
     document.geometry.points[0].set_position(Point3::new(50.0, 0.0, 0.0).try_into().unwrap());
-    let validation = cadmpeg_ir::validate_neutral(&document, Vec::new()).unwrap();
+    let validation = cadmpeg_ir::validate_neutral(&document).unwrap();
     let finding = validation
         .findings
         .into_iter()
@@ -162,7 +162,6 @@ fn repro_bundle_holds_the_one_zero() {
             LinePcurve::try_new(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)).unwrap(),
         ),
         metadata: PcurveMetadata::default(),
-        native_ref: None,
     });
     for coedge in &mut document.geometry.coedges {
         coedge.pcurves.push(PcurveUse {

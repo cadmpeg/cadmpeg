@@ -12,6 +12,8 @@ use crate::loss::OnshapeLossCode;
 enum Disposition {
     Unread,
     Accounted,
+    /// Stated, in a form the remark names.
+    Remarked(&'static str),
     Partial(&'static str),
 }
 
@@ -57,6 +59,13 @@ impl<'a> ParameterUsage<'a> {
         }
     }
 
+    /// Account `key`, whose design field states it in the form `remark` names.
+    pub(super) fn remark(&self, key: &str, remark: &'static str) {
+        if let Some(state) = self.dispositions.get(key) {
+            state.set(Disposition::Remarked(remark));
+        }
+    }
+
     pub(super) fn ignore_false(&self, keys: &[&str]) {
         self.ignore_value(keys, &Value::Bool(false));
     }
@@ -82,11 +91,24 @@ impl<'a> ParameterUsage<'a> {
         }
     }
 
+    /// Whether a stored parameter has no design field.
+    pub(super) fn unread(&self) -> bool {
+        Self::keys(self.record).any(|key| !self.read(key))
+    }
+
+    /// Whether a design field states the parameter `key`.
+    pub(super) fn read(&self, key: &str) -> bool {
+        matches!(
+            self.dispositions.get(key).map(Cell::get),
+            Some(Disposition::Accounted | Disposition::Remarked(_))
+        )
+    }
+
     pub(super) fn report(&self, subject: &str, notes: &mut Vec<LossNote>) {
         for key in Self::keys(self.record) {
             let reason = match self.dispositions.get(key).map(Cell::get) {
                 Some(Disposition::Accounted) => continue,
-                Some(Disposition::Partial(reason)) => reason,
+                Some(Disposition::Partial(reason) | Disposition::Remarked(reason)) => reason,
                 Some(Disposition::Unread) | None => "has no projected design field",
             };
             notes.push(

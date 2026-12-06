@@ -2,21 +2,7 @@
 
 use super::super::selections::feature_result_edge_ids_by_feature;
 use super::{feature_result_surface_ids, merge_operation};
-use crate::decode::feature_record::FeatureRecord;
 use crate::decode::operation::{Operand, Operation};
-
-fn feature_result_topology(
-    tables: &[crate::feature::entity::FeatureEntityTable],
-    rows: &[crate::surface::SurfaceRow],
-    curve_rows: &[crate::curve::CurveTopologyRow],
-    feature_id: u32,
-) -> Result<Option<cadmpeg_ir::features::evaluation::FeatureResultTopology>, cadmpeg_core::CodecError>
-{
-    let edges = feature_result_edge_ids_by_feature(curve_rows)
-        .remove(&feature_id)
-        .unwrap_or_default();
-    super::feature_result_topology(tables, rows, &edges, feature_id)
-}
 
 fn one_knit_scan() -> crate::container::ContainerScan<'static> {
     let entry = |entity_id, class_id, offset| crate::feature::entity::FeatureEntityTableEntry {
@@ -100,28 +86,6 @@ fn one_result_surface() -> (
         offset: 0,
     };
     (vec![table], vec![row])
-}
-
-#[test]
-fn feature_result_topology_emits_one_row_per_result_surface() {
-    let (tables, rows) = one_result_surface();
-    let mut scan = crate::test_support::empty_container_scan();
-    scan.features.entity_tables = tables;
-    scan.surfaces.rows = rows;
-    let mut ir = cadmpeg_ir::document::CadIr::empty();
-    let feature = FeatureRecord::new(
-        cadmpeg_ir::features::FeatureId::mint("creo:model:feature#17").expect("fixture identity"),
-        Operation::StoredGeometry,
-    );
-    ir.model
-        .features
-        .push(feature.arena().expect("feature copy"));
-    crate::decode::with_service_context(|ctx| {
-        super::emit_feature_result_topologies(ctx, &scan, &mut ir)
-    })
-    .expect("feature result topologies");
-    // One feature with one result surface emits one topology row.
-    assert_eq!(ir.model.feature_result_topologies.len(), 1);
 }
 
 #[test]
@@ -292,20 +256,6 @@ fn feature_result_faces_require_unique_owned_materialized_table_surfaces() {
     assert_eq!(
         feature_result_surface_ids(std::slice::from_ref(&table), &rows, 97),
         Some(vec![98, 145])
-    );
-    assert_eq!(
-        feature_result_topology(std::slice::from_ref(&table), &rows, &curve_rows, 97)
-            .expect("compute the feature result topology")
-            .expect("complete result topology")
-            .faces(),
-        vec!["surface#98", "surface#145"]
-    );
-    assert_eq!(
-        feature_result_topology(std::slice::from_ref(&table), &rows, &curve_rows, 97)
-            .expect("compute the feature result topology")
-            .expect("complete result topology")
-            .edges(),
-        vec!["curve#77"]
     );
 
     let mut duplicate = table.clone();

@@ -10,9 +10,9 @@ use crate::bounds::MAX_EXPRESSION_DEPTH;
 use crate::codec::write::{CadirEncoder, EncodeInput, Encoder};
 use crate::design::configuration::ParameterOverride;
 use crate::design::expr::{Expression, Neutral, Node, UnaryOp};
+use crate::design::ids::ParameterId;
 use crate::design::scope::{DesignScope, OccurrenceDesign};
 use crate::design::units::ValueKind;
-use crate::features::ParameterId;
 use crate::give_up::{drop_records, Arena, Seed};
 use crate::ids::{OccurrenceId, ProductDefinitionId};
 use crate::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
@@ -23,7 +23,7 @@ use crate::{CadIr, DecodeResult};
 
 /// Each Error finding of `ir`, by rule and record.
 fn errors(ir: &CadIr) -> BTreeSet<(String, Option<String>)> {
-    validate_neutral(ir, Vec::new())
+    validate_neutral(ir)
         .expect("validation runs")
         .findings
         .into_iter()
@@ -184,7 +184,10 @@ fn the_decode_wrapper_keeps_a_scope_that_holds_an_expression_past_its_bound() {
         .expect("a decode context");
     let decoded = Decoded {
         ir: ir.clone(),
-        body: DecodeBody::new(DecodeTransfer::full(true)),
+        body: DecodeBody::new(DecodeTransfer::at(
+            cadmpeg_core::decode::DecodeDepth::Design,
+            true,
+        )),
         source_fidelity: SourceFidelity::new(crate::hash::digest::Sha256Digest::digest(
             b"test source",
         )),

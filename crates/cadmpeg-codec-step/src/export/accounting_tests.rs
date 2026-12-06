@@ -61,8 +61,6 @@ fn pmi_dropped_by_schema_does_not_skip_later_losses() {
 
 fn product(ir: &mut cadmpeg_ir::CadIr) {
     ir.model.product_definitions = vec![cadmpeg_ir::products::ProductDefinition {
-        sketches: Vec::default(),
-
         id: "test:model:product-definition#empty".try_into().unwrap(),
         kind: Some(cadmpeg_ir::products::ProductDefinitionKind::Part),
         source_name: None,
@@ -71,13 +69,18 @@ fn product(ir: &mut cadmpeg_ir::CadIr) {
         part_number: None,
         title: None,
         bom_properties: std::collections::BTreeMap::default(),
+        generated_from: None,
         bodies: Vec::new(),
         native_ref: None,
         storage: cadmpeg_ir::products::Storage::Embedded,
         occurrences: Vec::new(),
         instance_bodies: Vec::new(),
+        representations: None,
+        default_representation: None,
         units: None,
+        general_tolerance: None,
         unstated: None,
+        active: None,
     }];
 }
 

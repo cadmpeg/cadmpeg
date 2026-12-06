@@ -5,15 +5,14 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::ids::{PointId, VertexId};
-use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
+use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::topology::{Point, Vertex};
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use super::super::graph::B5Graph;
-use super::edges::b5_support_endpoints;
-use super::{annotate, B5SupportPlan, SurfacePlan, TransferPlan};
+use super::edges::SupportLifts;
+use super::{B5SupportPlan, TransferPlan};
 use crate::assemble::cgm_source;
 use crate::math::distance;
 
@@ -23,11 +22,9 @@ const EPS_VERTEX_RESIDUAL_INCREMENT: f64 = 1.0e-9;
 /// supports and from the graph's own lifted ends, keyed by combined vertex
 /// index. The support gates read it as their radius.
 pub(super) fn endpoint_gate_residuals(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    lifts: &SupportLifts<'_, '_>,
     graph: &B5Graph,
     supports: &B5SupportPlan,
-    surfaces: &BTreeMap<u32, SurfacePlan>,
-    pcurves: &BTreeMap<u32, (PcurveGeometry, bool, [FiniteReal; 2])>,
 ) -> Result<BTreeMap<usize, PositiveReal>, cadmpeg_core::CodecError> {
     let mut tolerances = BTreeMap::new();
     for (&vertex, &tolerance) in &graph.vertex_residuals {
@@ -41,7 +38,7 @@ pub(super) fn endpoint_gate_residuals(
             continue;
         };
         for support in supports {
-            let Some(lifted) = b5_support_endpoints(ctx, support, surfaces, pcurves)? else {
+            let Some(lifted) = lifts.endpoints(support)? else {
                 continue;
             };
             let forward = [
@@ -99,13 +96,7 @@ pub(super) fn emit_vertices(
             index,
             PointId::mint,
         )?;
-        annotate(
-            annotations,
-            &point_id,
-            "object_stream_b5_03",
-            "05_08_01_vertex",
-            Exactness::ByteExact,
-        )?;
+        annotations.exactness(&point_id, Exactness::ByteExact);
         admission.charge()?;
         ir.geometry
             .points
@@ -115,20 +106,13 @@ pub(super) fn emit_vertices(
             index,
             VertexId::mint,
         )?;
-        annotate(
-            annotations,
-            &vertex_id,
-            "object_stream_b5_03",
-            "05_08_01_vertex",
-            Exactness::ByteExact,
-        )?;
+        annotations.exactness(&vertex_id, Exactness::ByteExact);
         annotations.derived(&vertex_id, "point")?;
         admission.charge()?;
         ir.geometry.vertices.push(Vertex {
             id: vertex_id,
             point: point_id,
             tolerance: None,
-            native_ref: None,
         });
     }
     for (rank, vertex) in graph.vertices.logical_vertices().iter().enumerate() {
@@ -141,13 +125,7 @@ pub(super) fn emit_vertices(
             index,
             PointId::mint,
         )?;
-        annotate(
-            annotations,
-            &point_id,
-            "object_stream_b5_03",
-            "5d_logical_vertex",
-            Exactness::Derived,
-        )?;
+        annotations.exactness(&point_id, Exactness::Derived);
         admission.charge()?;
         ir.geometry.points.push(Point::new(
             point_id.clone(),
@@ -159,20 +137,13 @@ pub(super) fn emit_vertices(
             index,
             VertexId::mint,
         )?;
-        annotate(
-            annotations,
-            &vertex_id,
-            "object_stream_b5_03",
-            "5d_logical_vertex",
-            Exactness::ByteExact,
-        )?;
+        annotations.exactness(&vertex_id, Exactness::ByteExact);
         annotations.derived(&vertex_id, "point")?;
         admission.charge()?;
         ir.geometry.vertices.push(Vertex {
             id: vertex_id,
             point: point_id,
             tolerance: None,
-            native_ref: None,
         });
     }
     Ok(())

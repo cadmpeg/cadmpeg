@@ -96,6 +96,16 @@ fn table(arena: &str) -> Option<(&'static [&'static str], Value)> {
         "design.sketch_constraints" | "design.spatial_sketch_constraints" => {
             (&["id", "sketch"], constraint())
         }
+        "model.drawings" => (
+            &["id"],
+            json!({
+                "definition": {"kind": "native"},
+                "assets": [],
+                "native_options": {},
+                "source_settings": {},
+                "unstated": "members"
+            }),
+        ),
         _ => return None,
     })
 }
@@ -153,7 +163,7 @@ pub(crate) fn stand_in(arena: &str, stated: &mut dyn FnMut(&str) -> Stated) -> O
         }
         "design.parameters" => {
             let codec = record["id"].as_str()?.split(':').next()?;
-            let dialect = ExpressionDialect::of_codec(codec)?;
+            let dialect = ExpressionDialect::of_codec(codec, false)?;
             record["definition"]["value"]["value"]["dialect"] = to_value(&dialect).ok()?;
         }
         _ => {}

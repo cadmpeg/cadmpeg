@@ -14,9 +14,9 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 
+use crate::design_read::DesignRead;
 use crate::history::write::xml::{valid_xml_name, xml_char};
 use crate::loss::SldprtLossCode;
 use crate::native::SldprtNative;
@@ -43,25 +43,20 @@ struct Changes {
     dimensions_left_out: Vec<String>,
     /// Features written under `Feature`, each with its tag.
     tags: Vec<String>,
-    /// `SolidWorks` features whose source tag is not written, each with the
-    /// tag and the tag written.
-    source_tags: Vec<String>,
     /// History elements left out with their subtrees.
     elements: Vec<String>,
 }
 
 /// Make every name, tag and text of the histories of `native` one the
 /// reader's XML parser reads back, and name each record changed. Records are
-/// named by the identity of the `ir` feature or parameter they write.
-pub(crate) fn readable_keywords(ir: &CadIr, native: &mut SldprtNative) -> Vec<LossNote> {
-    let features = ir
-        .model
-        .features
+/// named by the identity of the feature or parameter `read` reads from them.
+pub(crate) fn readable_keywords(read: &DesignRead, native: &mut SldprtNative) -> Vec<LossNote> {
+    let features = read
+        .nodes
         .iter()
-        .filter_map(|feature| Some((feature.native_ref.as_deref()?, feature)))
+        .map(|node| (node.native_ref.as_str(), node.id.as_str()))
         .collect::<HashMap<_, _>>();
-    let parameters = ir
-        .model
+    let parameters = read
         .parameters
         .iter()
         .filter_map(|parameter| {
@@ -107,11 +102,9 @@ pub(crate) fn readable_keywords(ir: &CadIr, native: &mut SldprtNative) -> Vec<Lo
             }
         }
         for feature in &mut history.features {
-            let source = features.get(feature.id.as_str()).copied();
-            let owner = source.map_or_else(
-                || feature.id.clone(),
-                |source| source.id.as_str().to_owned(),
-            );
+            let owner = features
+                .get(feature.id.as_str())
+                .map_or_else(|| feature.id.clone(), |id| (*id).to_owned());
             let owner = owner.as_str();
             let tag = feature.xml_tag.as_str();
             let other_record = matches!(tag, "Keywords" | "Configuration" | "Dimension")
@@ -119,19 +112,6 @@ pub(crate) fn readable_keywords(ir: &CadIr, native: &mut SldprtNative) -> Vec<Lo
             if !valid_xml_name(tag) || other_record {
                 changes.tags.push(format!("{owner} <{tag}>"));
                 feature.xml_tag = "Feature".into();
-            }
-            if let Some((source, tag)) = source.and_then(|source| {
-                source
-                    .source_tag
-                    .as_ref()
-                    .filter(|tag| source.id.as_str().starts_with("sldprt:") && !valid_xml_name(tag))
-                    .map(|tag| (source, tag))
-            }) {
-                changes.source_tags.push(format!(
-                    "{} {tag:?} as <{}>",
-                    source.id.as_str(),
-                    feature.xml_tag
-                ));
             }
             let mut changed = replace(&mut feature.name);
             changed |= replace(&mut feature.kind);
@@ -225,14 +205,6 @@ impl Changes {
                  element of that tag as another record: {}",
                 self.tags.len(),
                 self.tags.join(", ")
-            )));
-        }
-        if !self.source_tags.is_empty() {
-            notes.push(SldprtLossCode::WriterHistoryNameNotWritten.note(format!(
-                "the SLDPRT history writer writes {} SolidWorks feature(s) under another tag \
-                 than the source tag they state, because XML cannot hold that tag: {}",
-                self.source_tags.len(),
-                self.source_tags.join(", ")
             )));
         }
         if !self.elements.is_empty() {

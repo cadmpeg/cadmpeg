@@ -1,86 +1,69 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The sketches, extrudes and revolves of the timeline, typed from the decoder's own
-//! records, and what their dimensions state of the parameters they bind.
+//! The sketches of the timeline, typed from the decoder's own records, the
+//! operations stated from theirs, and what their dimensions state of the
+//! parameters they bind.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_ir::design::construction::InputReference;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::ids::SketchEntityId;
+use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::parameter::DimensionDisplay;
-use cadmpeg_ir::design::projection::spatial_sketch;
 use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
-use cadmpeg_ir::design::units::Quantity;
-use cadmpeg_ir::document::Model;
-use cadmpeg_ir::features::{FeatureId, ParameterId};
+use cadmpeg_ir::design::units::ValueKind;
+use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::sketches::SketchEntityId;
+use cadmpeg_ir::tessellation::Tessellation;
 
+use super::configurations::definitions::Stated;
+use super::names::{Names, Persistent};
 use super::parameters::Entries;
 use super::profile_check::{Difference, Unchecked};
 use super::read::Read;
-use super::revolve::AxisPick;
 use super::sketch::{DimensionCircle, Sketches};
 use super::tree::Timeline;
-use super::{dressup, extrude, ops, pattern, revolve, sketch, swept};
+use super::{ops, sketch, swept};
+use crate::design_read::nodes::Node;
+use crate::design_read::DesignRead;
+use crate::history::extrude_direction::Evidence;
 use crate::loss::{SldprtLossCode, NAMED_INSTANCES_PER_NOTE};
+use crate::resolved_features::side_generators::SideGenerators;
 
-/// The sketch records, the quantity of each parameter a dimension binds, and
+/// The sketch records, the kind of each parameter a dimension binds, and
 /// the note of the features left `Unresolved`.
-pub(super) struct Typed {
+pub(super) struct Typed<'a> {
     pub(super) sketches: Sketches,
-    pub(super) bound: HashMap<ParameterId, Quantity>,
+    /// The names the persistent ids of the part state.
+    pub(super) names: Names<'a>,
+    pub(super) bound: HashMap<ParameterId, ValueKind>,
     pub(super) measured: HashMap<ParameterId, DimensionDisplay>,
     /// The tree parameters a reference dimension binds.
     pub(super) references: HashSet<ParameterId>,
     pub(super) loss: Option<LossNote>,
-    /// The note of the extrudes whose depth is their record's only
-    /// dimension, whatever its name.
-    pub(super) assumed: Option<LossNote>,
-    pub(super) draft_sense_unread: Option<LossNote>,
-    pub(super) offset_sense_unread: Option<LossNote>,
-    pub(super) through_next_unmapped: Option<LossNote>,
-    pub(super) direction_reference_unread: Option<LossNote>,
-    pub(super) chamfer_reference_unread: Option<LossNote>,
     /// The note of the sketch curves stated construction for the state of
     /// their curve record.
     pub(super) state_construction: Option<LossNote>,
     /// The note of the circles built from a dimension record that the
     /// design leaves out or states construction.
     pub(super) dimension_circles: Option<LossNote>,
-    /// The note of the typed extrudes whose sketch's closed regions differ
-    /// from the stored profile.
-    pub(super) profile_differs: Option<LossNote>,
-    /// The note of the typed extrudes whose sketch holds no profile curve.
-    pub(super) sketch_empty: Option<LossNote>,
-    /// The note of the typed extrudes whose sketch's closed regions the
-    /// check did not compare with the stored profile.
-    pub(super) profile_unchecked: Option<LossNote>,
-    /// The note of the typed revolves whose stored axis picks a line of
-    /// their profile sketch.
-    pub(super) revolve_axis_lines: Option<LossNote>,
-    /// The note of the typed revolves whose axis no record stores and which
-    /// lies on a line of their profile sketch.
-    pub(super) revolve_axis_derived: Option<LossNote>,
-    /// The note of the typed revolves whose boolean the design leaves
-    /// unstated.
-    pub(super) revolve_boolean_unstated: Option<LossNote>,
-    /// The note of the typed revolves whose sketch's closed regions differ
-    /// from the stored profile.
-    pub(super) revolve_profile_differs: Option<LossNote>,
-    /// The note of the typed revolves whose sketch's closed regions the
-    /// check did not compare with the stored profile.
-    pub(super) revolve_profile_unchecked: Option<LossNote>,
-    /// The note of the revolves whose decoded axis carries the turn sense
-    /// their record stores and whose solid depends on it.
-    pub(super) revolve_sense_assumed: Option<LossNote>,
     /// The notes of the sketches outside the timeline, the entities stated
     /// by their native kind, and the dimensions that bind no parameter.
     pub(super) sketch_notes: Vec<LossNote>,
-    /// The notes of the unresolved user datums and of the typed datums that
-    /// state an assumed value.
-    pub(super) datums: Vec<LossNote>,
+    /// The notes of the operations stated from their records.
+    pub(super) operations: Vec<LossNote>,
+    /// The features as the lane of each configuration states them.
+    pub(super) configured: Vec<Stated>,
+    /// The features as the lane of the active configuration states them and
+    /// the solid settles them.
+    pub(super) active: Vec<Feature>,
+    /// Each feature that a record names, with the feature of that record.
+    pub(super) named: Vec<(FeatureId, FeatureId)>,
+    /// The fields of features whose value no record stores.
+    pub(super) inferred: Vec<(FeatureId, &'static str)>,
 }
 
 /// The scope the typed records belong to, and what the decoder read of
@@ -90,168 +73,225 @@ pub(super) struct Scope<'a> {
     pub(super) definition: &'a ProductDefinitionId,
     /// The sketch entities read from a curve record of state `0`.
     pub(super) outside_profile: &'a HashSet<SketchEntityId>,
-    /// The surfaces of the current geometry.
-    pub(super) surfaces: &'a [cadmpeg_ir::geometry::Surface],
+    /// The current geometry.
+    pub(super) geometry: &'a Topology,
     pub(super) linear: f64,
+    /// The lane of each configuration, and what is read from it.
+    pub(super) configured: &'a [(ConfigurationId, Read<'a>)],
+    pub(super) active: Option<&'a ConfigurationId>,
 }
 
-/// Type the sketches, then the extrudes and the revolves, of `timeline`.
-pub(super) fn project(
-    model: &Model,
+/// Type the sketches, then the other operations, of `timeline`.
+pub(super) fn project<'a>(
+    tessellations: &[Tessellation],
+    stated: &DesignRead,
     read: &Read<'_>,
     timeline: &mut Timeline,
     entries: &Entries<'_>,
     scope: &Scope<'_>,
-) -> Result<Typed, cadmpeg_core::decode::ResourceLimit> {
-    let supports = supports(&model.features, read, timeline);
+    persistent: Persistent<'a>,
+) -> Result<Typed<'a>, cadmpeg_core::decode::ResourceLimit> {
+    let supports = supports(&stated.nodes, read, timeline);
     let mut sketches = sketch::project(
         &mut timeline.features,
         &sketch::Context {
             ctx: scope.ctx,
-            model,
+            records: &sketch::records::Records::of(stated),
             entries,
             scope: scope.definition,
             supports: &supports,
             outside_profile: scope.outside_profile,
-            surfaces: scope.surfaces,
+            surfaces: &scope.geometry.surfaces,
             linear: scope.linear,
         },
     )?;
-    let stated = sketches
-        .records
+    let designed = sketches
+        .entities
         .iter()
-        .map(|sketch| sketch.id.clone())
+        .map(|entity| &entity.id)
         .collect::<HashSet<_>>();
-    let context = swept::Context {
-        model,
+    let names = Names::new(persistent, read.histories, &timeline.features_by_record)
+        .with_generators(
+            SideGenerators::derive(stated, read.histories, read.lanes)
+                .into_stated(|id| designed.contains(id)),
+        );
+    let order = timeline
+        .features
+        .iter()
+        .enumerate()
+        .map(|(index, feature)| (feature.id.clone(), index))
+        .collect();
+    let no_solid = Topology::default();
+    let active_nodes = scope
+        .active
+        .filter(|active| scope.configured.iter().any(|(id, _)| id == *active))
+        .and_then(|active| stated.configuration_nodes.get(active))
+        .unwrap_or(&stated.nodes);
+    let mut context = swept::Context {
         read,
+        compare_keywords: scope.active.is_some(),
+        sweep_paths: &stated.sweep_paths,
         entries,
-        sketches: &stated,
+        names: &names,
+        features: &timeline.features_by_record,
+        order,
+        named: RefCell::default(),
+        stated_profiles: stated_profiles(active_nodes),
+        sketch_aliases: sketch_aliases(active_nodes, &stated.sketches),
+        spatial: &sketches.spatial,
+        sketch_of: timeline
+            .features
+            .iter()
+            .filter_map(|feature| match &feature.definition.operation {
+                FeatureOperation::Sketch(sketch) => Some((feature.id.clone(), sketch.clone())),
+                _ => None,
+            })
+            .collect(),
         entities: &sketches.entities,
+        stored: &sketches.stored,
+        surfaces: &scope.geometry.surfaces,
+        solid: Evidence::new(scope.geometry, tessellations),
         outside_profile: scope.outside_profile,
+        profiles: RefCell::default(),
     };
-    let mut datum_losses = ops::datum::Losses::default();
-    for feature in &mut timeline.features {
-        let FeatureOperation::Unresolved { family, .. } = feature.definition.operation else {
-            continue;
-        };
-        if let Some(operation) = read
-            .record(feature)
-            .and_then(|record| ops::read(family, feature, record, read, &mut datum_losses))
-        {
-            feature.definition.operation = operation;
+    let untyped = timeline.features.clone();
+    let operations = ops::project(&mut timeline.features, &context);
+    let mut named = context.named.take();
+    let mut configured = Vec::new();
+    let mut configured_kinds = Vec::new();
+    let mut active = Vec::new();
+    let mut lanes = scope.configured.iter();
+    if let Some((id, read)) = lanes.find(|(id, _)| Some(id) == scope.active) {
+        context.read = read;
+        context.compare_keywords = true;
+        context.sweep_paths = stated
+            .configuration_sweep_paths
+            .get(id)
+            .unwrap_or(&stated.sweep_paths);
+        let nodes = stated.configuration_nodes.get(id).unwrap_or(&stated.nodes);
+        context.stated_profiles = stated_profiles(nodes);
+        context.sketch_aliases = sketch_aliases(nodes, &stated.sketches);
+        active.clone_from(&untyped);
+        ops::project(&mut active, &context);
+    }
+    context.solid = Evidence::new(&no_solid, &[]);
+    context.surfaces = &no_solid.surfaces;
+    for (configuration, read) in scope.configured {
+        context.read = read;
+        context.compare_keywords = scope.active == Some(configuration);
+        context.sweep_paths = stated
+            .configuration_sweep_paths
+            .get(configuration)
+            .unwrap_or(&stated.sweep_paths);
+        let nodes = stated
+            .configuration_nodes
+            .get(configuration)
+            .unwrap_or(&stated.nodes);
+        context.stated_profiles = stated_profiles(nodes);
+        context.sketch_aliases = sketch_aliases(nodes, &stated.sketches);
+        let mut features = untyped.clone();
+        let projected = ops::project(&mut features, &context);
+        configured_kinds.extend(projected.bound);
+        let mut unread = read.objects.unread.clone();
+        unread.extend(projected.configuration_conflicts);
+        configured.push(Stated {
+            configuration: configuration.clone(),
+            features,
+            held: read.objects.held.clone(),
+            unread,
+        });
+    }
+    named.extend(context.named.take());
+    named.extend(
+        supports
+            .into_iter()
+            .map(|(sketch, (datum, _))| (datum, sketch)),
+    );
+    for feature in &timeline.features {
+        if let FeatureOperation::Datum(datum) = &feature.definition.operation {
+            let picked = ops::datum::picked(&datum.element);
+            named.extend(picked.map(|picked| (picked.clone(), feature.id.clone())));
         }
     }
-    let extrudes = extrude::project(&mut timeline.features, &context);
-    let revolves = revolve::project(&mut timeline.features, &context);
-    let dressups = dressup::project(&mut timeline.features, &context);
-    pattern::project(&mut timeline.features, &context);
-    let mut bound = HashMap::<ParameterId, Option<Quantity>>::new();
-    for (parameter, quantity) in sketches
+    let mut bound = HashMap::<ParameterId, Option<ValueKind>>::new();
+    let quantities = sketches
         .bound
         .iter()
-        .chain(&extrudes.bound)
-        .chain(&revolves.bound)
-        .chain(&dressups.bound)
-    {
+        .map(|(parameter, quantity)| (parameter, ValueKind::Quantity(*quantity)));
+    let kinds = operations.bound.iter();
+    for (parameter, kind) in quantities.chain(kinds.map(|(id, kind)| (id, kind.clone()))) {
         bound
             .entry(parameter.clone())
             .and_modify(|known| {
-                if *known != Some(*quantity) {
+                if known.as_ref() != Some(&kind) {
                     *known = None;
                 }
             })
-            .or_insert(Some(*quantity));
+            .or_insert(Some(kind));
     }
-    let loss = loss(
-        &sketches.unprojected,
-        &extrudes.unprojected,
-        &revolves.unprojected,
-    );
-    let assumed = assumed(&extrudes.assumed);
-    let chamfer_reference_unread = (!dressups.reference_unread.is_empty()).then(|| {
-        SldprtLossCode::DesignChamferReferenceUnread.note(format!(
-            "{} chamfers retain their dimensions as native options because their reference face and flip are not established: {}",
-            dressups.reference_unread.len(),
-            listed(dressups.reference_unread.iter().map(|id| id.as_str().to_owned()))
-        ))
-    });
-    let draft_sense_unread = (!extrudes.draft_sense_unread.is_empty()).then(|| {
-        SldprtLossCode::DesignExtrudeDraftSenseUnread.note(format!(
-            "{} extrudes retain their draft angle as a native option because its taper sense is not established: {}",
-            extrudes.draft_sense_unread.len(),
-            listed(extrudes.draft_sense_unread.iter().map(|id| id.as_str().to_owned()))
-        ))
-    });
-    let offset_sense_unread = (!extrudes.offset_sense_unread.is_empty()).then(|| {
-        SldprtLossCode::DesignExtrudeOffsetSenseUnread.note(format!(
-            "{} extrudes retain their face offset as a native option because its sense is not established: {}",
-            extrudes.offset_sense_unread.len(),
-            listed(extrudes.offset_sense_unread.iter().map(|id| id.as_str().to_owned()))
-        ))
-    });
-    let through_next_unmapped = (!extrudes.through_next_unmapped.is_empty()).then(|| {
-        SldprtLossCode::DesignExtrudeThroughNextUnmapped.note(format!(
-            "{} extrudes retain their through-next limit as a native kind because it has no equivalent neutral limit: {}",
-            extrudes.through_next_unmapped.len(),
-            listed(extrudes.through_next_unmapped.iter().map(|id| id.as_str().to_owned()))
-        ))
-    });
-    let direction_reference_unread = (!extrudes.direction_reference_unread.is_empty()).then(|| {
-        SldprtLossCode::DesignExtrudeDirectionReferenceUnread.note(format!(
-            "{} extrudes retain their resolved direction with an unread source reference: {}",
-            extrudes.direction_reference_unread.len(),
-            listed(
-                extrudes
-                    .direction_reference_unread
-                    .iter()
-                    .map(|id| id.as_str().to_owned())
-            )
-        ))
-    });
+    for (parameter, kind) in configured_kinds {
+        bound.entry(parameter).or_insert(Some(kind));
+    }
+    let loss = loss(&sketches.unprojected);
     let state_construction = state_construction(&sketches.outside_profile);
     let dimension_circles = dimension_circles(&sketches.dimension_circles);
-    let revolve_axis_lines = axis_lines(
-        SldprtLossCode::DesignRevolveAxisLineInferred,
-        "pick, as their axis, the line of their profile sketch that lies on the axis their \
-         record stores; the decoder does not read which entity the record's axis reference names",
-        &revolves.inferred,
-    );
-    let revolve_axis_derived = axis_lines(
-        SldprtLossCode::DesignRevolveAxisDerived,
-        "state, as their axis, a line of their profile sketch that lies on the axis the decoder \
-         derived from the sketch's records or the solid's surfaces; no record stores the axis",
-        &revolves.derived,
-    );
-    let revolve_boolean_unstated = boolean_unstated(&revolves.boolean_unstated);
-    let revolve_sense_assumed = sense_assumed(&revolves.sense_assumed);
-    let datums = datum_losses.notes();
-    let revolve_profile_differs = profile_differs(
-        SldprtLossCode::DesignRevolveProfileDiffers,
-        "revolves",
-        &revolves.differs,
-    );
-    let revolve_profile_unchecked = profile_unchecked(
-        SldprtLossCode::DesignRevolveProfileUnchecked,
-        "revolves",
-        &revolves.unchecked.iter().collect::<Vec<_>>(),
-    );
-    let profile_differs = profile_differs(
-        SldprtLossCode::DesignExtrudeProfileDiffers,
-        "extrudes",
-        &extrudes.differs,
-    );
-    let (empty, unchecked): (Vec<_>, Vec<_>) = extrudes
-        .unchecked
-        .iter()
-        .partition(|(_, _, why)| *why == Unchecked::NoProfileCurve);
-    let sketch_empty = sketch_empty(&empty);
-    let profile_unchecked = profile_unchecked(
-        SldprtLossCode::DesignExtrudeProfileUnchecked,
-        "extrudes",
-        &unchecked,
-    );
-    let sketch_notes = sketch_notes(&sketches);
+    let mut notes = operations.notes();
+    if scope.configured.is_empty() && !operations.configuration_conflicts.is_empty() {
+        let mut conflicts = operations
+            .configuration_conflicts
+            .iter()
+            .cloned()
+            .collect::<Vec<_>>();
+        conflicts.sort_unstable();
+        notes.push(SldprtLossCode::DesignConfigurationDefinitionUnstated.note(format!(
+            "{} feature records have history attributes that disagree with their lane, whose configuration is not identified: {}",
+            conflicts.len(), listed(conflicts.into_iter())
+        )));
+    }
+    let mut sketch_notes = sketch_notes(&sketches);
+    let mut unlinked = Vec::new();
+    for sketch in &sketches.records {
+        let Some(configuration) = sketches
+            .stored
+            .get(&sketch.id)
+            .and_then(|stored| stored.configuration.as_deref())
+        else {
+            continue;
+        };
+        let native = sketch
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str);
+        if !read.lanes.iter().any(|lane| {
+            Some(lane.id.as_str()) == native && lane.configuration.as_deref() == Some(configuration)
+        }) {
+            unlinked.push(format!("{} in {}", sketch.id, configuration));
+        }
+    }
+    for spatial in &sketches.spatial {
+        let Some(configuration) = spatial.configuration.as_deref() else {
+            continue;
+        };
+        let native = spatial
+            .sketch
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str);
+        if !read.lanes.iter().any(|lane| {
+            Some(lane.id.as_str()) == native && lane.configuration.as_deref() == Some(configuration)
+        }) {
+            unlinked.push(format!("{} in {}", spatial.sketch.id, configuration));
+        }
+    }
+    if !unlinked.is_empty() {
+        sketch_notes.push(
+            SldprtLossCode::DesignConfigurationDefinitionUnstated.note(format!(
+                "{} sketches do not name the lane that states their configuration: {}",
+                unlinked.len(),
+                listed(unlinked.into_iter())
+            )),
+        );
+    }
     let measured = std::mem::take(&mut sketches.measured);
     let references = std::mem::take(&mut sketches.references);
     Ok(Typed {
@@ -262,27 +302,61 @@ pub(super) fn project(
             .filter_map(|(parameter, quantity)| Some((parameter, quantity?)))
             .collect(),
         sketches,
+        names,
         loss,
-        assumed,
-        draft_sense_unread,
-        offset_sense_unread,
-        through_next_unmapped,
-        direction_reference_unread,
-        chamfer_reference_unread,
         state_construction,
         dimension_circles,
-        profile_differs,
-        sketch_empty,
-        profile_unchecked,
-        revolve_axis_lines,
-        revolve_axis_derived,
-        revolve_boolean_unstated,
-        revolve_profile_differs,
-        revolve_profile_unchecked,
-        revolve_sense_assumed,
         sketch_notes,
-        datums,
+        operations: notes,
+        configured,
+        active,
+        named,
+        inferred: operations.inferred,
     })
+}
+
+/// The uniquely identified sketch that each alias repeats.
+fn sketch_aliases(
+    nodes: &[crate::design_read::nodes::Node],
+    sketches: &[crate::design_read::sketches::Sketch],
+) -> HashMap<FeatureId, FeatureId> {
+    use crate::design_read::nodes::Role;
+    nodes
+        .iter()
+        .filter_map(|node| {
+            if let Some(owner) = &node.repeats {
+                return Some((node.id.clone(), owner.clone()));
+            }
+            let Role::Dissected(owner) = &node.role else {
+                return None;
+            };
+            let sketch = nodes
+                .iter()
+                .find(|candidate| &candidate.id == owner)?
+                .sketch()?;
+            sketches
+                .iter()
+                .find(|candidate| &candidate.id == sketch && candidate.profiles.len() == 1)?;
+            Some((node.id.clone(), owner.clone()))
+        })
+        .collect()
+}
+
+/// The profiles bound to swept features by a decode's node pass.
+fn stated_profiles(
+    nodes: &[crate::design_read::nodes::Node],
+) -> HashMap<String, crate::design_read::nodes::Profile> {
+    nodes
+        .iter()
+        .filter_map(|node| match &node.role {
+            crate::design_read::nodes::Role::Sweep { profile, .. }
+            | crate::design_read::nodes::Role::Extrude(profile)
+            | crate::design_read::nodes::Role::Revolve(profile) => {
+                Some((node.native_ref.clone(), profile.clone()))
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 /// One note for each kind of sketch fact the design restates with a loss:
@@ -290,31 +364,38 @@ pub(super) fn project(
 /// no parameter of the design, unplaced and ambiguous points of curves, and
 /// coincidences of one point.
 fn sketch_notes(sketches: &Sketches) -> Vec<LossNote> {
-    let spatial = |field: fn(&spatial_sketch::Restated) -> &Vec<String>| {
-        sketches
-            .spatial
-            .iter()
-            .flat_map(field)
-            .cloned()
-            .collect::<Vec<_>>()
-    };
     let native_entities = sketches
         .native_entities
         .iter()
         .map(|entity| entity.as_str().to_owned())
-        .chain(spatial(|restated| &restated.native_entities))
+        .chain(sketches.spatial.iter().flat_map(|restated| {
+            restated
+                .native_entities
+                .iter()
+                .map(|entity| entity.as_str().to_owned())
+        }))
         .collect::<Vec<_>>();
     let unbound = sketches
         .unbound
         .iter()
         .map(|constraint| constraint.as_str().to_owned())
-        .chain(spatial(|restated| &restated.unbound))
+        .chain(sketches.spatial.iter().flat_map(|restated| {
+            restated
+                .unbound
+                .iter()
+                .map(|constraint| constraint.as_str().to_owned())
+        }))
         .collect::<Vec<_>>();
     let native_relations = sketches
         .native_relations
         .iter()
         .map(|constraint| constraint.as_str().to_owned())
-        .chain(spatial(|restated| &restated.native_relations))
+        .chain(sketches.spatial.iter().flat_map(|restated| {
+            restated
+                .native_relations
+                .iter()
+                .map(|constraint| constraint.as_str().to_owned())
+        }))
         .collect::<Vec<_>>();
     let single_point = sketches
         .single_point
@@ -438,7 +519,7 @@ fn dimension_circles(circles: &[DimensionCircle]) -> Option<LossNote> {
 /// One note naming each typed feature of kind `kind` whose
 /// `Sketch` pick's closed regions differ from the profile loops the decoder
 /// resolved from the stored records, with how they differ (§6 "Sources").
-fn profile_differs(
+pub(super) fn profile_differs(
     code: SldprtLossCode,
     kind: &str,
     features: &[(FeatureId, Option<String>, Vec<Difference>)],
@@ -466,7 +547,9 @@ fn profile_differs(
 /// One note naming each typed extrude whose `Sketch` pick takes no region,
 /// because its sketch holds no curve other than points and construction
 /// curves.
-fn sketch_empty(extrudes: &[&(FeatureId, Option<String>, Unchecked)]) -> Option<LossNote> {
+pub(super) fn sketch_empty(
+    extrudes: &[&(FeatureId, Option<String>, Unchecked)],
+) -> Option<LossNote> {
     if extrudes.is_empty() {
         return None;
     }
@@ -485,7 +568,7 @@ fn sketch_empty(extrudes: &[&(FeatureId, Option<String>, Unchecked)]) -> Option<
 /// One note naming each typed feature of kind `kind` whose
 /// `Sketch` pick's closed regions the check did not compare with the stored
 /// profile, with why.
-fn profile_unchecked(
+pub(super) fn profile_unchecked(
     code: SldprtLossCode,
     kind: &str,
     features: &[&(FeatureId, Option<String>, Unchecked)],
@@ -505,67 +588,6 @@ fn profile_unchecked(
     )))
 }
 
-/// One note of `code` naming each typed revolve whose axis picks a line of
-/// its profile sketch, with that line and, where several lines lie on the
-/// axis, how many. `what` says what the revolves state.
-fn axis_lines(code: SldprtLossCode, what: &str, revolves: &[AxisPick]) -> Option<LossNote> {
-    if revolves.is_empty() {
-        return None;
-    }
-    Some(code.note(format!(
-        "{} revolves {what}: {}",
-        revolves.len(),
-        listed(revolves.iter().map(|(feature, name, line, among)| {
-            let among = if *among > 1 {
-                format!(", one of {among} lines on the axis")
-            } else {
-                String::new()
-            };
-            format!(
-                "{} ({}{among})",
-                named(feature, name.as_deref()),
-                line.as_str()
-            )
-        })),
-    )))
-}
-
-/// One note naming each typed revolve whose boolean the design leaves
-/// unstated, with why.
-fn boolean_unstated(revolves: &[(FeatureId, Option<String>, &'static str)]) -> Option<LossNote> {
-    if revolves.is_empty() {
-        return None;
-    }
-    Some(SldprtLossCode::DesignRevolveBooleanUnstated.note(format!(
-        "{} revolves state no boolean: {}",
-        revolves.len(),
-        listed(
-            revolves
-                .iter()
-                .map(|(feature, name, why)| format!("{} ({why})", named(feature, name.as_deref())))
-        ),
-    )))
-}
-
-/// One note naming each revolve whose solid depends on the turn sense, whose
-/// decoded axis turns about the axis direction its record stores, reversed
-/// where its reverse byte is `1` (open item EV-25).
-fn sense_assumed(revolves: &[(FeatureId, Option<String>)]) -> Option<LossNote> {
-    if revolves.is_empty() {
-        return None;
-    }
-    Some(SldprtLossCode::DesignRevolveSenseAssumed.note(format!(
-        "{} partial or two-sided revolves turn about the axis direction their record \
-         stores, the other way where the record's reverse byte is 1 (EV-25): {}",
-        revolves.len(),
-        listed(
-            revolves
-                .iter()
-                .map(|(feature, name)| named(feature, name.as_deref()))
-        ),
-    )))
-}
-
 /// A feature's id, and its name where it has one.
 pub(super) fn named(feature: &FeatureId, name: Option<&str>) -> String {
     match name {
@@ -574,29 +596,10 @@ pub(super) fn named(feature: &FeatureId, name: Option<&str>) -> String {
     }
 }
 
-/// One note naming each typed extrude whose blind depth is bound to its
-/// record's only dimension, named neither `Depth` nor `D1` (sldprt.md §6:
-/// the sole dimension is the depth whatever its name).
-fn assumed(extrudes: &[(FeatureId, ParameterId)]) -> Option<LossNote> {
-    if extrudes.is_empty() {
-        return None;
-    }
-    Some(SldprtLossCode::DesignExtrudeDepthAssumed.note(format!(
-        "{} extrudes bind their blind depth to their record's only dimension, which is named \
-         neither Depth nor D1: {}",
-        extrudes.len(),
-        listed(extrudes.iter().map(|(feature, parameter)| format!(
-            "{} ({})",
-            feature.as_str(),
-            parameter.as_str()
-        ))),
-    )))
-}
-
 /// The datum feature of the built-in plane each sketch feature's profile
 /// names, and that plane's principal entity.
 fn supports(
-    features: &[cadmpeg_ir::features::Feature],
+    nodes: &[Node],
     read: &Read<'_>,
     timeline: &Timeline,
 ) -> HashMap<FeatureId, (FeatureId, PrincipalEntity)> {
@@ -605,7 +608,7 @@ fn supports(
         .iter()
         .filter_map(|feature| Some((&feature.id, principal_plane(feature)?)))
         .collect::<HashMap<_, _>>();
-    crate::resolved_features::sketch_supports::sketch_supports(features, read.histories, read.lanes)
+    crate::resolved_features::sketch_supports::sketch_supports(nodes, read.histories, read.lanes)
         .into_iter()
         .filter_map(|(sketch, plane)| {
             let sketch = timeline.features_by_record.get(sketch)?;
@@ -645,30 +648,23 @@ fn principal_plane(feature: &Feature) -> Option<PrincipalEntity> {
     }
 }
 
-/// One note naming the sketch, extrude and revolve features the decoder
-/// typed in its own records that the design states `Unresolved`, under each
-/// reason, so that every reason is named however many features the note
-/// lists.
-fn loss(
-    sketches: &[(FeatureId, &'static str)],
-    extrudes: &[(FeatureId, &'static str)],
-    revolves: &[(FeatureId, &'static str)],
-) -> Option<LossNote> {
-    if sketches.is_empty() && extrudes.is_empty() && revolves.is_empty() {
+/// One note naming the sketch features the decoder typed in its own records
+/// that the design states `Unresolved`, under each reason, so that every
+/// reason is named however many features the note lists.
+fn loss(sketches: &[(FeatureId, &'static str)]) -> Option<LossNote> {
+    if sketches.is_empty() {
         return None;
     }
     let mut reasons = Vec::<(&str, Vec<&FeatureId>)>::new();
-    for (feature, reason) in sketches.iter().chain(extrudes).chain(revolves) {
+    for (feature, reason) in sketches {
         match reasons.iter_mut().find(|(known, _)| known == reason) {
             Some((_, features)) => features.push(feature),
             None => reasons.push((reason, vec![feature])),
         }
     }
     Some(SldprtLossCode::DesignFeatureUnresolved.note(format!(
-        "{} sketch, {} extrude and {} revolve features state their family without operands: {}",
+        "{} sketch features state their family without operands: {}",
         sketches.len(),
-        extrudes.len(),
-        revolves.len(),
         reasons
             .iter()
             .map(|(reason, features)| format!(
@@ -684,41 +680,28 @@ fn loss(
 #[cfg(test)]
 mod tests {
     use cadmpeg_core::serde_erase::json;
-    use cadmpeg_ir::features::FeatureId;
+    use cadmpeg_ir::design::ids::FeatureId;
 
     #[test]
     fn the_unresolved_note_names_every_reason_however_many_features_it_lists() {
         let id = |index: usize| -> FeatureId {
             json::from_value(cadmpeg_core::json!(format!("sldprt:model:feature#{index}"))).unwrap()
         };
-        let extrudes = (0..12)
-            .map(|index| {
-                (
-                    id(index),
-                    "the extrude's limit is neither blind nor through all",
-                )
-            })
+        let mut sketches = (0..12)
+            .map(|index| (id(index), "the sketch is not placed"))
             .collect::<Vec<_>>();
-        let revolves = [
-            (
-                id(20),
-                "the revolve is two-sided, and its sense is not read",
-            ),
-            (id(21), "the revolve's sketch is not stated"),
-        ];
-        let message = super::loss(&[], &extrudes, &revolves).unwrap().message;
+        sketches.push((id(20), "the sketch holds no entity"));
+        sketches.push((id(21), "the sketch is not read"));
+        let message = super::loss(&sketches).unwrap().message;
         assert!(
-            message.starts_with("0 sketch, 12 extrude and 2 revolve features")
-                && message.contains("neither blind nor through all (12: ")
+            message.starts_with("14 sketch features")
+                && message.contains("the sketch is not placed (12: ")
                 && message.contains("and 4 more")
                 && message.contains(&format!(
-                    "the revolve is two-sided, and its sense is not read (1: {})",
+                    "the sketch holds no entity (1: {})",
                     id(20).as_str()
                 ))
-                && message.contains(&format!(
-                    "the revolve's sketch is not stated (1: {})",
-                    id(21).as_str()
-                )),
+                && message.contains(&format!("the sketch is not read (1: {})", id(21).as_str())),
             "{message}"
         );
     }

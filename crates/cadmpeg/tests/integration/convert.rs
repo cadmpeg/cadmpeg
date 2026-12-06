@@ -421,8 +421,8 @@ fn step_conversion_leaves_collapsed_curveless_edges_out_without_a_loss() {
 }
 
 /// The decode report line names the depth the codec delivered. A codec with
-/// no geometry-depth cut delivers `full` for STEP's geometry request, with or
-/// without `--full-decode`, which excludes `--container-only`.
+/// no geometry-depth cut delivers `design` for STEP's geometry request, with
+/// or without `--full-decode`, which excludes `--container-only`.
 #[cfg(all(feature = "creo", feature = "step"))]
 #[test]
 fn convert_reports_the_delivered_depth() {
@@ -437,7 +437,7 @@ fn convert_reports_the_delivered_depth() {
             .assert()
             .success()
             .stderr(predicate::str::contains(
-                "depth=full, geometry_transferred=false",
+                "depth=design, geometry_transferred=false",
             ));
     }
     Command::cargo_bin("cadmpeg")
@@ -509,7 +509,7 @@ fn reject_lossy_judges_the_design_history_a_geometry_decode_skips() {
         .stderr(predicate::str::contains("the write's strictness refuses"));
     let report: serde_json::Value = json::from_slice(&fs::read(&report).unwrap()).unwrap();
     assert_eq!(report["refusal"]["code"], "strict_export_rejected");
-    assert_eq!(report["decode_report"]["transfer"]["kind"], "full");
+    assert_eq!(report["decode_report"]["transfer"]["kind"], "design");
     assert!(
         report["export"]["losses"]
             .as_array()
@@ -529,7 +529,7 @@ fn assert_geometry_depth_step_writes_the_full_decode_bytes(name: &str, bytes: &[
     let input = dir.path().join(name);
     fs::write(&input, bytes).unwrap();
     let mut written = Vec::new();
-    for (extra, depth) in [(None, "geometry"), (Some("--full-decode"), "full")] {
+    for (extra, depth) in [(None, "geometry"), (Some("--full-decode"), "design")] {
         let output = dir.path().join(format!("{depth}.step"));
         let mut args = vec![
             "convert",
@@ -651,10 +651,8 @@ fn source_less_ir_exports_to_decodable_rhino() {
     let mut ir = cadmpeg_ir::CadIr::empty();
     ir.geometry.points.push(cadmpeg_ir::topology::Point::new(
         cadmpeg_ir::ids::PointId::mint("cadir:model:point#cli").expect("identity grammar"),
-        cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
-            1.0, 2.0, 3.0,
-        ))
-        .expect("a finite position is a point"),
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0))
+            .expect("a finite position is a point"),
         None,
     ));
     let input = fixture(dir.path(), "point.cadir.json", &ir);
@@ -695,10 +693,8 @@ fn rhino_output_version_is_selected_explicitly() {
     let mut ir = cadmpeg_ir::CadIr::empty();
     ir.geometry.points.push(cadmpeg_ir::topology::Point::new(
         cadmpeg_ir::ids::PointId::mint("cadir:model:point#version").expect("identity grammar"),
-        cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
-            1.0, 2.0, 3.0,
-        ))
-        .expect("a finite position is a point"),
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0))
+            .expect("a finite position is a point"),
         None,
     ));
     let input = fixture(dir.path(), "point.cadir.json", &ir);
@@ -982,6 +978,37 @@ fn input_named_tmp_survives_convert_and_temp_names_do_not_collide() {
             .count(),
         1
     );
+}
+
+/// A dump to standard output stages nothing in the temporary directory, so
+/// a reader that closes the pipe early, which ends the process on SIGPIPE,
+/// leaves no file behind.
+#[cfg(unix)]
+#[test]
+fn a_dump_to_a_closed_pipe_leaves_no_temporary_file() {
+    use std::process::{Command as ProcessCommand, Stdio};
+
+    let dir = tempdir().unwrap();
+    let temporary = tempdir().unwrap();
+    let cube = fixture(
+        dir.path(),
+        "cube.json",
+        &unit_cube().expect("unit cube fixture is admitted"),
+    );
+    let mut child = ProcessCommand::new(assert_cmd::cargo::cargo_bin("cadmpeg"))
+        .args(["dump", cube.to_str().unwrap()])
+        .env("TMPDIR", temporary.path())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    child.wait().unwrap();
+    let left: Vec<_> = std::fs::read_dir(temporary.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert!(left.is_empty(), "left in the temporary directory: {left:?}");
 }
 
 #[cfg(feature = "creo")]
@@ -1270,10 +1297,8 @@ fn convert_refuses_binary_output_to_stdout() {
         .points
         .push(cadmpeg_ir::topology::Point::new(
             cadmpeg_ir::ids::PointId::mint("cadir:model:point#guard").expect("identity grammar"),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
-                1.0, 2.0, 3.0,
-            ))
-            .expect("a finite position is a point"),
+            cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0))
+                .expect("a finite position is a point"),
             None,
         ));
     let point = fixture(dir.path(), "point.cadir.json", &point_ir);
@@ -1363,10 +1388,8 @@ fn a_same_format_convert_replays_a_non_default_iges_version() {
     let mut ir = cadmpeg_ir::CadIr::empty();
     ir.geometry.points.push(cadmpeg_ir::topology::Point::new(
         cadmpeg_ir::ids::PointId::mint("cadir:model:point#iges").expect("identity grammar"),
-        cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
-            1.0, 2.0, 3.0,
-        ))
-        .expect("a finite position is a point"),
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0))
+            .expect("a finite position is a point"),
         None,
     ));
     let input = fixture(dir.path(), "point.cadir.json", &ir);
@@ -1484,7 +1507,7 @@ fn unread_sidecar_fidelity_keeps_the_decode_report_on_rewrite() {
     let bytes = std::fs::read(&document).unwrap();
     let report = cadmpeg_ir::report::decode::DecodeReport::of_cadir_read(
         Vec::new(),
-        cadmpeg_core::decode::DecodeDepth::Full,
+        cadmpeg_core::decode::DecodeDepth::Design,
     );
     let sidecar = cadmpeg_ir::DecodeSidecar::bind_sha256(
         cadmpeg_ir::hash::digest::Sha256Digest::digest(&bytes),
@@ -1578,7 +1601,7 @@ fn source_replay_does_not_report_cadir_read_stubs_as_carried() {
     let ctx = cadmpeg_core::decode::DecodeContext::new(
         &arena,
         &policy,
-        cadmpeg_core::decode::DecodeDepth::Full,
+        cadmpeg_core::decode::DecodeDepth::Design,
     );
     let digest = cadmpeg_ir::hash::content_digest(&ctx, &ir).unwrap();
     let sidecar = cadmpeg_ir::decode_sidecar_path(&document).unwrap();
@@ -1652,10 +1675,8 @@ fn a_same_format_synthesis_prints_why_the_patch_was_declined_once() {
     let mut ir = cadmpeg_ir::CadIr::empty();
     ir.geometry.points.push(cadmpeg_ir::topology::Point::new(
         cadmpeg_ir::ids::PointId::mint("cadir:model:point#declined").expect("identity grammar"),
-        cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
-            1.0, 2.0, 3.0,
-        ))
-        .expect("a finite position is a point"),
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0))
+            .expect("a finite position is a point"),
         None,
     ));
     let input = fixture(dir.path(), "point.cadir.json", &ir);
@@ -1716,10 +1737,8 @@ fn a_to_that_names_only_the_format_still_inherits() {
     let mut ir = cadmpeg_ir::CadIr::empty();
     ir.geometry.points.push(cadmpeg_ir::topology::Point::new(
         cadmpeg_ir::ids::PointId::mint("cadir:model:point#bare").expect("identity grammar"),
-        cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
-            1.0, 2.0, 3.0,
-        ))
-        .expect("a finite position is a point"),
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0))
+            .expect("a finite position is a point"),
         None,
     ));
     let input = fixture(dir.path(), "point.cadir.json", &ir);

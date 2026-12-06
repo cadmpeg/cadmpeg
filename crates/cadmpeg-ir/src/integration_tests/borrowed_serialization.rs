@@ -55,29 +55,9 @@ wire_case!(
     json!({"curve":"test:model:curve#c","param_range":[0.0,1.0]})
 );
 wire_case!(
-    borrowed_feature_members_wire,
-    crate::features::evaluation::FeatureResultTopology,
-    json!({"id":"test:model:feature-result-topology#r","output_of":"test:model:feature#f","members":[{"kind":"body","id":"local-body"},{"kind":"face","id":"local-face"},{"kind":"edge","id":"local-edge"},{"kind":"vertex","id":"local-vertex"}]})
-);
-wire_case!(
-    borrowed_equation_curve_wire,
-    crate::features::geometry::FeatureEquationCurve,
-    json!({"parameter":" t ","x_expression":"t*t","y_expression":"0","z_expression":"-t","start":-2.0,"end":3.0})
-);
-wire_case!(
-    borrowed_sketch_binding_wire,
-    crate::features::SketchFeatureBinding,
-    json!({"kind":"planar","sketch":"test:model:sketch#s"})
-);
-wire_case!(
-    borrowed_coil_placement_wire,
-    crate::features::sweeps::CoilPlacement,
-    json!({"kind":"native","native_ref":"native-scope"})
-);
-wire_case!(
     borrowed_tspline_construction_wire,
     crate::geometry::tsplines::TSplineSurfaceConstruction,
-    json!({"parameter_ranges":[[0.0,1.0],[0.0,1.0]],"type_code":7,"subtransform":{"kind":"inline","program":"v 1 2","values":"e 3"},"trailing_value":4,"discontinuities":[[0.2],[0.3],[],[],[],[]],"discontinuity_flag":false,"cache":{"kind":"legacy"}})
+    json!({"parameter_ranges":[[0.0,1.0],[0.0,1.0]],"type_code":7,"subtransform":{"kind":"inline","program":"v 1 2","values":"e 3"},"trailing_value":4,"discontinuities":[[0.2],[0.3],[],[],[],[]],"discontinuity_flag":false})
 );
 wire_case!(
     borrowed_compound_curve_wire,
@@ -85,19 +65,9 @@ wire_case!(
     json!({"parameters":[0.5],"components":[{"parameter":1.0,"component":"test:model:curve#c"}]})
 );
 wire_case!(
-    borrowed_composite_pattern_wire,
-    crate::features::patterns::CompositePattern,
-    json!([{"pattern":{"kind":"unresolved"}}])
-);
-wire_case!(
-    borrowed_datum_references_wire,
-    crate::pmi::DatumReferences,
-    json!([{"datum":"test:model:pmi#d","precedence":1,"modifiers":["native-modifier"]}])
-);
-wire_case!(
     borrowed_dimension_wire,
     crate::pmi::PmiDimension,
-    json!({"dimension":{"kind":"other","value":"native-dimension"},"modifiers":[]})
+    json!({"dimension":{"kind":"native","codec":"test","value":{"kind":"text","value":"native-dimension"}},"modifiers":[]})
 );
 wire_case!(
     borrowed_storage_wire,
@@ -105,24 +75,19 @@ wire_case!(
     json!({"kind":"external","path":"parts/widget.FCStd","object":"Body"})
 );
 wire_case!(
-    borrowed_reference_target_wire,
-    crate::references::ReferenceTarget,
-    json!({"kind":"external","value":{"document":"external-document","object":"source-object"}})
-);
-wire_case!(
     borrowed_spreadsheet_cell_wire,
-    crate::spreadsheets::SpreadsheetCell,
+    crate::design::spreadsheet::SpreadsheetCell,
     json!({"address":"B12","parameter":"test:model:parameter#p"})
 );
 wire_case!(
     borrowed_spreadsheet_range_wire,
-    crate::spreadsheets::SpreadsheetRange,
+    crate::design::spreadsheet::SpreadsheetRange,
     json!({"start":"B12","end":"C14"})
 );
 wire_case!(
     borrowed_spreadsheet_wire,
-    crate::spreadsheets::Spreadsheet,
-    json!({"id":"test:model:spreadsheet#s","feature":"test:model:feature#f","cells":[{"address":"B12","parameter":"test:model:parameter#p"}],"column_widths":[{"name":"AA","pixels":5}],"row_heights":[{"name":"4294967295","pixels":7}],"merged_ranges":[{"start":"B12","end":"C14"}],"native_ref":"source-sheet"})
+    crate::design::spreadsheet::Spreadsheet,
+    json!({"id":"test:model:spreadsheet#s","cells":[{"address":"B12","parameter":"test:model:parameter#p"}],"column_widths":[{"name":"AA","pixels":5}],"row_heights":[{"name":"4294967295","pixels":7}],"merged_ranges":[{"start":"B12","end":"C14"}],"native_ref":"test:native:sheet#source"})
 );
 wire_case!(
     borrowed_symmetry_wire,

@@ -14,7 +14,7 @@ use cadmpeg_registry::{
     ForcedInput, InputCatalog, ResolveSourceError, ResolvedSource, Selection, DETECTION_PREFIX_LEN,
 };
 
-use crate::application::artifact_store::{self, SidecarLoad};
+use crate::application::artifact_store::{self, PayloadSpool, SidecarLoad};
 use crate::application::document::{LoadOrigin, LoadedDocument};
 use crate::application::refusal::{ApplicationError, ConversionRefusal};
 
@@ -47,7 +47,19 @@ pub(crate) fn load_artifact(
     options: &DecodeOptions,
     forced: Option<ForcedInput>,
 ) -> Result<LoadedDocument, ApplicationError> {
-    let document = load(catalog, path, options, forced)?;
+    load_artifact_spooled(catalog, path, options, forced, None)
+}
+
+/// [`load_artifact`], with a native decode that leaves the canonical JSON of
+/// the document in `spool` ([`LoadedDocument::rendering`]).
+pub(crate) fn load_artifact_spooled(
+    catalog: &InputCatalog,
+    path: &Path,
+    options: &DecodeOptions,
+    forced: Option<ForcedInput>,
+    spool: Option<&PayloadSpool>,
+) -> Result<LoadedDocument, ApplicationError> {
+    let document = load(catalog, path, options, forced, spool)?;
     print_load_notice(path, &document);
     Ok(document)
 }
@@ -79,10 +91,17 @@ fn print_load_notice(path: &Path, document: &LoadedDocument) {
     }
 }
 
-/// The note for a document whose scope is below full: the arenas of an
-/// excluded class state nothing about the source.
+/// The note for a document that excludes `model` or `design`. The arenas of
+/// an excluded class state nothing about the source. `process` left false
+/// beside a held `design` is the ordinary design-depth result (§2.1), not a
+/// shortfall of the request.
 fn scope_note(scope: ContentScope) -> Option<String> {
-    let excluded = scope.missing_from(ContentScope::full());
+    let required = if scope.design {
+        ContentScope::design()
+    } else {
+        ContentScope::full()
+    };
+    let excluded = scope.missing_from(required);
     (!excluded.is_empty()).then(|| {
         format!(
             "the document's scope excludes {excluded}; the arenas of an excluded class state \
@@ -96,11 +115,16 @@ fn load(
     path: &Path,
     options: &DecodeOptions,
     forced: Option<ForcedInput>,
+    spool: Option<&PayloadSpool>,
 ) -> Result<LoadedDocument, ApplicationError> {
     let companions = companions::Directory::beside(path);
     let arena = DecodeArena::new();
     let ctx =
         DecodeContext::new(&arena, &options.policy, options.depth).with_companions(&companions);
+    let ctx = match spool {
+        Some(spool) => ctx.with_spool(spool),
+        None => ctx,
+    };
     let mut file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
     let mut prefix =
         cadmpeg_container::compound::read_detection_prefix(&ctx, &mut file, DETECTION_PREFIX_LEN)?;
@@ -230,10 +254,11 @@ mod tests {
         assert_eq!(
             super::scope_note(ContentScope::geometry()).as_deref(),
             Some(
-                "the document's scope excludes design; the arenas of an excluded class \
+                "the document's scope excludes design, process; the arenas of an excluded class \
                  state nothing about the source"
             )
         );
+        assert_eq!(super::scope_note(ContentScope::design()), None);
         assert_eq!(super::scope_note(ContentScope::full()), None);
     }
 
@@ -264,7 +289,7 @@ mod tests {
         std::fs::write(&path, &text).unwrap();
         let report: DecodeReport = json::from_value(cadmpeg_core::json!({
             "identity": {"kind": "unclassified", "format": "test"},
-            "transfer": {"kind": "full", "geometry_transferred": false},
+            "transfer": {"kind": "design", "geometry_transferred": false},
             "coverage": {},
             "losses": [],
             "notes": [],
@@ -316,7 +341,7 @@ mod tests {
         let text = CadIr::empty().to_canonical_json().unwrap();
         std::fs::write(&path, &text).unwrap();
         let report =
-            DecodeReport::of_cadir_read(Vec::new(), cadmpeg_core::decode::DecodeDepth::Full);
+            DecodeReport::of_cadir_read(Vec::new(), cadmpeg_core::decode::DecodeDepth::Design);
         let fidelity =
             SourceFidelity::new(cadmpeg_ir::hash::digest::Sha256Digest::digest(b"source"));
         let sidecar = DecodeSidecar::bind_sha256(
@@ -388,7 +413,7 @@ mod tests {
         std::fs::write(&path, &text).unwrap();
         let report: DecodeReport = json::from_value(cadmpeg_core::json!({
             "identity": {"kind": "unclassified", "format": "test"},
-            "transfer": {"kind": "full", "geometry_transferred": false},
+            "transfer": {"kind": "design", "geometry_transferred": false},
             "coverage": {},
             "losses": [],
             "notes": [],

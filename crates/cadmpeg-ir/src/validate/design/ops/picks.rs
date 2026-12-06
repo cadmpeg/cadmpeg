@@ -97,7 +97,9 @@ pub(in crate::validate) fn class(pick: &Picked) -> Class {
         PickTarget::FeatureResult(_) => Class::FeatureResult,
         PickTarget::ContainerResult(_) => Class::ContainerResult,
         PickTarget::Component => Class::Component,
-        PickTarget::Native { .. } | PickTarget::TemplateInput { .. } => Class::Unknown,
+        PickTarget::Native { .. }
+        | PickTarget::TemplateInput { .. }
+        | PickTarget::Publication(_) => Class::Unknown,
     }
 }
 
