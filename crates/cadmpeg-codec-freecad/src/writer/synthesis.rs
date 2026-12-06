@@ -6,10 +6,9 @@ use std::fmt::Write;
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
-    target::ResolvedWrite, ArenaCoverage, ArenaDisposition, ArenaDispositions, Consumption,
-    EncodeInput, ExportBody, NativeDispositions, WritePath,
+    target::ResolvedWrite, ArenaCoverage, ArenaDisposition, ArenaDispositions, EncodeInput,
+    ExportBody, NativeDispositions,
 };
-use cadmpeg_ir::report::export::{CensusBasis, EntityCensus};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 
@@ -285,17 +284,6 @@ pub(super) fn plan(
         procedural_surfaces: ArenaDisposition::Omitted,
         procedural_curves: ArenaDisposition::Omitted,
         assets: ArenaDisposition::Omitted,
-        features: ArenaDisposition::Omitted,
-        feature_input_topologies: ArenaDisposition::Omitted,
-        feature_result_topologies: ArenaDisposition::Omitted,
-        configurations: ArenaDisposition::Omitted,
-        parameters: ArenaDisposition::Omitted,
-        sketches: ArenaDisposition::Omitted,
-        sketch_entities: ArenaDisposition::Omitted,
-        sketch_constraints: ArenaDisposition::Omitted,
-        spatial_sketches: ArenaDisposition::Omitted,
-        spatial_sketch_entities: ArenaDisposition::Omitted,
-        spatial_sketch_constraints: ArenaDisposition::Omitted,
         product_definitions: ArenaDisposition::Omitted,
         occurrences: ArenaDisposition::Omitted,
         drawings: ArenaDisposition::Omitted,
@@ -370,23 +358,13 @@ pub(super) fn plan(
     }
     coverage.product_definitions = ArenaDisposition::Reported;
     coverage.occurrences = ArenaDisposition::Reported;
-    Ok(ExportBody {
-        bytes: builder.archive_bytes()?,
-        synthesis_cause: None,
-        census: EntityCensus {
-            basis: CensusBasis::IrArenas,
-            counts: ir.census(),
-        },
-        losses,
-        write_path: WritePath::Synthesized {
-            consumption: Consumption::NotConsumed,
-        },
-        coverage: ArenaCoverage::Declared(coverage),
-        native: NativeDispositions::dropped(
-            "which topology-only FCStd construction does not write",
-        ),
-        notes: vec!["schema-4 FCStd document constructed from neutral topology".to_owned()],
-        written_row: None,
-        annotations: None,
-    })
+    let mut body = ExportBody::synthesized(
+        builder.archive_bytes()?,
+        ir,
+        ArenaCoverage::Declared(coverage),
+        NativeDispositions::dropped("which topology-only FCStd construction does not write"),
+    );
+    body.losses = losses;
+    body.notes = vec!["schema-4 FCStd document constructed from neutral topology".to_owned()];
+    Ok(body)
 }
