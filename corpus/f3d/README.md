@@ -331,3 +331,27 @@ timeline.
 - `join_absorbs_new_body_mirror.f3d`: `join_absorbs_new_body.f3d` and a feature
   Mirror of Extrude2 and Extrude3 across the plane x = 25 mm. 1 body,
   4322 mm³, 24 faces. Mirror1.bodies is the plate.
+
+# Fusion API fixtures: one-sided Extrude distance sign
+
+These files are CC0. Each was written through the Fusion API in Autodesk Fusion
+2706.1.17 from a new design, for the sign of a one-sided Extrude distance.
+Extrude1 makes a 20 x 20 x 10 mm box from z 0 to z 10. Sketch2 holds a circle
+of radius 3 mm at (10, 10); its normal is +Z. Extrude2 cuts that circle with a
+one-sided distance and the box as its participant body. The API folds
+`NegativeExtentDirection` into the distance expression as `-( expr )`. The API
+read the box at the end of the timeline. A cut that removes material leaves
+3830.354 mm³; a cut that misses the box has the warning "No target body" and
+leaves 4000 mm³.
+
+| File | Sketch2 plane | Expression | Value | Removed |
+|---|---|---|---|---|
+| `extrude_sign_top_neg.f3d` | top face, z 10 | `-6 mm` | -6 mm | z 4 to z 10 |
+| `extrude_sign_top_neg_reversed.f3d` | top face, z 10 | `-( -6 mm )` | +6 mm | nothing |
+| `extrude_sign_top_pos.f3d` | top face, z 10 | `6 mm` | +6 mm | nothing |
+| `extrude_sign_top_pos_reversed.f3d` | top face, z 10 | `-( 6 mm )` | -6 mm | z 4 to z 10 |
+| `extrude_sign_bottom_neg.f3d` | root XY, z 0 | `-6 mm` | -6 mm | nothing |
+| `extrude_sign_bottom_neg_reversed.f3d` | root XY, z 0 | `-( -6 mm )` | +6 mm | z 0 to z 6 |
+| `extrude_sign_bottom_pos.f3d` | root XY, z 0 | `6 mm` | +6 mm | z 0 to z 6 |
+| `extrude_sign_bottom_pos_reversed.f3d` | root XY, z 0 | `-( 6 mm )` | -6 mm | nothing |
+| `extrude_sign_user_parameter.f3d` | top face, z 10 | `neg`, user parameter `neg = -6 mm` | -6 mm | z 4 to z 10 |
