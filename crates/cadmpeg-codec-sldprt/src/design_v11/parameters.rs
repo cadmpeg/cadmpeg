@@ -637,7 +637,7 @@ pub(super) fn typed_cache(
 /// The number of a dimension display that states no unit (see
 /// [`display_body`]): the number Keywords shows in the document's unit
 /// (`docs/formats/sldprt.md`).
-pub(super) fn bare_display_number(text: &str) -> Option<f64> {
+pub(crate) fn bare_display_number(text: &str) -> Option<f64> {
     display_body(text)
         .parse::<f64>()
         .ok()

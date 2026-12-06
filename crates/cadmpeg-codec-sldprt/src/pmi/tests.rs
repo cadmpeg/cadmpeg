@@ -261,6 +261,32 @@ fn a_bare_inch_display_takes_the_length_of_its_record() {
 }
 
 #[test]
+fn a_bare_display_already_typed_as_a_length_takes_the_length_of_its_record() {
+    // A sheet-metal thickness that Keywords shows as 0.08 in a part in
+    // inches is typed as 0.08 mm before the record is read; the record
+    // still supplies the 2 mm it states, and the display is refined.
+    let typed = ParameterValue::Length(Length::new(0.08).unwrap());
+    let (parameter, refined) = bare_keywords_length_in(
+        "0.08",
+        Some(typed),
+        "Linear",
+        0.002,
+        Some(UnitSymbol::In),
+        Some(2),
+    );
+    assert_eq!(parameter.expression, "2mm");
+    assert_eq!(
+        parameter.value,
+        Some(ParameterValue::Length(Length::new(2.0).unwrap()))
+    );
+    assert_eq!(refined.len(), 1);
+    // A length whose text states a unit is no bare display, and stays.
+    let stated = ParameterValue::Length(Length::new(2.032).unwrap());
+    let parameter = bare_keywords_length("0.08in", Some(stated.clone()), "Linear", 0.002);
+    assert_eq!(parameter.value, Some(stated));
+}
+
+#[test]
 fn a_bare_millimetre_display_takes_the_length_of_its_record() {
     let parameter = bare_keywords_length("2", Some(ParameterValue::Integer(2)), "Linear", 0.002);
     assert_eq!(parameter.expression, "2mm");
