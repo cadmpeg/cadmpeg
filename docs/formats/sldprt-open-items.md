@@ -1557,6 +1557,14 @@ The other axis-parallel support frames include the frames of those families whos
 
 **Need.** For each edit kind that the patch refuses, a write of the decoded source with that edit only and every other edit restored to its stored state, which shows whether the patch writes the other edits. A refusal that names the record which causes it lets the writer restore that record and write the rest.
 
+### EV-180. Construction order outside the resolved object roster
+
+**Question.** Which record gives construction order for Keywords features with no unique object-name record in the active configuration’s ResolvedFeatures?
+
+**Known.** Keywords stores feature elements with identifiers and parent links. ResolvedFeatures stores object names with object identities in byte order. A source identity selects a unique object name; a unique display name supplies a secondary match. Features outside this roster keep their Keywords sibling slots. Sibling features follow roster order; a parent and its nested features occupy one contiguous ordinal run. An absent or conflicting active configuration roster retains Keywords order and charges history.construction-order-assumed for histories with at least two features. Unmatched features without a fixed metadata slot, and all shared roster claims, retain their sibling slots and charge the count. The active configuration index selects the roster. A non-empty roster admits fixed Keywords sibling slots for established lights-and-cameras folder, ambient light, directional light, and exploded-view metadata roles with no object-name candidate. The equivalence of Config-0 to an unresolved active configuration is unknown.
+
+**Need.** A part with a suppressed feature and two configurations, saved with each configuration active, with the Keywords order and the object-name rosters compared.
+
 ### EV-190. Linked sub-assembly storage
 
 **Question.** Which neutral storage form can retain the link to an unread sub-assembly and the child instances recorded by its parent?

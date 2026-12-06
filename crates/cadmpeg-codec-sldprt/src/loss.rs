@@ -114,6 +114,8 @@ pub(crate) enum SldprtLossCode {
     PmiSwiftFaceDocumentTailAssumed,
     /// Feature history record has duplicate identity or unresolved references.
     HistoryIncompleteReferences,
+    /// Construction order uses Keywords where resolved objects are absent.
+    HistoryConstructionOrderAssumed,
     /// The stored marks do not fix the rollback position of the feature tree.
     HistoryRollbackUnread,
     /// A configuration stores states between features that its states
@@ -694,6 +696,7 @@ impl SldprtLossCode {
             Self::PmiSwiftPresentationUnframed => "pmi.swift-presentation-unframed",
             Self::PmiSwiftFaceDocumentLayoutAssumed => "pmi.swift-face-document-layout-assumed",
             Self::PmiSwiftFaceDocumentTailAssumed => "pmi.swift-face-document-tail-assumed",
+            Self::HistoryConstructionOrderAssumed => "history.construction-order-assumed",
             Self::HistoryIncompleteReferences => "history.incomplete-references",
             Self::HistoryRollbackUnread => "history.rollback-unread",
             Self::HistoryStatesUnread => "history.states-unread",
@@ -968,9 +971,9 @@ impl SldprtLossCode {
             Self::ContainerNoParasolidStream
             | Self::GeometryMeshBodyNotTransferred
             | Self::GeometryImportedBodiesNotTransferred => Severity::Error,
-            Self::HistoryApplicationNotTransferred | Self::HistoryApplicationNestingCut => {
-                Severity::Warning
-            }
+            Self::HistoryConstructionOrderAssumed
+            | Self::HistoryApplicationNotTransferred
+            | Self::HistoryApplicationNestingCut => Severity::Warning,
             Self::ConfigActiveIdentityUnresolved
             | Self::ConfigActivePartitionMismatch
             | Self::ConfigActivePartitionUnread
@@ -1351,6 +1354,7 @@ impl SldprtLossCode {
             | Self::PmiSemanticParseCapped
             | Self::PmiSwiftAnnotationUnsupported
             | Self::PmiSwiftFeatureWalkCapped
+            | Self::HistoryConstructionOrderAssumed
             | Self::HistoryIncompleteReferences
             | Self::HistoryRollbackUnread
             | Self::HistoryStatesUnread
@@ -1611,6 +1615,7 @@ mod tests {
                 "pmi.swift-face-document-layout-assumed",
                 "pmi.swift-face-document-tail-assumed",
                 "history.incomplete-references",
+                "history.construction-order-assumed",
                 "history.rollback-unread",
                 "history.states-unread",
                 "history.rollback-mark-class-inferred",

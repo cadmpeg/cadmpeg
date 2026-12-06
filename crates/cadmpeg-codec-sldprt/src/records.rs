@@ -327,6 +327,14 @@ mod tree_parent_wire {
 }
 
 impl Feature {
+    pub(crate) fn source_ordinal(&self) -> u32 {
+        self.id
+            .strip_prefix("sldprt:history:feature#")
+            .and_then(|id| id.rsplit_once(':'))
+            .and_then(|(_, ordinal)| ordinal.parse().ok())
+            .unwrap_or(self.ordinal)
+    }
+
     pub(crate) fn tree_parent_record_id(&self) -> Option<&str> {
         self.tree_parent.as_ref().and_then(TreeParent::record_id)
     }
