@@ -612,7 +612,9 @@ fn operation(
         DesignScopePayload::Move(Some(stored)) => Some(bodies::move_bodies(stored, source)),
         DesignScopePayload::Modify(Some(stored)) => Some(bodies::modify(stored, source)),
         DesignScopePayload::Align(Some(stored)) => bodies::align(stored, source),
-        DesignScopePayload::MoveFace(Some(stored)) => Some(bodies::move_faces(stored, source)),
+        DesignScopePayload::MoveFace(Some(stored)) => {
+            Some(super::move_faces::move_faces(Some(stored), source))
+        }
         DesignScopePayload::Scale(Some(stored)) => Some(bodies::scale(stored, source)),
         DesignScopePayload::RemoveBody => Some(bodies::remove_bodies(source)),
         DesignScopePayload::OffsetFaces(stored) => {

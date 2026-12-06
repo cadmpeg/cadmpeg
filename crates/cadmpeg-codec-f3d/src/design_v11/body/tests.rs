@@ -233,6 +233,26 @@ impl Document {
         self
     }
 
+    pub(in crate::design_v11) fn held_operation(mut self, operation: FeatureOperation) -> Self {
+        self.ir.design.features.push(Feature {
+            id: self.id(),
+            name: None,
+            suppressed: None,
+            definition: FeatureDefinition {
+                operation,
+                assembly: None,
+                refine: None,
+                fuzzy_tolerance: None,
+            },
+            placement: None,
+            component: None,
+            driven_by: None,
+            unstated: None,
+            native_ref: None,
+        });
+        self
+    }
+
     /// Scalar owners of the first scope, each a record and its stored value.
     pub(in crate::design_v11) fn owners(
         mut self,
@@ -353,6 +373,7 @@ impl Document {
             &self.ir.model.assets,
             None,
             (&self.ir.geometry.bodies, &self.ir.geometry.subds),
+            &self.ir.design.features,
         );
         let read = Read::new(&index, &self.sketches, &ids, scope);
         let mut features = [Feature {
