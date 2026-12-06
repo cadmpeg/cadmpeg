@@ -8,9 +8,9 @@
 //! describe the CADIR bytes is ignored with `sidecar.stale`, and the document
 //! loads without it.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fs::File;
-use std::io::{self, BufWriter, Seek, Write};
+use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -330,7 +330,10 @@ pub(crate) struct WrittenFile {
 /// holds the payload.
 #[derive(Debug)]
 pub(crate) struct PayloadSpool {
+    dir: PathBuf,
     file: RefCell<BufWriter<tempfile::NamedTempFile>>,
+    /// The spool holds bytes appended since its file was created.
+    holds: Cell<bool>,
     failure: RefCell<Option<io::Error>>,
 }
 
@@ -338,11 +341,18 @@ impl PayloadSpool {
     /// The spool of a payload for `output`; `None` where its temporary file
     /// cannot be created, and the plan then holds the payload.
     pub(crate) fn beside(output: &Path) -> Option<Self> {
-        let file = tempfile::NamedTempFile::new_in(parent_dir(output));
-        file.ok().map(|file| Self {
-            file: RefCell::new(BufWriter::with_capacity(1 << 20, file)),
+        let dir = parent_dir(output).to_owned();
+        let file = Self::create(&dir).ok()?;
+        Some(Self {
+            dir,
+            file: RefCell::new(file),
+            holds: Cell::new(false),
             failure: RefCell::new(None),
         })
+    }
+
+    fn create(dir: &Path) -> io::Result<BufWriter<tempfile::NamedTempFile>> {
+        tempfile::NamedTempFile::new_in(dir).map(|file| BufWriter::with_capacity(1 << 20, file))
     }
 
     fn record(&self, result: io::Result<()>) {
@@ -371,23 +381,28 @@ impl PayloadSpool {
 }
 
 impl Spool for PayloadSpool {
+    /// Discards the spooled bytes by replacing the file with a new one. A
+    /// file truncated to zero length is written back to the disk when it is
+    /// closed on some file systems (ext4 `auto_da_alloc`), which blocks the
+    /// rename for as long as the write-back takes.
     fn restart(&self) {
-        if self.failure.borrow().is_some() {
+        if self.failure.borrow().is_some() || !self.holds.get() {
             return;
         }
-        let mut file = self.file.borrow_mut();
-        let result = file.flush().and_then(|()| {
-            let file = file.get_mut().as_file_mut();
-            file.rewind()?;
-            file.set_len(0)
-        });
-        self.record(result);
+        match Self::create(&self.dir) {
+            Ok(file) => {
+                drop(self.file.replace(file).into_parts());
+                self.holds.set(false);
+            }
+            Err(error) => self.record(Err(error)),
+        }
     }
 
     fn append(&self, bytes: &[u8]) {
         if self.failure.borrow().is_some() {
             return;
         }
+        self.holds.set(true);
         let result = self.file.borrow_mut().write_all(bytes);
         self.record(result);
     }

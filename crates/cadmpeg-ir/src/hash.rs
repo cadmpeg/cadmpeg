@@ -53,7 +53,20 @@ pub fn sha256(bytes: &[u8]) -> [u8; 32] {
 
 /// Returns the lowercase hexadecimal SHA-256 digest of `bytes`.
 pub fn sha256_hex(bytes: &[u8]) -> String {
-    LowerHex(&sha256(bytes)).to_string()
+    let mut text = [0; 64];
+    lower_hex(&sha256(bytes), &mut text).to_owned()
+}
+
+/// Writes two lowercase hexadecimal digits per byte of `bytes` to the start
+/// of `out`, which holds at least twice as many bytes, and returns them.
+fn lower_hex<'o>(bytes: &[u8], out: &'o mut [u8]) -> &'o str {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let out = &mut out[..2 * bytes.len()];
+    for (pair, &byte) in out.chunks_exact_mut(2).zip(bytes) {
+        pair[0] = DIGITS[usize::from(byte >> 4)];
+        pair[1] = DIGITS[usize::from(byte & 0xf)];
+    }
+    std::str::from_utf8(out).unwrap_or_default()
 }
 
 /// Hash canonical pretty JSON under the caller's depth limit.
@@ -883,8 +896,9 @@ pub struct LowerHex<'a>(pub &'a [u8]);
 
 impl std::fmt::Display for LowerHex<'_> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for byte in self.0 {
-            write!(formatter, "{byte:02x}")?;
+        let mut text = [0; 128];
+        for chunk in self.0.chunks(text.len() / 2) {
+            formatter.write_str(lower_hex(chunk, &mut text))?;
         }
         Ok(())
     }
@@ -1023,6 +1037,17 @@ mod tests {
             assert_eq!(hex.to_string(), expected);
             assert_eq!(json::to_value(&hex).unwrap(), cadmpeg_core::json!(expected));
         }
+    }
+
+    #[test]
+    fn lower_hex_displays_bytes_past_one_chunk() {
+        let bytes: Vec<u8> = (0..=255).collect();
+        let expected = bytes.iter().fold(String::new(), |mut text, byte| {
+            use std::fmt::Write as _;
+            write!(text, "{byte:02x}").unwrap();
+            text
+        });
+        assert_eq!(super::LowerHex(&bytes).to_string(), expected);
     }
 
     #[test]
