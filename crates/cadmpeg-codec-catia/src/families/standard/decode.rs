@@ -3069,7 +3069,10 @@ fn try_decode_standard_population(
                     if let Some(provenance) =
                         annotations.annotations().provenance.get(edge_id.as_str())
                     {
-                        if let Ok(offset) = usize::try_from(provenance.offset) {
+                        if let Some(offset) = provenance
+                            .offset
+                            .and_then(|offset| usize::try_from(offset).ok())
+                        {
                             refusal.remove_pcurve_circle_plane_mismatch(offset);
                         }
                     }
