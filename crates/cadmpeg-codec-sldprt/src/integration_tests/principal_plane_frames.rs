@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::classification::PrincipalPlane;
 use crate::design_read::nodes::{self, Plane as NodePlane, PlaneReference, Role};
 use crate::records::FeatureInputLane;
 use crate::resolved_features::curves::lane_sketch_plane_frames;
 use crate::resolved_features::datums::{Plane, PlaneFace, PlaneFaceIdentity};
 use crate::resolved_features::holes::coplanar_plane_frames;
 use crate::test_support::datums::{frame, history, placed, plane_record};
-use cadmpeg_ir::features::PrincipalPlane;
 use cadmpeg_ir::math::{Point3, Vector3};
 
 fn front_offset_pair(distance: f64) {

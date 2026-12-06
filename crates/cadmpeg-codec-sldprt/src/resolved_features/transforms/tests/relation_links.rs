@@ -17,9 +17,9 @@ use crate::resolved_features::typed_relations::marker_owns_constraint;
 use crate::resolved_features::typed_relations::relation_owner_markers;
 use crate::resolved_features::typed_relations::typed_marker_relation_definition;
 use crate::resolved_features::typed_relations::typed_marker_relation_definition_in_sketch;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::PositiveAngle;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use std::collections::HashMap;
 
 #[test]
@@ -618,9 +618,9 @@ fn driving_point_distances_resolve_omitted_solver_points() {
             feature_ref: Some("feature-native".into()),
             ordinal: 0,
             offset: 0,
-            object_id: 0,
+            object_id: Some(0),
             name: "name".into(),
-            value: cadmpeg_ir::scalar::FiniteReal::new(value).expect("finite test scalar"),
+            value: Some(cadmpeg_ir::scalar::FiniteReal::new(value).expect("finite test scalar")),
             role: FeatureInputScalarRole::Driving,
             operands,
             archive_class: None,
@@ -703,9 +703,9 @@ fn ambiguous_driving_point_distance_does_not_assign_solver_points() {
             feature_ref: Some("feature-native".into()),
             ordinal: 0,
             offset: 0,
-            object_id: 0,
+            object_id: Some(0),
             name: "name".into(),
-            value: cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite test scalar"),
+            value: Some(cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite test scalar")),
             role: FeatureInputScalarRole::Driving,
             operands: vec![operand(12), operand(13)],
             archive_class: None,

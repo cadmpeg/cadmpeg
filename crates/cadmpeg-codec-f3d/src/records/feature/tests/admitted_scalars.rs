@@ -211,13 +211,10 @@ fn mirror_native_plane_refuses_zero_and_nonunit_normals() {
             .contains("plane_normal must be a unit vector"));
     }
     value["plane_origin"] = json::to_value(
-        cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
-            0.0, 0.0, 0.0,
-        ))
-        .unwrap(),
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0)).unwrap(),
     )
     .unwrap();
-    value["plane_normal"] = json::to_value(cadmpeg_ir::features::geometry::FiniteVector3::from(
+    value["plane_normal"] = json::to_value(cadmpeg_ir::units::FiniteVector3::from(
         cadmpeg_ir::units::UnitVector3::Z_AXIS,
     ))
     .unwrap();

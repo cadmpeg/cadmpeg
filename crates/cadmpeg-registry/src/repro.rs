@@ -109,8 +109,8 @@ pub fn check(bundle: &Bundle) -> Vec<Finding> {
             &InputCatalog::with_builtins(),
             &bundle.document,
             None,
-            Vec::new(),
             WorkProfile::Desktop,
+            crate::GeometryFindings::All,
         )?;
         ctx.finish_session()?;
         let mut findings = report.findings;

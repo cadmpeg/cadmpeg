@@ -20,7 +20,8 @@ use cadmpeg_ir::scalar::{Angle, Length};
 #[test]
 fn spatial_transition_does_not_select_a_translated_equal_length_profile() {
     let sketch_id =
-        cadmpeg_ir::sketches::SpatialSketchId::mint("f3d:model:spatial-sketch#transition").unwrap();
+        cadmpeg_ir::design::ids::SpatialSketchId::mint("f3d:model:spatial-sketch#transition")
+            .unwrap();
     let entities = [
         spatial_line(
             &sketch_id,
@@ -164,7 +165,8 @@ fn spatial_transition_does_not_select_a_translated_equal_length_profile() {
 #[test]
 fn spatial_transition_withholds_when_any_profile_boundary_is_nonlinear() {
     let sketch_id =
-        cadmpeg_ir::sketches::SpatialSketchId::mint("f3d:model:spatial-sketch#nonlinear").unwrap();
+        cadmpeg_ir::design::ids::SpatialSketchId::mint("f3d:model:spatial-sketch#nonlinear")
+            .unwrap();
     let mut entities = vec![
         spatial_line(
             &sketch_id,

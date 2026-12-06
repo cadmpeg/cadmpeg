@@ -129,10 +129,11 @@ fn native_arenas_have_pinned_shape_and_typed_round_trip() {
         .iter()
         .map(|row| row.arena)
         .collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(crate::native::F3D_FAMILIES.len(), 87);
+    assert_eq!(crate::native::F3D_FAMILIES.len(), 89);
     assert!(catalogue_names.contains("asm_face_boundaries"));
     assert!(catalogue_names.contains("display_poses"));
     assert!(catalogue_names.contains("design_intent_failures"));
+    assert!(catalogue_names.contains("design_hidden_occurrences"));
     assert!(catalogue_names.contains("design_body_reference_tails"));
     assert!(catalogue_names.contains("design_placement_constructions"));
     assert!(catalogue_names.contains("design_sheet_metal_settings"));
@@ -536,7 +537,7 @@ fn decode_transfers_embedded_tolerant_coedge_use_curves() {
             if index == 0 {
                 point.x += 1.0;
             }
-            cadmpeg_ir::features::geometry::FinitePoint3::new(point).ok_or_else(|| {
+            cadmpeg_ir::units::FinitePoint3::new(point).ok_or_else(|| {
                 cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
                     "control_points contains a non-finite point".into(),
                 )
