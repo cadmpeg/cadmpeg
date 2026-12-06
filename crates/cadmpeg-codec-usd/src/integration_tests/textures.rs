@@ -108,7 +108,7 @@ fn textures(
             (
                 texture.slot.clone(),
                 file,
-                texture.mapping.u_scale.get(),
+                texture.mapping.u_scale.expect("scale").get(),
                 texture
                     .mapping
                     .coordinates
@@ -163,6 +163,35 @@ fn coordinates_and_textures_are_read_and_written_back() {
         assert!((left.u - right.u).abs() <= EPS_BINARY32, "{written}");
         assert!((left.v - right.v).abs() <= EPS_BINARY32, "{written}");
     }
+}
+
+#[test]
+fn a_mapping_that_states_nothing_writes_no_mapping_input() {
+    let mut ir = decode_with(QUAD, &files()).ir().clone();
+    for texture in &mut ir.model.appearances[0].textures {
+        let mapping = &mut texture.mapping;
+        (mapping.u_offset, mapping.v_offset) = (None, None);
+        (mapping.u_scale, mapping.v_scale) = (None, None);
+        (mapping.rotation, mapping.repeat_u, mapping.repeat_v) = (None, None, None);
+    }
+    let (written, _) = encode(&ir);
+    assert!(written.contains("UsdUVTexture"), "{written}");
+    for input in [
+        "UsdTransform2d",
+        "inputs:wrapS",
+        "inputs:wrapT",
+        "addressmode",
+        "uvtiling",
+        "uvoffset",
+    ] {
+        assert!(!written.contains(input), "{input}: {written}");
+    }
+    for texture in &mut ir.model.appearances[0].textures {
+        texture.mapping.rotation = cadmpeg_ir::scalar::Angle::new(std::f64::consts::PI);
+    }
+    let (written, _) = encode(&ir);
+    assert!(written.contains("inputs:rotation = 180"), "{written}");
+    assert!(!written.contains("inputs:translation"), "{written}");
 }
 
 #[test]

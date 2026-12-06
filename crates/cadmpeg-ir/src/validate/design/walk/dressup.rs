@@ -185,7 +185,7 @@ impl Walk for Corner {
 impl Walk for Decal {
     fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
         let Self {
-            image: _,
+            image,
             faces,
             chain_faces,
             opacity,
@@ -193,6 +193,7 @@ impl Walk for Decal {
             native_options,
             source_settings,
         } = self;
+        image.walk(into)?;
         chain_faces.walk(into)?;
         opacity.walk(into)?;
         faces.walk(into)?;
@@ -659,7 +660,7 @@ impl Walk for StageHole {
                 thread.walk(into)?;
                 Ok(())
             }
-            Self::PartFeature(_) => Ok(()),
+            Self::PartFeature(f0) => f0.walk(into),
         }
     }
 }

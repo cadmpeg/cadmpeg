@@ -39,7 +39,6 @@ fn polygonal_sheet(transform: Option<Transform>) -> CadIr {
             .expect("a polygonal surface"),
         )),
         source_object: None,
-        native_ref: None,
     });
     geometry.faces.push(Face {
         id: FaceId::try_from(id("face")).expect("identity grammar"),
@@ -50,7 +49,6 @@ fn polygonal_sheet(transform: Option<Transform>) -> CadIr {
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     });
     geometry.shells.push(Shell::new(
         ShellId::try_from(id("shell")).expect("identity grammar"),
@@ -68,7 +66,6 @@ fn polygonal_sheet(transform: Option<Transform>) -> CadIr {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
     ir.finalize();

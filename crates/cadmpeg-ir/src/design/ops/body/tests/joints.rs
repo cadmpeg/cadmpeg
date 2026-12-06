@@ -15,9 +15,7 @@ use crate::design::ops::shared::{
     JointKind, JointMotion, JointOffset, PairElement, PathAxisControl, PathPosition,
     PathRollControl, SlotPosition, TangentContact, WidthMode,
 };
-use crate::scalar::{
-    Angle, FiniteReal, Fraction, Length, NonNegativeLength, NonNegativeReal, PositiveReal,
-};
+use crate::scalar::{Angle, FiniteReal, Fraction, Length, NonNegativeLength, NonNegativeReal};
 
 fn real(value: f64) -> FiniteReal {
     FiniteReal::new(value).unwrap()
@@ -167,7 +165,7 @@ fn drives() -> Vec<JointDrive> {
             target_velocity: Some(real(-2.0)),
             stiffness: Some(NonNegativeReal::new(100.0).unwrap()),
             damping: Some(NonNegativeReal::new(0.0).unwrap()),
-            max_force: Some(PositiveReal::new(50.0).unwrap()),
+            max_force: Some(NonNegativeReal::new(50.0).unwrap()),
         },
         JointDrive {
             axis: DriveAxis::Translation { axis: FrameAxis::Y },

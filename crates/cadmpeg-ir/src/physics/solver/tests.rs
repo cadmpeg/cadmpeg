@@ -4,8 +4,8 @@ use cadmpeg_core::serde_erase::json;
 use std::collections::BTreeMap;
 
 use super::{SolverSettings, SolverTarget, SolverValue};
+use crate::design::ids::FeatureId;
 use crate::design::units::Quantity;
-use crate::features::FeatureId;
 use crate::ids::{OccurrenceId, SolverSettingsId};
 use crate::scalar::FiniteReal;
 
@@ -47,7 +47,6 @@ fn settings() -> SolverSettings {
                 },
             ),
         ]),
-        native_ref: None,
     }
 }
 

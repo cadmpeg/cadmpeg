@@ -10,7 +10,8 @@
 //! * a key that another object of the same shape states, and this one leaves
 //!   out, written `null`: an omitted `Option` refuses `null`;
 //! * a key whose value is an empty list or map, deleted: a collection key is
-//!   always written;
+//!   always written. An empty object whose deletion reads as another value is
+//!   an optional record that states no field, and no map;
 //! * the object's first key, stated twice: a repeated key is refused.
 //!
 //! A shape is an object's path with array indices removed, with the `kind` of
@@ -116,6 +117,9 @@ impl SpellingSweep {
                     if is_empty_collection(value) {
                         let mut edited = document.clone();
                         object_at_mut(&mut edited, &path)?.remove(key);
+                        if value.is_object() && states_another_value(&document, &edited) {
+                            continue;
+                        }
                         self.probe(&edited, &mut accepting, || {
                             format!("{at}: empty `{key}` left out")
                         });
@@ -145,6 +149,16 @@ impl SpellingSweep {
             accepting.insert(edit());
         }
     }
+}
+
+/// Whether both documents read and write back as different documents.
+fn states_another_value(document: &Value, edited: &Value) -> bool {
+    let text = |value| {
+        from_json_value::<CadIr>(value)
+            .ok()
+            .and_then(|ir| canonical_text(&ir).ok())
+    };
+    matches!((text(document), text(edited)), (Some(document), Some(edited)) if document != edited)
 }
 
 /// One object of a document: its concrete path and its shape.

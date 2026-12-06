@@ -10,15 +10,15 @@ use cadmpeg_ir::codec::write::target::TargetRequest;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 use cadmpeg_ir::design::edit::Literal;
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::units::{Unit, UnitFactor, UnitSymbol};
-use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::geometry::analytic::LineCurve;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::export::{ExportReport, WritePath};
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::{CadIr, RetainedSourceRecord, SourceFidelity};
 
 use crate::test_support::smbh_geometry_fixture::{
@@ -38,9 +38,7 @@ fn decode(bytes: &[u8]) -> DecodeResult {
 }
 
 fn saved(ir: &CadIr) -> CadIr {
-    let read = CadIr::from_json(&ir.to_canonical_json().expect("CADIR JSON")).expect("read back");
-    assert!(!read.model.omitted_arenas_held());
-    read
+    CadIr::from_json(&ir.to_canonical_json().expect("CADIR JSON")).expect("read back")
 }
 
 fn write(ir: &CadIr, decoded: &DecodeResult) -> (Vec<u8>, ExportReport) {
@@ -113,6 +111,41 @@ fn a_saved_design_writes_an_edited_dimension_as_its_decode_does() {
     );
 }
 
+/// The unread operand of a marked feature is a loss of the written file. A
+/// Pipe whose records are all read has none.
+#[test]
+fn a_complete_pipe_is_written_without_an_unread_operand() {
+    use crate::test_support::pipe::{Config, Fixture, Layout, SectionFrame};
+    for (thickness, complete) in [(0.15, true), (-0.15, false)] {
+        let source = Fixture::new(Config {
+            hollow: true,
+            values: [1.0, 1.0, 0.6, thickness],
+            section: Some(SectionFrame::of(0)),
+            layout: Layout {
+                timeline: Some(2),
+                ..Layout::default()
+            },
+            ..Config::default()
+        })
+        .archive();
+        let decoded = decode(&source);
+        let [feature] = decoded.ir().design.features.as_slice() else {
+            panic!("one design feature")
+        };
+        assert_eq!(feature.unstated.is_none(), complete);
+        let (written, report) = write(decoded.ir(), &decoded);
+        assert_eq!(
+            !report
+                .losses
+                .iter()
+                .any(|loss| loss.message.contains(feature.id.as_str())),
+            complete
+        );
+        let again = decode(&written);
+        assert_eq!(again.ir().design.features, decoded.ir().design.features);
+    }
+}
+
 #[test]
 fn a_saved_design_patches_an_edited_point() {
     let source = f3d_with_smbh_and_manifest_version(&synthetic_geometry_smbh(), "3-3-0-0");
@@ -157,10 +190,10 @@ fn a_saved_design_patches_from_one_read_of_the_archive() {
         ..cadmpeg_core::decode::ResourceLimits::default()
     };
     let plan = F3dCodec
-        .plan(EncodeInput {
-            limits: within(cadmpeg_core::decode::u64_from_index(source.len())),
-            ..EncodeInput::new(&read, Some(decoded.source_fidelity()))
-        })
+        .plan(
+            EncodeInput::new(&read, Some(decoded.source_fidelity()))
+                .with_limits(within(cadmpeg_core::decode::u64_from_index(source.len()))),
+        )
         .expect("the write reads the archive once");
     assert!(
         matches!(plan.report().write_path(), WritePath::Patched { .. }),

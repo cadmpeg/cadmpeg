@@ -110,7 +110,7 @@ fn pinned_refusal(bytes: Vec<u8>) -> String {
     let error = crate::IgesCodec
         .decode(
             &mut std::io::Cursor::new(bytes),
-            &strict_options(cadmpeg_core::decode::DecodeDepth::Full),
+            &strict_options(cadmpeg_core::decode::DecodeDepth::Design),
         )
         .unwrap_err();
     match error {

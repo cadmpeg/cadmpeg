@@ -31,14 +31,14 @@ fn name_body() -> Vec<u8> {
 fn walk_with(bytes: &[u8], policy: &DecodePolicy) -> super::Walk {
     let arena = DecodeArena::new();
     let (ctx, _root) = DecodeContext::from_root_bytes(bytes, &arena, policy).expect("context");
-    super::walk(&ctx, &known(), bytes, Some(17000)).expect("the stream holds a count")
+    super::walk(&ctx, &known(), bytes, Some(17000), &[]).expect("the stream holds a count")
 }
 
 fn walk_with_known(bytes: &[u8], known: &BTreeMap<u32, String>) -> super::Walk {
     let arena = DecodeArena::new();
     let (ctx, _root) =
         DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    super::walk(&ctx, known, bytes, Some(17000)).expect("the stream holds a count")
+    super::walk(&ctx, known, bytes, Some(17000), &[]).expect("the stream holds a count")
 }
 
 #[test]
@@ -239,7 +239,7 @@ fn a_parameter_holds_its_identifier_after_its_tolerance() {
     let map = crate::archive::class_index_map(&config_object_stream(), count, &ctx)
         .expect("the class walk succeeds")
         .expect("the map reconciles with the leading count");
-    let walk = super::walk_configuration(&ctx, &map, &resolved, Some(17_000))
+    let walk = super::walk_configuration(&ctx, &map, &resolved, Some(17_000), &[])
         .expect("the walk succeeds")
         .expect("the stream opens with its count");
     assert_eq!(walk.status, Status::End);
@@ -322,7 +322,7 @@ fn a_reconciled_configuration_map_types_the_parameter_object() {
     let map = crate::archive::class_index_map(&config_object_stream(), count, &ctx)
         .expect("the class walk succeeds")
         .expect("the map reconciles with the leading count");
-    let walk = super::walk_configuration(&ctx, &map, &resolved, Some(17_000))
+    let walk = super::walk_configuration(&ctx, &map, &resolved, Some(17_000), &[])
         .expect("the walk succeeds")
         .expect("the stream opens with its count");
     assert_eq!(walk.status, Status::End);
@@ -878,4 +878,113 @@ fn a_pattern_seed_is_named_by_the_object_its_map_index_opened() {
             other_sources: false,
         }]
     );
+}
+
+/// A face-support block with two i32 -12345: the gap, the lead, `frame`, the
+/// pair, four zero bytes, the version, `tail` zero bytes, four f64 and a body
+/// count of zero.
+fn pair_face_support(frame: [u8; 12], version: u32, tail: usize) -> Vec<u8> {
+    let mut bytes = vec![0; 2];
+    bytes.extend_from_slice(&[0; 8]);
+    put_u32(&mut bytes, 101);
+    bytes.extend_from_slice(&frame);
+    bytes.extend_from_slice(&super::rules::feature::M12345[..8]);
+    put_u32(&mut bytes, 0);
+    put_u32(&mut bytes, version);
+    bytes.extend_from_slice(&vec![0; tail]);
+    for value in [-1.0_f64, 1.0, 1.0, 0.5] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    put_u32(&mut bytes, 0);
+    bytes
+}
+
+const FF_FRAME: [u8; 12] = [0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0];
+
+fn read_support(bytes: &[u8]) -> (bool, usize) {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = reader_over(&ctx, bytes);
+    let read = super::rules::sketch::support(&mut reader, 1).is_ok();
+    (read, reader.p)
+}
+
+#[test]
+fn a_face_support_block_with_two_i32_12345_reads_to_its_bodies() {
+    for frame in [FF_FRAME, [0; 12]] {
+        for tail in [8, 12] {
+            let bytes = pair_face_support(frame, 10_000, tail);
+            assert_eq!(read_support(&bytes), (true, bytes.len()));
+        }
+    }
+}
+
+#[test]
+fn a_face_support_block_with_two_i32_12345_needs_a_version_word() {
+    let bytes = pair_face_support(FF_FRAME, 7, 8);
+    assert!(!read_support(&bytes).0);
+}
+
+#[test]
+fn a_handle_block_with_twelve_zero_bytes_after_its_version_ends_before_the_next_word() {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
+    let mut bytes = vec![0; 4];
+    bytes.extend_from_slice(&[0, 0]);
+    bytes.extend_from_slice(&[0, 0]);
+    let start = bytes.len();
+    bytes.extend_from_slice(&[0; 20]);
+    bytes.extend_from_slice(&super::rules::feature::M12345[..8]);
+    put_u32(&mut bytes, 0);
+    put_u32(&mut bytes, 10_000);
+    bytes.extend_from_slice(&[0; 12]);
+    put_u32(&mut bytes, 1);
+    let mut reader = reader_over(&ctx, &bytes);
+    super::rules::sketch::cseh_tail(&mut reader, false).expect("short handle block");
+    assert_eq!(reader.p, start + 48);
+}
+
+/// A `moContextChainComponent_c` body in the form of some parts below
+/// `swVersion` 11000: null pointers, the word `word`, the identifier twice, a
+/// version, the 25-byte lead and a `moNodeName_c` object in place.
+fn old_context_component(word: u16) -> Vec<u8> {
+    let mut bytes = 2_u16.to_le_bytes().to_vec();
+    bytes.extend_from_slice(&[0; 4]);
+    bytes.extend_from_slice(&[0, 0]);
+    bytes.extend_from_slice(&word.to_le_bytes());
+    put_u32(&mut bytes, 1);
+    put_u32(&mut bytes, 0);
+    put_u32(&mut bytes, 101);
+    put_u32(&mut bytes, 101);
+    put_u32(&mut bytes, 10_000);
+    bytes.extend_from_slice(&[0; 4]);
+    put_u32(&mut bytes, 1);
+    bytes.extend_from_slice(&[0; 17]);
+    bytes.extend_from_slice(&0x8001_u16.to_le_bytes());
+    bytes.extend(name_body());
+    bytes
+}
+
+fn read_context_component(bytes: &[u8], version: u32) -> (bool, usize) {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
+    let known = HashMap::from([(1, std::sync::Arc::<str>::from(NODE_NAME))]);
+    let mut reader = Reader::new(&ctx, bytes, 0, known, 2, Some(version));
+    let read = super::rules::ctx::contextcomp(&mut reader).is_ok();
+    (read, reader.p)
+}
+
+#[test]
+fn a_context_component_below_11000_reads_a_word_and_the_entity_object_in_place() {
+    let bytes = old_context_component(71);
+    assert_eq!(read_context_component(&bytes, 10_000), (true, bytes.len()));
+}
+
+#[test]
+fn a_context_component_from_11000_refuses_a_word_other_than_four_and_five() {
+    let bytes = old_context_component(71);
+    assert!(!read_context_component(&bytes, 17_000).0);
 }

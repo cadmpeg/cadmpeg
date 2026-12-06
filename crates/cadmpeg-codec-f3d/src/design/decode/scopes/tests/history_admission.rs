@@ -2,13 +2,13 @@
 
 use super::super::parameter_scope::{admit_history_bound_scope_variants, SupersededScopeEnvelopes};
 use crate::history_records::AsmHistory;
-use crate::history_records::{AsmDeltaState, AsmHistoricalTopology};
 use crate::records::feature::patterns::DesignPathPatternSettings;
 use crate::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
 use crate::records::feature::sheet_metal::fold::DesignUnfoldOperation;
 use crate::records::identity::Located;
+use crate::test_support::history::linked_state as history_state;
 use crate::test_support::real;
 use cadmpeg_core::serde_erase::json;
 
@@ -18,32 +18,6 @@ fn with_test_ctx<T>(run: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[0], &arena, &policy)
         .expect("test decode context");
     run(&ctx)
-}
-
-fn history_state(
-    state_id: i64,
-    previous_state_id: Option<i64>,
-) -> crate::test_support::history::State {
-    (
-        AsmDeltaState {
-            id: format!("history:state#{state_id}"),
-            parent: "history".into(),
-            byte_offset: 0,
-            state_id,
-            version_flag: 1,
-            state_flag: 0,
-            previous_ref: None,
-            next_ref: previous_state_id,
-            node_index: state_id,
-            partner_ref: None,
-            owner_ref: 0,
-            bulletin_boards: Vec::new(),
-            records: Vec::new(),
-            transition: None,
-        },
-        Some(AsmHistoricalTopology::default()),
-        Vec::new(),
-    )
 }
 
 fn history(states: Vec<crate::test_support::history::State>) -> AsmHistory {
@@ -215,6 +189,40 @@ fn several_history_bound_envelopes_count_only_those_that_differ_from_the_primary
             .collect::<Vec<_>>(),
         [100, 300, 600]
     );
+}
+
+/// Envelopes that all bind to one ASM transition, with no primary-indexed
+/// envelope, are selected as unbound envelopes: equivalent copies keep the
+/// later one, and copies with different payloads stay unresolved.
+#[test]
+fn envelopes_bound_to_one_transition_are_selected_as_unbound_envelopes() {
+    let histories = [history(vec![
+        history_state(7, Some(6)),
+        history_state(6, None),
+    ])];
+    let mut equivalent = vec![scope(42, 100, 7, 6), scope(42, 200, 7, 6)];
+    let superseded = with_test_ctx(|ctx| {
+        admit_history_bound_scope_variants(ctx, &mut equivalent, &histories, &Default::default())
+    })
+    .expect("equivalent envelopes");
+    assert_eq!(superseded, SupersededScopeEnvelopes::default());
+    assert_eq!(
+        equivalent
+            .iter()
+            .map(DesignParameterScope::byte_offset)
+            .collect::<Vec<_>>(),
+        [200]
+    );
+
+    let mut different = vec![scope(42, 100, 7, 6), scope(42, 200, 7, 6)];
+    different[1].feature_ordinal = std::num::NonZeroU32::new(2).expect("nonzero ordinal");
+    assert!(with_test_ctx(|ctx| admit_history_bound_scope_variants(
+        ctx,
+        &mut different,
+        &histories,
+        &Default::default()
+    ))
+    .is_err());
 }
 
 #[test]

@@ -29,7 +29,7 @@ fn fixture() -> Value {
         "ir_sha256": DIGEST,
         "report": {
             "identity": {"kind": "unclassified", "format": "synthetic"},
-            "transfer": {"kind": "full", "geometry_transferred": true},
+            "transfer": {"kind": "design", "geometry_transferred": true},
             "coverage": {"source_records": 2},
             "losses": [
                 {

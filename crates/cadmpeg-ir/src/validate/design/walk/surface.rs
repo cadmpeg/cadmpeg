@@ -501,8 +501,8 @@ impl Walk for MeshKind {
                 Ok(())
             }
             Self::Smooth { smoothness } => smoothness.walk(into),
-            Self::Section { sketch: _ }
-            | Self::Repair
+            Self::Section { sketch } => sketch.walk(into),
+            Self::Repair
             | Self::Remove
             | Self::ReverseNormals
             | Self::Convert { method: _ }
@@ -597,7 +597,7 @@ impl Walk for TextCurve {
     fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
         let Self { text, placement } = self;
         text.walk(into)?;
-        placement.walk(into)?;
+        into.operand(placement.as_ref(), "TextCurve.placement")?;
         Ok(())
     }
 }

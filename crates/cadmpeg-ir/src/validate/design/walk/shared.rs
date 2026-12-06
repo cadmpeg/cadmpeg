@@ -496,10 +496,8 @@ impl Walk for DimensionRun {
 
 impl Walk for DimensionTable {
     fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            parameters: _,
-            rows,
-        } = self;
+        let Self { parameters, rows } = self;
+        parameters.walk(into)?;
         rows.walk(into)?;
         Ok(())
     }
@@ -507,7 +505,8 @@ impl Walk for DimensionTable {
 
 impl Walk for Increment {
     fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self { parameter: _, step } = self;
+        let Self { parameter, step } = self;
+        parameter.walk(into)?;
         into.operand(step.as_ref(), "Increment.step")?;
         Ok(())
     }

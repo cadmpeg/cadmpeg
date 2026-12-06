@@ -434,7 +434,7 @@ mod tests {
         cadmpeg_core::decode::DecodeContext::new(
             arena,
             &cadmpeg_core::decode::DecodePolicy { limits },
-            cadmpeg_core::decode::DecodeDepth::Full,
+            cadmpeg_core::decode::DecodeDepth::Design,
         )
     }
 

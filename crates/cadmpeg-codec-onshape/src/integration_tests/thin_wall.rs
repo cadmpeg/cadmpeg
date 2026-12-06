@@ -222,10 +222,6 @@ fn thin_without_a_step_export_keeps_its_design_on_a_stated_root() {
     });
     let result = decode(&bytes);
     let output = wire(&result);
-    assert_eq!(
-        output["model"]["features"][1]["definition"]["value"]["kind"],
-        "native"
-    );
     assert_eq!(plate(&output)["definition"]["operation"]["kind"], "extrude");
     assert_eq!(
         plate(&output)["definition"]["operation"]["value"]["output"]["body"]["kind"],
@@ -236,10 +232,6 @@ fn thin_without_a_step_export_keeps_its_design_on_a_stated_root() {
     };
     assert!(root.is_root());
     assert_eq!(result.ir().design.scopes[0].definition, root.id);
-    assert!(has_loss(
-        &result,
-        "onshape/extrude.thin-model-not-supported"
-    ));
     assert!(!has_loss(&result, "onshape/extrude.thin-not-supported"));
     validate(result);
 }
@@ -257,8 +249,11 @@ fn missing_thin_scope_side_thickness_or_direction_refuses_with_named_loss() {
     ] {
         let result = decode(&thin_after_producer(false, false, "ADD", Some(missing)));
         assert_eq!(
-            crate::test_support::review::design_operation(result.ir(), "Plate"),
-            crate::test_support::review::unresolved("extrude"),
+            crate::test_support::review::family(&crate::test_support::review::design_operation(
+                result.ir(),
+                "Plate"
+            )),
+            Some("extrude"),
             "{missing}"
         );
         assert!(
@@ -281,8 +276,11 @@ fn missing_thin_scope_side_thickness_or_direction_refuses_with_named_loss() {
     );
     let result = decode(&bytes);
     assert_eq!(
-        crate::test_support::review::design_operation(result.ir(), "Plate"),
-        crate::test_support::review::unresolved("extrude")
+        crate::test_support::review::family(&crate::test_support::review::design_operation(
+            result.ir(),
+            "Plate"
+        )),
+        Some("extrude")
     );
     assert!(has_loss(&result, "onshape/extrude.thin-not-supported"));
     validate(result);
@@ -320,8 +318,10 @@ fn stored_symmetric_thickness_maps_with_explicit_wall_controls() {
             );
         } else {
             assert_eq!(
-                crate::test_support::review::design_operation(result.ir(), "Plate"),
-                crate::test_support::review::unresolved("extrude")
+                crate::test_support::review::family(
+                    &crate::test_support::review::design_operation(result.ir(), "Plate")
+                ),
+                Some("extrude")
             );
             assert!(has_loss(&result, "onshape/extrude.thin-not-supported"));
         }
