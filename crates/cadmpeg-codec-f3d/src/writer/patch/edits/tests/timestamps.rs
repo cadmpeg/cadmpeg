@@ -66,13 +66,11 @@ fn timestamp_patch_keeps_identity_after_native_storage_sorts_records() {
         .get_mut("creation_timestamps")
         .unwrap()
         .reverse();
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(&unordered, Vec::new())
-            .expect("validate the neutral model")
-            .findings
-            .iter()
-            .any(|finding| finding.check == cadmpeg_ir::report::check::Check::ArenaOrder)
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(&unordered)
+        .expect("validate the neutral model")
+        .findings
+        .iter()
+        .any(|finding| finding.check == cadmpeg_ir::report::check::Check::ArenaOrder));
     crate::test_support::assert_patch_declined(
         &unordered,
         Some(&fidelity),

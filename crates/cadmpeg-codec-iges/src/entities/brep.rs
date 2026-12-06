@@ -466,6 +466,33 @@ fn resolve_pcurve(
     }))
 }
 
+/// Positions in the edge arena by carrier curve identity. Body commits only
+/// append to the arena, so each lookup indexes the edges appended since the
+/// previous one.
+#[derive(Default)]
+struct EdgesByCurve {
+    indexed: usize,
+    positions: std::collections::HashMap<String, Vec<usize>>,
+}
+
+impl EdgesByCurve {
+    fn get(&mut self, edges: &[Edge], curve: &str) -> Option<&[usize]> {
+        for (position, edge) in edges.iter().enumerate().skip(self.indexed) {
+            if let Some(carrier) = edge.curve() {
+                match self.positions.get_mut(carrier.as_str()) {
+                    Some(indexed) => indexed.push(position),
+                    None => {
+                        self.positions
+                            .insert(carrier.as_str().to_owned(), vec![position]);
+                    }
+                }
+            }
+        }
+        self.indexed = edges.len();
+        self.positions.get(curve).map(Vec::as_slice)
+    }
+}
+
 /// The first parameter curve of `uses` that has no projected curve record.
 fn missing_pcurve(ir: &CadIr, uses: &[(bool, u32)]) -> Option<u32> {
     uses.iter().map(|(_, sequence)| *sequence).find(|sequence| {
@@ -1226,7 +1253,20 @@ pub(super) fn project(
     // explicit B-rep from paying for either map.
     let mut surface_positions = BTreeMap::<String, usize>::new();
     let mut curve_positions = BTreeMap::<String, usize>::new();
+    let mut exact_procedural_surfaces = BTreeSet::<String>::new();
     if !body_definitions.is_empty() {
+        exact_procedural_surfaces.extend(
+            ir.geometry
+                .procedural_surfaces
+                .iter()
+                .filter(|procedural| {
+                    matches!(
+                        procedural.definition(),
+                        cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Exact(_)
+                    )
+                })
+                .map(|procedural| procedural.id.as_str().to_owned()),
+        );
         for (position, surface) in ir.geometry.surfaces.iter().enumerate() {
             if !surface_positions.contains_key(surface.id.as_str()) {
                 let key = format!("{}", surface.id);
@@ -1241,6 +1281,7 @@ pub(super) fn project(
         }
     }
 
+    let mut edges_by_curve = EdgesByCurve::default();
     // The session holds the document's exclusive borrow. Its identity index
     // remains unbuilt until the first body reaches commit admission.
     let mut commit_session = CommitSession::new(ir, ctx, None)?;
@@ -1252,12 +1293,6 @@ pub(super) fn project(
             composite: None,
         };
         let mut body_pcurves = BodyPcurves::new();
-        // The edge arena does grow — every committed body appends to it —
-        // so this index lives for one body and is built on first use, where
-        // it replaces a full-arena scan per distinct edge. Its `&str` keys
-        // borrow from `ir`; the borrow must stay dead by the time the body
-        // commits below, or the session's exclusive commit will not compile.
-        let mut edges_by_curve: Option<BTreeMap<&str, Vec<usize>>> = None;
         let mut candidate = ModelDraft::new();
         let stem = crate::ids::Stem::directory(entry.sequence);
         let body_id = crate::ids::body(&stem);
@@ -1297,14 +1332,7 @@ pub(super) fn project(
                         cadmpeg_ir::geometry::SurfaceGeometry::Procedural {
                             construction,
                             cache: Some(solved),
-                        } if ir.geometry.procedural_surfaces.iter().any(|procedural| {
-                            procedural.id == *construction
-                                && matches!(
-                                    procedural.definition(),
-                                    cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Exact(_)
-                                )
-                        }) =>
-                        {
+                        } if exact_procedural_surfaces.contains(construction.as_str()) => {
                             std::borrow::Cow::Owned(cadmpeg_ir::geometry::SurfaceGeometry::Solved(
                                 solved.clone(),
                             ))
@@ -1542,23 +1570,9 @@ pub(super) fn project(
                             let curve_id = crate::ids::curve(&crate::ids::Stem::directory(
                                 edge_definition.curve,
                             ));
-                            if edges_by_curve.is_none() {
-                                let mut positions = BTreeMap::<&str, Vec<usize>>::new();
-                                for (position, edge) in ir.geometry.edges.iter().enumerate() {
-                                    if let Some(curve) = edge.curve() {
-                                        let indexed = positions.entry(curve.as_str()).or_default();
-
-                                        indexed.push(position);
-                                    }
-                                }
-                                edges_by_curve = Some(positions);
-                            }
-                            let curve_edges = edges_by_curve.as_ref().ok_or_else(|| {
-                                CodecError::Malformed(
-                                    "IGES B-rep source edge index is absent".into(),
-                                )
-                            })?;
-                            let Some(candidates) = curve_edges.get(curve_id.as_str()) else {
+                            let Some(candidates) =
+                                edges_by_curve.get(&ir.geometry.edges, curve_id.as_str())
+                            else {
                                 needs = Some(edge_definition.curve);
                                 valid = false;
                                 break;

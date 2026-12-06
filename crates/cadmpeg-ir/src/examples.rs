@@ -28,6 +28,7 @@ const EPS_EXAMPLES_DIRECTED_SUBD_SUM_E9: f64 = 1.0e-9;
 
 /// Failure while assembling a hand-built example document.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum ExampleError {
     /// A cache constructor rejected its payload.
     #[error(transparent)]
@@ -307,6 +308,7 @@ pub fn unit_cube() -> Result<CadIr, ExampleError> {
 /// Adds the root definition that a document holding a model record states
 /// (§8.1), listing the bodies no other definition lists. A document that
 /// states a root keeps it.
+#[doc(hidden)]
 pub fn add_document_root(ir: &mut CadIr) {
     use crate::products::{ExternalDocument, ProductDefinition};
     if ir
@@ -351,6 +353,7 @@ pub fn add_document_root(ir: &mut CadIr) {
 }
 
 /// A canonical fixture covering directed `SubD` and a Sum procedural surface.
+#[doc(hidden)]
 pub fn directed_subd_sum() -> Result<CadIr, ExampleError> {
     let mut ir = CadIr::empty();
     ir.geometry.curves = vec![

@@ -219,7 +219,7 @@ fn entity_schema_registry_covers_arenas_and_unit_cube_references_resolve() {
 #[test]
 fn arena_registry_drives_counts_and_diff_dispatch() {
     let ir = unit_cube().expect("valid unit cube fixture");
-    let report = validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
+    let report = validate_neutral(&ir).expect("validate the neutral model");
     let diff_kinds = diff(&ir, &ir)
         .per_arena
         .into_iter()
@@ -1016,7 +1016,7 @@ fn an_arena_out_of_order_is_written_sorted_and_the_strict_reader_refuses_it() {
     // keeps records of one id in their order.
     let mut unsorted = ir.clone();
     unsorted.geometry.points.swap(0, 1);
-    let report = validate_neutral(&unsorted, Vec::new()).expect("validate in memory");
+    let report = validate_neutral(&unsorted).expect("validate in memory");
     assert!(report
         .findings
         .iter()

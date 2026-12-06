@@ -10,6 +10,7 @@ use cadmpeg_core::json;
 
 mod lost_pmi;
 mod lost_product_members;
+mod release_lost_ids;
 
 use super::{give_up, release_lost, take, Arena, References, Released, Seed};
 use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
@@ -142,7 +143,7 @@ fn gone(ir: &CadIr, seed: &str, outcome: &Outcome) -> BTreeSet<String> {
 
 fn holds(ir: &CadIr, id: &str) -> bool {
     ir.references_from(References::default())
-        .held
+        .ids
         .contains_key(id)
 }
 
@@ -151,7 +152,7 @@ fn holds(ir: &CadIr, id: &str) -> bool {
 #[track_caller]
 fn assert_closed(ir: &CadIr, seed: &str, outcome: &Outcome) {
     let gone = gone(ir, seed, outcome);
-    let names: Vec<String> = crate::validate::validate_neutral(ir, Vec::new())
+    let names: Vec<String> = crate::validate::validate_neutral(ir)
         .expect("validation runs")
         .findings
         .into_iter()
@@ -1056,7 +1057,7 @@ fn a_cache_that_names_a_lost_record_is_cleared_and_the_construction_stays() {
 
 /// Each Error finding of `ir`, by rule and record.
 fn errors(ir: &CadIr) -> BTreeSet<(String, Option<String>)> {
-    crate::validate::validate_neutral(ir, Vec::new())
+    crate::validate::validate_neutral(ir)
         .expect("validation runs")
         .findings
         .into_iter()
@@ -1104,7 +1105,7 @@ fn findings(
     ir: &CadIr,
     checks: &[crate::report::check::Check],
 ) -> BTreeSet<(String, Option<String>)> {
-    crate::validate::validate_neutral(ir, Vec::new())
+    crate::validate::validate_neutral(ir)
         .expect("validation runs")
         .findings
         .into_iter()
@@ -1434,7 +1435,7 @@ fn a_carrier_a_delta_leaves_with_no_user_is_dropped() {
     );
     assert!(!outcome.dropped.contains(carrier.id.as_str()));
     assert!(delta(&ir).records.surfaces.is_empty());
-    let naming: Vec<String> = crate::validate::validate_neutral(&ir, Vec::new())
+    let naming: Vec<String> = crate::validate::validate_neutral(&ir)
         .expect("validation runs")
         .findings
         .into_iter()
@@ -1446,7 +1447,7 @@ fn a_carrier_a_delta_leaves_with_no_user_is_dropped() {
 
 /// The validation findings on resolved states.
 fn resolved_findings(ir: &CadIr) -> BTreeSet<String> {
-    crate::validate::validate_neutral(ir, Vec::new())
+    crate::validate::validate_neutral(ir)
         .expect("validation runs")
         .findings
         .into_iter()
@@ -1597,8 +1598,8 @@ fn names_by_holder(
 ) -> BTreeMap<(Arena, String), BTreeSet<String>> {
     let references = ir.references_from(references);
     let mut names: BTreeMap<(Arena, String), BTreeSet<String>> = BTreeMap::new();
-    for (target, slots) in &references.named_by {
-        for slot in slots {
+    for (target, &index) in &references.ids {
+        for slot in &references.named_by[index] {
             let holder = &references.holders[*slot];
             if holder.1 != *target {
                 names

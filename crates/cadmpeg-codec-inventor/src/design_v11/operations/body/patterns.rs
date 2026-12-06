@@ -15,11 +15,11 @@ use cadmpeg_ir::design::ops::{
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::units::UnitVector3;
-use cadmpeg_ir::units::{FeatureDirection3, FinitePoint3};
+use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
 
 use super::super::{selections, swept, Projected};
 
-fn plane(origin: FinitePoint3, normal: FeatureDirection3) -> Projected<Construction<kinds::Plane>> {
+fn plane(origin: FinitePoint3, normal: NonzeroVector3) -> Projected<Construction<kinds::Plane>> {
     let normal = swept::direction(normal)?
         .resolved
         .ok_or("the mirror normal is absent")?;
@@ -160,7 +160,7 @@ pub(in crate::design_v11::operations) fn mirrored_bodies(
     normal: UnitVector3,
     named: Option<&str>,
 ) -> Projected<new::Pattern> {
-    let mut plane = plane(origin, FeatureDirection3::from(normal))?;
+    let mut plane = plane(origin, NonzeroVector3::from(normal))?;
     if let Some(named) = named {
         plane
             .inputs

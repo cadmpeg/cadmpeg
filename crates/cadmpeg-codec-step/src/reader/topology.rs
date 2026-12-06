@@ -80,7 +80,7 @@ pub(super) fn retain_noncanonical_face_sources(
     ctx: &DecodeContext<'_>,
 ) -> Result<(), CodecError> {
     for &face_step in topology.faces_by_source.keys() {
-        let Some(record) = exchange.records().get(&face_step) else {
+        let Some(record) = exchange.records().get(face_step) else {
             continue;
         };
         let Some(info) = face_attributes(face_step, record, exchange, &mut BTreeSet::new(), ctx)?
@@ -94,7 +94,7 @@ pub(super) fn retain_noncanonical_face_sources(
             .filter(|id| {
                 exchange
                     .records()
-                    .get(id)
+                    .get(**id)
                     .is_some_and(|record| record.partial("FACE_OUTER_BOUND").is_some())
             })
             .count();
@@ -227,11 +227,11 @@ pub(super) fn representation_bodies(
     let mut body_ids = BTreeSet::new();
     if let Some(items) = exchange
         .records()
-        .get(&representation)
+        .get(representation)
         .and_then(representation_item_values)
     {
         for item in items.iter().filter_map(ValueExt::reference) {
-            let Some(record) = exchange.records().get(&item) else {
+            let Some(record) = exchange.records().get(item) else {
                 continue;
             };
             if let Some(bodies) = topology.body_by_root.get(&item) {
@@ -295,7 +295,7 @@ fn assembly_placement_orientation(exchange: &Exchange) -> BTreeMap<u64, Option<(
         else {
             continue;
         };
-        let Some(shape_record) = exchange.records().get(&shape) else {
+        let Some(shape_record) = exchange.records().get(shape) else {
             continue;
         };
         let Some(definition) = named_reference(shape_record, "PRODUCT_DEFINITION_SHAPE", 2, 0)
@@ -320,13 +320,13 @@ fn assembly_placement_orientation(exchange: &Exchange) -> BTreeMap<u64, Option<(
         else {
             continue;
         };
-        let Some(shape_record) = exchange.records().get(&shape) else {
+        let Some(shape_record) = exchange.records().get(shape) else {
             continue;
         };
         let Some(usage) = named_reference(shape_record, "PRODUCT_DEFINITION_SHAPE", 2, 0) else {
             continue;
         };
-        let Some(usage_record) = exchange.records().get(&usage) else {
+        let Some(usage_record) = exchange.records().get(usage) else {
             continue;
         };
         let Some(parent) = named_reference(usage_record, "NEXT_ASSEMBLY_USAGE_OCCURRENCE", 3, 0)
@@ -458,7 +458,7 @@ pub(super) fn mapped_representation(record: &RawRecord, exchange: &Exchange) -> 
     let map = named_reference(record, "MAPPED_ITEM", 1, 0)?;
     exchange
         .records()
-        .get(&map)
+        .get(map)
         .and_then(|map| named_reference(map, "REPRESENTATION_MAP", 1, 1))
 }
 
@@ -528,7 +528,7 @@ pub(super) fn decode(
             vertices.remove(&vertex_id);
         } else if let Some(entity) = exchange
             .records()
-            .get(&point_id)
+            .get(point_id)
             .and_then(super::geometry::non_point_geometry)
         {
             exchange.lost().give_up(
@@ -556,7 +556,7 @@ pub(super) fn decode(
         for model in items.iter().filter_map(Value::reference) {
             if exchange
                 .records()
-                .get(&model)
+                .get(model)
                 .is_none_or(|record| record.partial("EDGE_BASED_WIREFRAME_MODEL").is_none())
             {
                 continue;
@@ -599,7 +599,7 @@ pub(super) fn decode(
             }
             let scoped = exchange
                 .records()
-                .get(&model)
+                .get(model)
                 .and_then(|record| named_reference_values(record, "EDGE_BASED_WIREFRAME_MODEL", 1))
                 .is_some_and(|sets| sets.len() > 1);
             settle_lost_members(
@@ -1055,7 +1055,7 @@ fn geometric_set_omissions(
     };
     let mut omitted = Vec::new();
     for set_id in set_ids.iter().filter_map(Value::reference) {
-        let Some(set) = exchange.records().get(&set_id) else {
+        let Some(set) = exchange.records().get(set_id) else {
             continue;
         };
         let Some(set_type) = most_specific(set, &["GEOMETRIC_SET", "GEOMETRIC_CURVE_SET"]) else {
@@ -1271,7 +1271,7 @@ fn build_wire(
     point_positions: &CarrierIndex,
     losses: &mut Vec<LossNote>,
 ) -> Result<BuildOutcome, CodecError> {
-    let Some(model) = exchange.records().get(&id) else {
+    let Some(model) = exchange.records().get(id) else {
         return Ok(BuildOutcome::Partial {
             built: Vec::new(),
             failures: BuildFailures {
@@ -1338,7 +1338,7 @@ fn build_wire_set(
         edefs,
         point_positions,
     } = sources;
-    let Some(set) = exchange.records().get(&set_id) else {
+    let Some(set) = exchange.records().get(set_id) else {
         return Ok(None);
     };
     let Some(set_type) = most_specific(set, &["CONNECTED_EDGE_SUB_SET", "CONNECTED_EDGE_SET"])
@@ -1492,7 +1492,7 @@ fn build_shell_wire(
     scope_root: bool,
     losses: &mut Vec<LossNote>,
 ) -> Result<BuildOutcome, CodecError> {
-    let Some(model) = exchange.records().get(&id) else {
+    let Some(model) = exchange.records().get(id) else {
         return Ok(BuildOutcome::Partial {
             built: Vec::new(),
             failures: BuildFailures {
@@ -1553,7 +1553,7 @@ fn build_shell_wire_set(
         scoped,
         root: scope_root,
     } = scope;
-    let Some(shell_record) = exchange.records().get(&shell_id) else {
+    let Some(shell_record) = exchange.records().get(shell_id) else {
         return Ok(None);
     };
     let mut typed = HashSet::new();
@@ -1567,7 +1567,7 @@ fn build_shell_wire_set(
             return Ok(None);
         };
         for loop_id in loop_ids.iter().filter_map(Value::reference) {
-            let Some(loop_record) = exchange.records().get(&loop_id) else {
+            let Some(loop_record) = exchange.records().get(loop_id) else {
                 return Ok(None);
             };
             if loop_record.partial("EDGE_LOOP").is_some() {
@@ -1575,7 +1575,7 @@ fn build_shell_wire_set(
                     return Ok(None);
                 };
                 for oriented_id in oriented_ids.iter().filter_map(Value::reference) {
-                    let Some(oriented) = exchange.records().get(&oriented_id) else {
+                    let Some(oriented) = exchange.records().get(oriented_id) else {
                         return Ok(None);
                     };
                     let Some(edge_id) = oriented_edge_reference(oriented) else {
@@ -1614,7 +1614,7 @@ fn build_shell_wire_set(
         let Some(loop_id) = named_reference(shell_record, "VERTEX_SHELL", 1, 0) else {
             return Ok(None);
         };
-        let Some(loop_record) = exchange.records().get(&loop_id) else {
+        let Some(loop_record) = exchange.records().get(loop_id) else {
             return Ok(None);
         };
         if loop_record.partial("VERTEX_LOOP").is_none() {
@@ -1772,7 +1772,7 @@ fn mark_standalone_geometric_set(
     };
     let mut decoded = false;
     for set_id in set_ids.iter().filter_map(ValueExt::reference) {
-        let Some(set) = exchange.records().get(&set_id) else {
+        let Some(set) = exchange.records().get(set_id) else {
             continue;
         };
         let Some(set_type) = most_specific(set, &["GEOMETRIC_SET", "GEOMETRIC_CURVE_SET"]) else {
@@ -1828,7 +1828,7 @@ fn build_geometric_set(
     let mut faces = Vec::new();
     let mut bounded = BoundedFaceParts::default();
     for set_id in set_ids.iter().filter_map(ValueExt::reference) {
-        let Some(set) = exchange.records().get(&set_id) else {
+        let Some(set) = exchange.records().get(set_id) else {
             losses.push(StepLossCode::DecodeWarning.note(format!(
                 "GEOMETRICALLY_BOUNDED_SURFACE_SHAPE_REPRESENTATION #{id} skipped missing set #{set_id}"
             )));
@@ -1861,7 +1861,7 @@ fn build_geometric_set(
                         .dash(key_word!("set"))
                         .dash(id),
                 ));
-                let bounded_face = match exchange.records().get(&surface_step) {
+                let bounded_face = match exchange.records().get(surface_step) {
                     Some(record) if record.partial("CURVE_BOUNDED_SURFACE").is_some() => {
                         curve_bounded_face_loops(
                             &face_id,
@@ -2085,7 +2085,7 @@ fn curve_bounded_face_loops(
         let flagged = sources
             .exchange
             .records()
-            .get(&boundary_step)
+            .get(boundary_step)
             .is_some_and(|boundary| boundary.partial("OUTER_BOUNDARY_CURVE").is_some());
         let area = match support {
             Some(support) => boundary_parameter_area(support, &segments, sources)?,
@@ -2571,7 +2571,7 @@ fn edge_def_for(
     if active.contains(&id) {
         return Ok(None);
     }
-    let result = if let Some(record) = exchange.records().get(&id) {
+    let result = if let Some(record) = exchange.records().get(id) {
         match most_specific(
             record,
             &[
@@ -2652,7 +2652,7 @@ fn edge_curve_id_reported(
         )));
         return None;
     };
-    let curve = exchange.records().get(&curve_step);
+    let curve = exchange.records().get(curve_step);
     let carrier = curve_carrier_record(curve_step, exchange);
     if carrier.is_none()
         && curve.is_some_and(|record| {
@@ -3002,7 +3002,7 @@ fn root_shell_steps(
     if root.partial("FACE_BASED_SURFACE_MODEL").is_some() {
         let values = named_reference_values(root, "FACE_BASED_SURFACE_MODEL", 1)?;
         for set_step in values.iter().filter_map(ValueExt::reference) {
-            let set = exchange.records().get(&set_step)?;
+            let set = exchange.records().get(set_step)?;
             connected_face_set_type(set)?;
             ids.push(set_step);
         }
@@ -3048,7 +3048,7 @@ fn root_shell_steps(
 fn shell_faces(shell: u64, exchange: &Exchange) -> Vec<u64> {
     exchange
         .records()
-        .get(&shell)
+        .get(shell)
         .and_then(|record| connected_set_members(record, connected_face_set_type(record)?))
         .into_iter()
         .flatten()
@@ -3354,7 +3354,7 @@ fn build_one(
         }
         used_shells.insert(shell_step);
         let sr = require_carrier(
-            exchange.records().get(&shell_step),
+            exchange.records().get(shell_step),
             failure,
             shell_step,
             CarrierKind::ShellRecord,
@@ -3411,7 +3411,7 @@ fn build_one(
             }
             used_faces.insert((shell_step, face_step));
             let fr = require_carrier(
-                exchange.records().get(&face_step),
+                exchange.records().get(face_step),
                 failure,
                 face_step,
                 CarrierKind::FaceRecord,
@@ -3437,7 +3437,7 @@ fn build_one(
                 .filter(|bound_step| {
                     exchange
                         .records()
-                        .get(bound_step)
+                        .get(**bound_step)
                         .is_some_and(|bound| bound.partial("FACE_OUTER_BOUND").is_some())
                 })
                 .count();
@@ -3496,7 +3496,7 @@ fn build_one(
                 != face_info.surface.is_some_and(|surface| {
                     exchange
                         .records()
-                        .get(&surface)
+                        .get(surface)
                         .is_some_and(super::geometry::reversed_torus_record)
                 });
             let fid = FaceId::from(ids::data(
@@ -3516,7 +3516,7 @@ fn build_one(
             let mut loop_ids = vec![];
             for bound_step in face_info.bounds {
                 let br = require_carrier(
-                    exchange.records().get(&bound_step),
+                    exchange.records().get(bound_step),
                     failure,
                     bound_step,
                     CarrierKind::FaceBound,
@@ -3539,7 +3539,7 @@ fn build_one(
                 )
                 .ok_or(BuildError::Absent)?;
                 let lr = require_carrier(
-                    exchange.records().get(&loop_step),
+                    exchange.records().get(loop_step),
                     failure,
                     loop_step,
                     CarrierKind::LoopRecord,
@@ -3731,7 +3731,7 @@ fn build_one(
                 let mut coedge_ids = vec![];
                 for use_step in uses {
                     let o = require_carrier(
-                        exchange.records().get(&use_step).and_then(oriented_def),
+                        exchange.records().get(use_step).and_then(oriented_def),
                         failure,
                         use_step,
                         CarrierKind::OrientedEdgeDefinition,
@@ -3757,13 +3757,13 @@ fn build_one(
                     {
                         let explicit_pcurve = surface_step.and_then(|surface_step| {
                             let pcurve_step = pcurve?;
-                            let pcurve = exchange.records().get(&pcurve_step)?;
+                            let pcurve = exchange.records().get(pcurve_step)?;
                             let pcurve_id = PcurveId::from(ids::data(kind!("pcurve"), pcurve_step));
                             let edge_curve = edge.curve()?;
                             let associated =
                                 exchange
                                     .records()
-                                    .get(&edge_curve)
+                                    .get(edge_curve)
                                     .is_some_and(|curve_record| {
                                         surface_curve_pcurves(curve_record)
                                             .any(|step| step == pcurve_step)
@@ -4533,10 +4533,10 @@ fn implicit_face_points(
 ) -> Option<std::vec::Vec<std::vec::Vec<cadmpeg_ir::math::Point3>>> {
     let mut loops = Vec::new();
     for &bound_step in bounds {
-        let bound = exchange.records().get(&bound_step)?;
+        let bound = exchange.records().get(bound_step)?;
         let bound_type = face_bound_attribute_type(bound)?;
         let loop_step = named_reference(bound, bound_type, 1, 0)?;
-        let loop_record = exchange.records().get(&loop_step)?;
+        let loop_record = exchange.records().get(loop_step)?;
         loop_record.partial("POLY_LOOP")?;
         let bound_forward = named_logical(bound, bound_type, 2, 0)?;
         let point_values = named_reference_values(loop_record, "POLY_LOOP", 1)?;
@@ -4697,7 +4697,7 @@ fn associated_pcurves(
     exchange: &Exchange,
     decoded_pcurves: &BTreeSet<u64>,
 ) -> std::vec::Vec<cadmpeg_ir::ids::PcurveId> {
-    let Some(curve) = exchange.records().get(&curve_step) else {
+    let Some(curve) = exchange.records().get(curve_step) else {
         return Vec::new();
     };
     if !curve.partials.iter().any(|partial| {
@@ -4710,7 +4710,7 @@ fn associated_pcurves(
     }
     let mut associated = Vec::new();
     for pcurve_step in surface_curve_pcurves(curve) {
-        let Some(pcurve) = exchange.records().get(&pcurve_step) else {
+        let Some(pcurve) = exchange.records().get(pcurve_step) else {
             continue;
         };
         if pcurve.partial("PCURVE").is_some()
@@ -5833,7 +5833,7 @@ fn shell_def_cached(
         return Ok(None);
     }
     active.insert(reference);
-    let result = if let Some(record) = exchange.records().get(&reference) {
+    let result = if let Some(record) = exchange.records().get(reference) {
         match most_specific(
             record,
             &[
@@ -5974,7 +5974,7 @@ fn face_attributes_inner<'a>(
             let Some(face_element) = oriented_face_element(record) else {
                 return Ok(None);
             };
-            let Some(element_record) = exchange.records().get(&face_element) else {
+            let Some(element_record) = exchange.records().get(face_element) else {
                 return Ok(None);
             };
             let Some(mut base) =
@@ -5998,7 +5998,7 @@ fn face_attributes_inner<'a>(
             let Some(parent) = subface_parent(record) else {
                 return Ok(None);
             };
-            let Some(parent_record) = exchange.records().get(&parent) else {
+            let Some(parent_record) = exchange.records().get(parent) else {
                 return Ok(None);
             };
             let Some(mut parent_info) =
@@ -6148,7 +6148,7 @@ fn direct_face_bounds(record: &RawRecord, exchange: &Exchange) -> Option<std::ve
         if items.is_empty()
             || !items.iter().all(|item| {
                 item.reference().is_some_and(|id| {
-                    exchange.records().get(&id).is_some_and(|bound| {
+                    exchange.records().get(id).is_some_and(|bound| {
                         bound.partial("FACE_BOUND").is_some()
                             || bound.partial("FACE_OUTER_BOUND").is_some()
                     })
@@ -6330,7 +6330,7 @@ fn validate_subset_parent(
     };
     if exchange
         .records()
-        .get(&parent)
+        .get(parent)
         .is_some_and(|parent_record| most_specific(parent_record, &[base_type]) == Some(base_type))
     {
         true

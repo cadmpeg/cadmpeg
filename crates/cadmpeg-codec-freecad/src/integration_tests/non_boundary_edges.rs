@@ -345,3 +345,58 @@ fn non_boundary_uses_keep_roles_order_pcurves_and_mixed_loop_links() {
         .stated()
         .any(|id| Some(id) == wire.boundary_loop.as_ref()));
 }
+
+#[test]
+fn shared_internal_edge_has_one_wire_owner_across_shells() {
+    use std::fmt::Write as _;
+
+    let (header, topology) = CYLINDER.split_once("TShapes 17\n").unwrap();
+    let mut brep = format!("{header}TShapes 18\n");
+    for line in topology.lines() {
+        if line.starts_with("So ") {
+            brep.push_str("Sh 1001000 +6 0 +5 0 +4 0 *\n");
+            brep.push_str("So 1001000 +3 0 +2 0 *\n");
+        } else if let Some((geometry, children)) = line.split_once("1001000") {
+            brep.push_str(geometry);
+            brep.push_str("1001000");
+            for token in children.split_whitespace() {
+                brep.push(' ');
+                if token.starts_with(['+', '-', 'i', 'e']) {
+                    let index = token[1..].parse::<usize>().unwrap();
+                    write!(brep, "{}{}", &token[..1], index + 1).unwrap();
+                } else {
+                    brep.push_str(token);
+                }
+            }
+            brep.push('\n');
+        } else {
+            brep.push_str(line);
+            brep.push('\n');
+        }
+    }
+    let decoded = decode(&brep);
+    assert_valid_document(decoded.ir());
+    assert_eq!(decoded.ir().geometry.shells.len(), 2);
+    assert_eq!(decoded.ir().geometry.faces.len(), 6);
+    assert_eq!(decoded.ir().geometry.edges.len(), 4);
+    assert_eq!(
+        decoded
+            .ir()
+            .geometry
+            .shells
+            .iter()
+            .flat_map(cadmpeg_ir::topology::Shell::wire_edges)
+            .count(),
+        1
+    );
+    let code = FreecadLossCode::TopologyWireOwnershipRetained.note("").code;
+    assert_eq!(
+        decoded
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code == code)
+            .count(),
+        1
+    );
+}

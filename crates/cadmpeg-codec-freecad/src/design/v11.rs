@@ -209,6 +209,48 @@ pub(crate) fn project(
         properties,
         losses,
     );
+    let bodies = objects
+        .iter()
+        .filter(|object| super::is_body(&object.type_name))
+        .map(|object| object.id().as_str())
+        .collect::<BTreeSet<_>>();
+    let bindings = properties
+        .iter()
+        .filter(|property| {
+            bodies.contains(property.owner.as_str()) && property.name == "ExpressionEngine"
+        })
+        .flat_map(|engine| {
+            engine.values().iter().filter_map(move |value| {
+                if value.tag != "Expression" || !value.attributes.contains_key("expression") {
+                    return None;
+                }
+                let path = value.attributes.get("path")?;
+                let name = path
+                    .strip_prefix('.')
+                    .unwrap_or(path)
+                    .strip_suffix(".Enum")?;
+                Some((engine.owner.as_str(), name))
+            })
+        })
+        .collect::<BTreeSet<_>>();
+    for property in properties.iter().filter(|property| {
+        property.type_name == "App::PropertyEnumeration"
+            && matches!(
+                property.body,
+                crate::native::PropertyBody::Persisted {
+                    dynamic: Some(_),
+                    ..
+                }
+            )
+            && bindings.contains(&(property.owner.as_str(), property.name.as_str()))
+    }) {
+        losses.push(
+            FreecadLossCode::ParameterConfigurationTableNotTransferred.note(format!(
+                "{}: configuration table is not stated as configurations",
+                property.id
+            )),
+        );
+    }
     if features.is_empty() && parameters.is_empty() {
         return Ok(());
     }

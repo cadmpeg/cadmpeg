@@ -40,8 +40,7 @@ const ASPECTS: &str = "#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.))
 
 fn decode(records: &str) -> DecodeResult {
     let result = decode_inline(&format!("{ASPECTS}{records}"));
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone()).expect("checks");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("checks");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
     result
 }

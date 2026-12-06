@@ -20,7 +20,7 @@ use cadmpeg_ir::topology::{
 use cadmpeg_ir::{AnnotationBuilder, Exactness, SourceObjectAssociation};
 
 use crate::container::ContainerScan;
-use crate::topology::HalfEdgeId;
+use crate::topology::{HalfEdgeId, Side};
 
 use super::super::expanded::half_edge_ref;
 use super::super::native::annotate;
@@ -688,7 +688,7 @@ fn report_incomplete_compact_frame_components(
 fn retain_complete_compact_frame_boundary_components(
     scan: &ContainerScan,
     eligible_faces: &mut BTreeMap<u32, Vec<&crate::topology::Loop>>,
-    ir: &CadIr,
+    (ir, model_curves): (&CadIr, &NumberedIdentityPositions),
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
@@ -709,15 +709,9 @@ fn retain_complete_compact_frame_boundary_components(
                 .flat_map(|lp| lp.half_edges())
                 .map(|edge| edge.curve_id)
                 .filter(|curve_id| {
-                    let curve = crate::decode::uniqueness::exactly_one(
-                        ir.geometry.curves.iter().filter(|curve| {
-                            crate::identity::matches_numbered_identity(
-                                curve.id.as_str(),
-                                "creo:visibgeom:curve#",
-                                *curve_id,
-                            )
-                        }),
-                    );
+                    let curve = model_curves
+                        .unique(*curve_id)
+                        .map(|position| &ir.geometry.curves[position]);
                     !curve.is_some_and(|curve| {
                         source_carriers
                             .curve_geometry(curve)
@@ -1109,10 +1103,18 @@ fn component_is_closed(
     half_edges: &BTreeMap<HalfEdgeId, &crate::topology::HalfEdge>,
     faces: &[FaceRegionKey],
 ) -> bool {
+    let sources: BTreeSet<u32> = faces.iter().map(|face| face.source).collect();
     component_face_curves.iter().all(|curve_id| {
         let mut face_uses = emitted_half_edges
-            .iter()
-            .filter(|half_edge| half_edge.curve_id == *curve_id)
+            .range(
+                HalfEdgeId {
+                    curve_id: *curve_id,
+                    side: Side::Zero,
+                }..=HalfEdgeId {
+                    curve_id: *curve_id,
+                    side: Side::One,
+                },
+            )
             .filter_map(|half_edge| half_edges.get(half_edge))
             .filter_map(|half_edge| half_edge.face_id);
         let (Some(first), Some(second), None) =
@@ -1120,8 +1122,7 @@ fn component_is_closed(
         else {
             return false;
         };
-        faces.iter().any(|face| face.source == first.get())
-            && faces.iter().any(|face| face.source == second.get())
+        sources.contains(&first.get()) && sources.contains(&second.get())
     })
 }
 
@@ -1211,13 +1212,22 @@ struct NativeCircleLoop {
 struct NativeCurveEvidence<'a> {
     typed_nonlinear_curve_ids: &'a BTreeSet<u32>,
     model_curves: &'a [Curve],
+    curve_positions: &'a NumberedIdentityPositions,
     source_carriers: &'a crate::decode::source_carriers::SourceUnitCarriers,
+}
+
+impl<'a> NativeCurveEvidence<'a> {
+    /// Return the only model curve that names `curve_id`.
+    fn model_curve(&self, curve_id: u32) -> Option<&'a Curve> {
+        self.curve_positions
+            .unique(curve_id)
+            .map(|position| &self.model_curves[position])
+    }
 }
 
 fn native_circle_loop_geometry(
     lp: &crate::topology::Loop,
-    model_curves: &[Curve],
-    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
+    evidence: NativeCurveEvidence<'_>,
 ) -> Option<NativeCircleLoop> {
     let [first, second] = lp.half_edges() else {
         return None;
@@ -1225,26 +1235,14 @@ fn native_circle_loop_geometry(
     if first.curve_id == second.curve_id {
         return None;
     }
-    let first = exactly_one(model_curves.iter().filter(|curve| {
-        crate::identity::matches_numbered_identity(
-            curve.id.as_str(),
-            "creo:visibgeom:curve#",
-            first.curve_id,
-        )
-    }))?;
-    let second = exactly_one(model_curves.iter().filter(|curve| {
-        crate::identity::matches_numbered_identity(
-            curve.id.as_str(),
-            "creo:visibgeom:curve#",
-            second.curve_id,
-        )
-    }))?;
+    let first = evidence.model_curve(first.curve_id)?;
+    let second = evidence.model_curve(second.curve_id)?;
     let (
         CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)),
         CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve_2)),
     ) = (
-        source_carriers.curve_geometry(first),
-        source_carriers.curve_geometry(second),
+        evidence.source_carriers.curve_geometry(first),
+        evidence.source_carriers.curve_geometry(second),
     )
     else {
         return None;
@@ -1272,8 +1270,7 @@ fn ordered_two_edge_circle_loops<'a>(
     loops: &[&'a crate::topology::Loop],
     polygons: &[Vec<[f64; 2]>],
     surface: &SurfaceGeometry,
-    model_curves: &[Curve],
-    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
+    evidence: NativeCurveEvidence<'_>,
 ) -> Option<Vec<&'a crate::topology::Loop>> {
     if loops.len() < 2 || loops.len() != polygons.len() {
         return None;
@@ -1285,7 +1282,7 @@ fn ordered_two_edge_circle_loops<'a>(
     let normal = plane_surface.frame().axis().as_raw();
     let mut circle_loops = Vec::new();
     for lp in loops {
-        let circle = native_circle_loop_geometry(lp, model_curves, source_carriers)?;
+        let circle = native_circle_loop_geometry(lp, evidence)?;
         circle_loops.push(circle);
     }
     let normal_length = normal.norm();
@@ -1371,7 +1368,7 @@ fn planar_circle_loop_parameters(
     let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) = surface else {
         return None;
     };
-    let circle = native_circle_loop_geometry(lp, evidence.model_curves, evidence.source_carriers)?;
+    let circle = native_circle_loop_geometry(lp, evidence)?;
     let normal = plane.frame().axis().as_raw();
     let origin = plane.origin().get();
     let center = circle.center.get();
@@ -1540,13 +1537,7 @@ fn ordered_polygon_circle_loops<'a>(
             .filter_map(|(index, polygon)| (polygon.len() >= 3).then_some(index)),
     )?;
     for half_edge in loops[outer].half_edges() {
-        let curve = exactly_one(evidence.model_curves.iter().filter(|curve| {
-            crate::identity::matches_numbered_identity(
-                curve.id.as_str(),
-                "creo:visibgeom:curve#",
-                half_edge.curve_id,
-            )
-        }))?;
+        let curve = evidence.model_curve(half_edge.curve_id)?;
         matches!(
             evidence.source_carriers.curve_geometry(curve),
             CurveGeometry::Solved(SolvedCurveGeometry::Line(_))
@@ -1590,13 +1581,7 @@ fn bounded_planar_circle_loop_parameters(
     };
     let mut midpoints = [Vector3::new(0.0, 0.0, 0.0); 2];
     for (midpoint, half_edge) in midpoints.iter_mut().zip(lp.half_edges()) {
-        let curve = exactly_one(evidence.model_curves.iter().filter(|curve| {
-            crate::identity::matches_numbered_identity(
-                curve.id.as_str(),
-                "creo:visibgeom:curve#",
-                half_edge.curve_id,
-            )
-        }))?;
+        let curve = evidence.model_curve(half_edge.curve_id)?;
         let [start, end] = curve.parameter_range?.endpoints();
         scalar_values_agree((end - start).abs(), std::f64::consts::PI).then_some(())?;
         let CurveGeometry::Solved(SolvedCurveGeometry::Circle(carrier)) =
@@ -1766,14 +1751,11 @@ fn ordered_native_parameter_face_loops<'a>(
     if let Some(ordered) = ordered_parameter_face_loops(copied_loops, &polygons) {
         Ok(Some(ordered))
     } else {
-        Ok(ordered_two_edge_circle_loops(
-            loops,
-            &polygons,
-            surface,
-            curve_evidence.model_curves,
-            curve_evidence.source_carriers,
+        Ok(
+            ordered_two_edge_circle_loops(loops, &polygons, surface, curve_evidence).or_else(
+                || ordered_polygon_circle_loops(loops, &polygons, surface, curve_evidence),
+            ),
         )
-        .or_else(|| ordered_polygon_circle_loops(loops, &polygons, surface, curve_evidence)))
     }
 }
 
@@ -2414,13 +2396,7 @@ fn topology_boundary_sense(
     let mut points = Vec::new();
     let mut bindings = Vec::new();
     for edge in lp.half_edges() {
-        let curve = exactly_one(evidence.model_curves.iter().filter(|curve| {
-            crate::identity::matches_numbered_identity(
-                curve.id.as_str(),
-                "creo:visibgeom:curve#",
-                edge.curve_id,
-            )
-        }))?;
+        let curve = evidence.model_curve(edge.curve_id)?;
         matches!(
             evidence.source_carriers.curve_geometry(curve),
             CurveGeometry::Solved(SolvedCurveGeometry::Line(_))
@@ -2983,6 +2959,7 @@ pub(in super::super) fn transfer_native_brep(
                     NativeCurveEvidence {
                         typed_nonlinear_curve_ids: &typed_nonlinear_curve_ids,
                         model_curves: &ir.geometry.curves,
+                        curve_positions: &model_curves,
                         source_carriers,
                     },
                 )
@@ -3006,6 +2983,7 @@ pub(in super::super) fn transfer_native_brep(
         let curve_evidence = NativeCurveEvidence {
             typed_nonlinear_curve_ids: &typed_nonlinear_curve_ids,
             model_curves: &ir.geometry.curves,
+            curve_positions: &model_curves,
             source_carriers,
         };
         let ordered = if ordered.is_some() {
@@ -3046,6 +3024,7 @@ pub(in super::super) fn transfer_native_brep(
             NativeCurveEvidence {
                 typed_nonlinear_curve_ids: &typed_nonlinear_curve_ids,
                 model_curves: &ir.geometry.curves,
+                curve_positions: &model_curves,
                 source_carriers,
             },
         )? {
@@ -3058,7 +3037,7 @@ pub(in super::super) fn transfer_native_brep(
     retain_complete_compact_frame_boundary_components(
         scan,
         &mut eligible_faces,
-        ir,
+        (ir, &model_curves),
         source_carriers,
         losses,
     );
@@ -3340,7 +3319,7 @@ pub(in super::super) fn transfer_native_brep(
                                 &mut geometry,
                                 (*curve_id, faces),
                                 &native_pcurves,
-                                &ir.geometry.surfaces,
+                                (&ir.geometry.surfaces, &surface_positions),
                                 points,
                                 source_carriers,
                             )?;
@@ -3652,6 +3631,7 @@ pub(in super::super) fn transfer_native_brep(
                                 NativeCurveEvidence {
                                     typed_nonlinear_curve_ids: &typed_nonlinear_curve_ids,
                                     model_curves: &ir.geometry.curves,
+                                    curve_positions: &numbered_curves,
                                     source_carriers,
                                 },
                             )

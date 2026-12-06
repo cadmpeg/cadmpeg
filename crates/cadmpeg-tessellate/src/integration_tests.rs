@@ -1349,7 +1349,7 @@ const SHORT_WORK: usize = 10_000;
 fn a_face_whose_work_runs_out_keeps_an_unfolded_mesh() {
     let (ir, face) = sphere_less_a_lune();
     let mut tessellator = Tessellator::new(&ir, Options::default());
-    let mesh = crate::face::tessellate_within(&mut tessellator, &face, SHORT_WORK).unwrap();
+    let mesh = tessellator.face_within(&face, SHORT_WORK).unwrap();
     for triangle in &mesh.triangles {
         let corner = mesh.positions[triangle[0]];
         let outward = Vector3::new(corner.x, corner.y, corner.z);
@@ -1762,4 +1762,53 @@ fn a_write_session_refusal_refuses_the_faces_meshed_after_it() {
     assert!(Tessellator::new(&cube, Options::default())
         .face(face)
         .is_ok());
+}
+
+/// Faces meshed on worker threads within a write session get the meshes and
+/// refusals of the same faces meshed in order on the calling thread, both in
+/// a live session and in one that a ceiling already refused.
+#[test]
+fn worker_threads_mesh_a_batch_as_the_calling_thread_does() {
+    use std::time::Duration;
+
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+    use cadmpeg_core::parallelism::Schedule;
+    use cadmpeg_ir::eval::admission::EvaluationAdmission;
+
+    let cube = cadmpeg_ir::examples::unit_cube().unwrap();
+    let faces: Vec<_> = cube.geometry.faces.iter().map(|face| &face.id).collect();
+    let mesh = |refused: bool, schedule: Schedule| {
+        let arena = DecodeArena::new();
+        let mut policy = DecodePolicy::service();
+        policy.limits.max_entities = 0;
+        let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
+        if refused {
+            assert!(ctx.charge_entities(1, "a record past the ceiling").is_err());
+        }
+        let mut tessellator =
+            Tessellator::new(&cube, Options::default()).within(EvaluationAdmission::Write(&ctx));
+        tessellator.schedule = schedule;
+        tessellator.faces(&faces)
+    };
+    for refused in [false, true] {
+        let serial = mesh(
+            refused,
+            Schedule {
+                serial_span: Duration::MAX,
+                workers: 1,
+            },
+        );
+        assert_eq!(
+            serial.iter().filter(|mesh| mesh.is_ok()).count(),
+            if refused { 0 } else { faces.len() }
+        );
+        let parallel = mesh(
+            refused,
+            Schedule {
+                serial_span: Duration::ZERO,
+                workers: 4,
+            },
+        );
+        assert_eq!(parallel, serial, "refused session: {refused}");
+    }
 }

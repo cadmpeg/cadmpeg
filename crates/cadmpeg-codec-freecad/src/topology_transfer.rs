@@ -32,7 +32,7 @@ use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal};
 use cadmpeg_ir::scalar::{PositiveLength, PositiveReal};
 use cadmpeg_ir::tessellation::{Meshed, Tessellation};
 use cadmpeg_ir::topology::{
-    Body, BodyKind, Coedge, Edge, Face, Loop, Point, Region, Sense, Shell, Vertex,
+    Body, BodyKind, Coedge, Edge, Face, Loop, Point, Region, Sense, Shell, ShellMember, Vertex,
 };
 use cadmpeg_ir::transform::{Transform, Transform2};
 use cadmpeg_ir::units::NonzeroPoint2;
@@ -157,6 +157,11 @@ pub(crate) fn transfer(
         occurrences.extend(builder.occurrences);
         losses.extend(builder.losses);
         starts.keep_first(ir, payload, losses);
+        retain_wire_owners(
+            &mut ir.geometry.shells[starts.shells..],
+            &ir.geometry.coedges[starts.coedges..],
+            losses,
+        );
     }
     close_radial_rings(&mut ir.geometry.coedges);
     let mut referenced_pcurves = referenced_pcurve_ids(&ir.geometry.coedges);
@@ -248,23 +253,26 @@ fn keep_first_from<T: PartialEq>(
 ) {
     let mut stated = HashMap::new();
     let mut repeated = Vec::new();
-    let mut kept = Vec::with_capacity(arena.len());
-    for (index, record) in arena.drain(..).enumerate() {
-        if index >= start {
-            match stated.get(id(&record)) {
-                Some(&first) if kept[first] == record => {
-                    repeated.push(id(&record).to_owned());
-                    continue;
-                }
-                Some(_) => {}
-                None => {
-                    stated.insert(id(&record).to_owned(), kept.len());
-                }
+    let appended = if start == 0 {
+        let records = std::mem::take(arena);
+        *arena = Vec::with_capacity(records.len());
+        records
+    } else {
+        arena.split_off(start)
+    };
+    for record in appended {
+        match stated.get(id(&record)) {
+            Some(&first) if arena[first] == record => {
+                repeated.push(id(&record).to_owned());
+                continue;
+            }
+            Some(_) => {}
+            None => {
+                stated.insert(id(&record).to_owned(), arena.len());
             }
         }
-        kept.push(record);
+        arena.push(record);
     }
-    *arena = kept;
     for id in repeated {
         losses.push(FreecadLossCode::TopologyRecordRepeated.note(format!(
             "shape payload {} lists one shape twice at one location: {id} is stated once and its later copy is not stated",
@@ -2680,6 +2688,26 @@ fn use_orientation(orientation: TextOrientation) -> cadmpeg_ir::topology::UseOri
         TextOrientation::Reversed => UseOrientation::Reversed,
         TextOrientation::Internal => UseOrientation::Internal,
         TextOrientation::External => UseOrientation::External,
+    }
+}
+
+fn retain_wire_owners(shells: &mut [Shell], coedges: &[Coedge], losses: &mut Vec<LossNote>) {
+    let boundary: HashSet<_> = coedges.iter().map(|coedge| &coedge.edge).collect();
+    let mut owned = HashSet::new();
+    for shell in shells {
+        shell.members.retain(|member| {
+            let ShellMember::WireEdge { id } = member else {
+                return true;
+            };
+            if !boundary.contains(id) && owned.insert(id.clone()) {
+                return true;
+            }
+            losses.push(FreecadLossCode::TopologyWireOwnershipRetained.note(format!(
+                "shell {} edge {id} retains additional wire incidence natively; boundary ownership or the first wire owner supplies neutral ownership",
+                shell.id,
+            )));
+            false
+        });
     }
 }
 

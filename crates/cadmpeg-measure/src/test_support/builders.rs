@@ -1046,6 +1046,61 @@ fn placed_cuboid(
     builder.finish(BodyKind::Solid)
 }
 
+/// The solid right prism over the regular polygon of `sides` corners on the
+/// unit circle in `z = 0`, from `z = 0` to `z = 1`: plane faces whose
+/// carriers face outward, listed bottom, top, then side `i` from corner `i`
+/// to corner `i + 1`.
+pub(crate) fn prism(sides: usize) -> CadIr {
+    let mut builder = Builder::new();
+    let step = std::f64::consts::TAU / f64::from(u32::try_from(sides).expect("side count"));
+    let corner = |index: usize, z: f64| {
+        let angle = step * f64::from(u32::try_from(index % sides).expect("corner"));
+        [angle.cos(), angle.sin(), z]
+    };
+    let bottom: Vec<VertexId> = (0..sides)
+        .map(|index| builder.vertex(corner(index, 0.0)))
+        .collect();
+    let top: Vec<VertexId> = (0..sides)
+        .map(|index| builder.vertex(corner(index, 1.0)))
+        .collect();
+    let next = |index: usize| (index + 1) % sides;
+    let bottom_edges: Vec<EdgeId> = (0..sides)
+        .map(|index| builder.line(&bottom[index], &bottom[next(index)]))
+        .collect();
+    let top_edges: Vec<EdgeId> = (0..sides)
+        .map(|index| builder.line(&top[index], &top[next(index)]))
+        .collect();
+    let vertical: Vec<EdgeId> = (0..sides)
+        .map(|index| builder.line(&bottom[index], &top[index]))
+        .collect();
+    let x_axis = [1.0, 0.0, 0.0];
+    let surface = builder.plane([0.0, 0.0, 0.0], [0.0, 0.0, -1.0], x_axis);
+    let ring: Vec<(EdgeId, Sense)> = std::iter::once(0)
+        .chain((1..sides).rev())
+        .map(|index| (bottom_edges[index].clone(), Sense::Reversed))
+        .collect();
+    builder.face(&surface, Sense::Forward, &[ring], true);
+    let surface = builder.plane([0.0, 0.0, 1.0], [0.0, 0.0, 1.0], x_axis);
+    let ring: Vec<(EdgeId, Sense)> = top_edges
+        .iter()
+        .map(|edge| (edge.clone(), Sense::Forward))
+        .collect();
+    builder.face(&surface, Sense::Forward, &[ring], true);
+    for index in 0..sides {
+        let mid = step * (f64::from(u32::try_from(index).expect("side")) + 0.5);
+        let (sin, cos) = mid.sin_cos();
+        let surface = builder.plane(corner(index, 0.0), [cos, sin, 0.0], [-sin, cos, 0.0]);
+        let ring = vec![
+            (bottom_edges[index].clone(), Sense::Forward),
+            (vertical[next(index)].clone(), Sense::Forward),
+            (top_edges[index].clone(), Sense::Reversed),
+            (vertical[index].clone(), Sense::Reversed),
+        ];
+        builder.face(&surface, Sense::Forward, &[ring], true);
+    }
+    builder.finish(BodyKind::Solid)
+}
+
 /// The solid right circular cylinder of `radius` about `+z` through the
 /// origin, from `z = 0` to `z = height`: a seam-cut side and two discs.
 pub(crate) fn cylinder_solid(radius: f64, height: f64) -> CadIr {
