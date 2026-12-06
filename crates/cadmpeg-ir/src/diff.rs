@@ -8,7 +8,8 @@
 //! tolerance and its caveats, including that the relation is not transitive:
 //! every verdict here concerns exactly the two documents passed in.
 //!
-//! The comparison covers tolerances, every model and native arena, and
+//! The comparison covers fragment, tolerances, up axis, scope, every geometry,
+//! model, design, process, and native arena, and
 //! [`crate::document::SourceMeta`] — the source format id, all dialect layers,
 //! and its attributes, where a codec records the program version, the object
 //! count, and the rest of what it read out of the container.

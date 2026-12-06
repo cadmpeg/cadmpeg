@@ -1,12 +1,8 @@
 # cadmpeg-core
 
-`cadmpeg-core` supplies bounded byte decoding primitives and resource
-policy shared by cadmpeg format codecs. Format crates depend on it for
-bounded address-space views, little- and big-endian readers, decode arenas,
-container entries, and `CodecError`.
+Bounded byte-decoding primitives, address-space views, resource limits, dialect metadata, and shared error types (`CodecError`) used across cadmpeg codecs.
 
-Application code usually depends on a format crate such as
-`cadmpeg-codec-f3d` or `cadmpeg-ir`. This crate is for codec authors.
+Application code normally depends on [`cadmpeg-ir`][ir] and specific codec crates; `cadmpeg-core` is the shared foundation for codec authors and resource-policy configuration.
 
 ## Install
 
@@ -14,33 +10,32 @@ Application code usually depends on a format crate such as
 cargo add cadmpeg-core
 ```
 
-## Versions
+## Key modules
 
-The wire version (`ir_version`) and the crate version move independently. A
-crate release that adds to the wire inside one `ir_version` raises the crate's
-minor version. The report types `ContainerEntry`, `EntryStorage`, `VerbatimSize`,
-`Admission`, `DialectMatch`, `DialectLayers`, `FormatIdentity`, `DecodeDepth`,
-`ContentScope`, `ArenaClass`, and `DefaultSource` follow this wire rule. Match
-exhaustive wire types with a wildcard arm and build them with a constructor where
-one exists, or expect to update on such a release. Items hidden from the API
-documentation are not covered by a version. Use all `cadmpeg-*` crates of one
-release together. An upgrade to `roxmltree` is a breaking crate release.
+- `decode`: `DecodeArena`, `DecodeContext`, `DecodePolicy`, `ResourceLimits`, `DecodeDepth`, `View`, and `InspectOptions`.
+- `bytes` / `io` / `text`: bounded little- and big-endian readers, `ReadSeek`, and text helpers.
+- `dialect` / `target`: `DialectId`, `DialectLayers`, `Admission`, and encoder `TargetDescriptor` types.
+- `container` / `error`: `ContainerEntry`, `EntryStorage`, and `CodecError`.
 
-Build `ResourceLimits` and `DecodePolicy` from `desktop()`, `service()`, or
-`default()`, and `InspectOptions` from `default()`; assign fields afterwards.
-For `ResourceLimits`, a literal with `..ResourceLimits::default()` also works.
-A minor release may add a limit.
+Construct `ResourceLimits` and `DecodePolicy` via `desktop()`, `service()`, or `default()` (or `..ResourceLimits::default()`), and `InspectOptions` via `default()`, overriding fields afterwards.
+
+## Versioning
+
+The wire version (`ir_version`) and crate version evolve independently; wire additions within one `ir_version` bump the crate minor version. Report and metadata types (`ContainerEntry`, `EntryStorage`, `VerbatimSize`, `Admission`, `DialectMatch`, `DialectLayers`, `FormatIdentity`, `DecodeDepth`, `ContentScope`, `ArenaClass`, `DefaultSource`) are exhaustive. Match with a wildcard arm and use constructors where provided. Minor releases may add `ResourceLimits` fields; `#[doc(hidden)]` items carry no stability guarantee. Upgrading the re-exported `roxmltree` version is a breaking release. Pin all `cadmpeg-*` crates to the same release.
 
 ## Documentation
 
 - [API documentation][docs]
-- [Architecture and crate map][architecture]
+- [Decode resource caps][caps]
+- [Architecture][architecture]
 - [Clean-room and legal policy][legal]
 - [Repository][repo]
 
 Requires Rust 1.88 or later. Licensed under Apache-2.0.
 
 [architecture]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/architecture.md
+[caps]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/decode-resource-caps.md
 [docs]: https://docs.rs/cadmpeg-core
+[ir]: https://docs.rs/cadmpeg-ir
 [legal]: https://github.com/cadmpeg/cadmpeg/blob/main/LEGAL.md
 [repo]: https://github.com/cadmpeg/cadmpeg

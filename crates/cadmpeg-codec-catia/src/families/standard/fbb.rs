@@ -21,7 +21,7 @@ use crate::solve::incidence::{reconstruct_incidence_candidates, IncidenceEndpoin
 use crate::solve::mesh_quotient::quotient::MeshQuotient;
 use crate::solve::missing_edge::{expand_deferred_edge_port_components, motif_port_points};
 use crate::solve::union_find::UnionFind;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 pub(super) const EDGE_DELIMITER: [u8; 8] = [0x10, 0x24, 0x04, 0xff, 0xff, 0x00, 0x00, 0x00];
@@ -722,16 +722,11 @@ pub(super) fn parse_fbb_edge_tables_width(
 pub(super) fn classify_fbb_edge_layouts(rows: &mut [EdgeRow], trims: &[TrimRecord]) -> Option<()> {
     let mut cycles = Vec::new();
     for trim in trims {
-        let face = boundary_cycles(trim.packet.triangles())?;
-        cycles.push(face);
+        cycles.extend(boundary_cycles(trim.packet.triangles())?);
     }
+    let positions = CyclePositions::new(&cycles);
     for row in rows {
-        let complete_matches = cycles
-            .iter()
-            .flat_map(|face| face.iter())
-            .map(|cycle| pattern_match_count(cycle, row.handles()))
-            .sum::<usize>();
-        if complete_matches != 0 {
+        if positions.match_count(row.handles()).next().is_some() {
             continue;
         }
         let end = row.handles().len().checked_sub(1)?;
@@ -743,8 +738,7 @@ pub(super) fn classify_fbb_edge_layouts(rows: &mut [EdgeRow], trims: &[TrimRecor
         }
         let mut matched = false;
         let mut unique_per_cycle = true;
-        for cycle in cycles.iter().flat_map(|face| face.iter()) {
-            let count = pattern_match_count(cycle, interior);
+        for count in positions.match_count(interior) {
             matched |= count != 0;
             unique_per_cycle &= count <= 1;
         }
@@ -755,23 +749,71 @@ pub(super) fn classify_fbb_edge_layouts(rows: &mut [EdgeRow], trims: &[TrimRecor
     Some(())
 }
 
+/// Boundary-cycle positions of each handle, so a pattern is compared only at
+/// the starts where its first or last handle occurs.
+struct CyclePositions<'a> {
+    cycles: &'a [Vec<u32>],
+    positions: HashMap<u32, Vec<(usize, usize)>>,
+}
+
+impl<'a> CyclePositions<'a> {
+    fn new(cycles: &'a [Vec<u32>]) -> Self {
+        let mut positions = HashMap::<u32, Vec<(usize, usize)>>::new();
+        for (cycle_index, cycle) in cycles.iter().enumerate() {
+            for (position, &handle) in cycle.iter().enumerate() {
+                positions
+                    .entry(handle)
+                    .or_default()
+                    .push((cycle_index, position));
+            }
+        }
+        Self { cycles, positions }
+    }
+
+    /// For each cycle holding the pattern forward or reversed, the number of
+    /// starts where it matches.
+    fn match_count(&self, pattern: &[u32]) -> impl Iterator<Item = usize> + '_ {
+        let mut starts = Vec::new();
+        if let (Some(first), Some(last)) = (pattern.first(), pattern.last()) {
+            for handle in [first, last] {
+                if let Some(found) = self.positions.get(handle) {
+                    starts.extend_from_slice(found);
+                }
+            }
+        }
+        starts.sort_unstable();
+        starts.dedup();
+        let mut counts = BTreeMap::<usize, usize>::new();
+        for (cycle_index, start) in starts {
+            let cycle = &self.cycles[cycle_index];
+            if pattern.len() <= cycle.len() && pattern_matches_at(cycle, pattern, start) {
+                *counts.entry(cycle_index).or_default() += 1;
+            }
+        }
+        counts.into_values()
+    }
+}
+
+fn pattern_matches_at(cycle: &[u32], pattern: &[u32], start: usize) -> bool {
+    let forward = pattern
+        .iter()
+        .enumerate()
+        .all(|(offset, handle)| cycle[(start + offset) % cycle.len()] == *handle);
+    let reversed = pattern
+        .iter()
+        .rev()
+        .enumerate()
+        .all(|(offset, handle)| cycle[(start + offset) % cycle.len()] == *handle);
+    forward || reversed
+}
+
+#[cfg(test)]
 fn pattern_match_count(cycle: &[u32], pattern: &[u32]) -> usize {
     if pattern.is_empty() || pattern.len() > cycle.len() {
         return 0;
     }
     (0..cycle.len())
-        .filter(|start| {
-            let forward = pattern
-                .iter()
-                .enumerate()
-                .all(|(offset, handle)| cycle[(*start + offset) % cycle.len()] == *handle);
-            let reversed = pattern
-                .iter()
-                .rev()
-                .enumerate()
-                .all(|(offset, handle)| cycle[(*start + offset) % cycle.len()] == *handle);
-            forward || reversed
-        })
+        .filter(|start| pattern_matches_at(cycle, pattern, *start))
         .count()
 }
 
@@ -1593,12 +1635,17 @@ fn parse_trim_record_layout_with_length_encoding(
         None
     };
 
-    // A two-strip packet stores K0 and K1 as two raw bytes before the H lane.
-    // The bytes are not a handle.  At width two they happen to occupy one
-    // handle-sized slot; at width three they do not, so sizing the lane as
-    // `(N + 1) * width` would consume one byte from the next packet.
-    let packed_two_strip_lengths =
-        kind == 0x42 && b == 2 && bytes.get(b_start).is_some_and(|encoded| *encoded == 2);
+    // A two-strip packet stores K0 and K1 as two raw bytes before the H lane
+    // when both strip lengths fit in a single byte and sum to `handle_count`.
+    // Larger two-strip packets use standard `parse_count` (`0xff` + u32 LE)
+    // length encoding and fall through to `TrimLengthLane::Encoded`.
+    let packed_two_strip_lengths = kind == 0x42
+        && b == 2
+        && bytes.get(b_start).is_some_and(|encoded| *encoded == 2)
+        && handle_count <= usize::from(u8::MAX) * 2
+        && bytes
+            .get(position..position + 2)
+            .is_some_and(|packed| usize::from(packed[0]) + usize::from(packed[1]) == handle_count);
     let primitive_count = b.checked_add(c)?;
     if !packed_two_strip_lengths && primitive_count > bytes.get(position..).map_or(0, <[u8]>::len) {
         return None;
@@ -1950,7 +1997,7 @@ mod endpoint_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::{boundary_cycles, fbb_row, FbbFaceRun};
+    use super::{boundary_cycles, fbb_row, pattern_match_count, CyclePositions, FbbFaceRun};
 
     #[test]
     fn face_run_admission_checks_byte_bounds() {
@@ -1975,6 +2022,44 @@ mod tests {
     fn boundary_cycles_reject_duplicate_directed_edges() {
         let triangles = [[0, 1, 2], [0, 1, 3]];
         assert_eq!(boundary_cycles(&triangles), None);
+    }
+
+    #[test]
+    fn indexed_cycle_matches_count_every_start() {
+        let cycles = vec![
+            vec![1, 2, 3, 4],
+            vec![2, 1, 2, 1],
+            vec![5, 5, 5],
+            vec![3, 2],
+            vec![7],
+        ];
+        let positions = CyclePositions::new(&cycles);
+        let patterns: &[&[u32]] = &[
+            &[],
+            &[1],
+            &[2],
+            &[5],
+            &[1, 2],
+            &[2, 1],
+            &[2, 3],
+            &[4, 1],
+            &[3, 2, 1],
+            &[1, 2, 1],
+            &[5, 5],
+            &[5, 5, 5, 5],
+            &[1, 2, 3, 4],
+            &[4, 3, 2, 1, 4],
+            &[9],
+        ];
+        for pattern in patterns {
+            let expected: Vec<usize> = cycles
+                .iter()
+                .map(|cycle| pattern_match_count(cycle, pattern))
+                .filter(|&count| count != 0)
+                .collect();
+            let indexed: Vec<usize> = positions.match_count(pattern).collect();
+            assert_eq!(indexed, expected, "pattern {pattern:?}");
+        }
     }
 }
 
@@ -2001,5 +2086,36 @@ mod trim_admission_tests {
         let layout = parse_trim_record_layout(&bytes, 0, 1).expect("complete partition");
         assert_eq!(layout.handle_count, 3);
         assert_eq!(layout.end, bytes.len());
+    }
+
+    #[test]
+    fn two_strip_trim_record_accepts_extended_parse_count_lengths_at_width_three() {
+        let first_len = 260usize;
+        let second_len = 262usize;
+        let handle_count = first_len + second_len;
+        let mut bytes = vec![0x01, 0x42, 0x02, 0xff];
+        bytes.extend_from_slice(&(u32::try_from(handle_count).expect("fits u32")).to_le_bytes());
+        bytes.push(0xff);
+        bytes.extend_from_slice(&(u32::try_from(first_len).expect("fits u32")).to_le_bytes());
+        bytes.push(0xff);
+        bytes.extend_from_slice(&(u32::try_from(second_len).expect("fits u32")).to_le_bytes());
+        for handle in 0..handle_count {
+            let h = u32::try_from(handle).expect("fits u32");
+            bytes.extend_from_slice(&[
+                u8::try_from((h >> 16) & 0xff).expect("byte"),
+                u8::try_from((h >> 8) & 0xff).expect("byte"),
+                u8::try_from(h & 0xff).expect("byte"),
+            ]);
+        }
+        let layout = parse_trim_record_layout(&bytes, 0, 3)
+            .expect("extended parse_count two-strip layout at width 3");
+        assert_eq!(layout.handle_count, handle_count);
+        assert_eq!(layout.end, bytes.len());
+        let record = super::parse_trim_record(&bytes, 0, 3)
+            .expect("extended parse_count two-strip record at width 3");
+        assert_eq!(
+            record.packet.triangles().len(),
+            (first_len - 2) + (second_len - 2)
+        );
     }
 }

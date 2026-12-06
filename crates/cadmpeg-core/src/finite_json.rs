@@ -97,7 +97,7 @@ pub fn write_pretty_json_erased(
     write: &dyn Fn(SerAdapter<'_>) -> Result<(), SerError>,
 ) -> Result<(), FiniteJsonError> {
     let guard = FiniteGuard::new(admission, floats, structs);
-    let mut json = serde_json::Serializer::pretty(writer);
+    let mut json = serde_json::Serializer::with_formatter(writer, PrettyLines::default());
     let outcome = serialize_with(FiniteSerializer::new(&mut json, &guard), write);
     if let Some(limit) = guard.resource.borrow_mut().take() {
         return Err(FiniteJsonError::Resource(limit));
@@ -106,6 +106,115 @@ pub fn write_pretty_json_erased(
         return Err(FiniteJsonError::NonFinite(value));
     }
     outcome.map_err(FiniteJsonError::Serialize)
+}
+
+/// The text of `serde_json::ser::PrettyFormatter` with its two-space indent.
+/// Each line break goes to the writer with its separator and indentation in
+/// one write, where `PrettyFormatter` writes each indentation level apart.
+#[derive(Default)]
+struct PrettyLines {
+    level: usize,
+    has_value: bool,
+}
+
+/// A separator, a line break, and the indentation of the deepest line one
+/// write states; a deeper line takes more writes.
+static LINE: [u8; 2 + 2 * 128] = {
+    let mut line = [b' '; 2 + 2 * 128];
+    line[0] = b',';
+    line[1] = b'\n';
+    line
+};
+
+impl PrettyLines {
+    /// Writes a line break at the current level, after a comma where
+    /// `comma`.
+    fn line<W: ?Sized + std::io::Write>(&self, writer: &mut W, comma: bool) -> std::io::Result<()> {
+        let start = usize::from(!comma);
+        let mut spaces = 2 * self.level;
+        let first = spaces.min(LINE.len() - 2);
+        writer.write_all(&LINE[start..2 + first])?;
+        spaces -= first;
+        while spaces > 0 {
+            let part = spaces.min(LINE.len() - 2);
+            writer.write_all(&LINE[2..2 + part])?;
+            spaces -= part;
+        }
+        Ok(())
+    }
+
+    fn close<W: ?Sized + std::io::Write>(
+        &mut self,
+        writer: &mut W,
+        bracket: &[u8],
+    ) -> std::io::Result<()> {
+        self.level -= 1;
+        if self.has_value {
+            self.line(writer, false)?;
+        }
+        writer.write_all(bracket)
+    }
+}
+
+impl serde_json::ser::Formatter for PrettyLines {
+    fn begin_array<W: ?Sized + std::io::Write>(&mut self, writer: &mut W) -> std::io::Result<()> {
+        self.level += 1;
+        self.has_value = false;
+        writer.write_all(b"[")
+    }
+
+    fn end_array<W: ?Sized + std::io::Write>(&mut self, writer: &mut W) -> std::io::Result<()> {
+        self.close(writer, b"]")
+    }
+
+    fn begin_array_value<W: ?Sized + std::io::Write>(
+        &mut self,
+        writer: &mut W,
+        first: bool,
+    ) -> std::io::Result<()> {
+        self.line(writer, !first)
+    }
+
+    fn end_array_value<W: ?Sized + std::io::Write>(
+        &mut self,
+        _writer: &mut W,
+    ) -> std::io::Result<()> {
+        self.has_value = true;
+        Ok(())
+    }
+
+    fn begin_object<W: ?Sized + std::io::Write>(&mut self, writer: &mut W) -> std::io::Result<()> {
+        self.level += 1;
+        self.has_value = false;
+        writer.write_all(b"{")
+    }
+
+    fn end_object<W: ?Sized + std::io::Write>(&mut self, writer: &mut W) -> std::io::Result<()> {
+        self.close(writer, b"}")
+    }
+
+    fn begin_object_key<W: ?Sized + std::io::Write>(
+        &mut self,
+        writer: &mut W,
+        first: bool,
+    ) -> std::io::Result<()> {
+        self.line(writer, !first)
+    }
+
+    fn begin_object_value<W: ?Sized + std::io::Write>(
+        &mut self,
+        writer: &mut W,
+    ) -> std::io::Result<()> {
+        writer.write_all(b": ")
+    }
+
+    fn end_object_value<W: ?Sized + std::io::Write>(
+        &mut self,
+        _writer: &mut W,
+    ) -> std::io::Result<()> {
+        self.has_value = true;
+        Ok(())
+    }
 }
 
 struct FiniteGuard<'a, 'input> {
@@ -589,5 +698,43 @@ impl<C: SerializeStructVariant> SerializeStructVariant for FiniteCompound<'_, '_
 
     fn end(self) -> Result<Self::Ok, Self::Error> {
         self.inner.end()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{write_pretty_json_erased, JsonFloats};
+
+    fn written(value: &serde_json::Value) -> String {
+        let mut out = Vec::new();
+        write_pretty_json_erased(None, JsonFloats::Canonical, None, &mut out, &|adapter| {
+            serde::Serialize::serialize(value, adapter)
+        })
+        .unwrap();
+        String::from_utf8(out).unwrap()
+    }
+
+    #[test]
+    fn writes_the_text_of_the_serde_json_pretty_writer() {
+        let mut deep = crate::json!({"leaf": [1, {"k": "v"}]});
+        for level in 0..150 {
+            deep = if level % 2 == 0 {
+                crate::json!([deep, level])
+            } else {
+                crate::json!({"a": deep, "b": []})
+            };
+        }
+        let samples = [
+            crate::json!(null),
+            crate::json!([]),
+            crate::json!({}),
+            crate::json!({"a": [], "b": {}, "c": [1, 2.5, "x"], "d": {"e": [[], {}]}}),
+            crate::json!([[[1]], {"k": {"l": [true, false, null]}}, "s\"\\\n"]),
+            deep,
+        ];
+        for sample in &samples {
+            let expected = serde_json::to_string_pretty(sample).unwrap();
+            assert_eq!(written(sample), expected);
+        }
     }
 }

@@ -33,6 +33,7 @@ pub(super) struct Out {
     /// The sweeps of a generated circle that join the bodies, though no
     /// record states that they merge.
     sweep_merges: Vec<FeatureId>,
+    sweep_options: Vec<FeatureId>,
     /// Records whose lane disagrees with a history attribute.
     pub(super) configuration_conflicts: std::collections::HashSet<String>,
     /// The kind of each parameter that an operand binds.
@@ -42,6 +43,7 @@ pub(super) struct Out {
     unread: Vec<(FeatureId, &'static str)>,
     /// The features that pick what the decoder does not resolve.
     native: Vec<FeatureId>,
+    hole_starts: Vec<FeatureId>,
     /// The fields whose value no record of their feature stores.
     pub(super) inferred: Vec<(FeatureId, &'static str)>,
 }
@@ -51,6 +53,17 @@ impl Out {
         let mut notes = self.datums.notes();
         notes.extend(self.extrudes.notes());
         notes.extend(self.revolves.notes());
+        for feature in &self.hole_starts {
+            notes.push(SldprtLossCode::DesignHoleStartAssumed.note(format!(
+                "{feature}: the sole placement-sketch surface selection supplies the hole start face"
+            )));
+        }
+        if !self.sweep_options.is_empty() {
+            notes.push(SldprtLossCode::FeatureSweepOptionsRetained.note(format!(
+                "Sweep guide curves, orientation, twist, thin-wall and cap settings remain in native records: {}",
+                listed(self.sweep_options.iter().map(|feature| feature.as_str().to_owned()))
+            )));
+        }
         if !self.sweep_merges.is_empty() {
             let features = self.sweep_merges.iter();
             notes.push(SldprtLossCode::FeatureSweepMergeAssumed.note(format!(
