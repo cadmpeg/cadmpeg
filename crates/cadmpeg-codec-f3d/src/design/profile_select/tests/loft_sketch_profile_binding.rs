@@ -144,6 +144,7 @@ fn binding_with_regions(
         profile: None,
         inferred: false,
         axis: None,
+        face_against: None,
     }];
     let losses = crate::test_support::zip_fixture::with_scan(&archive, |scan| {
         bind_loft_and_revolve_sketch_selections(

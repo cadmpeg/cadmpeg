@@ -95,6 +95,8 @@ pub(super) struct ProductPrereqs {
     /// scopes from internal operands. A decode failure that does not refuse
     /// the document stays here; design intent then does not run.
     pub(super) design_feature_timelines: Result<Vec<DesignFeatureTimeline>, CodecError>,
+    pub(super) design_new_components:
+        Vec<crate::records::feature::new_component::DesignNewComponent>,
     pub(super) design_record_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(super) design_component_naming_spaces: Vec<DesignComponentNamingSpace>,
     /// Registered component entities with no context-UUID binding in this
@@ -164,8 +166,9 @@ impl ProductPrereqs {
             design_work_plane_inferred_axes: _,
             design_joint_motions,
             design_unbound_motions: _,
-            design_hidden_occurrences: _,
+            design_hidden_occurrences,
             design_feature_timelines,
+            design_new_components,
             design_record_losses: _,
             design_component_naming_spaces,
             design_unbound_component_naming_spaces: _,
@@ -177,6 +180,7 @@ impl ProductPrereqs {
         if let Ok(timelines) = design_feature_timelines {
             native.design_feature_timelines = timelines;
         }
+        native.design_new_components = design_new_components;
         native.construction_recipes = construction_recipes;
         native.design_material_assignments = design_material_assignments;
         native.design_types = design_types;
@@ -189,6 +193,7 @@ impl ProductPrereqs {
         native.design_component_paths = design_component_paths;
         native.design_parameter_scopes = design_parameter_scopes;
         native.design_joint_motions = design_joint_motions;
+        native.design_hidden_occurrences = design_hidden_occurrences;
         native.design_component_naming_spaces = design_component_naming_spaces;
         native.design_body_bindings = design_body_bindings;
         native.design_body_members = design_body_members;
@@ -305,6 +310,7 @@ pub(super) fn decode(
         Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
         other => other,
     };
+    let design_new_components = crate::design::decode::new_component::decode(ctx, scan)?;
     let crate::design::decode::meta::DecodedComponentNamingSpaces {
         spaces: design_component_naming_spaces,
         unbound: design_unbound_component_naming_spaces,
@@ -370,6 +376,7 @@ pub(super) fn decode(
         design_unbound_motions,
         design_hidden_occurrences,
         design_feature_timelines,
+        design_new_components,
         design_record_losses,
         design_component_naming_spaces,
         design_unbound_component_naming_spaces,

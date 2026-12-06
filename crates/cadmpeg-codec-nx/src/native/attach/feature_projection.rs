@@ -16,9 +16,7 @@ use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
     SurfaceGeometry,
 };
-use cadmpeg_ir::ids::{
-    BodyId, CurveId, EdgeId, LoopId, ProceduralSurfaceId, RegionId, ShellId, SurfaceId,
-};
+use cadmpeg_ir::ids::{BodyId, CurveId, EdgeId, LoopId, RegionId, ShellId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{
     FiniteReal, InteriorAngle, Length, NonZeroLength, PositiveAngle, PositiveLength,
@@ -28,7 +26,7 @@ use cadmpeg_ir::topology::{
 };
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::Tolerances;
-use cadmpeg_ir::units::{FeatureDirection3, FinitePoint3, FiniteVector3};
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, NonzeroVector3};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The first body, region, shell and face of each owner-qualified identity.
@@ -171,10 +169,10 @@ impl<'a> FeatureProjectionIndex<'a> {
                 sphere_surfaces.insert(&surface.id);
             }
         }
-        let owners = procedural_surface_owners(arenas.surfaces);
+        let owners = crate::decode::procedural_owners::index_surface_owners(arenas.surfaces);
         let mut owned_procedurals = BTreeMap::<_, Vec<_>>::new();
         for (position, procedural) in arenas.procedural_surfaces.iter().enumerate() {
-            if let Some(owner) = owners.get(&procedural.id).copied().flatten() {
+            if let Some(owner) = owners.owner(&procedural.id) {
                 owned_procedurals
                     .entry(owner)
                     .or_default()
@@ -293,23 +291,6 @@ fn last_surfaces(surfaces: &[Surface]) -> BTreeMap<&SurfaceId, &Surface> {
         .iter()
         .map(|surface| (&surface.id, surface))
         .collect()
-}
-
-/// The sole surface carrying each procedural construction, or `None` when
-/// several carry it.
-fn procedural_surface_owners(
-    surfaces: &[Surface],
-) -> BTreeMap<&ProceduralSurfaceId, Option<&SurfaceId>> {
-    let mut owners = BTreeMap::new();
-    for surface in surfaces {
-        if let Some(construction) = surface.geometry.procedural_construction() {
-            owners
-                .entry(construction)
-                .and_modify(|owner| *owner = None)
-                .or_insert(Some(&surface.id));
-        }
-    }
-    owners
 }
 
 pub(super) fn selection_indices_native(indices: impl Iterator<Item = u32>) -> String {
@@ -1711,7 +1692,7 @@ pub(super) fn counterbore_axis_placements_for_operations(
         };
         let (Some(point), Some(direction)) = (
             FinitePoint3::new(witness.line_origin),
-            FeatureDirection3::new(witness.axis),
+            NonzeroVector3::new(witness.axis),
         ) else {
             return Ok(BTreeMap::new());
         };
@@ -1755,7 +1736,7 @@ pub(super) fn blind_hole_axis_placements_for_operations(
         };
         let (Some(point), Some(direction)) = (
             FinitePoint3::new(witness.position),
-            FeatureDirection3::new(witness.direction),
+            NonzeroVector3::new(witness.direction),
         ) else {
             return BTreeMap::new();
         };
@@ -1805,7 +1786,7 @@ pub(super) fn hole_axis_placements_for_body(
             origin.y - axial_offset * axis.y,
             origin.z - axial_offset * axis.z,
         );
-        let (Some(origin), Some(axis)) = (FinitePoint3::new(origin), FeatureDirection3::new(axis))
+        let (Some(origin), Some(axis)) = (FinitePoint3::new(origin), NonzeroVector3::new(axis))
         else {
             return Vec::new();
         };
