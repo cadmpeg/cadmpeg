@@ -288,7 +288,10 @@ A procedural surface without an admitted measurement chart uses the IR's
 parameter-preserving surface sampler. The STEP writer uses the same sampler.
 A successful fit supplies a NURBS chart. Its sampled residual limit enters
 the face's model uncertainty. An unsuccessful fit retains the carrier's
-unavailable reason. A session resource refusal ends the measurement.
+unavailable reason. A session resource refusal ends the measurement. A
+curve-bounded construction whose own boundary is the outer boundary is not
+sampled: its stored pcurves bound only its holes, so they do not give the
+patch domain, and the carrier keeps `carrier.procedural-unevaluated`.
 
 Sampling has the IR sampler's shared evaluation, sample and pole limits.
 The reported measurement work covers chart integration and boundary work;

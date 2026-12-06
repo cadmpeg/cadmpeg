@@ -278,7 +278,7 @@ impl<'ir> FaceFrame<'_, 'ir> {
             Err(MeasureFailure::Refusal(limit)) => return Err(MeasureFailure::Refusal(limit)),
             Err(failure) => Err(failure),
         };
-        let listed = detached.is_empty().then_some(traversal.listed);
+        let listed = Some(traversal.listed);
         let mut coedges = coedges;
         coedges.extend(detached);
         Ok(LoopResolution {

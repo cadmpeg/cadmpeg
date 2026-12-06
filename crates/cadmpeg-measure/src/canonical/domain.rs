@@ -25,7 +25,9 @@ impl<'ir> Carrier<'ir> {
         body: Placement,
     ) -> Measure<Self> {
         let carrier = Self::resolve_procedural(owners, surface, body, true)?;
-        if matches!(carrier.shape, Shape::Unsupported { .. }) {
+        // A sampled patch takes its domain from the stored pcurves, which bound
+        // the holes of an implicit-outer construction, not its patch.
+        if matches!(carrier.shape, Shape::Unsupported { .. }) && !carrier.implicit_outer {
             if let Some((geometry, fit)) = owners
                 .sampled
                 .and_then(|items| items.get(surface.id.as_str()))

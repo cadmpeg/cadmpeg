@@ -765,6 +765,14 @@ fn detached_pole_markers_preserve_cap_area_and_solid_volume() {
                 1.0,
             );
             assert_eq!(dome.measures().loops()[0].coedges().len(), 2);
+            let listed = (*dome.measures().loops()[0].listed_order())
+                .expect("a chained ring states its listed order");
+            assert_eq!(
+                dome.caveats()
+                    .iter()
+                    .any(|caveat| caveat.code() == CaveatCode::BoundaryRingOrder),
+                listed != crate::report::ListedOrder::Traversal,
+            );
         }
     }
 }
