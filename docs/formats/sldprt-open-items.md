@@ -1339,11 +1339,11 @@ In the first form, reverse byte `0` gives the right-handed turn about the stored
 
 ### EV-247. Corner relief and hem control semantics
 
-**Question.** Which controls state the corner relief size and ratio, and which controls state the hem form, position and input edge?
+**Question.** Which fields of the corner relief and hem records (`sldprt.md` §2.3) state the relief size and ratio, and which state the hem form, position and input edge?
 
-**Known.** A corner relief contains a `moOneCornerRelief_c` and a circular, rectangular or tear parameter class. The circular parameter record contains two length values, 0.002 and 0.004 metres; a changed size gives 0.005 metres in the second value. The rectangular record contains an additional 0.0005 metre value. The tear record has a shorter parameter payload. A hem contains a profile, a `HemBend` child and edge-chain data, chain and element records. Its dimension text states `D7` as 8 and `D8` as 1 or 1.5. The relation between the control payloads, the bend dimensions and the selected input topology is unresolved.
+**Known.** In `corpus/solidworks-2023` S03a, the 64-byte `moCircularCornerReliefParameters_c` object stores f64 `0.002` at +8, u32 `0` at +16 and `2` at +20, u32 `8`, `1`, `1` and `2` at +32 to +44, f64 `0.0001` at +48 and f64 `0.004` at +56. In S04a, the hem's `HemBend` child is written as an object of an earlier-declared class whose bytes after the name follow the `moOneBend_c` layout of the edge flange's `EdgeBend1` child, and its `moHemEdgeChain_c` holds one `moHemEdgeChainElement_c`. The `HemBend` history feature states `D7` and `D8`. The corpus holds no `moRectangularCornerReliefParameters_c` or `moTearCornerReliefParameters_c` object.
 
-**Need.** Save one relief per type on the same corner, then change only its size, ratio or selected corner. Save closed, open, tear-drop and rolled hems on the same edge, then change only length, gap, radius, angle, side or bend position. Compare the parameter records, dimensions and edge-chain references.
+**Need.** One relief of each type on the same corner, then each saved again with only its size, ratio or corner changed. Closed, open, tear-drop and rolled hems on the same edge, then each saved again with only its length, gap, radius, angle, side or bend position changed. Compare the parameter records, the `HemBend` object's class declaration, the dimensions and the edge-chain references.
 
 ### GC-31. Mesh facet payload and ownership
 
