@@ -2327,6 +2327,11 @@ body-affecting face-mirror construction. Its source-face, mirror-plane, and
 copy or replace roles remain unresolved until the serialized construction
 relations assign them. A record without the body-write frame remains native.
 
+The `Mirror Feature` operation label identifies a mirror of features about a
+plane. Neutral projection preserves a mirror pattern with an unresolved seed
+feature selection and an unresolved mirror plane until its input records supply
+them.
+
 The `SUBDIVISION_BODY` operation label with a body-write frame identifies a
 body-affecting subdivision-body construction. Its first payload selector names
 `UGS::ModlSubdiv::SubdivisionBodyFeatureParms` in the owning OM class list. The

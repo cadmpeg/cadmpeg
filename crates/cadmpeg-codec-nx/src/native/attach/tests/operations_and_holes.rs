@@ -806,7 +806,7 @@ fn nx_mainstream_operation_labels_project_typed_unresolved_definitions() {
         "Instance Feature",
     ] {
         assert_eq!(labeled(label), Definition::Pattern);
-    }
+    }    assert_eq!(labeled("Mirror Feature"), Definition::MirrorFeature);
 }
 
 #[test]
