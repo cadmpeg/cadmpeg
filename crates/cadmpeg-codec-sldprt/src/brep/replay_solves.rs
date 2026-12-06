@@ -68,6 +68,8 @@ pub(crate) struct ReplaySolves {
     edge_pcurves: RefCell<Memo<Result<NurbsPcurveResolution, NurbsError>>>,
     intersection_pcurves: RefCell<Memo<DerivedIntersectionPcurve>>,
     surface_curves: RefCell<Memo<Option<NurbsCurve>>>,
+    curve_parameters: RefCell<Memo<super::graph::InverseResolution<f64>>>,
+    surface_residuals: RefCell<Memo<Option<f64>>>,
     edges: Budget,
 }
 
@@ -166,7 +168,9 @@ impl ReplaySolves {
         run: impl FnOnce() -> Result<T, CodecError>,
         heap_bytes: impl FnOnce(&T) -> Option<u64>,
     ) -> Result<T, CodecError> {
-        let group: [&dyn Generations; 6] = [
+        let group: [&dyn Generations; 8] = [
+            &self.curve_parameters,
+            &self.surface_residuals,
             &self.covers,
             &self.vertex_misses,
             &self.chart_ranges,
@@ -175,6 +179,43 @@ impl ReplaySolves {
             &self.surface_curves,
         ];
         self.edges.solve(ctx, &group, memo, key, run, heap_bytes)
+    }
+
+    pub(super) fn curve_parameter(
+        solves: Option<&Self>,
+        ctx: &DecodeContext<'_>,
+        curve: &NurbsCurve,
+        point: Point3,
+    ) -> Result<super::graph::InverseResolution<f64>, CodecError> {
+        let run = || super::graph::nurbs_parameter_at_point(ctx, curve, point);
+        let Some(solves) = solves else {
+            return run();
+        };
+        let key = (|| {
+            let mut key = InputKey::default();
+            key.nurbs_curve(curve)?;
+            key.points(&[point])?;
+            Some(key)
+        })();
+        solves.edge(ctx, &solves.curve_parameters, key, run, |_| Some(0))
+    }
+
+    pub(crate) fn surface_residual(
+        &self,
+        ctx: &DecodeContext<'_>,
+        surface: &SolvedSurfaceGeometry,
+        point: Point3,
+        tolerance: f64,
+        run: impl FnOnce() -> Result<Option<f64>, CodecError>,
+    ) -> Result<Option<f64>, CodecError> {
+        let key = (|| {
+            let mut key = InputKey::default();
+            key.surface(surface)?;
+            key.points(&[point])?;
+            key.numbers(&[tolerance])?;
+            Some(key)
+        })();
+        self.edge(ctx, &self.surface_residuals, key, run, |_| Some(0))
     }
 
     pub(super) fn fit_sections(

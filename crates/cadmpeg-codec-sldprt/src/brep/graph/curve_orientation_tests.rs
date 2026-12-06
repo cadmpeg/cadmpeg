@@ -246,6 +246,7 @@ fn a_periodic_spline_leaves_the_vertex_order_to_the_marker() {
     assert_eq!(
         super::vertex_parameter_reversal(
             &cadmpeg_core::decode::test_support::service_decode_context(),
+            None,
             &carrier,
             Some([Point3::new(0.5, 0.0, 0.0), Point3::new(0.0, 0.5, 0.0)]),
         )
