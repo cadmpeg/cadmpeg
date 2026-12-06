@@ -82,11 +82,18 @@ fn a_direction_selection_names_the_identity_that_its_tracked_record_stores() {
         bytes.extend_from_slice(extra);
         bytes
     };
-    let identity = |bytes: Vec<u8>| {
+    let typed = |selection: (&'static str, u32), tracked: (&'static str, u32)| {
+        std::collections::HashMap::from([(23_u64, selection), (26_u64, tracked)])
+    };
+    let selection = ("5A1BF548-241F-46FD-9FB5-E4B05126EB9D", 1);
+    let identity_type = ("90055C05-546C-4EE7-B3C9-3DD922AD0C9C", 0);
+    let typed_identity = |bytes: Vec<u8>, types: &std::collections::HashMap<u64, (&str, u32)>| {
         let records = IndexedRecordOffsets::build(&bytes);
-        super::super::selection_identity(&bytes, &records, 23)
+        super::super::selection_identity(&bytes, &records, types, 23)
             .map(|identity| (identity.value, identity.offset))
     };
+    let types = typed(selection, identity_type);
+    let identity = |bytes: Vec<u8>| typed_identity(bytes, &types);
     let bytes = selection_stream([0; 10], &tracked([0; 10], &[]), false);
     let at = bytes
         .windows(7)
@@ -111,6 +118,15 @@ fn a_direction_selection_names_the_identity_that_its_tracked_record_stores() {
     );
     assert_eq!(
         identity(selection_stream([0; 10], &tracked(zeros, &[]), false)),
+        None
+    );
+    // Each record has its registered type.
+    let stream = || selection_stream([0; 10], &tracked([0; 10], &[]), false);
+    let other = ("00112233-4455-4677-8899-AABBCCDDEEFF", 0);
+    assert_eq!(typed_identity(stream(), &typed(other, identity_type)), None);
+    assert_eq!(typed_identity(stream(), &typed(selection, other)), None);
+    assert_eq!(
+        typed_identity(stream(), &typed((selection.0, 0), identity_type)),
         None
     );
 }

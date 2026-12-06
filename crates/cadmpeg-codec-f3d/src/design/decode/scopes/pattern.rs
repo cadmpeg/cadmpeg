@@ -31,6 +31,9 @@ const EPS_SCOPES_EXACT_RECTANGULAR_PATTERN_INSTANCES_E8: f64 = 1.0e-8;
 
 const EPS_SCOPES_SAME_TRANSFORM_BASIS_E10: f64 = 1.0e-10;
 
+const DIRECTION_SELECTION_TYPE_GUID: &str = "5A1BF548-241F-46FD-9FB5-E4B05126EB9D";
+const TRACKED_ENTITY_IDENTITY_TYPE_GUID: &str = "90055C05-546C-4EE7-B3C9-3DD922AD0C9C";
+
 pub(super) fn exact_rectangular_pattern_construction(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -98,7 +101,8 @@ pub(super) fn exact_rectangular_pattern_construction(
     let Some(mut construction) = parsed else {
         return Ok(None);
     };
-    let stored_directions = exact_rectangular_pattern_directions(bytes, records, scope);
+    let stored_directions =
+        exact_rectangular_pattern_directions(bytes, records, scope, stream_types);
     let directions = active_direction_records(&construction, stored_directions.clone());
     let secondary = exact_rectangular_pattern_secondary_direction(
         bytes,
@@ -196,6 +200,7 @@ fn exact_rectangular_pattern_directions(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
+    stream_types: &HashMap<u64, (&str, u32)>,
 ) -> Vec<patterns::DesignRectangularPatternDirection> {
     let mut directions = Vec::new();
     for (record_index, selection_record_index) in scope
@@ -213,7 +218,12 @@ fn exact_rectangular_pattern_directions(
                 scope.record_index,
             ) {
                 directions.push(patterns::DesignRectangularPatternDirection {
-                    selection_identity: selection_identity(bytes, records, *selection_record_index),
+                    selection_identity: selection_identity(
+                        bytes,
+                        records,
+                        stream_types,
+                        *selection_record_index,
+                    ),
                     ..direction
                 });
             }
@@ -227,14 +237,23 @@ fn exact_rectangular_pattern_directions(
 fn selection_identity(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
+    stream_types: &HashMap<u64, (&str, u32)>,
     record: u32,
 ) -> Option<Located<u64>> {
+    use crate::layout::compact_owner_body_carrier as tracked;
     use crate::layout::rectangular_pattern_direction_selection as selection;
-    use crate::layout::tracked_entity_identity as tracked;
+    const REFERENCE_LEN: usize = 11;
 
+    let typed = |record: u32, guid: &str, version: u32| {
+        stream_types
+            .get(&u64::from(record))
+            .is_some_and(|(kind, stored)| kind.eq_ignore_ascii_case(guid) && *stored == version)
+    };
     let mut frames = records.frames(record);
-    let (start, _) = frames.next()?;
+    let (start, end) = frames.next()?;
     if frames.next().is_some()
+        || !typed(record, DIRECTION_SELECTION_TYPE_GUID, 1)
+        || end.checked_sub(start)? < selection::TRACKED_IDENTITY_REFERENCE + REFERENCE_LEN
         || bytes.get(start + selection::ZERO_RUN_10..start + selection::TRACKED_IDENTITY_REFERENCE)
             != Some(&[0; 10])
     {
@@ -244,14 +263,15 @@ fn selection_identity(
     let [at] = records.offsets(target) else {
         return None;
     };
-    if records.next_offset(at + 1) != at.checked_add(tracked::LEN)
-        || bytes.get(at + tracked::ZERO_RUN_10..at + tracked::IDENTITY) != Some(&[0; 10])
+    if !typed(target, TRACKED_ENTITY_IDENTITY_TYPE_GUID, 0)
+        || records.next_offset(at + 1) != at.checked_add(tracked::LEN)
+        || bytes.get(at + tracked::ZERO_PREFIX..at + tracked::BODY_SUFFIX) != Some(&[0; 10])
     {
         return None;
     }
     Some(Located {
-        value: View::u64_le_at(bytes, at + tracked::IDENTITY)?,
-        offset: u64::try_from(at + tracked::IDENTITY).ok()?,
+        value: View::u64_le_at(bytes, at + tracked::BODY_SUFFIX)?,
+        offset: u64::try_from(at + tracked::BODY_SUFFIX).ok()?,
     })
 }
 

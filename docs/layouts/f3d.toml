@@ -33961,37 +33961,6 @@ source = "spec"
 anchor = "After the indexed header and ten zero bytes, the selection stores a marked reference to a tracked entity identity at offset 21."
 
 [[record]]
-name = "tracked_entity_identity"
-parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/pattern.rs"
-kind = "byte"
-section = "Assembly operands"
-anchor = "The tracked entity identity has type `90055C05-546C-4EE7-B3C9-3DD922AD0C9C` and a 29-byte frame"
-size = 29
-note = "Offsets are relative to the record's indexed header. The record has no paired header."
-
-[[record.field]]
-name = "indexed_header"
-offset = 0
-type = "bytes[11]"
-source = "spec"
-anchor = "the indexed header, ten zero bytes, and the u64 entity identity at offset 21"
-
-[[record.field]]
-name = "zero_run_10"
-offset = 11
-type = "bytes[10]"
-source = "spec"
-anchor = "the indexed header, ten zero bytes, and the u64 entity identity at offset 21"
-value = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-
-[[record.field]]
-name = "identity"
-offset = 21
-type = "u64"
-source = "spec"
-anchor = "the indexed header, ten zero bytes, and the u64 entity identity at offset 21"
-
-[[record]]
 name = "rectangular_pattern_payload_prefix"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/pattern.rs"
 kind = "byte"

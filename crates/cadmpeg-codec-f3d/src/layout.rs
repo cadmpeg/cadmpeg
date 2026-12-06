@@ -8795,22 +8795,6 @@ pub(crate) mod rectangular_pattern_direction_selection {
     pub(crate) const TRACKED_IDENTITY_REFERENCE: usize = 21;
 }
 
-/// Byte offsets for the `tracked_entity_identity` record.
-///
-/// Spec §Assembly operands. Record length 29 B.
-///
-/// ```text
-/// Offsets are relative to the record's indexed header. The record has no paired header.
-/// ```
-pub(crate) mod tracked_entity_identity {
-    /// Record length in bytes. Spec §Assembly operands.
-    pub(crate) const LEN: usize = 29;
-    /// Offset of `zero_run_10` (`bytes[10]`). Spec §Assembly operands.
-    pub(crate) const ZERO_RUN_10: usize = 11;
-    /// Offset of `identity` (`u64`, little-endian). Spec §Assembly operands.
-    pub(crate) const IDENTITY: usize = 21;
-}
-
 /// Byte offsets for the `rectangular_pattern_payload_prefix` record.
 ///
 /// Spec §Assembly operands. Record length 133 B.

@@ -351,28 +351,40 @@ fn active(stored: &DesignRectangularPatternConstruction) -> [bool; 2] {
 }
 
 /// The origin axis that the selection of a kind-`8` direction `record` names,
-/// where the displacement of the record lies along that axis.
+/// where `direction`, the direction of the run, lies along that axis. An axis
+/// across the direction charges the disagreement of the record.
 fn origin_axis(
     record: &DesignRectangularPatternDirection,
-    source: &Source<'_>,
+    direction: Option<UnitVector3>,
+    source: &mut Source<'_>,
 ) -> Option<PrincipalEntity> {
+    if record.selection_kind != 8 {
+        return None;
+    }
     let axis = source
         .read
         .origin_axis(source.scope, record.selection_identity?.value)?;
-    let displacement = record.displacement.map(FiniteReal::get);
-    let along = displacement.get(axis).is_some_and(|value| *value != 0.0)
-        && (0..3).all(|lane| lane == axis || displacement[lane] == 0.0);
-    (record.selection_kind == 8 && along)
-        .then(|| {
-            [
-                PrincipalEntity::XAxis,
-                PrincipalEntity::YAxis,
-                PrincipalEntity::ZAxis,
-            ]
-            .get(axis)
-            .copied()
-        })
-        .flatten()
+    let (entity, name, unit) = [
+        (PrincipalEntity::XAxis, "X", Vector3::new(1.0, 0.0, 0.0)),
+        (PrincipalEntity::YAxis, "Y", Vector3::new(0.0, 1.0, 0.0)),
+        (PrincipalEntity::ZAxis, "Z", Vector3::new(0.0, 0.0, 1.0)),
+    ]
+    .get(axis)
+    .copied()?;
+    let along = direction.is_some_and(|direction| {
+        1.0 - Vector3::from(direction).dot(unit).abs() <= EPS_DIRECTION_AGREEMENT
+    });
+    if !along {
+        source.assume(
+            F3dLossCode::FeatureRectangularPatternDirectionRecordDisagrees,
+            format_args!(
+                "the selection of direction record {} names the origin {name} axis, which does not lie along the direction; the direction pick stays native",
+                record.record_index
+            ),
+        );
+        return None;
+    }
+    Some(entity)
 }
 
 fn run(
@@ -407,7 +419,8 @@ fn run(
             let mut pick = source
                 .read
                 .pick(source.scope, record.selection_record_index);
-            if let Some(entity) = origin_axis(record, source) {
+            let unnamed = pick.target == PickTarget::Native { within: None };
+            if let Some(entity) = origin_axis(record, direction, source).filter(|_| unnamed) {
                 pick.target = PickTarget::Principal {
                     entity,
                     container: None,

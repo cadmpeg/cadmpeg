@@ -10197,21 +10197,6 @@ Parsed by:
 | 11 | 10 | `zero_run_10` | `bytes[10]` | little | spec | After the indexed header and ten zero bytes, the selection stores a marked reference to a tracked entity identity at offset 21. · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
 | 21 | 11 | `tracked_identity_reference` | `bytes[11]` | little | spec | After the indexed header and ten zero bytes, the selection stores a marked reference to a tracked entity identity at offset 21. |
 
-## `tracked_entity_identity`
-
-Spec §Assembly operands · layout: byte offsets · size: 29 B
-
-Offsets are relative to the record's indexed header. The record has no paired header.
-
-Parsed by:
-- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/pattern.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | the indexed header, ten zero bytes, and the u64 entity identity at offset 21 |
-| 11 | 10 | `zero_run_10` | `bytes[10]` | little | spec | the indexed header, ten zero bytes, and the u64 entity identity at offset 21 · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
-| 21 | 8 | `identity` | `u64` | little | spec | the indexed header, ten zero bytes, and the u64 entity identity at offset 21 |
-
 ## `rectangular_pattern_payload_prefix`
 
 Spec §Assembly operands · layout: byte offsets · size: 133 B
