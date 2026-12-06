@@ -4,7 +4,7 @@
 use super::root_domains::{
     enforce_edge_arc_consistency, enforce_edge_arc_consistency_from,
     enforce_sparse_endpoint_membership, MeshCoordinateRootDomains, MeshIncidenceBoundary,
-    RefinedCoordinateDomains,
+    OneOrMany, RefinedCoordinateDomains,
 };
 use super::selection_state::admit_orientation_option;
 use super::{
@@ -475,10 +475,16 @@ impl MeshQuotient {
             return Ok(None);
         };
         let coordinate_domains = MeshCoordinateRootDomains {
-            domains: Arc::new(domains),
+            domains: Arc::new(domains.into_iter().map(OneOrMany::from).collect()),
             edges: Arc::new(edges),
             root_edges: Arc::new(root_edges),
-            edge_candidates: Arc::new(supported_candidates),
+            edge_candidates: Arc::new(
+                supported_candidates
+                    .into_iter()
+                    .map(OneOrMany::from)
+                    .collect(),
+            ),
+            edge_candidate_rows: Arc::default(),
             coverage_matching,
             point_count,
         };
