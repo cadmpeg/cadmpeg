@@ -3,6 +3,8 @@
 
 use super::*;
 
+const EPS_VALUE: f64 = 1.0e-9;
+
 /// One bare length display per feature: a boss extrusion depth or a fillet
 /// radius, each at most a few rounding steps from zero at two decimal places.
 const KEYWORDS: &[u8] = br#"<Keywords Name="Bracket">
@@ -86,7 +88,7 @@ fn assert_display_rounded(
             panic!("{feature} has no value: {parameter:#?}");
         };
         assert!(
-            (value.get() - millimetres).abs() <= 1e-9 * millimetres.max(1.0),
+            (value.get() - millimetres).abs() <= EPS_VALUE * millimetres.max(1.0),
             "{feature}: {}",
             value.get()
         );
