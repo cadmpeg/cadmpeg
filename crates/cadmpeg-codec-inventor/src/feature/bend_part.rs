@@ -1,0 +1,188 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Solid Bend Part operands retained on the native feature.
+
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
+use cadmpeg_ir::scalar::{Angle, Length};
+
+use super::{PmDcFeature, PmDcFeaturePropertyKind, ProjectionIndex};
+
+#[derive(Debug, PartialEq)]
+struct BendPart {
+    radius: Option<Length>,
+    angle: Option<Angle>,
+    arc_length: Option<Length>,
+    controls: [Option<bool>; 4],
+}
+
+impl BendPart {
+    fn options(&self) -> NativeOptions {
+        let mut options = NativeOptions::new();
+        for (key, value) in [
+            (
+                cadmpeg_ir::codec_name!("inventor:bend_radius"),
+                self.radius
+                    .map(|v| NativeOption::Length(Dimension::Literal(v))),
+            ),
+            (
+                cadmpeg_ir::codec_name!("inventor:bend_angle"),
+                self.angle
+                    .map(|v| NativeOption::Angle(Dimension::Literal(v))),
+            ),
+            (
+                cadmpeg_ir::codec_name!("inventor:bend_arc_length"),
+                self.arc_length
+                    .map(|v| NativeOption::Length(Dimension::Literal(v))),
+            ),
+        ] {
+            if let Some(value) = value {
+                options.insert(key, value);
+            }
+        }
+        for (key, value) in [
+            cadmpeg_ir::codec_name!("inventor:bend_control_4"),
+            cadmpeg_ir::codec_name!("inventor:bend_side_flipped"),
+            cadmpeg_ir::codec_name!("inventor:bend_control_6"),
+            cadmpeg_ir::codec_name!("inventor:bend_control_7"),
+        ]
+        .into_iter()
+        .zip(self.controls)
+        {
+            if let Some(value) = value {
+                options.insert(key, NativeOption::Bool(Dimension::Literal(value)));
+            }
+        }
+        options
+    }
+}
+
+pub(super) fn options(
+    source: &PmDcFeature,
+    index: &ProjectionIndex<'_>,
+) -> Result<NativeOptions, CodecError> {
+    let controls = std::array::from_fn(|i| {
+        let reference = source.properties.references().get(i + 4)?;
+        let property = super::resolve_property(
+            source.identity.segment_token.as_str(),
+            reference.index(),
+            index,
+        )?;
+        match property.kind {
+            PmDcFeaturePropertyKind::Boolean { value, .. } => Some(value),
+            _ => None,
+        }
+    });
+    let operands = BendPart {
+        radius: super::length_parameter(source, 1, index),
+        angle: super::angle_parameter(source, 2, index),
+        arc_length: super::length_parameter(source, 3, index),
+        controls,
+    };
+    let records = [
+        (cadmpeg_ir::codec_name!("inventor:bend_line_selection"), 0),
+        (cadmpeg_ir::codec_name!("inventor:bend_body_selection"), 8),
+    ]
+    .into_iter()
+    .filter_map(|(key, slot)| {
+        let reference = source.properties.references().get(slot)?;
+        let property = super::resolve_property(
+            source.identity.segment_token.as_str(),
+            reference.index(),
+            index,
+        )?;
+        Some((key, property.id()))
+    });
+    let mut options = super::source_options::record_ids(records)?;
+    let slots = source.properties.references();
+    let mode = match (
+        slots.get(2).and_then(|r| r.record_ordinal()),
+        slots.get(3).and_then(|r| r.record_ordinal()),
+    ) {
+        (Some(_), None) => Some("angle"),
+        (None, Some(_)) => Some("arc_length"),
+        _ => None,
+    };
+    if let Some(mode) =
+        mode.and_then(|value| cadmpeg_core::text::NonBlankString::new(value.to_owned()))
+    {
+        options.insert(
+            cadmpeg_ir::codec_name!("inventor:bend_size_mode"),
+            NativeOption::Text(Dimension::Literal(mode)),
+        );
+    }
+    options.extend(operands.options());
+    Ok(options)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn layout_selects_size_mode_and_side_without_dropping_parameters() {
+        use super::super::tests::{
+            neutral_parameter, raw_parameter, test_feature, test_projection_index, test_property,
+        };
+        use crate::design::ParameterValue;
+        for (slot, mode) in [(2, "angle"), (3, "arc_length")] {
+            for flipped in [false, true] {
+                let source = test_feature(100, 10, &[(1, 10), (slot, 11), (5, 12)]);
+                let raw = [raw_parameter(10), raw_parameter(11)];
+                let size = if slot == 2 {
+                    ParameterValue::Angle(Angle::new(std::f64::consts::FRAC_PI_2).unwrap())
+                } else {
+                    ParameterValue::Length(Length::new(5.0 * std::f64::consts::PI).unwrap())
+                };
+                let parameters = [
+                    neutral_parameter(&raw[0], ParameterValue::Length(Length::new(10.0).unwrap())),
+                    neutral_parameter(&raw[1], size),
+                ];
+                let properties = [test_property(
+                    12,
+                    PmDcFeaturePropertyKind::Boolean {
+                        name: String::new(),
+                        name_value: 0,
+                        value: flipped,
+                    },
+                )];
+                let index =
+                    test_projection_index(&properties, &raw, &parameters, &[], &[], &[], &[], &[]);
+                let options = options(&source, &index).unwrap();
+                assert_eq!(
+                    options[&cadmpeg_ir::codec_name!("inventor:bend_radius")],
+                    NativeOption::Length(Dimension::Literal(Length::new(10.0).unwrap()))
+                );
+                assert_eq!(
+                    options[&cadmpeg_ir::codec_name!("inventor:bend_side_flipped")],
+                    NativeOption::Bool(Dimension::Literal(flipped))
+                );
+                assert_eq!(
+                    options[&cadmpeg_ir::codec_name!("inventor:bend_size_mode")],
+                    NativeOption::Text(Dimension::Literal(
+                        cadmpeg_core::text::NonBlankString::new(mode.to_owned()).unwrap()
+                    ))
+                );
+                if slot == 2 {
+                    assert_eq!(
+                        options[&cadmpeg_ir::codec_name!("inventor:bend_angle")],
+                        NativeOption::Angle(Dimension::Literal(
+                            Angle::new(std::f64::consts::FRAC_PI_2).unwrap()
+                        ))
+                    );
+                    assert!(
+                        !options.contains_key(&cadmpeg_ir::codec_name!("inventor:bend_arc_length"))
+                    );
+                } else {
+                    assert_eq!(
+                        options[&cadmpeg_ir::codec_name!("inventor:bend_arc_length")],
+                        NativeOption::Length(Dimension::Literal(
+                            Length::new(5.0 * std::f64::consts::PI).unwrap()
+                        ))
+                    );
+                    assert!(!options.contains_key(&cadmpeg_ir::codec_name!("inventor:bend_angle")));
+                }
+            }
+        }
+    }
+}

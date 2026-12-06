@@ -34,6 +34,7 @@ use result::FeatureResult;
 use sheet_metal::refusal::PlateError;
 
 pub(crate) mod base;
+mod bend_part;
 pub(crate) mod body_selection;
 pub(crate) mod chamfer;
 pub(crate) mod coil;
@@ -1852,7 +1853,13 @@ const SHELL_CLASS_ID: ClassId = ClassId(NativeBytes::new([
 
 /// Native family names of feature-label classes outside the neutral families.
 const NATIVE_CLASSES: &[([u8; 16], &str)] = &[
-    ([0x07, 0xbf, 0x96, 0xd3, 0x34, 0x4d, 0x47, 0x45, 0xcb, 0x00, 0xa4, 0x85, 0x31, 0x19, 0x8c, 0xd7], "BendPart"),
+    (
+        [
+            0x07, 0xbf, 0x96, 0xd3, 0x34, 0x4d, 0x47, 0x45, 0xcb, 0x00, 0xa4, 0x85, 0x31, 0x19,
+            0x8c, 0xd7,
+        ],
+        "BendPart",
+    ),
     (
         [
             0x08, 0x43, 0xc7, 0xc2, 0x24, 0x4c, 0x2d, 0xee, 0x62, 0xb9, 0x5a, 0xb0, 0x11, 0x18,
@@ -2462,6 +2469,12 @@ pub(crate) fn project(
             continue;
         }
         let mut label = label_of(feature.identity.record_ordinal);
+        if label.is_some_and(|label| native_kind(Some(label.class_id())) == "BendPart") {
+            feature_options.insert(
+                history_feature_id(&feature.identity)?,
+                bend_part::options(feature, &index)?,
+            );
+        }
         let revolve_loss_count = revolve_losses.len();
         let contour = contours.take(token, feature.identity.record_ordinal);
         let value = if let Some(outcome) = contour {
@@ -3049,10 +3062,13 @@ pub(crate) fn unrecognized_class_losses(
             }
         }
     }
-    let bends = nodes.native().filter(|(_, family)| *family == "BendPart").count();
+    let bends = nodes
+        .native()
+        .filter(|(_, family)| *family == "BendPart")
+        .count();
     let bend_loss = (bends != 0).then(|| {
         crate::loss::InventorLossCode::FeatureBendPartOperandsNative.note(format!(
-            "Retained {bends} solid Bend Part feature(s) natively: sketch line, radius, angle or arc length, side, bend-size mode, and body selection are unresolved."
+            "Retained {bends} solid Bend Part feature(s) natively: native options retain radius, size mode, size, side, and selection records; model-space bend line, bend plane, fixed region, radius reference surface, and controls 4, 6, and 7 remain unresolved."
         ))
     });
     classes
@@ -4570,9 +4586,8 @@ use cadmpeg_core::serde_erase::json as json_wire;
 pub(crate) mod tests {
     #[test]
     fn solid_bend_part_class_has_a_distinct_native_family() {
-        let class = super::ClassId::try_from(
-            "07bf96d3344d4745cb00a48531198cd7".to_owned(),
-        ).expect("class id");
+        let class = super::ClassId::try_from("07bf96d3344d4745cb00a48531198cd7".to_owned())
+            .expect("class id");
         assert_eq!(super::native_kind(Some(class)), "BendPart");
         assert!(super::FeatureFamily::from_class_id(class).is_none());
     }

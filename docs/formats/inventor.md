@@ -1651,7 +1651,22 @@ Exactly one body key is live in `state_after` and in no body record live in `sta
 
 ### 13.13 Solid Bend Part
 
-Feature-label class `07bf96d3344d4745cb00a48531198cd7` identifies the solid Bend Part feature.
+Feature-label class `07bf96d3344d4745cb00a48531198cd7` identifies the solid Bend Part feature. Its type-2 property vector has ten slots:
+
+| Slot | Operand | Record type |
+| ---: | --- | --- |
+| 0 | Bend-line boundary patch | `91739422d11107cf000835bd0663dc09` |
+| 1 | Radius length parameter | `264d8790d011f8d10008cabc0663dc09` |
+| 2 | Angle parameter; null in arc-length mode | `264d8790d011f8d10008cabc0663dc09` |
+| 3 | Arc-length parameter; null in angle mode | `264d8790d011f8d10008cabc0663dc09` |
+| 4, 6, 7 | Boolean controls | `284d8790d011f8d10008cabc0663dc09` |
+| 5 | Side: false positive, true negative | `284d8790d011f8d10008cabc0663dc09` |
+| 8 | Ordered body selection | `83aadad54f4375dacd1003b260a8a422` |
+| 9 | Feature dimensions | `71f23ed8d2115094a00049803603c8c9` |
+
+The size-mode selector is the null pattern of slots 2 and 3: angle mode has only slot 2; arc-length mode has only slot 3. Slots 4 and 6 store false, and slot 7 stores true. Their control semantics are open in DR-XXXX.
+
+Length parameters store centimetres; angle parameters store radians. The boundary patch uses the profile-selection grammar of section 13. The body selection uses the ordered wrapper references of section 13.
 
 ## 14. Document kind
 
