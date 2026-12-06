@@ -1,7 +1,5 @@
 use crate::test_support::design_facts::{operation, rows, wire};
 use crate::test_support::{lp_ascii, push_reference_u64};
-use cadmpeg_ir::features::tree::CapturedPositionTransform;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::transform::Transform;
 use std::io::{Cursor, Read, Write};
 
@@ -82,7 +80,8 @@ fn localized_position_decodes_dispatches_projects_and_binds_after_products() {
             .unwrap();
         zip.write_all(&bytes).unwrap();
     }
-    let decoded = super::decode(zip.finish().unwrap().into_inner());
+    let position_member = zip.finish().unwrap().into_inner();
+    let decoded = super::decode(position_member.clone());
     let native = crate::test_support::native_fixture::f3d_native(decoded.ir());
     let scope = native
         .design_parameter_scopes
@@ -122,52 +121,58 @@ fn localized_position_decodes_dispatches_projects_and_binds_after_products() {
     );
     assert_eq!(identity["target"]["value"], 703);
     assert!(identity["matrix"].is_null());
-    let feature = decoded
-        .ir()
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.native_ref.as_deref() == Some(scope.id.as_str()))
-        .unwrap();
-    assert_eq!(feature.ordinal, 0);
-    let FeatureDefinition::Operation(FeatureOperation::CapturedComponentPositions { positions }) =
-        feature.evaluation.definition()
-    else {
-        panic!("captured positions")
+    let captured = scope.captured_positions.as_ref().unwrap();
+    let [placed_row, identity_row] = captured.rows.as_slice() else {
+        panic!("two captured position rows");
     };
-    assert_eq!(positions.len(), 2);
-    assert_eq!(
-        positions[0].transform,
-        CapturedPositionTransform::Affine {
-            transform: Transform::affine([
-                [1.0, 0.0, 0.0, 20.0],
-                [0.0, 1.0, 0.0, -30.0],
-                [0.0, 0.0, 1.0, 40.0]
-            ])
-            .unwrap(),
-        }
-    );
     let occurrence = decoded
         .ir()
         .model
         .occurrences
         .iter()
-        .find(|occurrence| Some(&occurrence.id) == positions[0].occurrence.as_ref())
-        .unwrap();
+        .find(|occurrence| Some(&occurrence.id) == placed_row.occurrence.as_ref())
+        .expect("bound occurrence");
+    assert_eq!(placed["occurrence"], occurrence.id.as_str());
     assert_eq!(occurrence.transform, Some(Transform::identity()));
-    assert!(positions[0]
-        .selector
-        .as_str()
-        .ends_with(":design-record#700"));
-    assert!(positions[1]
-        .selector
-        .as_str()
-        .ends_with(":design-record#703"));
-    assert!(positions[1].occurrence.is_none());
+    assert!(identity_row.occurrence.is_none());
+    assert!(identity["occurrence"].is_null());
     assert!(decoded
         .report()
         .losses
         .iter()
         .any(|loss| loss.code == crate::loss::F3dLossCode::FeatureNativeValueOmitted.kind()));
     super::assert_valid(&decoded);
+
+    let root = crate::test_support::assembly_fixture::f3d_with_identity_xrefs(
+        "assembly-design",
+        "assembly.f3d",
+        &[("root.f3d", role)],
+    );
+    let part =
+        crate::test_support::assembly_fixture::f3d_without_brep("part-design", "part.f3d", &[]);
+    let archive = crate::test_support::assembly_fixture::f3z_archive(
+        "assembly.f3d",
+        &[
+            ("assembly.f3d", &root),
+            ("root.f3d", &position_member),
+            ("part.f3d", &part),
+        ],
+    );
+    let merged = super::decode(archive);
+    let native = crate::test_support::native_fixture::f3d_native(merged.ir());
+    let scope = native
+        .design_parameter_scopes
+        .iter()
+        .find(|scope| scope.kind_name() == "Position")
+        .expect("merged position scope");
+    let row = &scope.captured_positions.as_ref().unwrap().rows[0];
+    let occurrence = row.occurrence.as_ref().expect("merged occurrence binding");
+    assert!(merged
+        .ir()
+        .model
+        .occurrences
+        .iter()
+        .any(|held| &held.id == occurrence));
+    assert!(occurrence.as_str().contains("root.f3d@"));
+    super::assert_valid(&merged);
 }

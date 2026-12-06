@@ -13,6 +13,7 @@ use cadmpeg_ir::design::edit::Literal;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, ExpressionToken};
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ops::dressup::{FilletSet, FilletSize};
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, SpatialCurve};
 use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
@@ -21,13 +22,12 @@ use cadmpeg_ir::design::parameter::{
 };
 use cadmpeg_ir::design::units::{Unit, UnitFactor, UnitSymbol};
 use cadmpeg_ir::document::Design;
-use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::export::{ExportReport, WritePath};
 use cadmpeg_ir::report::strictness::Strictness;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::Unstated;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::{CadIr, SourceFidelity};
 use serde_json::Value;
 
@@ -303,16 +303,31 @@ fn a_suppression_of_a_nist_part_is_written_and_marks_the_solid_stale() {
         .any(|current| current.status == EvaluationStatus::Stale));
 }
 
+/// A rename addressed by a sketch feature's name reaches the one feature
+/// that holds the name, which a stored history record states.
 #[test]
 fn a_rename_of_a_sketch_feature_is_written() {
     let source = ftc_08();
     let mut ir = source.ir().clone();
-    let feature = ir
+    let name = ir
+        .design
+        .features
+        .iter()
+        .find(|feature| {
+            matches!(feature.definition.operation, FeatureOperation::Sketch(_))
+                && feature.native_ref.is_some()
+        })
+        .and_then(|feature| feature.name.clone())
+        .expect("a named sketch feature with a stored history record");
+    let mut named = ir
         .design
         .features
         .iter_mut()
-        .find(|feature| matches!(feature.definition.operation, FeatureOperation::Sketch(_)))
-        .expect("a sketch feature");
+        .filter(|feature| feature.name.as_deref() == Some(name.as_str()));
+    let (Some(feature), None) = (named.next(), named.next()) else {
+        panic!("one feature holds the name {name}");
+    };
+    assert!(feature.native_ref.is_some());
     feature.name = Some("Profile".to_owned());
     carried(&ir, source);
 }

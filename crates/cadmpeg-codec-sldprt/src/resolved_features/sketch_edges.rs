@@ -7,10 +7,9 @@ use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryD
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
+use cadmpeg_ir::design::ids::{SketchConstraintId, SketchId};
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::sketches::{SketchConstraintId, SketchId};
-use cadmpeg_ir::Exactness;
 use std::collections::{BTreeMap, HashMap};
 
 const EPS_SKETCH_EDGES_PROJECT_EDGE_E9: f64 = 1.0e-9;
@@ -55,7 +54,6 @@ pub(super) struct EndpointConstraintSource<'a> {
     pub(super) block_offset: usize,
     pub(super) stream_ordinal: usize,
     pub(super) face_ordinal: usize,
-    pub(super) stream: &'a cadmpeg_ir::StreamName,
 }
 
 pub(super) fn project_endpoint_constraints(
@@ -70,7 +68,6 @@ pub(super) fn project_endpoint_constraints(
         block_offset,
         stream_ordinal,
         face_ordinal,
-        stream,
     } = source;
     let mut entities_by_endpoint = BTreeMap::<&str, Vec<(usize, &SketchEntity)>>::new();
     for entity in entities {
@@ -131,14 +128,7 @@ pub(super) fn project_endpoint_constraints(
             let definition =
                 crate::design_read::relations::SketchConstraintDefinition::try_from(input)
                     .map_err(|error| CodecError::malformed(error.to_string()))?;
-            crate::annotations::note(
-                annotations,
-                &id,
-                stream,
-                0,
-                "feature_input_shared_endpoint",
-                Exactness::Derived,
-            )?;
+            crate::annotations::derived(annotations, &id);
             constraints.push(SketchConstraint {
                 id,
                 sketch: sketch.clone(),

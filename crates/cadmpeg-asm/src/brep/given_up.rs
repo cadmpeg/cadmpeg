@@ -81,24 +81,27 @@ impl WithheldRecord {
 /// Withholds each record of `records` that the walk reached and no emit
 /// pass emitted, and each face that names a shell but no surface record. The
 /// emitted shell of each withheld face states unstated members. With
-/// `bytes`, the stream `records` were framed in, `out.withheld` lists each
-/// withheld record with its bytes, and a record that one listed record names
-/// is named by no other.
+/// `source`, the stream `records` were framed in and whether to keep the
+/// list, `out.withheld` lists each withheld record with its bytes, and a
+/// record that one listed record names is named by no other. Where the list
+/// is not kept, the checks that build it still run.
 ///
 /// # Errors
 ///
 /// [`CodecError::Malformed`] when a record index exceeds the `i64` range or
-/// a listed record's span leaves `bytes`, and a refusal of the allocation
+/// a listed record's span leaves the stream, and a refusal of the allocation
 /// that keeps a record's bytes.
 pub(super) fn list_withheld(
     ctx: &DecodeContext<'_>,
     out: &mut AsmBrep,
     records: &[Record],
-    bytes: Option<&[u8]>,
+    source: Option<(&[u8], bool)>,
     by_index: &HashMap<i64, &Record>,
     reach: &Reachable,
     format: IdFormat,
 ) -> Result<(), CodecError> {
+    let bytes = source.map(|(bytes, _)| bytes);
+    let keep = source.is_some_and(|(_, keep)| keep);
     let emitted = out
         .faces
         .iter()
@@ -111,7 +114,6 @@ pub(super) fn list_withheld(
         .chain(out.curves.iter().map(|record| record.id.as_str()))
         .chain(out.pcurves.iter().map(|record| record.id.as_str()))
         .chain(out.regions.iter().map(|record| record.id.as_str()))
-        .map(str::to_owned)
         .collect::<HashSet<_>>();
     let mut withheld = Vec::new();
     for r in records {
@@ -164,6 +166,9 @@ pub(super) fn list_withheld(
             }
         }
         let span = r.bytes_in(bytes)?;
+        if !keep {
+            continue;
+        }
         let mut record_bytes = ctx.alloc_filled(span.len(), 0_u8, "withheld ASM record bytes")?;
         record_bytes.copy_from_slice(span);
         out.withheld.push(WithheldRecord {

@@ -5,10 +5,10 @@ use std::f64::consts::TAU;
 
 use crate::design::profiles::SketchProfileBoundaryUse;
 use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 use crate::design::geometry::{AtomicSketchRegion, ProfileGeometryWork};
 use crate::history_records::{
@@ -729,7 +729,7 @@ struct BracedWindow {
 
 fn braced_window() -> BracedWindow {
     use crate::design::sketches::{SketchEntity, SketchEntityUse, SketchGeometry};
-    use cadmpeg_ir::sketches::SketchEntityId;
+    use cadmpeg_ir::design::ids::SketchEntityId;
     let mut sketch = xy_sketch();
     let lines = [
         ("bottom", (-10.0, -10.0), (10.0, -10.0)),
@@ -1033,7 +1033,7 @@ fn a_far_face_over_material_the_plane_already_held_selects_nothing() {
             profile_work: &work,
             ctx: &ctx,
         };
-        super::cap_profile_selection(&window.sketch, resolution, 2, 1, None).unwrap()
+        super::cap_profile_selection(&window.sketch, resolution, 2, 1, None, None).unwrap()
     };
     // New material on an empty far plane is the selection.
     assert!(select(plane_faces(&[])).is_some());

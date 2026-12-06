@@ -40,9 +40,8 @@ use cadmpeg_ir::attributes::AttributeValue;
 use cadmpeg_ir::codec::write::capacity::{TextCapacity, TextUnit};
 use cadmpeg_ir::codec::write::{edit_dropped_note, ArenaDisposition, ArenaDispositions};
 use cadmpeg_ir::design::evaluation::StateDelta;
+use cadmpeg_ir::design::ids::ConfigurationId;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::ConfigurationId;
 use cadmpeg_ir::geometry::{
     nurbs::{NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface},
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
@@ -51,6 +50,7 @@ use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 use cadmpeg_ir::schema::EntityKind;
 use cadmpeg_ir::source_fidelity::CodecDigests;
 use cadmpeg_ir::topology::{BodyKind, Color, Face, FaceBoundary, LoopBoundary, Region, Sense};
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::Annotations;
 use cadmpeg_parasolid::precision;
 
@@ -408,7 +408,7 @@ pub(crate) fn write_semantic_with_records(
     if let Some(native) = native.as_mut() {
         losses.extend(keywords_text::readable_keywords(&read, native));
     }
-    let validation = cadmpeg_ir::validate::validate_neutral(&normalized, Vec::new())?;
+    let validation = cadmpeg_ir::validate::validate_neutral(&normalized)?;
     let ir = &normalized;
     losses.extend(reduce::invalid_records(ir, &validation));
     if !retain_native_brep {
@@ -1014,17 +1014,6 @@ fn semantic_coverage(retained_brep: bool) -> ArenaDispositions {
         procedural_surfaces: brep_carried,
         procedural_curves: brep_carried,
         assets: Omitted,
-        features: Written,
-        feature_input_topologies: Omitted,
-        feature_result_topologies: Omitted,
-        configurations: Written,
-        parameters: Written,
-        sketches: Written,
-        sketch_entities: Written,
-        sketch_constraints: Written,
-        spatial_sketches: Written,
-        spatial_sketch_entities: Written,
-        spatial_sketch_constraints: Omitted,
         product_definitions: Omitted,
         occurrences: Omitted,
         drawings: Omitted,
@@ -1048,22 +1037,11 @@ fn semantic_coverage(retained_brep: bool) -> ArenaDispositions {
     }
 }
 
-/// What a synthesis does with each arena. It reads no design arena that the
-/// CADIR wire omits, and its plan names each design record it does not write.
+/// What a synthesis does with each arena: its plan names each design record
+/// it does not write.
 fn synthesis_coverage() -> ArenaDispositions {
-    use ArenaDisposition::{Ignored, Reported};
+    use ArenaDisposition::Reported;
     ArenaDispositions {
-        features: Ignored,
-        feature_input_topologies: Ignored,
-        feature_result_topologies: Ignored,
-        configurations: Ignored,
-        parameters: Ignored,
-        sketches: Ignored,
-        sketch_entities: Ignored,
-        sketch_constraints: Ignored,
-        spatial_sketches: Ignored,
-        spatial_sketch_entities: Ignored,
-        spatial_sketch_constraints: Ignored,
         design: cadmpeg_ir::codec::write::DesignArenaDispositions::uniform(Reported),
         ..semantic_coverage(false)
     }
@@ -1091,17 +1069,6 @@ pub(crate) fn stored_part_coverage() -> ArenaDispositions {
         procedural_surfaces: Reported,
         procedural_curves: Reported,
         assets: Reported,
-        features: Reported,
-        feature_input_topologies: Reported,
-        feature_result_topologies: Reported,
-        configurations: Reported,
-        parameters: Reported,
-        sketches: Reported,
-        sketch_entities: Reported,
-        sketch_constraints: Reported,
-        spatial_sketches: Reported,
-        spatial_sketch_entities: Reported,
-        spatial_sketch_constraints: Reported,
         product_definitions: Reported,
         occurrences: Reported,
         drawings: Reported,
@@ -1851,7 +1818,7 @@ struct RetainedBlockPatches<'a> {
     /// The active configuration name in the document XML.
     active_configuration: bool,
     /// The PMI records of these parameters; other records keep their bytes.
-    edited_parameters: &'a HashSet<cadmpeg_ir::features::ParameterId>,
+    edited_parameters: &'a HashSet<cadmpeg_ir::design::ids::ParameterId>,
     configurations: &'a [Configuration],
     parameters: &'a [Parameter],
     /// The native records of the output.
@@ -2086,7 +2053,15 @@ fn patch_retained_swobjects_metadata(
             unwritten.record(attribute.id.as_str(), reason, held);
             continue;
         }
-        attributes.push((provenance.stream().to_owned(), provenance.offset, attribute));
+        let Some(offset) = provenance.offset else {
+            unwritten.record(
+                attribute.id.as_str(),
+                Unwritten::RetainedMismatch,
+                Held::Source,
+            );
+            continue;
+        };
+        attributes.push((provenance.stream().to_owned(), offset, attribute));
     }
     attributes.sort_by(|left, right| (&left.0, Reverse(left.1)).cmp(&(&right.0, Reverse(right.1))));
 
@@ -2576,6 +2551,7 @@ fn resolved_feature_payload(
         &lane.id,
         &lane.names,
     )?;
+    crate::resolved_features::parameter_classes::recover_lane_real_cells(&mut expected_lane);
     expected_lane.relation_bindings = crate::resolved_features::markers::relation_bindings(
         &lane.id,
         &lane.classes,

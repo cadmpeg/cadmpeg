@@ -135,6 +135,8 @@ pub enum CurveOffsetLawBasis {
 #[serde(try_from = "u8", into = "u8")]
 pub struct CurveOffsetCoordinate(u8);
 
+one_zero_wrapper!(CurveOffsetCoordinate);
+
 impl CurveOffsetCoordinate {
     /// Admit coordinate one, two, or three.
     pub fn try_new(coordinate: u8) -> Result<Self, &'static str> {

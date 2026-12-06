@@ -423,8 +423,8 @@ pub(crate) fn principal_plane_in_history(
     feature: &Feature,
     features_by_source: &HashMap<FeatureSource, &Feature>,
     history_features: &[Feature],
-) -> Option<cadmpeg_ir::features::PrincipalPlane> {
-    use cadmpeg_ir::features::PrincipalPlane;
+) -> Option<crate::classification::PrincipalPlane> {
+    use crate::classification::PrincipalPlane;
 
     if let Some(plane) = principal_plane_with_siblings(feature, history_features) {
         return Some(plane);
@@ -519,4 +519,9 @@ pub(crate) fn matches_alnum_ascii(value: &str, expected: &[u8]) -> bool {
         .filter(u8::is_ascii_alphanumeric)
         .map(|byte| byte.to_ascii_lowercase())
         .eq(expected.iter().copied())
+}
+
+pub(crate) fn is_thin_revolve(feature: &Feature) -> bool {
+    matches_alnum_ascii(&feature.kind, b"revolvethin")
+        || matches_alnum_ascii(&feature.kind, b"cutrevolvethin")
 }

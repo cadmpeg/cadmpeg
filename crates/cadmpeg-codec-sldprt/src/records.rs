@@ -1179,6 +1179,8 @@ cadmpeg_core::named_optional_field!(
     "archive_class"
 );
 cadmpeg_core::named_optional_field!(deserialize_archive_object_id, u32, "archive_object_id");
+cadmpeg_core::named_optional_field!(deserialize_scalar_object_id, u32, "object_id");
+cadmpeg_core::named_optional_field!(deserialize_scalar_value, FiniteReal, "value");
 
 /// One named scalar serialized in native SI units.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1196,14 +1198,25 @@ pub(crate) struct FeatureInputScalar {
     pub(crate) feature_ref: Option<String>,
     /// Position among named scalars in stream order.
     pub(crate) ordinal: u32,
-    /// Byte offset of the little-endian f64 value.
+    /// Byte offset of the value cell or its compact-header anchor.
     pub(crate) offset: u64,
-    /// Native object identifier carried by the scalar record.
-    pub(crate) object_id: u32,
+    /// Native object identifier carried by the scalar record, where its
+    /// trailer is unambiguous.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_scalar_object_id"
+    )]
+    pub(crate) object_id: Option<u32>,
     /// Name record attached to this scalar.
     pub(crate) name: String,
-    /// Scalar value in native SI units.
-    pub(crate) value: FiniteReal,
+    /// Scalar value in native SI units, where the cell is an f64.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_scalar_value"
+    )]
+    pub(crate) value: Option<FiniteReal>,
     /// Function of this scalar in the dimension record.
     pub(crate) role: FeatureInputScalarRole,
     /// Typed native operand cells attached to this scalar.
@@ -2615,6 +2628,21 @@ mod tests {
         );
         let absent: Operands = json::from_value(cadmpeg_core::json!({})).unwrap();
         assert!(absent.operands.is_empty());
+    }
+
+    #[test]
+    fn scalar_unread_object_id_and_value_are_absent_not_null() {
+        let base = cadmpeg_core::json!({
+            "id": "scalar", "parent": "lane", "ordinal": 0, "offset": 0,
+            "name": "name", "role": "native"
+        });
+        let scalar: super::FeatureInputScalar = json::from_value(base.clone()).unwrap();
+        assert!(scalar.object_id.is_none() && scalar.value.is_none());
+        for field in ["object_id", "value"] {
+            let mut wire = base.clone();
+            wire[field] = cadmpeg_core::json!(null);
+            assert!(json::from_value::<super::FeatureInputScalar>(wire).is_err());
+        }
     }
 
     #[test]

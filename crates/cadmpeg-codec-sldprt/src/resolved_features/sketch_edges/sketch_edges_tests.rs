@@ -188,7 +188,7 @@ fn a_nurbs_edge_whose_carrier_misses_its_vertices_projects_as_its_chord() {
 #[test]
 fn sketch_projection_shares_endpoint_constraint() {
     use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
-    use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 
     let sketch = SketchId::mint("test:model:sketch#shared").expect("valid sketch ID");
     let geometry = SketchGeometry::try_from(SketchGeometryDefinition::Line {
@@ -219,7 +219,6 @@ fn sketch_projection_shares_endpoint_constraint() {
             block_offset: 0,
             stream_ordinal: 0,
             face_ordinal: 0,
-            stream: &cadmpeg_ir::stream_name!("test:shared-endpoint"),
         },
         &mut annotations,
         &mut constraints,
@@ -233,7 +232,7 @@ fn sketch_projection_shares_endpoint_constraint() {
 fn sketch_projection_states_no_endpoint_locus_of_a_full_circle() {
     use crate::design_read::relations::SketchLocus;
     use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
-    use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 
     let sketch = SketchId::mint("test:model:sketch#circle").expect("valid sketch ID");
     let circle = SketchGeometry::try_from(SketchGeometryDefinition::Circle {
@@ -266,7 +265,6 @@ fn sketch_projection_states_no_endpoint_locus_of_a_full_circle() {
                 block_offset: 0,
                 stream_ordinal: 0,
                 face_ordinal: 0,
-                stream: &cadmpeg_ir::stream_name!("test:circle-endpoint"),
             },
             &mut cadmpeg_ir::annotations::Annotations::default(),
             &mut constraints,

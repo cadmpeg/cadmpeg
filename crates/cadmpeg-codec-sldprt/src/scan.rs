@@ -162,18 +162,10 @@ impl crate::SldprtCodec {
         entries: &[ScanCompoundEntry],
         budget: &ScanBudget<'_>,
     ) -> Result<bool, StopReason> {
-        for entry in entries {
-            budget.check()?;
-            if entry
-                .path
-                .rsplit('/')
-                .next()
-                .is_some_and(|name| name.eq_ignore_ascii_case("ISolidWorksInformation"))
-            {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+        entries.iter().try_for_each(|_| budget.check())?;
+        Ok(crate::container::compound_paths_are_sldprt(
+            entries.iter().map(|entry| entry.path.as_str()),
+        ))
     }
 
     /// Scans the `SolidWorks` feature listing without opening geometry streams.

@@ -412,7 +412,7 @@ pub(crate) fn links(
 pub(crate) struct Projection {
     pub(crate) results: Vec<FeatureResult>,
     pub(crate) options:
-        BTreeMap<cadmpeg_ir::features::FeatureId, cadmpeg_ir::design::options::NativeOptions>,
+        BTreeMap<cadmpeg_ir::design::ids::FeatureId, cadmpeg_ir::design::options::NativeOptions>,
     pub(crate) losses: Vec<LossNote>,
     /// Result link identifiers with the current bodies they join.
     pub(crate) bodies: HashMap<String, BodyId>,

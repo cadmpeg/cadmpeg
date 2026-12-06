@@ -11147,6 +11147,11 @@ source = "spec"
 anchor = "one zero byte at tail offset `+56`"
 value = [0x0]
 
+[[record.code]]
+path = "crates/cadmpeg-codec-sldprt/src/resolved_features/axes.rs"
+contains = "let addressed_gap = gap == 32"
+note = "The three-handle addressed prefix also applies to moCompRefAxis_c references."
+
 [[record]]
 name = "axis_tail_version_15000_prefix"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
