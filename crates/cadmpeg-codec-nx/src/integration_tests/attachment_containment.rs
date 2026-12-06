@@ -3,7 +3,7 @@
 
 use std::io::Cursor;
 
-use cadmpeg_core::decode::{ResourceDimension, ResourceFailure, ResourceLimit};
+use cadmpeg_core::decode::{ResourceDimension, ResourceLimit};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{Codec, DecodeFailure, DecodeOptions};
 use cadmpeg_ir::report::loss::LossNote;
@@ -27,15 +27,13 @@ fn malformed() -> CodecError {
 }
 
 fn resource_limit() -> CodecError {
-    CodecError::ResourceLimit(ResourceLimit {
-        scope: cadmpeg_core::decode::LimitScope::for_dimension(ResourceDimension::Entities),
-        dimension: ResourceDimension::Entities,
-        reason: ResourceFailure::BudgetExceeded,
-        limit: 1,
-        used: 1,
-        additional: 1,
-        operation: "injected attachment refusal",
-    })
+    CodecError::ResourceLimit(ResourceLimit::budget_exceeded(
+        ResourceDimension::Entities,
+        1,
+        1,
+        1,
+        "injected attachment refusal",
+    ))
 }
 
 fn decode_failing_at(bytes: Vec<u8>, point: Point) -> EditableDecodeResult {

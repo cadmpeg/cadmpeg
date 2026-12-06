@@ -215,6 +215,8 @@ pub(crate) enum SldprtLossCode {
     FeatureBlendMarkReferencesAssumed,
     /// Sweep path geometry keeps its native reference after an unreadable record.
     FeatureSweepPathRetained,
+    /// Sweep controls remain in the native feature record.
+    FeatureSweepOptionsRetained,
     /// Unframed spatial sweep path lines with an identifier trailer use their
     /// primary-point roster.
     FeatureSweepPathRosterAssumed,
@@ -490,6 +492,10 @@ pub(crate) enum SldprtLossCode {
     AssemblyEmbeddedDocumentsNotTransferred,
     /// An occurrence's exclusion from the bill of materials is not transferred.
     AssemblyBomExclusionNotTransferred,
+    /// A linked assembly keeps its document identity only in native records.
+    AssemblyDocumentLinkNative,
+    /// A linked assembly's document identity is not read.
+    AssemblyDocumentLinkUnread,
     /// Design features whose operation the decoder typed in its own records
     /// state their family without operands.
     DesignFeatureUnresolved,
@@ -498,8 +504,8 @@ pub(crate) enum SldprtLossCode {
     /// User datums state neither what they follow nor their geometry: the
     /// decoder reads neither from their records.
     DesignDatumUnresolved,
-    /// A feature folder whose members regeneration order does not keep in
-    /// one run is not stated.
+    /// A feature folder has no readable member run or its members do not
+    /// remain in one run in regeneration order.
     DesignFolderDropped,
     /// A stored producer falls outside the shared CADIR timeline position.
     DesignStateNameNative,
@@ -523,6 +529,9 @@ pub(crate) enum SldprtLossCode {
     /// bodies of its scope: a scope with no root container has no position
     /// for the stored state of a configuration that is not active.
     DesignConfigurationStateUnplaced,
+    /// A body outside the current state has no resolved configuration
+    /// evaluation and is retained as an unproduced scope body.
+    DesignConfigurationBodyUnplaced,
     /// Configurations that are not active state no suppression of their
     /// own: the decoder reads one suppression per feature, from the feature
     /// tree, which every configuration shares (DI-110).
@@ -719,6 +728,7 @@ impl SldprtLossCode {
             Self::FeatureBlendEdgeGeneratorUnstated => "feature.blend-edge-generator-unstated",
             Self::FeatureBlendMarkReferencesAssumed => "feature.blend-mark-references-assumed",
             Self::FeatureSweepPathRetained => "feature.sweep-path-retained",
+            Self::FeatureSweepOptionsRetained => "feature.sweep-options-retained",
             Self::FeatureSweepPathRosterAssumed => "feature.sweep-path-roster-assumed",
             Self::FeatureSweepPathHeaderAssumed => "feature.sweep-path-header-assumed",
             Self::FeatureSweepMergeAssumed => "feature.sweep-merge-assumed",
@@ -859,6 +869,8 @@ impl SldprtLossCode {
                 "assembly.embedded-documents-not-transferred"
             }
             Self::AssemblyBomExclusionNotTransferred => "assembly.bom-exclusion-not-transferred",
+            Self::AssemblyDocumentLinkNative => "assembly.document-link-native",
+            Self::AssemblyDocumentLinkUnread => "assembly.document-link-unread",
             Self::DesignFeatureUnresolved => "design.feature-unresolved",
             Self::DesignNativeValueOmitted => "design.native-value-omitted",
             Self::DesignDatumUnresolved => "design.datum-unresolved",
@@ -869,6 +881,7 @@ impl SldprtLossCode {
             Self::DesignParameterOwnerOutsideTimeline => "design.parameter-owner-outside-timeline",
             Self::DesignConfigurationActiveUnread => "design.configuration-active-unread",
             Self::DesignConfigurationStateUnplaced => "design.configuration-state-unplaced",
+            Self::DesignConfigurationBodyUnplaced => "design.configuration-body-unplaced",
             Self::DesignConfigurationSuppressionUnread => "design.configuration-suppression-unread",
             Self::DesignConfigurationParameterUnread => "design.configuration-parameter-unread",
             Self::DesignBodyModifierUnstated => "design.body-modifier-unstated",
@@ -1014,6 +1027,7 @@ impl SldprtLossCode {
             | Self::FeatureInputArchiveWalkStopped
             | Self::FeatureBlendEdgeGeneratorUnstated
             | Self::FeatureBlendMarkReferencesAssumed
+            | Self::FeatureSweepOptionsRetained
             | Self::FeatureSweepPathRetained
             | Self::FeatureSweepPathRosterAssumed
             | Self::FeatureSweepPathHeaderAssumed
@@ -1083,6 +1097,7 @@ impl SldprtLossCode {
             | Self::AssemblyMateFlipAssumed
             | Self::AssemblyVirtualComponentsNotTransferred
             | Self::AssemblyEmbeddedDocumentsNotTransferred
+            | Self::AssemblyDocumentLinkUnread
             | Self::DesignFolderDropped
             | Self::DesignStateNameNative
             | Self::DesignParameterDisplayRounded
@@ -1090,6 +1105,7 @@ impl SldprtLossCode {
             | Self::DesignParameterOwnerOutsideTimeline
             | Self::DesignConfigurationActiveUnread
             | Self::DesignConfigurationStateUnplaced
+            | Self::DesignConfigurationBodyUnplaced
             | Self::DesignConfigurationSuppressionUnread
             | Self::DesignConfigurationDefinitionUnstated
             | Self::DesignBodyModifierUnstated
@@ -1131,6 +1147,7 @@ impl SldprtLossCode {
             Self::AssemblyComponentsExternal
             | Self::AssemblySuppressedComponentsOmitted
             | Self::AssemblyConfigurationsNotTransferred
+            | Self::AssemblyDocumentLinkNative
             | Self::AssemblyBomExclusionNotTransferred
             | Self::SketchSecondReading
             | Self::SketchDimensionRepeated
@@ -1202,9 +1219,9 @@ impl SldprtLossCode {
             Self::MetadataMassPropertiesNotCompared => LossTaxonomy::AttributesNotTransferred,
             Self::AssemblyComponentsExternal
             | Self::AssemblyVirtualComponentsNotTransferred
-            | Self::AssemblyEmbeddedDocumentsNotTransferred => {
-                LossTaxonomy::AssemblyComponentsExternal
-            }
+            | Self::AssemblyEmbeddedDocumentsNotTransferred
+            | Self::AssemblyDocumentLinkNative
+            | Self::AssemblyDocumentLinkUnread => LossTaxonomy::AssemblyComponentsExternal,
             Self::AssemblyStructureNotTransferred
             | Self::AssemblyMatesNotTransferred
             | Self::AssemblyMateUnread
@@ -1231,7 +1248,8 @@ impl SldprtLossCode {
             | Self::DesignFeatureOutsideTimeline
             | Self::DesignNativeValueOmitted
             | Self::DesignParameterReferenceUnbound => LossTaxonomy::ParametricRecordOmitted,
-            Self::DesignParameterDisplayRounded
+            Self::DesignConfigurationBodyUnplaced
+            | Self::DesignParameterDisplayRounded
             | Self::DesignParameterValueUnread
             | Self::DesignExtrudeDepthAssumed
             | Self::DesignParameterClassAssumed
@@ -1364,6 +1382,7 @@ impl SldprtLossCode {
             | Self::FeatureInputArchiveWalkStopped
             | Self::FeatureBlendEdgeGeneratorUnstated
             | Self::FeatureBlendMarkReferencesAssumed
+            | Self::FeatureSweepOptionsRetained
             | Self::FeatureSweepPathRetained
             | Self::FeatureSweepPathRosterAssumed
             | Self::FeatureSweepPathHeaderAssumed
@@ -1628,6 +1647,7 @@ mod tests {
                 "feature.blend-edge-generator-unstated",
                 "feature.blend-mark-references-assumed",
                 "feature.sweep-path-retained",
+                "feature.sweep-options-retained",
                 "feature.sweep-path-roster-assumed",
                 "feature.sweep-path-header-assumed",
                 "feature.sweep-merge-assumed",
@@ -1736,6 +1756,8 @@ mod tests {
                 "assembly.configurations-not-transferred",
                 "assembly.embedded-documents-not-transferred",
                 "assembly.bom-exclusion-not-transferred",
+                "assembly.document-link-native",
+                "assembly.document-link-unread",
                 "design.feature-unresolved",
                 "design.native-value-omitted",
                 "design.datum-unresolved",
@@ -1746,6 +1768,7 @@ mod tests {
                 "design.parameter-owner-outside-timeline",
                 "design.configuration-active-unread",
                 "design.configuration-state-unplaced",
+                "design.configuration-body-unplaced",
                 "design.configuration-suppression-unread",
                 "design.configuration-definition-unstated",
                 "design.body-modifier-unstated",

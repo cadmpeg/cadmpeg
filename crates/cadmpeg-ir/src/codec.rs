@@ -123,6 +123,7 @@ pub struct DecodeResult {
     ir: CadIr,
     report: DecodeReport,
     source_fidelity: SourceFidelity,
+    rendering: Option<crate::hash::Rendering>,
 }
 
 /// A decode refused by the caller's [`Strictness`], bound to the loss in its
@@ -194,6 +195,7 @@ pub struct Decoded {
 
 /// A [`DecodeReport`] without its classification.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct DecodeBody {
     /// The depth the backend delivered and its geometry outcome. The sealed
     /// wrapper records this depth on the document.
@@ -426,6 +428,7 @@ impl DecodeResult {
             ir,
             report: DecodeReport::from_body(classification, body),
             source_fidelity,
+            rendering: None,
         })
     }
 
@@ -524,10 +527,11 @@ impl DecodeResult {
                 ..ctx.policy().limits
             },
         };
+        let spool = ctx.spool();
         let walk = |ir: &CadIr| {
             let arena = DecodeArena::new();
             let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy)?;
-            let (digest, mut measured) = crate::hash::measured_content_digest(&ctx, ir);
+            let (digest, mut measured) = crate::hash::measured_content_digest(&ctx, ir, spool);
             if matches!(
                 digest,
                 Err(crate::hash::DigestError::CanonicalJson(
@@ -577,7 +581,11 @@ impl DecodeResult {
                     fields.into_iter().collect::<Vec<_>>().join(", ")
                 )));
         }
-        self.source_fidelity.content_digest = Some(digest.map_err(CodecError::from)?);
+        let rendering = digest.map_err(CodecError::from)?;
+        self.source_fidelity.content_digest = Some(rendering.content_digest());
+        if spool.is_some() && measured.records.is_empty() && measured.outside.is_empty() {
+            self.rendering = Some(rendering);
+        }
         Ok(())
     }
 
@@ -677,6 +685,14 @@ impl DecodeResult {
     /// Borrow the decode-time source fidelity.
     pub fn source_fidelity(&self) -> &SourceFidelity {
         &self.source_fidelity
+    }
+
+    /// The rendering of [`Self::ir`] that the decode left in the spool of
+    /// its context ([`DecodeContext::with_spool`]): `None` without a spool,
+    /// and where the document holds a record or value past a bound of §2.5,
+    /// which a CADIR write does not write as the decode rendered it.
+    pub fn rendering(&self) -> Option<&crate::hash::Rendering> {
+        self.rendering.as_ref()
     }
 
     /// Consume into IR, report, and source fidelity.

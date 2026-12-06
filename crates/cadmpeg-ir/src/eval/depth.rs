@@ -5,7 +5,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 
 use cadmpeg_core::decode::{
-    DecodeContext, DepthGuard, ResourceDimension, ResourceFailure, ResourceLimit, WorkBudget,
+    DecodeContext, DepthGuard, ResourceDimension, ResourceLimit, WorkBudget,
     WorkBudgetRecursionGuard,
 };
 
@@ -82,33 +82,27 @@ impl<'a> ModelEvaluationDepthGuard<'a> {
                     _guard: context.enter_nested_limit("model evaluation recursion")?,
                 },
                 (None, Some(budget)) => FrameDepth::Slice {
-                    _guard: budget.recursion_guard().map_err(|_| ResourceLimit {
-                        scope: cadmpeg_core::decode::LimitScope::for_dimension(
+                    _guard: budget.recursion_guard().map_err(|_| {
+                        ResourceLimit::budget_exceeded(
                             ResourceDimension::RecursionDepth,
-                        ),
-                        dimension: ResourceDimension::RecursionDepth,
-                        reason: ResourceFailure::BudgetExceeded,
-                        limit: cadmpeg_core::decode::u64_from_index(WorkBudget::RECURSION_DEPTH),
-                        used: cadmpeg_core::decode::u64_from_index(WorkBudget::RECURSION_DEPTH),
-                        additional: 1,
-                        operation: "work_budget_recursion",
+                            cadmpeg_core::decode::u64_from_index(WorkBudget::RECURSION_DEPTH),
+                            cadmpeg_core::decode::u64_from_index(WorkBudget::RECURSION_DEPTH),
+                            1,
+                            "work_budget_recursion",
+                        )
                     })?,
                 },
                 (None, None) => {
                     if identities.len() >= INDEPENDENT_MODEL_EVALUATION_DEPTH {
-                        return Err(ResourceLimit {
-                            scope: cadmpeg_core::decode::LimitScope::for_dimension(
-                                ResourceDimension::RecursionDepth,
-                            ),
-                            dimension: ResourceDimension::RecursionDepth,
-                            reason: ResourceFailure::BudgetExceeded,
-                            limit: cadmpeg_core::decode::u64_from_index(
+                        return Err(ResourceLimit::budget_exceeded(
+                            ResourceDimension::RecursionDepth,
+                            cadmpeg_core::decode::u64_from_index(
                                 INDEPENDENT_MODEL_EVALUATION_DEPTH,
                             ),
-                            used: cadmpeg_core::decode::u64_from_index(identities.len()),
-                            additional: 1,
-                            operation: "independent model evaluation recursion",
-                        });
+                            cadmpeg_core::decode::u64_from_index(identities.len()),
+                            1,
+                            "independent model evaluation recursion",
+                        ));
                     }
                     FrameDepth::Independent
                 }
