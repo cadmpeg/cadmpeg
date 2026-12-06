@@ -42,7 +42,6 @@ mod header;
 mod index;
 mod ownership;
 mod plant_dimensions;
-mod user_attributes;
 pub(crate) mod pmi;
 pub(crate) mod presentation;
 pub(crate) mod product;
@@ -51,6 +50,7 @@ mod representation;
 pub(crate) mod tessellation;
 pub(crate) mod topology;
 mod torus_sheet;
+mod user_attributes;
 mod validation;
 
 /// Container facts available when the STEP source identity is authored.
@@ -511,7 +511,7 @@ fn decode_exchange_mode(
     let mut user_attributes = user_attributes::decode(
         exchange,
         &product.value.product_definition_ids_by_shape,
-        &product.value.product_definition_ids_by_definition,
+        &product.value.prototypes_by_definition,
         &mut session.ir,
         session.ctx,
     )?;
