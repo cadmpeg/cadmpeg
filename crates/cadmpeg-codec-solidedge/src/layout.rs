@@ -106,10 +106,10 @@ pub(crate) mod type_declaration {
     pub(crate) const MARKER_ONE: usize = 20;
     /// Stated value of `marker_one` (`u16`). Spec §3.2.
     pub(crate) const MARKER_ONE_VALUE: u16 = 0x0001;
-    /// Offset of `marker_absent` (`u16`, little-endian). Spec §3.2.
-    pub(crate) const MARKER_ABSENT: usize = 22;
-    /// Stated value of `marker_absent` (`u16`). Spec §3.2.
-    pub(crate) const MARKER_ABSENT_VALUE: u16 = 0xffff;
+    /// Offset of `parent` (`u16`, little-endian). Spec §3.2.
+    pub(crate) const PARENT: usize = 22;
+    /// Stated value of `parent` (`u16`). Spec §3.2.
+    pub(crate) const PARENT_VALUE: u16 = 0xffff;
     /// Offset of `name_len` (`u16`, little-endian). Spec §3.2.
     pub(crate) const NAME_LEN: usize = 28;
 }

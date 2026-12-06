@@ -110,7 +110,7 @@ Parsed by:
 | 0 | 16 | `class_guid` | `bytes[16]` | little | spec | \| 0 \| 16-byte class GUID \| |
 | 16 | 4 | `index` | `u32` | little | spec | \| 16 \| `u32` declaration index |
 | 20 | 2 | `marker_one` | `u16` | little | spec | \| 20 \| `u16` `1` \| · value `1` |
-| 22 | 2 | `marker_absent` | `u16` | little | spec | \| 22 \| `u16` `0xFFFF` \| · value `65535` |
+| 22 | 2 | `parent` | `u16` | little | spec | 0xFFFF when absent, else the index of an earlier declaration. · value `65535` |
 | 24 | 4 | `metadata` | `u32` | little | spec | \| 24 \| `u32` metadata word \| |
 | 28 | 2 | `name_len` | `u16` | little | spec | \| 28 \| `u16` class-name byte count `n` \| |
 

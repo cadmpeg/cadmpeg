@@ -279,12 +279,13 @@ source = "spec"
 anchor = "| 20 | `u16` `1` |"
 
 [[record.field]]
-name = "marker_absent"
+name = "parent"
 offset = 22
 type = "u16"
 value = 0xFFFF
 source = "spec"
-anchor = "| 22 | `u16` `0xFFFF` |"
+anchor = "| 22 | `u16` parent declaration index; `0xFFFF` when absent |"
+note = "0xFFFF when absent, else the index of an earlier declaration."
 
 [[record.field]]
 name = "metadata"

@@ -2,6 +2,7 @@
 #![allow(clippy::unwrap_used)]
 
 use super::{Cluster, SpaceMap, TypeTable};
+use crate::layout::{type_declaration, type_table_section_header};
 use crate::test_support::{cluster_and_map, type_table, Object};
 
 fn objects() -> Vec<Object> {
@@ -54,6 +55,42 @@ fn type_table_parses_declarations_and_compact_records() {
     assert_eq!(table.class_name(2, 0), Some("Alpha"));
     let empty = TypeTable::parse(&type_table(&[], &[])).unwrap();
     assert_eq!(empty.class_name(0, 0), None);
+}
+
+#[test]
+fn type_table_accepts_an_earlier_parent() {
+    let mut bytes = type_table(&["Alpha", "Beta"], &[]);
+    let second = type_table_section_header::LEN
+        + type_declaration::LEN
+        + b"Alpha\0".len()
+        + 2
+        + b"x\0".len();
+    let parent = second + type_declaration::PARENT;
+    bytes[parent..parent + 2].copy_from_slice(&0_u16.to_le_bytes());
+    let table = TypeTable::parse(&bytes).unwrap();
+    assert_eq!(table.class_name(0, 0), Some("Alpha"));
+    assert_eq!(table.class_name(1, 0), Some("Beta"));
+}
+
+#[test]
+fn type_table_rejects_a_parent_at_or_above_its_own_index() {
+    let bytes = type_table(&["Alpha", "Beta"], &[]);
+    let second = type_table_section_header::LEN
+        + type_declaration::LEN
+        + b"Alpha\0".len()
+        + 2
+        + b"x\0".len();
+    for (at, value) in [
+        (type_table_section_header::LEN, 0_u16),
+        (second, 1),
+        (second, 2),
+        (second, u16::MAX - 1),
+    ] {
+        let mut invalid = bytes.clone();
+        let parent = at + type_declaration::PARENT;
+        invalid[parent..parent + 2].copy_from_slice(&value.to_le_bytes());
+        assert!(TypeTable::parse(&invalid).is_none());
+    }
 }
 
 #[test]
