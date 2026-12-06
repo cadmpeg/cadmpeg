@@ -375,7 +375,7 @@ The class-290 primary paired with class-261 uses the same six-byte fields on its
 
 **Question.** What does value `1` in the final u8 of a sketch relation select?
 
-**Known.** `f3d.md` §3.1 "A sketch relation is the leading-block presence byte" places the u8 after the return run. An offset-class relation (`D3BD153B-EB8A-405E-9D29-69EE0C3D227C`, version `0`) with eight members stores `1`; the other offset relations and the relations of every other class store `0`. The decoder reads the members, mask, and return run of a relation with value `1` as for `0` and emits `sketch.relation-final-byte-assumed`.
+**Known.** `f3d.md` §3.1 "A sketch relation is the leading-block presence byte" places the u8 after the return run. An offset-class relation (`D3BD153B-EB8A-405E-9D29-69EE0C3D227C`, version `0`) with eight members stores `1`; the other offset relations and the relations of every other class store `0`. Two outward offsets of one rectangle, saved with topology matching on and off, store `0`. The decoder reads the members, mask, and return run of a relation with value `1` as for `0` and emits `sketch.relation-final-byte-assumed`.
 
 **Need.** Saves of one sketch offset that change one offset option at a time, and of the other relation kinds, each recording the final byte.
 
