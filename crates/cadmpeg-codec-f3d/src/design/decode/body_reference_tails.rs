@@ -30,9 +30,18 @@ fn reference(view: &mut View<'_>) -> Option<()> {
     view.seek(view.start().checked_add(cursor)?)
 }
 
-fn uuid(view: &mut View<'_>) -> Option<()> {
-    let (value, end) = lp_utf16_bounded(view.unread(), 0, 36..=36)?;
-    if !is_guid_relaxed(&value) {
+/// Skip an LP-UTF16 UUID of 36 code units. With `braced`, the UUID can also
+/// be 38 code units that enclose the 36 in `{` and `}`.
+fn uuid(view: &mut View<'_>, braced: bool) -> Option<()> {
+    let (value, end) = lp_utf16_bounded(view.unread(), 0, 36..=38)?;
+    let inner = match value
+        .strip_prefix('{')
+        .and_then(|rest| rest.strip_suffix('}'))
+    {
+        Some(inner) if braced => inner,
+        _ => value.as_str(),
+    };
+    if inner.len() != 36 || !is_guid_relaxed(inner) {
         return None;
     }
     view.skip(end)
@@ -63,8 +72,8 @@ fn prefix(mut view: View<'_>, frame: PrimaryRecordFrame, type_ordinal: usize) ->
     if view.u32_le()? != 1 {
         return None;
     }
-    uuid(&mut view)?;
-    uuid(&mut view)?;
+    uuid(&mut view, false)?;
+    uuid(&mut view, true)?;
     if view.u32_le()? != 2 {
         return None;
     }
