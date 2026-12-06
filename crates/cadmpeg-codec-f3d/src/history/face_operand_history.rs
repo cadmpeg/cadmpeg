@@ -34,7 +34,7 @@ fn is_profile_operand(
     groups: &[crate::records::topology::construction::DesignConstructionOperandGroup],
 ) -> bool {
     let Some(group_index) = operand.group_record_index() else {
-        return true;
+        return false;
     };
     let Some(stream) = crate::ids::native_stream(&operand.id) else {
         return false;
@@ -59,6 +59,23 @@ fn is_profile_operand(
             .and_then(|ordinal| usize::try_from(ordinal).ok())
             .and_then(|ordinal| group.members().get(ordinal))
             .is_some_and(|member| member.value == operand.record_index())
+}
+
+fn select_recipe_face(
+    operand: &mut crate::records::topology::face::DesignFaceOperand,
+    face: i64,
+    prior_feature_assumed: bool,
+    withdrawals: &mut super::fallback_face::Withdrawals,
+) {
+    operand.resolved_face_slots = vec![face];
+    if prior_feature_assumed {
+        withdrawals.losses.push(
+            crate::loss::F3dLossCode::FeatureFaceRecipePriorFeatureAssumed.note(format!(
+                "Face operand {} selects preceding face {face} by a complete counted boundary whose references name one earlier feature.",
+                operand.id
+            )),
+        );
+    }
 }
 
 pub(super) fn exact_face_selection_group<'a>(
@@ -422,20 +439,13 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
     }
     let recipe_index = face_recipes.get(topology, super::face_recipe::FaceRecipeIndex::new);
     let mut recipe_face = recipe_index.resolve(operand);
+    let mut prior_feature_assumed = false;
     if recipe_face.is_none()
         && feature_family == Some(crate::design::DesignFeatureFamily::Extrude)
-        && operand.scope_reference_ordinal == 2
         && is_profile_operand(operand, scope, operand_groups)
     {
         recipe_face = recipe_index.resolve_prior_feature(operand);
-        if let Some(face) = recipe_face {
-            withdrawals.losses.push(
-                crate::loss::F3dLossCode::FeatureFaceRecipePriorFeatureAssumed.note(format!(
-                    "Face operand {} selects preceding face {face} by a complete counted boundary whose references name one earlier feature.",
-                    operand.id
-                )),
-            );
-        }
+        prior_feature_assumed = recipe_face.is_some();
     }
     if scope.kind() == crate::records::feature::scope::DesignFeatureKind::DeleteFace {
         operand.resolved_face_slots = recipe_face.into_iter().collect();
@@ -457,6 +467,9 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
     }
     let Some(changed_faces) = face_changes_across_state_chain(state, previous_state_id, states)
     else {
+        if let Some(face) = recipe_face {
+            select_recipe_face(operand, face, prior_feature_assumed, withdrawals);
+        }
         return Ok(());
     };
     let direct_face_candidates =
@@ -793,9 +806,7 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
         }
     }
     if let Some(face) = recipe_face {
-        // Every recipe node matches one boundary edge of this face and the
-        // face fans around both of its ends.
-        operand.resolved_face_slots = vec![face];
+        select_recipe_face(operand, face, prior_feature_assumed, withdrawals);
     }
     if feature_family == Some(crate::design::DesignFeatureFamily::Extrude)
         && operand.resolved_face_slots.is_empty()

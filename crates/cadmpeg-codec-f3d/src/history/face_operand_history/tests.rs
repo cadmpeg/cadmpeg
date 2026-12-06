@@ -58,3 +58,29 @@ fn profile_members_require_the_role_scope_identity_and_unique_group() {
         assert!(!is_profile_operand(&operand(), &scope, &groups));
     }
 }
+
+#[test]
+fn profile_groups_accept_each_scope_reference_ordinal() {
+    let scope = DesignParameterScope::empty("f3d:test:scope#10", DesignFeatureKind::Extrude, 10);
+    for ordinal in [0, 1, 2, 3] {
+        let mut operand = operand();
+        operand.scope_reference_ordinal = ordinal;
+        let mut group = group(0x41_0000_0000, 21, 10);
+        group.scope_reference_ordinal = ordinal;
+        assert!(is_profile_operand(&operand, &scope, &[group]));
+    }
+}
+
+#[test]
+fn a_direct_scope_operand_is_not_a_profile_member() {
+    let scope = DesignParameterScope::empty("f3d:test:scope#10", DesignFeatureKind::Extrude, 10);
+    let mut operand = operand();
+    operand.group = None;
+    assert!(!is_profile_operand(
+        &operand,
+        &scope,
+        &[group(0x41_0000_0000, 21, 10)]
+    ));
+}
+
+mod prior_feature;
