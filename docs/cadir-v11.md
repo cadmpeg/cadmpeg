@@ -1,6 +1,6 @@
-# CADIR v11
+# CADIR v12
 
-This document states CADIR wire version 11: the contract between decoders, the document, and writers (parts 1 to 3); Rule D (part 4); the design layer, its parameters, and its expressions (part 5); the feature vocabulary (part 6); the geometry and product layers (part 8); and validation (part 10). §2.7 states the types the other parts use and [Annex A](cadir-v11-annex-a.md) the record types stated by schema; part 9 states writer conformance; part 11 lists the facts the design rests on that are not yet established: those whose settling adds or changes a type, or changes the meaning of a typed arm, each a wire amendment if it is still open when "11" is released, and those whose settling changes only what a codec reads or writes.
+This document states CADIR wire version 12: the contract between decoders, the document, and writers (parts 1 to 3); Rule D (part 4); the design layer, its parameters, and its expressions (part 5); the feature vocabulary (part 6); the geometry and product layers (part 8); and validation (part 10). §2.7 states the types the other parts use and [Annex A](cadir-v11-annex-a.md) the record types stated by schema; part 9 states writer conformance; part 11 lists the facts the design rests on that are not yet established: those whose settling adds or changes a type, or changes the meaning of a typed arm, each a wire amendment if it is still open when "11" is released, and those whose settling changes only what a codec reads or writes.
 
 ## 1. Purpose and principle
 
@@ -21,7 +21,7 @@ CADIR is the truth. Decoders report; callers decide; writers write what the docu
 
 ```text
 CadIr
-├── ir_version          "11"
+├── ir_version          "12"
 ├── fragment            closed-fragment flag (§2.6)
 ├── scope               { model, design, process }
 ├── source?             the root file's format, attributes, dialect layers
@@ -731,10 +731,26 @@ pub struct Face {
     pub surface: SurfaceId,
     pub sense: Sense,
     pub loops: FaceLoops,
+    pub non_boundary_wires: Vec<FaceWireUse>,
     pub name: Option<String>,
     pub color: Option<Color>,
     pub tolerance: Option<PositiveLength>,
 }
+pub struct FaceWireUse {
+    pub source_order: usize,
+    pub orientation: UseOrientation,
+    pub boundary_loop: Option<LoopId>,
+    pub edges: Vec<FaceEdgeUse>,
+}
+pub struct FaceEdgeUse {
+    pub edge: EdgeId,
+    pub role: NonBoundaryRole,
+    pub orientation: UseOrientation,
+    pub source_order: usize,
+    pub pcurves: Vec<PcurveUse>,
+}
+pub enum UseOrientation { Forward, Reversed, Internal, External }
+pub enum NonBoundaryRole { Internal, External }
 pub enum Sense { Forward, Reversed }
 pub enum FaceLoops {
     Unspecified { loops: Vec<LoopId> },
@@ -868,7 +884,9 @@ pub enum SourceGeometryRole { Independent, Support }
   - **A feature, a scope, a configuration, an arrangement, a product definition, a setup, or a program** states `unstated: members` where the document does not state a record or a value that it holds (§5.10, §5.1, §5.11, §7.1, §8.1). An absent value or list entry of such a record is unknown: it is not the value that absence states elsewhere.
 
   No tessellation, measure, or evaluation states an extent of a partial face, or a volume of a marked region or of a region that holds a marked shell or a partial face. A body keeps the kind its source classifies. A body its source does not classify takes its kind from the faces the document holds (Structure, above), and a mark on it or below it says that set is partial. An edit keeps a mark unless it states the missing child.
-- **Coedges.** A coedge is one use of an edge by a loop. `sense` states whether its traversal agrees with its edge's curve. `radial_next` is the next coedge around the edge; radial rings close through it, and a coedge whose `radial_next` is itself bounds a laminar edge of a sheet. Where a face on the edge is not stated (Unstated children, above), `radial_next` is the next coedge that the document states, and a coedge whose `radial_next` is itself in a marked shell states no laminar edge. `pcurves` lists the coedge's parameter-space images on its face's surface in order, each with the interval of the pcurve's own parameter it uses (`DirectedParameterRange`, whose two values differ and run from the use's start to its end) and `isoparametric` where the source declares the image isoparametric. `use_curve` is a 3D carrier of this use alone, in place of the edge's curve, with its interval in traversal order. Wire edges and free vertices belong to exactly one shell, and so does every cage outside a form's `cage` (§6.6).
+- **Non-boundary face incidence.** `Face.non_boundary_wires` lists wire-use groups in source order. Each group stores its zero-based wire position, its four-state orientation, and its non-boundary edge uses in source order. Each edge use names a placed edge and stores its internal or external role, its four-state edge orientation, its zero-based position within the wire, and ordered pcurve uses with intervals on the owning face surface. Repeated uses retain separate entries. A mixed wire names its boundary loop in `boundary_loop`; that loop belongs to the same face. A group with no boundary edges has no boundary loop. These uses count as incidence and can coexist with shell wire membership and boundary coedges of the same edge. Boundary closure, radial rings, and material-side calculations use boundary coedges alone. Reference walks and pruning reach each edge, pcurve, and linked loop through the face. An empty group list is serialized as `[]` and defaults to empty on read.
+
+- **Coedges.** A coedge is one use of an edge by a loop. `sense` states whether its traversal agrees with its edge's curve. `radial_next` is the next coedge around the edge; radial rings close through it, and a coedge whose `radial_next` is itself bounds a laminar edge of a sheet. Where a face on the edge is not stated (Unstated children, above), `radial_next` is the next coedge that the document states, and a coedge whose `radial_next` is itself in a marked shell states no laminar edge. `pcurves` lists the coedge's parameter-space images on its face's surface in order, each with the interval of the pcurve's own parameter it uses (`DirectedParameterRange`, whose two values differ and run from the use's start to its end) and `isoparametric` where the source declares the image isoparametric. `use_curve` is a 3D carrier of this use alone, in place of the edge's curve, with its interval in traversal order. Edges with neither boundary nor non-boundary face incidence and free vertices belong to exactly one shell, and so does every cage outside a form's `cage` (§6.6).
 - **Edges.** `carrier` is the edge's curve and the parameter range admitted on it: with a `curve`, `param_range` is that curve's interval from the edge's start to its end, `start ≤ end`; with no `curve`, it holds the parameters of the edge's ends where the source states them; with neither, the edge has no carrier. `ends` holds the edge's start and end vertices; `None` is a closed edge with no vertex (a Parasolid ring edge, such as the circular edge of a through hole), which occurs only on a closed carrier (§10). A closed edge with no vertex states no `param_range`: its whole carrier is admitted. `tolerance` is the edge's own tolerance (§2.3), as a face's and a vertex's are theirs. A curve record's own domain is its `parameter_range` where it states one, and otherwise the domain its carrier defines: one turn of a circle or an ellipse, and the knot domain of a NURBS curve, clamped or periodic. A curve record is closed where that domain is finite and the curve evaluates at its two ends to one point, within the coincidence allowance (part 10). A closed edge with no vertex admits that whole domain. A curve record with no finite domain (a line, a parabola, a hyperbola, or a procedural curve, with no `parameter_range`) is not closed, and an edge on it has vertices or a `param_range`.
 - **Bodies.** `transform` places the body in its owning definition: on a body of an ordered container with a `placement`, it holds that placement's resolved value, in the current geometry and in each evaluation of the container's states (resolved in the evaluation's configuration), and a geometry writer applies it (§5.2); a body of a definition that a FreeCAD `App::Link` places is in the object's local frame and has none (§6.7). World placement composes it with the occurrence chain (D25). `name` is the source's display name for the body (a Fusion body's browser name, `Body1`), `color` its display colour (D19), and `visible` whether the source displays it (D20). On the bodies of the states of a FreeCAD PartDesign Body, `visible` and `name` are `None`, except on its result bodies in the current geometry, which state the container object's `Visibility` and `Label` where no `App::Link` places the object. A member feature's display state is no body's: a FreeCAD PartDesign feature's `Visibility` stays in its native record (a UI state, Rule N case (b)), and its `Label` is `Feature.name`. An object that an `App::Link` places states its `Visibility` and `Label` as its own occurrence's `visible` and `name` (§6.7), and its bodies state none. The result of a member of an unordered container (a FreeCAD Part object) states the member's `Visibility` as its `visible` (§5.5).
 - **Colour.** A `Color` is RGBA, each component in [0, 1]: red, green, and blue are sRGB-encoded, and alpha is linear opacity. Where the source's colour holds no alpha, `a` is 1. `Body.color` and `Face.color` are display colours (D19); a colour that an appearance holds is the appearance's (§8).

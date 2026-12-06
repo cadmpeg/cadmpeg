@@ -145,7 +145,7 @@ pub enum ReadFailure {
     /// The input holds no JSON object.
     #[error("the input holds no JSON object: {0}")]
     Malformed(String),
-    /// `ir_version` is not `"11"` (§3.6).
+    /// `ir_version` is not `"12"` (§3.6).
     #[error("{0}")]
     Version(String),
     /// `units` is not the canonical record (§2).

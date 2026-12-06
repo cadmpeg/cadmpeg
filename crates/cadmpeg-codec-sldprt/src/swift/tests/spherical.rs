@@ -112,6 +112,7 @@ fn fixture() -> (Entity, TopologyIdentityIndex, FeatureHistory) {
 
 fn face(attribute: u32) -> Face {
     Face {
+        non_boundary_wires: Vec::new(),
         id: FaceId::mint(format!("sldprt:brep:face#{attribute}")).unwrap(),
         shell: ShellId::mint(format!("sldprt:brep:shell#{attribute}")).unwrap(),
         surface: SurfaceId::mint(format!("sldprt:brep:surface#{attribute}")).unwrap(),

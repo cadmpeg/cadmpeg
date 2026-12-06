@@ -97,6 +97,7 @@ pub(super) fn edgeless_doc() -> CadIr {
         ),
     });
     ir.geometry.faces.push(Face {
+        non_boundary_wires: Vec::new(),
         id: FaceId::mint("test:model:face#f0").expect("identity grammar"),
         shell: ShellId::mint("test:model:shell#sh0").expect("identity grammar"),
         surface: SurfaceId::mint("test:model:surface#s0").expect("identity grammar"),

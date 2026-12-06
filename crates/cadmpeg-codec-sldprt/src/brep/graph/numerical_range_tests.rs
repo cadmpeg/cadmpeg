@@ -115,6 +115,7 @@ fn sphere_fixture(center: Point3, axis: Vector3, reference: Vector3) -> Brep {
         source_object: None,
     });
     out.faces.push(Face {
+        non_boundary_wires: Vec::new(),
         id: face.clone(),
         shell: ShellId::mint("test:audit:shell#1").unwrap(),
         surface,

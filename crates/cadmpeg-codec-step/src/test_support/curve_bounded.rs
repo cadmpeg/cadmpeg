@@ -183,6 +183,7 @@ pub(crate) fn implicit_outer_sheet(support: SolvedSurfaceGeometry, sense: Sense)
         boundary: LoopBoundary::Ring(LoopRing::new(ring, Vec::new()).expect("non-empty ring")),
     });
     ir.geometry.faces.push(Face {
+        non_boundary_wires: Vec::new(),
         id: id(FaceId::mint, "face", "sheet"),
         shell: id(ShellId::mint, "shell", "sheet"),
         surface: id(SurfaceId::mint, "surface", "face"),

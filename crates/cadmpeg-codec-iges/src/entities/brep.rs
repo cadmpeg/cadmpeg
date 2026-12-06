@@ -1788,6 +1788,7 @@ pub(super) fn project(
 
                 ctx.charge_entities(1, "iges_geometry_brep")?;
                 candidate.geometry_mut().faces.push(Face {
+                    non_boundary_wires: Vec::new(),
                     id: face_id.clone(),
                     shell: shell_id.clone(),
                     surface: surface_id,

@@ -5016,6 +5016,7 @@ pub(super) fn emit_faces(
                 });
             }
             out.faces.push(Face {
+                non_boundary_wires: Vec::new(),
                 id: <FaceId>::from(id(format, i)),
                 shell: ShellId::from(id(
                     format,

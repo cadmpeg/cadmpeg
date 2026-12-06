@@ -89,6 +89,13 @@ pub(super) fn prune_rejected_topology(out: &mut Brep, unbuilt_uses: &[(EdgeId, C
         .coedges
         .iter()
         .flat_map(|coedge| &coedge.pcurves)
+        .chain(
+            out.faces
+                .iter()
+                .flat_map(|face| &face.non_boundary_wires)
+                .flat_map(|wire| &wire.edges)
+                .flat_map(|use_| &use_.pcurves),
+        )
         .map(|use_| &use_.pcurve)
         .map(cadmpeg_ir::ids::PcurveId::as_str)
         .collect::<std::collections::HashSet<_>>();
@@ -112,6 +119,13 @@ pub(super) fn prune_rejected_topology(out: &mut Brep, unbuilt_uses: &[(EdgeId, C
         .coedges
         .iter()
         .map(|coedge| coedge.edge.as_str())
+        .chain(
+            out.faces
+                .iter()
+                .flat_map(|face| &face.non_boundary_wires)
+                .flat_map(|wire| &wire.edges)
+                .map(|use_| use_.edge.as_str()),
+        )
         .collect::<std::collections::HashSet<_>>();
     let (edges, removed_edges): (Vec<_>, Vec<_>) = std::mem::take(&mut out.edges)
         .into_iter()

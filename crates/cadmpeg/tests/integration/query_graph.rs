@@ -9,19 +9,19 @@ use crate::binary_support::cadmpeg;
 use crate::query_support::write;
 
 const CHECK_REPORT: &str = r#"{
-  "ir_version": "11",
+  "ir_version": "12",
   "command": "check",
   "status": "ok",
   "refusal": null
 }"#;
 
 const SIDECAR: &str = r#"{
-  "ir_version": "11",
+  "ir_version": "12",
   "ir_sha256": "abc123"
 }"#;
 
 const BREP_DOC: &str = r#"{
-  "ir_version": "11",
+  "ir_version": "12",
   "geometry": {
     "bodies": [{"id": "body#1"}],
     "regions": [{"id": "region#1", "body": "body#1", "shells": ["shell#1"]}],
@@ -31,7 +31,7 @@ const BREP_DOC: &str = r#"{
 }"#;
 
 const GRAPH_DOC: &str = r#"{
-  "ir_version": "11",
+  "ir_version": "12",
   "model": {
     "features": [
       {

@@ -756,6 +756,14 @@ impl<'a> Builder<'a> {
         for shell in &self.ir.geometry.shells {
             if surface_regions.contains(&shell.region) {
                 wire_edges.extend(shell.wire_edges());
+                wire_edges.extend(
+                    self.children
+                        .stated_shell_faces(&shell.id)
+                        .iter()
+                        .flat_map(|face| &face.non_boundary_wires)
+                        .flat_map(|wire| &wire.edges)
+                        .map(|use_| &use_.edge),
+                );
                 free_vertices.extend(shell.free_vertices());
             }
         }
@@ -2260,7 +2268,14 @@ impl<'a> Builder<'a> {
                 .entry(region.body.as_str().to_owned())
                 .or_insert(if solid { item } else { first_shell });
             let mut wire_written = false;
-            if mixed_wire {
+            if mixed_wire
+                || region_shells.iter().any(|shell_id| {
+                    self.children
+                        .stated_shell_faces(shell_id)
+                        .iter()
+                        .any(|face| !face.non_boundary_wires.is_empty())
+                })
+            {
                 if let Some(item) = self.emit_wire_region(region, region_shells) {
                     let shape_item = self.place_body_item(&region.body, item, context);
                     items.push(shape_item);
@@ -2947,8 +2962,20 @@ impl<'a> Builder<'a> {
                     ),
                 );
             }
-            let edges = shell
+            let edge_ids: BTreeSet<_> = shell
                 .wire_edges()
+                .cloned()
+                .chain(
+                    self.children
+                        .stated_shell_faces(&shell.id)
+                        .iter()
+                        .flat_map(|face| &face.non_boundary_wires)
+                        .flat_map(|wire| &wire.edges)
+                        .map(|use_| use_.edge.clone()),
+                )
+                .collect();
+            let edges = edge_ids
+                .iter()
                 .flat_map(|id| {
                     let emitted = self.emit_edge(id.as_str()).unwrap_or_default();
                     let edge = self.edges.get(id.as_str()).copied();
@@ -5204,6 +5231,15 @@ impl<'a> Builder<'a> {
                 for face in self.children.stated_shell_faces(&shell.id) {
                     if !referenced_faces.insert(face.id.as_str()) {
                         continue;
+                    }
+                    for wire in &face.non_boundary_wires {
+                        for use_ in &wire.edges {
+                            referenced_edges.insert(use_.edge.as_str());
+                            if let Some(edge) = self.edges.get(use_.edge.as_str()).copied() {
+                                referenced_vertices
+                                    .extend(edge.vertices().map(cadmpeg_ir::ids::VertexId::as_str));
+                            }
+                        }
                     }
                     for loop_id in face.loops.stated() {
                         if !referenced_loops.insert(loop_id.as_str()) {
