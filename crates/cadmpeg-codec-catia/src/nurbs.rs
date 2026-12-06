@@ -200,6 +200,18 @@ impl LaneRefusals {
         );
     }
 
+    pub(crate) fn remove_pcurve_circle_plane_mismatch(&mut self, source_offset: usize) {
+        let needle = format!("at source offset {source_offset}:");
+        let kind = crate::loss::CatiaLossCode::GeometryPcurveCirclePlaneMismatch.kind();
+        if let Some(pos) = self
+            .notes
+            .iter()
+            .position(|note| note.code == kind && note.message.contains(&needle))
+        {
+            self.notes.remove(pos);
+        }
+    }
+
     pub(crate) fn push_body_selection(&mut self, resolved: bool, excluded: usize) {
         let note = if resolved {
             crate::loss::CatiaLossCode::TopologyUnselectedBodiesRetained.note(format!(
@@ -351,6 +363,94 @@ impl LaneRefusals {
         self.notes.push(
             crate::loss::CatiaLossCode::GeometryConicBranchBoundsInferred.note(format!(
                 "For conic support at offset {source}, used agreeing cylinder AABB-center azimuth witnesses and inferred the ellipse branch with smaller extrema discrepancy in each contradicting incident face box; largest stored-box excess {gap:.9} mm."
+            )),
+        );
+    }
+
+    pub(crate) fn push_circle_branch_bounds_inferred(&mut self, source: usize, gap: f64) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::GeometryConicBranchBoundsInferred.note(format!(
+                "For circular edge support at offset {source}, selected the unambiguous circle branch whose extrema exceed incident face bounds beyond the standard roundoff allowance; raw stored-box excess {gap:.9} mm."
+            )),
+        );
+    }
+
+    pub(crate) fn push_antipodal_semicircle_inferred(&mut self, source: usize) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::GeometryAntipodalSemicircleInferred.note(format!(
+                "For antipodal circular edge support at offset {source}, adjacent-face bounds did not distinguish the two semicircles; assigned the positive semicircle from loop ordering."
+            )),
+        );
+    }
+
+    pub(crate) fn push_plane_normal_inferred(&mut self, target: u32, pos: usize) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::GeometryPlaneNormalInferred.note(format!(
+                "For standard plane surface {target:#x} at offset {pos}, inferred the axis-aligned normal sign from zero-thickness face bounds relative to the part AABB center."
+            )),
+        );
+    }
+
+    pub(crate) fn push_allocation_backward_delta_inferred(&mut self, count: usize) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::SourceAllocationBackwardDeltaInferred.note(format!(
+                "Interpreted {count} consolidated allocation header delta(s) in `4n+3`, `06`, `0a`, or `0e` form as backward address steps."
+            )),
+        );
+    }
+
+    pub(crate) fn push_unresolved_5f_carrier(&mut self, tag: u64) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::GeometryUnresolvedCarriers.note(format!(
+                "Left standard face carrier {tag:#x} unknown because its class-0x5f record is a compact face node or failed counted-owner validation."
+            )),
+        );
+    }
+
+    pub(crate) fn push_surface_membership_tolerance_relaxed(
+        &mut self,
+        relaxed_edges: usize,
+        tolerance_mm: f64,
+    ) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::TopologySurfaceMembershipToleranceRelaxed.note(format!(
+                "Admitted endpoint surface memberships and edge checks within the widened {tolerance_mm} mm tolerance on {relaxed_edges} standard edge(s)."
+            )),
+        );
+    }
+
+    pub(crate) fn push_native_endpoint_pair_on_face_unverified(&mut self, edges: usize) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::TopologyNativeEndpointPairOnFaceUnverified.note(format!(
+                "Retained the native B:5e endpoint pair on {edges} standard edge(s) whose candidate pairs failed the incident-face on-surface check."
+            )),
+        );
+    }
+
+    pub(crate) fn push_planar_circle_vertex_refined(
+        &mut self,
+        vertices: usize,
+        max_displacement_mm: f64,
+    ) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::GeometryPlanarCircleVertexRefined.note(format!(
+                "Snapped {vertices} planar circle-circle intersection vertex/vertices from stored `05 08 01` positions; maximum displacement {max_displacement_mm:.9} mm."
+            )),
+        );
+    }
+
+    pub(crate) fn push_revolution_winding_pcurves_dropped(&mut self, uses: usize) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::GeometryRevolutionWindingPcurvesDropped.note(format!(
+                "Discarded {uses} non-planar coedge pcurve use(s) after revolution wire winding flipped their edge arc intervals."
+            )),
+        );
+    }
+
+    pub(crate) fn push_closed_shell_solid_inferred(&mut self, solids: usize) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::TopologyClosedShellSolidInferred.note(format!(
+                "Promoted {solids} closed manifold owned-patch shell(s) to solid body kind without an explicit native body-kind enum."
             )),
         );
     }
@@ -2121,5 +2221,16 @@ mod tests {
         let point = circular_helix_point(&helix, std::f64::consts::PI).expect("finite helix point");
         assert!((point.x + 1.0).abs() < DOMAIN_ROUNDING);
         assert!((point.z - 0.5).abs() < DOMAIN_ROUNDING);
+    }
+
+    #[test]
+    fn remove_pcurve_circle_plane_mismatch_clears_matching_offset_only() {
+        let mut refusal = LaneRefusals::new();
+        refusal.push_pcurve_circle_plane_mismatch(100);
+        refusal.push_pcurve_circle_plane_mismatch(200);
+        refusal.remove_pcurve_circle_plane_mismatch(100);
+        let notes = refusal.take_notes();
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0].message.contains("at source offset 200:"));
     }
 }

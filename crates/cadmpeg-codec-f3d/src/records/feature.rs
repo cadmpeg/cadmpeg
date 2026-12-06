@@ -26,6 +26,7 @@ pub(crate) mod mesh_sources;
 pub(crate) mod mesh_tessellation;
 pub(crate) mod mirror;
 pub(crate) mod motion_link;
+pub(crate) mod new_component;
 pub(crate) mod occurrence_transfer;
 pub(crate) mod owner;
 pub(crate) mod path_features;

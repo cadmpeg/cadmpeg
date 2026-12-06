@@ -619,6 +619,17 @@ pub(super) fn check_current_geometry(index: &DesignRecords<'_>, findings: &mut V
                         ),
                     );
                 }
+                if !marked && !owned.contains(body.as_str()) {
+                    super::error(
+                        findings,
+                        entity,
+                        crate::rule!(
+                            "design.current-body-must-owned-definition-scope",
+                            "current body {} must be owned by a definition the scope spans",
+                            body.as_str()
+                        ),
+                    );
+                }
             }
             for path in current.poses.keys() {
                 *posed.entry(path).or_default() += 1;

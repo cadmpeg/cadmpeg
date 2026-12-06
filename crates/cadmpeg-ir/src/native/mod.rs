@@ -14,10 +14,12 @@ use serde_json::{Map, Value};
 
 pub mod bytes;
 mod canon;
+#[doc(hidden)]
 pub mod catalogue;
 mod compare;
 mod copy;
 /// Native enum classification for privacy projection.
+#[doc(hidden)]
 pub mod privacy;
 pub(crate) mod replay;
 pub(crate) mod view;

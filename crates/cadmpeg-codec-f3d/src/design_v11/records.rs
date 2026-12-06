@@ -28,6 +28,7 @@ use crate::records::dimensions::{
 use crate::records::entity_header::{DesignFeatureTimeline, SegmentType};
 use crate::records::feature::assembly_features::DesignComponentOccurrence;
 use crate::records::feature::joint_motion::DesignJointMotion;
+use crate::records::feature::new_component::DesignNewComponent;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::surface_ops::DesignSurfaceTrimOperation;
 use crate::records::mesh::DesignMeshFeature;
@@ -59,6 +60,7 @@ macro_rules! declare_records {
         #[derive(Default)]
         pub(crate) struct Records {
             $(pub(super) $field: Vec<$record>,)*
+            pub(crate) design_parameter_scopes: Vec<DesignParameterScope>,
             pub(super) design_dimension_locus_pairs: DesignDimensionLocusPairs,
             pub(super) design_dimension_null_locus_pairs: DesignDimensionNullLocusPairs,
             pub(super) design_configurations: Vec<DesignConfiguration>,
@@ -78,6 +80,7 @@ macro_rules! declare_records {
             ) -> Result<Self, CodecError> {
                 Ok(Self {
                     $($field: namespace.arena_as_for_decode(ctx, stringify!($field))?,)*
+                    design_parameter_scopes: namespace.arena_as_for_decode(ctx, "design_parameter_scopes")?,
                     design_dimension_locus_pairs: namespace
                         .arena_as_for_decode::<DesignDimensionLocusPair>(
                             ctx,
@@ -102,12 +105,14 @@ macro_rules! declare_records {
 
         impl From<F3dNative> for Records {
             fn from(mut native: F3dNative) -> Self {
+                native.design_parameter_scopes.sort_by(|left, right| left.id.cmp(&right.id));
                 $(
                     let id: fn(&$record) -> &str = |$held| $id;
                     native.$field.sort_by(|left, right| id(left).cmp(id(right)));
                 )*
                 Self {
                     $($field: native.$field,)*
+                    design_parameter_scopes: native.design_parameter_scopes,
                     design_dimension_locus_pairs: native.design_dimension_locus_pairs,
                     design_dimension_null_locus_pairs: native.design_dimension_null_locus_pairs,
                     design_configurations: native.design_configurations,
@@ -127,8 +132,8 @@ macro_rules! declare_records {
 
 declare_records! {
     design_feature_timelines: DesignFeatureTimeline, |record| record.id();
+    design_new_components: DesignNewComponent, |record| &record.id;
     design_types: SegmentType, |record| record.id();
-    design_parameter_scopes: DesignParameterScope, |record| &record.id;
     design_parameter_owners: DesignParameterOwner, |record| record.id();
     design_parameters: DesignParameter, |record| &record.id;
     design_dimension_annotation_frames: DesignDimensionAnnotationFrame, |record| &record.id;

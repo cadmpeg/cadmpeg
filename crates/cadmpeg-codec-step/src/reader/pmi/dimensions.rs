@@ -253,13 +253,13 @@ impl StatementReader<'_, '_> {
             };
             let Some(dimension) = exchange
                 .records()
-                .get(&property)
+                .get(property)
                 .and_then(|record| named_parameter(record, "PROPERTY_DEFINITION", 2))
                 .and_then(ValueExt::reference)
             else {
                 continue;
             };
-            let is_dimension = exchange.records().get(&dimension).is_some_and(|record| {
+            let is_dimension = exchange.records().get(dimension).is_some_and(|record| {
                 let mut partials = record.partials.iter();
                 partials.any(|partial| is_dimension_name(&partial.name))
             });
@@ -283,7 +283,7 @@ impl StatementReader<'_, '_> {
     }
 
     fn items(&self, representation: u64) -> Vec<u64> {
-        let record = self.exchange.records().get(&representation);
+        let record = self.exchange.records().get(representation);
         let items = record.and_then(representation::items);
         items.map(Iterator::collect).unwrap_or_default()
     }
@@ -301,7 +301,7 @@ impl StatementReader<'_, '_> {
 
     fn representation(&mut self, representation: u64, target: &mut Statements) {
         let exchange = self.exchange;
-        let Some(record) = exchange.records().get(&representation) else {
+        let Some(record) = exchange.records().get(representation) else {
             return;
         };
         let name = representation::parameters(record).and_then(<[Value]>::first);
@@ -310,7 +310,7 @@ impl StatementReader<'_, '_> {
             target.qualifiers.insert(principle.trim().to_owned());
         }
         for item in self.items(representation) {
-            let Some(record) = exchange.records().get(&item) else {
+            let Some(record) = exchange.records().get(item) else {
                 continue;
             };
             if record.partial("AXIS2_PLACEMENT_3D").is_some() {
@@ -335,7 +335,7 @@ impl StatementReader<'_, '_> {
 
     fn orientation(&mut self, item: u64, target: &mut Statements) {
         let exchange = self.exchange;
-        let Some(record) = exchange.records().get(&item) else {
+        let Some(record) = exchange.records().get(item) else {
             return;
         };
         let name = named_parameter(record, "REPRESENTATION_ITEM", 0).or_else(|| {
@@ -359,7 +359,7 @@ impl StatementReader<'_, '_> {
     fn x_axis(&self, item: u64) -> Option<cadmpeg_ir::math::Vector3> {
         const EPS_PERPENDICULAR: f64 = 1.0e-12;
         let (_, axis, x) = self.geometry.placements.get(&item)?;
-        let record = self.exchange.records().get(&item)?;
+        let record = self.exchange.records().get(item)?;
         let reference = named_parameter(record, "AXIS2_PLACEMENT_3D", 3)
             .and_then(ValueExt::reference)
             .and_then(|id| self.geometry.directions.get(&id))
@@ -371,7 +371,7 @@ impl StatementReader<'_, '_> {
     /// qualifier `limit` restates.
     fn qualifier(&mut self, id: u64, limit: Option<&str>, target: &mut Statements) {
         let exchange = self.exchange;
-        let Some(record) = exchange.records().get(&id) else {
+        let Some(record) = exchange.records().get(id) else {
             return;
         };
         match record.simple_name() {

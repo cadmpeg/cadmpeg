@@ -133,7 +133,7 @@ pub(super) fn decode(
     }
 
     for id in exchange.matching_entity_ids(is_datum_target_name) {
-        let Some(record) = exchange.records().get(&id) else {
+        let Some(record) = exchange.records().get(id) else {
             continue;
         };
         let parameters = parameters.entry(id).or_default();
@@ -277,7 +277,7 @@ pub(super) fn decode(
     }
     .read();
     for id in exchange.matching_entity_ids(is_dimension_name) {
-        let Some(record) = exchange.records().get(&id) else {
+        let Some(record) = exchange.records().get(id) else {
             continue;
         };
         let Some((dimension_name, mut kind)) = dimension_descriptor(record) else {
@@ -517,13 +517,13 @@ pub(super) fn decode(
         let limits = refs.iter().find_map(|reference| {
             exchange
                 .records()
-                .get(reference)
+                .get(*reference)
                 .filter(|candidate| candidate.simple_name() == Some("TOLERANCE_VALUE"))
         });
         let fit = refs
             .iter()
             .find_map(|reference| {
-                let record = exchange.records().get(reference)?;
+                let record = exchange.records().get(*reference)?;
                 (record.simple_name() == Some("LIMITS_AND_FITS")).then(
                     || -> Result<_, CodecError> {
                         let mut text = |index: usize, role: &str| {
@@ -678,7 +678,7 @@ pub(super) fn decode(
     }
 
     for id in exchange.matching_entity_ids(|name| tolerance_kind(Some(name)).is_some()) {
-        let Some(record) = exchange.records().get(&id) else {
+        let Some(record) = exchange.records().get(id) else {
             continue;
         };
         let Some(tolerance) = record
@@ -813,7 +813,7 @@ pub(super) fn decode(
         typed.extend(refs.iter().copied().filter(|reference| {
             exchange
                 .records()
-                .get(reference)
+                .get(*reference)
                 .is_some_and(is_measure_record)
         }));
         for value in record
@@ -825,7 +825,7 @@ pub(super) fn decode(
                 let reference = reference?;
                 if exchange
                     .records()
-                    .get(&reference)
+                    .get(reference)
                     .is_some_and(is_measure_record)
                 {
                     typed.insert(reference);
@@ -1138,7 +1138,7 @@ fn mark_characteristic_representations(
         for parameter in record_values(record) {
             for representation_id in references(parameter, ctx) {
                 let representation_id = representation_id?;
-                let Some(representation) = exchange.records().get(&representation_id) else {
+                let Some(representation) = exchange.records().get(representation_id) else {
                     continue;
                 };
                 if !representation
@@ -1154,7 +1154,7 @@ fn mark_characteristic_representations(
                         let reference = reference?;
                         if exchange
                             .records()
-                            .get(&reference)
+                            .get(reference)
                             .is_some_and(is_measure_record)
                         {
                             typed.insert(reference);
@@ -1280,7 +1280,7 @@ fn tolerance_targets(
             product: product.clone(),
         })]);
     }
-    let named = aspects.exchange.records().get(&target);
+    let named = aspects.exchange.records().get(target);
     let is = |matches: fn(&str) -> bool| {
         named.is_some_and(|record| record.partials.iter().any(|partial| matches(&partial.name)))
     };
@@ -1404,7 +1404,7 @@ fn datum_references_for_compartment(
     let Some(compartment_id) = value.reference() else {
         return Ok(Ok(Vec::new()));
     };
-    let Some(compartment) = exchange.records().get(&compartment_id) else {
+    let Some(compartment) = exchange.records().get(compartment_id) else {
         return Ok(Ok(Vec::new()));
     };
     if compartment.partial("DATUM_REFERENCE_COMPARTMENT").is_none()
@@ -1431,7 +1431,7 @@ fn datum_references_for_compartment(
         };
         let members = members.list().unwrap_or_default();
         for element_id in members.iter().filter_map(ValueExt::reference) {
-            let Some(element) = exchange.records().get(&element_id) else {
+            let Some(element) = exchange.records().get(element_id) else {
                 continue;
             };
             if element.partial("DATUM_REFERENCE_ELEMENT").is_none() {
@@ -1546,7 +1546,7 @@ fn datum_modifier(
         Value::Enumeration(word) => Ok(pmi_words::datum_modifier(word)),
         Value::Typed(_, value) => datum_modifier(value, exchange, typed, measurements, ctx),
         Value::Reference(id) => {
-            let record = exchange.records().get(id);
+            let record = exchange.records().get(*id);
             let Some(partial) =
                 record.and_then(|record| record.partial("DATUM_REFERENCE_MODIFIER_WITH_VALUE"))
             else {
@@ -1620,7 +1620,7 @@ fn hidden_presentation_annotation_ids(
             let target = target?;
             if exchange
                 .records()
-                .get(&target)
+                .get(target)
                 .is_some_and(is_supported_invisibility_target)
             {
                 hidden.insert(target);
@@ -1927,7 +1927,7 @@ fn tolerance_modifiers(
         }
     }
     if tolerance_target(record)
-        .and_then(|target| exchange.records().get(&target))
+        .and_then(|target| exchange.records().get(target))
         .is_some_and(|target| target.partial("ALL_AROUND_SHAPE_ASPECT").is_some())
         && !modifiers.contains(&ToleranceModifier::AllAround)
     {
@@ -1987,7 +1987,7 @@ fn characteristic_values(
     for (id, record) in exchange.entities("DIMENSIONAL_CHARACTERISTIC_REPRESENTATION") {
         let mut measurements = measure_context(geometry, id, losses);
         let Some(characteristic) = first_matching(record_values(record), ctx, |id| {
-            exchange.records().get(&id).is_some_and(|record| {
+            exchange.records().get(id).is_some_and(|record| {
                 record
                     .partials
                     .iter()
@@ -1998,7 +1998,7 @@ fn characteristic_values(
             continue;
         };
         let representation = first_matching(record_values(record), ctx, |id| {
-            exchange.records().get(&id).is_some_and(|record| {
+            exchange.records().get(id).is_some_and(|record| {
                 record
                     .partials
                     .iter()
@@ -2006,7 +2006,7 @@ fn characteristic_values(
             })
         })?;
         let representation_items = representation
-            .and_then(|id| exchange.records().get(&id))
+            .and_then(|id| exchange.records().get(id))
             .and_then(|record| {
                 record
                     .partials
@@ -2140,7 +2140,7 @@ fn dimension_modifiers(
     if !visited.insert(id) {
         return Ok(());
     }
-    let Some(record) = exchange.records().get(&id) else {
+    let Some(record) = exchange.records().get(id) else {
         return Ok(());
     };
     if let Some(partial) = record
@@ -2271,7 +2271,7 @@ fn characteristic_measure_values(
         let value = measure(&Value::Reference(id), exchange, measurements, ctx)?;
         let name = exchange
             .records()
-            .get(&id)
+            .get(id)
             .and_then(|record| measure_item_name(id, record, exchange, measurements.losses));
         values.push(NamedMeasure { name, value });
     }
@@ -2304,7 +2304,7 @@ fn collect_measure_ids(
             if !visited.insert(*id) {
                 return Ok(());
             }
-            if let Some(record) = exchange.records().get(id) {
+            if let Some(record) = exchange.records().get(*id) {
                 if is_measure_record(record) {
                     measure_ids.insert(*id);
                 } else {
@@ -2433,7 +2433,7 @@ fn measure_inner(
             if active.contains(id) {
                 return Ok(None);
             }
-            let Some(record) = exchange.records().get(id) else {
+            let Some(record) = exchange.records().get(*id) else {
                 return Ok(None);
             };
             active.insert(*id);
@@ -2471,7 +2471,7 @@ fn measure_inner(
                 .flat_map(|partial| &partial.parameters)
                 .filter_map(Value::reference)
                 .find(|unit| {
-                    exchange.records().get(unit).is_some_and(|record| {
+                    exchange.records().get(*unit).is_some_and(|record| {
                         record.partials.iter().any(|partial| {
                             matches!(partial.name.as_str(), "LENGTH_UNIT" | "PLANE_ANGLE_UNIT")
                         })

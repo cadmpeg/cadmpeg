@@ -195,17 +195,14 @@ fn a_serializer_cannot_swallow_a_rewrite_collision() {
 
 #[test]
 fn a_field_walk_cannot_swallow_a_callback_resource_refusal() {
-    let original = cadmpeg_core::decode::ResourceLimit {
-        scope: cadmpeg_core::decode::LimitScope::for_dimension(
-            cadmpeg_core::decode::ResourceDimension::RetainedBytes,
-        ),
-        dimension: cadmpeg_core::decode::ResourceDimension::RetainedBytes,
-        reason: cadmpeg_core::decode::ResourceFailure::AllocationFailed,
-        limit: 4096,
-        used: 128,
-        additional: 256,
-        operation: "test identity callback allocation",
-    };
+    let original = cadmpeg_core::decode::ResourceLimit::new(
+        cadmpeg_core::decode::ResourceDimension::RetainedBytes,
+        cadmpeg_core::decode::ResourceFailure::AllocationFailed,
+        4096,
+        128,
+        256,
+        "test identity callback allocation",
+    );
     let source = SwallowsElementErrors([id("a"), id("b")]);
     let calls = std::cell::Cell::new(0);
     let error = identities(

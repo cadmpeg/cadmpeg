@@ -259,7 +259,7 @@ pub fn stated_definitions(
 /// The definitions other than the root that no occurrence of `model`
 /// places and that the document stores: each is a top-level definition of
 /// its output (§3.4, Encode sets).
-pub fn unplaced_definitions(
+pub(crate) fn unplaced_definitions(
     model: &crate::document::Model,
 ) -> impl Iterator<Item = &ProductDefinition> {
     let placed: std::collections::BTreeSet<&ProductDefinitionId> = model

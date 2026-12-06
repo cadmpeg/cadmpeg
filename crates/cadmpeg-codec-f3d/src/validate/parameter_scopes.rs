@@ -727,9 +727,10 @@ pub(super) fn validate_parameter_scopes(
                              records::feature::assembly::DesignAssemblyOperandQualifier::OccurrencePath { path: second }) => {
                                 let paths = [first, second];
 
-                            let class_363_carriers = paths
-                                .iter()
-                                .all(|path| path.link().locator_class_tag.as_str() == "363");
+                            let class_363_carriers = !rigid_as_built
+                                && paths
+                                    .iter()
+                                    .all(|path| path.link().locator_class_tag.as_str() == "363");
                             if class_363_carriers {
                                 !axial_frames
                                     && paths[0].link().locator_record_index
@@ -786,7 +787,8 @@ pub(super) fn validate_parameter_scopes(
                                     && paths.iter().all(|path| {
                                         (path.admitted_by_type()
                                             || matches!(path.class_tag().as_str(), "294" | "299" | "307" | "329" | "330" | "386" | "390"))
-                                            && !matches!(path.link().locator_class_tag.as_str(), "363" | "378")
+                                            && (rigid_as_built
+                                                || !matches!(path.link().locator_class_tag.as_str(), "363" | "378"))
                                             && (path.admitted_by_type()
                                                 || matches!(
                                                 path.class_tag().as_str(),
@@ -1090,6 +1092,31 @@ pub(super) fn validate_parameter_scopes(
                             && matrix
                                 .carrier_offset
                                 .is_some_and(|offset| offset < construction.neutron_role_offset)
+                    }
+                    (393, _, Some(matrix)) => {
+                        scope.byte_offset().checked_add(54).is_some_and(|expected_offset| {
+                            matrix.scope.offset == expected_offset
+                        }) && matrix
+                            .carrier_offset
+                            .is_some_and(|offset| offset < construction.neutron_role_offset)
+                    }
+                    (399, _, Some(matrix))
+                        if matrix
+                            .carrier_offset
+                            .is_some_and(|offset| offset < construction.neutron_role_offset) =>
+                    {
+                        scope.byte_offset().checked_add(50).is_some_and(|expected_offset| {
+                            matrix.scope.offset == expected_offset
+                        })
+                    }
+                    (
+                        crate::records::feature::assembly_features::TYPED_COMPONENT_INSERT_FRAME_LENGTH,
+                        _,
+                        Some(matrix),
+                    ) if matrix.carrier_offset.is_none() => {
+                        scope.byte_offset().checked_add(u64_from_index(
+                            crate::layout::component_insert_typed_matrix_scope_584_prefix::TRANSFORM,
+                        )) == Some(matrix.scope.offset)
                     }
                     (frame_length, paired, Some(matrix)) => {
                         let scope_delta = match (frame_length, paired) {

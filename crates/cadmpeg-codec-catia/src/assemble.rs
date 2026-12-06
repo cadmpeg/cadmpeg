@@ -731,15 +731,13 @@ pub(crate) fn build_geometry_report(
         ),
     );
 
-    DecodeBody {
-        transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(
+    {
+        let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
             cadmpeg_core::decode::DecodeDepth::Design,
             true,
-        ),
-        coverage: cadmpeg_ir::report::decode::Coverage::default(),
-        losses,
-        notes: Vec::new(),
-        transfer_ledger: cadmpeg_ir::report::decode::TransferLedger::default(),
+        ));
+        body.losses = losses;
+        body
     }
 }
 
@@ -877,15 +875,13 @@ pub(crate) fn build_container_report(scan: &ContainerScan) -> DecodeBody {
         ),
     );
 
-    DecodeBody {
-        transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(
+    {
+        let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
             cadmpeg_core::decode::DecodeDepth::Design,
             false,
-        ),
-        coverage: cadmpeg_ir::report::decode::Coverage::default(),
-        losses,
-        notes: Vec::new(),
-        transfer_ledger: cadmpeg_ir::report::decode::TransferLedger::default(),
+        ));
+        body.losses = losses;
+        body
     }
 }
 

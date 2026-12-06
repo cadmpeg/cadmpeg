@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Extrudes and revolves.
 //!
-//! A Creo extrude travels along its section's normal and spans from the
-//! section plane. The record states the travel as a model-space vector, which
-//! is the section normal or its reverse; it is stated here against the
-//! sketch's frame.
+//! A resolved travel is stated against the sketch's frame where possible,
+//! and as a model-space vector when that frame is unread.
 
 use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -71,21 +69,25 @@ fn span(value: ExtrudeExtent) -> Option<Span<Length>> {
     })
 }
 
-/// The travel's sense against the section's normal, where the travel lies
-/// along it.
+/// The travel's sense against a resolved section normal, or its vector when
+/// the section frame is unread. A conflicting travel remains unstated.
 fn direction(value: Travel, holder: &FeatureId, stated: &Stated<'_>) -> Option<ExtrudeDirection> {
     let Travel::Vector(vector) = value else {
         return None;
     };
-    let frame = stated.profile_frame(holder)?;
     let travel = UnitVector3::normalized_nonzero(vector.into())?;
-    let cosine = Vector3::from(travel).dot(Vector3::from(frame.z_axis));
-    if (cosine.abs() - 1.0).abs() > PARALLEL {
-        return None;
+    match stated.profile_frame(holder) {
+        Some(frame) => {
+            let cosine = Vector3::from(travel).dot(Vector3::from(frame.z_axis));
+            ((cosine.abs() - 1.0).abs() <= PARALLEL).then_some(ExtrudeDirection::ProfileNormal {
+                reversed: Some(Dimension::Literal(cosine < 0.0)),
+            })
+        }
+        None => Some(ExtrudeDirection::Along {
+            direction: Box::new(selections::unread_construction(Some(travel))),
+            lengths_along_normal: None,
+        }),
     }
-    Some(ExtrudeDirection::ProfileNormal {
-        reversed: Some(Dimension::Literal(cosine < 0.0)),
-    })
 }
 
 pub(super) fn extrude(
@@ -96,17 +98,21 @@ pub(super) fn extrude(
 ) -> Projected {
     let direction = direction(value.travel, holder, stated);
     let span = value.extent.and_then(span);
+    let origin = value
+        .measured_from_section
+        .then_some(ExtrudeOrigin::ProfilePlane);
     let output = output(value.effect, value.solid);
     Projected {
         partial: direction.is_none()
             || span.is_none()
+            || origin.is_none()
             || output.body.is_none()
             || output.boolean.is_none(),
         operation: FeatureOperation::Extrude(Box::new(Extrude {
             profile: selections::profile(&value.profile, holder, stated),
             loops: None,
             direction,
-            origin: span.is_some().then_some(ExtrudeOrigin::ProfilePlane),
+            origin,
             span,
             draft: None,
             fit: None,
