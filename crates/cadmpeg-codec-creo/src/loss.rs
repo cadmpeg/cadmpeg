@@ -227,6 +227,10 @@ pub(crate) enum CreoLossCode {
     FeatureNeutralSemanticsIncomplete,
     /// Profile sweep history features retain incomplete required operands.
     FeatureSweepIncomplete,
+    /// Extrusion features whose travel direction is unread.
+    ExtrudeDirectionUnresolved,
+    /// Extrusion features whose start relative to the profile is unread.
+    ExtrudeStartUnresolved,
     /// Surface construction history features retain incomplete required operands.
     FeatureSurfaceOperationIncomplete,
     /// Construction history features retain unresolved neutral operands.
@@ -237,19 +241,13 @@ pub(crate) enum CreoLossCode {
     FeatureNativeSemantics,
     /// Same-ID operation candidates disagree and have no current-state selector.
     FeatureStateSelectionUnresolved,
-    /// A feature's recipe parent is the feature itself, or does not precede
-    /// it after feature ordering, which places each parent before its child
-    /// and leaves the features of a dependency cycle in storage order; the
-    /// edge is dropped.
-    FeatureRegenerationParentDropped,
-    /// A feature builds on a feature that the stored order puts after it; the
-    /// design states the order and not the dependency.
-    FeatureParentAfterFeature,
     /// Typed history features retain an explicitly unresolved construction.
     FeatureConstructionUnresolved,
     /// Parameters whose text names a parameter that closes a cycle of their
     /// relation, and that state no dependency on it.
     DesignParameterReferenceAsText,
+    /// Section dimensions whose stored type has no established quantity.
+    DesignParameterKindUnresolved,
     /// Declared section segment rows did not decode.
     SectionSegmentMissing,
     /// Declared section relation rows did not decode.
@@ -437,15 +435,16 @@ impl CreoLossCode {
             Self::TopologyFaceBoundaryUnstated => "topology.face-boundary-unstated",
             Self::FeatureNeutralSemanticsIncomplete => "feature.neutral-semantics-incomplete",
             Self::FeatureSweepIncomplete => "feature.sweep-incomplete",
+            Self::ExtrudeDirectionUnresolved => "feature.extrude-direction-unresolved",
+            Self::ExtrudeStartUnresolved => "feature.extrude-start-unresolved",
             Self::FeatureSurfaceOperationIncomplete => "feature.surface-operation-incomplete",
             Self::FeatureConstructionIncomplete => "feature.construction-incomplete",
             Self::FeatureRecognizedIncomplete => "feature.recognized-incomplete",
             Self::FeatureNativeSemantics => "feature.native-semantics",
             Self::FeatureStateSelectionUnresolved => "feature.state-selection-unresolved",
-            Self::FeatureRegenerationParentDropped => "feature.regeneration-parent-dropped",
-            Self::FeatureParentAfterFeature => "feature.parent-after-feature",
             Self::FeatureConstructionUnresolved => "feature.construction-unresolved",
             Self::DesignParameterReferenceAsText => "design.parameter-reference-as-text",
+            Self::DesignParameterKindUnresolved => "design.parameter-kind-unresolved",
             Self::SectionSegmentMissing => "section.segment-missing",
             Self::SectionRelationMissing => "section.relation-missing",
             Self::SectionRelationTableMalformed => "section.relation-table-malformed",
@@ -585,13 +584,13 @@ impl CreoLossCode {
             | Self::SectionSegmentGeometryUnresolved
             | Self::FeatureNeutralSemanticsIncomplete
             | Self::FeatureSweepIncomplete
+            | Self::ExtrudeDirectionUnresolved
+            | Self::ExtrudeStartUnresolved
             | Self::FeatureSurfaceOperationIncomplete
             | Self::FeatureConstructionIncomplete
             | Self::FeatureRecognizedIncomplete
             | Self::FeatureNativeSemantics
             | Self::FeatureStateSelectionUnresolved
-            | Self::FeatureRegenerationParentDropped
-            | Self::FeatureParentAfterFeature
             | Self::FeatureConstructionUnresolved
             | Self::SectionSegmentMissing
             | Self::SectionRelationMissing
@@ -619,6 +618,7 @@ impl CreoLossCode {
             | Self::AssemblyMemberReferenceUnresolved
             | Self::AssemblyConstraintsNotTransferred
             | Self::DesignParameterReferenceAsText
+            | Self::DesignParameterKindUnresolved
             | Self::TopologyFaceBoundaryUnstated
             | Self::NonVisibleCarrierVisibilityNotStated
             | Self::GeneralToleranceUnresolved => Severity::Warning,
@@ -734,13 +734,13 @@ impl CreoLossCode {
             | Self::ExtrusionBodyRejected => LossTaxonomy::TopologyNotTransferred,
             Self::FeatureNeutralSemanticsIncomplete
             | Self::FeatureSweepIncomplete
+            | Self::ExtrudeDirectionUnresolved
+            | Self::ExtrudeStartUnresolved
             | Self::FeatureSurfaceOperationIncomplete
             | Self::FeatureConstructionIncomplete
             | Self::FeatureRecognizedIncomplete
             | Self::FeatureNativeSemantics
             | Self::FeatureStateSelectionUnresolved
-            | Self::FeatureRegenerationParentDropped
-            | Self::FeatureParentAfterFeature
             | Self::FeatureConstructionUnresolved
             | Self::SectionSegmentMissing
             | Self::SectionRelationMissing
@@ -764,7 +764,9 @@ impl CreoLossCode {
             Self::AssemblyComponentsExternal | Self::AssemblyMemberReferenceUnresolved => {
                 LossTaxonomy::AssemblyComponentsExternal
             }
-            Self::DesignParameterReferenceAsText => LossTaxonomy::ParametricRecordOmitted,
+            Self::DesignParameterReferenceAsText | Self::DesignParameterKindUnresolved => {
+                LossTaxonomy::ParametricRecordOmitted
+            }
             Self::NonVisibleCarrierVisibilityNotStated | Self::GeneralToleranceUnresolved => {
                 LossTaxonomy::MetadataNotTransferred
             }
@@ -936,15 +938,16 @@ mod tests {
                 "topology.face-boundary-unstated",
                 "feature.neutral-semantics-incomplete",
                 "feature.sweep-incomplete",
+                "feature.extrude-direction-unresolved",
+                "feature.extrude-start-unresolved",
                 "feature.surface-operation-incomplete",
                 "feature.construction-incomplete",
                 "feature.recognized-incomplete",
                 "feature.native-semantics",
                 "feature.state-selection-unresolved",
-                "feature.regeneration-parent-dropped",
-                "feature.parent-after-feature",
                 "feature.construction-unresolved",
                 "design.parameter-reference-as-text",
+                "design.parameter-kind-unresolved",
                 "section.segment-missing",
                 "section.relation-missing",
                 "section.relation-table-malformed",

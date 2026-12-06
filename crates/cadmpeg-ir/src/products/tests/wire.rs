@@ -244,9 +244,12 @@ fn an_occurrence_names_its_prototype_and_states_only_what_the_source_does() {
             "representation": {"kind": "full"}
         }],
         "name": "Part<1>",
-        "native_ref": "native#0"
+        "native_ref": "test:native:occurrence#0"
     });
     reads_back::<Occurrence>(&full);
+    let mut keyed = full.clone();
+    keyed["native_ref"] = "Part<1>".into();
+    refused::<Occurrence>(keyed, "identity");
     let minimal = json!({
         "id": "test:model:occurrence#0",
         "prototype": "test:model:product#part",

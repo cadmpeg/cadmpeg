@@ -9,7 +9,14 @@
 
 [[crate]]
 id = "catia"
-names = ["CatiaCodec"]
+names = [
+    "CatiaBodyContainerKind",
+    "CatiaBodyMetadata",
+    "CatiaCodec",
+    "CatiaPrtContBody",
+    "decode_v5_body_metadata",
+    "decode_v5_prtcont_bodies",
+]
 fuzz = "required"
 
 [[crate]]
@@ -86,7 +93,8 @@ fuzz_reason = "focused targets call SatCodec"
 
 [[crate]]
 id = "sldprt"
-names = ["SldprtCodec", "exact_ledger", "transmit"]
+names = ["SldprtCodec"]
+hidden = ["transmit"]
 fuzz = "required"
 
 [[crate]]

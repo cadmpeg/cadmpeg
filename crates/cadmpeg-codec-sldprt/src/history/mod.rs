@@ -8,7 +8,6 @@ pub(crate) mod extrude_direction;
 pub(crate) mod literals;
 pub(crate) mod parameters;
 pub(crate) mod project;
-pub(crate) mod selections;
 pub(crate) mod write;
 
 use self::classify::classless_builtin_node;

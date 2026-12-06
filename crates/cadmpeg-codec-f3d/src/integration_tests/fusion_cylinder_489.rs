@@ -3,6 +3,9 @@
 
 use super::decode;
 use crate::loss::F3dLossCode;
+use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::options::Boolean;
+use cadmpeg_ir::math::{Point3, Vector3};
 
 #[test]
 fn a_prefixed_489_byte_cylinder_takes_its_scope_local_frame() {
@@ -18,22 +21,26 @@ fn a_prefixed_489_byte_cylinder_takes_its_scope_local_frame() {
         "{:#?}",
         result.report().losses
     );
-    let wire = cadmpeg_test_support::wire::in_memory_json(result.ir());
-    let cylinder = wire["model"]["features"]
-        .as_array()
-        .expect("features")
+    let cylinder = result
+        .ir()
+        .design
+        .features
         .iter()
-        .find(|feature| feature["name"] == "CylinderPrimitive1")
+        .find(|feature| feature.name.as_deref() == Some("CylinderPrimitive1"))
         .expect("the cylinder feature");
-    let definition = &cylinder["definition"]["value"]["value"];
-    assert_eq!(definition["op"], "new_body", "{definition:#}");
-    // Base centre (-40, -10, 0) mm, axis along z.
-    let placement = definition["placement"].to_string();
-    for row in [
-        "[1.0,0.0,0.0,-40.0]",
-        "[0.0,1.0,0.0,-10.0]",
-        "[0.0,0.0,1.0,0.0]",
-    ] {
-        assert!(placement.contains(row), "{placement}");
-    }
+    let FeatureOperation::Primitive(primitive) = &cylinder.definition.operation else {
+        panic!("a primitive");
+    };
+    assert_eq!(primitive.output.boolean, Some(Boolean::NewBody));
+    let frame = primitive
+        .placement
+        .as_ref()
+        .unwrap()
+        .resolved
+        .as_ref()
+        .unwrap();
+    assert_eq!(Point3::from(frame.origin), Point3::new(-40.0, -10.0, 0.0));
+    assert_eq!(Vector3::from(frame.x_axis), Vector3::new(1.0, 0.0, 0.0));
+    assert_eq!(Vector3::from(frame.y_axis), Vector3::new(0.0, 1.0, 0.0));
+    assert_eq!(Vector3::from(frame.z_axis), Vector3::new(0.0, 0.0, 1.0));
 }

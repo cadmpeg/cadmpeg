@@ -5,8 +5,7 @@ use cadmpeg_core::convert::{f64_from_i64, truncate_f64_to_i32, truncate_f64_to_i
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::ParameterId;
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::scalar::{Angle, Length};
 use record::{Parameter, Value as ParameterValue};
 
@@ -22,7 +21,6 @@ const FORMULA_INTEGER_UPPER: f64 = 9_223_372_036_854_775_808.0;
 
 pub(crate) fn transfer_parameters(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    ir: &mut CadIr,
     native: &CatiaNative,
     graph_scope: &crate::decode::ModelingGraphScope,
 ) -> Result<FormulaTransfer, cadmpeg_core::CodecError> {
@@ -568,9 +566,6 @@ pub(crate) fn transfer_parameters(
         .map(|candidate| candidate.parameter)
         .collect::<Vec<_>>();
     parameter_names::normalize(&mut admitted)?;
-    for parameter in &admitted {
-        ir.model.parameters.push(parameter.arena()?);
-    }
     let typed_parameter_count = transferred
         .checked_sub(legacy_transfer.parameters)
         .ok_or_else(|| {
@@ -3873,7 +3868,7 @@ mod parser_tests {
         EvaluatedFormulaValue, FormulaDimension, FormulaParameterCandidate, FormulaParameterRole,
         FormulaParameterType, TypedParameterEvaluation,
     };
-    use cadmpeg_ir::features::ParameterId;
+    use cadmpeg_ir::design::ids::ParameterId;
     use std::collections::BTreeMap;
 
     fn unset_candidate(parameter_type: FormulaParameterType) -> FormulaParameterCandidate {
@@ -4604,27 +4599,6 @@ mod parser_tests {
             assert_eq!(actual.value(), expected, "{literal}");
             assert!(actual.dimension() == FormulaDimension::ANGLE, "{literal}");
         }
-    }
-
-    #[test]
-    fn design_parameter_copy_keeps_dependencies_and_properties() {
-        let mut parameter = unset_candidate(FormulaParameterType::String).parameter;
-        parameter.dependencies.push(
-            ParameterId::mint("synthetic:test:id#dependency".to_string())
-                .expect("identity grammar"),
-        );
-        parameter.properties.insert(
-            cadmpeg_core::nonblank_literal!("source"),
-            "value".to_string(),
-        );
-        let admitted = parameter.clone();
-        let arena = parameter.arena().expect("arena copy");
-        assert_eq!(
-            arena.dependencies.as_slice(),
-            parameter.dependencies.as_slice()
-        );
-        assert_eq!(arena.properties, parameter.properties);
-        assert_eq!(admitted, parameter);
     }
 
     #[test]

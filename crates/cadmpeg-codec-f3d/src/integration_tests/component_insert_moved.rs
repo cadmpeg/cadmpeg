@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A Component Insert whose occurrence a joint moved after the insertion.
 
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::design::feature::FeatureOperation;
 
 use super::decode;
 use crate::loss::F3dLossCode;
@@ -28,33 +28,37 @@ fn component_insert_binds_the_occurrence_a_joint_moved() {
     assert_eq!(ir.model.occurrences.len(), 4);
     assert!(ir.model.occurrences.iter().all(|occurrence| occurrence
         .native_ref
-        .as_deref()
-        .is_some_and(|r| r.starts_with("f3d:xref:"))));
+        .as_ref()
+        .is_some_and(|r| r.as_str().starts_with("f3d:xref:"))));
     assert!(result
         .report()
         .losses
         .iter()
         .all(|loss| loss.code != F3dLossCode::FeatureComponentInsertMembershipAssumed.kind()));
-    let insert = ir
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.source_tag.as_deref() == Some("Component Insert"))
-        .unwrap();
     let plate = ir
         .model
         .occurrences
         .iter()
         .find(|occurrence| {
-            occurrence.native_ref.as_deref() == Some("f3d:xref:reference#1-occurrence-0")
+            occurrence
+                .native_ref
+                .as_ref()
+                .is_some_and(|id| id.as_str() == "f3d:xref:reference#1-occurrence-0")
         })
         .unwrap();
-    assert_eq!(
-        insert.evaluation.definition(),
-        &FeatureDefinition::Operation(FeatureOperation::InsertComponent {
-            occurrence: plate.id.clone(),
+    let places = ir
+        .design
+        .features
+        .iter()
+        .filter_map(|feature| match &feature.definition.operation {
+            FeatureOperation::Place(place) => Some(place),
+            _ => None,
         })
-    );
+        .collect::<Vec<_>>();
+    let [place] = places.as_slice() else {
+        panic!("one Place feature, found {}", places.len());
+    };
+    assert_eq!(place.occurrence, plate.id);
     // The joint's pose, not the insertion matrix (5 mm along y): the plate's
     // corner at x = 1.0425 mm in its own design sits on the origin.
     let rows = plate.transform.unwrap().rows();

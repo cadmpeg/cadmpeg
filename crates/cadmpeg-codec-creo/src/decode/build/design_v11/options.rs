@@ -9,11 +9,10 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::{BlankText, NativeOption, NativeOptions};
-use cadmpeg_ir::design::selection::PickTarget;
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::selection::{Anchor, PickTarget};
 use cadmpeg_ir::scalar::FiniteReal;
 
-use crate::decode::feature_record::{FeatureRecord, GeneratedEntity, RowClass, RowValue};
+use crate::decode::feature_record::{FeatureRecord, GeneratedEntity, RowValue};
 use crate::decode::operation::Operation;
 
 use super::names::Names;
@@ -25,47 +24,29 @@ pub(super) fn key(name: &str) -> Result<CodecName, CodecError> {
         .ok_or_else(|| CodecError::malformed("Creo v11 name is blank"))
 }
 
-/// The features a feature builds on that are no operand of its operation,
-/// those before it in the timeline and those after it.
-pub(super) struct Parents<'a> {
-    pub(super) before: Vec<&'a FeatureId>,
-    pub(super) after: Vec<&'a FeatureId>,
-}
-
-pub(super) fn parents<'a>(
-    record: &'a FeatureRecord,
-    names: &Names,
-    owners: &Owners<'_>,
-) -> Parents<'a> {
-    let operands = record.operation.producers();
-    let profile = owners
-        .profile(&record.id)
-        .and_then(|sketch| owners.owner(sketch));
-    let mut parents = Parents {
-        before: Vec::new(),
-        after: Vec::new(),
-    };
-    for parent in &record.dependencies {
-        if !names.lists(parent) || operands.contains(&parent) || profile == Some(parent) {
-            continue;
-        }
-        if names.precedes(parent, &record.id) {
-            parents.before.push(parent);
-        } else {
-            parents.after.push(parent);
-        }
-    }
-    parents
-}
-
 pub(super) fn options(
     record: &FeatureRecord,
     names: &Names,
     owners: &Owners<'_>,
 ) -> Result<NativeOptions, CodecError> {
     let mut options = NativeOptions::new();
-    let parents = parents(record, names, owners)
-        .before
+    let operands = record.operation.producers();
+    let profile = owners
+        .profile(&record.id)
+        .and_then(|sketch| owners.owner(sketch));
+    let parents = record
+        .dependencies
+        .iter()
+        .filter(|parent| {
+            names.lists(parent)
+                && (record.recipe_parent.as_ref() == Some(*parent)
+                    || (!operands.contains(parent) && profile != Some(*parent)))
+        })
+        .collect::<Vec<_>>();
+    let has_later_parent = parents
+        .iter()
+        .any(|parent| !names.precedes(parent, &record.id));
+    let parents = parents
         .into_iter()
         .map(|parent| selections::picked(PickTarget::Feature(parent.clone())))
         .collect::<Vec<_>>();
@@ -78,7 +59,10 @@ pub(super) fn options(
         if picks.is_empty() {
             continue;
         }
-        if let Some(picks) = selections::named(picks) {
+        if let Some(mut picks) = selections::named(picks) {
+            if name == "parents" && has_later_parent {
+                picks.at = Anchor::Current;
+            }
             options.insert(key(name)?, NativeOption::OrderedSelection(picks));
         }
     }
@@ -90,10 +74,15 @@ pub(super) fn options(
                 .extend(value(&parameter.value));
         }
     }
-    if let RowClass::Several(classes) = &record.class {
+    if let Some(class) = record.class {
+        rows.entry("schema_class")
+            .or_default()
+            .push(integer(class.code()));
+    }
+    if !record.row_classes.is_empty() {
         rows.entry("row_classes")
             .or_default()
-            .extend(classes.iter().map(|class| integer(class.code())));
+            .extend(record.row_classes.iter().map(|class| integer(class.code())));
     }
     for (name, mut values) in rows {
         let value = if values.len() == 1 {
@@ -104,6 +93,17 @@ pub(super) fn options(
         options.insert(key(name)?, value);
     }
     Ok(options)
+}
+
+/// The stored recipe name, an encoding of the operation rather than a new operand.
+pub(super) fn source_settings(record: &FeatureRecord) -> Result<NativeOptions, CodecError> {
+    let mut settings = NativeOptions::new();
+    if let Some(recipe) = record.recipe {
+        if let Some(value) = text(recipe.name()) {
+            settings.insert(key("recipe")?, value);
+        }
+    }
+    Ok(settings)
 }
 
 fn is_typed(value: &RowValue, operation: &Operation) -> bool {

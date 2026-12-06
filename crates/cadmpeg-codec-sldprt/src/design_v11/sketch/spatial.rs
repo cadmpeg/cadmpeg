@@ -3,6 +3,8 @@
 
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::ids::SpatialSketchConstraintId;
+use cadmpeg_ir::design::ids::SpatialSketchEntityId;
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ops::sketch::{
     BoundedCurve, DistanceAxis, EntityDefinition, EntityForm, Operand, SketchConstraint,
     SketchEntity, SketchRelation, SketchSolve, Spatial, SpatialCurve, SpatialSketch,
@@ -10,12 +12,11 @@ use cadmpeg_ir::design::ops::sketch::{
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::design::units::Quantity;
-use cadmpeg_ir::features::geometry::FiniteVector3;
-use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::geometry::analytic::LineCurve;
 use cadmpeg_ir::geometry::InlineCurve;
-use cadmpeg_ir::sketches::SpatialSketchEntityId;
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::topology::IncreasingParameterInterval;
+use cadmpeg_ir::units::FiniteVector3;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::records::{self, only, Records};
@@ -30,6 +31,7 @@ use crate::design_read::spatial_sketches::{
 #[derive(Debug)]
 pub(in crate::design_v11) struct Restated {
     pub(in crate::design_v11) sketch: SpatialSketch,
+    pub(in crate::design_v11) configuration: Option<String>,
     pub(in crate::design_v11) entities: Vec<SketchEntity<Spatial>>,
     pub(in crate::design_v11) constraints: Vec<SketchConstraint<Spatial>>,
     /// The lines with no direction, stated by their native kind.
@@ -58,6 +60,7 @@ pub(super) fn restate(
             .filter_map(|entity| Some((entity.native_ref.as_deref()?, entity.id()))),
     );
     let mut restated = Restated {
+        configuration: read.configuration.clone(),
         sketch: SpatialSketch {
             id: read.id.clone(),
             owner: owner.clone(),
@@ -68,7 +71,7 @@ pub(super) fn restate(
             },
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
-            native_ref: read.native_ref.clone(),
+            native_ref: read.native_ref.clone().and_then(native_record_id),
         },
         entities: Vec::new(),
         constraints: Vec::new(),
@@ -97,7 +100,7 @@ pub(super) fn restate(
             native: None,
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
-            native_ref: entity.native_ref.clone(),
+            native_ref: entity.native_ref.clone().and_then(native_record_id),
         });
     }
     for constraint in &stated.constraints {
@@ -156,7 +159,7 @@ pub(super) fn restate(
                 Kind::PointLineDistance { .. } => NativeOptions::new(),
             },
             source_settings: NativeOptions::new(),
-            native_ref: constraint.native_ref.clone(),
+            native_ref: constraint.native_ref.clone().and_then(native_record_id),
         });
     }
     out.spatial.push(restated);

@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
-use cadmpeg_ir::features::selections::{EdgeSelection, GeneratedEdgeRef};
+use crate::feature::node::{Node, NodeKind};
+use crate::feature::operation::{
+    operands::{FilletSet, PlateSide},
+    Operation,
+};
+use crate::feature::result::FeatureResult;
 
 mod native;
 
@@ -194,142 +199,75 @@ fn truncated_selector_cannot_supply_a_persistent_name() {
     assert!(selector(View::over_retained(&bytes[..bytes.len() - 1]), 29).is_err());
 }
 
-fn feature_with_generated_group(ctx: &DecodeContext<'_>) -> Vec<cadmpeg_ir::features::Feature> {
-    use cadmpeg_ir::features::edge_treatments::{FilletGroup, RadiusSpec};
-    use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-    use cadmpeg_ir::features::selections::NonEmptyMembers;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-    let identity = crate::record_identity::RecordIdentity {
-        segment_token: cadmpeg_ir::ids::IdentityKey::try_new("test")
-            .expect("valid edge selection fixture"),
-        record_ordinal: 1,
-        type_id: crate::record_identity::RecordTypeId::from_bytes(super::super::FEATURE_TYPE),
+fn feature_with_generated_group() -> (Vec<Node>, Operations) {
+    let node = |ordinal: u64, key: &str| Node {
+        id: cadmpeg_ir::design::ids::FeatureId::mint(format!("inventor:design:feature#{key}"))
+            .expect("id"),
+        record: format!("inventor:pmdc:feature#{key}"),
+        ordinal,
+        name: None,
+        suppressed: None,
+        placed: false,
+        below_end: false,
+        flat_pattern: false,
+        kind: NodeKind::Feature("InventorFeature".into()),
     };
-    let producer = crate::feature::tests::copies::native_feature(
-        ctx,
-        &identity,
-        None,
-        "inventor:pmdc:feature#test-1".into(),
-    )
-    .expect("valid edge selection fixture");
-    let mut consumer = producer.clone();
-    consumer.id = cadmpeg_ir::features::FeatureId::compose(
-        &cadmpeg_ir::identity_namespace!("inventor", "design", "feature"),
-        cadmpeg_ir::ids::IdentityKey::try_new("test-2").expect("valid edge selection fixture"),
-    );
-    consumer.ordinal = 1;
-    consumer.native_ref = Some("inventor:pmdc:feature#test-2".into());
-    consumer.evaluation = FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-        FeatureOperation::Fillet {
-            groups: NonEmptyMembers::one(FilletGroup {
-                edges: EdgeSelection::generated(
-                    vec![
-                        GeneratedEdgeRef::new(producer.id.clone(), "named-edge".into())
-                            .expect("valid edge selection fixture"),
-                    ],
-                    "native-collection".into(),
-                )
-                .expect("valid edge selection fixture"),
-                radius: RadiusSpec::Constant {
-                    radius: cadmpeg_ir::scalar::PositiveLength::new(1.0)
-                        .expect("positive radius fixture"),
-                },
-                tangency_weight: None,
-            }),
-        },
-    ));
-    vec![producer, consumer]
+    let producer = node(0, "test-1");
+    let consumer = node(1, "test-2");
+    let operation = Operation::Fillet {
+        sets: vec![FilletSet {
+            edges: EdgeRead::Generated {
+                edges: vec![GeneratedEdge {
+                    feature: producer.id.clone(),
+                    local_id: NonBlankString::new("named-edge").expect("edge"),
+                }],
+                native: "native-collection".into(),
+            },
+            radius: cadmpeg_ir::scalar::PositiveLength::new(1.0).expect("radius"),
+        }],
+    };
+    let operations = Operations::from([(consumer.record.clone(), operation)]);
+    (vec![producer, consumer], operations)
 }
 
-/// Binds the records of `features` and of `copies`, and copies what it binds.
-fn bind(
-    features: &mut [cadmpeg_ir::features::Feature],
-    operations: &mut Operations,
-    copies: &mut Vec<cadmpeg_ir::features::evaluation::FeatureResultTopology>,
-) -> Result<(), CodecError> {
-    let before = operations.clone();
-    let mut results = crate::feature::tests::copies::results(copies);
-    bind_generated(
-        &crate::test_support::records::nodes(features),
-        operations,
-        &mut results,
-    );
-    let mut extras = crate::feature::extra::Extras::default();
-    extras.name_producers(operations);
-    for feature in &mut *features {
-        let record = feature.native_ref.clone().expect("record");
-        feature.dependencies = extras.of(&record).dependencies.iter().cloned().collect();
+fn result_of(node: &Node, body: &str, native: &str) -> FeatureResult {
+    FeatureResult {
+        output_of: node.id.clone(),
+        bodies: vec![NonBlankString::new(body).expect("body")],
+        edges: Vec::new(),
+        native_ref: native.to_owned(),
     }
-    crate::feature::tests::copies::copy_changed(features, &before, operations);
-    *copies = results
-        .iter()
-        .map(crate::arenas::result_topology)
-        .collect::<Result<_, _>>()?;
-    Ok(())
 }
 
 #[test]
 fn generated_operands_require_a_producer_dependency() {
-    use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-        .expect("valid edge selection fixture");
-    let mut features = feature_with_generated_group(&ctx);
-    let mut operations = crate::test_support::records::records(&features);
+    let (nodes, mut operations) = feature_with_generated_group();
     let mut results = Vec::new();
-    bind(&mut features, &mut operations, &mut results).expect("bind generated operands");
-    assert_eq!(
-        features[1].dependencies.as_slice(),
-        [features[0].id.clone()]
+    bind_generated(&nodes, &mut operations, &mut results);
+    let Some(Operation::Fillet { sets }) = operations.get(&nodes[1].record) else {
+        panic!("fillet")
+    };
+    assert!(
+        matches!(&sets[0].edges, EdgeRead::Generated { edges, .. } if edges.len() == 1 && edges[0].feature == nodes[0].id)
     );
     assert!(results.is_empty());
-    let mut ir = cadmpeg_ir::document::CadIr::empty();
-    ir.model.features = features;
-    ir.model.feature_result_topologies = results;
-    let report = cadmpeg_ir::validate::validate_neutral(&ir, Vec::new()).expect("validate fixture");
-    assert!(!report.findings.iter().any(|finding| finding.check
-        == cadmpeg_ir::report::check::Check::GeometricConsistency
-        && finding.severity == cadmpeg_ir::report::Severity::Error));
 }
 
 #[test]
 fn adding_named_edges_keeps_existing_result_members_and_source_reference() {
-    use cadmpeg_core::{
-        decode::{DecodeArena, DecodePolicy},
-        text::NonBlankString,
-    };
-    use cadmpeg_ir::features::evaluation::{FeatureResultMembers, FeatureResultTopology};
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-        .expect("valid edge selection fixture");
-    let mut features = feature_with_generated_group(&ctx);
-    let mut operations = crate::test_support::records::records(&features);
-    let mut results = vec![FeatureResultTopology::new(
-        cadmpeg_ir::ids::FeatureResultTopologyId::compose(
-            &cadmpeg_ir::identity_namespace!("inventor", "design", "feature-result"),
-            features[0].id.key(),
-        ),
-        features[0].id.clone(),
-        FeatureResultMembers::new(
-            vec![NonBlankString::new("body").expect("nonblank body name")],
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-        )
-        .expect("valid edge selection fixture"),
-        Some("source-result".into()),
-    )];
-    bind(&mut features, &mut operations, &mut results).expect("bind generated operands");
-    bind(&mut features, &mut operations, &mut results).expect("bind generated operands");
+    let (nodes, mut operations) = feature_with_generated_group();
+    let mut results = vec![result_of(&nodes[0], "body", "source-result")];
+    bind_generated(&nodes, &mut operations, &mut results);
+    bind_generated(&nodes, &mut operations, &mut results);
     assert_eq!(results.len(), 1);
-    assert_eq!(results[0].bodies()[0].as_str(), "body");
-    assert_eq!(results[0].edges().len(), 1);
-    assert_eq!(results[0].native_ref.as_deref(), Some("source-result"));
+    assert_eq!(results[0].bodies[0].as_str(), "body");
+    assert_eq!(results[0].edges.len(), 1);
+    assert_eq!(results[0].native_ref, "source-result");
 }
 
 #[test]
 fn absent_or_later_producers_keep_the_native_group() {
-    let producer = cadmpeg_ir::features::FeatureId::compose(
+    let producer = cadmpeg_ir::design::ids::FeatureId::compose(
         &cadmpeg_ir::identity_namespace!("inventor", "design", "feature"),
         cadmpeg_ir::ids::IdentityKey::try_new("test-1").expect("valid edge selection fixture"),
     );
@@ -351,64 +289,28 @@ fn absent_or_later_producers_keep_the_native_group() {
 
 #[test]
 fn base_flange_result_carries_the_selected_generated_edge() {
-    use cadmpeg_core::{
-        decode::{DecodeArena, DecodePolicy},
-        text::NonBlankString,
-    };
-    use cadmpeg_ir::features::evaluation::{
-        FeatureEvaluation, FeatureResultMembers, FeatureResultTopology,
-    };
-    use cadmpeg_ir::features::profiles::PlanarProfileRef;
-    use cadmpeg_ir::features::sheet_metal_forms::SheetMetalThicknessSide;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-    let arena = DecodeArena::new();
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
-    let mut features = feature_with_generated_group(&ctx);
-    features[0].evaluation = FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-        FeatureOperation::SheetMetalBaseFlange {
-            profile: PlanarProfileRef::Sketch(
-                cadmpeg_ir::sketches::SketchId::mint("inventor:design:sketch#test-3")
-                    .expect("sketch id"),
-            ),
-            thickness: cadmpeg_ir::scalar::PositiveLength::new(3.0),
-            side: Some(SheetMetalThicknessSide::Forward),
+    let (nodes, mut operations) = feature_with_generated_group();
+    operations.insert(
+        nodes[0].record.clone(),
+        Operation::Wall {
+            profile: crate::feature::maps::ProfileRead::Native("profile".into()),
+            thickness: cadmpeg_ir::scalar::PositiveLength::new(3.0).expect("thickness"),
+            side: PlateSide::Forward,
         },
-    ));
-    let mut operations = crate::test_support::records::records(&features);
-    let mut results = vec![FeatureResultTopology::new(
-        cadmpeg_ir::ids::FeatureResultTopologyId::compose(
-            &cadmpeg_ir::identity_namespace!("inventor", "design", "feature-result"),
-            features[0].id.key(),
-        ),
-        features[0].id.clone(),
-        FeatureResultMembers::new(
-            vec![NonBlankString::new("plate-body").expect("body")],
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-        )
-        .expect("members"),
-        Some("plate-collection".into()),
-    )];
-    bind(&mut features, &mut operations, &mut results).expect("bind edge");
-    let FeatureDefinition::Operation(FeatureOperation::Fillet { groups }) =
-        features[1].evaluation.definition()
-    else {
+    );
+    let mut results = vec![result_of(&nodes[0], "plate-body", "plate-collection")];
+    bind_generated(&nodes, &mut operations, &mut results);
+    let Some(Operation::Fillet { sets }) = operations.get(&nodes[1].record) else {
         panic!("fillet")
     };
-    let EdgeSelection::Generated { edges, .. } = &groups[0].edges else {
+    let EdgeRead::Generated { edges, .. } = &sets[0].edges else {
         panic!("generated edges")
     };
-    assert_eq!(edges[0].feature, features[0].id);
+    assert_eq!(edges[0].feature, nodes[0].id);
     assert_eq!(results[0].output_of, edges[0].feature);
-    assert_eq!(results[0].edges()[0].as_str(), edges[0].local_id.as_str());
-    assert_eq!(results[0].bodies()[0].as_str(), "plate-body");
-    assert_eq!(results[0].native_ref.as_deref(), Some("plate-collection"));
-    assert_eq!(
-        features[1].dependencies.as_slice(),
-        [features[0].id.clone()]
-    );
+    assert_eq!(results[0].edges[0], edges[0].local_id);
+    assert_eq!(results[0].bodies[0].as_str(), "plate-body");
+    assert_eq!(results[0].native_ref, "plate-collection");
 }
 
 #[test]
@@ -598,7 +500,7 @@ const LEGACY_SELECTOR: Selector = Selector {
 
 #[test]
 fn legacy_carriers_join_a_selector_to_the_same_name_as_a_schema_44_carrier() {
-    for schema in [38, 40, 42] {
+    for schema in [38, 40, 41, 42] {
         assert!(legacy_schema(schema));
         let names = names(
             &legacy_records(i64::from(schema)),
@@ -768,14 +670,14 @@ fn legacy_selectors_need_the_matching_key_generator_and_edge_owner() {
 
 #[test]
 fn class_chain_matching_attributes_of_schema_43_read_like_schema_38() {
-    for schema in [38, 40, 42, 43] {
+    for schema in [38, 40, 41, 42, 43] {
         let records = legacy_records(i64::from(schema));
         assert_eq!(matched(&records[1], schema), Some((150, 7, 140)));
     }
     // The stored schema equals the carrier schema.
     assert_eq!(matched(&legacy_records(43)[1], 42), None);
     // Other carrier schemas do not read the class-chain form.
-    for schema in [0, 37, 39, 41, 45] {
+    for schema in [0, 37, 39, 45] {
         assert_eq!(matched(&legacy_records(i64::from(schema))[1], schema), None);
     }
     // Qualifier 1 names vertices, not the edge.
@@ -787,11 +689,11 @@ fn class_chain_matching_attributes_of_schema_43_read_like_schema_38() {
 fn the_selector_join_runs_for_legacy_carriers_only_with_a_flange() {
     assert!(names_joined(44, false));
     assert!(names_joined(44, true));
-    for schema in [38, 40, 42] {
+    for schema in [38, 40, 41, 42] {
         assert!(!names_joined(schema, false));
         assert!(names_joined(schema, true));
     }
-    for schema in [0, 37, 39, 41, 43, 45] {
+    for schema in [0, 37, 39, 43, 45] {
         assert!(!names_joined(schema, true));
     }
 }
@@ -837,4 +739,49 @@ fn only_versions_19_to_21_omit_the_qualifier_word() {
     assert!(selector(View::over_retained(&selector_bytes()), 19)
         .map_or(true, |parsed| parsed.is_none()));
     assert!(selector(View::over_retained(&without), 29).map_or(true, |parsed| parsed.is_none()));
+}
+
+#[test]
+fn schema_41_dispatches_generated_names_by_record_family() {
+    let mut records = legacy_records(41);
+    records[2] = attribute(
+        192,
+        140,
+        "INV_NMX_SWEEPGENERATED_TAG",
+        &[1, 115, -1, 3, 0, 18, 0, 0, 0, 0, 0, 0, 0],
+    );
+    assert_eq!(
+        names(&records, &[LEGACY_SELECTOR], 41).get(&150),
+        Some(&Some(EdgeName {
+            generator: 115,
+            family: "INV_NMX_SWEEPGENERATED_TAG".into(),
+            associative_id: 3,
+            role: 18
+        }))
+    );
+    assert_eq!(
+        source_names(&records[2], &values(&records[2]), 41),
+        Some((140, HashSet::from([115])))
+    );
+    assert_eq!(matched(&legacy_records(38)[1], 41), None);
+    assert!(historical::supported_schema(41));
+}
+
+#[test]
+fn custom_matching_requires_schema_44_for_edges_and_faces() {
+    for qualifier in [0, 1] {
+        let record = attribute(
+            133,
+            140,
+            "INV_NMX_MATCHED_ATTRIB",
+            &[1, 150, -1, 7, qualifier],
+        );
+        assert_eq!(
+            matched_qualified(&record, 44),
+            Some((150, 7, 140, qualifier))
+        );
+        for schema in [0, 37, 38, 39, 40, 41, 42, 43, 45] {
+            assert_eq!(matched_qualified(&record, schema), None);
+        }
+    }
 }

@@ -8,11 +8,11 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::expr::{Expression, ExpressionToken};
 use cadmpeg_ir::design::feature::Feature;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 
 use super::text::{stored_scale, Text};
@@ -63,8 +63,8 @@ impl Patcher<'_> {
     pub(super) fn feature_record(&self, feature: &Feature) -> Result<RecordPlace, Unwritable> {
         let place = feature
             .native_ref
-            .as_deref()
-            .and_then(|id| self.record(id))
+            .as_ref()
+            .and_then(|id| self.record(id.as_str()))
             .ok_or("no stored history record states the feature")?;
         let features = &self.stored.design.features;
         let stated = features
@@ -112,7 +112,11 @@ impl Patcher<'_> {
     /// The place of the lane scalar that holds `parameter`'s value: the one
     /// the decode binds, else the one of its name and value in its feature.
     fn scalar(&self, parameter: &DesignParameter) -> Option<(usize, usize)> {
-        let Some(id) = parameter.native_ref.as_deref() else {
+        let Some(id) = parameter
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
+        else {
             return self.unbound_scalar(parameter);
         };
         self.native
@@ -139,7 +143,9 @@ impl Patcher<'_> {
                     .names
                     .iter()
                     .any(|stated| stated.id == scalar.name && stated.value == name);
-                let same = (scalar.value.get() - number).abs() <= SAME_VALUE * number.abs();
+                let same = scalar
+                    .value
+                    .is_some_and(|value| (value.get() - number).abs() <= SAME_VALUE * number.abs());
                 if scalar.feature_ref.as_deref() == Some(record.as_str()) && named && same {
                     candidates.push((scalar.role, (lane, at)));
                 }
@@ -301,7 +307,7 @@ impl Patcher<'_> {
         let stored = self.stored;
         let owner = ParameterOwner::Feature(feature.clone());
         let owned =
-            |id: &cadmpeg_ir::features::ParameterId| {
+            |id: &cadmpeg_ir::design::ids::ParameterId| {
                 stored.design.parameters.iter().any(|parameter| {
                     parameter.id == *id && parameter.owner.as_ref() == Some(&owner)
                 })
@@ -387,6 +393,11 @@ pub(super) fn write_scalar(
 ) -> Result<(), CodecError> {
     let lane = &mut native.feature_input_lanes[lane];
     let scalar = &mut lane.scalars[at];
+    if scalar.value.is_none() {
+        return Err(CodecError::NotImplemented(
+            "SLDPRT scalar cell is not an f64".into(),
+        ));
+    }
     let value = FiniteReal::new(number)
         .ok_or_else(|| CodecError::malformed("SLDPRT scalar update is non-finite"))?;
     let offset = usize::try_from(scalar.offset)
@@ -400,7 +411,7 @@ pub(super) fn write_scalar(
             ))
         })?
         .copy_from_slice(&number.to_le_bytes());
-    scalar.value = value;
+    scalar.value = Some(value);
     Ok(())
 }
 

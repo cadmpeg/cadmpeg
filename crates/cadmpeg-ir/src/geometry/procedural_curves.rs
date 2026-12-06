@@ -389,6 +389,8 @@ impl From<PcurveGeometry> for SupportPcurve {
 #[serde(transparent)]
 pub struct DirectedParameterRange([f64; 2]);
 
+one_zero_wrapper!(DirectedParameterRange);
+
 /// Error returned when a directed parameter range cannot be admitted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ParameterRangeError;

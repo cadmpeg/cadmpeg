@@ -13,8 +13,8 @@ use crate::design_read::sketches::{
 };
 use cadmpeg_core::decode::{u64_from_index, ArenaClass};
 use cadmpeg_ir::annotations::Annotations;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::unknown::part::{DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::Exactness;
@@ -340,14 +340,7 @@ fn project_brep(
                     let Some(end_point) = edge.end().and_then(|end| vertices.get(end)) else {
                         continue;
                     };
-                    crate::annotations::note(
-                        annotations,
-                        &id,
-                        source_stream,
-                        0,
-                        "feature_input_profile_edge",
-                        Exactness::Derived,
-                    )?;
+                    crate::annotations::derived(annotations, &id);
                     let native_edge_ref = format!("{stream_ordinal}:{}", edge.id.as_str());
                     let geometry_ref = edge
                         .curve()
@@ -407,14 +400,7 @@ fn project_brep(
             }) else {
                 continue;
             };
-            crate::annotations::note(
-                annotations,
-                &id,
-                source_stream,
-                0,
-                "feature_input_profile_point",
-                Exactness::Derived,
-            )?;
+            crate::annotations::derived(annotations, &id);
             let entity_sketch_id = sketch_id.clone();
             let native_vertex_ref = format!("{stream_ordinal}:{}", vertex.id.as_str());
             let mut endpoint_refs = Vec::new();
@@ -478,11 +464,10 @@ fn project_brep(
                 block_offset,
                 stream_ordinal,
                 face_ordinal,
-                stream: source_stream,
             },
             annotations,
             constraints,
-        )?;
+        );
         let name = (!sketch_name.is_empty() && !is_kernel_transmit_header(sketch_name))
             .then(|| sketch_name.to_owned());
         let configuration = configuration.map(str::to_owned);
@@ -547,8 +532,8 @@ mod projected_profile_orientation_tests {
     use crate::design_read::sketches::{
         SketchEntity, SketchEntityUse, SketchGeometry, SketchGeometryDefinition,
     };
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
     use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
     fn line(id: &str, start_ref: &str, end_ref: &str) -> SketchEntity {
         SketchEntity::new(
@@ -650,7 +635,7 @@ mod projected_brep_output_tests {
             }],
             points: vec![Point::new(
                 point_id,
-                cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
+                cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
                     .expect("finite position"),
                 None,
             )],
@@ -663,7 +648,7 @@ mod projected_brep_output_tests {
         use crate::design_read::sketches::{
             SketchEntity, SketchGeometry, SketchGeometryDefinition,
         };
-        use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
+        use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 
         let mut brep = point_brep();
         for ordinal in 1..32 {
@@ -773,7 +758,7 @@ mod sketch_projection_tests;
 #[cfg(test)]
 mod stream_sketch_id_tests {
     use super::{is_profile_stream_sketch, profile_stream_sketch_id};
-    use cadmpeg_ir::sketches::SketchId;
+    use cadmpeg_ir::design::ids::SketchId;
 
     #[test]
     fn a_stream_face_id_is_a_profile_stream_sketch_and_reader_ids_are_not() {

@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use crate::reader::id;
 use crate::test_support::fixture;
+use crate::test_support::projection::changed_fixture;
 use crate::test_support::review::{
     cadir_round_trip, decode, design_operation, omitted, validate, wire,
 };
@@ -65,7 +66,10 @@ fn a_part_studio_without_a_thin_extrude_states_its_timeline() {
     else {
         panic!("one edge pick: {set}");
     };
-    assert_eq!(edge["target"], json!({"kind":"native","value":{}}));
+    assert_eq!(
+        edge["target"],
+        json!({"kind":"native","value":{"within":{"kind":"feature","value":"onshape:model:feature#Plate"}}})
+    );
     assert_eq!(
         edge["native"],
         json!({"codec":"onshape","value":{"kind":"text","value":"upright"}})
@@ -96,10 +100,7 @@ fn a_part_studio_without_a_thin_extrude_states_its_timeline() {
     // The four lines, and the two ends of the line the length constraint
     // dimensions.
     assert_eq!(ir.design.sketch_entities.len(), 6);
-    assert_eq!(
-        ir.design.sketch_constraints.len(),
-        ir.model.sketch_constraints.len()
-    );
+    assert_eq!(ir.design.sketch_constraints.len(), 2);
     validate(result);
 }
 
@@ -215,10 +216,7 @@ fn a_cadir_write_carries_the_restated_parameters() {
     let result = decode(&variable_depth());
     let (written, losses) = cadir_round_trip(&result);
     assert_eq!(written.design.parameters, result.ir().design.parameters);
-    assert_eq!(
-        result.ir().design.parameters.len(),
-        result.ir().model.parameters.len()
-    );
+    assert!(!result.ir().design.parameters.is_empty());
     let evaluated = id("parameter", "Base sketch/length");
     assert!(omitted(&losses, &evaluated).is_empty());
 }
@@ -297,13 +295,6 @@ fn a_clockwise_arc_end_keeps_the_stored_point_id_of_its_geometric_end() {
     let result = decode(&bytes);
     let wire = wire(&result);
     let arc = id("entity", "Base sketch/bend");
-    let model = wire["model"]["sketch_entities"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|e| e["id"] == arc)
-        .unwrap();
-    assert_eq!(model["endpoint_refs"], json!(["bend.to", "bend.from"]));
     let point = wire["design"]["sketch_entities"]
         .as_array()
         .unwrap()
@@ -610,5 +601,100 @@ fn a_tapped_major_diameter_binds_its_owned_parameter() {
         .losses
         .iter()
         .all(|loss| !crate::loss::OnshapeLossCode::VariableEvaluated.matches(loss)));
+    validate(result);
+}
+
+#[test]
+fn horizontal_and_vertical_between_points_state_two_points_and_never_invalidate_the_model() {
+    let bytes = changed_fixture(&fixture("plate-fillet"), |response| {
+        response["features"][0]["entities"]
+            .as_array_mut()
+            .unwrap()
+            .extend([
+                json!({"btType":"BTMSketchPoint-158","entityId":"mid","x":0.010,"y":0.004}),
+                json!({"btType":"BTMSketchPoint-158","entityId":"peer","x":0.010,"y":0.020}),
+            ]);
+        let origin =
+            json!([{"btType":"BTMIndividualQuery-138","queryString":"","deterministicIds":["IB"]}]);
+        response["features"][0]["constraints"] = json!([
+            {"constraintType":"HORIZONTAL","entityId":"mid.snap-origin","parameters":[
+                {"parameterId":"localFirst","value":"mid"},
+                {"parameterId":"externalSecond","queries":origin}]},
+            {"constraintType":"VERTICAL","entityId":"mid.snap-peer","parameters":[
+                {"parameterId":"localFirst","value":"mid"},
+                {"parameterId":"localSecond","value":"peer"}]},
+            {"constraintType":"VERTICAL","entityId":"mid.snap-lone","parameters":[
+                {"parameterId":"localFirst","value":"mid"}]},
+            {"constraintType":"HORIZONTAL","entityId":"line-and-point","parameters":[
+                {"parameterId":"localFirst","value":"line0"},
+                {"parameterId":"localSecond","value":"peer"}]},
+            {"constraintType":"HORIZONTAL","entityId":"line-only","parameters":[
+                {"parameterId":"localFirst","value":"line0"}]}
+        ]);
+    });
+    let result = decode(&bytes);
+    let wire = wire(&result);
+    let relation = |native: &str| {
+        wire["design"]["sketch_constraints"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == id("constraint", &format!("Base sketch/{native}")))
+            .unwrap()["relation"]
+            .clone()
+    };
+    let mid = id("entity", "Base sketch/mid");
+    let peer = id("entity", "Base sketch/peer");
+    assert_eq!(
+        relation("mid.snap-origin"),
+        json!({"kind":"horizontal","value":{"a":{"kind":"entity","value":mid},
+            "b":{"kind":"frame","value":"origin"}}})
+    );
+    assert_eq!(
+        relation("mid.snap-peer"),
+        json!({"kind":"vertical","value":{"a":{"kind":"entity","value":mid},
+            "b":{"kind":"entity","value":peer}}})
+    );
+    assert_eq!(relation("mid.snap-lone")["kind"], "native");
+    assert_eq!(relation("line-and-point")["kind"], "native");
+    assert_eq!(relation("line-only")["kind"], "horizontal");
+    validate(result);
+}
+
+#[test]
+fn a_variable_value_no_parameter_drives_is_a_named_loss() {
+    let bytes = crate::test_support::projection::with_variables(
+        &fixture("plate-fillet"),
+        &[crate::test_support::projection::variable(
+            "round-variable",
+            "round",
+            "LENGTH",
+            "lengthValue",
+            "1 mm",
+        )],
+        |response| {
+            let parameters = response["features"][2]["parameters"]
+                .as_array_mut()
+                .unwrap();
+            for p in parameters.iter_mut() {
+                if p["parameterId"] == "radius" {
+                    p["expression"] = json!("#round");
+                }
+            }
+            // No parameter of the fillet is owned for this key.
+            parameters.push(json!({"parameterId":"spacing","expression":"#round","value":1.0}));
+        },
+    );
+    let result = decode(&bytes);
+    let losses: Vec<_> = result
+        .report()
+        .losses
+        .iter()
+        .filter(|l| crate::loss::OnshapeLossCode::VariableEvaluated.matches(l))
+        .collect();
+    assert_eq!(losses.len(), 1, "{:?}", result.report().losses);
+    assert!(losses[0]
+        .message
+        .starts_with("spacing uses Part Studio variables"));
     validate(result);
 }
