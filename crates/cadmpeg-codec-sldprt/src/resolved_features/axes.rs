@@ -12,6 +12,7 @@ use super::scalars::FeatureObjectNames;
 use super::transforms::{frame_marker_transform, Frame, MarkerTransform};
 use super::turn_sense::{turn_sense, TurnSense};
 use super::{is_class_token, CLASS_MARKER, SKETCH_MARKER};
+use crate::layout::revolution_line_reference_addressed_prefix as addressed;
 use crate::layout::revolution_line_reference_nested_end as nested_end;
 use crate::layout::revolution_line_reference_record_tail as record_tail;
 use crate::layout::temporary_axis_compact_boundary as axis_compact_end;
@@ -164,7 +165,18 @@ fn line_reference_tail_axes(
                     == Some(CLASS_MARKER)
                     || View::u16_le_at(payload, tail + record_tail::LEN)
                         .is_some_and(is_class_token));
-            if !zero_gap || !terminated {
+            let field = |offset: usize, value: &[u8]| {
+                payload.get(handles_end + offset..handles_end + offset + value.len()) == Some(value)
+            };
+            let addressed_gap = gap == addressed::LEN
+                && handle_count == 3
+                && field(addressed::ZERO_WORD, &addressed::ZERO_WORD_VALUE)
+                && View::u32_le_at(payload, handles_end + addressed::ADDRESS)
+                    .is_some_and(|address| address != 0)
+                && field(addressed::ZERO_RUN, &addressed::ZERO_RUN_VALUE)
+                && field(addressed::MARKER, &addressed::MARKER_VALUE)
+                && field(addressed::ZERO_SCALAR, &addressed::ZERO_SCALAR_VALUE);
+            if !(zero_gap || addressed_gap) || !terminated {
                 continue;
             }
             if let Some(axis) = line_reference_tail_axis(payload, tail) {
@@ -1936,3 +1948,6 @@ fn bounded_profile_axis_coordinates(
 
 #[cfg(test)]
 mod axes_tests;
+
+#[cfg(test)]
+mod addressed_reference_tests;

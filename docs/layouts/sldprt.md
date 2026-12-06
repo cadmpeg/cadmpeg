@@ -2915,6 +2915,23 @@ Parsed by:
 | 32 | 24 | `direction` | `f64[3]` | little | spec | the unit axis direction at tail offset `+32` |
 | 56 | 1 | `zero` | `bytes[1]` | little | spec | one zero byte at tail offset `+56` · value `[0]` |
 
+## `revolution_line_reference_addressed_prefix`
+
+Spec §2 · layout: byte offsets · size: 32 B
+
+Offsets begin at the end of the three handles; the axis tail follows at +32.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/axes.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `zero_word` | `bytes[4]` | little | spec | a zero u32 at +0 · value `[0, 0, 0, 0]` |
+| 4 | 4 | `address` | `u32` | little | spec | a nonzero stream address at +4 |
+| 8 | 12 | `zero_run` | `bytes[12]` | little | spec | twelve zero bytes at +8 · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 20 | 4 | `marker` | `bytes[4]` | little | spec | four `ff` bytes at +20 · value `[255, 255, 255, 255]` |
+| 24 | 8 | `zero_scalar` | `bytes[8]` | little | spec | a zero f64 at +24 · value `[0, 0, 0, 0, 0, 0, 0, 0]` |
+
 ## `axis_tail_version_15000_prefix`
 
 Spec §Extrusion feature objects · layout: byte offsets · size: 24 B
