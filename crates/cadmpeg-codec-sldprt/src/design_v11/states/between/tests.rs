@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Mutex;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::CodecError;
@@ -195,6 +196,17 @@ fn replayed(
     wanted: &mut Joined,
     limit: u64,
 ) -> (Between, Vec<u32>, Vec<cadmpeg_ir::report::loss::LossNote>) {
+    replayed_on(stream, features, wanted, limit, 1)
+}
+
+/// What [`replayed`] gives, with the states read on `workers` threads.
+fn replayed_on(
+    stream: &[u8],
+    features: &[Feature],
+    wanted: &mut Joined,
+    limit: u64,
+    workers: usize,
+) -> (Between, Vec<u32>, Vec<cadmpeg_ir::report::loss::LossNote>) {
     with_context(limit, |ctx| {
         let by_record = HashMap::new();
         let names = Names::new(
@@ -208,6 +220,7 @@ fn replayed(
         let definition = definition();
         let reader = Reader {
             ctx,
+            workers,
             names: &names,
             definition: &definition,
             features,
@@ -230,13 +243,14 @@ fn replayed(
         let line = MainLine::read(&records).unwrap();
         let primary_bytes = partition(&current());
         let primary = PrimaryRecords::read(&primary_bytes).unwrap().unwrap();
-        let mut read_marks = Vec::new();
-        let read = |transmit: &PrimaryRecords<'_>,
+        let read_marks = Mutex::new(Vec::new());
+        let read = |_: &DecodeContext<'_>,
+                    transmit: &PrimaryRecords<'_>,
                     mark: u32,
                     _: &super::Prefix|
          -> Result<Result<Read, String>, CodecError> {
             assert!(transmit.is_terminated());
-            read_marks.push(mark);
+            read_marks.lock().unwrap().push(mark);
             Ok(Ok(Read {
                 held: HeldState {
                     records: Topology::default(),
@@ -260,7 +274,7 @@ fn replayed(
         reader
             .replay(&end, &line, &primary, wanted, read, &mut output)
             .unwrap();
-        (between, read_marks, losses)
+        (between, read_marks.into_inner().unwrap(), losses)
     })
 }
 
@@ -665,4 +679,33 @@ fn repeated_raw_topology_advances_an_evaluation_without_another_decode() {
         content.delta,
         cadmpeg_ir::design::evaluation::StateDelta::default()
     );
+}
+
+#[test]
+fn states_read_on_worker_threads_are_the_states_of_the_serial_replay() {
+    let features = timeline_features();
+    let at_the_limit = DeltasStream::new(C)
+        .delta(&[], &[(11, POINT)], &[])
+        .marks(&[B])
+        .delta(&[], &[(14, POINT)], &[])
+        .marks(&[A])
+        .terminator()
+        .finish();
+    for (stream, limit) in [
+        (main_line(), 10),
+        (refused_line(), 10),
+        (at_the_limit.clone(), 10),
+        (at_the_limit, 1),
+    ] {
+        let mut serial = joined(&features, &[history(None)], &records());
+        let (serial_between, _, serial_losses) =
+            replayed_on(&stream, &features, &mut serial, limit, 1);
+        let mut parallel = joined(&features, &[history(None)], &records());
+        let (parallel_between, _, parallel_losses) =
+            replayed_on(&stream, &features, &mut parallel, limit, 4);
+        assert_eq!(parallel_between.evaluations, serial_between.evaluations);
+        assert_eq!(parallel_between.records, serial_between.records);
+        assert_eq!(parallel_losses, serial_losses);
+        assert_eq!(parallel.unread, serial.unread);
+    }
 }
