@@ -11060,7 +11060,9 @@ mod tests {
         use crate::layout::face_bare;
         for marker in [b'+', b'-', 0, b'?'] {
             for ownership in [b'+', b'-', 0, b'?'] {
-                for reversed_support in [false, true] {
+                for (reversed_support, forward_linked) in
+                    [(false, true), (true, true), (false, false), (true, false)]
+                {
                     let mut body = crate::test_support::parasolid::triangle_body();
                     for (attr, next, previous) in
                         [(30_u16, 31_u16, 32_u16), (31, 32, 30), (32, 30, 31)]
@@ -11068,8 +11070,15 @@ mod tests {
                         let tag = [0, 0x11, 0, u8::try_from(attr).unwrap()];
                         let at = body.windows(4).position(|bytes| bytes == tag).unwrap();
                         let refs = at + 2 + crate::layout::fin_bare::REFS;
-                        body[refs + 4..refs + 6].copy_from_slice(&next.to_be_bytes());
-                        body[refs + 6..refs + 8].copy_from_slice(&previous.to_be_bytes());
+                        // A loop that is not forward linked stores a null
+                        // `refs[2]` and names the next coedge in `refs[3]`.
+                        let (forward, backward) = if forward_linked {
+                            (next, previous)
+                        } else {
+                            (0, next)
+                        };
+                        body[refs + 4..refs + 6].copy_from_slice(&forward.to_be_bytes());
+                        body[refs + 6..refs + 8].copy_from_slice(&backward.to_be_bytes());
                     }
                     let at = body
                         .windows(4)
@@ -11093,7 +11102,9 @@ mod tests {
                         )
                         .unwrap();
                         assert_eq!(decoded.faces.len(), 1);
-                        let reversed = (marker == b'-') ^ reversed_support;
+                        // The surface marker reverses the sense only on a
+                        // face whose loops are forward linked (§7.1).
+                        let reversed = (marker == b'-') ^ (reversed_support && forward_linked);
                         assert_eq!(
                             decoded.faces[0].sense,
                             if reversed {
