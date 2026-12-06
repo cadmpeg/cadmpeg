@@ -13,7 +13,7 @@ use crate::records::feature::base_feature::DesignBaseFeatureConstruction;
 use crate::records::feature::derived_base::{projected_derived_base_group, timeline_items};
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
-use super::features::Ordinals;
+use super::feature_project::scope_order::ScopeOrder;
 
 #[cfg(test)]
 mod tests;
@@ -34,18 +34,21 @@ pub(crate) struct Producer<'a> {
 pub(crate) fn read<'a>(
     scopes: &'a [DesignParameterScope],
     timelines: &[DesignFeatureTimeline],
-    ordinals: &Ordinals<'_>,
+    ordinals: &ScopeOrder<'_>,
     bindings: &[DesignBodyBinding],
 ) -> Vec<Producer<'a>> {
     let items = timeline_items(timelines);
     scopes
         .iter()
         .filter(|scope| {
-            native_stream(&scope.id)
-                .is_some_and(|stream| ordinals.contains_key(&(stream, scope.record_index)))
+            native_stream(&scope.id).is_some_and(|stream| {
+                ordinals
+                    .positions
+                    .contains_key(&(stream, scope.record_index))
+            })
         })
         .map(|scope| {
-            let group = projected_derived_base_group(scope, scopes, ordinals, &items);
+            let group = projected_derived_base_group(scope, scopes, &ordinals.positions, &items);
             Producer {
                 scope,
                 id: neutral_feature_id(scope),

@@ -8182,6 +8182,11 @@ fn point_on_nurbs_surface(
     if point_outside_nurbs_control_bounds(point, surface) {
         return Ok(Some(false));
     }
+    // A witness search confirms a miss only by exhausting every seed; a
+    // subdivided control-net bound proves most misses directly.
+    if surface_membership::nurbs_surface_excludes_point(surface, point) {
+        return Ok(Some(false));
+    }
     let Some(distance) = surface_membership::nurbs_surface_witness_distance(ctx, surface, point)?
     else {
         return Ok(None);

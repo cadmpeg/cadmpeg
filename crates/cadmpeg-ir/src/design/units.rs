@@ -86,7 +86,7 @@ pub enum UnitSymbol {
 
 impl UnitSymbol {
     /// Every unit symbol, in declared order.
-    pub const ALL: [Self; 22] = [
+    pub const ALL: &'static [Self] = &[
         Self::Nm,
         Self::Um,
         Self::Mm,

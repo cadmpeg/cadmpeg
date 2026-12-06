@@ -11002,6 +11002,76 @@ source = "spec"
 anchor = "and byte `1` at offset 25"
 
 [[record]]
+name = "six_lane_sweep_controls"
+kind = "byte"
+section = "3.1"
+anchor = "stores the section orientation as a u32 at 128 bytes after the result-operation u32 of a six-lane Sweep scope"
+size = 136
+note = "Offsets are relative to the result-operation u32 of the Sweep scope."
+
+[[record.field]]
+name = "operation"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "after the result-operation u32 of a six-lane Sweep scope"
+
+[[record.gap]]
+offset = 4
+size = 124
+note = "Marked references of the scope body."
+
+[[record.field]]
+name = "orientation"
+offset = 128
+type = "u32"
+source = "spec"
+anchor = "stores the section orientation as a u32 at 128 bytes after"
+
+[[record.field]]
+name = "orientation_follow"
+offset = 132
+type = "u32"
+value = 1
+source = "spec"
+anchor = "A u32 `1` follows the orientation u32"
+
+[[record]]
+name = "two_lane_sweep_controls"
+kind = "byte"
+section = "3.1"
+anchor = "and at 88 bytes after it in the compact two-lane Sweep scope"
+size = 96
+note = "Offsets are relative to the result-operation u32 of the Sweep scope."
+
+[[record.field]]
+name = "operation"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "and at 88 bytes after it in the compact two-lane Sweep scope"
+
+[[record.gap]]
+offset = 4
+size = 84
+note = "Marked references of the scope body."
+
+[[record.field]]
+name = "orientation"
+offset = 88
+type = "u32"
+source = "spec"
+anchor = "at 88 bytes after it in the compact two-lane Sweep scope"
+
+[[record.field]]
+name = "orientation_follow"
+offset = 92
+type = "u32"
+value = 1
+source = "spec"
+anchor = "A u32 `1` follows the orientation u32"
+
+[[record]]
 name = "legacy_loft_body_carrier"
 kind = "byte"
 section = "3.1"
@@ -26509,6 +26579,34 @@ anchor = "a row-major rigid transform of sixteen little-endian f64 values at off
 offset = 176
 size = 267
 note = "The remaining fixed scope tail ends at the paired class-261 header."
+
+[[record]]
+name = "new_component_group_prefix"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/new_component.rs"
+kind = "byte"
+section = "3.1"
+anchor = "The plain-reference new-component group has type GUID"
+size = 36
+note = "The prefix ends after the local occurrence-step reference; the group continues."
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "Fourteen zero bytes follow its eleven-byte indexed header"
+
+[[record.gap]]
+offset = 11
+size = 14
+note = "The bytes before the occurrence-step reference are zero."
+
+[[record.field]]
+name = "step_reference"
+offset = 25
+type = "bytes[11]"
+source = "spec"
+anchor = "a marked local reference to its occurrence step starts at offset 25"
 
 [[record]]
 name = "derived_instance_relation_310_57"
@@ -57251,6 +57349,62 @@ offset = 217
 type = "u8"
 source = "spec"
 anchor = "A compact legacy external placement uses the 88-byte legacy target prefix."
+
+[[record]]
+name = "compact_body_operand_reference_prefix"
+kind = "byte"
+section = "Assembly operands"
+anchor = "The compact body-operand reference prefix has 19 bytes"
+size = 19
+
+[[record.field]]
+name = "reference"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "The compact body-operand reference prefix has 19 bytes"
+
+[[record.field]]
+name = "one"
+offset = 11
+type = "u32"
+source = "spec"
+anchor = "The compact body-operand reference prefix has 19 bytes"
+
+[[record.field]]
+name = "asset_guid_length"
+offset = 15
+type = "u32"
+source = "spec"
+anchor = "The compact body-operand reference prefix has 19 bytes"
+
+[[record]]
+name = "typed_body_operand_reference_prefix"
+kind = "byte"
+section = "Assembly operands"
+anchor = "the typed body-operand reference prefix has 59 bytes"
+size = 59
+
+[[record.field]]
+name = "reference"
+offset = 0
+type = "bytes[51]"
+source = "spec"
+anchor = "the typed body-operand reference prefix has 59 bytes"
+
+[[record.field]]
+name = "one"
+offset = 51
+type = "u32"
+source = "spec"
+anchor = "the typed body-operand reference prefix has 59 bytes"
+
+[[record.field]]
+name = "asset_guid_length"
+offset = 55
+type = "u32"
+source = "spec"
+anchor = "the typed body-operand reference prefix has 59 bytes"
 
 [[record]]
 name = "circular_pattern_linked_axis_record"
