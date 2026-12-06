@@ -1553,7 +1553,7 @@ pub(in crate::families::standard::decode) fn repair_ir_revolution_winding(
                 cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
                     cadmpeg_ir::eval::decode::curve_point(ctx, c, ordered[0]),
                 )?)?
-                .map(cadmpeg_ir::features::geometry::FinitePoint3::get)
+                .map(cadmpeg_ir::units::FinitePoint3::get)
             }
             None => None,
         };
@@ -2699,7 +2699,7 @@ mod tests {
                 tag: 1,
                 faces: [0, 1],
                 geometry: StandardCurveGeometry::Circle {
-                    center: cadmpeg_ir::features::geometry::FinitePoint3::new(center).unwrap(),
+                    center: cadmpeg_ir::units::FinitePoint3::new(center).unwrap(),
                     radius: cadmpeg_ir::scalar::PositiveLength::new(5.0).unwrap(),
                 },
             },
@@ -2708,7 +2708,7 @@ mod tests {
                 tag: 2,
                 faces: [0, 2],
                 geometry: StandardCurveGeometry::Circle {
-                    center: cadmpeg_ir::features::geometry::FinitePoint3::new(center).unwrap(),
+                    center: cadmpeg_ir::units::FinitePoint3::new(center).unwrap(),
                     radius: cadmpeg_ir::scalar::PositiveLength::new(5.0).unwrap(),
                 },
             },
@@ -2900,7 +2900,6 @@ mod tests {
     fn repair_ir_revolution_winding_syncs_cap_rebuilds_plane_pcurve_and_charges_dropped() {
         use cadmpeg_ir::annotations::{AnnotationBuilder, AnnotationKey, FieldName};
         use cadmpeg_ir::document::CadIr;
-        use cadmpeg_ir::features::geometry::FinitePoint3;
         use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
         use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
         use cadmpeg_ir::geometry::{Curve, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface};
@@ -2913,6 +2912,7 @@ mod tests {
             Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary, LoopRing,
             PcurveUse, Point, Sense, Vertex,
         };
+        use cadmpeg_ir::units::FinitePoint3;
         use cadmpeg_ir::units::FiniteVector;
         use cadmpeg_ir::Exactness;
 
