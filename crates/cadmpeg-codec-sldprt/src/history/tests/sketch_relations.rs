@@ -18,6 +18,8 @@ use crate::test_support::native::sldprt_native;
 use crate::test_support::parasolid::triangle_body;
 use crate::SldprtCodec;
 
+const EPS_VALUE: f64 = 1.0e-12;
+
 fn parameter<'a>(
     ir: &'a cadmpeg_ir::CadIr,
     name: &str,
@@ -38,7 +40,7 @@ fn assert_parameter_value(ir: &cadmpeg_ir::CadIr, name: &str, expected: f64) {
     use cadmpeg_ir::design::parameter::ParameterValue;
     let parameter = parameter(ir, name);
     assert!(
-        matches!(parameter.value, Some(ParameterValue::Number(value)) if (value.get() - expected).abs() < 1e-12),
+        matches!(parameter.value, Some(ParameterValue::Number(value)) if (value.get() - expected).abs() < EPS_VALUE),
         "{parameter:?}"
     );
     assert!(parameter.native_ref.is_some());
