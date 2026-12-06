@@ -2886,24 +2886,31 @@ A validation point belongs to the property; it is also model geometry only
 when another geometric record references it.
 
 A material property is a `PROPERTY_DEFINITION` named `material property`
-whose definition is a `PRODUCT_DEFINITION`. Its description names the
-quantity: `material name` or `density of part`. A
+whose definition is a `PRODUCT_DEFINITION` or a `PRODUCT_DEFINITION_SHAPE`.
+Its description names the quantity: `material name` or `density of part`. A
 `PROPERTY_DEFINITION_REPRESENTATION` links it to a representation with one
 item. For `material name` the item is a `DESCRIPTIVE_REPRESENTATION_ITEM`
 whose description is the name of the part's material. For `density of part`
 the item is a `MEASURE_REPRESENTATION_ITEM` whose value is the density of the
-part in its unit. Names and descriptions are case-insensitive. The decoder
-reads a density whose unit is a `DERIVED_UNIT` of two elements: an `SI_UNIT`
-gram, with any prefix, at exponent `1`, and a length unit, an `SI_UNIT` metre
-with any prefix or a `CONVERSION_BASED_UNIT` of one, at exponent `-3`. The
-product definition is the one that the product definition's single
-`PRODUCT_DEFINITION_SHAPE` maps to. The material name becomes a physical
-material, and the part's mass properties on that product definition carry
-the density and refer to the material. Each product definition has at most
-one property of each quantity. A property of another form, of a product
-definition without a single shape, or one of two properties of the same
-quantity on one product definition stays unread and is reported by
-`material.property-unread`.
+part in its unit. Names and descriptions are case-insensitive.
+
+The decoder reads a material property of a product definition whose shape the
+product structure reads, or of such a shape. It reads a density whose unit is
+a `DERIVED_UNIT` of two elements: a mass unit at exponent `1` and a length
+unit at exponent `-3`. The mass unit is an `SI_UNIT` gram with any prefix, or
+a `CONVERSION_BASED_UNIT` of one; the length unit is an `SI_UNIT` metre with
+any prefix, or a `CONVERSION_BASED_UNIT` of one. The material name becomes a
+physical material, and the mass properties of the product definition carry
+the density and refer to the material. Properties of one quantity on one
+product definition that state the same value read once. The decoder reports
+each property that it does not read with `material.property-unread` and its
+reason: a description that names neither quantity, a definition that is not a
+read product definition or shape, no single linked representation, a
+representation without a single item, an item of another type, an empty
+material name, a density without a number and unit, a density unit of another
+form, or a density that is not positive. Properties of one quantity on one
+product definition that state different values are not read, and one
+`material.property-unread` names them.
 
 ISO 10303-47 §6.2 defines the first compartment of a tolerance frame with one
 specific characteristic entity: `ANGULARITY_TOLERANCE`,
