@@ -912,10 +912,19 @@ fn studio_in(
                     mapping_loss_code(feature, region_budget_exhausted, suppressed.is_ok(), &cause);
                 loss(report, name, &reason, model.source_step.is_some(), code);
                 if design::Source::independently_projected(feature) && suppressed.is_ok() {
-                    legacy = report
-                        .notes
-                        .pop()
-                        .map(|note| design::Legacy { note, cause });
+                    let note = report.notes.pop();
+                    if !matches!(
+                        feature.get("featureType").and_then(Value::as_str),
+                        Some(
+                            "offsetSurface"
+                                | "extendSurface"
+                                | "fill"
+                                | "boundarySurface"
+                                | "ruledSurface"
+                        )
+                    ) {
+                        legacy = note.map(|note| design::Legacy { note, cause });
+                    }
                 }
             }
         }
