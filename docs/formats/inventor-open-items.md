@@ -512,7 +512,7 @@ Tagging slot 0 requires its input and result body revisions, its topology-naming
 
 ## 8. Solid Bend Part
 
-### DR-XXXX. Solid Bend Part controls and oriented regions
+### DR-1243. Solid Bend Part controls and oriented regions
 
 **Question.** What do Boolean slots 4, 6 and 7 control, and how do the line selection and side define the bend plane and fixed region?
 
