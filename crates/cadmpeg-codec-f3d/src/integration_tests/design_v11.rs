@@ -93,6 +93,39 @@ fn position_design_on(base: Vec<u8>) -> Vec<u8> {
 }
 
 #[test]
+fn geometry_depth_keeps_the_model_without_projecting_the_design_timeline() {
+    use cadmpeg_core::decode::DecodeDepth;
+    use cadmpeg_ir::DecodeOptions;
+
+    let mut zip = zip::ZipWriter::new_append(Cursor::new(position_design())).unwrap();
+    zip.start_file(
+        "FusionAssetName[Active]/Breps.BlobParts/Body1.smbh",
+        crate::zip_write::file_options(zip::CompressionMethod::Stored),
+    )
+    .unwrap();
+    zip.write_all(&crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh())
+        .unwrap();
+    let bytes = zip.finish().unwrap().into_inner();
+    let full = super::decode(bytes.clone());
+    let geometry = crate::test_support::archive_session::decode(
+        &mut Cursor::new(bytes),
+        &DecodeOptions {
+            depth: DecodeDepth::Geometry,
+            ..DecodeOptions::default()
+        },
+    )
+    .expect("geometry decode with a saved design timeline");
+
+    assert_eq!(geometry.report().depth(), DecodeDepth::Geometry);
+    assert_eq!(geometry.ir().scope().depth(), DecodeDepth::Geometry);
+    assert!(geometry.ir().design.containers.is_empty());
+    assert_eq!(full.ir().design.containers.len(), 1);
+    assert!(!geometry.ir().geometry.bodies.is_empty());
+    assert_eq!(geometry.ir().geometry, full.ir().geometry);
+    assert_eq!(geometry.ir().model.occurrences, full.ir().model.occurrences);
+}
+
+#[test]
 fn a_timeline_is_one_ordered_container_of_the_root_scope() {
     let decoded = super::decode(position_design());
     let ir = decoded.ir();
@@ -189,7 +222,7 @@ fn a_geometry_scope_decode_states_no_design_scope() {
     assert!(ir.design.configurations.is_empty());
 }
 
-fn reciprocal_hole_design(first: u8, second: u8) -> (Vec<u8>, u64) {
+fn reciprocal_hole_design(first: u8, second: u8, history: Option<(u32, u32)>) -> (Vec<u8>, u64) {
     use crate::test_support::manifest_fixture::write_synthetic_manifests;
     use crate::test_support::streams_fixture::design_metastream_with_records;
     use crate::test_support::{indexed_header, lp_utf16, write_marked_reference};
@@ -200,14 +233,22 @@ fn reciprocal_hole_design(first: u8, second: u8) -> (Vec<u8>, u64) {
     bulk.extend_from_slice(&2u32.to_le_bytes());
     push_reference_u64(&mut bulk, 55);
     push_reference_u64(&mut bulk, 56);
-    bulk.extend_from_slice(&u32::MAX.to_le_bytes());
+    bulk.extend_from_slice(
+        &history
+            .map_or(u32::MAX, |(current, _)| current)
+            .to_le_bytes(),
+    );
     lp_utf16(&mut bulk, "Hole");
     let tail_at = cadmpeg_core::decode::u64_from_index(bulk.len());
     let mut tail = [0u8; 98];
     tail[..4].copy_from_slice(&1u32.to_le_bytes());
     tail[12..16].copy_from_slice(&1u32.to_le_bytes());
     tail[28] = first;
-    tail[42..46].copy_from_slice(&u32::MAX.to_le_bytes());
+    tail[42..46].copy_from_slice(
+        &history
+            .map_or(u32::MAX, |(_, previous)| previous)
+            .to_le_bytes(),
+    );
     tail[73] = second;
     for (offset, record) in [(16, 12), (30, 99), (62, 98), (75, 97), (86, 12)] {
         write_marked_reference(&mut tail, offset, record);
@@ -252,49 +293,65 @@ fn reciprocal_hole_design(first: u8, second: u8) -> (Vec<u8>, u64) {
     (zip.finish().unwrap().into_inner(), tail_at)
 }
 
+/// The suppression flags of a reciprocal Hole tail decide its suppression and
+/// a conflict loss names two different flags, whether the current and
+/// preceding history-state identities are null, present, or one of each.
 #[test]
 fn reciprocal_hole_suppression_reaches_the_projected_feature() {
     use cadmpeg_ir::design::dimension::Dimension;
 
     use crate::loss::F3dLossCode;
 
-    for (first, second, suppressed) in [(0, 0, false), (1, 1, true), (1, 0, true), (0, 1, true)] {
-        let (archive, tail_at) = reciprocal_hole_design(first, second);
-        let decoded = super::decode(archive);
-        let [hole] = decoded.ir().design.features.as_slice() else {
-            panic!("one Hole feature");
-        };
-        assert_eq!(
-            hole.suppressed,
-            Some(Dimension::Literal(suppressed)),
-            "flags {first}, {second}"
-        );
-
-        let losses = &decoded.report().losses;
-        assert!(losses
-            .iter()
-            .any(|loss| loss.code == F3dLossCode::HistoryRollbackUnread.kind()));
-        let conflicts = losses
-            .iter()
-            .filter(|loss| loss.code == F3dLossCode::FeatureHoleSuppressionConflict.kind())
-            .collect::<Vec<_>>();
-        if first == second {
-            assert!(conflicts.is_empty());
-        } else {
-            let [loss] = conflicts.as_slice() else {
-                panic!("one suppression conflict");
+    for history in [None, Some((9, 8)), Some((9, u32::MAX)), Some((u32::MAX, 8))] {
+        for (first, second, suppressed) in [(0, 0, false), (1, 1, true), (1, 0, true), (0, 1, true)]
+        {
+            let case = format!("flags {first}, {second}, history {history:?}");
+            let (archive, tail_at) = reciprocal_hole_design(first, second, history);
+            let decoded = super::decode(archive);
+            let [hole] = decoded.ir().design.features.as_slice() else {
+                panic!("one Hole feature: {case}");
             };
-            assert!(loss.message.contains(
-                hole.native_ref
-                    .as_ref()
-                    .map(cadmpeg_ir::ids::Identity::as_str)
-                    .unwrap()
-            ));
-            assert!(loss.message.contains(&format!(
-                "{first} at byte {} and {second} at byte {}",
-                tail_at + 28,
-                tail_at + 73,
-            )));
+            assert_eq!(
+                hole.suppressed,
+                Some(Dimension::Literal(suppressed)),
+                "{case}"
+            );
+
+            let losses = &decoded.report().losses;
+            assert!(
+                losses
+                    .iter()
+                    .any(|loss| loss.code == F3dLossCode::HistoryRollbackUnread.kind()),
+                "{case}"
+            );
+            let conflicts = losses
+                .iter()
+                .filter(|loss| loss.code == F3dLossCode::FeatureHoleSuppressionConflict.kind())
+                .collect::<Vec<_>>();
+            if first == second {
+                assert!(conflicts.is_empty(), "{case}");
+            } else {
+                let [loss] = conflicts.as_slice() else {
+                    panic!("one suppression conflict: {case}");
+                };
+                assert!(
+                    loss.message.contains(
+                        hole.native_ref
+                            .as_ref()
+                            .map(cadmpeg_ir::ids::Identity::as_str)
+                            .unwrap()
+                    ),
+                    "{case}"
+                );
+                assert!(
+                    loss.message.contains(&format!(
+                        "{first} at byte {} and {second} at byte {}",
+                        tail_at + 28,
+                        tail_at + 73,
+                    )),
+                    "{case}"
+                );
+            }
         }
     }
 }

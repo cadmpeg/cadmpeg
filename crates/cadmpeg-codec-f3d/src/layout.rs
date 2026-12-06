@@ -353,7 +353,7 @@ pub(crate) mod design_decal_image_name_prefix {
 /// Spec §3.1. Record length 45 B.
 ///
 /// ```text
-/// Offsets are relative to the class-287 parameter header through the compact expression length. The variable expression is followed by the exact five-byte trailer 00 00 00 00 00 or 00 00 00 01 00.
+/// Offsets are relative to the parameter header through the compact expression length. The variable expression is followed by the exact five-byte trailer 00 00 00 00 00 or 00 00 00 01 00.
 /// ```
 pub(crate) mod design_parameter_legacy_287_prefix {
     /// Offset of `zero_run_15` (`bytes[15]`). Spec §3.1.
@@ -590,8 +590,12 @@ pub(crate) mod design_parameter_compact_owned_expression_trailer {
     pub(crate) const OPAQUE_FLAG: usize = 0;
     /// Offset of `driven` (`u8`). Spec §3.1.
     pub(crate) const DRIVEN: usize = 1;
-    /// Offset of `zero_run_3` (`bytes[3]`). Spec §3.1.
-    pub(crate) const ZERO_RUN_3: usize = 2;
+    /// Offset of `third_flag` (`u8`). Spec §3.1.
+    pub(crate) const THIRD_FLAG: usize = 2;
+    /// Offset of `fourth_flag` (`u8`). Spec §3.1.
+    pub(crate) const FOURTH_FLAG: usize = 3;
+    /// Offset of `zero` (`u8`). Spec §3.1.
+    pub(crate) const ZERO: usize = 4;
 }
 
 /// Byte offsets for the `design_parameter_owner_prefix` record.
@@ -894,8 +898,8 @@ pub(crate) mod chamfer_set_equal {
 pub(crate) mod chamfer_set_two_distances {
     /// Record length in bytes. Spec §3.1.
     pub(crate) const LEN: usize = 93;
-    /// Offset of `flag` (`u8`). Spec §3.1.
-    pub(crate) const FLAG: usize = 21;
+    /// Offset of `tangent_chain` (`u8`). Spec §3.1.
+    pub(crate) const TANGENT_CHAIN: usize = 21;
     /// Offset of `distance_reversed` (`u8`). Spec §3.1.
     pub(crate) const DISTANCE_REVERSED: usize = 22;
     /// Offset of `first_distance_owner_reference` (`bytes[11]`). Spec §3.1.
@@ -924,8 +928,8 @@ pub(crate) mod chamfer_set_two_distances {
 pub(crate) mod chamfer_set_distance_angle {
     /// Record length in bytes. Spec §3.1.
     pub(crate) const LEN: usize = 93;
-    /// Offset of `flag` (`u8`). Spec §3.1.
-    pub(crate) const FLAG: usize = 21;
+    /// Offset of `tangent_chain` (`u8`). Spec §3.1.
+    pub(crate) const TANGENT_CHAIN: usize = 21;
     /// Offset of `distance_reversed` (`u8`). Spec §3.1.
     pub(crate) const DISTANCE_REVERSED: usize = 22;
     /// Offset of `angle_owner_reference` (`bytes[11]`). Spec §3.1.
@@ -9270,28 +9274,30 @@ pub(crate) mod ordinary_rigid_group_tail_88 {
     pub(crate) const ZERO_TAIL: usize = 86;
 }
 
-/// Byte offsets for the `ordinary_rigid_group_tail_77` record.
+/// Byte offsets for the `ordinary_rigid_group_null_tail_77` record.
 ///
 /// Spec §Assembly operands. Record length 77 B.
 ///
 /// ```text
-/// Offsets are relative to the kind end; the optional reference and field tag select the 77-byte closure independently.
+/// Offsets are relative to the kind end; the optional reference slot stores a null reference and the field has two bytes.
 /// ```
-pub(crate) mod ordinary_rigid_group_tail_77 {
+pub(crate) mod ordinary_rigid_group_null_tail_77 {
     /// Record length in bytes. Spec §Assembly operands.
+    #[cfg(test)]
     pub(crate) const LEN: usize = 77;
-}
-
-/// Byte offsets for the `ordinary_rigid_group_tail_87` record.
-///
-/// Spec §Assembly operands. Record length 87 B.
-///
-/// ```text
-/// Offsets are relative to the kind end; the optional reference and field tag select the 87-byte closure independently.
-/// ```
-pub(crate) mod ordinary_rigid_group_tail_87 {
-    /// Record length in bytes. Spec §Assembly operands.
-    pub(crate) const LEN: usize = 87;
+    /// Offset of `null_reference` (`u8`). Spec §Assembly operands.
+    pub(crate) const NULL_REFERENCE: usize = 30;
+    /// Offset of `previous_history_state_id` (`u32`, little-endian). Spec §Assembly operands.
+    pub(crate) const PREVIOUS_HISTORY_STATE_ID: usize = 31;
+    /// Offset of `reference_prefix` (`u8`). Spec §Assembly operands.
+    #[cfg(test)]
+    pub(crate) const REFERENCE_PREFIX: usize = 62;
+    /// Offset of `third_reference` (`bytes[11]`). Spec §Assembly operands.
+    #[cfg(test)]
+    pub(crate) const THIRD_REFERENCE: usize = 64;
+    /// Offset of `zero_tail` (`bytes[2]`). Spec §Assembly operands.
+    #[cfg(test)]
+    pub(crate) const ZERO_TAIL: usize = 75;
 }
 
 /// Byte offsets for the `assembly_alternate_rigid_group_prefix` record.
@@ -13592,6 +13598,32 @@ pub(crate) mod base_feature_asset_settings {
     ];
 }
 
+/// Byte offsets for the `asset_settings_v18` record.
+///
+/// Spec §Records of a Base Feature design. Record length 515 B.
+///
+/// ```text
+/// Record 0 in the 515-byte form: the long run lies between the named-view slot and the lighting slot.
+/// ```
+pub(crate) mod asset_settings_v18 {
+    /// Record length in bytes. Spec §Records of a Base Feature design.
+    #[cfg(test)]
+    pub(crate) const LEN: usize = 515;
+    /// Offset of `zero_e` (`u8`). Spec §Records of a Base Feature design.
+    pub(crate) const ZERO_E: usize = 361;
+    /// Offset of `settings_reference` (`bytes[11]`). Spec §Records of a Base Feature design.
+    pub(crate) const SETTINGS_REFERENCE: usize = 362;
+    /// Offset of `zero_f` (`u32`, little-endian). Spec §Records of a Base Feature design.
+    pub(crate) const ZERO_F: usize = 373;
+    /// Offset of `settings_reference_b` (`bytes[11]`). Spec §Records of a Base Feature design.
+    pub(crate) const SETTINGS_REFERENCE_B: usize = 377;
+    /// Offset of `lighting` (`bytes[11]`). Spec §Records of a Base Feature design.
+    pub(crate) const LIGHTING: usize = 388;
+    /// Offset of `front_b` (`f64[3]`, little-endian). Spec §Records of a Base Feature design.
+    #[cfg(test)]
+    pub(crate) const FRONT_B: usize = 455;
+}
+
 /// Byte offsets for the `base_feature_browser_entry` record.
 ///
 /// Spec §Records of a Base Feature design. Record length 115 B.
@@ -13875,4 +13907,32 @@ pub(crate) mod local_component_occurrence_attributed_source_matrix {
     pub(crate) const SOURCE_FLAG_VALUE: u8 = 0;
     /// Offset of `source_matrix` (`bytes[128]`). Spec §3.1.
     pub(crate) const SOURCE_MATRIX: usize = 1;
+}
+
+/// Byte offsets for the `coil_matrix_boolean_section` record.
+///
+/// Spec §3.1. Record length 239 B.
+///
+/// ```text
+/// Offsets are relative to the primary indexed scope header.
+/// ```
+pub(crate) mod coil_matrix_boolean_section {
+    /// Offset of `section_placement` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const SECTION_PLACEMENT: usize = 220;
+    /// Offset of `section_shape` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const SECTION_SHAPE: usize = 235;
+}
+
+/// Byte offsets for the `coil_matrix_new_body_section` record.
+///
+/// Spec §3.1. Record length 235 B.
+///
+/// ```text
+/// Offsets are relative to the primary indexed scope header.
+/// ```
+pub(crate) mod coil_matrix_new_body_section {
+    /// Offset of `section_placement` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const SECTION_PLACEMENT: usize = 216;
+    /// Offset of `section_shape` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const SECTION_SHAPE: usize = 231;
 }
