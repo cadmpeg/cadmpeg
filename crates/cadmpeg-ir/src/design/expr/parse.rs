@@ -336,7 +336,8 @@ impl<R: Clone> Parser<'_, R> {
         loop {
             let symbol = match self.next() {
                 Some(Tok::Word(word)) => UnitSymbol::ALL
-                    .into_iter()
+                    .iter()
+                    .copied()
                     .find(|symbol| symbol.name() == word)
                     .ok_or_else(|| ExprError::Malformed(format!("not a unit symbol: {word}")))?,
                 other => return malformed(format!("expected a unit symbol, got {other:?}")),
@@ -422,7 +423,8 @@ impl<R: Clone> Parser<'_, R> {
                 }
                 name => {
                     let function = Function::ALL
-                        .into_iter()
+                        .iter()
+                        .copied()
                         .find(|function| function.name() == name)
                         .ok_or_else(|| {
                             ExprError::Malformed(format!("word {name:?} is no keyword or function"))

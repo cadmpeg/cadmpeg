@@ -527,7 +527,7 @@ pub enum Function {
 
 impl Function {
     /// Every function, in declared order.
-    pub const ALL: [Self; 20] = [
+    pub const ALL: &'static [Self] = &[
         Self::Sin,
         Self::Cos,
         Self::Tan,
