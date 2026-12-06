@@ -23,6 +23,7 @@ pub(crate) enum IronCadLossCode {
     FeatureShapeRetained,
     FaceBoundaryUnstated,
     SurfaceUntyped,
+    HelixAxisAssumed,
     PlacementBoundByOrder,
     PlacementBoundByIdentity,
     PlacementUnbound,
@@ -81,6 +82,10 @@ impl IronCadLossCode {
                 LossTaxonomy::TopologyNotTransferred,
             ),
             Self::SurfaceUntyped => ("surface.untyped", LossTaxonomy::GeometryNotTransferred),
+            Self::HelixAxisAssumed => (
+                "geometry.helix-axis-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::PlacementBoundByOrder => {
                 ("placement.bound-by-order", LossTaxonomy::DecodeDiagnostic)
             }

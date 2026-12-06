@@ -206,6 +206,41 @@ fn a_face_on_an_unrecognized_surface_record_is_charged() {
 }
 
 #[test]
+fn assumed_helix_axes_are_charged() {
+    let body = face_body("mystery");
+    let payload = part(&body, &body);
+    for (assumed, reported) in [(0, 0), (3, 1)] {
+        let (mut bodies, losses) = classified(&payload);
+        bodies.brep.as_mut().unwrap().stats.helix_axes_assumed = assumed;
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, _) = DecodeContext::from_root_bytes(&payload, &arena, &policy).unwrap();
+        let decoded = transfer(
+            &ctx,
+            CadIr::empty(),
+            bodies,
+            super::Scene::default(),
+            losses,
+            Sha256Digest::digest(&payload),
+        )
+        .unwrap();
+        assert_eq!(
+            count(&decoded.body.losses, IronCadLossCode::HelixAxisAssumed),
+            reported
+        );
+        assert_eq!(
+            decoded
+                .body
+                .losses
+                .iter()
+                .filter(|loss| loss.message.starts_with("3 helix curve record(s) "))
+                .count(),
+            reported
+        );
+    }
+}
+
+#[test]
 fn part_records_that_do_not_match_the_part_results_are_unbound() {
     let payload = plane_face_body();
     let arena = DecodeArena::new();
