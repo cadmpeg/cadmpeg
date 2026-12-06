@@ -1878,6 +1878,14 @@ mod tests {
 
     use super::Side;
 
+    const EPS_PARAMETER_E9: f64 = 1.0e-9;
+    const EPS_PARAMETER_E6: f64 = 1.0e-6;
+    const EPS_SAME_POINT_E12: f64 = 1.0e-12;
+    const EPS_SAME_POINT_E9: f64 = 1.0e-9;
+    const EPS_ORTHO: f64 = 1.0e-9;
+    const EPS_COORD_E12: f64 = 1.0e-12;
+    const EPS_COORD_E9: f64 = 1.0e-9;
+
     fn plane(origin: Point3, normal: Vector3, reference: Vector3) -> SurfaceGeometry {
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
             PlaneSurface::try_new(origin, normal, reference).unwrap(),
@@ -1923,7 +1931,7 @@ mod tests {
     #[test]
     fn a_spine_inversion_crosses_the_seam_of_a_closed_spine() {
         let parameter = parameter_past_the_seam(Point3::new(0.0, 0.0, 0.0));
-        assert!((parameter - 2.0).abs() < 1.0e-6, "{parameter}");
+        assert!((parameter - 2.0).abs() < EPS_PARAMETER_E6, "{parameter}");
     }
 
     #[test]
@@ -2066,10 +2074,10 @@ mod tests {
             (Point3::new(1.0, 2.0, 1.0), Point3::new(0.0, 2.0, 0.0)),
         ] {
             let (got, normal) = geometry.side_normal(&wedge, point).unwrap();
-            assert!(got.distance(foot) < 1.0e-9, "{got:?} {foot:?}");
+            assert!(got.distance(foot) < EPS_SAME_POINT_E9, "{got:?} {foot:?}");
             let toward = point.vector_from(foot);
             let alignment = normal.cross(toward).norm();
-            assert!(alignment < 1.0e-9 * toward.norm(), "{normal:?}");
+            assert!(alignment < EPS_ORTHO * toward.norm(), "{normal:?}");
         }
     }
 
@@ -2110,7 +2118,10 @@ mod tests {
                 .unwrap()
                 .unwrap()
                 .get();
-            assert!(chart.point(s).unwrap().distance(stored) < 1.0e-12, "{s}");
+            assert!(
+                chart.point(s).unwrap().distance(stored) < EPS_SAME_POINT_E12,
+                "{s}"
+            );
         }
         for s in [-0.5, 3.5] {
             assert!(chart.point(s).is_none());
@@ -2155,7 +2166,7 @@ mod tests {
             let [first, second] = [&geometry.sides[0][0], &geometry.sides[1][0]];
             let center = geometry.solve_center(2.0, [first, second]).unwrap();
             assert!(
-                center.distance(Point3::new(0.3, 2.0, 1.0)) < 1.0e-9,
+                center.distance(Point3::new(0.3, 2.0, 1.0)) < EPS_SAME_POINT_E9,
                 "{center:?}"
             );
         }
@@ -2212,7 +2223,7 @@ mod tests {
             end.y + toward.y / length,
             end.z + toward.z / length,
         );
-        assert!(foot.distance(expected) < 1.0e-9, "{foot:?}");
+        assert!(foot.distance(expected) < EPS_SAME_POINT_E9, "{foot:?}");
     }
 
     #[test]
@@ -2259,8 +2270,8 @@ mod tests {
         // spans, so the fit tolerance stays at its floor.
         assert_eq!(fitted.fit_tolerance, super::BLEND_FIT_TOLERANCE_MM);
         let u = fitted.surface.u_knots().as_slice();
-        assert!(u[0].abs() < 1.0e-9, "{u:?}");
-        assert!((u[u.len() - 1] - 2.2).abs() < 1.0e-6, "{u:?}");
+        assert!(u[0].abs() < EPS_PARAMETER_E9, "{u:?}");
+        assert!((u[u.len() - 1] - 2.2).abs() < EPS_PARAMETER_E6, "{u:?}");
     }
 
     #[test]
@@ -2490,8 +2501,8 @@ mod tests {
         let spine = super::ExactSpine {
             runs: vec![vec![node(0.0), node(1.0)], vec![node(2.0), node(3.0)]],
         };
-        assert!((spine.point(0.5).unwrap().x - 0.5).abs() < 1.0e-12);
-        assert!((spine.point(2.5).unwrap().x - 2.5).abs() < 1.0e-12);
+        assert!((spine.point(0.5).unwrap().x - 0.5).abs() < EPS_COORD_E12);
+        assert!((spine.point(2.5).unwrap().x - 2.5).abs() < EPS_COORD_E12);
         assert!(spine.point(1.5).is_none());
         assert!(spine.point(3.5).is_none());
     }
@@ -2532,12 +2543,18 @@ mod tests {
             (1, Point3::new(0.2, 1.0, 1.3), Point3::new(0.0, 1.0, 1.0)),
         ] {
             let (point, tangent) = geometry.track_point(side, near).unwrap();
-            assert!(point.distance(contact) < 1.0e-9, "{side}: {point:?}");
             assert!(
-                tangent.cross(Vector3::new(0.0, 1.0, 0.0)).norm() < 1.0e-9,
+                point.distance(contact) < EPS_SAME_POINT_E9,
+                "{side}: {point:?}"
+            );
+            assert!(
+                tangent.cross(Vector3::new(0.0, 1.0, 0.0)).norm() < EPS_ORTHO,
                 "{side}: {tangent:?}"
             );
-            assert!((tangent.y - 1.0).abs() < 1.0e-9, "{side}: {tangent:?}");
+            assert!(
+                (tangent.y - 1.0).abs() < EPS_COORD_E9,
+                "{side}: {tangent:?}"
+            );
         }
     }
 

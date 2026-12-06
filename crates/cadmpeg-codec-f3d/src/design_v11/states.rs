@@ -37,7 +37,14 @@
 //! states do not meet takes the gap: its state is the state before the
 //! later item, and the state before it is the state of the earlier one. An
 //! item whose state id several histories store lies in the one of them that
-//! the walk stands at that state in. A loss names each state so placed.
+//! the walk stands at that state in. Two items that change a history and
+//! whose parameter scopes bind one of its states lie the same way in that
+//! history or in another one that stores the state id and that no other
+//! item binds at it; where several of them are compatible, the item keeps
+//! the history its parameter scope binds if that history is one of them, and
+//! a history that the walk stands at that state in takes precedence over one
+//! across a forward gap. A loss names each state so placed. An item whose
+//! preceding state id is its state id changes no state of its history.
 //! Another item whose state the walk does not place has no evaluation, and
 //! a loss names it and the assumption that it commits no state. The walk
 //! stops where the stored states of the items of one history do not meet,
@@ -214,13 +221,15 @@ enum Kind {
     Tailless,
     /// The state id is not placed in one history, for this reason.
     Unresolved(String),
-    /// The histories `stored` store the state id `state`, and the parameter
-    /// scope binds none of them. `previous` is the preceding state id of the
-    /// scope tail.
+    /// The histories `stored` store the state id `state` and can hold the
+    /// item, and the parameter scope binds none of them, or binds the history
+    /// `contested` whose state `state` the parameter scope of another item
+    /// also binds. `previous` is the preceding state id of the scope tail.
     Ambiguous {
         state: i64,
         stored: Vec<usize>,
         previous: Option<i64>,
+        contested: Option<usize>,
     },
 }
 
@@ -392,10 +401,12 @@ fn last_items<'e, H>(
 }
 
 /// The stored state of `states` before the state `state` of an item whose
-/// scope tail stores the preceding state id `previous`.
+/// scope tail stores the preceding state id `previous`. An item whose
+/// preceding state id is its state id changes no state of the history: the
+/// state before it is its state.
 fn before(states: &BTreeMap<i64, String>, state: i64, previous: Option<i64>) -> Option<i64> {
     previous
-        .filter(|previous| *previous < state && states.contains_key(previous))
+        .filter(|previous| *previous <= state && states.contains_key(previous))
         .or_else(|| states.range(..state).next_back().map(|(found, _)| *found))
 }
 
@@ -418,6 +429,71 @@ fn meets(earlier: &[Entry<'_>], history: usize, previous: Option<i64>) -> bool {
     }
 }
 
+/// Releases the binding of each item of `entries` whose parameter scope binds
+/// a state of one of `histories` that the parameter scope of another item
+/// binds, where both items change that history and several histories store
+/// that state. Each such item then lies in
+/// one of the histories that store its state id and that no other item binds
+/// at that state, or in the history its parameter scope binds.
+fn contest(entries: &mut [Entry<'_>], histories: &[History<'_>]) {
+    let mut binders = BTreeMap::<(usize, i64), Vec<usize>>::new();
+    for (index, entry) in entries.iter().enumerate() {
+        if let Kind::Bound {
+            history,
+            state,
+            previous,
+        } = entry.kind
+        {
+            if !entry.stateless && previous != Some(state) {
+                binders.entry((history, state)).or_default().push(index);
+            }
+        }
+    }
+    for ((history, state), items) in &binders {
+        if items.len() < 2 || storing(histories, *state) < 2 {
+            continue;
+        }
+        let stored = histories
+            .iter()
+            .enumerate()
+            .filter(|(index, found)| {
+                found.states.contains_key(state)
+                    && (index == history || !binders.contains_key(&(*index, *state)))
+            })
+            .map(|(index, _)| index)
+            .collect::<Vec<_>>();
+        for &item in items {
+            let Kind::Bound { previous, .. } = entries[item].kind else {
+                continue;
+            };
+            entries[item].kind = Kind::Ambiguous {
+                state: *state,
+                stored: stored.clone(),
+                previous,
+                contested: Some(*history),
+            };
+        }
+    }
+}
+
+/// The number of `histories` that store the state `state`.
+fn storing(histories: &[History<'_>], state: i64) -> usize {
+    histories
+        .iter()
+        .filter(|history| history.states.contains_key(&state))
+        .count()
+}
+
+/// Why an item whose parameter scope binds the state `state` of the history
+/// `contested` of `histories`, which another item also binds, lies in none of
+/// them by that binding.
+fn contested_binding(histories: &[History<'_>], contested: usize, state: i64) -> String {
+    format!(
+        "its parameter scope binds state {state} of {}, which the parameter scope of another item also binds",
+        histories[contested].blob.stream
+    )
+}
+
 /// Binds to one of `histories`, whose heads are `heads`, the state of each
 /// item of `entries` that its scope tail does not place, walking latest
 /// first from each head. An item with no scope tail that is the one such
@@ -425,7 +501,8 @@ fn meets(earlier: &[Entry<'_>], history: usize, previous: Option<i64>) -> bool {
 /// between the last item of a history and a head above its state, takes
 /// that gap. An item whose state id several histories store takes a unique
 /// compatible history. A later cursor at the item's state takes precedence
-/// over a forward gap. The walk
+/// over a forward gap, also for an item whose contested binding keeps its
+/// history. The walk
 /// goes on past a gap that no single such item takes, and ends where the
 /// state before a later item of a history is below the state of an earlier
 /// one, or is none. Returns each item so bound, by index, with why.
@@ -452,6 +529,7 @@ fn resolve(
                 state,
                 stored,
                 previous,
+                contested,
             } if !entry.stateless => {
                 let mut exact = Vec::new();
                 let mut forward = Vec::new();
@@ -471,24 +549,42 @@ fn resolve(
                 }
                 match (exact.as_slice(), forward.as_slice()) {
                     ([(history, upper, previous)], _) | ([], [(history, upper, previous)]) => {
-                        Some((*history, *state, *upper, *previous, stored.len()))
+                        Some((*history, *state, *upper, *previous, false))
                     }
-                    _ => None,
+                    _ => contested.and_then(|contested| {
+                        let candidates = if exact.is_empty() { &forward } else { &exact };
+                        candidates
+                            .iter()
+                            .find(|(history, ..)| *history == contested)
+                            .map(|(history, upper, previous)| {
+                                (*history, *state, *upper, *previous, true)
+                            })
+                    }),
                 }
             }
             _ => None,
         };
-        if let Some((history, state, upper, previous, count)) = shared {
+        if let Some((history, state, upper, previous, kept)) = shared {
             let stream = histories[history].blob.stream;
-            let evidence = if upper == state {
+            let count = storing(histories, state);
+            let evidence = if kept {
+                format!("several of them are compatible, and no later item lies at that state of {stream}, so it keeps its binding")
+            } else if upper == state {
                 format!("the items after it leave {stream} at that state")
             } else {
                 format!("{stream} is the only compatible history and the walk reaches state {upper} across a forward gap")
             };
+            let binding = match &entries[index].kind {
+                Kind::Ambiguous {
+                    contested: Some(contested),
+                    ..
+                } => contested_binding(histories, *contested, state),
+                _ => "its parameter scope binds none of them".to_owned(),
+            };
             out.push((
                 index,
                 format!(
-                    "{count} ASM histories store its state id {state}, its parameter scope binds none of them, and {evidence}"
+                    "{count} ASM histories store its state id {state}, {binding}, and {evidence}"
                 ),
             ));
             entries[index].kind = Kind::Bound {
@@ -841,7 +937,11 @@ fn unstated(definition: &ProductDefinitionId, entries: &[Entry<'_>]) -> Option<L
 /// state the walk does not place. The walk takes such an item to commit no
 /// state, and the check between the items of each history gives up the
 /// states between two of them whose stored states do not meet.
-fn unresolved(definition: &ProductDefinitionId, entries: &[Entry<'_>]) -> Vec<LossNote> {
+fn unresolved(
+    definition: &ProductDefinitionId,
+    entries: &[Entry<'_>],
+    histories: &[History<'_>],
+) -> Vec<LossNote> {
     entries
         .iter()
         .filter(|entry| !entry.stateless && !entry.current)
@@ -849,9 +949,15 @@ fn unresolved(definition: &ProductDefinitionId, entries: &[Entry<'_>]) -> Vec<Lo
             let reason = match &entry.kind {
                 Kind::Unresolved(reason) => reason.clone(),
                 Kind::Tailless => "its scope tail is not read".to_owned(),
-                Kind::Ambiguous { state, stored, .. } => format!(
-                    "{} ASM histories store state {state}, its parameter scope binds none of them, and the timeline does not establish a unique history with a consistent state sequence",
-                    stored.len()
+                Kind::Ambiguous {
+                    state, contested, ..
+                } => format!(
+                    "{} ASM histories store state {state}, {}, and the timeline does not establish a unique history with a consistent state sequence",
+                    storing(histories, *state),
+                    contested.map_or_else(
+                        || "its parameter scope binds none of them".to_owned(),
+                        |contested| contested_binding(histories, contested, *state)
+                    )
                 ),
                 Kind::Bound { .. } | Kind::NoState => return None,
             };
@@ -966,8 +1072,8 @@ fn unstated_starts(
     for entry in entries {
         let Kind::Bound {
             history: index,
+            state: after,
             previous,
-            ..
         } = entry.kind
         else {
             continue;
@@ -977,10 +1083,11 @@ fn unstated_starts(
         }
         let history = &histories[index];
         let held = previous.filter(|state| {
-            history
-                .states
-                .get(state)
-                .is_some_and(|id| body_states.contains(id))
+            *state != after
+                && history
+                    .states
+                    .get(state)
+                    .is_some_and(|id| body_states.contains(id))
         });
         if let Some(state) = held {
             losses.push(F3dLossCode::HistoryStateUnread.note(format!(
@@ -1275,10 +1382,12 @@ impl<'r> Reader<'r, '_> {
             .iter()
             .map(|history| history.blob.stream)
             .collect::<Vec<_>>();
+        contest(&mut entries, &histories);
         let inferred = resolve(&mut entries, &heads, &histories);
         mark_current(&mut entries, &heads, &others, end);
         self.losses.extend(unstated(&scope.definition, &entries));
-        self.losses.extend(unresolved(&scope.definition, &entries));
+        self.losses
+            .extend(unresolved(&scope.definition, &entries, &histories));
         let Plan {
             planned,
             gaps,
@@ -2098,6 +2207,7 @@ fn bind(histories: &[History<'_>], tail: &Tail<'_>, state: i64) -> Kind {
             state,
             stored,
             previous: tail.previous,
+            contested: None,
         };
     };
     Kind::Bound {

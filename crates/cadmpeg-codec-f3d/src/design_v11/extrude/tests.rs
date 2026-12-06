@@ -382,6 +382,50 @@ fn two_distances_give_the_two_ends_of_the_span() {
 }
 
 #[test]
+fn signed_distance_lanes_on_opposite_sides_project_two_sides() {
+    for (along, against, first_length, second_length, back) in [
+        (4.4, 3.7, 44.0, 37.0, false),
+        (-4.4, -3.7, 44.0, 37.0, true),
+    ] {
+        let mut record = stored(to(DesignExtrudeExtent::TwoSidedDistance));
+        record.fixed_extrude_parameters = Some(
+            json::from_value(cadmpeg_core::json!({
+                "along_distance": {
+                    "carrier": "fixed_scalar",
+                    "scalar": { "value": along, "record_index": 11, "value_offset": 0 }
+                },
+                "against_distance": { "value": against, "record_index": 17, "value_offset": 0 }
+            }))
+            .unwrap(),
+        );
+        let stated = with(extrusion(record)).stated();
+        assert!(stated.complete());
+        assert_eq!(reversed(&stated), Some(back));
+        assert_eq!(
+            limits(&stated),
+            (&literal(second_length), &literal(first_length))
+        );
+    }
+}
+
+#[test]
+fn zero_first_side_takes_its_direction_from_the_second_side_sign() {
+    for (against, back) in [(-3.7, false), (3.7, true)] {
+        let document = document(to(DesignExtrudeExtent::TwoSidedDistance));
+        let document = length(document, "AlongDistance", 0.0);
+        let stated = length(document, "AgainstDistance", against).stated();
+        assert!(stated.complete());
+        assert_eq!(reversed(&stated), Some(back));
+        let end = if back { parameter(1) } else { negated(1) };
+        let start = if back { parameter(0) } else { negated(0) };
+        assert_eq!(
+            limits(&stated),
+            (&Limit::Amount(start), &Limit::Amount(end))
+        );
+    }
+}
+
+#[test]
 fn a_symmetric_distance_is_the_stored_number_without_a_measure() {
     let document = document(to(DesignExtrudeExtent::SymmetricDistance));
     let stated = length(document, "AlongDistance", 8.0).stated();

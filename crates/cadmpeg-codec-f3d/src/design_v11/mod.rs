@@ -498,7 +498,7 @@ pub(crate) fn project_with_states(
             .iter()
             .map(|feature| feature.id.clone())
             .collect::<BTreeSet<_>>();
-        let read = read::Read::new(
+        let mut read = read::Read::new(
             &index,
             &scope_sketches,
             &features,
@@ -509,6 +509,20 @@ pub(crate) fn project_with_states(
                 places: &component_places,
                 inserted: inserted.as_ref(),
             },
+        );
+        read.unordered_sketches.extend(
+            scope_sketches
+                .records
+                .iter()
+                .filter(|sketch| unordered.contains(&sketch.owner))
+                .map(|sketch| sketch.id.clone()),
+        );
+        read.unordered_profile_entities.extend(
+            scope_sketches
+                .entities
+                .iter()
+                .filter(|entity| read.unordered_sketches.contains(&entity.sketch))
+                .map(|entity| entity.id.clone()),
         );
         let (body_marks, body_incomplete) = body::project(
             ctx,
