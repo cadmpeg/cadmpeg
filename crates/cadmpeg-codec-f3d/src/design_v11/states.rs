@@ -61,6 +61,7 @@ use cadmpeg_ir::design::ids::EvaluationId;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
 use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::ids::{BodyId, Identity, ProductDefinitionId};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
@@ -1788,7 +1789,9 @@ impl<'r> Reader<'r, '_> {
 
     /// Pushes the loss of each admission note of `sources` whose record
     /// `records` states from the state, where the current geometry holds
-    /// no equal record, keyed by the evaluation `evaluation` (§3.2).
+    /// no equal record, keyed by the evaluation `evaluation` (§3.2). Where
+    /// `records` states such a helix curve, pushes one loss for each source
+    /// whose decode states helix axes.
     fn notes(
         &mut self,
         records: &Topology,
@@ -1796,6 +1799,23 @@ impl<'r> Reader<'r, '_> {
         sources: &[&Source],
         evaluation: &EvaluationId,
     ) {
+        let helices = records
+            .procedural_curves
+            .iter()
+            .filter(|curve| matches!(curve.definition(), ProceduralCurveDefinition::Helix(_)))
+            .map(|curve| curve.id.as_str())
+            .collect::<HashSet<_>>();
+        if !helices.is_empty() && !stated(records, current, &helices).is_empty() {
+            for source in sources
+                .iter()
+                .filter(|source| source.helix_axes_assumed > 0)
+            {
+                self.losses.push(F3dLossCode::HelixAxisAssumed.note(format!(
+                    "{evaluation}: {} helix curve record(s) of the stored state store the zero vector as the axis; each curve keeps its stored center, major, minor and pitch vectors, apex factor and interval, and its axis is stated as the unit vector of the stored major x minor.",
+                    source.helix_axes_assumed
+                )));
+            }
+        }
         let noted = sources
             .iter()
             .flat_map(|source| &source.notes)

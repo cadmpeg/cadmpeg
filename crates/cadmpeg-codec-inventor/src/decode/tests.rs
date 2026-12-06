@@ -737,3 +737,23 @@ fn kernel_stats_report_assumed_helix_axes_and_undecoded_procedural_surfaces() {
     );
     assert!(losses[0].1.starts_with("2 face(s) "));
 }
+
+#[test]
+fn each_history_state_with_assumed_helix_axes_is_charged() {
+    let state = |helix_axes_assumed| crate::feature::history_bodies::StateRecords {
+        helix_axes_assumed,
+        ..Default::default()
+    };
+    let states = std::collections::BTreeMap::from([(2, state(0)), (5, state(3))]);
+    let losses = super::state_helix_losses(&states).collect::<Vec<_>>();
+    let [loss] = losses.as_slice() else {
+        panic!("one loss: {losses:#?}");
+    };
+    assert_eq!(loss.code, InventorLossCode::GeometryHelixAxisAssumed.kind());
+    assert!(
+        loss.message
+            .starts_with("history state 5: 3 helix curve record(s) "),
+        "{}",
+        loss.message
+    );
+}

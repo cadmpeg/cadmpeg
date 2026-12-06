@@ -998,6 +998,7 @@ fn decode_container<'a>(
                     &joined,
                     &feature_inventory,
                 );
+                losses.extend(state_helix_losses(&decoded_states));
             }
             losses.extend(crate::feature::body_selection::native_losses(
                 &results,
@@ -3374,6 +3375,21 @@ fn hex(bytes: &[u8]) -> String {
         push_hex(&mut output, *byte);
     }
     output
+}
+
+/// One loss for each decoded history state whose decode states helix axes.
+fn state_helix_losses(
+    states: &std::collections::BTreeMap<u32, crate::feature::history_bodies::StateRecords>,
+) -> impl Iterator<Item = LossNote> + '_ {
+    states
+        .iter()
+        .filter(|(_, state)| state.helix_axes_assumed != 0)
+        .map(|(ordinal, state)| {
+            InventorLossCode::GeometryHelixAxisAssumed.note(format!(
+                "history state {ordinal}: {} helix curve record(s) store the zero vector as the axis; each curve keeps its stored center, major, minor and pitch vectors, apex factor and interval, and its axis is stated as the unit vector of the stored major x minor.",
+                state.helix_axes_assumed
+            ))
+        })
 }
 
 /// The losses of the kernel transfer that its stats count.

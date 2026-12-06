@@ -979,6 +979,7 @@ impl Patch {
                 records: scratch.geometry,
                 unknowns: std::mem::take(&mut graph.unknowns),
                 notes,
+                helix_axes_assumed: asm.stats.helix_axes_assumed,
                 sequence,
                 dirty,
             },
